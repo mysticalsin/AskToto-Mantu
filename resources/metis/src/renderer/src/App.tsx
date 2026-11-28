@@ -1,45 +1,22 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
 import { useRightsStart } from './lib/use-rights-start'
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useReducer,
-  useRef,
-  useState,
-} from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   deriveIslandAnswer,
   useAnswerContainer,
 } from './features/answer/AnswerContainer'
 import { useAskController } from './features/answer/useAskController'
 import { useQuickActions } from './features/answer/useQuickActions'
-import { Bar } from './components/Bar'
-/** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
-import { OnboardingV2 } from './components/OnboardingExperience'
-import { ControlPill } from './components/ControlPill'
-import { OverlayPeek } from './components/OverlayPeek'
-import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
-import { WalkthroughCoachDock } from './components/WalkthroughCoachDock'
-import { CommandSpeechPanel } from './components/CommandSpeechPanel'
-import { CommandProposalHost } from './components/CommandProposalHost'
+import { RightEdgeAnswerSummary } from './components/RightEdgeSidecar'
 import {
-  RightEdgeReader,
   RightEdgeReaderDetails,
   RightEdgeReaderTranscript,
   readerKindForView,
   rightEdgeDetailErrors,
   rightEdgeReaderTone,
 } from './components/right-edge/RightEdgeReader'
-import type { RightEdgeReaderKind, RightEdgeReaderScrollMemory } from './components/right-edge/RightEdgeReader'
-import { rightEdgeStrings } from './lib/right-edge/strings'
-import { Panel } from './components/Panel'
-import { FailoverChip } from './components/FailoverChip'
-import { ApiKeyPrompt } from './components/ApiKeyPrompt'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
-import { isOnboardingBoot, provisionalOnboardingSettings } from './lib/onboarding-boot'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -50,20 +27,11 @@ import {
   Review,
   Settings,
 } from './lib/lazy-views'
-import { surfaceLabel, useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
+import { useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
 import { installDecorativeMotionGate } from './lib/decorative-motion'
-import { LazyPanel, SettingsSheet } from './ui/PanelLoading'
 import { useSurfaceExitView } from './lib/surface-exit'
-import { AgentStatus } from './components/AgentStatus'
-import { SignInWall } from './components/SignInWall'
-import { LicenseGate } from './components/LicenseGate'
 import type { VisibilityToastState } from './components/VisibilityToast'
-import { OverlayToasts, consentListenProps } from './components/OverlayToasts'
-import { CoachEdgePublisher } from './components/live-coach/CoachEdgePublisher'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
-import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
-import { QuickActions } from './components/QuickActions'
-import { ConfirmSheet } from './ui/ConfirmSheet'
 import {
   useAsk,
   useAutoResize,
@@ -73,7 +41,6 @@ import {
   type AnswerState,
 } from './state'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
-import { VoiceActionsLayer } from './components/voice/VoiceActionsLayer'
 import { useAirClickThrough } from './lib/air-click-through'
 import { useWindowDrag } from './lib/window-drag'
 import { noteCrashContext } from './lib/crash-context'
@@ -81,59 +48,11 @@ import { useTransitionView } from './lib/history-transition'
 import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
 import { createLatestGate } from './lib/latest-request'
 import { useBrainEntityNames } from './lib/entity-names'
-import {
-  AUTO_HIDE_GRACE_MS,
-  REVEAL_DWELL_MS,
-  initialAutoHideState,
-  isRevealed as isOverlayRevealed,
-  reduceAutoHide,
-} from './lib/overlay-autohide'
-import {
-  reduceRightEdgeDismissalLock,
-  shouldIgnoreRightEdgeNativeHover,
-  type RightEdgeDismissalLockState,
-} from './lib/right-edge-dismissal-lock'
-import {
-  overlayAllowsMinimize,
-  overlayHoverForced,
-  overlayHoverIdle,
-  overlayRestsHidden,
-  overlayShowsBarOrb,
-  overlayShowsSettingsSheet,
-  overlayUsesHover,
-  parseOverlayLayout,
-  shouldForceParkOnBecameIdle,
-  shouldRevealParkedOnLeftIdle,
-} from '@shared/overlay-chrome'
-import { resolveOverlayPresentation } from '@shared/overlay-presentation'
-import type { RightEdgeSurface, RightEdgeSurfaceState } from '@shared/right-edge-state'
-import { createAttentionLatch, useRightEdgePins } from './lib/right-edge/pins'
+import { overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import type { RendererView } from '@shared/renderer-view'
-import { decideCircleRestMinimize, parseOverlayOrbStyle, type OverlayOrbStyle } from '@shared/overlay-orb'
-import { resolveOrbMood } from './lib/bar-pill-orb'
-import {
-  CIRCLE_REST_COLLAPSE_MS,
-  OVERLAY_PARK_FALLBACK_MS,
-  circleRestSpringAfterCollapse,
-  circleRestSpringAfterExpand,
-  circleRestSpringClassName,
-  overlayHideParkedClassName,
-  overlayKeepsAskMounted,
-  overlayShowPeek,
-  overlaySpringAfterHide,
-  overlaySpringAfterReveal,
-  overlaySpringClassName,
-  prefersOverlayReducedMotion,
-  type CircleRestSpring,
-  type OverlaySpring,
-} from './lib/overlay-motion'
-import {
-  useListen,
-  playListenChime,
-} from './lib/listen'
+import { useListen, playListenChime } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
-import { dropsMeetingStartGrant } from './lib/consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
@@ -155,19 +74,15 @@ import {
 } from './lib/recap-write-coordinator'
 import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
-import { QUIT_DRAIN_CAP_MS, drainWithCap, runQuitFlush } from './lib/quit-flush'
+import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
 import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
-import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
-import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { resolveReviewRecap } from './lib/review-recap'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
-import { setPinned, useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
-import { useUpdateReadySubscription, type UpdateReadyState } from './lib/update-ready'
+import { type UpdateReadyState } from './lib/update-ready'
 import { DEFAULT_SHORTCUTS } from '@shared/ipc'
-import { signInWallRequired } from '@shared/sso-onboarding'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   openedMeetingStillWanted,
@@ -177,15 +92,9 @@ import {
   withGeneratedRecap,
   type PastMeeting,
 } from './lib/past-meeting'
-import type {
-  HotkeyAction,
-  TranscriptLine,
-  ConversationMode,
-  LicenseGateVerdict,
-  MetisCommandState,
-} from '@shared/ipc'
+import type { TranscriptLine, ConversationMode, MetisCommandState } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
-import { PROVIDERS, isDustReady, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { isDustReady, isSpotlightRefReady } from '@shared/providers'
 import { useInterventionGate } from './lib/use-intervention-wiring'
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
@@ -199,16 +108,16 @@ import {
   coldCallCoachingAsk,
   emailRecapAsk,
 } from './lib/ask-context'
+import { useOverlayChrome } from './features/bar/useOverlayChrome'
+import { useGlobalHotkeys } from './features/bar/useGlobalHotkeys'
+import { renderAppGate, useAppBootGates } from './features/bar/AppGates'
+import { BarContainer } from './features/bar/BarContainer'
+
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
 }
 type View = RendererView
 
-/** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
-function parkOverlayAfterHide(force = false): void {
-  if (force) setPinned(false, false) // main drops the pin on a forced park
-  void window.toto.parkAfterHide(force).catch(() => {})
-}
 
 // Character budget for the default meeting title below.
 const TITLE_BUDGET = 50
@@ -310,8 +219,6 @@ export function App(): JSX.Element {
   const stealthLocked = settings?.managedKeys?.includes('contentProtection') ?? false
   const auth = useAuth() // Azure AD gate (only enforces when configured)
   const bootError = settingsBootError ?? auth.bootError
-  // FITO-185-X: mid-wait escape on the post-onboarding Loading strip (Tony: never forever Loading).
-  const [bootSlow, setBootSlow] = useState(false)
 
   // ── License enforcement master switch ──────────────────────────────────────────────────────────
   // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of the stored
@@ -321,60 +228,14 @@ export function App(): JSX.Element {
   // successful activation can set. Both switches move together, in one change, or not at all.
   const LICENSE_ENFORCEMENT = false
   const licenseEnforced = LICENSE_ENFORCEMENT && settings?.licenseGateEnabled === true
+  const { licenseGate, recheckLicenseGate, bootSlow } = useAppBootGates({
+    licenseEnforced,
+    settings,
+    auth,
+    bootError,
+    refresh
+  })
 
-  // License gate verdict (main/license.ts checkLicenseGrace(), via the license:gate IPC channel). Only
-  // fetched while enforcement is on AND settings.licenseGateEnabled is true. Re-fetches if either flips.
-  const [licenseGate, setLicenseGate] = useState<LicenseGateVerdict | null>(null)
-  useEffect(() => {
-    if (!licenseEnforced) {
-      setLicenseGate(null)
-      return
-    }
-    let cancelled = false
-    // FITO-185-X: bound license:gate — a hung invoke must not pin the post-boot Loading strip forever.
-    // Fail-open (allowed:true) on timeout/reject so Reload/bar can paint; LicenseGate still shows when
-    // a real verdict says !allowed.
-    const failOpen: LicenseGateVerdict = { gateEnabled: true, allowed: true }
-    const timer = window.setTimeout(() => {
-      if (!cancelled) setLicenseGate(failOpen)
-    }, 5000)
-    void window.toto
-      .licenseGate()
-      .then(
-        (v) => {
-          if (!cancelled) setLicenseGate(v)
-        },
-        () => {
-          if (!cancelled) setLicenseGate(failOpen)
-        }
-      )
-      .finally(() => {
-        window.clearTimeout(timer)
-      })
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [licenseEnforced])
-  // Re-fetches the verdict AND the underlying settings (a successful activation changes both
-  // licenseServerUrl and the server-authoritative license fields) — used by LicenseGate's Activate and
-  // Retry actions. The gate drops on its own, once `licenseGate.allowed` flips true, on the next render.
-  const recheckLicenseGate = useCallback(async () => {
-    const [verdict] = await Promise.all([window.toto.licenseGate(), refresh()])
-    setLicenseGate(verdict)
-  }, [refresh])
-
-  // FITO-185-X: mid-wait Reload on post-onboarding Loading strip (hooks must stay above early returns).
-  useEffect(() => {
-    const pendingLicense = licenseEnforced && licenseGate == null
-    const onStrip = DEMO == null && !isOnboardingBoot(settings) && (auth.status == null || pendingLicense) && !bootError
-    if (!onStrip) {
-      setBootSlow(false)
-      return
-    }
-    const t = window.setTimeout(() => setBootSlow(true), 5000)
-    return () => window.clearTimeout(t)
-  }, [settings, auth.status, licenseEnforced, licenseGate, bootError])
 
   const ask = useAsk() // answer view + recap
   const suggest = useAsk() // live copilot card
@@ -572,373 +433,6 @@ export function App(): JSX.Element {
   )
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 
-  // ── Vibe-Island-style auto-hide overlay (MQA-274) ──────────────────────────────────────────────
-  // The overlay collapses to a slim top-center peek strip when idle and the pointer is away, then reveals the
-  // full bar on hover or an important event. Both are PURE content resizes (never show()/focus()), so the
-  // foreground app keeps focus. The state machine lives in lib/overlay-autohide.ts.
-  // D8b: the placement is main's (IPC.rightEdgeSurface), never the raw preference: a work area too small for
-  // the right edge (RE-G09) renders top-center here exactly as main places it.
-  const [rightEdgeSurface, setRightEdgeSurface] = useState<RightEdgeSurfaceState | null>(null)
-  useEffect(() => window.toto.onRightEdgeSurface?.(setRightEdgeSurface), [])
-  const overlayPresentation = resolveOverlayPresentation({
-    placement: rightEdgeSurface !== null && rightEdgeSurface.surface !== 'top-center' ? 'right-edge' : 'top-center',
-    layout: parseOverlayLayout(settings?.overlayLayout)
-  })
-  const overlayLayout = overlayPresentation.layout
-  const rightEdgePresentation = overlayPresentation.surface === 'edge-chat'
-  const rightEdge = useRightEdgePins({ approvalPending: rightEdgePresentation && commandState.proposalId !== null })
-  const rightEdgePins = rightEdgePresentation ? rightEdge.pins : []
-  // The Reader (spec v3 §6): long content opens beside the island and is never scrolled in it. On the right
-  // edge a full view (History, Review, Agenda, Brain) is always a Reader; the full answer, the live transcript
-  // and the Details open from the dock's ↗. A suspended Reader waits for the next explicit open: main opened
-  // the island instead (a pointer reveal, the ask hotkey), or the user went back to the island.
-  const [rightEdgeReaderRequest, setRightEdgeReaderRequest] = useState<SidecarReaderTarget | null>(null)
-  const [rightEdgeReaderSuspended, setRightEdgeReaderSuspended] = useState(false)
-  // Settings keeps its own surface: an open Reader request waits under it.
-  const rightEdgeReaderKind: RightEdgeReaderKind | null =
-    rightEdgePresentation && view !== 'settings' ? (rightEdgeReaderRequest ?? readerKindForView(view)) : null
-  const rightEdgeReaderWanted = rightEdgeReaderKind !== null && !rightEdgeReaderSuspended
-  const rightEdgeReaderKindRef = useRef(rightEdgeReaderKind)
-  rightEdgeReaderKindRef.current = rightEdgeReaderKind
-  const rightEdgeReaderScroll: RightEdgeReaderScrollMemory = useRef({})
-  const rightEdgeCopy = rightEdgeStrings()
-  const overlayOrbStyle = parseOverlayOrbStyle(settings?.overlayOrbStyle)
-  const canMinimize = overlayAllowsMinimize(overlayLayout)
-  const showBarOrb = overlayShowsBarOrb(overlayLayout, minimized)
-  const autoHideSetting = overlayUsesHover(overlayLayout)
-  // Hide/Island stay hover-idle on the answer surface even with a standing answer or
-  // listening chrome. Mouse leave parks. Re-hover restores the same answer. Settings
-  // / History / Review and an in-flight capture stay fully shown.
-  const overlayIdle = overlayHoverIdle({
-    usesHover: autoHideSetting,
-    minimized,
-    onboardingDone: !!settings?.onboardingDone,
-    view,
-    capturing
-  })
-  const autoHideForced =
-    overlayHoverForced({
-      updateReady: updateReady.open,
-      toast: newMeetingToast || consentReminderOpen || !!visibilityToast || !!openMeetingError || !!operatorGateNotice,
-      typedInput: input.trim().length > 0
-    }) ||
-    rightEdgePins.length > 0 ||
-    rightEdgeReaderWanted
-  const [autoHide, dispatchAutoHide] = useReducer(reduceAutoHide, autoHideSetting, initialAutoHideState)
-  // The user may hand a right-edge session to the standalone Intelligence window while a draft or an
-  // important notice keeps the generic auto-hide machine forced open. Keep that state and the draft
-  // intact, but let the user-requested handoff park this surface until they explicitly reopen it.
-  const [rightEdgeDockDismissed, setRightEdgeDockDismissed] = useState(false)
-  // A deliberate dock dismissal has different semantics from a pointer leave: the cursor is necessarily
-  // still over the departing drawer when its exit spring finishes, so main must not mistake that position
-  // for renewed hover and leave the 360px window open. This flag is consumed exactly once at the park
-  // boundary; ordinary pointer-driven hides retain their cursor safety guard.
-  const forceParkAfterHideRef = useRef(false)
-  // Explicit dismissal has a short closing phase: the parked rail can mount under the pointer and the
-  // shrinking drawer can emit a leave before the park settles. Track that lifecycle so only a later,
-  // genuine return to the rail reopens the dock.
-  const rightEdgeDismissalLockRef = useRef<RightEdgeDismissalLockState>('open')
-  const parkCurrentOverlayAfterHide = useCallback((): void => {
-    const force = forceParkAfterHideRef.current
-    forceParkAfterHideRef.current = false
-    if (rightEdgePresentation) {
-      rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-        type: 'park-settled',
-        railHovering: rootElementRef.current?.matches(':hover') === true
-      })
-    }
-    parkOverlayAfterHide(force)
-  }, [rightEdgePresentation])
-  const imeComposing = rightEdgePins.includes('ime')
-  const closeRightEdgeDock = useCallback((): void => {
-    if (imeComposing) return // the IME owns the keyboard until it commits or cancels
-    rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-      type: 'explicit-close'
-    })
-    forceParkAfterHideRef.current = true
-    setRightEdgeDockDismissed(true)
-    dispatchAutoHide({ type: 'collapse-now' })
-    // Auto-hide is off while a capture runs, so no exit spring will request this park: request it now.
-    if (!overlayIdle) parkCurrentOverlayAfterHide()
-  }, [imeComposing, overlayIdle, parkCurrentOverlayAfterHide])
-  // The Reader's Hide and Escape: the dock under it is hidden, so no exit spring will request the park.
-  const hideRightEdgeReader = useCallback((): void => {
-    if (imeComposing) return
-    closeRightEdgeDock()
-    if (overlayIdle) parkCurrentOverlayAfterHide()
-  }, [closeRightEdgeDock, imeComposing, overlayIdle, parkCurrentOverlayAfterHide])
-  useEffect(() => {
-    dispatchAutoHide({ type: 'set-enabled', enabled: overlayIdle })
-  }, [overlayIdle])
-  // Leaving Bar while the Jarvis circle is up must drop it. Do not switch layout to keep it.
-  useEffect(() => {
-    if (!minimized || canMinimize) return
-    setMinimized(false)
-    void window.toto.minimize(false)
-  }, [minimized, canMinimize])
-  const prevOrbStyleRef = useRef<OverlayOrbStyle>(overlayOrbStyle)
-  useEffect(() => {
-    if (!canMinimize) {
-      prevOrbStyleRef.current = overlayOrbStyle
-      if (!minimized) return
-      setMinimized(false)
-      void window.toto.minimize(false)
-      return
-    }
-    // Preview Circle/Jarvis on the live Bar. Collapse only on Done (view leaves settings).
-    if (view === 'settings') return
-    const styleChanged = prevOrbStyleRef.current !== overlayOrbStyle
-    prevOrbStyleRef.current = overlayOrbStyle
-    const action = decideCircleRestMinimize({
-      layout: overlayLayout,
-      style: overlayOrbStyle,
-      minimized,
-      styleChanged
-    })
-    if (action === 'minimize') {
-      setMinimized(true)
-      void window.toto.minimize(true)
-      return
-    }
-    if (action === 'expand') {
-      setMinimized(false)
-      void window.toto.minimize(false)
-    }
-  }, [canMinimize, overlayLayout, overlayOrbStyle, minimized, view])
-  useEffect(() => {
-    dispatchAutoHide({ type: 'set-forced', forced: autoHideForced })
-  }, [autoHideForced])
-  // Grace timer: whenever a collapse is pending (the pointer left, or a force event ended), commit it
-  // after the grace window. Re-entering or a new force event flips graceArmed back off, whose cleanup
-  // cancels this — so the collapse never fires while the pointer is hovering or an event holds it open.
-  useEffect(() => {
-    if (!autoHide.graceArmed) return
-    const t = setTimeout(() => dispatchAutoHide({ type: 'grace-elapsed' }), AUTO_HIDE_GRACE_MS)
-    return () => clearTimeout(t)
-  }, [autoHide.graceArmed])
-  // Reveal dwell (MQA-275): a pointer-enter on the still-collapsed peek strip only *arms* `hoverPending`;
-  // it doesn't reveal until this timer commits it. A pointer merely crossing the top edge (moving to
-  // another app, a menu-bar click) leaves before the dwell elapses, so the cleanup here cancels it and the
-  // bar never flashes open. Mirrors the grace-timer effect above, just for the opposite edge.
-  useEffect(() => {
-    if (!autoHide.hoverPending) return
-    const t = setTimeout(() => dispatchAutoHide({ type: 'dwell-elapsed' }), REVEAL_DWELL_MS)
-    return () => clearTimeout(t)
-  }, [autoHide.hoverPending])
-  // Hide/island idle: park the rest rect (do not anchorTop to islandSafeTop — that was the 103px stub).
-  const overlayRevealed = isOverlayRevealed(autoHide)
-  // A forced draft/update should normally keep a hover overlay open. The right edge has one deliberate
-  // exception: after its user-requested dashboard handoff, retain the draft but show the rail until the
-  // user clicks it or summons Métis again.
-  const overlaySurfaceRevealed = rightEdgePresentation && rightEdgeDockDismissed ? false : overlayRevealed
-  const edgeDockParked = rightEdgePresentation && rightEdgeDockDismissed
-  const [overlaySpring, setOverlaySpring] = useState<OverlaySpring>('rest')
-  const [circleRestSpring, setCircleRestSpring] = useState<CircleRestSpring>('idle')
-  const keepAskMounted = overlayKeepsAskMounted(rightEdgePresentation, overlayRestsHidden(overlayLayout))
-  const overlayPeeked =
-    (edgeDockParked && overlaySpring === 'rest') ||
-    overlayShowPeek(overlayIdle, overlaySurfaceRevealed, overlaySpring, keepAskMounted)
-  // Set by a page pointer-enter on the parked rest (the Island tab); cleared by its reveal or an explicit open.
-  const rightEdgePointerRevealRef = useRef(false)
-  const rightEdgePinsRef = useRef(rightEdgePins)
-  rightEdgePinsRef.current = rightEdgePins
-  const rightEdgeReaderShown = rightEdgeReaderWanted && !overlayPeeked && rightEdgeSurface?.surface === 'reader'
-  const springIdleRef = useRef(false)
-  const wasRevealedRef = useRef(overlaySurfaceRevealed)
-  const overlayRevealedRef = useRef(overlaySurfaceRevealed)
-  overlayRevealedRef.current = overlaySurfaceRevealed
-  useLayoutEffect(() => {
-    // in the reveal's own commit: the first painted frame is the in-spring at opacity 0
-    if (!overlayIdle) {
-      const parked = { wasIdle: springIdleRef.current, usesHover: overlayUsesHover(overlayLayout), surfaceRevealed: overlaySurfaceRevealed }
-      if (shouldRevealParkedOnLeftIdle(parked)) void window.toto.revealWidth()
-      setOverlaySpring('rest')
-      springIdleRef.current = false
-      wasRevealedRef.current = overlaySurfaceRevealed
-      return
-    }
-    const becameIdle = !springIdleRef.current
-    springIdleRef.current = true
-    const reduced = prefersOverlayReducedMotion()
-    const wasRevealed = wasRevealedRef.current
-    wasRevealedRef.current = overlaySurfaceRevealed
-    if (shouldForceParkOnBecameIdle({ becameIdle, usesHover: overlayUsesHover(overlayLayout) })) {
-      // Settings → Island/Hide must park now. A leftover full bar or Settings-tall
-      // window is a fat hover trigger (Teams mute / camera / share sit under it).
-      dispatchAutoHide({ type: 'collapse-now' })
-      setOverlaySpring('rest')
-      wasRevealedRef.current = false
-      parkCurrentOverlayAfterHide()
-      return
-    }
-    if (becameIdle && !overlaySurfaceRevealed) {
-      // Left Settings / pill to Hide with the pointer out — park, no ~100px stub spring.
-      setOverlaySpring('rest')
-      parkCurrentOverlayAfterHide()
-      return
-    }
-    if (overlaySurfaceRevealed && !wasRevealed) {
-      // A pointer reveal opens the island: tell main before it sizes the window, so a parked Reader stays parked.
-      if (rightEdgePointerRevealRef.current && rightEdgeReaderKindRef.current !== null) {
-        setRightEdgeReaderSuspended(true)
-        void window.toto.reportRightEdgeState?.({ surface: 'island', contentHeight: 0, pins: rightEdgePinsRef.current })
-      }
-      rightEdgePointerRevealRef.current = false
-      void window.toto.revealWidth()
-      setOverlaySpring(overlaySpringAfterReveal(reduced))
-    } else if (!overlaySurfaceRevealed && wasRevealed) {
-      const next = overlaySpringAfterHide(reduced)
-      setOverlaySpring(next)
-      if (next === 'rest') parkCurrentOverlayAfterHide()
-    }
-  }, [overlayIdle, overlaySurfaceRevealed, overlayLayout, parkCurrentOverlayAfterHide])
-  useEffect(() => {
-    if (overlaySpring !== 'out') return
-    const t = window.setTimeout(() => {
-      if (overlayRevealedRef.current) return
-      parkCurrentOverlayAfterHide()
-      setOverlaySpring('rest')
-    }, OVERLAY_PARK_FALLBACK_MS)
-    return () => window.clearTimeout(t)
-  }, [overlaySpring, parkCurrentOverlayAfterHide])
-  const revealOverlay = useCallback(() => {
-    rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-      type: 'explicit-reveal'
-    })
-    rightEdgePointerRevealRef.current = false
-    setRightEdgeDockDismissed(false)
-    dispatchAutoHide({ type: 'pointer-enter' })
-  }, [])
-  const navigationGuardRef = useRef<NavigationGuardService | null>(null)
-  if (!navigationGuardRef.current) navigationGuardRef.current = new NavigationGuardService()
-  const navigationGuard = navigationGuardRef.current
-  navigationGuard.setReveal(() => {
-    revealOverlay()
-    setCollapsed(false)
-  })
-  const [navigationGuardRequest, setNavigationGuardRequest] = useState<NavigationGuardRequest | null>(() =>
-    navigationGuard.current()
-  )
-  useEffect(
-    () => navigationGuard.subscribe(() => setNavigationGuardRequest(navigationGuard.current())),
-    [navigationGuard]
-  )
-  const overlayPeekedRef = useRef(overlayPeeked)
-  overlayPeekedRef.current = overlayPeeked
-  const onOverlayPointerEnter = useCallback(() => {
-    if (rightEdgePresentation) {
-      const nextLock = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-        type: 'renderer-pointer-enter'
-      })
-      rightEdgeDismissalLockRef.current = nextLock
-      if (nextLock !== 'open') return
-      setRightEdgeDockDismissed(false)
-      if (overlayPeekedRef.current) rightEdgePointerRevealRef.current = true
-    }
-    dispatchAutoHide({ type: 'pointer-enter' })
-  }, [rightEdgePresentation])
-  const onOverlayPointerLeave = useCallback(() => {
-    rightEdgePointerRevealRef.current = false
-    if (rightEdgePresentation) {
-      const previousLock = rightEdgeDismissalLockRef.current
-      const nextLock = reduceRightEdgeDismissalLock(previousLock, { type: 'renderer-pointer-leave' })
-      rightEdgeDismissalLockRef.current = nextLock
-      if (previousLock === 'closing' && nextLock === 'closing') return
-    } else {
-      rightEdgeDismissalLockRef.current = 'open'
-    }
-    dispatchAutoHide({ type: 'pointer-leave' })
-  }, [rightEdgePresentation])
-  // Main-process cursor watch: macOS menu bar / Dynamic Island often skips renderer mouseenter.
-  useEffect(() => {
-    return window.toto.onOverlayCursorHover?.((d) => {
-      if (d.hovering) {
-        // Main has sized this reveal already (island or Reader); its surface tells the page which.
-        rightEdgePointerRevealRef.current = false
-        // An explicit close is authoritative until the pointer truly leaves and re-enters the parked
-        // rail. The cursor watcher is still sampling the vanished drawer at this point, so treating this
-        // message as a new enter produces the visible close → reopen flash reported in device QA.
-        if (
-          rightEdgePresentation &&
-          shouldIgnoreRightEdgeNativeHover(rightEdgeDismissalLockRef.current, d.restoredFromParkedRail)
-        )
-          return
-        if (rightEdgePresentation && d.restoredFromParkedRail) {
-          rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-            type: 'native-hover-restored'
-          })
-        }
-        // Main restores the native drawer before it emits this fallback hover signal. Mirror the
-        // ordinary pointer-enter path here so a deliberately parked edge dock cannot leave a
-        // full-size transparent window behind a renderer-only rail.
-        setRightEdgeDockDismissed(false)
-        if (rightEdgePresentation) dispatchAutoHide({ type: 'reveal-now' })
-        else dispatchAutoHide({ type: 'reveal-now', native: true })
-      } else {
-        // Main parked the dock: always render the rail (draft kept); every reveal path clears the dismissal.
-        if (d.parked && rightEdgePresentation) {
-          wasRevealedRef.current = false
-          setRightEdgeDockDismissed(true)
-          setOverlaySpring('rest')
-        }
-        dispatchAutoHide({ type: 'pointer-leave', native: true })
-      }
-    })
-  }, [rightEdgePresentation])
-  // Main gates its parks on these pins and answers with its surface; a settings change re-reads it.
-  const reportedSurface = rightEdgePresentation
-    ? overlayPeeked
-      ? 'rest'
-      : rightEdgeReaderWanted
-        ? 'reader'
-        : 'island'
-    : 'top-center'
-  // Main decides what a reveal opens. It opens the Reader only when the Reader was open at the park; when it
-  // opens the island while the page still holds a Reader, the Reader waits for an explicit open.
-  const previousRightEdgeSurfaceRef = useRef<RightEdgeSurface | null>(null)
-  useEffect(() => {
-    const previous = previousRightEdgeSurfaceRef.current
-    const next = rightEdgeSurface?.surface ?? null
-    previousRightEdgeSurfaceRef.current = next
-    if (next === 'reader') setRightEdgeReaderSuspended(false)
-    else if (previous === 'rest' && next === 'island' && rightEdgeReaderKindRef.current !== null)
-      setRightEdgeReaderSuspended(true)
-  }, [rightEdgeSurface])
-  // Navigating to a full view is an explicit open of its Reader.
-  useEffect(() => {
-    if (readerKindForView(view) === null) return
-    setRightEdgeReaderRequest(null)
-    setRightEdgeReaderSuspended(false)
-  }, [view])
-  const openRightEdgeReader = useCallback((target: SidecarReaderTarget): void => {
-    setRightEdgeReaderSuspended(false)
-    // The dock's Open ↗ over a suspended full view resumes that view's Reader.
-    setRightEdgeReaderRequest(target === 'answer' && readerKindForView(viewRef.current) !== null ? null : target)
-  }, [])
-  const leaveRightEdgeReader = useCallback((): void => {
-    // A full view stays the current view (a live Review keeps its recap rescue for its own exits); its Reader
-    // waits until Open ↗. A requested Reader is simply closed.
-    if (readerKindForView(viewRef.current) !== null) setRightEdgeReaderSuspended(true)
-    setRightEdgeReaderRequest(null)
-  }, [])
-  const rightEdgePinsKey = rightEdgePins.join(',')
-  useEffect(() => {
-    const pins = rightEdgePinsKey ? (rightEdgePinsKey.split(',') as typeof rightEdgePins) : []
-    const contentHeight = rootElementRef.current?.scrollHeight ?? 0
-    void window.toto
-      .reportRightEdgeState?.({ surface: reportedSurface, contentHeight, pins })
-      .then(setRightEdgeSurface, () => undefined)
-  }, [reportedSurface, rightEdgePinsKey, settings?.overlayPlacement, settings?.overlayLayout])
-  // An attention item reveals the parked dock once per item, past an explicit Hide's dismissal lock.
-  const attentionDueRef = useRef(createAttentionLatch())
-  useEffect(() => {
-    if (!rightEdgePresentation || !attentionDueRef.current(commandState.proposalId)) return
-    rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-      type: 'explicit-reveal'
-    })
-    setRightEdgeDockDismissed(false)
-    dispatchAutoHide({ type: 'reveal-now' })
-  }, [commandState.proposalId, rightEdgePresentation])
 
   // Where the meeting on screen is between Start and leaving its Review; see lib/meeting-session.
   const meetingSessionRef = useRef(IDLE_SESSION)
@@ -956,6 +450,16 @@ export function App(): JSX.Element {
   // memoized with near-empty deps for React.memo(Bar) (see "Stabilized Bar callbacks" below).
   const viewRef = useRef(view)
   viewRef.current = view
+  const navigationGuardRef = useRef<NavigationGuardService | null>(null)
+  if (!navigationGuardRef.current) navigationGuardRef.current = new NavigationGuardService()
+  const navigationGuard = navigationGuardRef.current
+  const [navigationGuardRequest, setNavigationGuardRequest] = useState<NavigationGuardRequest | null>(() =>
+    navigationGuard.current()
+  )
+  useEffect(
+    () => navigationGuard.subscribe(() => setNavigationGuardRequest(navigationGuard.current())),
+    [navigationGuard]
+  )
 
   // Shared guard for every view-switch path that could silently discard an unsaved recap edit on Review
   // (see reviewDirtyRef). Only asks when Review is open AND dirty.
@@ -983,6 +487,79 @@ export function App(): JSX.Element {
     async (): Promise<boolean> => confirmReviewNavigation(),
     [confirmReviewNavigation]
   )
+  const {
+    autoHide,
+    rightEdge,
+    rightEdgePresentation,
+    rightEdgeDockDismissed,
+    rightEdgeDismissalLockRef,
+    overlayLayout,
+    rightEdgeReaderKind,
+    rightEdgeReaderScroll,
+    rightEdgeCopy,
+    overlayOrbStyle,
+    canMinimize,
+    showBarOrb,
+    overlayIdle,
+    overlaySpring,
+    setOverlaySpring,
+    circleRestSpring,
+    setCircleRestSpring,
+    overlayPeeked,
+    overlaySurfaceRevealed,
+    rightEdgeReaderShown,
+    overlayRevealedRef,
+    revealOverlay,
+    onOverlayPointerEnter,
+    onOverlayPointerLeave,
+    parkCurrentOverlayAfterHide,
+    closeRightEdgeDock,
+    hideRightEdgeReader,
+    openRightEdgeReader,
+    leaveRightEdgeReader,
+    dispatchAutoHide,
+    setRightEdgeReaderRequest,
+    setRightEdgeDockDismissed,
+    commitCircleRestMinimize,
+    unminimize,
+    onBarHistory,
+    openSettingsDefault,
+    onBarSettings,
+    onBarMinimize,
+    onToggleStealth,
+    onTogglePanel,
+  } = useOverlayChrome({
+    settings,
+    commandState,
+    view,
+    setView,
+    setViewNow,
+    setViewRaw,
+    afterSurfaceExit,
+    minimized,
+    setMinimized,
+    collapsed,
+    setCollapsed,
+    capturing,
+    input,
+    updateReady,
+    newMeetingToast,
+    consentReminderOpen,
+    visibilityToast,
+    openMeetingError,
+    operatorGateNotice,
+    rootElementRef,
+    patch,
+    setVisibilityToast,
+    setSettingsInitialTab,
+    setSettingsNotice,
+    confirmReviewNavigation,
+    guardReviewNav,
+  })
+  navigationGuard.setReveal(() => {
+    revealOverlay()
+    setCollapsed(false)
+  })
   // True when the live Review's recap was intentionally skipped (no AI provider), not left to fail: see maybeFireRecap.
   const [recapSkipped, setRecapSkipped] = useState(false)
   // Ephemeral per-meeting live-transcript visibility, deliberately NOT settings.showLiveTranscript (the saved
@@ -1259,34 +836,6 @@ export function App(): JSX.Element {
   }, [])
 
 
-  // Expand the floating control mini-pill back to the full widget. Hotkeys/Escape call this before
-  // acting so a request can never fire into an unmounted Bar (invisible work / wasted spend).
-  const commitCircleRestMinimize = useCallback((): void => {
-    setView((v) => (v === 'settings' ? 'answer' : v))
-    // Shrink the 41 rest window first so the orb never lands in a 220×tall slab.
-    void window.toto.minimize(true).then(() => {
-      setMinimized(true)
-      setCircleRestSpring('idle')
-    })
-  }, [])
-  const unminimize = useCallback((): void => {
-    // Circle click expands the bar only. Never reopen a Settings-tall sheet underneath.
-    // Grow the window first, then mount Ask — avoids a clipped Bar in the 41 rest hole.
-    setView((v) => (v === 'settings' ? 'answer' : v))
-    setCircleRestSpring(circleRestSpringAfterExpand(prefersOverlayReducedMotion()))
-    void window.toto.minimize(false).then(() => {
-      setMinimized(false)
-    })
-    if (autoHideSetting) {
-      dispatchAutoHide({ type: 'collapse-now' })
-      setOverlaySpring('rest')
-    }
-  }, [autoHideSetting])
-  useEffect(() => {
-    if (circleRestSpring !== 'collapse') return
-    const t = window.setTimeout(() => commitCircleRestMinimize(), CIRCLE_REST_COLLAPSE_MS + 80)
-    return () => window.clearTimeout(t)
-  }, [circleRestSpring, commitCircleRestMinimize])
 
   // Hooks above every early return (sign-in wall / onboarding). React #300: the count must not change.
   const {
@@ -2039,84 +1588,6 @@ export function App(): JSX.Element {
   const onToggleThinking = useCallback(() => {
     void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
   }, [patch, settings?.thinkingMode])
-  // History/Settings toggle open↔closed on repeat clicks. setView is a startTransition (required to
-  // avoid #426 — see its definition above), so a genuinely rapid double-click can fire both toggles
-  // before the first even commits: open, then immediately close, netting a visible no-op — "History
-  // sometimes doesn't seem to register." A real re-open click is never this fast, so debouncing the
-  // toggle direction (not the click itself — Bar's own button still responds every time) fixes it
-  // without touching the intentional close-on-second-click behavior.
-  const lastHistoryToggleRef = useRef(0)
-  const onBarHistory = useCallback(() => {
-    const now = Date.now()
-    if (now - lastHistoryToggleRef.current < 400) return
-    lastHistoryToggleRef.current = now
-    guardReviewNav(() => {
-      setView((v) => (v === 'history' ? 'answer' : 'history'))
-      setCollapsed(false)
-    })
-  }, [guardReviewNav])
-  // Shared by onBarSettings and the tray/hotkey 'settings' branch below — always resets to the default
-  // tab and clears any leftover programmatic notice, so opening Settings via either entry point never
-  // leaks a stale requireProvider redirect (wrong tab + stale "why am I here" banner) from a previous
-  // openSettings(tab, notice) call.
-  const openSettingsDefault = useCallback((): void => {
-    setSettingsInitialTab(undefined)
-    setSettingsNotice(undefined)
-    setView((v) => (v === 'settings' ? 'answer' : 'settings'))
-    setCollapsed(false)
-  }, [])
-  const lastSettingsToggleRef = useRef(0)
-  const onBarSettings = useCallback(() => {
-    const now = Date.now()
-    if (now - lastSettingsToggleRef.current < 400) return
-    lastSettingsToggleRef.current = now
-    guardReviewNav(openSettingsDefault)
-  }, [guardReviewNav, openSettingsDefault])
-  const onBarMinimize = useCallback(() => {
-    void (async () => {
-      // Hide/Island: ignore. Do not collapse to a pill and do not jump layout to Bar.
-      if (!overlayAllowsMinimize(overlayLayout)) return
-      // Minimizing unmounts the entire Bar/Panel tree, including an open Review with an in-progress recap
-      // edit — same dirty-guard the global Escape handler already runs before leaving Review (see
-      // reviewDirtyRef's own comment above). Settings' own draft fields (API key / Dust / Bidstack inputs)
-      // have no equivalent dirty signal reachable here yet, so only the recap edit is covered.
-      if (!(await confirmReviewNavigation())) return
-      const next = circleRestSpringAfterCollapse(prefersOverlayReducedMotion())
-      if (next === 'idle') {
-        commitCircleRestMinimize()
-        return
-      }
-      setViewNow((v) => (v === 'settings' ? 'answer' : v)) // the circle collapse is this close's transition
-      setCircleRestSpring('collapse')
-    })()
-  }, [overlayLayout, commitCircleRestMinimize, confirmReviewNavigation, setViewNow])
-  // The bar's eye button opts the overlay out of screen capture (contentProtection). It defaults
-  // off, so onboarding and the bar stay in a share. Turning the eye on hides them. It does NOT touch
-  // privateView (whether Métis captures YOUR screen for screen questions) — that's a separate,
-  // less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
-  const onToggleStealth = useCallback(() => {
-    void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
-  }, [patch, settings?.contentProtection])
-  const onTogglePanel = useCallback(() => {
-    void (async () => {
-      // Only the COLLAPSE direction (open → closed) can hide an in-progress recap edit — expanding back is
-      // always safe, so only gate when we're currently expanded.
-      if (!collapsed && !(await confirmReviewNavigation())) return
-      // Chevron Collapse with Settings open leaves Settings like Done/X: setViewRaw clears the sheet this frame and
-      // windowMode(bar) hugs at once, so no gray settings slab stays under the Bar.
-      // Collapsing plays the open surface's exit first, like every other close (lib/surface-exit.ts).
-      if (!collapsed && view === 'settings') {
-        return afterSurfaceExit(() => {
-          setViewRaw('answer')
-          setCollapsed(true)
-          void window.toto.windowMode('bar')
-        })
-      }
-      if (!collapsed) return afterSurfaceExit(() => setCollapsed(true))
-      setCollapsed(false)
-      if (autoHideSetting) revealOverlay() // Expand on a parked Hide/Island window opens it, never resizes the hairline
-    })()
-  }, [collapsed, view, confirmReviewNavigation, afterSurfaceExit, autoHideSetting, revealOverlay])
 
   // recapGen.run()'s own state update lands via React's startTransition (state.ts run()), so for one
   // render it's possible for recapGenTarget to already point at a NEW file while recapGen.answer still
@@ -2343,169 +1814,50 @@ export function App(): JSX.Element {
     })
   }, [pastMeeting, startListen, settings?.audioSource])
 
-  const handlersRef = useRef<(a: HotkeyAction | 'quit-flush') => void>(() => {})
-  handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {
-    // Quit with a live meeting: main waits for this ack, so answer before the gates and without guardReviewNav.
-    if (a === 'quit-flush') {
-      void runQuitFlush(flushLiveMeeting, () => window.toto.quitFlushDone())
-      return
-    }
-    // Onboarding/sign-in gates block the RENDER tree (see the SignInWall/Onboarding early returns further
-    // down this component), but they never stopped this handler's side effects — capture()/factCheck()/
-    // toggle-listen() etc. can still fire a screen capture, an LLM call, or start a recording session
-    // while the user is stuck on the onboarding/sign-in screen. Mirror those exact two gates here and let
-    // only 'hide' through while gated; every other action either needs the widget (which isn't usably
-    // on-screen yet) or has a capture/LLM/recording side effect.
-    // Both gates fail CLOSED while their state is loading (before the first settings/authStatus reply), as the
-    // render tree does (see the `settings == null || auth.status == null` loading return below). onboardingGate
-    // gates on `settings == null`; signInGate on `auth.status == null` via authNotReady.
-    const onboardingGate = DEMO == null && (settings == null || !settings.onboardingDone)
-    const authNotReady = auth.status == null
-    const signInGate =
-      DEMO == null &&
-      !ssoDismissed &&
-      settings?.microsoftAuth !== 'skipped' &&
-      (authNotReady || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn))
-    // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action
-    // with no capture / LLM / recording side effect — the class this gate was written to block — and it is
-    // the only route to the Entra IDs the wall itself tells the user to enter when enforcement is on but
-    // no tenant is configured. Still blocked while ONBOARDING is the gate: there the widget genuinely
-    // isn't usable yet, and that gate's own `view === 'settings'` escape already covers its fix-link.
-    if (a !== 'hide' && (onboardingGate || (signInGate && a !== 'settings'))) return
-    // From the minimized control-pill the Bar is unmounted, so any action that needs the widget (ask / capture /
-    // factcheck / settings / toggle-listen) must expand first, else an LLM request fires into nothing. 'hide' stays.
-    if (a !== 'hide' && minimized) unminimize()
-    if (a === 'ask') {
-      guardReviewNav(() => {
-        setView(listen.listening ? 'copilot' : 'answer')
-        setCollapsed(false)
-        setFocusSignal((x) => x + 1)
-        // A summoned right-edge dock opens at once with the composer focused, even after an explicit Hide.
-        if (rightEdgePresentation) {
-          setRightEdgeReaderRequest(null)
-          rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-            type: 'explicit-reveal'
-          })
-          setRightEdgeDockDismissed(false)
-          dispatchAutoHide({ type: 'reveal-now' })
-        }
-      })
-    } else if (a === 'hide') {
-      // toggle(), not hide(): this branch is hide/show. window.toto.hide() is one-way, so a second press
-      // on an already hidden overlay did nothing and the only way back was the global hotkey or the tray.
-      // The Escape and minimized-pill sites below are deliberate one-way dismissals and stay on hide().
-      void window.toto.toggle()
-    } else if (a === 'reset') guardReviewNav(reset)
-    else if (a === 'toggle-listen') toggleListen()
-    // Summon only surfaces the command UI. Command capture is a later, separate capability.
-    // `reveal-now` is intentionally immediate: a parked right-edge sidecar must open for a keyboard
-    // summon instead of waiting for hover dwell.
-    else if (a === 'metis-command') {
-      setCommandMicPanelOpen(true)
-      rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-        type: 'metis-command'
-      })
-      setRightEdgeDockDismissed(false)
-      dispatchAutoHide({ type: 'reveal-now' })
-      setCollapsed(false)
-    }
-    // capture/factcheck/whatnext/explain/summarize/spotlight-ref all navigate the view (setView) just like
-    // 'ask'/'reset' above, so they're wrapped in guardReviewNav too — previously only 'ask'/'reset'/
-    // 'settings'/'agenda' were guarded, letting these six silently discard an unsaved Review recap edit.
-    else if (a === 'capture') guardReviewNav(capture)
-    else if (a === 'factcheck') guardReviewNav(factCheck)
-    else if (a === 'whatnext') guardReviewNav(whatNext)
-    else if (a === 'explain') guardReviewNav(() => onQuickAction('explain'))
-    else if (a === 'summarize') guardReviewNav(() => onQuickAction('summarize'))
-    else if (a === 'spotlight-ref') guardReviewNav(spotlightRef)
-    else if (a === 'settings') {
-      guardReviewNav(openSettingsDefault)
-    } else if (a === 'agenda') {
-      // Re-homed from the dropped Bar button to the tray → open the agenda panel.
-      guardReviewNav(() => {
-        setView('agenda')
-        setCollapsed(false)
-      })
-    }
-  }
-  useEffect(() => window.toto.onHotkey((a) => handlersRef.current(a)), [])
 
-  // Global Escape — the most-expected key on an overlay. Precedence, least to most destructive:
-  // cancel a live stream → close an open surface → collapse → hide the bar.
-  const escapeRef = useRef<() => void>(() => {})
-  escapeRef.current = (): void => {
-    void (async () => {
-      // An open ConfirmSheet owns Escape (capture phase) and cancels itself first. The Reader's ladder: a stream
-      // stops, then a field drops focus, then the Reader parks (the next explicit reveal restores its scroll).
-      // A live stream takes top priority (see the precedence comment above) — checked BEFORE the typing-blur
-      // branch below, because the ask input keeps focus after Enter-submit (submit clears its value but never
-      // blurs). Without this ordering the first Esc during a stream only drops focus/the caret and the answer
-      // keeps streaming; only a second Esc (once focus has moved off the input) would reach onStop().
-      if (ask.answer?.streaming || suggest.answer?.streaming) {
-        onStop()
-        return
-      }
-      // While typing, Escape just drops focus from the field — it should never collapse/hide the overlay.
-      const el = document.activeElement as HTMLElement | null
-      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
-        el.blur()
-        return
-      }
-      if (rightEdgeReaderShown) {
-        hideRightEdgeReader()
-        return
-      }
-      // From the minimized pill, Escape expands back to the full widget (the natural "back out" step).
-      if (minimized) {
-        unminimize()
-        return
-      }
-      if (view !== 'answer') {
-        // Leaving the post-meeting Review must not drag the recap into the idle widget answer slot, nor
-        // leave a past-meeting snapshot that would later be mistaken for the next live recap.
-        if (view === 'review') {
-          // Same gate Review's own in-panel exits (Resume / New meeting / Recent meetings) already run
-          // before navigating away from an unsaved recap edit — Escape was the one exit that could bypass
-          // it, since its only prior guard was activeElement being an INPUT/TEXTAREA (missed focus sitting
-          // on the Save/Cancel buttons, or anywhere else). Bail out and keep Review open if the user cancels.
-          if (!(await confirmReviewNavigation())) return
-          // Escaping a Review whose recap failed (or was cancelled) previously orphaned the transcript —
-          // it existed only in listen state and the next session start wiped it. Rescue it on the way
-          // out; idempotent via savedRef when the recap auto-save already landed. Past-meeting Reviews
-          // (pastMeeting set) are already on disk — only a LIVE session's review needs the rescue.
-          advanceMeetingSession(meetingSessionRef, 'leave')
-          if (!pastMeeting && listen.lines.length && !stopInProgress(meetingSessionRef.current)) {
-            const recapSnapshot = ask.cancel()
-            void persistAndRetireLiveMeeting(recapSnapshot)
-            liveRecapTargetRef.current = null
-          }
-          ask.clear()
-          suggest.clear()
-          // A past meeting opened from History returns there on Escape — matching the Review "Done" button's
-          // own onDone, which calls setView('history') for pastMeeting. A live session's just-ended Review has
-          // no "came from" surface to return to, so it falls through to the idle bar as before.
-          const returnTo = pastMeeting ? 'history' : 'answer'
-          setPastMeeting(null)
-          setView(returnTo)
-          return
-        }
-        setView('answer')
-      } else if (!collapsed) {
-        setCollapsed(true)
-      } else if (rightEdgePresentation) {
-        // A hidden right-edge window would reopen from the band; park it like the dock's Hide control.
-        closeRightEdgeDock()
-      } else {
-        void window.toto.hide()
-      }
-    })()
-  }
-  useEscapeKeyListener(escapeRef)
-  useSettingsShortcut(() => viewRef.current !== 'settings' && handlersRef.current('settings'))
-  useSettingsWindowMode(view)
-
-  useUpdateReadySubscription(setUpdateReady)
-
+  useGlobalHotkeys({
+    flushLiveMeeting,
+    settings,
+    auth,
+    ssoDismissed,
+    minimized,
+    unminimize,
+    guardReviewNav,
+    setView,
+    listen,
+    setCollapsed,
+    setFocusSignal,
+    rightEdgePresentation,
+    setRightEdgeReaderRequest,
+    rightEdgeDismissalLockRef,
+    setRightEdgeDockDismissed,
+    dispatchAutoHide,
+    reset,
+    toggleListen,
+    setCommandMicPanelOpen,
+    capture,
+    factCheck,
+    whatNext,
+    onQuickAction,
+    spotlightRef,
+    openSettingsDefault,
+    ask,
+    suggest,
+    onStop,
+    rightEdgeReaderShown,
+    hideRightEdgeReader,
+    view,
+    confirmReviewNavigation,
+    pastMeeting,
+    meetingSessionRef,
+    persistAndRetireLiveMeeting,
+    liveRecapTargetRef,
+    setPastMeeting,
+    closeRightEdgeDock,
+    collapsed,
+    viewRef,
+    setUpdateReady,
+  })
 
   // BrainView is reachable from two different entry points — Settings' "Intelligence dashboard" card and
   // RecallView/History's own Intelligence button — so remember which one was actually used and have its
@@ -2807,195 +2159,28 @@ export function App(): JSX.Element {
                   ? reviewBody
                   : answerBody
 
-  // A license-gate verdict is only ever pending when the gate itself is on (default off) — and
-  // settings.licenseGateEnabled is already known the moment `settings` resolves, so this adds no extra
-  // wait for the common case of an unlicensed build.
-  const licenseGatePending = licenseEnforced && licenseGate == null
-
-  // FITO-185-I: exclusive first-run must paint Act 1 (or at least the poster bed) WITHOUT waiting for
-  // settings/auth IPC. Missing settings ≡ onboarding not done (same fail-closed as main's
-  // onboardingExclusiveLive). Live settings replace provisional defaults when getSettings lands.
-  const onboardingBoot = isOnboardingBoot(settings)
-  const onboardingSettings = settings ?? provisionalOnboardingSettings()
-
-  // License gate — outranks SSO and onboarding below: a revoked or unlicensed device must learn that
-  // before it ever burns an SSO sign-in round trip (or sits behind onboarding). Only ever renders when
-  // the gate is on (settings.licenseGateEnabled) AND the verdict says this device isn't allowed to run.
-  if (DEMO == null && licenseEnforced && licenseGate && !licenseGate.allowed) {
-    return (
-      <div ref={setRoot} {...windowDrag} className="flex w-full flex-col gap-2 p-1.5">
-        <Panel>
-          <LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} />
-        </Panel>
-      </div>
-    )
-  }
-
-  // Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced
-  // (managed-config/env requireAuth, sticky-configured — see AuthStatus.enforced) and the user
-  // isn't signed in. First-run does not take this return: the lady paints first, and Next is
-  // what reaches Sign-to-Metis inside the tour, before a later scene can save. There is no Skip
-  // on that wall. A finished tour still hits this gate so a signed-out seat cannot use the app.
-  const signInRequired =
-    !ssoDismissed &&
-    settings?.microsoftAuth !== 'skipped' &&
-    !!auth.status &&
-    signInWallRequired({
-      configured: auth.status.configured,
-      enforced: auth.status.enforced,
-      signedIn: auth.status.signedIn,
-      microsoftAuth: settings?.microsoftAuth,
-      dismissed: ssoDismissed
-    })
-  const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
-    // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
-    // not supplied its Entra IDs. Main permits only the three bootstrap fields in this state.
-    if (view === 'settings') {
-      return (
-        <div ref={setRoot} {...windowDrag} className="flex h-full min-h-0 w-full flex-col gap-2 p-1.5">
-          <SettingsSheet>{settingsBody}</SettingsSheet>
-        </div>
-      )
-    }
-    return (
-      <div ref={setRoot} className="onboard-stage onboard-stage--portal-open onboard-exclusive-lock">
-        <div className="onboard-portal-content relative z-10 flex h-full min-h-0 w-full flex-col">
-          <SignInWall
-            status={status}
-            onSignIn={auth.signIn}
-            onDismiss={() => setSsoDismissed(true)}
-            onOpenSettings={() =>
-              openSettings('meetings', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
-            }
-          />
-        </div>
-      </div>
-    )
-  }
-  if (signInRequired && auth.status && DEMO == null && !onboardingBoot) return signInGate(auth.status)
-
-  // Onboarding gate FIRST (before the loading strip). Do not block Act 1 on settings==null / auth.
-  if (onboardingBoot && DEMO == null) {
-    // Auth has a bounded 15-second boot budget. Without this recovery surface, a failed final auth
-    // probe leaves Ready permanently disabled as “Checking…” even though the user has no way to retry.
-    // Keep onboarding fail-closed, but make recovery explicit and never expose the native error text.
-    if (auth.status === null && auth.bootError) {
-      return (
-        <div
-          ref={setRoot}
-          className="onboard-exclusive-lock flex h-full min-h-0 w-full items-center justify-center p-6"
-        >
-          <Panel>
-            <div className="flex max-w-sm flex-col items-center gap-3 px-4 py-5 text-center">
-              <h1 className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">
-                Métis needs to check access
-              </h1>
-              <p className="m-0 text-[12px] leading-snug text-[color:var(--color-ink-3)]">
-                Your setup is still here. Retry the secure access check, or reload Métis if it keeps failing.
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void auth.refresh()}
-                  className="no-drag focus-ring rounded-lg bg-[var(--color-accent)] px-3.5 py-1.5 text-[12px] font-medium text-white hover:brightness-110"
-                >
-                  Try again
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.location.reload()}
-                  className="no-drag focus-ring rounded-lg border border-white/15 px-3.5 py-1.5 text-[12px] font-medium text-[color:var(--color-ink)] hover:bg-white/[0.08]"
-                >
-                  Reload
-                </button>
-              </div>
-            </div>
-          </Panel>
-        </div>
-      )
-    }
-    if (view === 'settings' && settings) {
-      return (
-        <div ref={setRoot} className="onboard-exclusive-lock flex h-full min-h-0 w-full flex-col gap-2 p-1.5">
-          <SettingsSheet>{settingsBody}</SettingsSheet>
-        </div>
-      )
-    }
-    // Poster bed is always under #boot-bed / hero; sync OnboardingV2 so Suspense never masks a stalled chunk.
-    return (
-      <div ref={setRoot} className="onboard-stage onboard-stage--portal-open onboard-exclusive-lock">
-        <div className="onboard-portal-content relative z-10 flex h-full min-h-0 w-full flex-col">
-          <OnboardingV2
-            settings={onboardingSettings}
-            saveKey={saveKey}
-            recoverEncryptedProfile={recoverEncryptedProfile}
-            patch={patch}
-            onOpenAiSettings={() => openSettings('ai')}
-            onDone={() => void refresh()}
-            authReady={auth.status !== null}
-            signInRequired={Boolean(signInRequired)}
-            authStatus={auth.status}
-            onSignIn={auth.signIn}
-            onOpenSettings={() =>
-              openSettings('meetings', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
-            }
-          />
-        </div>
-      </div>
-    )
-  }
-
-  // Post-onboarding only: until auth (and optional license) resolve, slim loading strip — never an
-  // interactive bar. DEMO bypasses so screenshots still work. Exclusive Act 1 never reaches here.
-  // FITO-185-N: isOnboardingBoot already ORs ?exclusiveOnboarding=1 from main — belt keep strip off.
-  if (DEMO == null && !isOnboardingBoot(settings) && (auth.status == null || licenseGatePending)) {
-    // Boot load exhausted its retries without ever resolving (persistent getSettings/authStatus failure).
-    // Show an actionable card with a Reload instead of spinning forever.
-    if (bootError) {
-      return (
-        <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-          <div className="glass flex w-full flex-col gap-2 rounded-2xl px-4 py-3.5 text-center">
-            <span className="font-ui text-[13px] font-medium text-[color:var(--color-ink)]">Métis couldn’t start</span>
-            <span className="font-ui text-[11.5px] leading-snug text-[color:var(--color-ink-3)]">
-              {/* Attribute to whichever subsystem actually failed — settingsBootError takes priority in
-                  the ?? above, so mirror that same check here instead of hardcoding "settings" copy. */}
-              {settingsBootError ? 'Couldn’t load your settings.' : 'Couldn’t sign you in.'} {bootError}
-            </span>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="no-drag focus-ring mx-auto mt-0.5 rounded-lg bg-[var(--color-accent)] px-3.5 py-1.5 text-[12px] font-medium text-white hover:brightness-110"
-            >
-              Reload
-            </button>
-          </div>
-        </div>
-      )
-    }
-    if (bootSlow) {
-      return (
-        <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-          <div className="glass flex w-full items-center gap-2 rounded-full px-4 py-2">
-            <AgentStatus kind="loading" size="inline" caption />
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="no-drag focus-ring ml-auto rounded-lg bg-[var(--color-accent)] px-3 py-1 text-[12px] font-medium text-white hover:brightness-110"
-            >
-              Reload
-            </button>
-          </div>
-        </div>
-      )
-    }
-    return (
-      <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <div className="glass flex h-[38px] w-full items-center rounded-full px-4">
-          <AgentStatus kind="loading" size="inline" caption />
-        </div>
-      </div>
-    )
-  }
+  const gateView = renderAppGate({
+    licenseEnforced,
+    licenseGate,
+    recheckLicenseGate,
+    settings,
+    windowDrag,
+    setRoot,
+    ssoDismissed,
+    auth,
+    view,
+    settingsBody,
+    setSsoDismissed,
+    openSettings,
+    saveKey,
+    recoverEncryptedProfile,
+    patch,
+    refresh,
+    bootError,
+    settingsBootError,
+    bootSlow,
+  })
+  if (gateView) return gateView
 
   const panelOpen = (body != null && !collapsed) || DEMO != null
   // The collapse-chevron only has something to do when there's actual content behind it. Idle (no
@@ -3082,434 +2267,121 @@ export function App(): JSX.Element {
     ) : null
 
   return (
-    // Root drag is withheld while minimized: ControlPill arms its own drag, and both would double every move.
-    <div
-      ref={setRoot}
-      {...(minimized ? {} : windowDrag)}
-      // Auto-hide (MQA-274): enter reveals the bar from the peek strip, leave arms the grace collapse (reducer).
-      onMouseEnter={onOverlayPointerEnter}
-      onMouseLeave={onOverlayPointerLeave}
-      data-settings-surface={overlayShowsSettingsSheet(view, minimized) || undefined}
-      className={[
-        'relative flex w-full flex-col gap-2',
-        // Settings fills the 880×800 surface (without h-full its last rows clipped); circle rest must not keep
-        // h-full or the hug becomes a Settings-tall gray slab.
-        overlayShowsSettingsSheet(view, minimized) ? 'h-full min-h-0' : '',
-        // The absolutely positioned right-edge drawer needs its host to fill the 360×560 sidecar window.
-        rightEdgeDockVisible ? 'h-full min-h-0' : '',
-        // Stealth (contentProtection) paints a halo ~34px past the widget (.aw-hidden-rainbow) that the hugging
-        // window would clip into a flat band, so the transparent margin widens only while invisible; Settings is
-        // opaque glass and skips the 20px stealth pad.
-        overlayPeeked
-          ? 'p-0'
-          : rightEdgeDockVisible
-            ? 'p-0'
-            : overlayShowsSettingsSheet(view, minimized)
-              ? 'p-1.5'
-              : hiddenFromScreenShare(settings?.contentProtection) && !minimized
-                ? 'p-5 stealth-glow'
-                : 'p-1.5',
-        showListeningChrome ? 'listening' : ''
-      ].join(' ')}
-    >
-      <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
-      {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
-      <CommandProposalHost state={commandState} />
-      <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
-      <OverlayToasts
-        minimized={minimized}
-        updateReady={updateReady}
-        onDismissUpdate={() => setUpdateReady({ open: false })}
-        newMeetingToast={newMeetingToast}
-        onDismissNewMeeting={() => setNewMeetingToast(false)}
-        recoveredDraftCount={recoveredDraftCount}
-        onOpenRecoveredHistory={() => {
-          setRecoveredDraftCount(0)
-          setView('history')
-        }}
-        onDismissRecoveredDrafts={() => setRecoveredDraftCount(0)}
-        visibilityToast={visibilityToast}
-        onDismissVisibility={() => setVisibilityToast(null)}
-        openMeetingError={openMeetingError}
-        onDismissOpenMeetingError={() => setOpenMeetingError(null)}
-        operatorGateNotice={operatorGateNotice}
-        onDismissOperatorGate={() => setOperatorGateNotice(null)}
-        onListenRightsReady={() =>
-          rightsStart.runPending(
-            { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
-            listen.listening
-          )
-        }
-        {...consentListenProps(listen, showListeningChrome)}
-        lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
-        requireConsentIndicator={settings?.requireConsentIndicator ?? false}
-        consentReminderOpen={consentReminderOpen}
-        onConsentReminderOpenChange={(open) => { setConsentReminderOpen(open); if (open) void dropsMeetingStartGrant('consent-wait') }}
-        onDeclineConsent={() => { if (dropsMeetingStartGrant('decline')) setConsentReminderOpen(false) }}
-        onCancelConsent={() => { if (dropsMeetingStartGrant('cancel')) setConsentReminderOpen(false) }}
-        onDismissConsent={() => { if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false) }}
-        onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
-        onOpenShortcuts={() => openSettings('profile')}
-        onOpenSpeechSettings={() => openSettings('audio')}
-      />
-      <CoachEdgePublisher
-        coach={coach}
-        listening={listen.listening}
-        stopping={stopInProgress(meetingSessionRef.current)}
-        contentProtection={settings?.contentProtection ?? true}
-        onHideIt={() => void patch({ contentProtection: true })}
-      />
-      {showBarOrb ? (
-        <div className="flex w-full justify-center">
-          <ControlPill
-            orbMood={resolveOrbMood({
-              factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
-              thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
-            })}
-            listening={showListeningChrome}
-            degradedNote={listen.captureDegraded?.note ?? null}
-            onExpand={unminimize}
-            orbStyle={overlayOrbStyle}
-          />
-        </div>
-      ) : overlayPeeked && !rightEdgeDockVisible ? (
-        <OverlayPeek
-          rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
-          listening={!showListeningChrome ? 'off' : listen.captureDegraded ? 'degraded' : 'on'}
-          onReveal={revealOverlay}
-          stealth={hiddenFromScreenShare(settings?.contentProtection)}
-        />
-      ) : (
-        <>
-          {/* Hide/Island: overlay-spring. Bar Circle/Jarvis: circle-rest-spring only. While the Reader is up the
-              dock stays mounted but hidden (out of the tab order and the accessibility tree). */}
-          <div
-            hidden={rightEdgeReaderShown || undefined}
-            className={[
-              overlayIdle
-                ? overlaySpringClassName(overlaySpring, rightEdgePresentation ? 'right' : 'top')
-                : circleRestSpringClassName(circleRestSpring),
-              overlayIdle && !rightEdgePresentation
-                ? overlayHideParkedClassName(overlaySpring, overlaySurfaceRevealed, overlayRestsHidden(overlayLayout))
-                : '',
-              // The drawer's own position is absolute. Keep this animation host full-height too so
-              // percentage heights resolve to the 360×560 native sidecar rather than its empty flow box.
-              rightEdgeDockVisible ? 'h-full' : ''
-            ].join(' ')}
-            onAnimationEnd={(e) => {
-              if (e.target !== e.currentTarget) return
-              if (overlayIdle) {
-                if (overlaySpring === 'in') setOverlaySpring('settled')
-                if (overlaySpring === 'out' && !overlayRevealedRef.current) {
-                  parkCurrentOverlayAfterHide()
-                  setOverlaySpring('rest')
-                }
-                return
-              }
-              if (circleRestSpring === 'expand') setCircleRestSpring('idle')
-              if (circleRestSpring === 'collapse') commitCircleRestMinimize()
-            }}
-          >
-            {/* One dock element in one tree position, parked or revealed: flipping `open` never re-mounts it. */}
-            {rightEdgeDockVisible ? (
-              <RightEdgeSidecar
-                open={!overlayPeeked}
-                onOpen={revealOverlay}
-                onClose={closeRightEdgeDock}
-                canClose={rightEdgeDockVisible}
-                focusSignal={focusSignal}
-                commandState={commandState}
-                value={input}
-                onChange={setInput}
-                onSubmit={submit}
-                onStop={onStop}
-                onComposerActivity={rightEdge.noteComposerActivity}
-                onComposingChange={rightEdge.setComposing}
-                busy={capturing || ask.answer?.streaming === true || suggest.answer?.streaming === true}
-                stoppable={ask.answer?.streaming === true || suggest.answer?.streaming === true}
-                body={barBody}
-                listening={listen.listening}
-                paused={listen.paused}
-                startedAt={meetingStartRef.current}
-                pausedMs={meetingPauseRef.current.pausedMs}
-                pausedAt={meetingPauseRef.current.pausedAt}
-                onToggleListen={toggleListen}
-                onTogglePause={onTogglePause}
-                onTranscript={toggleTranscript}
-                transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                capturing={capturing}
-                onCapture={capture}
-                onOpenIntelligence={openIntelligenceDashboard}
-                onSpotlightRef={spotlightRef}
-                spotlightReady={spotlightRefReady}
-                onHistory={onBarHistory}
-                liveNotice={liveError}
-                onSettings={onBarSettings}
-                onOpenReader={openRightEdgeReader}
-                detailsAvailable={commandState.proposalId !== null || readerDetailErrors.length > 0}
-                readerStrings={rightEdgeCopy}
-              />
-            ) : rightEdgePresentation ? null : (
-              <Bar
-                value={input}
-                onChange={setInput}
-                onSubmit={submit}
-                onStop={onStop}
-                busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
-                listening={showListeningChrome}
-                onToggleListen={toggleListen}
-                paused={listen.paused}
-                captureDegraded={listen.captureDegraded}
-                captureHealth={listen.captureHealth}
-                noSpeechWarning={listen.noSpeechWarning}
-                recognizerStatus={listen.recognizerStatus}
-                onTogglePause={onTogglePause}
-                onCapture={capture}
-                capturing={capturing}
-                captureAccel={captureAccel}
-                mode={mode}
-                onSetMode={onSetMode}
-                hasAnswer={hasAnswer}
-                body={barBody}
-                onBack={hasAnswer ? clearAnswer : undefined}
-                screenCapturedAt={ctxCapturedAt}
-                onTranscript={toggleTranscript}
-                transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
-                customModes={settings?.customModes}
-                canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
-                thinkingOn={settings?.thinkingMode === 'always'}
-                onToggleThinking={onToggleThinking}
-                onSpotlightRef={spotlightRef}
-                spotlightReady={isSpotlightRefReady(
-                  settings?.hasKeys ?? {},
-                  settings?.dustWorkspaceId ?? '',
-                  settings?.providerModelsSpotlightRef ?? {},
-                  null
-                )}
-                onHistory={onBarHistory}
-                onSettings={onBarSettings}
-                onMinimize={onBarMinimize}
-                canMinimize={canMinimize}
-                orbStyle={overlayOrbStyle}
-                orbMood={resolveOrbMood({
-                  factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
-                  thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
-                })}
-                stealth={hiddenFromScreenShare(settings?.contentProtection)}
-                onToggleStealth={onToggleStealth}
-                stealthLocked={stealthLocked}
-                startedAt={meetingStartRef.current}
-                pausedMs={meetingPauseRef.current.pausedMs}
-                pausedAt={meetingPauseRef.current.pausedAt}
-                panelOpen={panelOpen}
-                onTogglePanel={onTogglePanel}
-                canTogglePanel={canTogglePanel}
-                focusSignal={focusSignal}
-              />
-            )}
-          </div>
-          {!overlayPeeked && commandMicPanelOpen && (
-            <CommandSpeechPanel
-              engineSelected={settings?.asrEngine === 'parakeet'}
-              onClose={() => setCommandMicPanelOpen(false)}
-            />
-          )}
-          {/* Main sized the window to readerRect before reporting the 'reader' surface; the Reader fades in. */}
-          {rightEdgeReaderShown && rightEdgeReaderKind !== null ? (
-            <RightEdgeReader
-              kind={rightEdgeReaderKind}
-              strings={rightEdgeCopy}
-              tone={readerTone}
-              onAttention={() => openRightEdgeReader('details')}
-              meeting={
-                showListeningChrome && meetingStartRef.current > 0
-                  ? {
-                      startedAt: meetingStartRef.current,
-                      paused: listen.paused,
-                      pausedMs: meetingPauseRef.current.pausedMs,
-                      pausedAt: meetingPauseRef.current.pausedAt
-                    }
-                  : null
-              }
-              consentDot={showListeningChrome}
-              onBack={leaveRightEdgeReader}
-              onHide={hideRightEdgeReader}
-              liveCount={listen.lines.length}
-              scrollMemory={rightEdgeReaderScroll}
-            >
-              <LazyPanel label={surfaceLabel(rightEdgeReaderKind)} frame="reader" contentKey={rightEdgeReaderKind}>
-                {rightEdgeReaderBody}
-              </LazyPanel>
-            </RightEdgeReader>
-          ) : null}
-          {/* The parked right-edge window is its rail: nothing but the dock above renders in it; the Reader
-              fills its window alone. */}
-          {overlayPeeked || rightEdgeReaderShown ? null : (
-            <>
-              {/* Quick actions render as their own row UNDER the whole bar (including its toolbar), only
-                  while a meeting is actively being listened to — clean bar with nothing under it at launch
-                  and after a meeting ends (Review screen), per Tony's ask. */}
-              {showWideMeetingChrome && (
-                <QuickActions
-                  onAction={onQuickAction}
-                  rainbowRing={settings?.quickActionsRainbow !== false}
-                  providerReady={settings?.providerReady ?? false}
-                />
-              )}
-              {/* Listen-engine status (offline/reconnecting/crash notes) — shown regardless of which view is
-                  active. Copilot already renders the same `listen.error` text inline among its chips, so skip
-                  it there to avoid showing the same note twice; every other view has no other place for it. */}
-              {showWideMeetingChrome && liveError && view !== 'copilot' && (
-                <div
-                  title={liveError ?? undefined}
-                  className="fade-up rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)] line-clamp-2"
-                >
-                  {liveError}
-                </div>
-              )}
-              {/* Opening a past meeting failed (recallRead ok:false) — shown regardless of view, since the
-                  click that triggered it can come from History, Settings' Mantu Intelligence list, or Review's
-                  own Recent-meetings/Related panel. Dismissible since it's a one-off, not a recurring status. */}
-              {openMeetingError && (
-                <div className="fade-up flex items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">
-                  <span className="line-clamp-2">{openMeetingError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setOpenMeetingError(null)}
-                    className="no-drag shrink-0 opacity-70 hover:opacity-100"
-                    aria-label="Dismiss"
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
-              {/* Writing a generated recap back to its .md was refused. The text itself is still on screen
-                  (recapGenTarget stays set), but it exists nowhere else — say so while the user can still act
-                  on it, instead of letting them navigate away and lose it. */}
-              {recapSaveError && (
-                <div className="fade-up flex items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] leading-snug text-[var(--color-danger)]">
-                  <span className="line-clamp-2">Couldn’t save this summary: {recapSaveError}</span>
-                  <button
-                    type="button"
-                    onClick={() => setRecapSaveError(null)}
-                    className="no-drag shrink-0 opacity-70 hover:opacity-100"
-                    aria-label="Dismiss"
-                  >
-                    ×
-                  </button>
-                </div>
-              )}
-              {/* MQA-053 / MQA-059: the ACTIVE provider's credential stopped working and cross-provider
-                  failover absorbed it, so the ask still returned a normal-looking answer. providerReady is
-                  derived from "a key string exists", never from whether that key works, so the CTA below
-                  cannot fire — and Settings goes on showing this provider as active with a key saved. Without
-                  this the degradation is permanent and silent: every later ask runs on a different vendor,
-                  at a different cost, over a different data path, and the user is never given the one fact
-                  that would let them fix it. Scoped to reasons the user must ACT on (a rejected credential,
-                  spent credit); a 60s rate limit or a session cap that resets itself is what "Backups &
-                  limits" already promises to ride out automatically, and nagging about those would train the
-                  user to ignore this. Not dismissible — it is a standing state, not an event, and it clears
-                  itself the moment that provider answers again or its key is changed. */}
-              {settings &&
-                view !== 'settings' &&
-                !showListeningChrome &&
-                (() => {
-                  const dead = (settings.unhealthyProviders ?? []).find(
-                    (u) => u.provider === settings.provider && (u.reason === 'auth' || u.reason === 'quota-exhausted')
-                  )
-                  if (!dead) return null
-                  const label = PROVIDERS[settings.provider]?.label ?? settings.provider
-                  const isCli = PROVIDERS[settings.provider]?.kind === 'cli'
-                  const what =
-                    dead.reason === 'quota-exhausted'
-                      ? `${label} is out of credit`
-                      : isCli
-                        ? `Your ${label} session was rejected`
-                        : `Your ${label} key was rejected`
-                  const remedy =
-                    dead.reason === 'quota-exhausted'
-                      ? 'Top it up or switch provider'
-                      : isCli
-                        ? 'Reconnect it'
-                        : 'Update it'
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => openSettings('ai', `${what}. Métis is answering with another provider meanwhile.`)}
-                      className="no-drag focus-ring fade-up flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-1.5 text-[11px] font-medium text-[color:var(--color-warn)]"
-                    >
-                      {what}. Métis is using another provider. {remedy} in Settings → AI.
-                    </button>
-                  )
-                })()}
-              {/* Wave 2 — one-shot failover chip (docs/PROVIDER-ROUTING-POLICY.md). Distinct from the standing
-                  dead-key banner above: this is an EVENT (primary hopped once), dismissible, and clears via
-                  dismissFailoverNotice so it never nags every poll. */}
-              {settings?.lastFailover &&
-                settings.lastFailover.at > failoverDismissedAt &&
-                view !== 'settings' &&
-                !showListeningChrome && (
-                  <FailoverChip hop={settings.lastFailover} onHide={setFailoverDismissedAt} refresh={refresh} />
-                )}
-              {/* Suppressed once the on-device safety net can answer: this CTA asks for an API key, and a user
-                  running Métis Local with no cloud provider does not need one — that install is finished, not
-                  half-configured. Telling them to "Add your Cloudflare API key" while the local model answers
-                  every question is the app contradicting itself. Same flag the requireProvider gate reads. */}
-              {settings &&
-                !rightEdgeDockVisible &&
-                !settings.providerReady &&
-                !settings.localFallbackReady &&
-                !nudgeExpired &&
-                view !== 'settings' &&
-                !showListeningChrome &&
-                (() => {
-                  const activeDef = PROVIDERS[settings.provider]
-                  // MQA-216: same three cases as requireProvider above, in the same order. Reading a saved key
-                  // as proof of an org policy made the CTA tell a Cloudflare user to "switch to an approved
-                  // provider" when all they were missing was the Worker URL their operator sends separately.
-                  const blockedByOrg =
-                    !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
-                  const needsEndpoint =
-                    requiresUserBaseUrl(settings.provider) && !providerBaseUrl(settings.provider, settings).trim()
-                  const cta =
-                    activeDef.kind === 'cli'
-                      ? `Connect ${activeDef.label} in Settings`
-                      : blockedByOrg
-                        ? 'Switch to an approved provider'
-                        : needsEndpoint
-                          ? `Add your ${activeDef.label} endpoint URL`
-                          : `Set up ${activeDef.label} in Settings`
-                  const notice = blockedByOrg
-                    ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
-                    : needsEndpoint
-                      ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
-                      : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
-                  return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
-                })()}
-              {isPanelBody &&
-                panelOpen &&
-                (overlayShowsSettingsSheet(
-                  view === 'settings' || DEMO === 'settings' ? 'settings' : view,
-                  minimized
-                ) ? (
-                  // Settings is its own self-contained panel — render directly under the bar (bar stays on top).
-                  <SettingsSheet className="flex min-h-0 flex-1 flex-col">{body}</SettingsSheet>
-                ) : (
-                  <Panel>
-                    <LazyPanel label={surfaceLabel(view)} frame="panel" contentKey={view}>
-                      {body}
-                    </LazyPanel>
-                  </Panel>
-                ))}
-            </>
-          )}
-        </>
-      )}
-      <VoiceActionsLayer
-        placement={rightEdgeDockVisible ? 'right-edge' : 'top-center'}
-        soundCues={settings?.soundCues ?? true}
-        hintsShown={settings?.voiceActions?.firstUseHintsShown ?? 0}
-      />
-    </div>
+    <BarContainer
+      setRoot={setRoot}
+      minimized={minimized}
+      windowDrag={windowDrag}
+      onOverlayPointerEnter={onOverlayPointerEnter}
+      onOverlayPointerLeave={onOverlayPointerLeave}
+      view={view}
+      rightEdgeDockVisible={rightEdgeDockVisible}
+      overlayPeeked={overlayPeeked}
+      settings={settings}
+      showListeningChrome={showListeningChrome}
+      navigationGuard={navigationGuard}
+      navigationGuardRequest={navigationGuardRequest}
+      commandState={commandState}
+      cloudConsentFlow={cloudConsentFlow}
+      startListen={startListen}
+      updateReady={updateReady}
+      setUpdateReady={setUpdateReady}
+      newMeetingToast={newMeetingToast}
+      setNewMeetingToast={setNewMeetingToast}
+      recoveredDraftCount={recoveredDraftCount}
+      setRecoveredDraftCount={setRecoveredDraftCount}
+      setView={setView}
+      visibilityToast={visibilityToast}
+      setVisibilityToast={setVisibilityToast}
+      openMeetingError={openMeetingError}
+      setOpenMeetingError={setOpenMeetingError}
+      operatorGateNotice={operatorGateNotice}
+      setOperatorGateNotice={setOperatorGateNotice}
+      rightsStart={rightsStart}
+      toggleListen={toggleListen}
+      newMeeting={newMeeting}
+      resumePastMeeting={resumePastMeeting}
+      listen={listen}
+      consentReminderOpen={consentReminderOpen}
+      setConsentReminderOpen={setConsentReminderOpen}
+      patch={patch}
+      openSettings={openSettings}
+      coach={coach}
+      meetingSessionRef={meetingSessionRef}
+      showBarOrb={showBarOrb}
+      ask={ask}
+      suggest={suggest}
+      unminimize={unminimize}
+      overlayOrbStyle={overlayOrbStyle}
+      overlayLayout={overlayLayout}
+      revealOverlay={revealOverlay}
+      rightEdgeReaderShown={rightEdgeReaderShown}
+      overlayIdle={overlayIdle}
+      overlaySpring={overlaySpring}
+      rightEdgePresentation={rightEdgePresentation}
+      circleRestSpring={circleRestSpring}
+      overlaySurfaceRevealed={overlaySurfaceRevealed}
+      setOverlaySpring={setOverlaySpring}
+      overlayRevealedRef={overlayRevealedRef}
+      parkCurrentOverlayAfterHide={parkCurrentOverlayAfterHide}
+      setCircleRestSpring={setCircleRestSpring}
+      commitCircleRestMinimize={commitCircleRestMinimize}
+      closeRightEdgeDock={closeRightEdgeDock}
+      focusSignal={focusSignal}
+      input={input}
+      setInput={setInput}
+      submit={submit}
+      onStop={onStop}
+      rightEdge={rightEdge}
+      capturing={capturing}
+      barBody={barBody}
+      meetingStartRef={meetingStartRef}
+      meetingPauseRef={meetingPauseRef}
+      onTogglePause={onTogglePause}
+      toggleTranscript={toggleTranscript}
+      collapsed={collapsed}
+      transcriptShown={transcriptShown}
+      capture={capture}
+      openIntelligenceDashboard={openIntelligenceDashboard}
+      spotlightRef={spotlightRef}
+      spotlightRefReady={spotlightRefReady}
+      onBarHistory={onBarHistory}
+      liveError={liveError}
+      onBarSettings={onBarSettings}
+      openRightEdgeReader={openRightEdgeReader}
+      readerDetailErrors={readerDetailErrors}
+      rightEdgeCopy={rightEdgeCopy}
+      setCommandMicPanelOpen={setCommandMicPanelOpen}
+      commandMicPanelOpen={commandMicPanelOpen}
+      rightEdgeReaderKind={rightEdgeReaderKind}
+      readerTone={readerTone}
+      leaveRightEdgeReader={leaveRightEdgeReader}
+      hideRightEdgeReader={hideRightEdgeReader}
+      rightEdgeReaderScroll={rightEdgeReaderScroll}
+      rightEdgeReaderBody={rightEdgeReaderBody}
+      showWideMeetingChrome={showWideMeetingChrome}
+      onQuickAction={onQuickAction}
+      recapSaveError={recapSaveError}
+      setRecapSaveError={setRecapSaveError}
+      failoverDismissedAt={failoverDismissedAt}
+      setFailoverDismissedAt={setFailoverDismissedAt}
+      refresh={refresh}
+      nudgeExpired={nudgeExpired}
+      isPanelBody={isPanelBody}
+      panelOpen={panelOpen}
+      body={body}
+      captureAccel={captureAccel}
+      mode={mode}
+      onSetMode={onSetMode}
+      hasAnswer={hasAnswer}
+      clearAnswer={clearAnswer}
+      ctxCapturedAt={ctxCapturedAt}
+      onToggleThinking={onToggleThinking}
+      onBarMinimize={onBarMinimize}
+      canMinimize={canMinimize}
+      onToggleStealth={onToggleStealth}
+      onTogglePanel={onTogglePanel}
+      stealthLocked={stealthLocked}
+      canTogglePanel={canTogglePanel}
+    />
   )
 }
