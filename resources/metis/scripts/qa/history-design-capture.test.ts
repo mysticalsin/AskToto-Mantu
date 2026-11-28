@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '../../src/shared/ipc'
 import { HISTORY_DEGRADED_MS as RENDERER_DEGRADED_MS } from '../../src/renderer/src/components/history/list-status'
-import { NOT_DOWNLOADED_TEXT, UNAVAILABLE_TEXT } from '../../src/renderer/src/components/history/hydration'
+import { UNAVAILABLE_TEXT } from '../../src/renderer/src/components/history/hydration'
 import {
   captureReachedState,
   driveState,
@@ -118,7 +118,7 @@ describe('History design matrix (M2-0032)', () => {
     ])
     const names = (id: string) =>
       HISTORY_DESIGN_STATES.find((s) => s.id === id)!.roles.map((r) => ('name' in r ? r.name : undefined))
-    expect(names('not-downloaded')).toContain(NOT_DOWNLOADED_TEXT)
+    expect(names('not-downloaded')).toContain('not downloaded')
     expect(names('unavailable')).toContain(UNAVAILABLE_TEXT)
   })
 
@@ -1001,7 +1001,7 @@ describe('one capture (judgeCapture) and the report verdict (designVerdict)', ()
     const noIcon = roles.map((role) => (role.role === 'img' ? { ...role, found: false } : role))
     expect(
       judgeCapture({ state: notDownloaded, variant: dark, collected, roles: noIcon, tabOrder, drive: {} }).missingRoles
-    ).toEqual([{ role: 'img', name: NOT_DOWNLOADED_TEXT, text: undefined }])
+    ).toEqual([{ role: 'img', name: 'not downloaded', text: undefined }])
     const unreachable = judgeCapture({ state: notDownloaded, variant: dark, collected, roles, tabOrder: [], drive: {} })
     expect(unreachable.verdict).toBe('FAIL')
     expect(unreachable.missingKeyboard).toHaveLength(1)

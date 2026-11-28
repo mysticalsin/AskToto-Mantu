@@ -77,6 +77,7 @@ export const MeetingRow = memo(function MeetingRow({
   indexStatus,
   indexError,
   hydration,
+  meetingsFolder = null,
   onSelect,
   onOpen,
   onDownload,
@@ -110,6 +111,8 @@ export const MeetingRow = memo(function MeetingRow({
    *  ingestStatus above), shown as the failed dot's tooltip. Null when unknown/not failed. */
   indexError: string | null
   hydration: RowHydration | undefined // this row's explicit-open download (useRecallHydration), if any
+  /** The folder this list is reading. OneDrive is named only when the path is one. */
+  meetingsFolder?: string | null
   onSelect: (file: string) => void
   onOpen: (file: string) => void
   /** The explicit open of a cloud-only row (its Download/Retry action or a double-click) — see openOnRow. */
@@ -178,7 +181,7 @@ export const MeetingRow = memo(function MeetingRow({
               onDoubleClick={() => (m.notDownloaded ? onDownload : onOpen)(m.file)}
               className="no-drag focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
             >
-              <RowIcon meeting={m} />
+              <RowIcon meeting={m} meetingsFolder={meetingsFolder} />
               {/* T6 6d: smallest-possible Mantu Intelligence indicator — a dot, color is state (never
                   color alone; title carries the text for pointer users, aria-label for assistive tech —
                   it must exist in the accessibility tree, not be aria-hidden decoration). */}
@@ -211,7 +214,7 @@ export const MeetingRow = memo(function MeetingRow({
                 </span>
               )}
 
-              <RowStatusChip meeting={m} hydration={hydration} />
+              <RowStatusChip meeting={m} hydration={hydration} meetingsFolder={meetingsFolder} />
 
               {/* Analyzing badge */}
               {isActive && (
@@ -893,6 +896,7 @@ export function RecallView({
                     indexStatus={meetingIndexStatus(m.file, ingestStatus)}
                     indexError={ingestStatus?.errors.get(m.file) ?? null}
                     hydration={hydrations[m.file]}
+                    meetingsFolder={meetingsFolder}
                     onSelect={selectFile}
                     onOpen={openMeeting}
                     onDownload={downloadMeeting}

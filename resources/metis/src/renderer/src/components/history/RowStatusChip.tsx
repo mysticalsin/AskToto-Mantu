@@ -4,7 +4,7 @@ import type { MeetingSummary } from '@shared/ipc'
 import {
   applyHydration,
   rowStatus,
-  NOT_DOWNLOADED_TEXT,
+  notDownloadedLabel,
   UNAVAILABLE_TEXT,
   type Hydrations,
   type RowFlags,
@@ -37,12 +37,14 @@ export function useRecallHydration(onDone: () => void): Hydrations {
 /** A History row's status chip: Downloading… / Download failed / Not downloaded / Unavailable / Locked, or nothing. */
 export function RowStatusChip({
   meeting,
-  hydration
+  hydration,
+  meetingsFolder = null
 }: {
   meeting: RowFlags
   hydration: RowHydration | undefined
+  meetingsFolder?: string | null
 }): JSX.Element | null {
-  const status = rowStatus(meeting, hydration)
+  const status = rowStatus(meeting, hydration, meetingsFolder)
   if (!status) return null
   return (
     <span
@@ -57,9 +59,17 @@ export function RowStatusChip({
 
 /** A History row's leading icon. The cloud-only and unreadable rows name their state to assistive tech, so
  *  a screen reader hears it before the title; a plain meeting's icon is decoration. */
-export function RowIcon({ meeting }: { meeting: RowFlags }): JSX.Element {
+export function RowIcon({
+  meeting,
+  meetingsFolder = null
+}: {
+  meeting: RowFlags
+  meetingsFolder?: string | null
+}): JSX.Element {
   const className = 'shrink-0 text-[color:var(--color-ink-3)]'
-  if (meeting.notDownloaded) return <Cloud size={12} className={className} role="img" aria-label={NOT_DOWNLOADED_TEXT} />
+  if (meeting.notDownloaded) {
+    return <Cloud size={12} className={className} role="img" aria-label={notDownloadedLabel(meetingsFolder)} />
+  }
   if (meeting.unavailable) return <CloudOff size={12} className={className} role="img" aria-label={UNAVAILABLE_TEXT} />
   if (meeting.locked) return <Lock size={12} className={className} role="img" aria-label="Encrypted, can't be opened on this device" />
   return <FileText size={12} className={className} />

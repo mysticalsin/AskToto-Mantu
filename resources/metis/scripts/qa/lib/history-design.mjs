@@ -107,7 +107,7 @@ export const HISTORY_DESIGN_STATES = Object.freeze([
     title: "Row 'In OneDrive, not downloaded' with its explicit Download action",
     list: 'rows+notDownloaded',
     roles: [
-      { role: 'img', name: 'In OneDrive, not downloaded' },
+      { role: 'img', name: 'not downloaded' },
       { role: 'button', name: DOWNLOAD_ACTION }
     ],
     keyboard: [DOWNLOAD_ACTION]

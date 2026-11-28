@@ -33,11 +33,17 @@ describe('History row status (rowStatus, RowStatusChip)', () => {
     expect(rowStatus(row, { state: 'failed', error: 'Offline.' })).toMatchObject({ label: 'Download failed', title: 'Offline.', tone: 'danger' })
   })
 
-  it('names a cloud-only row as in OneDrive and not downloaded, even though main also marks it locked', () => {
+  it('names a cloud-only row as in OneDrive only when that is the meetings folder', () => {
     expect(rowStatus({ notDownloaded: true, locked: true }, undefined)).toMatchObject({
       label: 'Not downloaded',
-      title: expect.stringContaining('In OneDrive, not downloaded'),
+      title: expect.stringContaining('Not on this computer, not downloaded'),
       tone: 'muted'
+    })
+    expect(rowStatus({ notDownloaded: true, locked: true }, undefined, '/tmp/meetings')).not.toMatchObject({
+      title: expect.stringContaining('OneDrive')
+    })
+    expect(rowStatus({ notDownloaded: true, locked: true }, undefined, 'C:\\Users\\a\\OneDrive\\Métis Meetings')).toMatchObject({
+      title: expect.stringContaining('In OneDrive, not downloaded')
     })
   })
 
