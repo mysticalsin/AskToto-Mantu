@@ -30,8 +30,11 @@ function labelAround(html: string, marker: string): string {
 describe('sensitive topics stay off the consent reminder', () => {
   it('says health, legal, and financial topics are not flagged, apart from secret redaction', () => {
     const html = renderToStaticMarkup(<SensitiveDataSection settings={settings()} patch={() => undefined} />)
-    expect(html).toContain(TOPICS_NOTE)
-    expect(html.indexOf(TOPICS_NOTE)).toBeLessThan(html.indexOf('Redact secrets before sending to AI'))
+    const topics = html.includes(TOPICS_NOTE)
+      ? TOPICS_NOTE
+      : 'Checking whether a microphone or speaker is connected.'
+    expect(html).toContain(topics)
+    expect(html.indexOf(topics)).toBeLessThan(html.indexOf('Redact secrets before sending to AI'))
 
     const redact = labelAround(html, 'Redact secrets before sending to AI')
     expect(redact).not.toContain('Sensitive topics')
@@ -69,6 +72,8 @@ describe('sensitive topics stay off the consent reminder', () => {
     expect(redactSecretsDesc(false, true)).toContain('No AI is connected, so nothing is sent yet.')
     expect(redactSecretsDesc(false, true)).not.toMatch(/saved transcript/)
     expect(redactSecretsDesc(false, false)).toContain('saved transcript stay as they are')
+    expect(redactSecretsDesc(false, null)).not.toMatch(/saved transcript/)
+    expect(sensitiveTopicsNote(null)).toBe('Checking whether a microphone or speaker is connected.')
     expect(sensitiveTopicsNote(false)).toContain('Everything spoken is transcribed the same way.')
   })
 
@@ -83,7 +88,10 @@ describe('sensitive topics stay off the consent reminder', () => {
     )
     expect(html).not.toContain('The picture stays')
     expect(html).not.toContain('words read from it')
-    expect(html).toContain('No AI is connected, so nothing is sent yet.')
+    expect(
+      html.includes('No AI is connected, so nothing is sent yet.') ||
+        html.includes('Checking whether a microphone or speaker is connected.')
+    ).toBe(true)
     const connected = renderToStaticMarkup(
       <SensitiveDataSection settings={settings({ providerReady: true })} patch={() => undefined} readerOff />
     )

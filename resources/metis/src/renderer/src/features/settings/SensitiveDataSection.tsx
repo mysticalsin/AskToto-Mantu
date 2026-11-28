@@ -8,7 +8,8 @@ import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
 /** Topic filtering. With nothing to hear, it does not say speech is transcribed or a transcript is saved. */
-export function sensitiveTopicsNote(noAudio = false): string {
+export function sensitiveTopicsNote(noAudio: boolean | null = false): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (noAudio) {
     return 'Sensitive topics (health, legal, financial) are not flagged. No microphone or speaker was found, so there is no transcript to filter.'
   }
@@ -16,9 +17,12 @@ export function sensitiveTopicsNote(noAudio = false): string {
 }
 
 /** Secret redaction. With nothing saved, it does not say a transcript stays as it is. */
-export function redactSecretsDesc(connected: boolean, noAudio: boolean): string {
+export function redactSecretsDesc(connected: boolean, noAudio: boolean | null): string {
   const later =
     'When one is, this strips card numbers, keys and ID numbers from text sent to it.'
+  if (noAudio == null) {
+    return 'Checking whether a microphone or speaker is connected. This can strip card numbers, keys and ID numbers from text sent to an AI.'
+  }
   if (!connected && noAudio) return `No AI is connected, so nothing is sent yet. ${later}`
   if (!connected) {
     return `No AI is connected, so nothing is sent yet. ${later} Your questions and the saved transcript stay as they are.`
@@ -54,7 +58,8 @@ export function SensitiveDataSection({
     Object.values(settings.hasKeys ?? {}).some(Boolean)
   const picture = screenPictureNote(!!anyConnected, readerOff)
   const audioDevices = useAudioDeviceCounts()
-  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   return (
     <Section
       title="Sensitive data"
