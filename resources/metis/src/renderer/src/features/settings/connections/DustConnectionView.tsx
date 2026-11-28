@@ -45,6 +45,11 @@ function flowView(props: DustConnectionViewProps): JSX.Element | null {
         <p aria-label="Confirmation code" className="font-medium">
           {phase.userCode}
         </p>
+        {phase.verificationUri ? (
+          <p className="m-0 break-all text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            If the browser did not open the page, copy this address: {phase.verificationUri}
+          </p>
+        ) : null}
         <button type="button" className={quietClass} onClick={props.onCancel}>
           Cancel
         </button>
