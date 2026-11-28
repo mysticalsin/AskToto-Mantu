@@ -317,7 +317,6 @@ import { parseOverlayPlacement, type OverlayPlacement } from '@shared/overlay-pl
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 
 // --- Speaker session ownership (Task 7-P2b) ---
-
 // Lazy Speaker Intelligence: building it probes sherpa + the embedding model, so defer until a session needs it.
 let speakerIdInstance: SpeakerId | null = null
 function getSpeakerId(): SpeakerId {
@@ -600,6 +599,7 @@ import {
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
 import { registerQuitIpc } from './ipc/quit-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
+import { portableShortcutIo, portableToastShortcut, toastAppUserModelId } from './windows-toast-identity'
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
 import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-main'
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
@@ -9082,7 +9082,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
   app
     .whenReady()
     .then(async () => {
+      if (process.platform === 'win32') app.setAppUserModelId(toastAppUserModelId(QA_IDENTITY_BUILD))
       await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
+      if (process.platform === 'win32') {
+        await portableToastShortcut(toastAppUserModelId(QA_IDENTITY_BUILD), portableShortcutIo(app, shell, mainLog))
+      }
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
       const { packageRuntimeContract, verifiedPackageContract } = await prepareSpeechPackRuntime(
         resourcesRoot,
@@ -9251,11 +9255,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
         void runAsMaintenance(warmLocalIfReady)
       }
-      // Windows toast attribution: a process's AppUserModelID must match the installed shortcut's AUMID
-      // (electron-builder sets it to appId) or Windows silently drops native Notifications — which breaks
-      // the meeting-reminder toast for portable-build and launch-at-login users (no shortcut in the launch
-      // path). Set it to the exact appId, before createTray/createWindow/any Notification.
-      if (process.platform === 'win32') app.setAppUserModelId('com.mantu.asktoto')
+      // Windows toast attribution: the id is set at the start of whenReady, before either window.
       // Windows CreateProcess searches the current working directory for a bare-name child executable
       // before it searches PATH — if AskToto is ever launched from an attacker-writable cwd, a planted
       // binary (uv/python/npm/where/tar/cmd, etc.) could get executed by any later spawn. Move cwd to our
