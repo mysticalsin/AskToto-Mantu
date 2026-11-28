@@ -19,7 +19,14 @@ function render(enabled: boolean): string {
       dictation: { ...DEFAULT_DICTATION_SETTINGS, enabled }
     }
   } as unknown as PublicSettings
-  return renderToStaticMarkup(createElement(DictationSection, { settings, patch: () => undefined, windows: false }))
+  return renderToStaticMarkup(
+    createElement(DictationSection, {
+      settings,
+      patch: () => undefined,
+      windows: false,
+      audioInputs: 1
+    })
+  )
 }
 
 const MIC = 'No microphone was found, so dictation cannot hear you.'
@@ -78,6 +85,13 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain('Off until you turn it on.')
     expect(html).not.toContain('Your words appear')
     expect(html).toContain('They wait until a microphone is connected.')
+    expect(html).not.toContain('when it listens and when it types')
+  })
+
+  it('does not say dictation types words before the microphone list is known', () => {
+    const html = renderWith({ enabled: true })
+    expect(html).toContain('Checking whether a microphone is connected.')
+    expect(html).not.toContain('types your words')
     expect(html).not.toContain('when it listens and when it types')
   })
 

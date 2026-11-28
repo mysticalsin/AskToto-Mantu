@@ -77,8 +77,11 @@ export function DictationSection({
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive))
   const managed = settings.managedKeys?.includes('voiceActions') === true
   const audioDevices = useAudioDeviceCounts()
-  const inputs = audioInputs ?? audioDevices?.input
-  const noMic = inputs === 0
+  const inputs = audioInputs ?? (audioDevices == null ? undefined : audioDevices.input)
+  const micKnown = audioInputs != null || audioDevices != null
+  const noMic = micKnown && inputs === 0
+  const micUnknown = !micKnown
+  const quiet = noMic || micUnknown
   const brokerReady = dictationBrokerConfigured(settings.brokerSpeech)
   const handy = status?.handy === true
   const outputs = audioOutputs ?? audioDevices?.output
@@ -93,7 +96,7 @@ export function DictationSection({
   const subDisabled = managed || !on
   const dictationOff = !on && !managed && !cloudOnly
   // A missing microphone is already the section error. The off-reason line is for a choice the person can make.
-  const dictationOffReasonId = dictationOff && !noMic ? 'dictation-off-reason' : undefined
+  const dictationOffReasonId = dictationOff && !quiet ? 'dictation-off-reason' : undefined
   const clash = chordsClash(chord, holdChord)
   const testBlock: DictationTestBlock = noMic
     ? 'microphone'
@@ -135,13 +138,13 @@ export function DictationSection({
     <>
       <ToggleRow
         label={DICTATION_COPY.toggleLabel}
-        desc={noMic ? undefined : handy ? DICTATION_COPY.handyDesc : DICTATION_COPY.toggleDesc}
-        on={noMic ? false : on}
+        desc={quiet ? undefined : handy ? DICTATION_COPY.handyDesc : DICTATION_COPY.toggleDesc}
+        on={quiet ? false : on}
         onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, enabled: v } } })}
-        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || noMic}
+        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || quiet}
         managedChip={managed}
       >
-        {preview && !noMic && (
+        {preview && !quiet && (
           <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
             <span className={managedChipCls}>Preview</span>
             <span>{DICTATION_COPY.preview}</span>
@@ -150,7 +153,7 @@ export function DictationSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{DICTATION_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.cloudOnly}</Notice>}
-      {!brokerReady && !noMic && !handy && (
+      {!brokerReady && !quiet && !handy && (
         <div data-dictation-broker="missing">
           <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.brokerMissing}</Notice>
         </div>
@@ -174,7 +177,7 @@ export function DictationSection({
             {DICTATION_OFF_REASON}
           </p>
         ) : null}
-        {noMic ? null : (
+        {quiet ? null : (
         <HoldChordRecorder
           tokens={chord}
           defaultTokens={DEFAULT_DICTATION_SETTINGS.chord[chordKey]}
@@ -188,7 +191,7 @@ export function DictationSection({
         )}
         {clash && on && <Notice icon={<AlertCircle size={12} aria-hidden />}>{DICTATION_COPY.clash}</Notice>}
 
-        {noMic ? null : (
+        {quiet ? null : (
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label htmlFor="dictation-language" className="text-[13px] text-[color:var(--cl-foreground)]">
             {DICTATION_COPY.languageLabel}
@@ -215,7 +218,7 @@ export function DictationSection({
         </div>
         )}
 
-        {noMic ? null : (
+        {quiet ? null : (
           <ToggleRow
             label={DICTATION_COPY.toggleModeLabel}
             desc={DICTATION_COPY.toggleModeDesc}
@@ -226,7 +229,7 @@ export function DictationSection({
             managedChip={managed}
           />
         )}
-        {noMic ? null : (
+        {quiet ? null : (
           <ToggleRow
             label={DICTATION_COPY.keepWarmLabel}
             desc={DICTATION_COPY.keepWarmDesc}
@@ -250,13 +253,13 @@ export function DictationSection({
         )}
         <ToggleRow
           label={DICTATION_COPY.rememberLabel}
-          desc={noMic ? undefined : DICTATION_COPY.rememberDesc}
-          on={noMic ? false : dictation.rememberText === true}
+          desc={quiet ? undefined : DICTATION_COPY.rememberDesc}
+          on={quiet ? false : dictation.rememberText === true}
           onChange={(v) => {
-            if (noMic) return
+            if (quiet) return
             void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })
           }}
-          disabled={settings.managedKeys.includes('voiceActions') || !on || noMic}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || quiet}
           describedBy={noMic ? undefined : dictationOffReasonId}
           managedChip={managed}
         >
@@ -267,15 +270,15 @@ export function DictationSection({
           ) : null}
         </ToggleRow>
 
-        <MyWords disabled={false} noMic={noMic} />
+        {micUnknown ? null : <MyWords disabled={false} noMic={noMic} />}
         <DictationHistory
           remember={dictation.rememberText === true}
           refreshKey={status?.state ?? ''}
           disabled={false}
-          noMic={noMic}
+          noMic={quiet}
         />
 
-        {mac && !noMic && (
+        {mac && !quiet && (
           <div className="flex flex-col gap-1.5 px-1 py-1">
             <label htmlFor="dictation-insert-mode" className="text-[13px] text-[color:var(--cl-foreground)]">
               {DICTATION_COPY.insertLabel}
@@ -299,7 +302,7 @@ export function DictationSection({
           </div>
         )}
 
-        {mac && !noMic && (
+        {mac && !quiet && (
           <PasteInApps
             apps={dictation.pasteInApps ?? []}
             disabled={subDisabled}
@@ -381,6 +384,16 @@ export function DictationSection({
   )
 
   // A missing microphone is an error, so that sentence stays visible. The hold-to-talk line is how-to copy, so it is not a notice.
+  if (micUnknown) {
+    return (
+      <Section title={DICTATION_COPY.title} icon={Keyboard}>
+        <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+          Checking whether a microphone is connected.
+        </p>
+      </Section>
+    )
+  }
+
   if (noMic) {
     return (
       <Section
