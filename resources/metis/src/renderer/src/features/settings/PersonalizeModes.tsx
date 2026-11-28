@@ -533,7 +533,14 @@ export function PersonalizeModes({
             {overflowOpen && (
               <div className="absolute right-0 top-8 z-20 min-w-[180px] rounded-[10px] border border-[var(--cl-border)] bg-[var(--settings-sheet-bg)] shadow-lg">
                 {isBuiltinSelected ? (
+                  (settings.modePrompts[safeSelected] ?? '').trim() === '' &&
+                  (settings.contextDocs[safeSelected]?.length ?? 0) === 0 ? (
+                    <p className="m-0 px-3 py-2 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Nothing to change for this mode.
+                    </p>
+                  ) : (
                   <>
+                    {(settings.modePrompts[safeSelected] ?? '').trim() !== '' ? (
                     <button
                       type="button"
                       onClick={resetBuiltinPrompt}
@@ -543,7 +550,9 @@ export function PersonalizeModes({
                       <RotateCcw size={12} className="mr-2 inline" />
                       Reset prompt to default
                     </button>
-                    {confirmClear ? (
+                    ) : null}
+                    {(settings.contextDocs[safeSelected]?.length ?? 0) > 0 ? (
+                      confirmClear ? (
                       <div className="flex items-center gap-1 px-3 py-2 rounded-b-[10px]">
                         <button
                           type="button"
@@ -560,7 +569,7 @@ export function PersonalizeModes({
                           Cancel
                         </button>
                       </div>
-                    ) : (
+                      ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmClear(true)}
@@ -570,8 +579,10 @@ export function PersonalizeModes({
                         <Trash size={12} className="mr-2 inline" />
                         Clear context files
                       </button>
-                    )}
+                      )
+                    ) : null}
                   </>
+                  )
                 ) : (
                   <>
                     <button
