@@ -1,4 +1,6 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
+import { listenDeviceBlock } from './lib/listen-tool-hint'
+import { useAudioDeviceCounts } from './components/CaptureRightRow'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import {
   askPlaceholder,
@@ -1397,11 +1399,18 @@ export function App(): JSX.Element {
     void listen.setLanguage(settings?.asrLanguage ?? 'auto')
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
+  const audioDevices = useAudioDeviceCounts()
   const startListen = useCallback(
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
       if (noticeIfBlocked(listenGate(auth.status), setOperatorGateNotice)) return
+      const sourceForDevices = settings?.audioSource ?? 'both'
+      const deviceBlock = listenDeviceBlock(sourceForDevices, audioDevices)
+      if (deviceBlock) {
+        setOperatorGateNotice(deviceBlock)
+        return
+      }
       const refusal = listenOperatorGateNotice(settings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)
@@ -1497,6 +1506,7 @@ export function App(): JSX.Element {
       coaching.clear,
       booking.clear,
       settings?.audioSource,
+      audioDevices,
       settings?.asrQuality,
       settings?.asrEngine,
       settings?.asrLanguage,
