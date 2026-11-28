@@ -2,7 +2,7 @@ import { createElement, isValidElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import type { CaptureRightRow as Row } from '@shared/capture-rights'
-import { CaptureRightRowView, CaptureRightsList, type GrantedRowActions } from './CaptureRightRow'
+import { CaptureRightRowView, CaptureRightsList, showCaptureRightMacHelp, type GrantedRowActions } from './CaptureRightRow'
 import { setupReportForRow } from './OnboardingCaptureRight'
 
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1])
@@ -16,6 +16,23 @@ const row = (over: Partial<Row>): Row => ({
   buttonLabel: 'Open System Settings',
   hint: 'Turn on Métis, then come back.',
   ...over
+})
+
+describe('showCaptureRightMacHelp', () => {
+  it('shows the Mac list hint only after two misses on a Mac screen or meeting-audio row', () => {
+    expect(
+      showCaptureRightMacHelp({ platform: 'mac', status: 'needs-ok', kind: 'screen', tries: 2 })
+    ).toBe(true)
+    expect(
+      showCaptureRightMacHelp({ platform: 'mac', status: 'needs-ok', kind: 'meetingAudio', tries: 1 })
+    ).toBe(false)
+    expect(
+      showCaptureRightMacHelp({ platform: 'linux', status: 'needs-ok', kind: 'screen', tries: 2 })
+    ).toBe(false)
+    expect(
+      showCaptureRightMacHelp({ platform: 'windows', status: 'needs-ok', kind: 'meetingAudio', tries: 3 })
+    ).toBe(false)
+  })
 })
 
 describe('CaptureRightRowView', () => {

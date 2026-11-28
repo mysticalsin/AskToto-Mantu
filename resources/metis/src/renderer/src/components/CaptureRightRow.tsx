@@ -92,6 +92,19 @@ export interface CaptureRightHelp {
 }
 const HELP_AFTER_TRIES = 2
 
+/** The list hint is a Mac privacy pane. Windows and Linux have no such list to add the app to. */
+export function showCaptureRightMacHelp(input: {
+  platform: 'mac' | 'windows' | 'linux'
+  status: CaptureRightRow['status']
+  kind: CaptureRightRow['kind']
+  tries: number
+}): boolean {
+  if (input.platform !== 'mac') return false
+  if (input.status !== 'needs-ok') return false
+  if (input.kind !== 'meetingAudio' && input.kind !== 'screen') return false
+  return input.tries >= HELP_AFTER_TRIES
+}
+
 /** A meeting-audio self-test (the ready re-test or the needs-ok Test) must not run while Listen is on. */
 function meetingAudioHeld(row: CaptureRightRow, variant: Variant, live: boolean | undefined): boolean {
   if (live !== true && !meetingIsLive()) return false
@@ -538,8 +551,16 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
 
   const helpFor = useCallback(
     (row: CaptureRightRow): CaptureRightHelp | null => {
-      if (isWindows || row.status !== 'needs-ok' || (row.kind !== 'meetingAudio' && row.kind !== 'screen')) return null
-      if ((tries[row.kind] ?? 0) < HELP_AFTER_TRIES) return null
+      const platformName = isWindows ? 'windows' : isLinux ? 'linux' : 'mac'
+      if (
+        !showCaptureRightMacHelp({
+          platform: platformName,
+          status: row.status,
+          kind: row.kind,
+          tries: tries[row.kind] ?? 0
+        })
+      )
+        return null
       const appPath = perms?.appBundlePath ?? null
       return { appName: appBundleName(appPath), appPath }
     },
