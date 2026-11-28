@@ -1250,13 +1250,17 @@ function SpeakerIdSection({
             </p>
           </ToggleRow>
           {settings.speakerId.enabled && !noMic && (
-            <ToggleRow
-              disabled={settings.managedKeys.includes('speakerId')}
-              label="Save voiceprints"
-              desc="Other voices in this meeting are labeled Speaker 1, Speaker 2, and so on. Other people's voices are not kept. This keeps your own voice on this device to ignore echo. Voiceprints saved by earlier versions are kept and still used."
-              on={settings.speakerId.saveVoiceprints}
-              onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
-            />
+            <>
+              <ToggleRow
+                disabled={settings.managedKeys.includes('speakerId')}
+                label="Save voiceprints"
+                on={settings.speakerId.saveVoiceprints}
+                onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
+              />
+              <p className="m-0 px-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                A meeting shows You or Them, or a known name. It does not label anyone Speaker 1. Other people's voices are not kept. This keeps your own voice on this device to ignore echo. Voiceprints saved by earlier versions are kept and still used.
+              </p>
+            </>
           )}
         </div>
       </div>
