@@ -1046,29 +1046,25 @@ function ResilienceSection({
           )}
         </div>
 
-        <FallbackOrderEditor settings={settings} patch={patch} />
-
-        {!anyConnected ? (
-          <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]">
-            These apply once an AI is connected.
-          </p>
+        {anyConnected ? (
+          <>
+            <FallbackOrderEditor settings={settings} patch={patch} />
+            <ToggleRow
+              disabled={settings.managedKeys.includes('resilience')}
+              managedChip={settings.managedKeys.includes('resilience')}
+              label="Prefer a free backup when a paid provider runs out"
+              on={settings.resilience.preferFreeOnExhaustion}
+              onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
+            />
+            <ToggleRow
+              disabled={settings.managedKeys.includes('resilience')}
+              managedChip={settings.managedKeys.includes('resilience')}
+              label="Switch before hitting a limit"
+              on={settings.resilience.budgetPreempt}
+              onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
+            />
+          </>
         ) : null}
-
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience') || !anyConnected}
-          managedChip={settings.managedKeys.includes('resilience')}
-          label="Prefer a free backup when a paid provider runs out"
-          on={anyConnected ? settings.resilience.preferFreeOnExhaustion : false}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
-        />
-
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience') || !anyConnected}
-          managedChip={settings.managedKeys.includes('resilience')}
-          label="Switch before hitting a limit"
-          on={anyConnected ? settings.resilience.budgetPreempt : false}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
-        />
 
       </div>
     </Section>
