@@ -95,6 +95,10 @@ describe('system voice row', () => {
     expect(systemVoiceNote(1)).toBe('Answers stay on screen.')
     expect(systemVoiceNote(null)).toBe('Answers stay on screen.')
     expect(systemVoiceNote(0)).not.toMatch(/until a system voice/)
+    const { text } = render({ systemVoiceCount: 0 })
+    expect(text).toContain('System voices')
+    expect(text).toContain('Answers stay on screen.')
+    expect(text).not.toContain('spoken replies')
   })
 })
 

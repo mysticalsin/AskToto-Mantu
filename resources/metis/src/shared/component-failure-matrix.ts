@@ -218,9 +218,9 @@ export const NON_REMOVABLE_COMPONENTS: readonly NonRemovableComponent[] = [
   },
   {
     id: 'system-voices',
-    label: 'System voices (spoken replies)',
+    label: 'System voices',
     provider: 'A voice from your operating system, when one is installed',
-    privacyNote: 'Spoken replies use a voice from your operating system, on this computer.',
+    privacyNote: 'Answers stay on screen.',
     removable: false,
     // Seam: main/features/spoken-replies/spoken-replies-service.ts failed reasons no_voice | engine | spawn.
     failures: [{ seam: 'spoken-replies: no_voice, engine, spawn', stillWorks: 'The answer stays on screen.' }]

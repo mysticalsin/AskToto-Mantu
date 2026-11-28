@@ -34,15 +34,6 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'dictate',
   'voice typing',
   'test dictation',
-  // Spoken replies (G27)
-  'spoken replies',
-  'read answers aloud',
-  'text to speech',
-  'tts',
-  'speak',
-  'voice',
-  'speed',
-  'preview voice',
   // Proactive controls (G77)
   'when to answer',
   'when métis speaks up',
