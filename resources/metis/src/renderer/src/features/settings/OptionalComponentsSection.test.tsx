@@ -9,6 +9,7 @@ import {
   formatBytes,
   nonRemovableForPlatform,
   optionalConfirmKey,
+  systemVoiceNote,
   type OptionalComponentsViewProps
 } from './OptionalComponentsSection'
 
@@ -87,6 +88,15 @@ function render(over: Partial<OptionalComponentsViewProps> = {}): { html: string
       .replace(/\s+/g, ' ')
   }
 }
+
+describe('system voice row', () => {
+  it('does not say a missing voice is what starts spoken answers', () => {
+    expect(systemVoiceNote(0)).toBe('Answers stay on screen.')
+    expect(systemVoiceNote(1)).toBe('Answers stay on screen.')
+    expect(systemVoiceNote(null)).toBe('Answers stay on screen.')
+    expect(systemVoiceNote(0)).not.toMatch(/until a system voice/)
+  })
+})
 
 describe('non-removable components follow the computer', () => {
   it('hides the macOS helper on Linux and Windows', () => {

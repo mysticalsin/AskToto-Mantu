@@ -703,11 +703,18 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </div>
           {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
           <IconTool
-            title="Deep thinking"
-            hint={thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')}
-            onClick={() => props.onToggleThinking?.()}
-            active={props.thinkingOn}
-            rainbow={props.thinkingOn}
+            title={thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')}
+            onClick={() => {
+              if (props.askReadiness === 'dust' || props.askReadiness === 'connect') return
+              props.onToggleThinking?.()
+            }}
+            active={
+              props.thinkingOn === true && props.askReadiness !== 'dust' && props.askReadiness !== 'connect'
+            }
+            rainbow={
+              props.thinkingOn === true && props.askReadiness !== 'dust' && props.askReadiness !== 'connect'
+            }
+            disabled={props.askReadiness === 'dust' || props.askReadiness === 'connect'}
           >
             <Brain size={19} strokeWidth={ICON_STROKE} />
           </IconTool>

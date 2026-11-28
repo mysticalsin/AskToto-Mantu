@@ -70,10 +70,9 @@ export function systemVoiceProvider(voiceCount: number | null | undefined): stri
   return 'A voice from your operating system, when one is installed'
 }
 
-/** With no voice, replies cannot be spoken, so the row says they stay on screen. */
-export function systemVoiceNote(voiceCount: number | null | undefined): string {
-  if (voiceCount === 0) return 'Spoken replies stay on screen until a system voice is installed.'
-  return 'Spoken replies use a voice from your operating system, on this computer.'
+/** Speaking answers is not a control on this page, whether or not a system voice is installed. */
+export function systemVoiceNote(_voiceCount: number | null | undefined): string {
+  return 'Answers stay on screen.'
 }
 
 function ReceiptCard({ receipt }: { receipt: OffloadReceipt }): JSX.Element {

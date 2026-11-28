@@ -2053,8 +2053,10 @@ export function App(): JSX.Element {
   }, [listen.listening, listen.paused, listen.resume, listen.pause])
   const onSetMode = useCallback((m: ConversationMode) => void patch({ mode: m }), [patch])
   const onToggleThinking = useCallback(() => {
+    const readiness = askReadinessFromSettings(settings)
+    if (readiness === 'dust' || readiness === 'connect') return
     void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
-  }, [patch, settings?.thinkingMode])
+  }, [patch, settings])
   // History/Settings toggle open↔closed on repeat clicks. setView is a startTransition (required to
   // avoid #426 — see its definition above), so a genuinely rapid double-click can fire both toggles
   // before the first even commits: open, then immediately close, netting a visible no-op — "History

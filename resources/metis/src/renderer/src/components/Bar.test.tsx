@@ -143,6 +143,14 @@ describe('Bar deep thinking control', () => {
     expect(on).toMatch(/aria-label="[^"]*slower, more careful answers"/)
     expect(off).toMatch(/aria-label="[^"]*quicker answers"/)
   })
+
+  it('does not turn deep thinking on before an answer can use it', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ thinkingOn: true, askReadiness: 'dust' })} />)
+    const tag = html.slice(html.indexOf('Deep thinking waits until you sign in to Dust'), html.indexOf('Deep thinking waits until you sign in to Dust') + 500)
+    expect(tag.startsWith('Deep thinking waits until you sign in to Dust')).toBe(true)
+    expect(tag).toContain('disabled')
+    expect(tag).not.toContain('rainbow-ring')
+  })
 })
 
 describe('Bar screen-freshness chip', () => {
