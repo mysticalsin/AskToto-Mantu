@@ -6,6 +6,15 @@ import { readModuleSource } from '../../../../test-helpers/module-source'
 import * as diagnostics from './DiagnosticsSection'
 import * as permissions from './PermissionsSection'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 type UsageView = (props: { metrics: EvalMetrics }) => JSX.Element
 
 function metrics(byProvider: Record<string, number>): EvalMetrics {
@@ -79,7 +88,7 @@ describe('Privacy drops Your data and the task browser', () => {
 
 describe('Desk Tap Control is not mounted', () => {
   it('the overlay and Audio settings no longer start the control', () => {
-    const app = readModuleSource(__dirname, '../../App').text
+    const app = readAppSurface()
     const root = readModuleSource(__dirname, './SettingsRoot').text
     const audio = readModuleSource(__dirname, './AudioTab').text
     expect(app).not.toMatch(/useTapControl/)

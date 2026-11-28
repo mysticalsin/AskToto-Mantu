@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { AnswerState } from './state'
 import type { SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { recapPersistAction } from './lib/transcript'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { errorWithSavedNote, saveRevokedMeeting } from './lib/revoked-meeting-save'
@@ -18,7 +19,6 @@ import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
-import { readModuleSource } from '../../test-helpers/module-source'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -38,7 +38,11 @@ const rendererSources = (
     ['./App', ts.ScriptKind.TSX],
     ['./features/answer/useAskController', ts.ScriptKind.TS],
     ['./features/answer/useQuickActions', ts.ScriptKind.TS],
-    ['./features/answer/AnswerContainer', ts.ScriptKind.TSX]
+    ['./features/answer/AnswerContainer', ts.ScriptKind.TSX],
+    ['./features/bar/AppGates', ts.ScriptKind.TSX],
+    ['./features/bar/useOverlayChrome', ts.ScriptKind.TS],
+    ['./features/bar/useGlobalHotkeys', ts.ScriptKind.TS],
+    ['./features/bar/BarContainer', ts.ScriptKind.TSX]
   ] as const
 ).map(([specifier, kind]) => {
   const mod = readModuleSource(__dirname, specifier)
@@ -2257,8 +2261,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
   )
   ctx.maybeFireRecap = callback('maybeFireRecap', ctx)
   const endReview = callback<() => void>('endReview', ctx)
-  const escape = evaluate<() => Promise<void>>(assignedExpression(app, 'escapeRef.current'), ctx)
-  const handlers = evaluate<(action: string) => void>(assignedExpression(app, 'handlersRef.current'), ctx)
+  const hotkeys = owningSource('handlersRef')
+  const escape = evaluate<() => Promise<void>>(assignedExpression(hotkeys, 'escapeRef.current'), ctx)
+  const handlers = evaluate<(action: string) => void>(assignedExpression(hotkeys, 'handlersRef.current'), ctx)
   const submit = callback<() => void>('submit', ctx)
   return {
     h,

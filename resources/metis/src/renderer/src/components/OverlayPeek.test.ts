@@ -2,10 +2,20 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const peek = readFileSync(join(__dirname, './OverlayPeek.tsx'), 'utf8')
 const css = readAppCss()
-const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+const app = readAppSurface()
 
 describe('OverlayPeek hide rest is invisible', () => {
   it('hide is a transparent hairline; island keeps the visible peek', () => {

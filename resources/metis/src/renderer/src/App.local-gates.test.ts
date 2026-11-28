@@ -33,6 +33,14 @@ const source = [
   readSrc('./features/answer/AnswerContainer')
 ].join('\n')
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+}
+
 // Returns the argument text of the FIRST requireProvider(...) call found after `anchor` in the source
 // (e.g. "" for a bare call, or "'suggest'" for a scoped one). Throws loudly if the anchor or the call
 // itself has gone missing, so a rename shows up as a broken test rather than a silently-skipped one.
@@ -162,12 +170,13 @@ describe('requireProvider(local?) call-site contract (H1)', () => {
  */
 describe('QuickActions and gate reachability for a zero-API-key install', () => {
   const qaSrc = readSrc('./components/QuickActions')
+  const shell = `${appOnly}\n${readSrc('./features/bar/BarContainer')}`
 
   it('Local AI is removed: App passes only providerReady into QuickActions', () => {
-    expect(appOnly).toMatch(/providerReady=\{settings\?\.providerReady \?\? false\}/)
-    expect(appOnly).not.toMatch(/localSummaryReady=\{/)
-    expect(appOnly).not.toMatch(/localSuggestReady=\{/)
-    expect(appOnly).not.toMatch(/localFallbackReady=\{/)
+    expect(shell).toMatch(/providerReady=\{settings\?\.providerReady \?\? false\}/)
+    expect(shell).not.toMatch(/localSummaryReady=\{/)
+    expect(shell).not.toMatch(/localSuggestReady=\{/)
+    expect(shell).not.toMatch(/localFallbackReady=\{/)
   })
 
   it('Local AI is removed: every chip is gated on providerReady alone', () => {
@@ -192,7 +201,7 @@ describe('QuickActions and gate reachability for a zero-API-key install', () => 
   it('the "add an API key" CTA is suppressed once the on-device model can answer', () => {
     // Not cosmetic: this banner is the app's own statement that it is not yet usable. Showing it to a
     // user whose local model answers every question is the app contradicting itself.
-    expect(appOnly).toMatch(/!settings\.providerReady &&\s*!settings\.localFallbackReady &&\s*!nudgeExpired/)
+    expect(shell).toMatch(/!settings\.providerReady &&\s*!settings\.localFallbackReady &&\s*!nudgeExpired/)
   })
 })
 
@@ -371,6 +380,6 @@ describe('openPastMeeting surfaces recallRead failures instead of a silent dead-
   })
 
   it('the error banner is rendered from openMeetingError state', () => {
-    expect(source).toMatch(/\{openMeetingError && \(/)
+    expect(readAppSurface()).toMatch(/\{openMeetingError && \(/)
   })
 })

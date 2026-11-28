@@ -10,9 +10,19 @@ import {
   minimizedCircleRestBounds
 } from '@shared/overlay-orb'
 import { overlayHugNextWidth, overlayHugWidthFloor } from '@shared/overlay-chrome'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const root = join(__dirname)
-const app = readFileSync(join(root, 'App.tsx'), 'utf8')
+const app = readAppSurface()
 const orb = readFileSync(join(root, 'components', 'ObsidianOrb.tsx'), 'utf8')
 const pill = readFileSync(join(root, 'components', 'ControlPill.tsx'), 'utf8')
 const index = readFileSync(join(__dirname, '../../main/index.ts'), 'utf8')
@@ -117,7 +127,7 @@ describe('circle-expand: click Expand Métis must not snap back', () => {
 
 describe('Settings chevron collapse clears gray slab', () => {
   it('onTogglePanel leaves settings with setViewRaw + windowMode(bar)', () => {
-    const app = readFileSync(join(__dirname, './App.tsx'), 'utf8')
+    const app = readAppSurface()
     expect(app).toMatch(/if \(!collapsed && view === 'settings'\)/)
     expect(app).toMatch(/setViewRaw\('answer'\)/)
     expect(app).toMatch(/window\.toto\.windowMode\('bar'\)/)

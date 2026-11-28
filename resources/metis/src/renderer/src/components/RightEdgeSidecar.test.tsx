@@ -17,10 +17,20 @@ import {
   dockEscapeHides,
   rightEdgeAnswerPreview
 } from './RightEdgeSidecar'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  return ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../features/answer/AnswerContainer').text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const sidecar = readFileSync(join(__dirname, './RightEdgeSidecar.tsx'), 'utf8')
 const answer = readFileSync(join(__dirname, './Answer.tsx'), 'utf8')
-const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+const app = readAppSurface()
 const css = readAppCss()
 const e2eSmoke = [
   readFileSync(join(__dirname, '../../../../scripts/e2e-smoke.mjs'), 'utf8'),
@@ -739,7 +749,6 @@ async function bundleK01Harness(): Promise<{ js: string; css: string }> {
       .join('\n')
   }
 }
-
 type K01Log = { submits: number; barSubmits: number; closes: number; activity: number; composing: boolean[] }
 type K01 = {
   log: K01Log
@@ -749,7 +758,6 @@ type K01 = {
   imeKey(selector: string, key: string, kind: 'composing' | '229'): void
   composition(type: 'compositionstart' | 'compositionend'): void
 }
-
 describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () => {
   let browser: Browser
   let page: Page
@@ -765,7 +773,6 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
       ([s, k, c]) => (window as unknown as { __k01: K01 }).__k01.imeKey(s, k, c as 'composing' | '229'),
       [selector, key, kind]
     )
-
   beforeAll(async () => {
     const { js, css } = await bundleK01Harness()
     const { launchChromium } = await import('../../../test-helpers/launch-chromium')
@@ -778,16 +785,13 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.addScriptTag({ content: `window.toto = {};\n${js}` })
     await page.waitForSelector('#dock [data-re-surface]')
   }, 120_000)
-
   afterAll(() => import('../../../test-helpers/launch-chromium').then((m) => m.closeChromium(browser)))
-
   it('D4: a hover reveal never moves focus to the composer', async () => {
     await setDock({ open: false })
     await blur()
     expect(await setDock({ open: true })).toBe(false)
     expect(await page.locator('#dock [data-re-surface]').getAttribute('data-re-surface')).toBe('island')
   })
-
   it('D4: an explicit open focuses the composer in the same commit, with no animation frame in between', async () => {
     await setDock({ open: false })
     expect(await page.locator('#dock [data-re-surface]').getAttribute('data-re-surface')).toBe('rest')
@@ -800,14 +804,12 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await blur()
     expect(await setDock({ focusSignal: 2 })).toBe(true)
   })
-
   it('D4: a click on the parked rail tab is an explicit open and focuses the composer', async () => {
     await setDock({ open: false })
     await blur()
     await page.getByRole('button', { name: 'Open Métis' }).click()
     expect(await composerFocused()).toBe(true)
   })
-
   it('D10: Enter submits only outside a composition, in the dock and in the Bar', async () => {
     await setDock({ open: true })
     for (const selector of ['#dock textarea', '#bar input']) {
@@ -821,7 +823,6 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.keyboard.press('Enter')
     expect(await log()).toMatchObject({ submits: 1, barSubmits: 1 })
   })
-
   it('D11: Escape during a composition stays with the IME; Escape outside one hides the dock', async () => {
     await setDock({ open: true })
     await imeKey('#dock textarea', 'Escape', 'composing')
@@ -831,7 +832,6 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.keyboard.press('Escape')
     expect((await log()).closes).toBe(1)
   })
-
   it('the composer reports the typing and ime pin sources: a pointerdown, a keystroke and a composition', async () => {
     await setDock({ open: true })
     const before = (await log()).activity

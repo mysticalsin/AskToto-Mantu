@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CHAT_OVERLAY_PLACEMENTS, OVERLAY_PLACEMENTS } from '@shared/overlay-placement'
+import { readModuleSource } from '../../../test-helpers/module-source'
 
 const root = join(__dirname, '..')
 const read = (rel: string, kind = 'tsx'): string => readFileSync(join(root, `${rel}.${kind}`), 'utf8')
@@ -12,7 +13,11 @@ const picker = read('components/OverlayPlacementPicker')
 const settings = read('features/settings/SettingsRoot')
 const dock = read('components/WalkthroughCoachDock')
 const sidecar = read('components/RightEdgeSidecar')
-const app = read('App')
+const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+const app = parts
+  .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+  .concat(readModuleSource(__dirname, '../App').text)
+  .join('\n')
 
 describe('HAM-MET-001 OB-FOOT shared footer', () => {
   const strip = demo.slice(demo.indexOf('OB-FOOT shared by all four parts'))
