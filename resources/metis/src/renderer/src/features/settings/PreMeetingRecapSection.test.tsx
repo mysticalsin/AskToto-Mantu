@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
-import { externalRecapHint, PreMeetingRecapSection } from './PreMeetingRecapSection'
+import { externalRecapHint, internalRecapHint, PreMeetingRecapSection } from './PreMeetingRecapSection'
 
 function setup(over: Partial<PublicSettings> = {}) {
   const patch = vi.fn()
@@ -30,6 +30,9 @@ describe('PreMeetingRecapSection', () => {
     expect(LIVE_COACH_COPY.recapSettings.externalHint).not.toContain('every meeting')
     expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/Settings → Meetings/)
     expect(text).not.toMatch(/tenant|client id|@/i)
+    expect(internalRecapHint('')).toContain('no allowed email domain yet')
+    expect(internalRecapHint('')).not.toContain('that same domain')
+    expect(internalRecapHint('example.com')).toBe(LIVE_COACH_COPY.recapSettings.internalHint)
   })
 
   it('waits for Microsoft sign-in before saying the reminder can read the calendar', () => {

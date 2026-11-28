@@ -5,6 +5,14 @@ import { ToggleRow } from '../../ui/Toggle'
 
 const copy = LIVE_COACH_COPY.recapSettings
 
+/** The internal-meeting hint. An empty domain cannot mark a meeting internal. */
+export function internalRecapHint(domain: string | null | undefined): string {
+  if (!domain?.trim()) {
+    return 'Off until you turn it on. There is no allowed email domain yet, so a meeting is not marked internal.'
+  }
+  return copy.internalHint
+}
+
 /** The external-meeting hint. Without Microsoft sign-in the calendar cannot be read, so the reminder waits. */
 export function externalRecapHint(calendarReady: boolean | null): string {
   if (calendarReady !== false) return copy.externalHint
@@ -50,7 +58,9 @@ export function PreMeetingRecapSection({
         disabled={internalLocked}
         onChange={(on) => patch({ preMeetingRecapInternal: on })}
       />
-      <p className="px-1 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">{copy.internalHint}</p>
+      <p className="px-1 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        {internalRecapHint(settings.azureAllowedDomain)}
+      </p>
     </Section>
   )
 }
