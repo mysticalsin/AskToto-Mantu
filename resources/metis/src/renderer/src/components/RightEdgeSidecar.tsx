@@ -286,8 +286,9 @@ export function RightEdgeAnswerSummary({
 }
 
 /** The empty dock. It does not invite a capture or a meeting this computer cannot do. */
-export function sidecarReadyLine(input: { busy: boolean; noAudio: boolean; readerOff: boolean }): string {
+export function sidecarReadyLine(input: { busy: boolean; noAudio: boolean | null; readerOff: boolean }): string {
   if (input.busy) return 'The answer will appear here.'
+  if (input.noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (input.noAudio && input.readerOff) return 'Ask Métis a question.'
   if (input.noAudio) return 'Ask Métis, or capture your screen.'
   if (input.readerOff) return 'Ask Métis, or start a meeting.'
@@ -316,7 +317,7 @@ export interface RightEdgeDockActions {
   /** Short reason a screen shot cannot be used yet. The Capture control stays. */
   captureWaiting?: string
   /** Known only once the device list has arrived and both counts are zero. */
-  noAudio?: boolean
+  noAudio?: boolean | null
   /** The screen reader is not on this computer. */
   readerOff?: boolean
   /** The right-edge dock is the Coach. When this is set, the dock shows the coach instead of an ask prompt. */
@@ -672,7 +673,7 @@ export function RightEdgeSidecar({
                   {sidecarReadyLine({ busy: !!busy, noAudio, readerOff })}
                 </span>
                 <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
-                  {onChange && !noAudio
+                  {onChange && noAudio === false
                     ? SIDECAR_SUGGESTIONS.map((prompt) => (
                         <button
                           key={prompt}

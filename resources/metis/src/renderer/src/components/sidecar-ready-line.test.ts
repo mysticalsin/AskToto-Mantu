@@ -10,6 +10,12 @@ describe('right-edge empty line', () => {
     )
   })
 
+  it('does not invite a meeting before the device list is read', () => {
+    const line = sidecarReadyLine({ busy: false, noAudio: null, readerOff: true })
+    expect(line).toBe('Checking whether a microphone or speaker is connected.')
+    expect(line).not.toContain('start a meeting')
+  })
+
   it('does not invite a capture or a meeting when neither can happen', () => {
     expect(sidecarReadyLine({ busy: false, noAudio: true, readerOff: true })).toBe('Ask Métis a question.')
     expect(sidecarReadyLine({ busy: false, noAudio: true, readerOff: false })).toBe(
