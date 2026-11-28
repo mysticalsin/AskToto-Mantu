@@ -14,13 +14,14 @@
  *
  * Adding a migration: append `{ id, from, to: from + 1, up }` and raise CURRENT_SETTINGS_SCHEMA_VERSION. Keep
  * it additive (new keys with defaults); renames must keep the old key readable so rollback still works.
+ * A retired key is the exception: list it in `removes` and delete only that key.
  * The load-time repairs in main/store.ts getSettings (retired providers and models, the overlay layout, the
  * BidStack connection) stay transient on purpose and are not versioned migrations.
  */
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 1
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 2
 
 export interface SettingsMigration {
   readonly id: string
@@ -32,10 +33,20 @@ export interface SettingsMigration {
   readonly removes?: readonly string[]
 }
 
+function withoutTapControl(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (!Object.hasOwn(raw, 'tapControl')) return { ...raw }
+  const next = { ...raw }
+  delete next.tapControl
+  return next
+}
+
 export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   // Version 0 is any file written before versioning existed. Reading it needed no change, so this step only
   // stamps the version, and the stamp is written by the next ordinary save, never by a boot rewrite.
-  { id: 'stamp-schema-version', from: 0, to: 1, up: (raw) => ({ ...raw }) }
+  { id: 'stamp-schema-version', from: 0, to: 1, up: (raw) => ({ ...raw }) },
+  // Desk Tap Control is gone. Drop only its stored key. A file that never had it is unchanged, so boot
+  // does not rewrite it. The next ordinary save stamps the version.
+  { id: 'drop-desk-tap-control', from: 1, to: 2, up: withoutTapControl, removes: ['tapControl'] }
 ]
 
 export type SettingsMigrationPlan =
