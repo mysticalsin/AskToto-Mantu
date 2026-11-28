@@ -24,6 +24,13 @@ export function userMemoryWaiting(canAsk: boolean): string | null {
   return 'Nothing is remembered yet. It waits until an AI is connected.'
 }
 
+/** The line before the rows. Unknown does not say sign-in is the reason. */
+export function userMemoryGate(list: { status: string } | null, canAsk: boolean): string | null {
+  if (!list) return 'Checking whether anything is remembered.'
+  if (list.status === 'unavailable') return 'What Métis remembers about you appears here once you are signed in.'
+  return userMemoryWaiting(canAsk)
+}
+
 export function UserMemorySection({ canAsk = true }: { canAsk?: boolean }): JSX.Element {
   const [list, setList] = useState<UserMemoryList | null>(null)
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
@@ -66,15 +73,9 @@ export function UserMemorySection({ canAsk = true }: { canAsk?: boolean }): JSX.
     </div>
   )
 
-  if (!list || list.status === 'unavailable')
-    return (
-      <p className="m-0 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        What Métis remembers about you appears here once you are signed in.
-      </p>
-    )
-  const waiting = userMemoryWaiting(canAsk)
-  if (waiting) {
-    return <p className="m-0 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">{waiting}</p>
+  const gate = userMemoryGate(list, canAsk)
+  if (gate) {
+    return <p className="m-0 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">{gate}</p>
   }
   return (
     <div className="mt-2 flex flex-col gap-3">
