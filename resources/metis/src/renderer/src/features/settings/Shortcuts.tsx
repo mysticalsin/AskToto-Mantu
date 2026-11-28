@@ -24,7 +24,9 @@ import {
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
 import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { voiceReasonCopy } from '@shared/voice/voice-turn'
 import { screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { listenDeviceBlock } from '../../lib/listen-tool-hint'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { displayAccelerator, isWindows } from '../../lib/keys'
@@ -43,6 +45,28 @@ export function unsetScreenShortcutNote(
 ): string | null {
   if (action !== 'summarize' || !readerOff || hasBinding) return null
   return SCREEN_READER_ABSENT
+}
+
+/**
+ * A shortcut that already has a chord still names why it cannot finish.
+ * An unknown device list stays quiet. Explain and the other unset rows stay editable.
+ */
+export function shortcutRunNote(
+  action: HotkeyAction,
+  input: {
+    readerOff: boolean
+    devices: { input: number; output: number } | null
+    audioSource: 'mic' | 'system' | 'both'
+  }
+): string | null {
+  if (action === 'toggle-listen') return listenDeviceBlock(input.audioSource, input.devices)
+  if (action === 'metis-command') {
+    if (!input.devices || input.devices.input > 0) return null
+    return voiceReasonCopy('device_missing')
+  }
+  if (!input.readerOff) return null
+  if (action === 'capture' || action === 'factcheck' || action === 'summarize') return SCREEN_READER_ABSENT
+  return null
 }
 
 const SHORTCUT_GROUPS: Record<HotkeyAction, ShortcutGroup> = {
@@ -390,6 +414,13 @@ export function Shortcuts({
               const isDefault = current === (DEFAULT_SHORTCUTS[action] ?? '')
               const Icon = SHORTCUT_ICONS[action]
               const heldNote = unsetScreenShortcutNote(action, readerOff, current.trim().length > 0)
+              const runNote = heldNote
+                ? null
+                : shortcutRunNote(action, {
+                    readerOff,
+                    devices: audioDevices,
+                    audioSource: settings.audioSource
+                  })
               return (
                 <div key={action}>
                   <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">
@@ -436,6 +467,11 @@ export function Shortcuts({
                       {resetConflict.message}
                     </p>
                   )}
+                  {runNote ? (
+                    <p className="m-0 px-1 pb-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      {runNote}
+                    </p>
+                  ) : null}
                 </div>
               )
             })}
