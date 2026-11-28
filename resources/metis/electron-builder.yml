@@ -395,6 +395,8 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # build/nsis-per-user-install-dir.nsh refuses Program Files, UNC, and OneDrive.
+  include: nsis-per-user-install-dir.nsh
   createDesktopShortcut: true
   shortcutName: Métis
 portable:
