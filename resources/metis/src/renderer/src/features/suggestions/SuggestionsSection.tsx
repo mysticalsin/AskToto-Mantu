@@ -23,11 +23,11 @@ export function SuggestionsSection({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const enabled = settings.suggestionsEnabled === true
   const source = useSuggestionList(enabled)
   const [checking, setChecking] = useState(false)
   const [notice, setNotice] = useState('')
   const managed = (settings.managedKeys ?? []).includes('suggestionsEnabled')
-  const enabled = settings.suggestionsEnabled === true
   const [calendarReady, setCalendarReady] = useState<boolean | null>(null)
   useEffect(() => {
     let alive = true

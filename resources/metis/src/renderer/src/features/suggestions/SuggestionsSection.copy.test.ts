@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { suggestionsDesc } from './SuggestionsSection'
+import type { PublicSettings } from '@shared/ipc'
+import { SuggestionsSection, suggestionsDesc } from './SuggestionsSection'
 
 describe('suggestions description', () => {
   it('waits for Microsoft sign-in before promising a calendar read', () => {
@@ -16,6 +19,17 @@ describe('suggestions description', () => {
   it('offers Check now only while suggestions are on', () => {
     const src = readFileSync(new URL('./SuggestionsSection.tsx', import.meta.url), 'utf8')
     expect(src).toMatch(/\{enabled \? \([\s\S]*Check now/)
+  })
+
+  it('renders the switch before the list poll reads the saved choice', () => {
+    const html = renderToStaticMarkup(
+      createElement(SuggestionsSection, {
+        settings: { suggestionsEnabled: false, managedKeys: [] } as unknown as PublicSettings,
+        patch: () => undefined
+      })
+    )
+    expect(html).toContain('Suggestions')
+    expect(html).toContain('aria-checked="false"')
   })
 
   it('keeps the ordinary sentence when sign-in is ready or still unknown', () => {
