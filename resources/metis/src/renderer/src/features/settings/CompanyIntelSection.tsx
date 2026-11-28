@@ -140,13 +140,18 @@ export function CompanyIntelSection({
   sources: readonly IntelSourceStatus[] | null
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void | Promise<unknown>
-  /** The Live coach switch cannot be turned on, so this line must not tell the person to switch it on. */
-  noAudio?: boolean
+  /** The Live coach switch cannot be turned on, so this line must not tell the person to switch it on. Null until the device list is read. */
+  noAudio?: boolean | null
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
-  const offLine = noAudio ? copy.coachOffNoAudio : copy.coachOff
+  const offLine =
+    noAudio == null
+      ? 'Checking whether a microphone or speaker is connected.'
+      : noAudio
+        ? copy.coachOffNoAudio
+        : copy.coachOff
   return (
     <Section
       title={copy.title}

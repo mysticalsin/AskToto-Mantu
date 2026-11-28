@@ -21,7 +21,8 @@ export function CoachTab({
   const sources = useCoachSourcesList()
   const intelSources = useCompanyIntelSources()
   const audioDevices = useAudioDeviceCounts()
-  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   const [asking, setAsking] = useState(false)
   const [calendarReady, setCalendarReady] = useState<boolean | null>(null)
   useEffect(() => {

@@ -48,13 +48,18 @@ export function CoachSourcesSection({
   sources: readonly CoachSourceStatus[] | null
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void | Promise<unknown>
-  /** True when this computer has no microphone and no speaker, so the coach switch cannot move. */
-  noAudio?: boolean
+  /** True when this computer has no microphone and no speaker. Null until that list is read. */
+  noAudio?: boolean | null
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.sources
   const managed = settings.managedKeys.includes('liveCoachSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
-  const offLine = noAudio ? copy.coachOffNoAudio : copy.coachOff
+  const offLine =
+    noAudio == null
+      ? 'Checking whether a microphone or speaker is connected.'
+      : noAudio
+        ? copy.coachOffNoAudio
+        : copy.coachOff
   return (
     <Section
       title={copy.settingsTitle}
