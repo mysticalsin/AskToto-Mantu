@@ -18,6 +18,13 @@ import { primaryBtnStyle } from './ProductConnections'
 export type OperatorReportingState = NonNullable<PublicSettings['operatorReporting']>
 export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
 
+/** The reporting sentence in Settings. Pending has not reported yet. Enrolled keeps the approved disclosure. */
+export function operatorSettingsLead(status: PublicSettings['operatorReporting']): string | null {
+  if (status === 'not-configured' || status === 'off-by-policy') return null
+  if (status === 'enrolled' || status === 'revoked') return OPERATOR_REPORTING_DISCLOSURE
+  return 'Nothing is reported until this computer is online. Then Métis reports usage and health, never meeting content.'
+}
+
 /** The one status line under the disclosure. An unknown state reads as "pending": enrolment retries on its own. */
 export function operatorReportingStatusLine(status: PublicSettings['operatorReporting']): string {
   if (status === 'enrolled') return 'Connected'
@@ -104,18 +111,22 @@ export function OperatorReportingSection({
   const off = settings.operatorReporting === 'off-by-policy'
   // Address cleared to empty: nothing reports, so the reporting disclosure would be untrue.
   const none = settings.operatorReporting === 'not-configured'
+  const lead = operatorSettingsLead(settings.operatorReporting)
+  const reporting = settings.operatorReporting === 'enrolled' || settings.operatorReporting === 'revoked'
 
   return (
     <div className="flex flex-col gap-1">
-      {!none && (
+      {lead === OPERATOR_REPORTING_DISCLOSURE ? (
         <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">
           {OPERATOR_REPORTING_DISCLOSURE}
         </p>
-      )}
+      ) : lead ? (
+        <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">{lead}</p>
+      ) : null}
       <p role="status" className="m-0 px-1 text-[12px] font-medium text-[color:var(--cl-foreground)]">
         {operatorReportingStatusLine(settings.operatorReporting)}
       </p>
-      {!off && !none && (
+      {reporting && !off && !none && (
         <p className="m-0 px-1 text-[11px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
           {OPERATOR_REPORTING_DETAIL}
         </p>
