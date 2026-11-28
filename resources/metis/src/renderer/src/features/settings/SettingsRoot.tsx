@@ -696,6 +696,7 @@ export function Settings({
                     profile={settings.profile}
                     onChange={(p) => reportedPatch({ profile: p })}
                     disabled={settings.managedKeys.includes('profile')}
+                    answersReady={aiIsConnected(settings)}
                   />
                 </Section>
                 {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
