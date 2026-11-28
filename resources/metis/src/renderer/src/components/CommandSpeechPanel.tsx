@@ -54,7 +54,7 @@ export function CommandSpeechPanel({
         {message}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {!listening ? (
+        {!listening && !(unavailable && !busy) ? (
           <button
             id="metis-command-mic-start"
             data-metis-command-mic-start=""
@@ -67,7 +67,7 @@ export function CommandSpeechPanel({
           >
             {busy ? 'Please wait…' : recovery?.kind === 'try_again' ? recovery.label : 'Start voice command'}
           </button>
-        ) : (
+        ) : listening ? (
           <button
             type="button"
             className="no-drag focus-ring rounded-xl bg-[var(--color-accent)] px-3 py-2 text-[12px] font-medium text-white"
@@ -77,7 +77,7 @@ export function CommandSpeechPanel({
           >
             Stop and review
           </button>
-        )}
+        ) : null}
         {recovery?.kind === 'open_settings' && (
           <button
             type="button"
