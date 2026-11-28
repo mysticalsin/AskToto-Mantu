@@ -15,7 +15,7 @@ import {
   Timer
 } from 'lucide-react'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
-import type { BrainStructureView } from '@shared/brain-structure'
+import { brainSettingsLine, type BrainStructureView } from '@shared/brain-structure'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
@@ -229,7 +229,7 @@ export function IntelligenceTab({
     audioDevices != null && audioDevices.output === 0
   )
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
-  const [brainLine, setBrainLine] = useState('Organized')
+  const [brainLine, setBrainLine] = useState('Checking the brain.')
   const [brainItems, setBrainItems] = useState<string[]>([])
   const [canRestore, setCanRestore] = useState(false)
   const [restoreArmed, setRestoreArmed] = useState(false)
@@ -279,7 +279,11 @@ export function IntelligenceTab({
       <Section title="Brain">
         <div className="cl-card flex flex-col gap-2 px-3 py-3">
           <div aria-live="polite" className="text-[13px] text-[color:var(--cl-foreground)]">
-            {brainLine}
+            {brainSettingsLine({
+              meetings: meetings == null ? null : meetings.length,
+              line: brainLine,
+              itemCount: brainItems.length
+            })}
           </div>
           {brainItems.length > 0 ? (
             <>
