@@ -3,20 +3,21 @@ import { mergeCarefulWindows, type CarefulWindow } from '@shared/careful-pass'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { carefulPassAllowed, runCarefulPass, type PowerSnapshot } from '../../careful-pass-runner'
 import { pace } from '../../infra/scheduler/pace'
-import type { MeetingAudioSpool } from './meeting-audio-spool'
+import type { MeetingAudioSpool, SpoolInfo } from './meeting-audio-spool'
 
 /**
  * Runs the careful pass for a saved meeting after Stop: background, one meeting at a time, interruptible, and polite
  * (it waits for a live meeting, for AC power or a cool machine, and for the speech model). The spooled audio is read
  * slab by slab, decoded with long windows and merged into the stored lines of its channel (`mergeCarefulWindows`).
- * The spool is deleted after a pass with no failed windows, or after repeated failed attempts. A partial pass keeps
- * the audio and retries. The spool owns the audio; this module only schedules and merges.
+ * The spool is deleted after a clean pass, or after repeated decode failures, including a partial pass that never
+ * finishes. A failed read or write keeps the audio, including after the retry cap. The spool owns the audio; this
+ * module only schedules and merges.
  */
 
 /** Ten minutes of audio per slab bounds memory (about 38 MB of float samples) for a long meeting. */
 const SLAB_SAMPLES = 16_000 * 600
 const SAMPLE_RATE = 16_000
-/** Failed or partial attempts before the spool is deleted. A partial pass keeps the audio and retries. */
+/** Decode failures before the spool is deleted. A failed read or write never deletes it. */
 const MAX_FAILED_ATTEMPTS = 3
 
 /** Counts and enums only. Never transcript text or window contents. */
@@ -30,7 +31,10 @@ export interface CarefulPassEvent {
 }
 
 export interface CarefulPassServiceDeps {
-  spool: Pick<MeetingAudioSpool, 'finish' | 'info' | 'read' | 'purge' | 'activeMeetings' | 'enabled'>
+  spool: Pick<MeetingAudioSpool, 'finish' | 'info' | 'read' | 'purge' | 'activeMeetings' | 'enabled'> & {
+    /** Present on the real spool. A test double that never recovers an unsaved meeting can omit it. */
+    prepareUnsaved?(startedAt: number): Promise<SpoolInfo | null>
+  }
   readMeeting(file: string): Promise<{ ok: true; lines: TranscriptLine[] } | { ok: false }>
   writeLines(file: string, lines: TranscriptLine[]): Promise<boolean>
   /** One window of 16 kHz mono PCM in, text out (empty for no speech). Throws on a failed decode. */
@@ -57,9 +61,16 @@ export interface CarefulPassService {
   dispose(): void
   /** Resolves when every scheduled job has settled (tests, quit). */
   idle(): Promise<void>
+  /**
+   * A crash left audio with no saved meeting. Transcribe it and hand the lines to `save` (the journal relaunch
+   * already merges). The audio is deleted only after a pass that saved. A failed save keeps it.
+   */
+  recoverUnsaved(startedAt: number, save: (lines: TranscriptLine[]) => Promise<boolean>): Promise<void>
 }
 
 interface Job {
+  /** Map key. A saved meeting uses its basename; an unsaved recovery uses a private key. */
+  key: string
   startedAt: number
   file: string
   state: MeetingAudioStatus['state']
@@ -72,6 +83,9 @@ interface Job {
   failedWindows: number
   controller: AbortController
   cancelled: boolean
+  /** Set for an unsaved recovery. The saved-meeting pass uses the service deps instead. */
+  load?: () => Promise<{ ok: true; lines: TranscriptLine[] } | { ok: false }>
+  save?: (lines: TranscriptLine[]) => Promise<boolean>
 }
 
 export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulPassService {
@@ -79,6 +93,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
   const sleep = deps.sleep ?? pace
   const yieldTick = deps.yieldToUi ?? (() => new Promise<void>((resolve) => setImmediate(resolve)))
   const jobs = new Map<string, Job>()
+  const starting = new Set<string>()
   let queue: Promise<unknown> = Promise.resolve()
   let disposed = false
 
@@ -96,7 +111,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
     return true
   }
 
-  async function attempt(job: Job): Promise<'done' | 'paused' | 'failed' | 'gone' | 'partial'> {
+  async function attempt(job: Job): Promise<'done' | 'paused' | 'failed' | 'gone' | 'partial' | 'unstored'> {
     const info = await deps.spool.info(job.startedAt)
     if (!info) return 'gone'
     job.limited = info.limited
@@ -145,8 +160,13 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
     }
     if (await revoked(job)) return 'gone' // switched off during the last window: nothing decoded is merged
     if (failedWindows > 0 && decoded === 0) return 'failed'
-    const meeting = await deps.readMeeting(job.file)
-    if (!meeting.ok) return 'failed'
+    let meeting: { ok: true; lines: TranscriptLine[] } | { ok: false }
+    try {
+      meeting = job.load ? await job.load() : await deps.readMeeting(job.file)
+    } catch {
+      return 'unstored'
+    }
+    if (!meeting.ok) return 'unstored'
     let lines = meeting.lines
     let replaced = 0
     let inserted = 0
@@ -158,7 +178,14 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
       inserted += merged.inserted
     }
     if (await revoked(job)) return 'gone' // switched off while the meeting file was read: nothing is merged
-    if (replaced + inserted > 0 && !(await deps.writeLines(job.file, lines))) return 'failed'
+    if (replaced + inserted > 0) {
+      try {
+        const saved = job.save ? await job.save(lines) : await deps.writeLines(job.file, lines)
+        if (!saved) return 'unstored'
+      } catch {
+        return 'unstored' // a throw is a failed write; the chunks stay for the next launch
+      }
+    }
     if (failedWindows > 0) job.failedWindows = failedWindows
     deps.onEvent?.({ phase: 'completed', windows: decoded, replaced, inserted, failedWindows })
     return failedWindows > 0 ? 'partial' : 'done'
@@ -192,25 +219,32 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
         return
       }
       if (outcome === 'gone') break
-      if ((outcome === 'failed' || outcome === 'partial') && ++job.failures >= MAX_FAILED_ATTEMPTS) {
-        const gaveUp: CarefulPassEvent =
-          outcome === 'partial' ? { phase: 'gave-up', failedWindows: job.failedWindows } : { phase: 'gave-up' }
-        deps.onEvent?.(gaveUp)
-        await deps.spool.purge(job.startedAt, 'pass-complete')
-        break
+      if (outcome === 'unstored' || outcome === 'failed' || outcome === 'partial') {
+        if (++job.failures >= MAX_FAILED_ATTEMPTS) {
+          const gaveUp: CarefulPassEvent =
+            outcome === 'partial' ? { phase: 'gave-up', failedWindows: job.failedWindows } : { phase: 'gave-up' }
+          deps.onEvent?.(gaveUp)
+          if (outcome !== 'unstored') await deps.spool.purge(job.startedAt, 'pass-complete')
+          break
+        }
       }
       job.state = 'waiting'
       await sleep(retryMs)
     }
-    if (job.state !== 'done') jobs.delete(job.file)
+    if (job.state !== 'done') jobs.delete(job.key)
   }
 
   return {
     async schedule(startedAt, file) {
+      if (!file || starting.has(file)) return
+      const current = jobs.get(file)
+      if (current && current.state !== 'done') return
+      starting.add(file)
       try {
         const info = await deps.spool.finish(startedAt, file)
         if (!info || disposed) return
         const job: Job = {
+          key: file,
           startedAt,
           file,
           state: 'queued',
@@ -226,6 +260,39 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
         queue = queue.then(() => run(job)).catch(() => undefined)
       } catch {
         /* the pass is an improvement, never a reason for a save to fail */
+      } finally {
+        starting.delete(file)
+      }
+    },
+    async recoverUnsaved(startedAt, save) {
+      const key = `\0${startedAt}`
+      const current = jobs.get(key)
+      if (starting.has(key) || (current && current.state !== 'done') || !deps.spool.prepareUnsaved) return
+      starting.add(key)
+      try {
+        const info = await deps.spool.prepareUnsaved(startedAt)
+        if (!info || disposed) return
+        const job: Job = {
+          key,
+          startedAt,
+          file: key,
+          state: 'queued',
+          percent: 0,
+          limited: info.limited,
+          revision: 0,
+          failures: 0,
+          failedWindows: 0,
+          controller: new AbortController(),
+          cancelled: false,
+          load: async () => ({ ok: true, lines: [] }),
+          save
+        }
+        jobs.set(key, job)
+        queue = queue.then(() => run(job)).catch(() => undefined)
+      } catch {
+        /* recovery is an improvement, never a reason for launch to fail */
+      } finally {
+        starting.delete(key)
       }
     },
     status(file) {

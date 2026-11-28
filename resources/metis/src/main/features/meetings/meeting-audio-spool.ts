@@ -83,12 +83,29 @@ export interface SpoolInfo {
   limited: boolean
 }
 
+export interface AbandonedMeetingAudio {
+  startedAt: number
+  /** `recording` also covers a ready spool that was never tied to a saved file. */
+  state: 'recording' | 'ready'
+  /** Saved basename when this ready spool matches one of the names the caller still has. */
+  file?: string
+  /**
+   * The basename this ready spool was closed onto is no longer in `files` (the draft was promoted, or the
+   * save was removed). The caller may attach it to the meeting that still has this start time. It is not
+   * an unsaved recording: nothing may journal it into a new meeting.
+   */
+  retarget?: boolean
+}
+
 export interface MeetingAudioSpool {
   /** True when this meeting will be spooled. Idempotent per meeting. */
   begin(startedAt: number): Promise<boolean>
   /** `keep: false` tells the sender to stop sending for this meeting. */
   append(startedAt: number, speaker: MeetingAudioSpeaker, startMs: number, pcm: Int16Array): Promise<boolean>
-  /** The meeting was saved as `file` (a basename): the spool is now closed and waits for the careful pass. */
+  /**
+   * The meeting was saved as `file` (a basename): the spool is now closed and waits for the careful pass.
+   * A new process may claim a spool the previous one already closed, or one still `recording`, for that same file.
+   */
   finish(startedAt: number, file: string): Promise<SpoolInfo | null>
   info(startedAt: number): Promise<SpoolInfo | null>
   /** One channel's audio as contiguous slabs (a pause or a gap starts a new one), each of about `slabSamples`. */
@@ -98,11 +115,28 @@ export interface MeetingAudioSpool {
   purgeOwnedBy(ownerKey: string, reason: SpoolPurgeReason): Promise<void>
   purgeAll(reason: SpoolPurgeReason): Promise<void>
   /**
-   * Removes every spool older than the maximum age and every spool still "recording" with no session. At launch
-   * (`previousProcess`) it also removes spools a previous process had closed: no job exists to use them.
+   * Removes every spool older than the maximum age, every unreadable spool, and every spool still `recording` with no
+   * session. At launch (`previousProcess`) a spool this owner can still recover (ready or recording, inside the age
+   * limit) is kept. A different owner's spool is deleted without being read.
    */
   sweep(options?: { previousProcess?: boolean }): Promise<number>
-  /** Meetings whose spool is closed and waiting (launch: the pass is not resumed, the sweep removes them). */
+  /**
+   * Same-owner spools with no live session. A ready spool whose basename is still in `files` is returned with that
+   * name. A ready spool whose basename is gone is returned with `retarget` and no name. A recording spool (or a
+   * ready spool with no saved file yet) is included without a file. Never reads audio.
+   */
+  abandoned(files: readonly string[]): Promise<AbandonedMeetingAudio[]>
+  /**
+   * Point a same-owner ready spool at a replacement basename. The previous basename is not on disk anymore
+   * (a promoted draft, or a save that moved). Does not read or copy audio. A different owner is left untouched.
+   */
+  retarget(startedAt: number, file: string): Promise<SpoolInfo | null>
+  /**
+   * Makes a same-owner recording spool readable for a journal recovery.
+   * A spool already tied to a saved file is left alone.
+   */
+  prepareUnsaved(startedAt: number): Promise<SpoolInfo | null>
+  /** Meetings whose spool is open in this process. */
   activeMeetings(): number[]
   /** The Settings switch (and consent) right now, so a running pass can stop the moment it is revoked. */
   enabled(): boolean
@@ -322,6 +356,75 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     return out.sort((a, b) => a.seq - b.seq)
   }
 
+  const meetingBasename = (file: string): boolean =>
+    typeof file === 'string' && file.length > 0 && file.length <= 240 && file === basename(file) && !file.includes('\0')
+
+  /** Same owner, or null. Setting off deletes the spool and returns null. Does not read chunk bytes. */
+  async function ownedManifest(startedAt: number): Promise<{ dir: string; manifest: Manifest } | null> {
+    if (!deps.enabled()) {
+      await purge(startedAt, 'setting-off')
+      return null
+    }
+    const dir = dirOf(startedAt)
+    const manifest = await readManifest(dir)
+    if (!manifest || manifest.owner !== (await ownerDigest())) return null
+    return { dir, manifest }
+  }
+
+  async function hasChunk(dir: string): Promise<boolean> {
+    try {
+      return (await readdir(dir)).some((name) => CHUNK_NAME.test(name))
+    } catch {
+      return false
+    }
+  }
+
+  async function measure(
+    dir: string,
+    manifest: Manifest
+  ): Promise<{ info: SpoolInfo; chunks: Record<MeetingAudioSpeaker, number> } | null> {
+    const samples: Record<MeetingAudioSpeaker, number> = { you: 0, them: 0 }
+    const chunks: Record<MeetingAudioSpeaker, number> = { you: 0, them: 0 }
+    for (const name of await readdir(dir)) {
+      const parsed = CHUNK_NAME.exec(name)
+      if (!parsed) continue
+      const speaker = parsed[1] as MeetingAudioSpeaker
+      chunks[speaker] = Math.max(chunks[speaker], Number(parsed[2]) + 1)
+      samples[speaker] += Math.max(0, (await stat(join(dir, name))).size - IV_BYTES - TAG_BYTES - 8) / 2
+    }
+    if (samples.you + samples.them === 0) return null
+    return { info: { samples, limited: manifest.limited === true }, chunks }
+  }
+
+  /** A dead process left this spool. Bind a ready one only to its saved file; close a recording onto `file`. */
+  async function claim(startedAt: number, file: string): Promise<SpoolInfo | null> {
+    if (!meetingBasename(file)) return null
+    const owned = await ownedManifest(startedAt)
+    if (!owned || now() - owned.manifest.createdAt > maxAge) return null
+    const wanted = await digest(file)
+    if (owned.manifest.state === 'ready') {
+      if (owned.manifest.file !== wanted) return null
+      return (await measure(owned.dir, owned.manifest))?.info ?? null
+    }
+    if (owned.manifest.state !== 'recording') return null
+    const measured = await measure(owned.dir, owned.manifest)
+    if (!measured) {
+      await removeDir(String(startedAt))
+      return null
+    }
+    await writeManifest(owned.dir, {
+      v: 1,
+      startedAt: owned.manifest.startedAt,
+      createdAt: owned.manifest.createdAt,
+      owner: owned.manifest.owner,
+      state: 'ready',
+      file: wanted,
+      limited: owned.manifest.limited === true,
+      chunks: measured.chunks
+    })
+    return measured.info
+  }
+
   return {
     async begin(startedAt) {
       try {
@@ -412,9 +515,15 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     },
 
     async finish(startedAt, file) {
+      const session = sessions.get(startedAt)
+      if (!session) {
+        try {
+          return await claim(startedAt, file)
+        } catch {
+          return null // keep the audio; the next launch can try again
+        }
+      }
       try {
-        const session = sessions.get(startedAt)
-        if (!session) return null
         await session.queue.catch(() => undefined)
         sessions.delete(startedAt)
         session.key.fill(0)
@@ -448,21 +557,10 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
 
     async info(startedAt) {
       try {
-        if (!deps.enabled()) {
-          await purge(startedAt, 'setting-off') // turning the setting off deletes audio that is waiting and stops a pass
-          return null
-        }
-        const dir = dirOf(startedAt)
-        const manifest = await readManifest(dir)
-        if (!manifest || manifest.state !== 'ready' || manifest.owner !== (await ownerDigest())) return null
-        const samples: Record<MeetingAudioSpeaker, number> = { you: 0, them: 0 }
-        for (const name of await readdir(dir)) {
-          const m = CHUNK_NAME.exec(name)
-          if (m)
-            samples[m[1] as MeetingAudioSpeaker] +=
-              Math.max(0, (await stat(join(dir, name))).size - IV_BYTES - TAG_BYTES - 8) / 2
-        }
-        return { samples, limited: manifest.limited === true }
+        const owned = await ownedManifest(startedAt)
+        if (!owned || owned.manifest.state !== 'ready') return null
+        const measured = await measure(owned.dir, owned.manifest)
+        return measured?.info ?? { samples: { you: 0, them: 0 }, limited: owned.manifest.limited === true }
       } catch {
         return null
       }
@@ -549,6 +647,7 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     async sweep(options) {
       let removed = 0
       const off = !deps.enabled()
+      const ownerNow = off ? '' : await ownerDigest().catch(() => '')
       for (const { name, manifest } of await listManifests()) {
         const startedAt = Number(name)
         if (off) {
@@ -560,15 +659,101 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
         const expired = !manifest || now() - manifest.createdAt > maxAge
         // A live session that stopped sending chunks without a save or a Disregard (a reload, a crash, an empty meeting).
         const idle = !!live && now() - live.lastAppendAt > idleMs
+        // Launch keeps audio this owner can still run the careful pass on. A later sweep drops a recording leftover.
+        const recoverable =
+          options?.previousProcess === true &&
+          !!manifest &&
+          !live &&
+          !expired &&
+          manifest.owner === ownerNow &&
+          (manifest.state === 'recording' || manifest.state === 'ready') &&
+          (await hasChunk(join(rootPath(), name)))
+        if (live && !expired && !idle) continue
+        if (recoverable) continue
         // A spool still "recording" with no session belongs to a process that no longer exists (a crash or a quit).
         const orphan = !!manifest && !live && (manifest.state === 'recording' || options?.previousProcess === true)
-        if (live && !expired && !idle) continue
         if (expired || orphan || idle) {
           await purge(startedAt, !manifest ? 'unreadable' : expired ? 'expired' : 'orphan')
           removed++
         }
       }
       return removed
+    },
+
+    async abandoned(files) {
+      const byDigest = new Map<string, string>()
+      for (const file of files) {
+        if (!meetingBasename(file)) continue
+        byDigest.set(await digest(file), file)
+      }
+      const out: AbandonedMeetingAudio[] = []
+      const ownerNow = await ownerDigest()
+      for (const { name, manifest } of await listManifests()) {
+        if (!manifest || manifest.owner !== ownerNow) continue
+        const startedAt = Number(name)
+        if (sessions.has(startedAt) || now() - manifest.createdAt > maxAge) continue
+        if (manifest.state === 'ready' && manifest.file) {
+          const file = byDigest.get(manifest.file)
+          if (file) out.push({ startedAt, state: 'ready', file })
+          else out.push({ startedAt, state: 'ready', retarget: true })
+        } else if (manifest.state === 'recording' || (manifest.state === 'ready' && !manifest.file)) {
+          out.push({ startedAt, state: 'recording' })
+        }
+      }
+      return out
+    },
+
+    async retarget(startedAt, file) {
+      try {
+        if (!meetingBasename(file)) return null
+        const owned = await ownedManifest(startedAt)
+        if (!owned || owned.manifest.state !== 'ready' || !owned.manifest.file) return null
+        if (now() - owned.manifest.createdAt > maxAge) return null
+        const wanted = await digest(file)
+        const measured = await measure(owned.dir, owned.manifest)
+        if (!measured) return null
+        if (owned.manifest.file !== wanted) {
+          await writeManifest(owned.dir, {
+            v: 1,
+            startedAt: owned.manifest.startedAt,
+            createdAt: owned.manifest.createdAt,
+            owner: owned.manifest.owner,
+            state: 'ready',
+            file: wanted,
+            limited: owned.manifest.limited === true,
+            chunks: measured.chunks
+          })
+        }
+        return measured.info
+      } catch {
+        return null
+      }
+    },
+
+    async prepareUnsaved(startedAt) {
+      try {
+        const owned = await ownedManifest(startedAt)
+        if (!owned) return null
+        if (now() - owned.manifest.createdAt > maxAge) return null
+        if (owned.manifest.state === 'ready' && owned.manifest.file) return null
+        if (owned.manifest.state !== 'recording' && owned.manifest.state !== 'ready') return null
+        const measured = await measure(owned.dir, owned.manifest)
+        if (!measured) return null
+        if (owned.manifest.state === 'recording') {
+          await writeManifest(owned.dir, {
+            v: 1,
+            startedAt: owned.manifest.startedAt,
+            createdAt: owned.manifest.createdAt,
+            owner: owned.manifest.owner,
+            state: 'ready',
+            limited: owned.manifest.limited === true,
+            chunks: measured.chunks
+          })
+        }
+        return measured.info
+      } catch {
+        return null
+      }
     },
 
     enabled: () => deps.enabled(),

@@ -2,8 +2,8 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * Quit: nothing may outlive the process that cannot be used again (no pass resumes after a restart), so the spool folder is
- * removed synchronously from `will-quit`, which cannot wait for an async delete. A crash is covered by the launch sweep.
+ * Quit removes the spool folder synchronously from `will-quit`, which cannot wait for an async delete. A crash does not
+ * run this hook; launch recovers that audio and only then deletes what it could not resume.
  */
 export function removeMeetingAudioOnQuit(base: string): void {
   try {

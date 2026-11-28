@@ -6,6 +6,14 @@ import { applyTermCorrector, compileTermCorrector } from '@shared/asr-term-corre
 import { collapseRepeatedPhrase, isNonSpeechLine } from '@shared/transcript-filter'
 import { createCarefulPassPowerReader } from '../careful-pass-power-reader'
 import { createCarefulPassService, type CarefulPassService } from '../features/meetings/careful-pass-service'
+import { readCrashedMeetingFile, writeCrashedMeetingFile } from '../features/meetings/meeting-audio-draft'
+import {
+  fileForRecordingStart,
+  meetingBasenames,
+  resumeCrashedMeetingAudio,
+  trackCrashedMeetingAudioRecovery
+} from '../features/meetings/meeting-audio-launch'
+import { appendRecoveredTranscript } from '../features/meetings/recovered-audio-journal'
 import { bindMeetingAudioLifecycle } from '../features/meetings/meeting-audio-lifecycle'
 import { meetingAudioAllowed } from '../features/meetings/meeting-audio-policy'
 import {
@@ -25,9 +33,7 @@ import { startMeetingAudioSweep } from '../infra/scheduler/meeting-audio-sweep'
 import { registerMeetingAudioIpc } from '../ipc/meeting-audio-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { parakeetModelReady, parakeetTranscribe } from '../parakeet'
-import { recallRead, updateMeetingTranscript } from '../recall'
 import type { SettingsObservation } from '../settings-observation'
-import { getSettings } from '../store'
 
 export interface MeetingAudioWiringDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -54,7 +60,9 @@ const DEFAULT_KEYS: SpoolKeyCustody = {
  * seams, ends the audio on owner-session revocation, aborts the pass on quit, and sweeps leftovers at launch and then
  * hourly. Hangs off `createOwnerSessionWiring` so index.ts gains no lines.
  */
-export function bootstrapMeetingAudio(deps: MeetingAudioWiringDeps): { spool: MeetingAudioSpool; service: CarefulPassService } {
+export function bootstrapMeetingAudio(
+  deps: MeetingAudioWiringDeps
+): { spool: MeetingAudioSpool; service: CarefulPassService } {
   const spool = createMeetingAudioSpool({
     userDataPath: () => meetingAudioBase(deps.userDataPath()),
     enabled: () => meetingAudioAllowed(deps.readSettings()),
@@ -65,15 +73,28 @@ export function bootstrapMeetingAudio(deps: MeetingAudioWiringDeps): { spool: Me
     audit: deps.audit
   })
   const corrector = compileTermCorrector()
+  const meetingsFolder = (): string | null => {
+    try {
+      const published = deps.readSettings()
+      const folder = published?.readable ? published.settings.meetingsFolder : undefined
+      return typeof folder === 'string' && folder.length > 0 ? folder : null
+    } catch {
+      return null
+    }
+  }
   const service = createCarefulPassService({
     spool,
     readMeeting: async (file) => {
-      const read = await recallRead(file)
-      return read.ok && read.lines ? { ok: true, lines: read.lines } : { ok: false }
+      const folder = meetingsFolder()
+      return folder ? readCrashedMeetingFile(folder, file) : { ok: false }
     },
-    writeLines: async (file, lines) => (await updateMeetingTranscript(getSettings(), file, lines)).ok,
+    writeLines: async (file, lines) => {
+      const folder = meetingsFolder()
+      return folder ? writeCrashedMeetingFile(folder, file, lines) : false
+    },
     transcribe: parakeetTranscribe,
-    clean: (text) => (!text || isNonSpeechLine(text) ? '' : applyTermCorrector(corrector, collapseRepeatedPhrase(text))),
+    clean: (text) =>
+      !text || isNonSpeechLine(text) ? '' : applyTermCorrector(corrector, collapseRepeatedPhrase(text)),
     modelReady: () => parakeetModelReady(),
     readPower: createCarefulPassPowerReader()
   })
@@ -102,8 +123,26 @@ export function bootstrapMeetingAudio(deps: MeetingAudioWiringDeps): { spool: Me
     removeMeetingAudioOnQuit(meetingAudioBase(deps.userDataPath()))
   })
   // Owner revoked: the files go (above) and so does any pass still working on them.
-  // Launch: whatever a previous process left (a crash, a quit mid-pass) is removed; nothing resumes without a job.
-  void spool.sweep({ previousProcess: true }).catch(() => undefined)
-  startMeetingAudioSweep(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000) // idle sessions after 10 minutes, spools after 24 hours
+  // Launch: recover a crashed spool (ready or still recording) before the sweep deletes what cannot be resumed.
+  // Draft promotion waits on this promise, so it cannot publish the pre-pass copy of the meeting.
+  trackCrashedMeetingAudioRecovery(resumeCrashedMeetingAudio({
+    spool,
+    service,
+    files: () => meetingBasenames(meetingsFolder()),
+    fileForRecording: (startedAt, files) => {
+      const folder = meetingsFolder()
+      return folder ? fileForRecordingStart(folder, startedAt, files) : Promise.resolve(null)
+    },
+    saveRecording: (startedAt, lines) =>
+      appendRecoveredTranscript({
+        userDataPath: deps.userDataPath(),
+        ownerKey: deps.currentOwnerKey(),
+        startedAt,
+        lines,
+        keys: DEFAULT_KEYS
+      })
+  }))
+  // Idle sessions after 10 minutes, spools after 24 hours.
+  startMeetingAudioSweep(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000)
   return { spool, service }
 }
