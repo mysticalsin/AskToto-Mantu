@@ -76,7 +76,7 @@ import { PrivacyObservationSections } from './PrivacyObservationSections'
 import { MeetingAudioSection } from './MeetingAudioSection'
 import { SensitiveDataSection } from './SensitiveDataSection'
 import { UserMemorySection } from './UserMemorySection'
-import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
+import { OperatorReportingSection, OperatorSourceLine, organisationReportingDesc } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { CoachTab } from './CoachTab'
 import { AboutTab } from './AboutTab'
@@ -705,7 +705,7 @@ export function Settings({
                 <SupportBundleSection />
                 <Section
                   title="Organisation reporting"
-                  desc="What this device reports to your organisation."
+                  desc={organisationReportingDesc(settings.operatorReporting)}
                   notice="privacy"
                   icon={Settings2}
                 >

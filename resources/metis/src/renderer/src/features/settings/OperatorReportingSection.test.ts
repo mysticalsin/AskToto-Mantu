@@ -9,6 +9,7 @@ import {
   OperatorReportingCaption,
   operatorReportingStatusLine,
   operatorSettingsLead,
+  organisationReportingDesc,
   operatorSourceLine
 } from './OperatorReportingSection'
 
@@ -42,6 +43,9 @@ describe('Organisation reporting copy (O12)', () => {
     expect(operatorSettingsLead('enrolled')).toBe(OPERATOR_REPORTING_DISCLOSURE)
     expect(operatorSettingsLead('off-by-policy')).toBeNull()
     expect(operatorSettingsLead('not-configured')).toBeNull()
+    expect(organisationReportingDesc('pending')).toBe('Reporting waits until this computer is online.')
+    expect(organisationReportingDesc('pending')).not.toContain('reports to your organisation')
+    expect(organisationReportingDesc('enrolled')).toBe('What this device reports to your organisation.')
   })
 
   it('labels where the seat came from, and shows nothing before enrolment', () => {

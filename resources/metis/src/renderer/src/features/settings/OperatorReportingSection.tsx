@@ -18,6 +18,14 @@ import { primaryBtnStyle } from './ProductConnections'
 export type OperatorReportingState = NonNullable<PublicSettings['operatorReporting']>
 export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
 
+/** The section line. Pending does not say this computer is already reporting. */
+export function organisationReportingDesc(status: PublicSettings['operatorReporting']): string {
+  if (status === 'enrolled' || status === 'revoked') return 'What this device reports to your organisation.'
+  if (status === 'off-by-policy') return 'Reporting is turned off for this computer.'
+  if (status === 'not-configured') return 'Reporting is not set up on this computer.'
+  return 'Reporting waits until this computer is online.'
+}
+
 /** The reporting sentence in Settings. Pending has not reported yet. Enrolled keeps the approved disclosure. */
 export function operatorSettingsLead(status: PublicSettings['operatorReporting']): string | null {
   if (status === 'not-configured' || status === 'off-by-policy') return null
