@@ -61,8 +61,8 @@ vi.mock('../llm/local-runtime', async (importOriginal) => ({
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-const refreshDustCliSessionMock = vi.hoisted(() => vi.fn())
-vi.mock('../dustcli', () => ({ refreshDustCliSession: refreshDustCliSessionMock }))
+const refreshDustOAuthSessionMock = vi.hoisted(() => vi.fn())
+vi.mock('../dust-oauth', () => ({ refreshDustOAuthSession: refreshDustOAuthSessionMock }))
 
 // MQA-046 is an ORDERING defect: whether the store is still being written when it is wiped. The real
 // purgeBrain is kept (the rebuild must genuinely work); it only records when it ran, relative to the
@@ -166,7 +166,7 @@ describe('brain ingest — audited fixes', () => {
     held.length = 0
     trace.length = 0
     createStreamMock.mockReset()
-    refreshDustCliSessionMock.mockReset()
+    refreshDustOAuthSessionMock.mockReset()
     localRuntimeStateMock.mockReturnValue('stopped')
     activeStreamsMock.mockReturnValue(0)
     localBaseReadyMock.mockClear()
@@ -388,27 +388,26 @@ describe('brain ingest — audited fixes', () => {
     expect(opts.providerId).toBe('dust')
     expect(typeof opts.refreshDustAuth).toBe('function')
 
-    // The ~1h OAuth token lapsed mid-backfill; dust.ts calls this on the pre-token auth failure and
-    // replays the request once with what it returns.
-    refreshDustCliSessionMock.mockResolvedValue({
-      ok: true,
-      token: 'fresh-token',
-      workspaceId: 'ws-new',
-      baseUrl: 'https://eu.dust.tt'
-    })
+    // The ~1h OAuth token lapsed mid-backfill. The refresher returns the new access token and leaves
+    // the workspace and region alone. Persistence of the key lives in refreshDustOAuthSession.
+    refreshDustOAuthSessionMock.mockResolvedValue({ ok: true, token: 'fresh-token' })
     await expect(opts.refreshDustAuth?.()).resolves.toEqual({
       apiKey: 'fresh-token',
-      workspaceId: 'ws-new',
-      baseURL: 'https://eu.dust.tt'
+      workspaceId: 'ws-old',
+      baseURL: 'https://dust.tt'
     })
-    // Persisted as a side effect, so every later extraction in the same batch uses the fresh token.
-    expect(getApiKey('dust')).toBe('fresh-token')
-    expect(getSettings().dustWorkspaceId).toBe('ws-new')
-    expect(getSettings().dustBaseUrl).toBe('https://eu.dust.tt')
+    expect(refreshDustOAuthSessionMock).toHaveBeenCalledTimes(1)
+    expect(getSettings().dustWorkspaceId).toBe('ws-old')
+    expect(getSettings().dustBaseUrl).toBe('https://dust.tt')
 
-    // A CLI that cannot re-mint yields null rather than a half-written session.
-    refreshDustCliSessionMock.mockResolvedValue({ ok: false, error: 'no session' })
+    refreshDustOAuthSessionMock.mockResolvedValue({ ok: false, error: 'no session' })
     await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
+    expect(getApiKey('dust')).toBe('stale-token')
+
+    setSettings({ dustSessionOrigin: 'cli' })
+    refreshDustOAuthSessionMock.mockClear()
+    await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
+    expect(refreshDustOAuthSessionMock).not.toHaveBeenCalled()
   })
 
   it('MQA-055: never offers the Dust refresher to a non-Dust provider', async () => {

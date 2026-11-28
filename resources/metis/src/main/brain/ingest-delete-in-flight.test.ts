@@ -55,8 +55,8 @@ vi.mock('../llm/local-runtime', async (importOriginal) => ({
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-const refreshDustCliSessionMock = vi.hoisted(() => vi.fn())
-vi.mock('../dustcli', () => ({ refreshDustCliSession: refreshDustCliSessionMock }))
+const refreshDustOAuthSessionMock = vi.hoisted(() => vi.fn())
+vi.mock('../dust-oauth', () => ({ refreshDustOAuthSession: refreshDustOAuthSessionMock }))
 
 // The model reply names a person so the entity merge of the deleted meeting is observable.
 const ALICE_JSON = '{"call_type":{"category":"sales","confidence":0.9},"people":[{"name":"Alice Example"}]}'
@@ -127,7 +127,7 @@ describe('T35: a deleted meeting is never written back by a job already running 
     })
     held.length = 0
     createStreamMock.mockReset()
-    refreshDustCliSessionMock.mockReset()
+    refreshDustOAuthSessionMock.mockReset()
     localRuntimeStateMock.mockReturnValue('stopped')
     activeStreamsMock.mockReturnValue(0)
     localBaseReadyMock.mockClear()
