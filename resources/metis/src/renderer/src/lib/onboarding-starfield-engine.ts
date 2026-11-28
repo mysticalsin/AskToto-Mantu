@@ -47,6 +47,7 @@ import {
   STARFIELD_SEED_DT,
   STARFIELD_VERTEX_SHADER
 } from './onboarding-starfield-spec'
+import { webglCanStart } from './webgl-available'
 
 export interface StarfieldBed {
   nudge: () => void
@@ -80,6 +81,7 @@ export function createStarfieldBed(
   const reducedMotion = opts.reducedMotion === true
   const nowFn = opts.now ?? (() => performance.now())
   canvas.style.opacity = '0'
+  if (!webglCanStart()) return null
 
   let renderer: WebGL1Renderer
   try {
