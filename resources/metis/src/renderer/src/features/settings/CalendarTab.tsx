@@ -368,6 +368,11 @@ export function CalendarTab({
                   {outlookErr}
                 </span>
               )}
+              {!azureLocked && (!clientId.trim() || !tenantId.trim() || !domain.trim()) && (
+                <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  Fill in all three IDs first.
+                </p>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
