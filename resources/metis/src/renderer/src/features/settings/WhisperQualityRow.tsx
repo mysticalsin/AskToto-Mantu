@@ -61,7 +61,7 @@ export function asrImportModelDescription(state: AsrImportModelState, engine: Pu
     engine === 'parakeet'
       ? ' Parakeet is selected, so imports still use Parakeet. Select Whisper to use this model for imports.'
       : ' Available larger models are used for Whisper imports.'
-  return `${availability}${selection} This does not upgrade live transcription.`
+  return `${availability}${selection} The larger model does not upgrade live transcription.`
 }
 
 /** Optional import-only model; state its download size before the user starts the transfer. */
