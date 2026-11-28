@@ -85,8 +85,11 @@ export function meetingsFolderNotice(encrypted: boolean, published: boolean, noA
 }
 
 /** The team-folder card. It does not say your own meetings are in the folder above when none can be saved. */
-export function teamFolderIntro(noAudio: boolean): string {
-  const reads = "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
+export function teamFolderIntro(noAudio: boolean, folderCount?: number | null): string {
+  const reads =
+    folderCount === 0
+      ? "Add a folder of someone else's meetings. Nothing is read until a folder is added."
+      : "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
   if (noAudio) return reads
   return `${reads} Your own meetings stay in the folder above.`
 }
@@ -241,7 +244,7 @@ export function MeetingsTab({
             <ManagedChip keys={settings.managedKeys} k="teamTranscriptFolders" />
           </div>
           <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {teamFolderIntro(noAudio)}
+            {teamFolderIntro(noAudio, (settings.teamTranscriptFolders ?? []).length)}
           </p>
           {(settings.teamTranscriptFolders ?? []).length > 0 && (
             <div className="mt-2 flex flex-col gap-1">

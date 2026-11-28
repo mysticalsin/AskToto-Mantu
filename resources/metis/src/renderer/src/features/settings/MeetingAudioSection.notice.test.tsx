@@ -62,6 +62,8 @@ describe('privacy disclosures stay on the section', () => {
       "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
     )
     expect(note).not.toContain('Your own meetings stay')
+    expect(teamFolderIntro(true, 0)).toContain('Nothing is read until a folder is added.')
+    expect(teamFolderIntro(true, 0)).not.toContain('reads those transcripts')
     expect(teamFolderIntro(false)).toContain('Your own meetings stay in the folder above.')
   })
 
