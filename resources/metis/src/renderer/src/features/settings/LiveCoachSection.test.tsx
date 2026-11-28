@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { CoachConsentGate } from '../../components/live-coach/CoachConsentGate'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
+import { ToggleRow } from '../../ui/Toggle'
+import { LiveCoachSection } from './LiveCoachSection'
 
 const consentOpen = (tree: El): boolean =>
   elementsOf(tree).some((e) => e.props['data-coach-consent'] !== undefined)
-import { ToggleRow } from '../../ui/Toggle'
-import { LiveCoachSection } from './LiveCoachSection'
 
 function setup(
   opts: {
@@ -103,17 +104,20 @@ describe('LiveCoachSection', () => {
     expect(patch).not.toHaveBeenCalled()
   })
 
-  it('gives Accept the primary style and Refuse the secondary style, and runs nothing else', () => {
+  it('uses one in-call class for Accept and Refuse, and runs nothing else', () => {
     const { tree, toggle, radios, onAnswer } = setup({ liveCoach: false, asking: true })
     expect(toggle?.props.on).toBe(false)
     expect(radios.every((r) => r.props.disabled === true)).toBe(true)
     const buttons = elementsOf(tree).filter((e) => e.type === 'button')
     const labels = buttons.map((b) => textOf(b))
     expect(labels).toEqual([LIVE_COACH_COPY.consent.accept, LIVE_COACH_COPY.consent.refuse])
-    expect(buttons[0].props.className).toMatch(/bg-\[var\(--cl-primary\)\]/)
-    expect(buttons[1].props.className).toMatch(/border/)
-    expect(buttons[1].props.className).not.toMatch(/bg-\[var\(--cl-primary\)\]/)
-    expect(buttons[0].props.className).not.toBe(buttons[1].props.className)
+    const gate = elementsOf(CoachConsentGate({ onAccept: vi.fn(), onRefuse: vi.fn() })).filter(
+      (e) => e.type === 'button'
+    )
+    expect(gate[0].props.className).toBe(gate[1].props.className)
+    expect(buttons[0].props.className).toBe(gate[0].props.className)
+    expect(buttons[1].props.className).toBe(gate[0].props.className)
+    expect(String(buttons[0].props.className)).not.toMatch(/primary|accent/)
     buttons[0].props.onClick()
     buttons[1].props.onClick()
     expect(onAnswer).toHaveBeenNthCalledWith(1, true)
