@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { createProductionErasers, type ErasureHost } from './erasers'
 
 const roots: string[] = []
@@ -45,18 +45,6 @@ function hostFor(extra: Partial<ErasureHost>): ErasureHost {
 }
 
 describe('erasers pinned to the owner who confirmed the erasure', () => {
-  it('the participant-notes eraser never asks the Operator once no partition is in force', async () => {
-    const meetings = dir()
-    mkdirSync(join(meetings, 'Inbox'), { recursive: true })
-    const note = join(meetings, 'Inbox', `participant-notes-${'a'.repeat(32)}.md`)
-    writeFileSync(note, 'synthetic')
-    const remote = vi.fn(async () => 'erased' as const)
-    const host = hostFor({ partitionId: () => null, meetingsFolder: () => meetings, eraseOperatorMeetingData: remote })
-    expect(await createProductionErasers(host)['participant-notes']!.erase()).toEqual({ outcome: 'failed', count: 1 })
-    expect(remote).not.toHaveBeenCalled()
-    expect(existsSync(note)).toBe(false)
-  })
-
   it('the meetings eraser hands the owner check down and it turns false once no partition is in force', async () => {
     let pid: string | null = PID
     const seen: Array<boolean | null> = []

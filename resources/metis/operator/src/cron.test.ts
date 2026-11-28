@@ -69,4 +69,13 @@ describe('runNightly (G81)', () => {
     const out = await runNightly(memoryStore(), undefined, NOW, log)
     expect(out.reconciled.every((r) => !r.ok)).toBe(true)
   })
+
+  it('does not sweep meeting rows or return meeting fields', async () => {
+    const log = vi.fn()
+    const out = await runNightly(memoryStore(), undefined, NOW, log)
+    expect(Object.keys(out).sort()).toEqual(['reconciled', 'retention'])
+    const tags = log.mock.calls.map((call) => (call[0] as { t?: string }).t)
+    expect(tags.every((tag) => tag === 'retention' || tag === 'reconcile')).toBe(true)
+    expect(JSON.stringify(log.mock.calls)).not.toContain('meeting-')
+  })
 })
