@@ -62,7 +62,7 @@ function ModePromptEditor({
     patch({ modePrompts: m })
   }
   return (
-    <details className="flex flex-col gap-1.5">
+    <details className="mode-instructions">
       <summary className="cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
         Instructions for this mode
       </summary>
@@ -74,11 +74,11 @@ function ModePromptEditor({
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
         className={[
           ctl,
-          'min-h-[140px] max-h-[220px] w-full resize-y overflow-y-auto rounded-2xl border-[var(--cl-border)] bg-white/[0.03] px-4 py-3 text-[13px] leading-relaxed',
+          'mt-1.5 min-h-[140px] max-h-[220px] w-full resize-y overflow-y-auto rounded-2xl border-[var(--cl-border)] bg-white/[0.03] px-4 py-3 text-[13px] leading-relaxed',
           locked ? 'opacity-60' : ''
         ].join(' ')}
       />
-      <div className="flex items-center gap-3">
+      <div className="mt-1.5 flex items-center gap-3">
         {isBuiltin && isModified && (
           <button
             type="button"

@@ -62,6 +62,7 @@ describe('Modes prompt field', () => {
     const lastLine = DEFAULT_MODE_PROMPTS.sales.trim().split('\n').pop() ?? ''
     expect(lastLine.length).toBeGreaterThan(40)
     expect(html).toContain(lastLine)
+    expect(html).toContain('class="mode-instructions"')
     const field = html.match(/<textarea[^>]*>/)?.[0] ?? ''
     expect(field).not.toMatch(/\bh-44\b/)
     expect(field).not.toMatch(/resize-none/)
