@@ -11,6 +11,8 @@ describe('wiki publish disclosure', () => {
     const disclosure = wikiPublishDisclosure(true)
     expect(disclosure.mode).toBe('encrypted')
     expect(disclosure.copy).toMatch(/plaintext wiki copy/i)
+    expect(wikiPublishDisclosure(true, null).copy).toBe('Checking whether any meeting is saved.')
+    expect(wikiPublishDisclosure(true, null).copy).not.toContain('saved transcripts')
     const empty = wikiPublishDisclosure(true, 0)
     expect(empty.copy).toContain('no saved meeting to publish')
     expect(empty.copy).not.toContain('saved transcripts stay encrypted')

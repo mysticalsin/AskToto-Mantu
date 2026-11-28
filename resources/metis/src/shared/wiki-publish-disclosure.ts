@@ -14,6 +14,12 @@ export function wikiPublishDisclosure(
   encryptTranscripts = true,
   savedMeetings?: number | null
 ): WikiPublishDisclosure {
+  if (savedMeetings === null) {
+    return {
+      mode: encryptTranscripts ? 'encrypted' : 'plaintext',
+      copy: 'Checking whether any meeting is saved.'
+    }
+  }
   if (encryptTranscripts && savedMeetings === 0) {
     return {
       mode: 'encrypted',
