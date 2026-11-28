@@ -5,7 +5,6 @@
  * `index.ts` imports both back and re-exports them for callers that already do
  * `import { type Env } from './index'` (every test file).
  */
-import type { Mailer } from '../meeting-delivery'
 import type { CfGeo } from '../geo'
 import type { AccessCtx } from '../access'
 import type { D1DatabaseLike } from '../d1'
@@ -31,10 +30,6 @@ export interface Env extends SpeechReadinessEnv {
   OPERATOR_SKILL_PUBLIC_KEY?: string
   OPERATOR_VAULT_KEY?: string
   OPERATOR_SESSION_SECRET?: string
-  /** CAP-41: signs the per-claim bot bearer token (`meeting-bot-token.ts`). Worker secret; absent = bot routes refuse (503). */
-  MEETING_BOT_SECRET?: string
-  /** CAP-41 global kill switch binding (`1`/`true`); OR-ed with the stored admin switch. */
-  MEETING_BOT_DISABLED?: string
   OPERATOR_VERSION?: string
   OPERATOR_BUILT_AT?: string
   OPERATOR_ENV?: string
@@ -93,8 +88,6 @@ export interface HandleOpts {
   /** Tests only: the Entra JWKS transport and cache for `POST /v1/enroll`, so no test touches the network. */
   entraFetch?: JwksFetch
   entraJwksCache?: JwksCache
-  /** CAP-41 email port for the summary route. The production Worker supplies none (email rows stay pending). */
-  meetingMailer?: Mailer | null
 }
 
 export type AdminCtx = {

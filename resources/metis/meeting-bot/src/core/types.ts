@@ -84,7 +84,7 @@ export type WriteResult =
   | { ok: true; leave?: 'kill_switch' | 'org_disabled' }
   | { ok: false; reason: 'fenced' | 'refused' | 'unavailable' }
 
-/** Exactly the reasons the Operator's `/v1/meeting-bot/leave` route accepts. Finer detail stays in the audit trail. */
+/** Leave reasons the runner records. Finer detail stays in the audit trail. */
 export type LeaveReason = 'meeting_ended' | 'kill_switch' | 'org_disabled' | 'bot_error'
 
 export interface LeaseClient {

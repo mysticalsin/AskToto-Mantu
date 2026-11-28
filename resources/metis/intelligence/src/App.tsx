@@ -11,7 +11,6 @@ import { AccountsView } from './views/AccountsView'
 import { PeopleView } from './views/PeopleView'
 import { StatsView } from './views/StatsView'
 import { MeetingsView } from './views/MeetingsView'
-import { RecruitingView } from './views/RecruitingView'
 import { ConnectionsView } from './views/ConnectionsView'
 import { EmbedView } from './views/EmbedView'
 
@@ -94,7 +93,6 @@ function DashboardRoutes() {
               }
             />
             <Route path="/connections" element={<ConnectionsView data={data} />} />
-            <Route path="/recruiting" element={<RecruitingView />} />
             <Route path="/meetings" element={<MeetingsView data={data} />} />
           </Routes>
         </ErrorBoundary>

@@ -21,7 +21,7 @@
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 3
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 4
 
 export interface SettingsMigration {
   readonly id: string
@@ -37,6 +37,15 @@ function withoutStoredKey(raw: Readonly<Record<string, unknown>>, key: string): 
   if (!Object.hasOwn(raw, key)) return { ...raw }
   const next = { ...raw }
   delete next[key]
+  return next
+}
+
+const MEETING_PARTICIPANT_SETTING_KEYS = ['meetingParticipantOptIn', 'meetingParticipantDelivery'] as const
+
+function withoutMeetingParticipant(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (!MEETING_PARTICIPANT_SETTING_KEYS.some((key) => Object.hasOwn(raw, key))) return { ...raw }
+  const next = { ...raw }
+  for (const key of MEETING_PARTICIPANT_SETTING_KEYS) delete next[key]
   return next
 }
 
@@ -61,6 +70,15 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     to: 3,
     up: (raw) => withoutStoredKey(raw, 'suggestionsEnabled'),
     removes: ['suggestionsEnabled']
+  },
+  // The meeting participant opt-in and delivery choice are gone. Drop only those stored keys. A file that
+  // never had them is unchanged, so boot does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-meeting-participant',
+    from: 3,
+    to: 4,
+    up: withoutMeetingParticipant,
+    removes: MEETING_PARTICIPANT_SETTING_KEYS
   }
 ]
 

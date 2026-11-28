@@ -42,7 +42,6 @@ import { createConversationPreloadApi } from './conversation'
 import { createHomeOpenPreloadApi } from './home-open'
 import { createCustomMcpPreloadApi } from './custom-mcp'
 import { createSpeechRoutePreloadApi } from './speech-route'
-import { createMeetingParticipantPreloadApi } from './meeting-participant'
 import { createCallTypePreloadApi } from './call-type'
 import { createBrainGovernancePreloadApi } from './brain-governance'
 import { createBrainStructurePreloadApi } from './brain-structure'
@@ -111,7 +110,6 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createCustomMcpPreloadApi(ipc),
     ...createSpeechRoutePreloadApi(ipc),
     ...createMeetingMarksPreloadApi(ipc),
-    ...createMeetingParticipantPreloadApi(ipc),
     ...createCallTypePreloadApi(ipc),
     ...createBrainGovernancePreloadApi(ipc),
     ...createBrainStructurePreloadApi(ipc),

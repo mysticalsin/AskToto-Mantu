@@ -164,7 +164,7 @@ function renderableField<T>(field: ProvenantField<T> | undefined): ProvenantFiel
 }
 
 /** Task MI-4 render gate: an amount/close_date is emitted ONLY once a human has verified/pinned/edited
- *  it — the same invariant BrainRecordPage's moneyFieldMode and Mars's pipeline-value line enforce. An
+ *  it — the same invariant BrainRecordPage's moneyFieldMode enforces. An
  *  'extracted' (LLM-only) figure must never reach the live-answer context, no matter how confident the
  *  extraction — this is the one CRM record surface where a fabricated number would leak straight into a
  *  user-facing reply. */
