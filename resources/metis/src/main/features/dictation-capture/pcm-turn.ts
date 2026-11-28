@@ -74,6 +74,29 @@ export class PcmTurnBuffer {
     return this.#total
   }
 
+  /** A copy of [start, end). The turn keeps its samples. Empty when disposed or the range is empty. */
+  copy(start: number, end: number): Float32Array {
+    if (this.#disposed) return new Float32Array(0)
+    const from = Math.max(0, Math.floor(start))
+    const to = Math.min(this.#total, Math.floor(end))
+    if (!(to > from)) return new Float32Array(0)
+    const out = new Float32Array(to - from)
+    let pos = 0
+    let offset = 0
+    for (const chunk of this.#chunks) {
+      const chunkEnd = pos + chunk.length
+      if (chunkEnd > from && pos < to) {
+        const sliceFrom = Math.max(0, from - pos)
+        const sliceTo = Math.min(chunk.length, to - pos)
+        out.set(chunk.subarray(sliceFrom, sliceTo), offset)
+        offset += sliceTo - sliceFrom
+      }
+      pos = chunkEnd
+      if (pos >= to) break
+    }
+    return out
+  }
+
   /** Zero and release every chunk. Idempotent. */
   dispose(): void {
     for (const chunk of this.#chunks) chunk.fill(0)
