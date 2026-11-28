@@ -478,12 +478,14 @@ describe('Dust instant validate proves a live connection', () => {
 })
 
 describe('Settings overlay controls', () => {
-  it('offers no position picker (the right edge is the Coach) and resolves Bar rest from the migrated placement', () => {
+  it('offers the Coach dock as the right-edge position and resolves Bar rest from the saved placement', () => {
     expect(source).toMatch(/overlayShowsBarRestPicker/)
     expect(source).toMatch(
       /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
     )
-    expect(source).not.toMatch(/OverlayPlacementPicker|persistOverlayPlacement/)
+    expect(source).toMatch(/<OverlayPlacementPicker/)
+    expect(source).toMatch(/overlayPlacementSettingsPatch/)
+    expect(source).not.toMatch(/persistOverlayPlacement/)
     expect(source).toMatch(/OverlayOrbPicker/)
     expect(source).toMatch(/overlayOrbStyle: id/)
     expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)

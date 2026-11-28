@@ -115,6 +115,7 @@ import {
   shouldRevealParkedOnLeftIdle,
 } from '@shared/overlay-chrome'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
+import { coachDockFromSettings } from '@shared/live-coach/coach-dock-rest'
 import type { RightEdgeSurface, RightEdgeSurfaceState } from '@shared/right-edge-state'
 import { createAttentionLatch, useRightEdgePins } from './lib/right-edge/pins'
 import type { RendererView } from '@shared/renderer-view'
@@ -537,7 +538,7 @@ export function App(): JSX.Element {
     meetingStartRef,
     signedIn: !!auth.status?.signedIn
   })
-  const { coach, coachOn, snapshotRef: coachSnapshotRef } = useAppCoach(listen, settings, meetingStartRef)
+  const { coach, coachOn, orgCoachingOff, snapshotRef: coachSnapshotRef } = useAppCoach(listen, settings, meetingStartRef)
   const meetingPauseRef = useRef(freshMeetingPauseClock())
   // Exact live-recap ownership: only a run id paired with this meeting start may turn the carried-over answer text into saved notes.
   const liveRecapTargetRef = useRef<RecapPersistTarget | null>(null)
@@ -3269,6 +3270,14 @@ export function App(): JSX.Element {
                 readerOff={screenReader === 'off'}
                 onCapture={capture}
                 coach={coach}
+                coachDock={coachDockFromSettings(settings, {
+                  noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0,
+                  orgOff: orgCoachingOff,
+                  managed: settings?.managedKeys?.includes('liveCoach') === true
+                })}
+                onLiveCoach={(next) => {
+                  void patch(next)
+                }}
                 coachStopping={stopInProgress(meetingSessionRef.current)}
                 coachContentProtection={settings?.contentProtection ?? true}
                 onCoachPrivacy={() => void patch({ contentProtection: true })}

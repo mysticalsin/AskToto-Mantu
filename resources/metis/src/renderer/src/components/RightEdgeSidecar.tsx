@@ -14,6 +14,15 @@ import {
   Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import {
+  coachDockRest,
+  liveCoachSwitchDisabled,
+  liveCoachSwitchIntent,
+  shownLiveCoachOn,
+  type CoachDockSettings
+} from '@shared/live-coach/coach-dock-rest'
+import { ToggleRow } from '../ui/Toggle'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
@@ -310,6 +319,10 @@ export interface RightEdgeDockActions {
   readerOff?: boolean
   /** The right-edge dock is the Coach. When this is set, the dock shows the coach instead of an ask prompt. */
   coach?: LiveCoachApi
+  /** The Live coach switch from Settings. The dock shows that switch and what it produces. */
+  coachDock?: CoachDockSettings
+  /** Writes the Live coach switch. The same patch Settings uses. */
+  onLiveCoach?: (next: { liveCoach: boolean }) => void
   /** Hide from screen capture, for the coach privacy line. */
   coachContentProtection?: boolean
   coachStopping?: boolean
@@ -362,6 +375,8 @@ export function RightEdgeSidecar({
   noAudio = false,
   readerOff = false,
   coach,
+  coachDock,
+  onLiveCoach,
   coachContentProtection = true,
   coachStopping = false,
   onCoachPrivacy,
@@ -427,6 +442,20 @@ export function RightEdgeSidecar({
 
   const pendingCancelStatus = pendingCancel.status
   const hasBody = body !== undefined && body !== null
+  const dockSettings = coach
+    ? coachDock ?? {
+        liveCoach: coach.enabled === true,
+        intensity: 'standard' as const,
+        external: true,
+        internal: false,
+        noAudio: false,
+        orgOff: false,
+        managed: false
+      }
+    : null
+  const dockRest = dockSettings ? coachDockRest(dockSettings) : null
+  const [coachAsking, setCoachAsking] = useState(false)
+  const coachAtRest = !!dockRest && !listening && !capturing
   const status = capturing
     ? 'Capturing screen'
     : listening
@@ -494,10 +523,12 @@ export function RightEdgeSidecar({
               </span>
             </span>
             <span className="right-edge-sidecar__header-leading">
+              {coachAtRest ? null : (
               <span className="right-edge-sidecar__status" data-right-edge-status={status} aria-live="polite">
                 <span className="right-edge-sidecar__status-dot" aria-hidden="true" />
                 <span>{status}</span>
               </span>
+              )}
               {onOpenReader && hasBody ? (
                 <button
                   type="button"
@@ -542,29 +573,91 @@ export function RightEdgeSidecar({
             </div>
           ) : null}
 
+          {coach && dockRest && dockSettings ? (
+            <section aria-label="Coach" aria-live="polite" className="right-edge-sidecar__body">
+              <div data-coach-dock="true" aria-label="Coach" className="live-coach-surface flex flex-col gap-2">
+                <ToggleRow
+                  label={LIVE_COACH_COPY.settings.toggle}
+                  on={shownLiveCoachOn(dockSettings.liveCoach, dockSettings.noAudio)}
+                  disabled={liveCoachSwitchDisabled(dockSettings)}
+                  managedChip={dockSettings.managed}
+                  onChange={(next) => {
+                    const intent = liveCoachSwitchIntent(next, {
+                      noAudio: dockSettings.noAudio,
+                      asking: coachAsking,
+                      saved: dockSettings.liveCoach
+                    })
+                    if (intent === 'stay') return
+                    if (intent === 'ask') {
+                      setCoachAsking(true)
+                      return
+                    }
+                    setCoachAsking(false)
+                    if (dockSettings.liveCoach) onLiveCoach?.({ liveCoach: false })
+                  }}
+                />
+                {coachAsking && !dockRest.on ? (
+                  <div role="group" aria-label={LIVE_COACH_COPY.settings.title} data-coach-consent>
+                    <p className="m-0 text-[13px] text-[color:var(--color-ink)]">{LIVE_COACH_COPY.consent.settingsText}</p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        className="no-drag cl-focus rounded-full bg-white/10 px-3 py-1 text-[13px] text-[color:var(--color-ink)]"
+                        onClick={() => {
+                          setCoachAsking(false)
+                          onLiveCoach?.({ liveCoach: true })
+                        }}
+                      >
+                        {LIVE_COACH_COPY.consent.accept}
+                      </button>
+                      <button
+                        type="button"
+                        className="no-drag cl-focus rounded-full bg-white/10 px-3 py-1 text-[13px] text-[color:var(--color-ink)]"
+                        onClick={() => setCoachAsking(false)}
+                      >
+                        {LIVE_COACH_COPY.consent.refuse}
+                      </button>
+                    </div>
+                  </div>
+                ) : dockRest.on && listening ? (
+                  <LiveCoachMount
+                    coach={coach}
+                    brief={coachBrief}
+                    listening
+                    stopping={coachStopping}
+                    minimized={false}
+                    contentProtection={coachContentProtection}
+                    onOpenPrivacySettings={() => onCoachPrivacy?.()}
+                  />
+                ) : dockRest.on && !listening ? (
+                  <>
+                    {dockRest.showBrief ? <CoachBriefView brief={coachBrief} /> : null}
+                    {!(dockRest.showBrief && coachBrief.shown) ? (
+                      <p data-coach-result className="m-0 px-1 text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+                        {LIVE_COACH_COPY.edgeWaiting}
+                      </p>
+                    ) : null}
+                  </>
+                ) : dockSettings.noAudio ? (
+                  <p data-coach-result className="m-0 px-1 text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+                    {LIVE_COACH_COPY.settings.noAudio}
+                  </p>
+                ) : dockSettings.orgOff ? (
+                  <p data-coach-result className="m-0 px-1 text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+                    {LIVE_COACH_COPY.orgOff}
+                  </p>
+                ) : null}
+              </div>
+            </section>
+          ) : (
+            <>
           <section
             aria-label={body !== undefined && body !== null ? 'Métis response' : 'Métis ready'}
             aria-live="polite"
             className="right-edge-sidecar__body"
             tabIndex={body !== undefined && body !== null ? 0 : undefined}
           >
-            {coach ? (
-              <div data-coach-dock="true" aria-label="Coach">
-                {coachBrief.shown && !listening ? (
-                  <CoachBriefView brief={coachBrief} />
-                ) : (
-                  <LiveCoachMount
-                    coach={coach}
-                    brief={coachBrief}
-                    listening={!!listening}
-                    stopping={coachStopping}
-                    minimized={false}
-                    contentProtection={coachContentProtection}
-                    onOpenPrivacySettings={() => onCoachPrivacy?.()}
-                  />
-                )}
-              </div>
-            ) : body !== undefined && body !== null ? (
+            {body !== undefined && body !== null ? (
               <div className="right-edge-sidecar__answer">{body}</div>
             ) : (
               <div className="right-edge-sidecar__empty">
@@ -739,6 +832,8 @@ export function RightEdgeSidecar({
               askPlaceholder={askPlaceholder}
             />
           </div>
+            </>
+          )}
         </div>
       </aside>
     </div>

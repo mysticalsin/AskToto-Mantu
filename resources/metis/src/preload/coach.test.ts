@@ -60,10 +60,10 @@ describe('coach window preload', () => {
 })
 
 describe('which windows load which preload', () => {
-  it('the coach edge window loads the coach preload, built as its own entry', () => {
+  it('the coach is the overlay dock, so the edge channel does not open a window', () => {
     const ipc = readModuleSource(__dirname, '../main/ipc/coach-edge-ipc').text
-    expect(ipc).toMatch(/preload\/coach\.js/)
-    expect(ipc).not.toMatch(/preload\/index\.js/)
+    expect(ipc).not.toMatch(/new BrowserWindow|createCoachWindow|preload\/coach\.js/)
+    expect(ipc).toMatch(/does not open a second window/)
     const cfg = readModuleSource(__dirname, '../../electron.vite.config').text
     expect(cfg).toMatch(/coach: resolve\(__dirname, 'src\/preload\/coach\.ts'\)/)
   })

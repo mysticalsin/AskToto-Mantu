@@ -14,7 +14,8 @@ describe('overlay physical placement controls', () => {
     expect(OVERLAY_PLACEMENTS).toEqual(['top-center', 'right-edge'])
     expect(CHAT_OVERLAY_PLACEMENTS).toEqual(['top-center'])
     expect(picker).toMatch(/aria-label="Overlay position"/)
-    expect(picker).toMatch(/CHAT_OVERLAY_PLACEMENTS\.map/)
+    expect(picker).toMatch(/OVERLAY_PLACEMENTS\.map/)
+    expect(picker).toMatch(/title: 'Coach'/)
     expect(picker).not.toMatch(/Right edge/)
     expect(picker).toMatch(/parseOverlayPlacement/)
     expect(picker).toMatch(/overlay-placement-diagram--\$\{id\}/)
@@ -24,10 +25,10 @@ describe('overlay physical placement controls', () => {
     expect(resolveOverlayPresentation({ placement: 'right-edge', layout: 'bar' }).layout).toBe('island')
   })
 
-  it('freezes chat placement at top-center and does not render the position picker', () => {
+  it('offers the coach dock as the right-edge position and keeps onboarding on the bar', () => {
     expect(CHAT_OVERLAY_PLACEMENTS).toEqual(['top-center'])
-    expect(settings).toMatch(/CHAT_PLACEMENT/)
-    expect(settings).not.toMatch(/<OverlayPlacementPicker/)
+    expect(settings).toMatch(/<OverlayPlacementPicker/)
+    expect(settings).toMatch(/overlayPlacementSettingsPatch/)
     expect(settings).not.toMatch(/persistOverlayPlacement/)
     expect(onboarding).not.toMatch(/<OverlayPlacementPicker/)
     expect(onboarding).not.toMatch(/Where should Métis sit\?/)

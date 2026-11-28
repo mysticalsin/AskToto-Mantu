@@ -32,11 +32,13 @@ import {
   X,
   Search
 } from 'lucide-react'
-import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
+import { autoHideOverlayForLayout, overlayLayoutCopy, parseOverlayLayout } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
-import { CHAT_PLACEMENT } from '@shared/overlay-placement'
+import { parseOverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
+import { overlayPlacementSettingsPatch } from '../../lib/overlay-placement-save'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
+import { OverlayPlacementPicker } from '../../components/OverlayPlacementPicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
 import { formatResetPhrase } from '@shared/reset-time'
@@ -422,12 +424,24 @@ export function Settings({
                   </div>
                   <div className="mt-3 px-1">
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                      Where Métis sits
+                    </p>
+                    <OverlayPlacementPicker
+                      value={settings.overlayPlacement}
+                      locked={settings.managedKeys.includes('overlayPlacement')}
+                      onChange={(id) =>
+                        reportedPatch(
+                          overlayPlacementSettingsPatch(id, parseOverlayLayout(settings.overlayLayout))
+                        )
+                      }
+                    />
+                    <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                       How Métis rests
                     </p>
                     <OverlayChromePicker
                       value={settings.overlayLayout}
-                      placement={CHAT_PLACEMENT}
-                      copy={overlayLayoutCopy(CHAT_PLACEMENT)}
+                      placement={parseOverlayPlacement(settings.overlayPlacement)}
+                      copy={overlayLayoutCopy(parseOverlayPlacement(settings.overlayPlacement))}
                       locked={settings.managedKeys.includes('overlayLayout')}
                       onChange={(id) =>
                         reportedPatch({

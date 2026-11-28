@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react'
 import { Radio } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LIVE_COACH_COPY, coachSettingsDescription } from '@shared/live-coach/copy'
+import { liveCoachSwitchIntent, shownLiveCoachOn } from '@shared/live-coach/coach-dock-rest'
 import { COACH_INTENSITIES } from '@shared/live-coach/types'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -56,13 +57,12 @@ export function LiveCoachSection({
       )}
       <ToggleRow
         label={copy.toggle}
-        on={noAudio ? false : settings.liveCoach}
+        on={shownLiveCoachOn(settings.liveCoach, noAudio)}
         onChange={(on) => {
-          // No devices: show off, and do not write a preference this screen cannot hear.
-          if (noAudio) return
-          // A second click while the question is open stays there. Off cancels it. Accept is what turns it on.
-          if (on) {
-            if (asking) return
+          // The dock uses this same decision. No devices do not write. On asks first. Off clears the switch.
+          const intent = liveCoachSwitchIntent(on, { noAudio, asking, saved: settings.liveCoach })
+          if (intent === 'stay') return
+          if (intent === 'ask') {
             if (onAsk) onAsk()
             else patch({ liveCoach: true })
             return
