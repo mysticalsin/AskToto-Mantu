@@ -32,8 +32,6 @@ import './routes'
 import { computeIntegrationsVersion, handleIntegrationsSeat } from './routes/integrations-seat'
 import { handleModelPolicyFetch } from './routes/model-policy'
 import { handleBrainPolicyFetch } from './routes/brain-policy'
-import { handleMeetingSeat, isMeetingSeatPath } from './routes/meeting-seat'
-import { handleMeetingBot, isMeetingBotPath } from './routes/meeting-bot'
 import {
   handleSpeechCapabilities,
   handleSpeechSessionCancel,
@@ -82,11 +80,7 @@ const RATE_LIMITS: Record<string, number> = {
   manifest: 5,
   integrations: 10,
   modelPolicy: 10,
-  brainPolicy: 10,
-  meetingIntent: 10,
-  meetingStatus: 20,
-  meetingAction: 10,
-  meetingPackages: 20
+  brainPolicy: 10
 }
 
 /** Admin console mutations (every non-GET `/v1/admin/*` request), keyed by the signed-in email, same
@@ -104,16 +98,6 @@ function rateBucketFor(pathname: string): { key: string; max: number } | null {
   if (pathname === '/v1/integrations') return { key: 'integrations', max: RATE_LIMITS.integrations }
   if (pathname === '/v1/model-policy') return { key: 'modelPolicy', max: RATE_LIMITS.modelPolicy }
   if (pathname === '/v1/brain-policy') return { key: 'brainPolicy', max: RATE_LIMITS.brainPolicy }
-  if (pathname === '/v1/meetings/intent') return { key: 'meetingIntent', max: RATE_LIMITS.meetingIntent }
-  if (pathname === '/v1/meetings/status') return { key: 'meetingStatus', max: RATE_LIMITS.meetingStatus }
-  if (pathname === '/v1/meetings/withdraw' || pathname === '/v1/meetings/objection')
-    return { key: 'meetingAction', max: RATE_LIMITS.meetingAction }
-  if (
-    pathname === '/v1/meetings/packages' ||
-    pathname === '/v1/meetings/package' ||
-    pathname === '/v1/meetings/package/ack'
-  )
-    return { key: 'meetingPackages', max: RATE_LIMITS.meetingPackages }
   return null
 }
 
@@ -382,10 +366,6 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   // licence), so it is dispatched before the licence/fleet HMAC block below, never through it.
   if (url.pathname === '/v1/enroll') return handleEnroll(request, env, store, opts, now)
 
-  // CAP-41 bot pods: their own per-claim bearer credential (never the device HMAC block below).
-  if (isMeetingBotPath(url.pathname))
-    return handleMeetingBot({ request, url, env, store, now, mailer: opts.meetingMailer ?? null })
-
   const mcpConnectionId = mcpGatewayConnectionId(url.pathname)
   if (mcpConnectionId !== null) {
     return handleMcpGateway(request, store, env, mcpConnectionId, now, opts.providerFetch ?? opts.cfFetch ?? fetch)
@@ -400,7 +380,6 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     url.pathname === '/v1/integrations' ||
     url.pathname === '/v1/model-policy' ||
     url.pathname === '/v1/brain-policy' ||
-    isMeetingSeatPath(url.pathname) ||
     speechCapabilities ||
     speechCreate ||
     speechCancelMatch !== null ||
@@ -422,8 +401,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       speechCreate ||
       speechCancelMatch !== null ||
       speechStatusMatch !== null ||
-      speechTrackMatch !== null ||
-      isMeetingSeatPath(url.pathname)
+      speechTrackMatch !== null
     if (licensedRoute && request.headers.get(OPERATOR_LICENSE_HEADER) === null) {
       return json({ ok: false, code: 'license-required', error: 'A per-device licence is required.' }, 401)
     }
@@ -465,9 +443,6 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         ? await verifySpeechCleanupRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now)
         : await verifyDeviceRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now, env)
     if (!hmac.ok) return json({ ok: false, error: hmac.error, ...(hmac.code ? { code: hmac.code } : {}) }, hmac.status)
-    // Meeting seat routes act on one person's notes, so they too refuse the fleet-wide secret path (CAP41-H1 S1).
-    if (isMeetingSeatPath(url.pathname) && !hmac.license)
-      return json({ ok: false, code: 'license-required', error: 'A per-device licence is required.' }, 401)
     if (speechCapabilities || speechCreate || speechCancelMatch || speechStatusMatch || speechTrackMatch) {
       // A valid fleet HMAC proves a shared secret, not the licensed device principal this paid route needs.
       if (!hmac.license)
@@ -540,9 +515,6 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     if (url.pathname === '/v1/brain-policy') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
       return handleBrainPolicyFetch(env, request, now)
-    }
-    if (isMeetingSeatPath(url.pathname)) {
-      return handleMeetingSeat({ request, url, bodyText, env, store, deviceId: hmac.deviceId, now })
     }
     if (url.pathname === '/v1/use') {
       if (request.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405)
@@ -1010,8 +982,6 @@ export default {
       return
     }
     const store: OperatorStore = d1Store(env.DB)
-    // Retention (which closes stale sessions as its last step), the CAP-41 meeting retention sweep, then G81 usage reconciliation; see cron.ts.
-    // No production mailer is wired yet, so the nightly e-mail retry is a logged no-op until `meeting.mailer` is given.
-    await runNightly(store, env.DB, Date.now(), undefined, { vaultKey: env.OPERATOR_VAULT_KEY })
+    await runNightly(store, env.DB, Date.now())
   }
 }

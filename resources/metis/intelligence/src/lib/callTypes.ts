@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
-import type { RecruitingModel } from '../../../src/shared/recruiting-model'
 
 /**
- * The call-type and recruiting calls of the Mantu Intelligence bridge. Declared here (not in brainAdapter's global)
- * so the bridge the host app's preload exposes can grow without touching the data adapter. All three are absent in
+ * The call-type calls of the Mantu Intelligence bridge. Declared here (not in brainAdapter's global)
+ * so the bridge the host app's preload exposes can grow without touching the data adapter. Both are absent in
  * standalone/dev mode, where the views say so instead of showing stale numbers.
  */
 export interface CallTypeBridge {
@@ -13,7 +12,6 @@ export interface CallTypeBridge {
     file: string,
     callType: string
   ) => Promise<{ ok: true; changed: boolean; deferred?: boolean } | { ok: false; error: string }>
-  getRecruiting?: () => Promise<RecruitingModel>
 }
 
 export const bridge = (): CallTypeBridge | undefined =>
@@ -54,25 +52,4 @@ export function useCallTypes(): { map: CallTypeListResult; refresh: () => Promis
     return () => clearInterval(iv)
   }, [refresh])
   return { map, refresh, loaded }
-}
-
-/** The recruiting context (candidates, roles, interviewer coaching). `null` until read; `unavailable` outside Métis. */
-export function useRecruiting(): { model: RecruitingModel | null; unavailable: boolean; error: string | null; refresh: () => Promise<void> } {
-  const [model, setModel] = useState<RecruitingModel | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const unavailable = typeof bridge()?.getRecruiting !== 'function'
-  const refresh = useCallback(async () => {
-    const fn = bridge()?.getRecruiting
-    if (!fn) return
-    try {
-      setModel(await fn())
-      setError(null)
-    } catch {
-      setError('Could not read the recruiting context. Try again in a moment.')
-    }
-  }, [])
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-  return { model, unavailable, error, refresh }
 }

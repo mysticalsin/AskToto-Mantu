@@ -15,7 +15,6 @@ import { OPERATOR_REPORTING_FEATURE } from './operator-reporting-settings'
 import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
 import { SCREEN_OBSERVATION_FEATURE } from './screen-observation-settings'
 import { QUIET_MODE_FEATURE } from './quiet-mode-settings'
-import { MEETING_PARTICIPANT_FEATURE } from './meeting-participant-settings'
 import { LIVE_COACH_FEATURE } from './live-coach-settings'
 import { MEETING_AUDIO_FEATURE } from './meeting-audio-settings'
 import { LIVE_TRANSLATION_FEATURE } from './live-translation-settings'
@@ -53,7 +52,6 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   VOICE_ACTIONS_FEATURE,
   LIVE_TRANSLATION_FEATURE,
   HOME_WINDOW_FEATURE,
-  MEETING_PARTICIPANT_FEATURE,
   BRAIN_RETENTION_FEATURE,
   LIVE_COACH_FEATURE,
   MEETING_AUDIO_FEATURE
