@@ -116,7 +116,10 @@ describe('live coach copy', () => {
     expect(text.toLowerCase()).toContain('short parts of the transcript go to your company ai to check things off')
     expect(JSON.stringify(LIVE_COACH_COPY.settings)).not.toContain('tick the checklist')
     expect(text.toLowerCase()).toContain('nothing is shown to other people on the call')
-    expect(text.split(/[.!?]+/).filter((part) => part.trim()).length).toBe(1)
+    expect(text).toContain('Short private cues while you record a call, one at a time.')
+    expect(text).toMatch(/^Off until you turn it on, and every call still asks first\. /)
+    expect(text.split(/[.!?]+/).filter((part) => part.trim()).length).toBe(4)
+    expect(text).not.toMatch(/[\r\n]/)
   })
 
   it('gives every scorecard tip as one short sentence', () => {
