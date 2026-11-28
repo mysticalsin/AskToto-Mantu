@@ -95,7 +95,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   let recognizerKey: string | null = null
   let correctorKey = ''
   let corrector: TermCorrector | null = null
-  let queue = Promise.resolve()
+  const dictationQueue: unknown[] = []
+  const liveQueue: unknown[] = []
+  let pumping = false
+  let chain: Promise<void> = Promise.resolve()
 
   function getTermCorrector(vocabulary: readonly string[]): TermCorrector {
     const key = vocabulary.join('\u0000')
@@ -202,9 +205,31 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     }
   }
 
+  function enqueue(raw: unknown): void {
+    const priority = raw && typeof raw === 'object' ? (raw as { priority?: unknown }).priority : undefined
+    if (priority === 'dictation') dictationQueue.push(raw)
+    else liveQueue.push(raw)
+    if (pumping) return
+    pumping = true
+    chain = chain.then(drain, drain)
+  }
+
+  function drain(): Promise<void> {
+    const next = dictationQueue.shift() ?? liveQueue.shift()
+    if (!next) {
+      pumping = false
+      if (dictationQueue.length > 0 || liveQueue.length > 0) {
+        pumping = true
+        chain = chain.then(drain, drain)
+      }
+      return Promise.resolve()
+    }
+    return handle(next).then(drain, drain)
+  }
+
   port.on('message', (event) => {
     const raw = event && typeof event === 'object' && 'data' in event ? (event as { data: unknown }).data : event
-    queue = queue.then(() => handle(raw), () => handle(raw))
+    enqueue(raw)
   })
   port.start?.()
 }

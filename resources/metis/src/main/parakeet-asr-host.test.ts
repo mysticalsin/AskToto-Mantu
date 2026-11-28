@@ -221,4 +221,116 @@ describe('parakeet-asr-host native boundary', () => {
     expect(decodeSpy).toHaveBeenCalled()
     expect(gated.sent[0]).toEqual({ type: 'result', id: 'gated', text: 'No' })
   })
+
+  it('decodes a dictation before queued live windows and does not cut off the one in flight', async () => {
+    const port = new FakePort()
+    const events: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    class Recognizer {
+      createStream() {
+        const stream: { samples: Float32Array; acceptWaveform: (input: { samples: Float32Array }) => void } = {
+          samples: new Float32Array(),
+          acceptWaveform: ({ samples }) => {
+            stream.samples = samples
+          }
+        }
+        return stream
+      }
+      async decodeAsync(stream: { samples: Float32Array }) {
+        events.push(`start:${stream.samples[0]}`)
+        if (stream.samples[0] === 1) await firstGate
+        events.push(`end:${stream.samples[0]}`)
+      }
+      getResult() {
+        return { text: 'ok' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    const send = (id: string, marker: number, priority?: string): void => {
+      port.emit('message', {
+        data: {
+          type: 'transcribe',
+          id,
+          files,
+          pcm: Float32Array.from([marker]).buffer,
+          ...(priority === undefined ? {} : { priority })
+        }
+      })
+    }
+    send('live-1', 1)
+    for (let i = 0; i < 50 && !events.includes('start:1'); i++) await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toEqual(['start:1'])
+    send('live-2', 2)
+    send('live-3', 3)
+    send('live-4', 4)
+    send('dict', 5, 'dictation')
+    expect(events).toEqual(['start:1'])
+    releaseFirst()
+    await waitForCount(port, 5)
+    expect(events.filter((event) => event.startsWith('start:'))).toEqual([
+      'start:1',
+      'start:5',
+      'start:2',
+      'start:3',
+      'start:4'
+    ])
+  })
+
+  it('keeps dictation requests in arrival order and leaves an unknown priority on the live queue', async () => {
+    const port = new FakePort()
+    const events: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    class Recognizer {
+      createStream() {
+        const stream: { samples: Float32Array; acceptWaveform: (input: { samples: Float32Array }) => void } = {
+          samples: new Float32Array(),
+          acceptWaveform: ({ samples }) => {
+            stream.samples = samples
+          }
+        }
+        return stream
+      }
+      async decodeAsync(stream: { samples: Float32Array }) {
+        events.push(`start:${stream.samples[0]}`)
+        if (stream.samples[0] === 1) await firstGate
+        events.push(`end:${stream.samples[0]}`)
+      }
+      getResult() {
+        return { text: 'ok' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    const send = (id: string, marker: number, priority?: string): void => {
+      port.emit('message', {
+        data: {
+          type: 'transcribe',
+          id,
+          files,
+          pcm: Float32Array.from([marker]).buffer,
+          ...(priority === undefined ? {} : { priority })
+        }
+      })
+    }
+    send('live-1', 1)
+    for (let i = 0; i < 50 && !events.includes('start:1'); i++) await new Promise((resolve) => setTimeout(resolve, 0))
+    send('dict-a', 5, 'dictation')
+    send('live-2', 2)
+    send('dict-b', 6, 'dictation')
+    send('rush', 9, 'rush')
+    releaseFirst()
+    await waitForCount(port, 5)
+    expect(events.filter((event) => event.startsWith('start:'))).toEqual([
+      'start:1',
+      'start:5',
+      'start:6',
+      'start:2',
+      'start:9'
+    ])
+  })
 })
