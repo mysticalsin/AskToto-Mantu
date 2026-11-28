@@ -60,6 +60,8 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).not.toContain('>No microphone was found.<')
     expect(html).not.toContain('from what you say')
     expect(html).not.toContain('press it once to start')
+    expect(html).not.toContain('Press once to start, again to stop')
+    expect(html).not.toContain('Keep the microphone ready for a few seconds')
     expect(html).not.toContain('gets your words right')
     expect(html).not.toContain('Off until you turn it on.')
     expect(html).not.toContain('Your words appear')
@@ -80,6 +82,8 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     const html = renderWith({ enabled: true, audioInputs: 1, broker: true })
     expect(html).not.toContain(BROKER)
     expect(html).toContain('Your words appear')
+    expect(html).toContain('Press once to start, again to stop')
+    expect(html).toContain('Keep the microphone ready for a few seconds')
   })
 })
 

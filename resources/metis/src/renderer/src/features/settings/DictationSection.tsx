@@ -213,24 +213,28 @@ export function DictationSection({
           )}
         </div>
 
-        <ToggleRow
-          label={DICTATION_COPY.toggleModeLabel}
-          desc={noMic ? undefined : DICTATION_COPY.toggleModeDesc}
-          on={dictation.toggleMode === true}
-          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
-          describedBy={dictationOffReasonId}
-          managedChip={managed}
-        />
-        <ToggleRow
-          label={DICTATION_COPY.keepWarmLabel}
-          desc={noMic ? undefined : DICTATION_COPY.keepWarmDesc}
-          on={noMic ? false : dictation.keepMicWarm === true}
-          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on || noMic}
-          describedBy={dictationOffReasonId}
-          managedChip={managed}
-        />
+        {noMic ? null : (
+          <ToggleRow
+            label={DICTATION_COPY.toggleModeLabel}
+            desc={DICTATION_COPY.toggleModeDesc}
+            on={dictation.toggleMode === true}
+            onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
+            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            describedBy={dictationOffReasonId}
+            managedChip={managed}
+          />
+        )}
+        {noMic ? null : (
+          <ToggleRow
+            label={DICTATION_COPY.keepWarmLabel}
+            desc={DICTATION_COPY.keepWarmDesc}
+            on={dictation.keepMicWarm === true}
+            onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
+            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            describedBy={dictationOffReasonId}
+            managedChip={managed}
+          />
+        )}
         <ToggleRow
           label={DICTATION_COPY.soundsLabel}
           desc={

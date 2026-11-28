@@ -279,19 +279,21 @@ export function VoiceActionsSection({
           describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
           managedChip={managed}
         />
-        <button
-          type="button"
-          data-metis-conversation-start
-          disabled={!canStartConversation}
-          aria-describedby={conversationReasonId}
-          onClick={startConversation}
-          className={
-            'no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs ' +
-            'font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50'
-          }
-        >
-          {VOICE_ACTIONS_COPY.conversationStart}
-        </button>
+        {noMic ? null : (
+          <button
+            type="button"
+            data-metis-conversation-start
+            disabled={!canStartConversation}
+            aria-describedby={conversationReasonId}
+            onClick={startConversation}
+            className={
+              'no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs ' +
+              'font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50'
+            }
+          >
+            {VOICE_ACTIONS_COPY.conversationStart}
+          </button>
+        )}
         {startError ? (
           <p role="status" className={HINT}>
             {startError}
