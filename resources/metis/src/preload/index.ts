@@ -110,6 +110,7 @@ import {
 import type { ScreenRepairResult } from '@shared/screen-permission'
 import type { RightEdgeState, RightEdgeSurfaceState } from '@shared/right-edge-state'
 import type { ProviderId } from '@shared/providers'
+import { PROVIDER_KEY_IPC, type VerifyKeyResult } from '../shared/provider-key-detect'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RecallHydration } from '@shared/recall-hydration'
 import type { RecallSearchResult } from '@shared/recall-search'
@@ -252,11 +253,12 @@ const api = {
     ipcRenderer.invoke(IPC.setApiKey, { provider, key }),
   clearApiKey: (provider: ProviderId): Promise<{ hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.clearApiKey, { provider }),
-  /** MQA-261: put back the Cloudflare key this build shipped with, after the user removed it. */
   restoreEmbeddedCloudflareKey: (): Promise<{ ok: boolean; error?: string; hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.restoreEmbeddedCloudflareKey),
   testApiKey: (provider: ProviderId, key: string): Promise<TestKeyResponse> =>
     ipcRenderer.invoke(IPC.testApiKey, { provider, key }),
+  verifyProviderKey: (key: string): Promise<VerifyKeyResult> => ipcRenderer.invoke(PROVIDER_KEY_IPC.verify, { key }),
+  removedProviderNotice: (): Promise<string | null> => ipcRenderer.invoke(PROVIDER_KEY_IPC.notice),
   dustListAgents: (): Promise<DustAgentsResponse> => ipcRenderer.invoke(IPC.dustListAgents),
   dustImportCli: (): Promise<DustCliImport> => ipcRenderer.invoke(IPC.dustImportCli),
   dustProbeSession: (): Promise<DustSessionProbe> => ipcRenderer.invoke(IPC.dustProbeSession),
@@ -792,7 +794,5 @@ const api = {
   licenseConfig: (payload: LicenseConfigPayload): Promise<LicenseConfigResult> =>
     ipcRenderer.invoke(IPC.licenseConfig, payload)
 }
-
 contextBridge.exposeInMainWorld('toto', gateMainOnlyApis(currentWindowRole(), api))
-
 export type TotoApi = typeof api

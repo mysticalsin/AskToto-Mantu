@@ -66,7 +66,6 @@ export const TABS: SettingsTab[] = [
       'codex',
       'thinking mode',
       'model',
-      'other providers',
       'model provider',
       'cli integration', // search alias: the card title is now "AI from your CLI"
       'ai from your cli',
@@ -74,8 +73,6 @@ export const TABS: SettingsTab[] = [
       'indexing fallback',
       'offline indexing',
       'backups & limits',
-      'nvidia',
-      'nim',
       'race a backup provider',
       'hedge',
       'cloudflare',

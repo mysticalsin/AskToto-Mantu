@@ -23,6 +23,9 @@ import { countExpiredMeetings } from '../recall'
 import { configureQuietOutput, readQuietPolicy, submitQuietOutput, type QuietOutputDependencies } from '../quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { QuietOutputChannelSchema, type QuietAction, type QuietPolicy } from '@shared/quiet-mode-settings'
+import { currentRemovedProviderNotice } from '@shared/provider-key-detect'
+import { verifyProviderKey } from '../llm/provider-key-verify'
+import { registerProviderKeyIpc } from './provider-key-ipc'
 
 type AssertMainWindow = (event: Electron.IpcMainInvokeEvent) => void
 
@@ -111,6 +114,8 @@ export interface SettingsSystemIpcDependencies extends QuietOutputDependencies {
   ipcMain?: Pick<IpcMain, 'handle'>
   os?: SettingsSystemOs
   countExpired?: (retentionDays: number) => Promise<number>
+  /** Org provider allowlist. Null means every provider is allowed. */
+  allowedProviders?: () => readonly string[] | null
 }
 
 export function registerSettingsSystemIpc(deps: SettingsSystemIpcDependencies): void {
@@ -158,4 +163,13 @@ export function registerSettingsSystemIpc(deps: SettingsSystemIpcDependencies): 
       }
     }
   )
+
+  registerProviderKeyIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    verify: (key) =>
+      verifyProviderKey(key, { fetchImpl: fetch, allowed: deps.allowedProviders?.() ?? null }),
+    notice: () => currentRemovedProviderNotice()
+  })
 }

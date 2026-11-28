@@ -1,8 +1,6 @@
 import type { AppleEngineStatus, AskMode } from '@shared/ipc'
-import { mainLog } from '../logger'
 import { modelPaths as resolveLocalModelPaths, verifyIntegrity } from './local-models'
 import * as localRuntime from './local-runtime'
-import * as fmRuntime from './fm-runtime'
 import { streamOpenAI } from './openai'
 import type { HkMRamFloorOverride } from '../qa-hk-m'
 import { type StreamOptions, type StreamHandle, errMsg } from './shared'
@@ -18,9 +16,6 @@ const LOCAL_SUMMARY_TRANSCRIPT_CHAR_CAP = 80_000
 /** Conservative characters per token for sizing a request against a context window. English transcripts
  *  run about four; three leaves room for names, numbers and accented text. */
 export const LOCAL_CHARS_PER_TOKEN = 3
-
-/** Apple's on-device model context window (prompt plus answer). */
-export const FM_CONTEXT_TOKENS = 4096
 
 /** Tokens one llama-server slot holds for `modelId`: the running sidecar's when it is up, else what the
  *  next start would get on this machine. Every local request must fit one slot. */
@@ -140,38 +135,26 @@ export async function ensureLocalRuntimeStarted(
 export type LocalEngine = 'llama' | 'apple'
 
 /**
- * Which engine serves THIS local request. The Apple Foundation Models engine (fm-runtime.ts, macOS 27+)
- * takes text modes (suggest/summary) whenever Apple Intelligence is live on the machine — better model
- * than the bundled Qwen, zero extra RAM, no weights to load. Vision stays on llama-server's mmproj until
- * `fm serve` image input is verified end-to-end (fm respond documents --image; the serve surface is
- * unproven — flip vision over only behind that proof). Every "no" answer — wrong platform, no binary,
- * Apple Intelligence off, crash budget exhausted, METIS_DISABLE_APPLE_FM=1 — lands on 'llama', so
- * Windows and macOS 26 behavior is byte-identical to before this engine existed.
+ * Métis Local is llama-server only. The Apple Foundation Models engine is not selected, on any
+ * platform, even when that binary is installed and licensed. The mode and size arguments stay so
+ * callers keep a stable signature.
  */
-export async function pickLocalEngine(mode: AskMode, promptChars = 0, outputTokens = 0): Promise<LocalEngine> {
-  if (mode === 'vision') return 'llama'
-  // Qualification: a request Apple's window cannot hold goes to llama-server rather than failing there.
-  if (Math.ceil(promptChars / LOCAL_CHARS_PER_TOKEN) + outputTokens > FM_CONTEXT_TOKENS) return 'llama'
-  if (fmRuntime.disabledByEnv() || !fmRuntime.supported()) return 'llama'
-  if (fmRuntime.getState() === 'unavailable') return 'llama'
-  const availability = await fmRuntime.probeAvailability()
-  return availability.available ? 'apple' : 'llama'
+export async function pickLocalEngine(
+  _mode: AskMode,
+  _promptChars = 0,
+  _outputTokens = 0
+): Promise<LocalEngine> {
+  return 'llama'
 }
 
-/** What Settings says about the Apple engine. 'unlicensed' is the one state only the owner can fix. */
+/** Settings no longer offers the Apple engine. The status is unsupported without probing the machine. */
 export async function appleEngineStatus(): Promise<AppleEngineStatus> {
-  if (!fmRuntime.supported()) return 'unsupported'
-  if (fmRuntime.disabledByEnv()) return 'disabled'
-  const availability = await fmRuntime.probeAvailability()
-  if (availability.available) return 'available'
-  return availability.reason === fmRuntime.FM_UNLICENSED_REASON ? 'unlicensed' : 'unavailable'
+  return 'unsupported'
 }
 
 /**
- * Engine-aware prewarm used by index.ts's local:prewarm handler. Apple engine: model residency is
- * OS-managed, so the win is just having `fm serve` up + the model mapped before the first real suggest —
- * no per-slot KV pinning exists to warm. Llama engine: the original path, verbatim (markActivity before
- * ensure, then the slot-0 cache_prompt prefill).
+ * Prewarm used by index.ts's local:prewarm handler. llama-server only: markActivity before ensure,
+ * then the slot-0 cache_prompt prefill. A summary warm uses slot 1, the slot the recap itself uses.
  */
 export async function prewarmLocal(
   modelId: string,
@@ -179,21 +162,6 @@ export async function prewarmLocal(
   canStartSpeculatively?: () => boolean,
   purpose: 'suggest' | 'summary' = 'suggest'
 ): Promise<void> {
-  // A summary warm must land on the engine and slot the recap itself will use, so it is qualified with
-  // the same prompt size and answer budget the recap request carries.
-  const engine = purpose === 'summary'
-    ? await pickLocalEngine('summary', messages.reduce((n, m) => n + m.content.length, 0), LOCAL_OUTPUT_TOKEN_BUDGETS.summary)
-    : await pickLocalEngine('suggest')
-  if (engine === 'apple') {
-    // Engine selection is async. Recheck after it, directly before loading fm serve, so a concurrent
-    // import can defer this best-effort warm without affecting the later user-initiated request.
-    if (canStartSpeculatively?.() === false) return
-    await fmRuntime.start()
-    if (canStartSpeculatively?.() === false) return
-    fmRuntime.markActivity()
-    fmRuntime.prewarm(messages)
-    return
-  }
   if (canStartSpeculatively?.() === false) return
   localRuntime.markActivity()
   await ensureLocalRuntimeStarted(modelId, false, canStartSpeculatively)
@@ -316,48 +284,8 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
     })
   }
 
-  const runApple = async (): Promise<void> => {
-    await fmRuntime.start()
-    if (aborted) return
-    fmRuntime.markActivity()
-    fmRuntime.beginStream()
-    release = () => fmRuntime.endStream()
-    inner = streamOpenAI({
-      ...opts,
-      baseURL: fmRuntime.baseURL(),
-      // `fm serve` has no auth surface (see fm-runtime.ts module doc) — the SDK requires a non-empty
-      // string, and this placeholder never leaves the loopback interface.
-      apiKey: 'fm-loopback',
-      model: fmRuntime.FM_SYSTEM_MODEL,
-      req: localReq,
-      system: localSystem,
-      maxOutputTokens,
-      // llama-server-specific cache pinning must never reach fm serve — unknown body fields are the
-      // classic strict-parser 400.
-      llamaSlotOptions: undefined,
-      handlers: wrapHandlers(() => fmRuntime.markActivity())
-    })
-  }
-
   void (async () => {
     try {
-      // Only a summary is qualified against Apple's window: it is the request that can outgrow it, and
-      // suggest keeps its established engine choice.
-      const summary = opts.req.mode === 'summary'
-      const promptChars = summary ? localSystem.length + (localReq.transcript?.length ?? 0) : 0
-      if ((await pickLocalEngine(opts.req.mode, promptChars, summary ? maxOutputTokens : 0)) === 'apple') {
-        try {
-          await runApple()
-          return
-        } catch (err) {
-          // The Apple engine failed to START (stream errors after start report via handlers, never throw
-          // here) — no tokens were sent, so falling back to llama-server is lossless. probeAvailability's
-          // cache said yes but the live spawn said no (e.g. Apple Intelligence toggled off mid-session).
-          if (aborted) return
-          releaseStream()
-          mainLog.warn('[local] apple engine failed to start — falling back to llama-server', errMsg(err))
-        }
-      }
       await runLlama()
     } catch (err) {
       settle()

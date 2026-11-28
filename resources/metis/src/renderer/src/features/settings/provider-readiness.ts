@@ -1,4 +1,5 @@
 import { PROVIDERS, PROVIDER_IDS, isDustReady, type ProviderId } from '@shared/providers'
+import { isRemovedProvider } from '@shared/provider-key-detect'
 
 /**
  * After disconnecting/removing the active provider, pick another provider that is actually ready
@@ -16,22 +17,26 @@ export function pickReadyProvider(
   allowed: string[] | null
 ): ProviderId {
   const permitted = (p: ProviderId): boolean => !allowed || allowed.includes(p)
+  const kept = (p: ProviderId): boolean => permitted(p) && !isRemovedProvider(p)
   const ready = PROVIDER_IDS.find((p) => {
-    if (p === exclude || !permitted(p)) return false
+    if (p === exclude || !kept(p)) return false
     if (p === 'dust') return isDustReady(hasKeys, dustWorkspaceId, providerModels)
     return PROVIDERS[p].kind === 'cli' ? !!cliConnected[p] : !!hasKeys[p]
   })
   if (ready) return ready
-  // Nothing is ready. Anthropic's "add a key" prompt is the normal landing spot, but when the org
-  // excludes it, land on an approved provider instead — otherwise the panel sits on a provider that has
-  // no tile in the grid and that every ask then rejects.
-  return permitted('anthropic') ? 'anthropic' : (PROVIDER_IDS.find(permitted) ?? 'anthropic')
+  // Nothing kept is ready. Anthropic is the normal landing spot. A removed id is never a landing spot,
+  // even when it is the only name left on a stale organisation list. Cloudflare is the product default.
+  if (kept('anthropic')) return 'anthropic'
+  return PROVIDER_IDS.find((p) => kept(p)) ?? 'cloudflare'
 }
 
-/** Is any metered API provider ready for chat? CLI tools, the on-device model and Dust (retrieval only) do not count. */
+/** Is any metered API provider ready for chat?
+ *  CLI tools, the on-device model, Dust, and a removed provider do not count. */
 export function hasApiProvider(s: { hasKeys?: Record<string, boolean>; allowedProviders?: string[] | null }): boolean {
   return PROVIDER_IDS.some((p) => {
-    if (PROVIDERS[p].kind === 'cli' || PROVIDERS[p].kind === 'local' || p === 'dust') return false
+    if (isRemovedProvider(p) || PROVIDERS[p].kind === 'cli' || PROVIDERS[p].kind === 'local' || p === 'dust') {
+      return false
+    }
     return !!s.hasKeys?.[p] && (!s.allowedProviders || s.allowedProviders.includes(p))
   })
 }

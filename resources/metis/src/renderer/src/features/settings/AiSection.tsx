@@ -39,6 +39,10 @@ import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import { AiConnectCard } from '../../components/AiConnectCard'
 import { CloudflareConnectError, useCloudflareConnect } from './CloudflareConnect'
 import { CustomEndpointField } from './CustomEndpointField'
+import { ApiKeyConnect } from './ApiKeyConnect'
+import {
+  classifyApiKey, isRemovedProvider, REMOVED_PROVIDER_NOTICE, SHARED_KEY_MESSAGE
+} from '@shared/provider-key-detect'
 import { CodingLevelSetting } from './CodingLevelSetting'
 import { DustSetup } from './DustSetup'
 import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
@@ -120,6 +124,7 @@ export function detectHint(
   const v = value.trim()
   if (!v) return null
   const id = detectProvider(v)
+  if (id && isRemovedProvider(id)) return { kind: 'tip', text: REMOVED_PROVIDER_NOTICE }
   if (id) {
     // Only promise an auto-switch when one will actually happen.
     if (id === current || CLI_PROVIDERS.has(id)) return { kind: 'ok', text: `Detected ${PROVIDERS[id].label}.` }
@@ -128,11 +133,10 @@ export function detectHint(
       return { kind: 'tip', text: `Detected ${PROVIDERS[id].label}, restricted by your organization.` }
     return { kind: 'ok', text: `Detected ${PROVIDERS[id].label}. Selected automatically.` }
   }
-  if (/^sk-/.test(v)) {
-    return {
-      kind: 'tip',
-      text: 'This key shape is shared by several providers. Pick the right one in "Experience: more models".'
-    }
+  // Project and service-account keys stay out of this branch. Connect still checks those.
+  const classified = classifyApiKey(v)
+  if (classified.kind === 'unknown' && classified.message === SHARED_KEY_MESSAGE) {
+    return { kind: 'tip', text: SHARED_KEY_MESSAGE }
   }
   return null
 }
@@ -233,7 +237,13 @@ export function AiSection({
     // it, pasting a key whose prefix belongs to a blocked vendor silently activates that vendor, and
     // every later ask is rejected from a state no tile in this panel represents.
     const allowed = settings.allowedProviders
-    if (id && id !== provider && !CLI_PROVIDERS.has(id) && (!allowed || allowed.includes(id))) {
+    if (
+      id &&
+      id !== provider &&
+      !CLI_PROVIDERS.has(id) &&
+      !isRemovedProvider(id) &&
+      (!allowed || allowed.includes(id))
+    ) {
       skipClearRef.current = true // keep the key we just captured across the provider switch
       patch({ provider: id })
     }
@@ -362,7 +372,7 @@ export function AiSection({
   // exclude all three from the generic tiles grid. The remainder splits by `tier`: 'featured' (GPT, Grok,
   // Kimi, Gemini) gets its own always-visible grid right under Anthropic's card, matching the CLI
   // cards' prominence; 'more' (Qwen, OpenRouter, Groq, Mistral, Grok, Gemini, Dust, custom) stays tucked
-  // in the collapsed "Experience: more models" section. Cloudflare is 'featured'. Happy path is
+  // in the collapsed model options. Cloudflare is 'featured'. Happy path is
   // Operator OAuth (tile click → default browser `/cloudflare/connect`), not Worker URL + METIS_PROXY_KEY paste.
   // When the org sets a data-residency allowlist, only approved providers are offered — mirroring what
   // the main process enforces at request time, so the UI can't offer a provider every ask would reject.
@@ -371,6 +381,11 @@ export function AiSection({
     (id) =>
       !CLI_PROVIDERS.has(id) &&
       id !== 'anthropic' &&
+      id !== 'openai' &&
+      id !== 'gemini' &&
+      id !== 'custom' &&
+      id !== 'cloudflare' &&
+      !isRemovedProvider(id) &&
       PROVIDERS[id].kind !== 'local' &&
       (!orgAllowed || orgAllowed.includes(id))
   )
@@ -378,16 +393,12 @@ export function AiSection({
   const shown = selectable.filter(
     (id) => PROVIDERS[id].tier === 'more' && (!q || PROVIDERS[id].label.toLowerCase().includes(q))
   )
-  // The always-visible Anthropic quick-select card below isn't covered by the `shown` filter above (it's
-  // excluded from the grid on purpose) — gate it here too so an org allowlist that omits 'anthropic' can't
-  // be bypassed via this separate control. Independent from `locked` (managedKeys.includes('provider')).
-  const anthropicAllowed = !orgAllowed || orgAllowed.includes('anthropic')
   const recommended = recommendedProvider(settings)
   const isFeatured = featured.includes(provider)
 
   // The "{provider} key" card — shown for whichever raw provider is currently active. Rendered at the
-  // top level when that's Anthropic or a featured provider (the primary flows), or inside "Experience:
-  // more models" otherwise. null for CLI providers (Dust/Claude Code/Codex have their own dedicated
+  // top level when that's Anthropic or a featured provider (the primary flows), or inside model
+  // options otherwise. null for CLI providers (Dust/Claude Code/Codex have their own dedicated
   // cards, no generic key box) and for the retired on-device provider (keyless, never offered).
   // An env-var key always wins over an in-app one (getApiKey() resolves the env value first) — a pasted
   // key here would silently never be used until the env var is removed. Lock the field instead of letting
@@ -404,12 +415,13 @@ export function AiSection({
         icon={Lock}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div hidden>
           <label htmlFor={keyInputId} className="sr-only">
             {def.label} API key
           </label>
           <input
             id={keyInputId}
-            type="password"
+            hidden
             value={key}
             disabled={envKeyActive}
             onChange={(e) => onKeyChange(e.target.value)}
@@ -452,6 +464,7 @@ export function AiSection({
             {test.status === 'loading' ? <InlineOrb kind="connecting" /> : null}
             Test
           </button>
+          </div>
           {envKeyActive ? (
             <span
               title="This key is set via an environment variable on this machine. Remove it where it was defined; the in-app Remove can't clear it."
@@ -720,46 +733,28 @@ export function AiSection({
         active={provider === 'dust'}
       />
 
-      {/* Anthropic — the primary, recommended provider. Always visible: a compact summary row here,
-          plus its full key card below whenever it's the one currently answering questions. */}
-      <div
-        className={[
-          'flex min-w-0 items-center justify-between gap-2 rounded-[10px] border p-3',
-          provider === 'anthropic'
-            ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40'
-            : anthropicAllowed
-              ? 'border-[var(--cl-border)] bg-white/[0.02]'
-              : 'border-[var(--cl-border)] bg-white/[0.02] opacity-60'
-        ].join(' ')}
-      >
-        <div className="min-w-0 flex flex-col gap-0.5">
-          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{PROVIDERS.anthropic.label}</span>
-          <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {PROVIDERS.anthropic.blurb}
-          </span>
-        </div>
-        {provider === 'anthropic' && anthropicAllowed ? (
-          <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-            <CircleCheck size={12} /> Ready
-          </span>
-        ) : providerLocked ? (
-          <span className={managedChipCls}>Managed by your organization</span>
-        ) : !anthropicAllowed ? (
-          // Also fires when provider === 'anthropic': an allowlist without it must not still read "Ready".
-          <span className={managedChipCls}>Restricted by your organization</span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => patch({ provider: 'anthropic' })}
-            disabled={providerLocked}
-            className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08]"
-          >
-            Use this
-          </button>
-        )}
-      </div>
+      {/* One API key. Métis detects Anthropic, OpenAI, or Gemini, then checks it with one list-models call. */}
+      <Section title="API key" icon={Lock} notice="privacy">
+        <ApiKeyConnect settings={settings} patch={patch} saveKey={saveKey} />
+        <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          Cloudflare is the default and needs no key. A key from a provider Métis no longer offers is declined
+          and is not sent anywhere.
+        </p>
+        <ul className={'m-0 flex list-none flex-col gap-1 p-0 text-[11px] ' +
+          'leading-snug text-[color:var(--cl-muted-foreground)]'}>
+          <li>Anthropic keys start with sk-ant-. OpenAI project keys start with sk-proj-.</li>
+          <li>A bare sk- key is not sent. Gemini keys start with AIza.</li>
+          <li>It is sent only to the detected provider, and only to list models.</li>
+          <li>An empty paste or an unrecognised key makes no network call.</li>
+          <li>If your organisation blocks that provider, the key is not sent.</li>
+          <li>A rejected key is not saved. A timeout does not try a second host.</li>
+          <li>Dust, the CLIs, and Cloudflare stay in their own sections.</li>
+          <li>Advanced is a custom OpenAI-compatible base URL. That key goes only to that URL.</li>
+        </ul>
+      </Section>
 
-      {provider === 'anthropic' && keyEntrySection}
+      {(provider === 'anthropic' || provider === 'openai' || provider === 'gemini' || provider === 'custom') &&
+        keyEntrySection}
 
       <CodingLevelSetting settings={settings} patch={patch} />
       <SpeakerIdSection settings={settings} patch={patch} />
@@ -769,7 +764,8 @@ export function AiSection({
 
       {/* Featured API providers — same prominence as the CLI cards above, so picking GPT/Grok/Kimi/
           Gemini doesn't require digging into a collapsed section. */}
-      <Section title="Other providers" icon={Network}>
+      {featured.length > 0 && (
+        <Section title="More connections" icon={Network}>
         <div className="grid min-w-0 grid-cols-2 gap-2">
           {featured.map((id) => (
             <ProviderTile
@@ -788,7 +784,8 @@ export function AiSection({
             <span className={managedChipCls}>Managed by your organization</span>
           </div>
         )}
-      </Section>
+        </Section>
+      )}
 
       {provider === 'cloudflare' && (
         <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>
@@ -876,7 +873,8 @@ export function AiSection({
 
       {isFeatured && keyEntrySection}
 
-      <ExpandableSection title="Experience: more models">
+      {shown.length > 0 && (
+        <ExpandableSection title="Model options">
         <Section title="Model provider" icon={Cpu}>
           {orgAllowed && (
             <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-[var(--cl-primary-soft)] px-2.5 py-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
@@ -931,7 +929,8 @@ export function AiSection({
         </Section>
 
         {provider !== 'anthropic' && !isFeatured && keyEntrySection}
-      </ExpandableSection>
+        </ExpandableSection>
+      )}
 
       {/* Thinking mode — applies to whatever's active (raw model tiers, or your two Dust agents) */}
       <Section title="Thinking mode" icon={Lightbulb}>
@@ -1068,6 +1067,7 @@ function FallbackOrderEditor({
   const allowed = settings.allowedProviders
   const configured = (Object.keys(PROVIDERS) as ProviderId[]).filter((p) => {
     if (allowed && !allowed.includes(p)) return false
+    if (isRemovedProvider(p)) return false
     if (PROVIDERS[p].kind === 'cli') return !!settings.cliConnected?.[p]
     if (PROVIDERS[p].kind === 'local') return false
     return !!settings.hasKeys?.[p]

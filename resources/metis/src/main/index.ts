@@ -5650,8 +5650,8 @@ function registerIpc(): void {
   // Open the Privacy pane, and the M2-0429 Screen Recording Repair / "It's already on" / Show in Finder.
   registerScreenPermissionIpc(assertMainWindow)
   registerSettingsSystemIpc({
-    assertMainWindow,
-    requireAuth,
+    assertMainWindow, requireAuth,
+    allowedProviders: getAllowedProviders,
     refreshLoginItem: refreshLoginItemOpenAtLoginCache,
     getQuietMode: () => getSettings().quietMode,
     isInCall: () => inputSessionAuthority.hasMeetingReservation,
@@ -7401,8 +7401,8 @@ function registerIpc(): void {
     )
       return
     // Warm the EXACT [system, user] prefix a real suggest sends (F4), built by the same helper (llm/prewarm.ts) a
-    // unit test cross-checks. prewarmLocal (llm/local.ts) is engine-aware: it warms whichever engine
-    // pickLocalEngine would give the next real suggest (fm serve on macOS 27+, llama-server otherwise).
+    // unit test cross-checks. prewarmLocal (llm/local.ts) warms llama-server only. The Apple Foundation
+    // Models engine is not selected; a local request always uses the bundled llama-server sidecar.
     const warmFailed = (err: unknown): void =>
       mainLog.warn('[local-prewarm] failed', err instanceof Error ? err.message : String(err))
     if (purpose === 'summary') {

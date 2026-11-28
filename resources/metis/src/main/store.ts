@@ -24,6 +24,7 @@ import {
   resolveModel,
   type ProviderId
 } from '@shared/providers'
+import { applyRemovedProviderFallback, isRemovedProvider, syncRemovedProviderNotice } from '@shared/provider-key-detect'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
 import {
@@ -621,12 +622,11 @@ export function getSettings(): Settings {
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
   const raw = stored ?? {}
-  // Migration: 'together' and 'fireworks' were removed as LLM providers. A settings.json written before
-  // the removal may still name one as the active provider — coerce it back to the default so a stale
-  // value never resurfaces a provider the UI no longer offers. (managed-config is already filtered
-  // through validKeysOnly() above, via validatedManaged(), so it can't carry a stale provider through.)
-  // Any saved key file for that provider is left untouched on disk; it's simply never surfaced again.
-  if (raw.provider === 'together' || raw.provider === 'fireworks') raw.provider = DEFAULT_SETTINGS.provider
+  // Removed providers, including together and fireworks, fall back to the default on read.
+  // The saved key file stays on disk and is never sent. Settings shows the one-line notice.
+  const userNotice = applyRemovedProviderFallback(raw, DEFAULT_SETTINGS.provider)
+  const managedNotice = applyRemovedProviderFallback(managed, DEFAULT_SETTINGS.provider)
+  syncRemovedProviderNotice(userNotice || managedNotice)
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
   // DeepSeek's 'deepseek-chat'/'deepseek-reasoner', discontinued 2026-07-24). A persisted per-provider
   // model override beats every registry default in resolveModelTier, so without this a user who once
@@ -837,8 +837,6 @@ const AES_KEY_MARKER = Buffer.from('ATKAES1\n')
 
 // ─── API-key memoisation ─────────────────────────────────────────────────────────
 // getApiKey() is called inside every IPC handler that needs the key (ask, test, dust agents…).
-// Each call hits the filesystem + runs AES-GCM decryption. Cache per provider; invalidated on
-// setApiKey / clearApiKey so a rotation is always reflected immediately.
 const _apiKeyCache = new Map<ProviderId, string>()
 
 export interface EncryptedProfileArchive {
@@ -970,15 +968,12 @@ export interface TestKeyResult {
 }
 
 export async function testApiKey(provider: ProviderId, key: string): Promise<TestKeyResult> {
+  if (isRemovedProvider(provider)) return { ok: false, error: 'That provider is no longer available.' }
   if (PROVIDERS[provider]?.kind === 'cli')
     return {
       ok: false,
       error: 'CLI providers do not use API keys — connect via Settings → CLI Integration.'
     }
-  // MQA-060: an empty key means "test the key I already have saved". The Settings input is cleared after a
-  // save and never re-renders the secret, so without this the Test button could only ever test a freshly
-  // pasted key, never the one actually in use — the exact key an "is it still valid?" check is about.
-  // getApiKey resolves the same value the ask path uses (an env var, else the encrypted store).
   const trimmed = key.trim() || getApiKey(provider)
   if (!trimmed)
     return {
@@ -1140,19 +1135,27 @@ export function dustSelectedAgentVision(sId: string | undefined): boolean {
 }
 
 export function getApiKey(provider: ProviderId): string {
-  // Env-var keys bypass the cache — they're already an O(1) lookup and must stay live.
+  const read = (): Buffer => readFileSync(keyPath(provider))
+  if (isRemovedProvider(provider)) {
+    if (_apiKeyCache.get(provider) === '') return ''
+    try {
+      const buf = read()
+      if (buf.subarray(0, 6).toString('utf8') === 'plain:') setApiKey(provider, buf.subarray(6).toString('utf8'))
+    } catch {
+      /* file missing or unreadable */
+    }
+    _apiKeyCache.set(provider, '')
+    return ''
+  }
   const env = process.env[providerEnvironmentVariable(provider)]
   if (env) return env
 
   if (_apiKeyCache.has(provider)) return _apiKeyCache.get(provider)!
 
-  // Compute from disk (file read + AES decrypt). All paths below land on a single `key` assignment
-  // so we can cache the result regardless of which branch resolved it.
   let key = ''
   try {
-    const buf = readFileSync(keyPath(provider))
+    const buf = read()
     if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
-      // Legacy plaintext (oldest format): migrate to the current backend on first read (defense-in-depth for disk backups).
       key = buf.subarray(6).toString('utf8')
       try {
         setApiKey(provider, key)
@@ -1160,8 +1163,6 @@ export function getApiKey(provider: ProviderId): string {
         /* keep the plaintext file; key still works */
       }
     } else {
-      // ATKAES1 envelope, or a legacy keystore-only blob. A denied read is recorded as a typed refusal
-      // (credential-read-denial.ts) that testApiKey and callers can surface; it never carries the secret.
       const opened = openSealedCredential(buf, {
         marker: AES_KEY_MARKER,
         credential: 'provider-api-key',
@@ -1169,7 +1170,6 @@ export function getApiKey(provider: ProviderId): string {
       })
       key = opened.value
       if (opened.legacy && key) {
-        // Best-effort migration: re-save with the current backend so future reads don't need the keystore.
         try {
           setApiKey(provider, key)
         } catch {
