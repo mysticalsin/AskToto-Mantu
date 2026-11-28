@@ -33,7 +33,6 @@ const SECTION_MODULES = [
   './SettingsRoot',
   './SpokenRepliesSection',
   './SupportBundleSection',
-  './TapControlCard',
   './TaskBrowserSection',
   './VoiceActionsSection'
 ] as const
