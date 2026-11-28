@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
-import { PreMeetingRecapSection } from './PreMeetingRecapSection'
+import { externalRecapHint, PreMeetingRecapSection } from './PreMeetingRecapSection'
 
 function setup(over: Partial<PublicSettings> = {}) {
   const patch = vi.fn()
@@ -28,6 +28,23 @@ describe('PreMeetingRecapSection', () => {
     expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/empty/i)
     expect(LIVE_COACH_COPY.recapSettings.externalHint).toMatch(/Settings → Meetings/)
     expect(text).not.toMatch(/tenant|client id|@/i)
+  })
+
+  it('waits for Microsoft sign-in before saying the reminder can read the calendar', () => {
+    const waiting = externalRecapHint(false)
+    expect(waiting).toMatch(/Microsoft sign-in/)
+    expect(waiting).toMatch(/Settings → Meetings/)
+    expect(waiting).toMatch(/empty/i)
+    expect(externalRecapHint(true)).toBe(LIVE_COACH_COPY.recapSettings.externalHint)
+    expect(externalRecapHint(null)).toBe(LIVE_COACH_COPY.recapSettings.externalHint)
+    const { text } = setup()
+    const shown = PreMeetingRecapSection({
+      settings: { ...DEFAULT_SETTINGS, managedKeys: [] } as PublicSettings,
+      patch: () => undefined,
+      calendarReady: false
+    }) as unknown as El
+    expect(textOf(shown)).toContain('Microsoft sign-in')
+    expect(text).not.toContain('Microsoft sign-in')
   })
 
   it('writes only the switch that changed', () => {

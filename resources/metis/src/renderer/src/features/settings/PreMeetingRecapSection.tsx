@@ -5,6 +5,16 @@ import { ToggleRow } from '../../ui/Toggle'
 
 const copy = LIVE_COACH_COPY.recapSettings
 
+/** The external-meeting hint. Without Microsoft sign-in the calendar cannot be read, so the reminder waits. */
+export function externalRecapHint(calendarReady: boolean | null): string {
+  if (calendarReady !== false) return copy.externalHint
+  return (
+    'On by default. It shows five minutes before an external meeting once Microsoft sign-in can read your calendar. ' +
+    'Outside means an attendee domain is not the allowed email domain in Settings → Meetings. ' +
+    'If that domain is empty, every meeting counts as external until you save one.'
+  )
+}
+
 /**
  * Settings → Coach: whether the five-minute recap appears.
  * External is on until turned off. Internal is off until turned on.
@@ -12,10 +22,13 @@ const copy = LIVE_COACH_COPY.recapSettings
  */
 export function PreMeetingRecapSection({
   settings,
-  patch
+  patch,
+  calendarReady = null
 }: {
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void
+  /** True when Microsoft sign-in can read the calendar. Null until that is known. */
+  calendarReady?: boolean | null
 }): JSX.Element {
   const keys = settings.managedKeys ?? []
   const externalLocked = keys.includes('preMeetingRecapExternal')
@@ -28,7 +41,9 @@ export function PreMeetingRecapSection({
         disabled={externalLocked}
         onChange={(on) => patch({ preMeetingRecapExternal: on })}
       />
-      <p className="px-1 pb-2 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">{copy.externalHint}</p>
+      <p className="px-1 pb-2 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        {externalRecapHint(calendarReady)}
+      </p>
       <ToggleRow
         label={copy.internal}
         on={settings.preMeetingRecapInternal}

@@ -20,6 +20,21 @@ export function CoachTab({
   const sources = useCoachSourcesList()
   const intelSources = useCompanyIntelSources()
   const [asking, setAsking] = useState(false)
+  const [calendarReady, setCalendarReady] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    void window.toto.authStatus
+      ?.()
+      .then((status) => {
+        if (live) setCalendarReady(status?.signedIn === true)
+      })
+      .catch(() => {
+        if (live) setCalendarReady(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
   // The question is only for an unlocked coach that is still off. Anything else drops it.
   useEffect(() => {
     const locked = orgCoachingOff || settings.liveCoach || settings.managedKeys.includes('liveCoach')
@@ -43,7 +58,7 @@ export function CoachTab({
         onAsk={() => setAsking(true)}
         onAnswer={answer}
       />
-      <PreMeetingRecapSection settings={settings} patch={(p) => void patch(p)} />
+      <PreMeetingRecapSection settings={settings} patch={(p) => void patch(p)} calendarReady={calendarReady} />
       {/* Every switch here starts off, and the coach reads from none of them until it is on too. */}
       <CoachSourcesSection sources={sources} settings={settings} patch={patch} />
       {/* Company intel: its own switch per source, every one off, and none read while the coach is off. */}
