@@ -99,12 +99,16 @@ describe('Listen to choices', () => {
     expect(vocabCorrectionsNote(false)).toBeNull()
     expect(spellKnownNamesDesc(true)).not.toContain('Uses names from saved meetings')
     expect(spellKnownNamesDesc(true)).toContain('not used yet')
+    expect(spellKnownNamesDesc(null)).toBe('Checking whether a microphone or speaker is connected.')
+    expect(spellKnownNamesDesc(null)).not.toContain('Uses names from saved meetings')
     expect(spellKnownNamesDesc(false)).toContain('Uses names from saved meetings')
   })
 
   it('does not say a meeting is transcribed when there is no audio to choose', () => {
     expect(listenToSectionDesc(true)).toBe(LISTEN_TO_ABSENT)
     expect(listenToSectionDesc(true)).not.toContain('transcribes')
+    expect(listenToSectionDesc(null)).toBe('Checking whether a microphone or speaker is connected.')
+    expect(listenToSectionDesc(null)).not.toContain('transcribes')
     expect(listenToSectionDesc(false)).toBe('Whose audio Métis transcribes during a meeting.')
   })
 })

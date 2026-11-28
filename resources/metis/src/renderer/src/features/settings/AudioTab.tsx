@@ -117,7 +117,8 @@ export function listenToChoicesAbsent(devices: { input: number; output: number }
 export const LISTEN_TO_ABSENT = 'No microphone or speaker was found, so there is no audio to choose.'
 
 /** Spell known names. With nothing to hear, it does not say meeting names are being used. */
-export function spellKnownNamesDesc(noAudio: boolean): string {
+export function spellKnownNamesDesc(noAudio: boolean | null): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (noAudio) {
     return 'No meeting is being transcribed, so names from saved meetings are not used yet. Your own corrections below always win.'
   }
@@ -131,7 +132,8 @@ export function vocabCorrectionsNote(noAudio: boolean): string | null {
 }
 
 /** The Listen to card. With nothing to hear, it does not say a meeting is being transcribed. */
-export function listenToSectionDesc(absent: boolean): string {
+export function listenToSectionDesc(absent: boolean | null): string {
+  if (absent == null) return 'Checking whether a microphone or speaker is connected.'
   if (absent) return LISTEN_TO_ABSENT
   return 'Whose audio Métis transcribes during a meeting.'
 }
@@ -504,7 +506,7 @@ export function AudioTab({
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section
         title="Listen to"
-        desc={listenToSectionDesc(listenToChoicesAbsent(audioDevices))}
+        desc={listenToSectionDesc(audioDevices == null ? null : listenToChoicesAbsent(audioDevices))}
         notice="privacy"
         icon={Mic}
       >
@@ -890,7 +892,7 @@ export function AudioTab({
         ) : null}
         <ToggleRow
           label="Spell known names correctly"
-          desc={spellKnownNamesDesc(noMic && noSpeaker)}
+          desc={spellKnownNamesDesc(audioDevices == null ? null : noMic && noSpeaker)}
           on={settings.asrEntityBias}
           onChange={(v) => patch({ asrEntityBias: v })}
           disabled={settings.managedKeys.includes('asrEntityBias')}
