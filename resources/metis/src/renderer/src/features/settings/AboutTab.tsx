@@ -11,7 +11,14 @@ declare const __METIS_FEEDBACK_EMAIL__: string
 export const METIS_FEEDBACK_EMAIL = typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__.trim() : ''
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
-export function AboutTab({ onOpenPrivacy }: { onOpenPrivacy?: () => void }): JSX.Element {
+export function AboutTab({
+  onOpenPrivacy,
+  onOpenDataHandling
+}: {
+  onOpenPrivacy?: () => void
+  /** Opens Privacy at the section that says what happens to data. */
+  onOpenDataHandling?: () => void
+}): JSX.Element {
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">
@@ -94,7 +101,7 @@ export function AboutTab({ onOpenPrivacy }: { onOpenPrivacy?: () => void }): JSX
           <span aria-hidden>·</span>
           <button
             type="button"
-            onClick={onOpenPrivacy}
+            onClick={onOpenDataHandling ?? onOpenPrivacy}
             className="no-drag transition-colors hover:text-[color:var(--cl-foreground)]"
           >
             Data handling

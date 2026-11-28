@@ -218,6 +218,16 @@ export function Settings({
     setTab(id)
     setQuery('')
   }
+  const [privacyAnchor, setPrivacyAnchor] = useState<string | null>(null)
+  useEffect(() => {
+    if (tab !== 'privacy' || !privacyAnchor) return
+    const el = document.getElementById(privacyAnchor)
+    const panel = document.getElementById('settings-panel')
+    if (!el || !panel) return
+    const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
+    panel.scrollTop = top
+    setPrivacyAnchor(null)
+  }, [tab, privacyAnchor])
   const replayOnboarding = async (): Promise<void> => {
     if (replayState.busy || listening) return
     // A deliberately chosen, reversible action: two buttons (Cancel, Replay), Replay is the default.
@@ -682,11 +692,13 @@ export function Settings({
                     </p>
                   </ToggleRow>
                 </Section>
-                <SensitiveDataSection
-                  settings={settings}
-                  patch={reportedPatch}
-                  readerOff={screenReader === 'off'}
-                />
+                <div id="settings-data-handling">
+                  <SensitiveDataSection
+                    settings={settings}
+                    patch={reportedPatch}
+                    readerOff={screenReader === 'off'}
+                  />
+                </div>
                 <Section title="Permissions" icon={ShieldCheck}>
                   <PermissionsSection />
                 </Section>
@@ -813,7 +825,15 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'about' && <AboutTab onOpenPrivacy={() => jumpTo('privacy')} />}
+            {tab === 'about' && (
+              <AboutTab
+                onOpenPrivacy={() => jumpTo('privacy')}
+                onOpenDataHandling={() => {
+                  setPrivacyAnchor('settings-data-handling')
+                  jumpTo('privacy')
+                }}
+              />
+            )}
           </div>
         </TabIconContext.Provider>
       </main>
