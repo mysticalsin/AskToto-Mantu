@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   LIBRARY_COPY,
   myWordsEmpty,
+  historyLead,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
@@ -38,6 +39,13 @@ describe('History notice', () => {
   it('does not ask you to turn history on when no microphone can dictate', () => {
     expect(historyNotice({ remember: false, status: 'ok', count: 0, noMic: true })).toBe('Nothing is kept now.')
     expect(historyNotice({ remember: false, status: 'ok', count: 0, noMic: true })).not.toMatch(/Turn on/)
+    expect(historyLead({ noMic: true, status: 'ok', count: 0 })).toBe('Nothing is kept now.')
+    expect(historyLead({ noMic: true, status: 'ok', count: 0 })).not.toMatch(/typed/)
+  })
+
+  it('keeps the typed-history line when earlier entries are still listed', () => {
+    expect(historyLead({ noMic: true, status: 'ok', count: 2 })).toBe(LIBRARY_COPY.historyDesc)
+    expect(historyLead({ noMic: false, status: 'ok', count: 0 })).toBe(LIBRARY_COPY.historyDesc)
   })
 
   it('still lists old entries when remembering was turned off, with the off hint', () => {

@@ -7,6 +7,7 @@ import {
   LIBRARY_COPY,
   myWordsDesc,
   myWordsEmpty,
+  historyLead,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
@@ -158,6 +159,7 @@ export function DictationHistory({
   }, [])
   useEffect(reload, [reload, remember, refreshKey])
 
+  const lead = historyLead({ noMic, status: history.status, count: history.entries.length })
   const notice = historyNotice({ remember, status: history.status, count: history.entries.length, noMic })
   const now = Date.now()
   const copy = (text: string): void => void navigator.clipboard?.writeText(text).catch(() => undefined)
@@ -165,8 +167,8 @@ export function DictationHistory({
   return (
     <div className="flex flex-col gap-1.5 px-1 py-1" data-dictation-history>
       <div className="text-[13px] text-[color:var(--cl-foreground)]">{LIBRARY_COPY.historyTitle}</div>
-      <span className={HINT}>{LIBRARY_COPY.historyDesc}</span>
-      {notice && <span className={HINT}>{notice}</span>}
+      <span className={HINT}>{lead}</span>
+      {notice && notice !== lead ? <span className={HINT}>{notice}</span> : null}
       {history.entries.length > 0 && (
         <ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto" aria-label={LIBRARY_COPY.historyTitle}>
           {history.entries.map((entry) => (

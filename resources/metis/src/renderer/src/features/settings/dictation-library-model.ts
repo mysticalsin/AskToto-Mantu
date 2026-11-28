@@ -61,6 +61,19 @@ export function validateWordInput(raw: string): WordInput {
   return { ok: true, preferred: value }
 }
 
+/**
+ * The sentence under History. With no microphone and an empty list, it does not say Métis typed
+ * anything or that those lines are kept.
+ */
+export function historyLead(input: {
+  noMic?: boolean
+  status: DictationHistoryList['status']
+  count: number
+}): string {
+  if (input.status !== 'unavailable' && input.noMic && input.count === 0) return 'Nothing is kept now.'
+  return LIBRARY_COPY.historyDesc
+}
+
 /** The one line shown above the history, or null when there are entries to show. */
 export function historyNotice(input: {
   remember: boolean
