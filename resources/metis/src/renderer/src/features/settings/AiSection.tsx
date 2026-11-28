@@ -1033,14 +1033,6 @@ function ResilienceSection({
           on={settings.resilience.budgetPreempt}
           onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
         />
-
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
-          label="Race a backup provider on a slow answer"
-          desc="Starts a second provider after 3 seconds. May occasionally use both."
-          on={settings.resilience.hedge}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, hedge: v } })}
-        />
       </div>
     </Section>
   )

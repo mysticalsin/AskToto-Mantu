@@ -33,8 +33,7 @@ export function useInterventionGate(args: {
   const gateRef = useRef<InterventionGate | null>(null)
   if (!gateRef.current) {
     gateRef.current = new InterventionGate({
-      meetingStartMs: meetingStartRef.current,
-      report: (record) => void window.toto.reportInterventionShadow(record)
+      meetingStartMs: meetingStartRef.current
     })
   }
   const gate = gateRef.current

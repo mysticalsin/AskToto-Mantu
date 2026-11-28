@@ -8,7 +8,7 @@
 |---|---|---|
 | **Local** | `routingMode: 'local'` | Prefer Métis Local / Apple FM for every eligible mode. Escalate to cloud only on hard failure; show a one-shot status chip. |
 | **API** | `routingMode: 'api'` | Use `provider` / `providerFallbackOrder`. Local is not first; local floor still applies when `localLlm.fallback` and everything else is exhausted. |
-| **Auto** | `routingMode: 'auto'` (default) | Health + headroom + free-tier exhaustion + per-mode `localLlm.useFor` + hedge race. |
+| **Auto** | `routingMode: 'auto'` (default) | Health + headroom + free-tier exhaustion + per-mode `localLlm.useFor`. |
 
 Legacy installs without `routingMode` behave as **auto**.
 
@@ -20,8 +20,8 @@ Legacy installs without `routingMode` behave as **auto**.
 4. **CLI primary** — when `providerPriority === 'cli'` and a CLI provider is connected.
 5. **Active provider** — `settings.provider` (kept in sync with the head of `providerFallbackOrder`).
 6. **Exhaustion / health** — `preferFreeOnExhaustion`, provider cooldowns (`provider-health.ts`), usage headroom preempt.
-7. **Hedge** — `resilience.hedge`: race a backup after ~3s (0s when backup is local).
-8. **Local fallback** — `localFallbackEligibleFor` (in-scope modes) then `localAnswerFloorEligibleFor` (any mode) when `localLlm.fallback`.
+7. **Local fallback** — `localFallbackEligibleFor` (in-scope modes) then `localAnswerFloorEligibleFor` (any mode)
+   when `localLlm.fallback`. One provider chain per ask: a slow primary is not raced.
 
 ## Mode scope (v1)
 
@@ -29,13 +29,14 @@ Métis Local is **not** a general answer/recap engine unless the answer floor is
 
 ## Warm-up
 
-`localPrewarmEligible` warms the sidecar when fallback is armed and no cloud is ready, or when hedge + fallback are on — so the first failover does not pay a cold ~730 MB load.
+`localPrewarmEligible` warms the sidecar when local will serve the next summary or suggestion, or when fallback
+is armed and no cloud is ready, so the first failover does not pay a cold ~730 MB load.
 
 ## UI surfaces
 
 - Settings → **AI → Routing** — `routingMode`
 - Settings → **Local AI** — enabled, useFor, fallback
-- Settings → **Backups & limits** — prefer free, budget preempt, hedge, fallback order
+- Settings → **Backups & limits** — prefer free, budget preempt, fallback order
 - Status chip — last failover reason (non-noisy: once per session unless Settings opened)
 
 ## Invariants (contract-tested)

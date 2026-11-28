@@ -56,7 +56,7 @@
     "src/main/brain/store.ts": 1061,
     "src/main/cli.ts": 1651,
     "src/main/import-jobs.ts": 999,
-    "src/main/index.ts": 9729,
+    "src/main/index.ts": 9590,
     "src/main/store.ts": 1379,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 2387,
@@ -66,10 +66,10 @@
     "src/renderer/src/components/OnboardingExperience.tsx": 1440,
     "src/renderer/src/components/RecallView.tsx": 929,
     "src/renderer/src/components/Review.tsx": 1748,
-    "src/renderer/src/features/settings/AiSection.tsx": 1321,
+    "src/renderer/src/features/settings/AiSection.tsx": 1313,
     "src/renderer/src/features/settings/DustSetup.tsx": 910,
     "src/renderer/src/lib/listen.ts": 2919,
-    "src/shared/ipc.ts": 2088
+    "src/shared/ipc.ts": 2082
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
@@ -200,7 +200,6 @@
     "src/main/lifecycle/boot-work.test.ts": 1,
     "src/main/live-completion.test.ts": 2,
     "src/main/llm/cache-contract.test.ts": 2,
-    "src/main/llm/hedge.test.ts": 3,
     "src/main/llm/local-model-download.test.ts": 2,
     "src/main/llm/local-models.test.ts": 1,
     "src/main/llm/local-routing.test.ts": 1,
@@ -247,7 +246,7 @@
     "src/main/speaker-session-wiring.test.ts": 2,
     "src/main/speech-pack-boot-order.runtime.test.ts": 2,
     "src/main/speech-pack-boot-order.test.ts": 1,
-    "src/main/stream-conflict-markers.contract.test.ts": 2,
+    "src/main/stream-conflict-markers.contract.test.ts": 1,
     "src/main/sync-fs-meetings-root.contract.test.ts": 21,
     "src/main/tonight-1.8.5-kinetic-checklist.contract.test.ts": 18,
     "src/main/whisper-asr-host.test.ts": 6,
