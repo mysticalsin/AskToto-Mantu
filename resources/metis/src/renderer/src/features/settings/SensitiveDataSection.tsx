@@ -45,8 +45,8 @@ export function SensitiveDataSection({
       >
         <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--color-danger)]">
           {anyConnected
-            ? 'Screenshots are not scrubbed. Turn on Private View if you do not want a screen sent.'
-            : 'Screenshots are not scrubbed. Once an AI is connected, turn on Private View if you do not want a screen sent.'}
+            ? 'The picture stays on this computer. Only the words read from it can be sent. Private View stops the read.'
+            : 'The picture stays on this computer and is not sent. Private View stops the read.'}
         </div>
       </ToggleRow>
     </Section>

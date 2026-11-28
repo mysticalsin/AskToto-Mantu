@@ -37,7 +37,8 @@ describe('sensitive topics stay off the consent reminder', () => {
     const redact = labelAround(html, 'Redact secrets before sending to AI')
     expect(redact).not.toContain('Sensitive topics')
     expect(redact).not.toContain('not filtered by topic')
-    expect(redact).toContain('Screenshots are not scrubbed.')
+    expect(redact).toContain('The picture stays on this computer and is not sent.')
+    expect(redact).not.toContain('screen sent')
     expect(redact).toContain('card numbers, keys and ID numbers')
 
     const root = readModuleSource(__dirname, './SettingsRoot').text
@@ -48,5 +49,14 @@ describe('sensitive topics stay off the consent reminder', () => {
     expect(consentRow).not.toContain('health, legal')
     expect(root).not.toContain('Sensitive topics')
     expect(root).not.toContain('not filtered by topic')
+  })
+
+  it('says a connected AI receives the words from the screen, not the picture', () => {
+    const html = renderToStaticMarkup(
+      <SensitiveDataSection settings={settings({ providerReady: true })} patch={() => undefined} />
+    )
+    const redact = labelAround(html, 'Redact secrets before sending to AI')
+    expect(redact).toContain('Only the words read from it can be sent.')
+    expect(redact).not.toContain('screen sent')
   })
 })
