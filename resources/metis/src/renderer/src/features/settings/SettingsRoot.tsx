@@ -338,7 +338,7 @@ export function Settings({
                 e.preventDefault()
                 const dir = e.key === 'ArrowRight' ? 1 : -1
                 const next = TABS[(i + dir + TABS.length) % TABS.length]
-                setTab(next.id)
+                jumpTo(next.id)
                 document.getElementById(`settings-tab-${next.id}`)?.focus()
               }}
               className={[
