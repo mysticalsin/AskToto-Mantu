@@ -34,6 +34,23 @@ function dustSignOutUnavailable(): Promise<void> {
   return Promise.reject(new Error('Dust sign-out is unavailable.'))
 }
 
+/** The extra-extract row. Without an AI, it says the extract waits instead of promising one. */
+export function consolidationExtractDesc(input: {
+  enabled: boolean
+  maxPasses: number
+  canExtract: boolean
+}): string {
+  if (!input.canExtract) {
+    return input.enabled
+      ? 'No AI is connected, so an extract waits. Named slots stay 06:00, 12:00, and 18:00 local time.'
+      : 'No AI is connected, so an extract waits. Meetings still save. The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+  }
+  const passes = input.maxPasses
+  return input.enabled
+    ? `Named slots stay 06:00, 12:00, and 18:00 local time. Up to ${passes} extra consolidation pass${passes === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
+    : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+}
+
 // Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
 // prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
 let lastMeetings: MeetingSummary[] | null = null
@@ -379,11 +396,11 @@ export function IntelligenceTab({
         <ToggleRow
           disabled={settings.managedKeys.includes('brainConsolidation')}
           label="Extra batch extracts between slots"
-          desc={
-            settings.brainConsolidation.enabled
-              ? `Named slots stay 06:00, 12:00, and 18:00 local time. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
-              : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 local-time index still runs.'
-          }
+          desc={consolidationExtractDesc({
+            enabled: settings.brainConsolidation.enabled,
+            maxPasses: settings.brainConsolidation.maxPassesPerDay,
+            canExtract: !!(settings.providerReady || settings.localSuggestReady || settings.localFallbackReady)
+          })}
           on={settings.brainConsolidation.enabled}
           onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}
         />
