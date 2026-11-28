@@ -9,32 +9,49 @@ export interface SignedOutEraseAuditLine {
 }
 
 const SIGNED_OUT_WHY = 'You are signed out.'
+const SIGNED_OUT_ORG =
+  'Records your organisation keeps are handled by your organisation, not by this erase.'
+
+/** A known empty meeting list is not listed as data that stays. An unknown list keeps the ordinary sentence. */
+function signedOutDeviceLine(tense: 'stay' | 'stayed', savedMeetings?: number | null): string {
+  if (savedMeetings === 0) {
+    return tense === 'stay'
+      ? 'There is no saved meeting. Notes, memory, assistants and caches on this device stay until you sign in.'
+      : 'There is no saved meeting. Notes, memory, assistants and caches on this device stayed.'
+  }
+  return tense === 'stay'
+    ? 'Meetings, notes, memory, assistants and caches on this device stay until you sign in.'
+    : 'Meetings, notes, memory, assistants and caches on this device stayed.'
+}
 
 /** Asked before anything happens. Present tense: the erase has not run. */
-const SIGNED_OUT_PROMPT = [
-  "Nothing will be erased while you're signed out.",
-  'Meetings, notes, memory, assistants and caches on this device stay until you sign in.',
-  'Records your organisation keeps are handled by your organisation, not by this erase.'
-].join(' ')
+function signedOutPrompt(savedMeetings?: number | null): string {
+  return [
+    "Nothing will be erased while you're signed out.",
+    signedOutDeviceLine('stay', savedMeetings),
+    SIGNED_OUT_ORG
+  ].join(' ')
+}
 
 /** Shown after the sheet is cancelled or dismissed. Past tense for this device. Organisation records are not this erase. */
-const SIGNED_OUT_RESULT = [
-  'Nothing was erased.',
-  'Meetings, notes, memory, assistants and caches on this device stayed.',
-  'Records your organisation keeps are handled by your organisation, not by this erase.'
-].join(' ')
+function signedOutResult(savedMeetings?: number | null): string {
+  return ['Nothing was erased.', signedOutDeviceLine('stayed', savedMeetings), SIGNED_OUT_ORG].join(' ')
+}
 
 /**
  * What a signed-out erase did. Nothing is removed. The summary is the result line after the sheet closes,
- * not the question on the sheet.
+ * not the question on the sheet. A known empty meeting list is not reported as kept.
  */
-export function signedOutEraseAudit(): {
+export function signedOutEraseAudit(savedMeetings?: number | null): {
   readonly lines: readonly SignedOutEraseAuditLine[]
   readonly summary: string
 } {
   const lines: readonly SignedOutEraseAuditLine[] = [
     {
-      what: 'Meetings, notes, memory, assistants and caches on this device',
+      what:
+        savedMeetings === 0
+          ? 'Notes, memory, assistants and caches on this device'
+          : 'Meetings, notes, memory, assistants and caches on this device',
       outcome: 'kept',
       why: SIGNED_OUT_WHY
     },
@@ -44,14 +61,14 @@ export function signedOutEraseAudit(): {
       why: 'Your organisation handles these. This erase does not.'
     }
   ]
-  return { lines, summary: SIGNED_OUT_RESULT }
+  return { lines, summary: signedOutResult(savedMeetings) }
 }
 
 /** The confirm sheet for a signed-out erase. Sign in is not destructive: it does not delete anything. */
-export function signedOutEraseConfirmation(): ConfirmActionInput {
+export function signedOutEraseConfirmation(savedMeetings?: number | null): ConfirmActionInput {
   return {
     title: 'Sign in to erase?',
-    message: SIGNED_OUT_PROMPT,
+    message: signedOutPrompt(savedMeetings),
     confirmLabel: 'Sign in'
   }
 }
@@ -80,6 +97,15 @@ export const exceptionText = (code: string): string => EXCEPTION_COPY[code] ?? '
 /** The confirm card for the erase action. Counts and labels only. */
 export function erasureConfirmation(preview: Extract<PreviewResult, { ok: true }>): ConfirmActionInput {
   const meetings = preview.items.find((item) => item.store === 'meetings')?.count
+  if (meetings === 0) {
+    return {
+      title: 'Erase all my Métis data?',
+      message:
+        'There is no saved meeting. Métis will permanently remove notes, memory, assistants and caches for this account from this device. It cannot be undone. Copies kept in the cloud or on other devices are not removed.',
+      confirmLabel: 'Erase Everything',
+      destructive: true
+    }
+  }
   const what =
     meetings === undefined
       ? 'every saved meeting, note, memory, assistant and cache'

@@ -45,8 +45,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function pressErase(): ReturnType<typeof mountComponent> {
-  const mounted = mountComponent(DataRightsSection, {})
+function pressErase(props: { savedMeetings?: number | null } = {}): ReturnType<typeof mountComponent> {
+  const mounted = mountComponent(DataRightsSection, props)
   const button = mounted.one((element: El) => {
     const label = textOf(element)
     return element.type === 'button' && label.includes('Erase') && !label.includes('Erasing')
@@ -74,6 +74,16 @@ describe('DataRightsSection export while signed out', () => {
 })
 
 describe('DataRightsSection erase while signed out', () => {
+  it('an empty meeting list is not named on the signed-out sheet', async () => {
+    const mounted = pressErase({ savedMeetings: 0 })
+    await mounted.settle()
+    expect(asked).toEqual([signedOutEraseConfirmation(0)])
+    expect(asked[0]?.message).not.toContain('Meetings, notes')
+    expect(mounted.text()).toContain(signedOutEraseAudit(0).summary)
+    expect(mounted.text()).toContain('There is no saved meeting.')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+  })
+
   it('asks with a non-destructive sheet, then reports the cancelled attempt in the past tense', async () => {
     const mounted = pressErase()
     await mounted.settle()

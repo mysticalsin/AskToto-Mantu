@@ -31,6 +31,10 @@ describe('data rights copy (G82)', () => {
     expect(card.message).toContain('cloud or on other devices')
     expect(erasureConfirmation(preview(1)).message).toContain('1 saved meeting,')
     expect(erasureConfirmation(preview()).message).toContain('every saved meeting')
+    const empty = erasureConfirmation(preview(0))
+    expect(empty.message).toContain('There is no saved meeting.')
+    expect(empty.message).not.toContain('0 saved meeting')
+    expect(empty.message).not.toContain('every saved meeting')
   })
 
   it('every exception code an inventory row can carry has plain text', () => {
@@ -85,6 +89,13 @@ describe('data rights copy (G82)', () => {
     )
     expect(result).not.toContain('keeps, stayed')
     expect(result).not.toBe(sheet.message)
+    const emptySheet = signedOutEraseConfirmation(0)
+    const emptyResult = signedOutEraseAudit(0).summary
+    expect(emptySheet.message).toContain('There is no saved meeting.')
+    expect(emptySheet.message).not.toContain('Meetings, notes')
+    expect(emptyResult).toContain('There is no saved meeting.')
+    expect(emptyResult).not.toContain('Meetings, notes')
+    expect(emptyResult).not.toBe(emptySheet.message)
     expect(refusalText('signed-out')).toBe('Sign in with Microsoft in Settings → Meetings first.')
     expect(refusalText('signed-out')).not.toContain('Nothing was erased')
     expect(sheet.message + result).not.toContain('\u2014')
