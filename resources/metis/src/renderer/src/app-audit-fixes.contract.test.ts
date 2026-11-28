@@ -21,14 +21,20 @@ import { meetingSaveIsRedundant } from './App'
 import { tapProfileMismatch } from './lib/tap/tap-profile'
 
 // Normalize CRLF → LF: this is a Windows checkout, so any anchor whose newline sits mid-string would
-// never match against \r\n. Ask and quick-action slices moved out of App; the same anchors are read
-// from the modules that now own them.
+// never match against \r\n. Ask, quick-action, and bar slices moved out of App; the same anchors are
+// read from the modules that now own them.
 const source = [
-  readModuleSource(__dirname, './App').text,
-  readModuleSource(__dirname, './features/answer/useAskController').text,
-  readModuleSource(__dirname, './features/answer/useQuickActions').text,
-  readModuleSource(__dirname, './features/answer/AnswerContainer').text
+  // Gates sit ahead of App so a gate comment still precedes App's panelOpen anchor.
+  './features/bar/AppGates',
+  './App',
+  './features/answer/useAskController',
+  './features/answer/useQuickActions',
+  './features/answer/AnswerContainer',
+  './features/bar/useOverlayChrome',
+  './features/bar/useGlobalHotkeys',
+  './features/bar/BarContainer'
 ]
+  .map((name) => readModuleSource(__dirname, name).text)
   .join('\n')
   .replace(/\r\n/g, '\n')
 

@@ -2,6 +2,16 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 /**
  * MQA-272 (docs/qa/BUG-LEDGER.md) — the "invisible" (contentProtection / Private-view) indicator lost its
@@ -26,7 +36,7 @@ const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'ut
 
 const css = readAppCss()
 const barSrc = read('components', 'Bar.tsx')
-const appSrc = read('App.tsx')
+const appSrc = readAppSurface()
 
 describe('MQA-272 — the invisible-state overlay shows a multi-colour glow, not a bare hairline', () => {
   it('Bar drives the aw-hidden-rainbow class from the stealth prop (wiring intact)', () => {

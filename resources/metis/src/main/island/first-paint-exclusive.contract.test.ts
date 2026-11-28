@@ -14,6 +14,16 @@ import {
   type DisplayMetrics,
   type Rect
 } from './geometry'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const macbookBounds: Rect = { x: 0, y: 0, width: 1512, height: 982 }
 const macbookWorkArea: Rect = { x: 0, y: 39, width: 1512, height: 943 }
@@ -230,7 +240,7 @@ describe('first-paint exclusive stage while !onboardingDone', () => {
 describe('exclusive onboarding cannot be dragged off-screen', () => {
   it('onboard root has no windowDrag and main ignores move while exclusive', () => {
     const index = readFileSync(join(__dirname, '../index.ts'), 'utf8')
-    const app = readFileSync(join(__dirname, '../../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const css = readAppCss()
     const gate = app.slice(app.indexOf('Onboarding gate FIRST'), app.indexOf('Post-onboarding only:'))
     expect(gate).toMatch(/className="onboard-stage(?:\s+onboard-stage--portal-open)?\s+onboard-exclusive-lock"/)

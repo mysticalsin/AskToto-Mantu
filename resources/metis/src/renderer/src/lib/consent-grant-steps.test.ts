@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   MEETING_START_ACTION,
   MeetingStartActivationAuthority,
@@ -47,7 +46,11 @@ describe('consent does not reuse the Start grant', () => {
   })
 
   it('App.tsx drops the Start grant on the consent wait, decline, cancel, and dismiss', () => {
-    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    const app = parts
+      .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+      .concat(readModuleSource(__dirname, '../App').text)
+      .join('\n')
     for (const reason of ['consent-wait', 'decline', 'cancel', 'dismiss'] as const) {
       expect(app).toContain(`dropsMeetingStartGrant('${reason}')`)
     }

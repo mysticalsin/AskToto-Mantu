@@ -6,6 +6,15 @@ import { deferred, mountComponent, textOf } from '../test-helpers/hook-runtime'
 import { OverlayToasts, type OverlayToastsProps } from './OverlayToasts'
 import { UpdateReadyToast } from './UpdateReadyToast'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 vi.mock('react', async (original) =>
   (await import('../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
@@ -17,7 +26,7 @@ const NOT_SIGNED_IN = 'Sign in to Métis to install the update.'
 
 describe('the update toast Restart reports its outcome', () => {
   const overlay = readModuleSource(__dirname, './OverlayToasts').text
-  const app = readModuleSource(__dirname, '../App').text
+  const app = readAppSurface()
 
   it('OverlayToasts owns the install call and shows the one-sentence outcome', () => {
     expect(overlay).toMatch(/\.installUpdate\(\)/)

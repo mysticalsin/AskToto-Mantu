@@ -7,6 +7,15 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 const renderer = join(__dirname, '..')
 const src = (rel: string): string => readFileSync(join(renderer, rel), 'utf8')
 
@@ -40,7 +49,7 @@ describe('order stays lady, Next, then Sign-to-Metis', () => {
 describe('Skip is gone from Sign-to-Metis', () => {
   it('the ship wall has no Skip control and no finish-without-sign-in callback', () => {
     const wall = src('components/SignInWall.tsx')
-    const app = src('App.tsx')
+    const app = readAppSurface()
     expect(wall).toContain('Sign in to Métis')
     expect(wall).toContain('Sign in with Microsoft')
     expect(wall).not.toMatch(/Skip for now/)
