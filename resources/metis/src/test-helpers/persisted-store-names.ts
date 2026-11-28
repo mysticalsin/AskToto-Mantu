@@ -137,8 +137,14 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
   ['features/live-coach/consent-store.ts::${partitionId}.bin', store('live-coach')],
   ['features/live-coach/brief-cache-store.ts::${partitionId}.bin', store('live-coach-brief')],
-  ['features/m365/index.ts::m365-research.json', store('m365-research.json')],
-  ['features/m365/m365-state-store.ts::m365-research.json', store('m365-research.json')],
+  [
+    'lifecycle/removed-store-drop.ts::m365-research.json',
+    skip('removed Microsoft 365 research state, deleted on load')
+  ],
+  [
+    'lifecycle/removed-store-drop.ts::handoff-nonces.json',
+    skip('removed link-handoff nonce file, deleted on load')
+  ],
   [
     'features/data-rights/data-export.ts::manifest.json',
     skip('the manifest of an export written to the folder the owner picks')
@@ -155,7 +161,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     skip('a file inside the support bundle the owner previews and exports')
   ],
   ['features/export/diagnostics-bundle.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
-  ['features/handoff/handoff-wiring.ts::handoff-nonces.json', store('handoff-nonces.json')],
   ['features/meetings/main-save-receipts.ts::receipts.v1.json', store('transcript-receipts')],
   ['features/context-grants/snapshot-io.ts::${id}.sealed', store('context-snapshots')],
   ['features/meetings/live-meeting-journal.ts::meeting-journal', store('meeting-journal')],
@@ -196,8 +201,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['lifecycle/conversations-wiring.ts::${name}.bin', store('conversations')],
   ['lifecycle/conversations-wiring.ts::${partition}.bin', store('conversations')],
   ['lifecycle/onboarding-interview-wiring.ts::${partitionId}.bin', store('onboarding')],
-  ['lifecycle/routines-wiring.ts::${partitionId}.bin', store('routines')],
-  ['lifecycle/suggestions-wiring.ts::${partitionId}.bin', store('suggestions')],
   ['llm/local-runtime.ts::package.json', skip(MANIFEST)],
   ['logger.ts::audit.log', store('logs')],
   ['logger.ts::main.log', store('logs')],

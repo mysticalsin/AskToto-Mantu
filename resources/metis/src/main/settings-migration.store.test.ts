@@ -23,7 +23,7 @@ vi.mock('electron')
 
 const ENC_V2 = Buffer.from('ATKENC2\n')
 const NOTE = 'synthetic-private-note-for-encryption-check'
-// The shipped chain is stamp-only (no boot rewrite), so tests of backup and rewrite inject a step that changes data.
+// A file with none of the retired keys is stamp-only, so backup and rewrite tests inject a step that changes data.
 const DATA = {
   plan: {
     migrations: [
@@ -280,6 +280,65 @@ describe('settings file migration through the real store', () => {
     expect(result).toMatchObject({ status: 'migrated', from: 1, to: CURRENT_SETTINGS_SCHEMA_VERSION })
     const persisted = readEncrypted(settingsFile())
     expect(persisted.tapControl).toBeUndefined()
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.retiredLegacyKey).toBe('keep')
+    expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(persisted.overlayOpacity).toBe(0.4)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+  })
+
+  it('drops suggestionsEnabled from a version 2 file on boot and keeps every other key', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 2,
+      temperature: 0.37,
+      retiredLegacyKey: { keep: 'me' },
+      suggestionsEnabled: true
+    })
+    const before = getSettings()
+
+    const result = await migrateSettingsFileOnBoot()
+
+    expect(result).toMatchObject({ status: 'migrated', from: 2, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.suggestionsEnabled).toBeUndefined()
+    expect(persisted.temperature).toBe(0.37)
+    expect(persisted.retiredLegacyKey).toEqual({ keep: 'me' })
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(getSettings()).toEqual(before)
+    expect(Object.hasOwn(getSettings(), 'suggestionsEnabled')).toBe(false)
+    expect(readFileSync(`${settingsFile()}.pre-v2.bak`).equals(original)).toBe(true)
+  })
+
+  it('a version 2 file that never had suggestionsEnabled is not rewritten at boot', async () => {
+    const original = writeEncrypted({ [SETTINGS_VERSION_KEY]: 2, temperature: 0.41, retiredLegacyKey: 'keep' })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+  })
+
+  it('a save while version 2 still holds suggestionsEnabled keeps the other keys until boot', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 2,
+      temperature: 0.41,
+      retiredLegacyKey: 'keep',
+      micDeviceId: String.raw`\\.\usb#vid_046d`,
+      suggestionsEnabled: 'yes'
+    })
+
+    expect(() => setSettings({ overlayOpacity: 0.4 })).not.toThrow()
+    const saved = readEncrypted(settingsFile())
+    expect(saved.temperature).toBe(0.41)
+    expect(saved.retiredLegacyKey).toBe('keep')
+    expect(saved.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(saved.overlayOpacity).toBe(0.4)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(2)
+    expect(saved.suggestionsEnabled).toBe('yes')
+    expect(getSettings().overlayOpacity).toBe(0.4)
+    expect(Object.hasOwn(getSettings(), 'suggestionsEnabled')).toBe(false)
+
+    const result = await migrateSettingsFileOnBoot()
+    expect(result).toMatchObject({ status: 'migrated', from: 2, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.suggestionsEnabled).toBeUndefined()
     expect(persisted.temperature).toBe(0.41)
     expect(persisted.retiredLegacyKey).toBe('keep')
     expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)

@@ -269,21 +269,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/onboarding-interview-wiring']
   },
   {
-    id: 'routines',
-    kind: 'personal',
-    title: 'Routines',
-    reads: 'Routines you create, their schedules and what happened when they ran.',
-    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
-    privacyClass: 'P2',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'Routines stay until you remove them. Run history: not yet stated.',
-    howToDelete:
-      'Remove a routine in its controls. Erase in Settings › Meetings › Your data removes all routines with the rest of your data.',
-    userDataEntries: ['routines'],
-    evidence: ['src/main/lifecycle/routines-wiring']
-  },
-  {
     id: 'conversations',
     kind: 'personal',
     title: 'Conversations',
@@ -342,20 +327,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/computer-control/receipt-log']
   },
   {
-    id: 'suggestions',
-    kind: 'personal',
-    title: 'Suggestions',
-    reads: 'Suggestions Métis prepares from sources you already allowed, and which ones you acted on.',
-    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
-    privacyClass: 'P2',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: NOT_YET_STATED,
-    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
-    userDataEntries: ['suggestions'],
-    evidence: ['src/main/lifecycle/suggestions-wiring']
-  },
-  {
     id: 'connected-tools',
     kind: 'personal',
     title: 'Connected tools',
@@ -385,22 +356,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],
     evidence: ['src/main/features/custom-mcp/registry']
-  },
-  {
-    id: 'm365-research',
-    kind: 'personal',
-    title: 'Microsoft 365 research source',
-    reads: 'Whether Microsoft 365 is connected and which read permissions were granted. No messages, files or tokens.',
-    storedAt: ON_THIS_MAC,
-    privacyClass: 'P2',
-    leavesDevice: 'on-your-action',
-    leavesDeviceDetail:
-      'Ask does not use Microsoft 365 in this version, so your questions and Microsoft 365 content are not sent to graph.microsoft.com. Connecting signs you in with Microsoft and saves which read permissions (Mail.Read, Calendars.Read, Files.Read) were granted. Nothing is written.',
-    retention: 'Kept until you disconnect, sign out or erase your data.',
-    howToDelete:
-      'Choose Disconnect for Microsoft 365 in Settings, sign out, or Erase in Settings › Meetings › Your data.',
-    userDataEntries: ['m365-research.json'],
-    evidence: ['src/main/features/m365/m365-state-store']
   },
   {
     id: 'desktop-tasks',
@@ -514,20 +469,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/credential-clearers',
       'src/main/lifecycle/owner-session-authority'
     ]
-  },
-  {
-    id: 'handoff-replay-guard',
-    kind: 'app-component',
-    title: 'Link handoff replay guard',
-    reads: 'Nothing personal: the one-time codes of metis:// links Métis already accepted, and when each expires.',
-    storedAt: ON_THIS_MAC,
-    privacyClass: 'P0',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'Each code is kept until it expires.',
-    howToDelete: NOT_YET_STATED,
-    userDataEntries: ['handoff-nonces.json'],
-    evidence: ['src/main/features/handoff/handoff-wiring']
   },
   {
     id: 'startup-probe',

@@ -1,42 +1,22 @@
-# Runbook: custom MCP and Microsoft 365 research (administrator)
+# Runbook: custom MCP (administrator)
 
-How an administrator enables the two research sources Ask can use: the built-in read-only **Microsoft 365** source
-and **custom MCP servers**. Both are **off by default**. Nothing is admitted until the machine-wide managed config
-says so. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
+How an administrator enables **custom MCP servers**. They are **off by default**. Nothing is admitted until the
+machine-wide managed config says so. The Microsoft 365 research connect card is removed. `customMcp.m365.enabled`
+is still parsed so an existing file stays valid, and it does not open a card. The kill switch still stops custom MCP.
+Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill stay, and this switch does not
+control them. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
 qualification). Hosts contacted: [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md).
 
-Examples use fake placeholders (`<tenant-id>`, `<client-id>`, `mcp.example.com`). Replace them with your own; never
-paste real identifiers into tickets or chat.
+Examples use fake placeholders (`mcp.example.com`). Replace them with your own; never paste real identifiers into
+tickets or chat.
 
-## 1. Microsoft 365: app registration
+## 1. Microsoft 365 research connect
 
-Use one **single-tenant** Entra app registration for your organisation (the same one Métis sign-in uses). No
-multi-tenant app and no publisher verification are needed.
+That Settings card is removed. Do not add Graph permissions for it, and do not ask anyone to press Connect.
+An admin file may still contain `"m365": { "enabled": true }`. Métis accepts the key and does not open a card.
+Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill use their own sign-in.
 
-1. Platform: **Mobile and desktop applications**, redirect `http://localhost` (Métis uses a loopback address with a
-   random port and PKCE).
-2. Supported account types: this organisation only. Put the client id and tenant id in the existing Azure SSO
-   settings of the managed config (see `docs/ENTERPRISE_RELEASE.md`).
-3. API permissions, Microsoft Graph, **Delegated** only:
-
-| Scope | Used for |
-| --- | --- |
-| `User.Read` | Sign-in identity |
-| `Calendars.Read` | Upcoming events |
-| `Mail.Read` | Mail search |
-| `Files.Read` | Search of the signed-in user's own OneDrive |
-
-Métis refuses to request or accept any other scope: no `Sites.Read.All`, no `Files.Read.All`, no `*.All`, no
-`ReadWrite` and no `.default`. SharePoint site search is not offered in 2.12.
-
-## 2. Admin consent
-
-`Mail.Read` and `Files.Read` are asked for incrementally when the user chooses Connect for Microsoft 365 in Settings.
-If your tenant blocks user consent, grant tenant-wide admin consent for the four delegated scopes above in the Entra
-admin centre first, otherwise the user sees a consent-required message. Consent can be withdrawn there at any time.
-Not yet verified against a real tenant (see the release notes).
-
-## 3. Managed config: the `customMcp` block
+## 2. Managed config: the `customMcp` block
 
 Put the block in the machine-wide file: `/Library/Application Support/Métis/managed-config.json` on macOS,
 `%ProgramData%\Métis\managed-config.json` on Windows. On Windows the file must be owned by an administrator and not
@@ -69,8 +49,8 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | --- | --- |
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
 | `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
-| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only the four Graph scopes above or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
-| `m365.enabled` | Lets users connect Microsoft 365 in Settings (default `false`; the card then says it is not turned on by your organisation). Ask does not use Microsoft 365 in this version, so this switch does not make Ask search it. A `sharePoint` key is invalid. |
+| `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Read`, `Calendars.Read`, `Files.Read`, or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
+| `m365.enabled` | Parsed and ignored by the interface (default `false`). It does not open a connect card. A `sharePoint` key is invalid. |
 | `allowedHosts` | Optional host restriction on top of the egress guard. |
 | `allowPrivateNetwork` | Default `false`: private, link-local and cloud-metadata addresses are refused (metadata is always refused). |
 | `allowStdio`, `stdioExecutables` | stdio servers (below). Default off. |
@@ -87,26 +67,26 @@ hardened shim that refuses shell metacharacters. The environment passed to the p
 in `envKeys`; loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`) are always dropped.
 Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
 
-## 4. Kill switch
+## 3. Kill switch
 
-Set `"killSwitch": true` in the admin file. Every custom MCP call and Microsoft 365 connect are refused with
-`customMcp.killSwitch`, even if `allow` is true; the per-user file cannot undo it. To disable only Microsoft 365, set
-`m365.enabled` to `false`. Signing out of Métis also turns the sources off for that user. Users can Disconnect
-Microsoft 365 in Settings, and remove a server or turn off Use for Ask for a tool.
+Set `"killSwitch": true` in the admin file. Every custom MCP call is refused with `customMcp.killSwitch`, even if
+`allow` is true; the per-user file cannot undo it. Setting `m365.enabled` to `false` does not sign the user out of
+Entra and does not turn off the Outlook agenda, Outlook drafts or Teams transcript backfill. Users remove a server
+or turn off Use for Ask for a tool.
 
-## 5. What users and admins should know
+## 4. What users and admins should know
 
 - Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three in
   parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript, including a
   typed question asked during a live meeting, do not use research tools. Results reach the model under their own
-  "connected research tools" header, cited by source, not as past meetings. Microsoft Graph is not called for an Ask in
-  this version. The model never chooses or triggers tool calls.
+  "connected research tools" header, cited by source, not as past meetings. Microsoft Graph is not called for an Ask.
+  The model never chooses or triggers tool calls.
 - Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
 - Tools that change something wait for the owner's confirmation card; they are never research tools.
 - Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors
   (see the corporate TLS inspection note in `docs/NETWORK-EGRESS.md`).
 
-## 6. Checks
+## 5. Checks
 
 The policy rules above are covered by the policy tests; they are resolved here and run in CI:
 

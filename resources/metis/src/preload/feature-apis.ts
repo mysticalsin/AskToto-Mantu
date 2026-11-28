@@ -34,16 +34,13 @@ import { createDictationStatusPreloadApi } from './dictation-status'
 import { createComponentOffloadPreloadApi } from './component-offload'
 import { createEntitlementPlanPreloadApi } from './entitlement-plan'
 import { createAttachmentsPreloadApi } from './attachments'
-import { createSuggestionsPreloadApi } from './suggestions'
 import { createLiveTranslationPreloadApi } from './live-translation'
-import { createRoutinesPreloadApi } from './routines'
 import { createUpdateLifecyclePreloadApi } from './update-lifecycle'
 import { createDataRightsPreloadApi } from './data-rights'
 import { createRecallDeleteAllPreloadApi } from './recall-delete-all'
 import { createConversationPreloadApi } from './conversation'
 import { createHomeOpenPreloadApi } from './home-open'
 import { createCustomMcpPreloadApi } from './custom-mcp'
-import { createM365PreloadApi } from './m365'
 import { createSpeechRoutePreloadApi } from './speech-route'
 import { createMeetingParticipantPreloadApi } from './meeting-participant'
 import { createCallTypePreloadApi } from './call-type'
@@ -102,9 +99,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createAttachmentsPreloadApi(ipc),
     ...createComponentOffloadPreloadApi(ipc),
     ...createEntitlementPlanPreloadApi(ipc),
-    ...createSuggestionsPreloadApi(ipc),
     ...createLiveTranslationPreloadApi(ipc),
-    ...createRoutinesPreloadApi(ipc),
     ...createUpdateLifecyclePreloadApi(ipc),
     ...createDataRightsPreloadApi(ipc),
     ...createRecallDeleteAllPreloadApi(ipc),
@@ -114,7 +109,6 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
       (globalThis as typeof globalThis & { document?: Parameters<typeof createConversationPreloadApi>[1] }).document
     ),
     ...createCustomMcpPreloadApi(ipc),
-    ...createM365PreloadApi(ipc),
     ...createSpeechRoutePreloadApi(ipc),
     ...createMeetingMarksPreloadApi(ipc),
     ...createMeetingParticipantPreloadApi(ipc),

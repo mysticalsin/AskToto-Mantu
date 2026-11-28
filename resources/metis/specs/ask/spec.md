@@ -4,7 +4,7 @@
 **Code** (under `resources/metis/`): `src/main/llm/`, `src/shared/providers.ts`, `src/shared/routing.ts`,
 `src/shared/ask-routing.ts`, `src/shared/caveman-ask.ts`, `src/main/mode-skills.ts`, `skills/` (`modes/*`, `caveman`,
 `humanizer`), ask handler in `src/main/index.ts` (`IPC.askStart`), `src/main/features/{conversation,conversations,attachments,artifacts}/`,
-`src/main/features/suggestions/` (Ask side only), renderer `Answer.tsx`, `ModePicker.tsx`, `FailoverChip.tsx`,
+renderer `Answer.tsx`, `ModePicker.tsx`, `FailoverChip.tsx`,
 `ComposerAttachments.tsx`; `docs/PROVIDER-ROUTING-POLICY.md`, `docs/CLOUDFLARE.md`, `README.md` "Features"
 · **UI rules**: `resources/metis/DESIGN.md` (Chrome, Bar sphere, Copy)
 
@@ -120,7 +120,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 ## Out of scope
 
 - Live transcript, auto-answers during a meeting, spoken replies (`LISTEN`).
-- Connector research tools, MCP, Microsoft 365, confirm cards before actions (`CONNECTORS`).
+- Connector research tools, MCP and confirm cards before actions (`CONNECTORS`).
 - Recap generation and the brain index itself (meetings / brain areas); Ask only reads brain context.
 - Voice continuous conversation session lifecycle (`src/main/features/conversation/`) beyond Ask turns (`LISTEN`).
 

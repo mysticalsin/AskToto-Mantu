@@ -9,25 +9,12 @@ import { CONNECTOR_ACCOUNTS_IPC } from '@shared/connector-accounts'
 import { APPLE_CALENDAR_IPC } from '@shared/apple-calendar'
 import { ASSISTANT_IPC } from '@shared/assistants'
 import { ONBOARDING_INTERVIEW_IPC } from '@shared/onboarding-interview'
-import { ROUTINE_IPC } from '@shared/routines'
-
-/** The routine request channels, in registration order (the two pushes are main to renderer, not handlers). */
-const ROUTINE_REQUEST_CHANNELS = [
-  ROUTINE_IPC.list,
-  ROUTINE_IPC.compile,
-  ROUTINE_IPC.consent,
-  ROUTINE_IPC.pause,
-  ROUTINE_IPC.resume,
-  ROUTINE_IPC.runNow,
-  ROUTINE_IPC.remove
-]
 import { WORKSPACE_IPC } from '@shared/conversation-workspace'
 import { HOME_IPC, HOME_WINDOW_CHANNELS } from '@shared/home'
 import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
-import { M365_IPC } from '@shared/m365'
 import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
@@ -37,7 +24,6 @@ import { COACH_EDGE_IPC } from '@shared/coach-edge'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
 import { COACH_SOURCES_IPC } from '@shared/live-coach/sources'
 import { COMPANY_INTEL_IPC } from '@shared/live-coach/company-intel'
-import { SUGGESTION_IPC } from '@shared/suggestions'
 import { IPC } from '@shared/ipc'
 import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
 import { ARTIFACT_IPC } from '@shared/artifact'
@@ -125,7 +111,6 @@ describe('owner session wiring', () => {
       CONNECTOR_CONFIRM_IPC.cancel,
       ...Object.values(APPLE_CALENDAR_IPC),
       ...Object.values(CUSTOM_MCP_IPC),
-      ...Object.values(M365_IPC),
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
       ...Object.values(MEETING_AUDIO_IPC),
@@ -139,7 +124,6 @@ describe('owner session wiring', () => {
       ARTIFACT_IPC.saveAnswerNote,
       ...Object.values(ASSISTANT_IPC),
       ...Object.values(ONBOARDING_INTERVIEW_IPC),
-      ...ROUTINE_REQUEST_CHANNELS,
       ...Object.values(WORKSPACE_IPC),
       ...Object.values(CONVERSATION_IPC),
       DISPLAY_TARGET_IPC.list,
@@ -154,7 +138,6 @@ describe('owner session wiring', () => {
       ...[LIVE_COACH_IPC.briefInProgress, LIVE_COACH_IPC.consentSet, 'live-coach:model-ready'],
       ...Object.values(COACH_SOURCES_IPC), ...Object.values(COMPANY_INTEL_IPC),
       COACH_EDGE_IPC,
-      ...Object.values(SUGGESTION_IPC),
       ...Object.values(DATA_RIGHTS_IPC)
     ])
     expect(ipcMain.on.mock.calls.map((call) => call[0])).toEqual([ARTIFACT_IPC.dragStart])
@@ -213,13 +196,11 @@ describe('owner session wiring', () => {
             3 +
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
-            Object.values(M365_IPC).length +
             Object.values(MEETING_AUDIO_IPC).length +
             Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
             7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
-            ROUTINE_REQUEST_CHANNELS.length +
             Object.values(CONVERSATION_IPC).length +
             Object.values(WORKSPACE_IPC).length +
             1 +
@@ -230,7 +211,6 @@ describe('owner session wiring', () => {
             Object.values(LIVE_COACH_IPC).length +
             Object.values(COACH_SOURCES_IPC).length + Object.values(COMPANY_INTEL_IPC).length +
             1 +
-            Object.values(SUGGESTION_IPC).length +
             Object.values(DATA_RIGHTS_IPC).length
         },
         () => true
