@@ -7,6 +7,7 @@ import {
   buildHttpsDraft,
   describeError,
   serverActions,
+  customMcpSectionDesc,
   researchDisclosure,
   toggleResearchTool,
   toServerRow,
@@ -77,7 +78,7 @@ export function CustomMcpSection(): JSX.Element {
   return (
     <Section
       title="Servers you add"
-      desc="Research sources you add yourself. Nothing is used until you look at what the server can do and turn it on. Your organisation can block a server. Only the question you type is sent."
+      desc={customMcpSectionDesc(servers.length)}
       notice="privacy"
       icon={Plug}
     >

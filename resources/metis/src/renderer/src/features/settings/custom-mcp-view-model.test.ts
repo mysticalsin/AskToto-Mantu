@@ -5,6 +5,7 @@ import {
   describeError,
   serverActions,
   statusChip,
+  customMcpSectionDesc,
   researchDisclosure,
   toggleResearchTool,
   toServerRow,
@@ -182,6 +183,19 @@ describe('the add-server form note', () => {
       'Add a web address here. A program on this computer is not added from this form.'
     )
     expect(LOCAL_PROGRAM_FORM_NOTE).not.toMatch(/organisation/)
+  })
+})
+
+describe('Servers you add', () => {
+  it('does not say a question is sent when no server has been added', () => {
+    expect(customMcpSectionDesc(0)).toBe(
+      'Research sources you add yourself. Nothing is used until you look at what the server can do and turn it on. Your organisation can block a server. Nothing is sent until you add a server.'
+    )
+    expect(customMcpSectionDesc(0)).not.toContain('question you type is sent')
+  })
+
+  it('says only the typed question is sent once a server exists', () => {
+    expect(customMcpSectionDesc(1)).toContain('Only the question you type is sent.')
   })
 })
 

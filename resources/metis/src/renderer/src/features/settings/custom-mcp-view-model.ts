@@ -121,6 +121,15 @@ export function serverActions(v: CustomMcpView): ServerActions {
   }
 }
 
+const CUSTOM_MCP_INTRO =
+  'Research sources you add yourself. Nothing is used until you look at what the server can do and turn it on. Your organisation can block a server.'
+
+/** The Servers you add notice. With no server, it does not say a question is already sent. */
+export function customMcpSectionDesc(serverCount: number): string {
+  if (serverCount === 0) return `${CUSTOM_MCP_INTRO} Nothing is sent until you add a server.`
+  return `${CUSTOM_MCP_INTRO} Only the question you type is sent.`
+}
+
 /**
  * What "Use for Ask" sends, said before the owner ticks it: data leaves the device, to this server, on every typed Ask.
  * Null when the row has no tool that can take the opt-in.
