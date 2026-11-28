@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { AI_CLI_TOOLS, isUsableAiCli } from '@shared/ai-clis'
 import { readModuleSource } from '../test-helpers/module-source'
 
 function readAppSurface(): string {
@@ -52,7 +53,11 @@ describe('KineticGrid release checklist', () => {
   it('1 KineticGrid after lady, no Skip, Ready-only done, no rotating stripe wash', () => {
     expect(existsSync(join(root, 'src/renderer/src/components/onboarding/KineticGrid.tsx'))).toBe(true)
     expect(kinetic).toMatch(/shouldMountKineticGrid/)
-    expect(kinetic).toMatch(/'problem'/)
+    // 18fc957ef derives the bed from every scene after hero. 'problem' stays in the scene list.
+    expect(kinetic).toMatch(/ONBOARDING_SCENES\.filter\(/)
+    expect(kinetic).toMatch(/scene !== 'hero'/)
+    expect(kinetic).toMatch(/\(KINETIC_GRID_SCENES as readonly string\[\]\)\.includes\(scene\)/)
+    expect(flow).toMatch(/export const ONBOARDING_SCENES = \[[\s\S]*?'problem'/)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
     expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
     expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
@@ -128,7 +133,8 @@ describe('KineticGrid release checklist', () => {
 
   it('8 Cloudflare tile opens Operator OAuth', () => {
     expect(settings).toMatch(/connectCloudflare/)
-    expect(settings).toMatch(/window\.toto\.cloudflareConnect/)
+    // 5bc3c5093f moved window.toto.cloudflareConnect into useCloudflareConnect.
+    expect(settings).toMatch(/useCloudflareConnect/)
     expect(settings).toMatch(/data-cf-aig-connect/)
     expect(settings).toMatch(/Log in to Cloudflare/)
     expect(settings).toMatch(/Nothing to paste/)
@@ -148,7 +154,26 @@ describe('KineticGrid release checklist', () => {
     expect(index).toMatch(/ProviderIdSchema\.safeParse/)
     expect(index).toMatch(/classifyQuestionType/)
     expect(index).toMatch(/new BoundedSet/)
-    expect(settings).toMatch(/canShowConnected\(\{ binaryPresent, testOk \}\)/)
+    // e68cd8a28 replaced canShowConnected({ binaryPresent, testOk }) with a signed-in CLI.
+    expect(settings).not.toMatch(/canShowConnected/)
+    const tool = AI_CLI_TOOLS.find((item) => item.key === 'claude-cli')
+    expect(tool?.askProvider).toBeTruthy()
+    const cli = {
+      key: 'claude-cli' as const,
+      label: tool?.label ?? '',
+      installed: true,
+      signedIn: true as boolean | null,
+      askProvider: tool?.askProvider ?? null,
+      installHow: tool?.installHow ?? ''
+    }
+    expect(isUsableAiCli(cli)).toBe(true)
+    expect(isUsableAiCli({ ...cli, signedIn: false })).toBe(false)
+    expect(isUsableAiCli({ ...cli, signedIn: null })).toBe(false)
+    expect(isUsableAiCli({ ...cli, installed: false })).toBe(false)
+    expect(isUsableAiCli({ ...cli, askProvider: null })).toBe(false)
+    expect(isUsableAiCli(cli, [cli.askProvider ?? ''])).toBe(true)
+    expect(isUsableAiCli(cli, [])).toBe(false)
+    expect(isUsableAiCli(cli, ['codex-cli'])).toBe(false)
     expect(settings).toMatch(/listProved = !!agents && agents\.length > 0 && !err/)
   })
 })

@@ -10,6 +10,7 @@ import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS } from '../lib/right-edge/strings'
+import { useAnswerContainer } from '../features/answer/AnswerContainer'
 import {
   RightEdgeAnswerSummary,
   RightEdgeSidecar,
@@ -521,7 +522,8 @@ describe('right-edge dock', () => {
     expect(answer).toContain("variant?: 'default' | 'sidecar'")
     expect(answer).toContain("variant === 'sidecar'")
     expect(answer).toContain('answer__footer-row')
-    expect(app).toContain("variant={rightEdgePresentation ? 'sidecar' : 'default'}")
+    const variants = useAnswerContainer.toString().match(/rightEdgePresentation \? ['"]sidecar['"] : ['"]default['"]/g)
+    expect(variants).toHaveLength(2)
     expect(app).toContain('const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible')
     expect(app).toContain("const rightEdgeDismissalLockRef = useRef<RightEdgeDismissalLockState>('open')")
     expect(flattenSource(app)).toContain(
@@ -660,10 +662,8 @@ describe('right-edge dock', () => {
   })
 })
 
-// RE-K01 for D4, D10 and D11 (M2-0202 S2): the real RightEdgeSidecar and Bar, bundled by Vite and driven in
-// Chromium with page.keyboard and page.mouse (the browser the dock-identity test already uses). An IME
-// keydown is a dispatched KeyboardEvent carrying isComposing or keyCode 229, exactly what Chromium sends
-// while a composition owns the key.
+// RE-K01 (M2-0202 S2): RightEdgeSidecar and Bar in Chromium, with page.keyboard and page.mouse.
+// An IME keydown is a KeyboardEvent carrying isComposing or keyCode 229, which is what Chromium sends.
 const K01_HARNESS_ID = '\0right-edge-k01-harness'
 const k01Module = (path: string): string => JSON.stringify(join(__dirname, path).replace(/\\/g, '/'))
 const K01_HARNESS = `

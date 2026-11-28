@@ -50,7 +50,11 @@ vi.mock('../../components/OverlayToasts', () => ({
   })
 }))
 vi.mock('../../components/live-coach/CoachEdgePublisher', () => ({
-  CoachEdgePublisher: () => React.createElement('div', { 'data-marker': 'coach' })
+  CoachEdgePublisher: (props: { contentProtection?: boolean }) =>
+    React.createElement('div', {
+      'data-marker': 'coach',
+      'data-content-protection': String(props.contentProtection)
+    })
 }))
 vi.mock('../../components/CommandSpeechPanel', () => ({
   CommandSpeechPanel: () => React.createElement('div', { 'data-marker': 'command-speech' })
@@ -184,6 +188,22 @@ describe('BarContainer', () => {
     expect(markup).not.toContain('data-marker="control-pill"')
     expect(markup).toContain('data-marker="toasts"')
     expect(markup).toContain('data-marker="voice-actions"')
+  })
+
+  it('publishes the coach edge as visible until hide-from-share is explicitly on', () => {
+    // A partial snapshot still has to skip the API-key branch; only the protection flag is under test.
+    const arrived = { onboardingDone: true, providerReady: true, soundCues: true }
+    const missingSettings = html({ settings: null })
+    expect(missingSettings).toContain('data-content-protection="false"')
+    const missingFlag = html({ settings: arrived })
+    expect(missingFlag).toContain('data-content-protection="false"')
+    const nullFlag = html({ settings: { ...arrived, contentProtection: null } })
+    expect(nullFlag).toContain('data-content-protection="false"')
+    const off = html({ settings: { ...arrived, contentProtection: false } })
+    expect(off).toContain('data-content-protection="false"')
+    const on = html({ settings: { ...arrived, contentProtection: true } })
+    expect(on).toContain('data-content-protection="true"')
+    expect(on).not.toContain('data-content-protection="false"')
   })
 
   it('mounts an API key notice when the shell is given one', () => {
