@@ -53,6 +53,7 @@ describe('Dictation hears only through a real microphone and the broker', () => 
     expect(html).toContain(MIC)
     expect(html).toContain('data-section-notice="error"')
     expect(html).not.toContain('Try it here')
+    expect(html).toMatch(/disabled=""[^>]*aria-label="Change dictation shortcut/)
     expect(html).not.toContain('Test dictation')
     expect(html).not.toContain('this test cannot hear you.')
     expect(html).not.toContain(BROKER)

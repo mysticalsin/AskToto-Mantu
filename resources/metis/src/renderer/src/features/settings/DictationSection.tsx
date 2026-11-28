@@ -174,7 +174,7 @@ export function DictationSection({
           tokens={chord}
           defaultTokens={DEFAULT_DICTATION_SETTINGS.chord[chordKey]}
           platform={platform}
-          disabled={subDisabled}
+          disabled={subDisabled || noMic}
           label={DICTATION_COPY.chordLabel}
           idleHint={noMic ? '' : DICTATION_COPY.chordHint}
           onCommit={(tokens) => change({ chord: { ...dictation.chord, [chordKey]: tokens } })}
