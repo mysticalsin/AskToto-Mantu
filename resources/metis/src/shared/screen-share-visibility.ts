@@ -16,3 +16,11 @@ export function screenShareHideSupported(platform: 'mac' | 'windows' | 'linux'):
 
 export const SCREEN_SHARE_HIDE_UNAVAILABLE =
   'Hiding Métis from a screen share is not available on this computer.'
+
+/** Private View is not the bar eye. The eye hides the window from a share only where that works. */
+export function privateViewEyeNote(platform: 'mac' | 'windows' | 'linux'): string {
+  if (!screenShareHideSupported(platform)) {
+    return `Separate from the eye button on the bar. ${SCREEN_SHARE_HIDE_UNAVAILABLE}`
+  }
+  return 'Separate from the eye button on the bar, which only hides Métis in a screen share.'
+}

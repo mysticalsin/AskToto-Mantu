@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS } from './ipc'
 import {
   CONTENT_PROTECTION_DEFAULT,
   hiddenFromScreenShare,
+  privateViewEyeNote,
   SCREEN_SHARE_HIDE_UNAVAILABLE,
   screenShareHideSupported
 } from './screen-share-visibility'
@@ -50,5 +51,16 @@ describe('t1171u screen-share default', () => {
     expect(screenShareHideSupported('mac')).toBe(true)
     expect(screenShareHideSupported('windows')).toBe(true)
     expect(SCREEN_SHARE_HIDE_UNAVAILABLE).toMatch(/not available on this computer/)
+  })
+
+  it('does not say the eye hides a share where that cannot happen', () => {
+    expect(privateViewEyeNote('linux')).toBe(
+      `Separate from the eye button on the bar. ${SCREEN_SHARE_HIDE_UNAVAILABLE}`
+    )
+    expect(privateViewEyeNote('linux')).not.toContain('which only hides')
+    expect(privateViewEyeNote('mac')).toBe(
+      'Separate from the eye button on the bar, which only hides Métis in a screen share.'
+    )
+    expect(privateViewEyeNote('windows')).toBe(privateViewEyeNote('mac'))
   })
 })

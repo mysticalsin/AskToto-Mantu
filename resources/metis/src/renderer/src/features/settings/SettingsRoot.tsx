@@ -4,7 +4,11 @@ import { confirmAction, type NavigationGuardService } from '../../lib/navigation
 import { isLinux, isWindows } from '../../lib/keys'
 import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { hideFromCaptureHint, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
-import { SCREEN_SHARE_HIDE_UNAVAILABLE, screenShareHideSupported } from '@shared/screen-share-visibility'
+import {
+  privateViewEyeNote,
+  SCREEN_SHARE_HIDE_UNAVAILABLE,
+  screenShareHideSupported
+} from '@shared/screen-share-visibility'
 import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { consentReminderDesc } from './consent-reminder-copy'
 import { settingsTabAfterRequest } from './settings-tab-request'
@@ -594,7 +598,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('privateView')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Separate from the eye button on the bar, which only hides Métis in a screen share.
+                      {privateViewEyeNote(settingsCopyPlatform())}
                     </div>
                   </ToggleRow>
                 </Section>

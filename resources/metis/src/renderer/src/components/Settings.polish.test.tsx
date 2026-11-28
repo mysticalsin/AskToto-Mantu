@@ -6,6 +6,8 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { privateViewEyeNote } from '@shared/screen-share-visibility'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
@@ -396,7 +398,9 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('Private View says it is separate from the bar eye button', () => {
-    expect(privacy).toContain('Separate from the eye button on the bar, which only hides Métis in a screen share.')
+    const note = privateViewEyeNote(settingsCopyPlatform())
+    expect(note.startsWith('Separate from the eye button on the bar')).toBe(true)
+    expect(privacy).toContain(note)
   })
 
   it('Conversation memory says On is the default and meeting context is always kept', () => {
