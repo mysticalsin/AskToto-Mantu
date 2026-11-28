@@ -380,6 +380,7 @@ export function VoiceActionsSection({
             label="Microphone"
             status={permissions.microphone}
             windows={host === 'windows'}
+            linux={host === 'linux'}
             why={VOICE_ACTIONS_COPY.micWhy}
           />
         </div>

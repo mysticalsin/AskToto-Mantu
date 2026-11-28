@@ -75,6 +75,7 @@ export function PermissionRow({
   label,
   status,
   windows,
+  linux = false,
   relaunch,
   why
 }: {
@@ -82,14 +83,17 @@ export function PermissionRow({
   label: string
   status: string
   windows: boolean
+  /** Linux has no per-app privacy pane, so a denial does not offer System Settings. */
+  linux?: boolean
   /** The one sentence that says why this row asks, when the feature that shows it has its own reason. */
   why?: string
   /** Set when the grant only applies after a relaunch (macOS Screen Recording without a diagnosis). */
   relaunch?: { busy: boolean; run: () => void } | null
 }): JSX.Element {
   const denied = status === 'denied'
-  // macOS only: Windows raises no prompt for a desktop app, so there is nothing to ask there.
-  const notYetAsked = !windows && (status === 'not-determined' || status === 'unknown')
+  // macOS only: Windows and Linux raise no per-app prompt, so there is nothing to ask there.
+  const notYetAsked = !windows && !linux && (status === 'not-determined' || status === 'unknown')
+  const where = linux ? osSettingsWhere(kind, 'linux') : osSettingsWhere(kind, windows)
   return (
     <div className="cl-card flex items-start gap-2 px-2.5 py-2" data-permission-row={kind}>
       <PermissionDot status={status} />
@@ -102,9 +106,9 @@ export function PermissionRow({
         </div>
         <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {why ?? WHY[kind]}
-          {denied ? ` ${osSettingsWhere(kind, windows)}` : ''}
+          {denied ? ` ${where}` : ''}
         </div>
-        {relaunch ? (
+        {relaunch && !linux ? (
           <div className="mt-1 flex items-center gap-2">
             <span className="text-[11px] leading-snug text-[color:var(--cl-primary)]">
               Granted. macOS turns it on when Métis relaunches.
@@ -130,7 +134,8 @@ export function PermissionRow({
             Continue
           </button>
         ) : (
-          denied && (
+          denied &&
+          !linux && (
             <button
               type="button"
               onClick={() => void window.toto.openPermissionHelper(kind)}

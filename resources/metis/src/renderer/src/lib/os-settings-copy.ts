@@ -40,8 +40,9 @@ const WHERE: Record<OsSettingsTarget, { mac: string; windows: string }> = {
 }
 
 /** Where to click in the pane the action opens. An omitted platform follows this computer. */
-export function osSettingsWhere(target: OsSettingsTarget, windows?: boolean): string {
-  const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+export function osSettingsWhere(target: OsSettingsTarget, windows?: boolean | 'linux'): string {
+  const host =
+    windows === 'linux' ? 'linux' : windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
   if (host === 'windows') return WHERE[target].windows
   if (host === 'linux') return 'There is no settings page for this on this computer.'
   return WHERE[target].mac

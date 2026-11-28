@@ -372,6 +372,7 @@ export function DictationSection({
             label="Microphone"
             status={permissions.microphone}
             windows={host === 'windows'}
+            linux={host === 'linux'}
             why={DICTATION_COPY.micWhy}
           />
         </div>
