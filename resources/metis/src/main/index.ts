@@ -4191,18 +4191,18 @@ function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
   applyOverlayChrome({ type: 'open-settings' })
   currentWidth = SETTINGS_WINDOW_MIN.width
-  try {
-    win.setMinimumSize(SETTINGS_WINDOW_MIN.width, SETTINGS_WINDOW_MIN.height)
-  } catch {
-    /* headless */
-  }
   const display = screen.getDisplayMatching(win.getBounds())
   const rect = fitSettingsSurface(
     settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN),
     display.workArea.height,
     BAR_MIN_HEIGHT
   )
-  openOverlaySettingsSurface(win, rect, applyOverlaySurfaceChrome)
+  try {
+    win.setMinimumSize(rect.width, rect.height)
+  } catch {
+    /* headless */
+  }
+  openOverlaySettingsSurface(win, rect, applyOverlaySurfaceChrome, display.workArea.height)
   applyHideClickThrough()
 }
 
