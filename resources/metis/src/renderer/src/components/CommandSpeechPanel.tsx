@@ -13,7 +13,7 @@ export function CommandSpeechPanel({
 }): JSX.Element {
   const mic = useCommandMic()
   const devices = useAudioDeviceCounts()
-  const noMicrophone = devices != null && devices.input === 0
+  const noMicrophone = devices == null ? null : devices.input === 0
   const [availability, setAvailability] = useState<CommandMicAvailabilityResult | null>(null)
   const refreshAvailability = useCallback(() => {
     return window.toto
