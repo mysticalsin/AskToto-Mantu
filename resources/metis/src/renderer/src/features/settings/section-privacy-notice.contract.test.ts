@@ -213,7 +213,13 @@ describe('section privacy notices', () => {
     const vocab = sectionOpenings(audio).find((opening) => opening.includes('Vocabulary corrections'))
     expect(vocab).toBeTruthy()
     expect(vocab ?? '').not.toContain('notice=')
+  })
+
+  it('renders the live coach on state as a status chip, not a second description', () => {
     const coach = readModuleSource(__dirname, './LiveCoachSection').text
-    expect(coach).toContain('desc={settings.liveCoach ? copy.descriptionOn : copy.description}')
+    expect(coach).not.toContain('settings.liveCoach ? copy.descriptionOn : copy.description')
+    expect(coach).toContain('desc: copy.description,')
+    expect(coach).toContain('chip: settings.liveCoach ? copy.descriptionOn : undefined')
+    expect(coach).not.toMatch(/<p[^>]*>[^<]*descriptionOn/)
   })
 })
