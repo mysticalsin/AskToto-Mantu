@@ -116,6 +116,7 @@ export const TABS: SettingsTab[] = [
       'calendar',
       'sign in',
       'launch at login',
+      'encrypt transcripts at rest',
       'meetings & transcripts',
       'folder',
       'retention',
@@ -185,6 +186,8 @@ export const TABS: SettingsTab[] = [
     icon: ShieldCheck,
     keywords: [
       'screen capture',
+      'screen reader',
+      'private view',
       'screen access',
       'conversation memory',
       'follow-up',

@@ -52,6 +52,12 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('skill improvement').map((t) => t.id)).not.toContain('privacy')
     expect(searchSettingsTabs('your data').map((t) => t.id)).not.toContain('privacy')
     expect(searchSettingsTabs('Export or erase').map((t) => t.id)).toContain('meetings')
+    expect(searchSettingsTabs('quiet').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('spell').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('chime').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('encrypt').map((t) => t.id)).toEqual(['meetings'])
+    expect(searchSettingsTabs('private view').map((t) => t.id)).toEqual(['privacy'])
+    expect(searchSettingsTabs('screen reader').map((t) => t.id)).toEqual(['privacy'])
   })
 
   it('microsoft account search opens Identity, the Settings account surface', () => {
