@@ -149,7 +149,7 @@ export function instantSuggestionsNote(input: { canPrepare: boolean; noMic: bool
 export function spokenLanguageHint(engine: string, noAudio: boolean): string {
   if (noAudio) return 'No microphone or speaker was found, so there is no spoken language to detect.'
   if (engine === 'parakeet') {
-    return 'Parakeet detects the language itself. Choose a language it does not cover, such as Japanese, and that meeting uses Whisper.'
+    return 'Parakeet detects the language itself, including English, French, Spanish, Portuguese, and Italian. Choose a language it does not cover, such as Japanese, and that meeting uses Whisper.'
   }
   return 'The language meetings usually start in. Auto follows the conversation. A change applies immediately, including during a meeting.'
 }

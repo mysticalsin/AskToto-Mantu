@@ -9,6 +9,9 @@ export const PARAKEET_LANGUAGES: ReadonlySet<string> = new Set([
   'Russian', 'Slovak', 'Slovenian', 'Spanish', 'Swedish', 'Ukrainian'
 ])
 
+/** The languages a meeting is expected to use. Parakeet covers each of them, and Settings keeps them visible. */
+export const PARAKEET_MAIN_LANGUAGES = ['English', 'French', 'Spanish', 'Portuguese', 'Italian'] as const
+
 const FOLDED = new Set([...PARAKEET_LANGUAGES].map((name) => name.toLowerCase()))
 
 /** 'auto' (or empty) lets the model detect, so it is always covered; a named language must be in the set. */
@@ -22,12 +25,13 @@ export function parakeetCoversLanguage(language: string): boolean {
  * A deliberate Whisper, Apple or cloud choice is never overridden.
  */
 /**
- * Languages to offer in Settings. Parakeet already detects the languages it covers, so those names
- * are hidden unless one is the saved choice. The saved choice stays so the menu still shows it.
+ * Languages to offer in Settings. Parakeet keeps the main meeting languages visible, plus any
+ * language it does not cover, plus the saved choice.
  */
 export function spokenLanguageChoices(engine: string, current: string, languages: readonly string[]): string[] {
   if (engine !== 'parakeet') return [...languages]
-  return languages.filter((name) => name === current || !parakeetCoversLanguage(name))
+  const main = new Set<string>(PARAKEET_MAIN_LANGUAGES)
+  return languages.filter((name) => name === current || main.has(name) || !parakeetCoversLanguage(name))
 }
 
 export function liveEngineForLanguage<E extends string>(engine: E, language: string): E | 'whisper' {

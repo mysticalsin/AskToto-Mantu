@@ -28,9 +28,12 @@ describe('Parakeet language coverage', () => {
 describe('spokenLanguageChoices', () => {
   const names = ['English', 'French', 'Japanese', 'Arabic']
 
-  it('hides languages Parakeet already detects, and keeps a saved one', () => {
-    expect(spokenLanguageChoices('parakeet', 'auto', names)).toEqual(['Japanese', 'Arabic'])
-    expect(spokenLanguageChoices('parakeet', 'English', names)).toEqual(['English', 'Japanese', 'Arabic'])
+  it('keeps the main meeting languages visible, plus languages Parakeet does not cover', () => {
+    expect(spokenLanguageChoices('parakeet', 'auto', names)).toEqual(['English', 'French', 'Japanese', 'Arabic'])
+    expect(spokenLanguageChoices('parakeet', 'German', ['German', 'Japanese'])).toEqual(['German', 'Japanese'])
+    expect(
+      spokenLanguageChoices('parakeet', 'auto', ['English', 'French', 'Spanish', 'Portuguese', 'Italian', 'Japanese'])
+    ).toEqual(['English', 'French', 'Spanish', 'Portuguese', 'Italian', 'Japanese'])
   })
 
   it('keeps the full list for Whisper', () => {
