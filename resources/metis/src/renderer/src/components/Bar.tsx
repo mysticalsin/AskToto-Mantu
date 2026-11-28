@@ -367,6 +367,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     audioDevices
   )
   const listenBlocked = !props.listening && listenHint !== START_LISTENING_LABEL
+  const captureBlockedReason =
+    props.screenReader === 'off'
+      ? captureReaderHint('off')
+      : props.privateView
+        ? captureControlHint({ accelLabel: '', privateView: true, screenReader: props.screenReader })
+        : undefined
 
   useEffect(() => {
     if (props.focusSignal > 0) inputRef.current?.focus()
@@ -678,11 +684,17 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             })}
             hint={captureReaderHint(props.screenReader)}
             onClick={props.onCapture}
+            disabled={!!captureBlockedReason && !props.capturing}
+            onBlocked={
+              captureBlockedReason && !props.capturing
+                ? () => setBlockedNote(captureBlockedReason)
+                : undefined
+            }
             onMouseEnter={() => {
-              if (props.canPrewarm) void window.toto.prewarmCapture()
+              if (!captureBlockedReason && props.canPrewarm) void window.toto.prewarmCapture()
             }}
             onMouseDown={() => {
-              if (props.canPrewarm) void window.toto.prewarmCapture()
+              if (!captureBlockedReason && props.canPrewarm) void window.toto.prewarmCapture()
             }}
           >
             {props.capturing ? <InlineOrb kind="working" /> : <Image size={19} strokeWidth={ICON_STROKE} />}
@@ -897,6 +909,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.askReadiness,
       props.privateView,
       props.screenReader,
+      captureBlockedReason,
       props.spotlightReady,
       props.onSpotlightRef,
       props.mode,

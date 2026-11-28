@@ -708,7 +708,7 @@ export function RightEdgeSidecar({
                   label="Capture screen"
                   status={capturing ? 'Capturing' : captureWaiting}
                   onClick={onCapture}
-                  disabled={capturing}
+                  disabled={capturing || !!captureWaiting}
                   active={capturing}
                 >
                   {capturing ? (
