@@ -8,8 +8,17 @@ export function autoRecordMeetingsControl(input: {
   savedOn: boolean
   managed: boolean
   /** Known only once the device list has arrived, and only when both counts are zero. */
-  noAudio: boolean
+  noAudio: boolean | null
 }): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean; desc: string } {
+  if (input.noAudio == null) {
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'Checking whether a microphone or speaker is connected.'
+    }
+  }
   if (input.noAudio) {
     return {
       on: false,

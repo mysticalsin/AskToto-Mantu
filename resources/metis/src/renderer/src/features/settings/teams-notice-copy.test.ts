@@ -21,6 +21,13 @@ describe('Teams chat notice copy', () => {
     expect(text).not.toContain('when Listen starts')
   })
 
+  it('does not say a notice is posted before the microphone check finishes', () => {
+    const text = teamsChatNoticeDesc({ signedIn: false, noAudio: null })
+    expect(text).toBe('Checking whether a microphone or speaker is connected.')
+    expect(text).not.toContain('when Listen starts')
+    expect(text).not.toContain(TEAMS_NOTICE_TEXT)
+  })
+
   it('waits for Microsoft sign-in only when something can be heard', () => {
     expect(teamsChatNoticeDesc({ signedIn: false, noAudio: false })).toContain('after Microsoft sign-in')
     expect(teamsChatNoticeDesc({ signedIn: null, noAudio: false })).not.toContain('after Microsoft sign-in')

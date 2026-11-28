@@ -23,6 +23,14 @@ describe('auto record meetings', () => {
     }
   })
 
+  it('does not say a recording starts before the microphone check finishes', () => {
+    const row = autoRecordMeetingsControl({ signedIn: null, savedOn: true, managed: false, noAudio: null })
+    expect(row.desc).toBe('Checking whether a microphone or speaker is connected.')
+    expect(row.on).toBe(false)
+    expect(row.writes).toBe(false)
+    expect(row.desc).not.toContain('Starts recording')
+  })
+
   it('does not promise a recording when nothing can be heard', () => {
     const row = autoRecordMeetingsControl({ signedIn: true, savedOn: true, managed: false, noAudio: true })
     expect(row.desc).toBe('No microphone or speaker was found, so a meeting cannot be recorded.')

@@ -203,7 +203,7 @@ export function CalendarTab({
     signedIn: authStatus === null ? null : authStatus.signedIn === true,
     savedOn: settings.meetingAutoRecord === true,
     managed: settings.managedKeys.includes('meetingAutoRecord'),
-    noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+    noAudio: audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   })
   const alertsControl = meetingAlertsControl({
     savedOn: settings.meetingNotifications === true,
@@ -267,7 +267,7 @@ export function CalendarTab({
           <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
             {teamsChatNoticeDesc({
               signedIn: authStatus === null ? null : authStatus.signedIn === true,
-              noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+              noAudio: audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
             })}
           </p>
         </ToggleRow>

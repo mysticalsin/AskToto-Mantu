@@ -1,7 +1,8 @@
 import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
 
 /** The Teams chat row. It stays on by default. With nothing to hear, it cannot post. */
-export function teamsChatNoticeDesc(input: { signedIn: boolean | null; noAudio: boolean }): string {
+export function teamsChatNoticeDesc(input: { signedIn: boolean | null; noAudio: boolean | null }): string {
+  if (input.noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (input.noAudio) {
     return `On by default. No microphone or speaker was found, so "${TEAMS_NOTICE_TEXT}" cannot be posted.`
   }
