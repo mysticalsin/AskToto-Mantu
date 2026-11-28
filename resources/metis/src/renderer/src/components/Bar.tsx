@@ -551,9 +551,9 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           spellCheck={false}
           aria-label="Ask Métis anything"
           className={[
-            // Brighter tier + a drop-shadow on the placeholder (same fix already applied to the
-            // QuickActions hint) — "Ask anything…" pops clearly over any desktop, light or dark.
-            'no-drag focus-ring font-body min-w-0 flex-1 bg-transparent tracking-[-0.01em] text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-2)] placeholder:[text-shadow:0_1px_3px_rgba(0,0,0,0.65)] caret-[var(--color-accent-2)]',
+            // The .aw-widget scrim is what keeps this text readable.
+            'no-drag focus-ring font-body min-w-0 flex-1 bg-transparent tracking-[-0.01em]',
+            'text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-2)] caret-[var(--color-accent-2)]',
             expanded ? 'text-[18px] font-[450]' : 'text-[15px] font-[450]'
           ].join(' ')}
         />
