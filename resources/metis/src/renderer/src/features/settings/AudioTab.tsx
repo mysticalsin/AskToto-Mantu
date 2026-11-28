@@ -85,6 +85,23 @@ export function preloadScreenOffHint(readerOff: boolean): string {
   return 'This stays off until you turn it on. It then reads the screen on this device when you switch windows, so a screen question can answer without a new capture. Nothing extra is sent, and Private View turns it off.'
 }
 
+/**
+ * The preload switch. A missing reader shows off and does not write the saved choice.
+ * `managedChip` is only the organisation lock: ToggleRow would otherwise treat every disable as managed.
+ */
+export function preloadScreenControl(input: {
+  savedOn: boolean
+  readerOff: boolean
+  managed: boolean
+}): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean } {
+  return {
+    on: input.readerOff ? false : input.savedOn,
+    disabled: input.managed || input.readerOff,
+    managedChip: input.managed,
+    writes: !input.readerOff
+  }
+}
+
 /** The line under a Listen to choice. A missing device is named. A present device keeps the requirement. */
 export function audioChoiceLine(
   id: PublicSettings['audioSource'],
@@ -344,6 +361,12 @@ export function AudioTab({
   const replyWaitLocked = settings.managedKeys.includes('suggestEverySec')
   const replyWaitPaused = !canDraft || noMic
   const canPrepare = settings.providerReady || settings.localSuggestReady
+  const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
+  const preload = preloadScreenControl({
+    savedOn: settings.backgroundScreenContext,
+    readerOff,
+    managed: settings.managedKeys.includes('backgroundScreenContext')
+  })
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -685,8 +708,8 @@ export function AudioTab({
         <ToggleRow
           label="Preload screen context (on-device)"
           desc={
-            !settings.backgroundScreenContext
-              ? preloadScreenOffHint(screenReaderFromAvailability(settings.ocrAvailable, host) === 'off')
+            !preload.on
+              ? preloadScreenOffHint(readerOff)
               : settings.backgroundScreenReady
               ? // Deliberately does not name the local model as the reader: on macOS the
                 // reader can be the Vision OCR helper, with no model involved at all.
@@ -703,9 +726,13 @@ export function AudioTab({
                     // apart, so name the actionable one first rather than guess wrong.
                     'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
           }
-          on={settings.backgroundScreenContext}
-          onChange={(v) => patch({ backgroundScreenContext: v })}
-          disabled={settings.managedKeys.includes('backgroundScreenContext')}
+          on={preload.on}
+          onChange={(v) => {
+            if (!preload.writes) return
+            patch({ backgroundScreenContext: v })
+          }}
+          disabled={preload.disabled}
+          managedChip={preload.managedChip}
         />
       </Section>
       <Section

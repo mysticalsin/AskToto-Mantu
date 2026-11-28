@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { audioChoiceLine, liveTranscriptDesc, preloadScreenOffHint } from './AudioTab'
+import { audioChoiceLine, liveTranscriptDesc, preloadScreenControl, preloadScreenOffHint } from './AudioTab'
 
 describe('Listen to choice lines', () => {
   it('names a missing microphone or speaker instead of describing a capture that cannot run', () => {
@@ -35,5 +35,24 @@ describe('Listen to choice lines', () => {
       'This stays off. The screen reader is not on this computer.'
     )
     expect(preloadScreenOffHint(false)).toMatch(/when you switch windows/)
+  })
+
+  it('keeps preload off when the reader is missing, and does not call that an organisation lock (COMPUTER-AC-24)', () => {
+    const held = preloadScreenControl({ savedOn: true, readerOff: true, managed: false })
+    expect(held).toEqual({ on: false, disabled: true, managedChip: false, writes: false })
+    expect(preloadScreenOffHint(true)).toBe('This stays off. The screen reader is not on this computer.')
+    expect(preloadScreenControl({ savedOn: true, readerOff: true, managed: true }).managedChip).toBe(true)
+    expect(preloadScreenControl({ savedOn: true, readerOff: false, managed: false })).toEqual({
+      on: true,
+      disabled: false,
+      managedChip: false,
+      writes: true
+    })
+    expect(preloadScreenControl({ savedOn: false, readerOff: false, managed: true })).toEqual({
+      on: false,
+      disabled: true,
+      managedChip: true,
+      writes: true
+    })
   })
 })

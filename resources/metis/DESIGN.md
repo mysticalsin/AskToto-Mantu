@@ -381,7 +381,7 @@ The recommendation is 15 px in the primary ink, one short sentence, not a quoted
 
 Métis voice. Do not clone Vibe Island strings.
 
-The visible bar says "Ask me anything!" while nothing is being heard and no answer is open. A missing screen reader is said on Capture and in Privacy, not in that field. Dust sign-in is for an answer during a meeting or a follow-up, not for seeing the screen. Private View, or no screen access, means the screen is not read.
+The visible bar says "Ask me anything!" while nothing is being heard and no answer is open. A missing screen reader is said on Capture and in Privacy, not in that field. Dust sign-in is for an answer during a meeting or a follow-up, not for seeing the screen. Private View, or no screen access, means the screen is not read. Settings → Speech "Preload screen context" stays off when the reader is missing: "This stays off. The screen reader is not on this computer." The saved choice is left as it is. "Managed by your organization" shows only when that key is managed.
 
 ## Operator
 
