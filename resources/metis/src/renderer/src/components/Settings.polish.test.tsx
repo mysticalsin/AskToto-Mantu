@@ -110,7 +110,8 @@ describe('Coach tab', () => {
     expect(html).toMatch(/id="settings-tab-coach"[^>]*aria-selected="true"/)
     expect(html).toContain('Live coach')
     expect(html).toContain('How often')
-    expect(html).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
+    expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Live coach"/)
+    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="External meetings"/)
   })
 
   it('moved the live coach card out of the Speech tab', () => {
@@ -173,7 +174,7 @@ describe('Language and custom instructions', () => {
     expect(html).toContain('Live answers')
     expect(html).toContain('Saved summary')
     expect(html).toContain('Nothing extra is added')
-    expect(html).toContain('Clear the box to add nothing extra.')
+    expect(html).toContain('No AI is connected, so this is not added to an answer yet.')
   })
 })
 
@@ -366,12 +367,18 @@ describe('safety, consent and privacy copy is kept', () => {
   it.each([
     'never see it',
     'Private View',
-    'Typed questions never capture your screen',
     'getting their consent is on you',
     'Nothing is sent or changed',
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
     expect(privacy + render('intelligence')).toContain(s)
+  })
+
+  it('screen access keeps the typed-question rule, or says this computer has no reader', () => {
+    const kept =
+      privacy.includes('Typed questions never capture your screen') ||
+      privacy.includes('The screen reader is not on this computer.')
+    expect(kept).toBe(true)
   })
 })
 
@@ -400,7 +407,8 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain).toContain('Sends: meeting recaps.')
     expect(brain).toContain('Sends: action items as work items.')
     expect(brain).toContain('Sends: action items as tasks.')
-    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
+    expect(brain).toContain('Sends through your Odoo MCP server.')
+    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(4)
   })
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {
