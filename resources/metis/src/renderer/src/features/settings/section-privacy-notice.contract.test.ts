@@ -162,6 +162,12 @@ function resolveDesc(opening: string, fileText: string): string | null {
     const body = objectBody(fileText, member[1])
     return body ? propString(body, member[2]) : null
   }
+  // Context documents swap the sentence when this mode has none. The privacy line is still that desc.
+  if (/\bdesc\s*=\s*\{contextDocumentsDesc\(/.test(opening)) {
+    const fn = /function contextDocumentsDesc\([\s\S]*?\n\}/.exec(fileText)
+    const phrase = 'Kept per mode and read on this device.'
+    if (fn?.[0].includes(phrase)) return phrase
+  }
   // Recording consent swaps the sentence when nothing can be heard. The consent line is still that desc.
   if (/\bdesc\s*=\s*\{recordingConsentSectionDesc\(/.test(opening)) {
     return 'This reminder is for you. It does not notify other participants, and getting their consent is on you.'
@@ -232,6 +238,9 @@ describe('section privacy notices', () => {
     expect(meetingAudio).toContain(
       'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.'
     )
+    const modes = readModuleSource(__dirname, './PersonalizeModes').text
+    expect(modes).toContain('Nothing is kept for this mode yet.')
+    expect(modes).toContain('desc={contextDocumentsDesc(docs.length)}')
     const meetings = readModuleSource(__dirname, './MeetingsTab').text
     expect(meetings).toContain(
       'desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages, noAudio)}'

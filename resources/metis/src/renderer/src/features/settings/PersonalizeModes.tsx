@@ -111,6 +111,12 @@ export function contextDocSize(chars: number): string {
   return `${(chars / 1000).toFixed(1)}k chars`
 }
 
+/** Context documents. An empty mode does not say a document is already kept. */
+export function contextDocumentsDesc(count: number): string {
+  if (count === 0) return 'Nothing is kept for this mode yet. A document you add is read on this device.'
+  return 'Kept per mode and read on this device.'
+}
+
 /** Cluely-style "add files for context" — reads text on-device and folds it into every answer. */
 function ContextDocs({
   settings,
@@ -170,7 +176,7 @@ function ContextDocs({
   }
 
   return (
-    <Section title="Context documents" desc="Kept per mode and read on this device." notice="privacy">
+    <Section title="Context documents" desc={contextDocumentsDesc(docs.length)} notice="privacy">
       <label
         htmlFor={inputId}
         onDragOver={(e) => {
