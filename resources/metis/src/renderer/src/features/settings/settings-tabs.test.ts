@@ -36,15 +36,22 @@ describe('Settings tabs', () => {
   })
 
   it('coach search terms land on Coach', () => {
-    for (const term of ['coach', 'live coach', 'how often', 'gentle']) {
+    for (const term of ['coach', 'live coach', 'before a meeting', 'company intel', 'how often', 'gentle']) {
       expect(
         searchSettingsTabs(term).map((t) => t.id),
         term
       ).toContain('coach')
     }
+    expect(searchSettingsTabs('company intel').map((t) => t.id)).toEqual(['coach'])
+    expect(searchSettingsTabs('before a meeting').map((t) => t.id)).toEqual(['coach'])
+    expect(searchSettingsTabs('external meetings').map((t) => t.id)).toEqual(['coach'])
     // These phrases are not on the Coach tab. Search must not open it for them.
     expect(searchSettingsTabs('live tips')).toEqual([])
     expect(searchSettingsTabs('métis coach')).toEqual([])
+    expect(searchSettingsTabs('soniox')).toEqual([])
+    expect(searchSettingsTabs('my words').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('on-device speech model').map((t) => t.id)).toEqual(['audio'])
+    expect(searchSettingsTabs('transcription engine').map((t) => t.id)).toEqual(['audio'])
     expect(searchSettingsTabs('right edge').map((t) => t.id)).toContain('personalize')
     expect(searchSettingsTabs('right edge').map((t) => t.id)).not.toContain('coach')
     expect(searchSettingsTabs('talk share').map((t) => t.id)).not.toContain('coach')

@@ -180,6 +180,10 @@ export const TABS: SettingsTab[] = [
     keywords: [
       'live coach',
       'coach',
+      'before a meeting',
+      'external meetings',
+      'internal meetings',
+      'company intel',
       'how often',
       'gentle',
       'standard',
