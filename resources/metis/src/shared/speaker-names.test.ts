@@ -115,9 +115,11 @@ describe('transcriptDisplayName / unknown / overlap', () => {
   it('keeps confirmed names primary', () => {
     expect(transcriptDisplayName({ speaker: 'them', name: 'Ada Lovelace' })).toBe('Ada Lovelace')
   })
-  it('keeps Speaker N and Unknown honest', () => {
-    expect(transcriptDisplayName({ speaker: 'unknown', name: 'Speaker 2' })).toBe('Speaker 2')
-    expect(transcriptDisplayName({ speaker: 'unknown' })).toBe('Unknown speaker 1')
+  it('does not show Speaker N or Unknown speaker N as a person', () => {
+    expect(transcriptDisplayName({ speaker: 'unknown', name: 'Speaker 2' })).toBe('Speaker')
+    expect(transcriptDisplayName({ speaker: 'them', name: 'Speaker 1' })).toBe('Them')
+    expect(transcriptDisplayName({ speaker: 'you', name: 'Unknown speaker 2' }, { youLabel: 'Ada' })).toBe('Ada')
+    expect(transcriptDisplayName({ speaker: 'unknown' })).toBe('Speaker')
     expect(isUnknownSpeakerLabel(unknownSpeakerLabel(3))).toBe(true)
   })
   it('marks overlap explicitly', () => {

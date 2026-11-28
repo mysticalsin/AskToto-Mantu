@@ -1,4 +1,5 @@
 import type { TranscriptLine } from './transcript-line'
+import { isReservedSpeakerName, isSessionSpeakerLabel, isUnknownSpeakerLabel } from './speaker-names'
 
 // Shared by the live recap path (listen.ts's text()) and the saved-meeting recap path (App.tsx's
 // generateSavedRecap, fed either an import's returned lines or a reopened past meeting's lines) — one
@@ -22,10 +23,12 @@ export function transcriptToText(lines: TranscriptLine[]): string {
     if (l.lang) prevLang = l.lang
     // Names may come from a Teams display name. Keep the label on one line, without dropping the
     // identity that distinguishes two remote participants' commitments (MQA-307).
-    const name = l.name
+    const raw = l.name
       ?.replace(/[\x00-\x1f\x7f]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
+    const name =
+      raw && !isSessionSpeakerLabel(raw) && !isUnknownSpeakerLabel(raw) && !isReservedSpeakerName(raw) ? raw : ''
     const channel = l.speaker === 'them' ? 'THEM' : l.speaker === 'you' ? 'YOU' : 'SPEAKER'
     const label = name ? (l.speaker === 'unknown' ? name : `${channel} (${name})`) : channel
     out.push(`${label}: ${l.text}`)

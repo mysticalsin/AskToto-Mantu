@@ -261,9 +261,8 @@ export function sessionLabelFromCloudCluster(cluster: string | null | undefined)
 
 /**
  * Primary visible label for a transcript line.
- * Confirmed name wins; session cluster stays "Speaker N"; unknown/overlap stay honest;
- * bare you/them roles are never invented as person names.
- * Optional youLabel (from micSpeakerLabel / profile) replaces generic "You" when set.
+ * A known person wins. A cluster such as "Speaker 1" or "Unknown speaker 2" is not a person,
+ * so the line stays You, Them, or Speaker. Optional youLabel replaces generic "You" when set.
  */
 export function transcriptDisplayName(
   line: Pick<{ name?: string; speaker: string; overlap?: boolean }, 'name' | 'speaker'> & {
@@ -273,10 +272,13 @@ export function transcriptDisplayName(
 ): string {
   if (line.overlap || isOverlapSpeakerLabel(line.name)) return OVERLAP_SPEAKER_LABEL
   const name = line.name?.trim()
-  if (name) {
-    if (isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name) || isOverlapSpeakerLabel(name)) {
-      return name
-    }
+  if (
+    name &&
+    !isSessionSpeakerLabel(name) &&
+    !isUnknownSpeakerLabel(name) &&
+    !isOverlapSpeakerLabel(name) &&
+    !isReservedSpeakerName(name)
+  ) {
     return name
   }
   if (line.speaker === 'you') {
@@ -284,7 +286,7 @@ export function transcriptDisplayName(
     return you || 'You'
   }
   if (line.speaker === 'them') return 'Them'
-  return unknownSpeakerLabel(1)
+  return 'Speaker'
 }
 
 /**
