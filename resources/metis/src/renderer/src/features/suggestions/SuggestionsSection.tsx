@@ -2,11 +2,19 @@
  * Suggestions in Settings (G69, CAP-32): the on/off switch, Check now, queue health and the carousel. Opening Settings
  * is a direct request, so nothing here is quiet-gated.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { ToggleRow } from '../../ui/Toggle'
 import { SuggestionCarousel, useSuggestionList } from './SuggestionCarousel'
 import { ackRefusalCopy, queueHealth } from './suggestion-copy'
+
+/** Calendar suggestions need Microsoft sign-in. Until that is known, the row keeps the ordinary sentence. */
+export function suggestionsDesc(calendarReady: boolean | null): string {
+  if (calendarReady === false) {
+    return 'Off by default. It can use what you have asked Métis to remember. Calendar suggestions wait until Microsoft sign-in can read your calendar.'
+  }
+  return 'Off by default. When on, Métis reads your calendar and memory to suggest what to prepare.'
+}
 
 export function SuggestionsSection({
   settings,
@@ -20,6 +28,22 @@ export function SuggestionsSection({
   const [notice, setNotice] = useState('')
   const managed = (settings.managedKeys ?? []).includes('suggestionsEnabled')
   const enabled = settings.suggestionsEnabled === true
+  const [calendarReady, setCalendarReady] = useState<boolean | null>(null)
+  useEffect(() => {
+    let alive = true
+    const read = window.toto?.authStatus
+    if (typeof read !== 'function') return
+    void read()
+      .then((status) => {
+        if (alive) setCalendarReady(status?.signedIn === true)
+      })
+      .catch(() => {
+        if (alive) setCalendarReady(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
   const health = source.list ? queueHealth(source.list) : null
 
   const checkNow = (): void => {
@@ -40,7 +64,7 @@ export function SuggestionsSection({
     <div className="flex flex-col gap-2">
       <ToggleRow
         label="Suggestions"
-        desc="Off by default. When on, Métis reads your calendar and memory to suggest what to prepare."
+        desc={suggestionsDesc(calendarReady)}
         on={enabled}
         disabled={managed}
         onChange={(v) => {
