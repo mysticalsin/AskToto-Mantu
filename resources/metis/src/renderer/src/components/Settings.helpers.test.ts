@@ -139,19 +139,17 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   })
 
   it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {
-    for (const query of [
-      'Voice actions',
-      'hold to talk',
-      'talk shortcut',
-      'Hey Métis',
-      'hey metis',
-      'wake word',
-      'dictation'
-    ]) {
+    for (const query of ['Voice actions', 'hold to talk', 'talk shortcut', 'dictation']) {
       expect(
         searchSettingsTabs(query).map((m) => m.id),
         `search "${query}"`
       ).toContain('audio')
+    }
+    for (const query of ['Hey Métis', 'hey metis', 'wake word', 'test dictation', 'when métis speaks up']) {
+      expect(
+        searchSettingsTabs(query).map((m) => m.id),
+        `search "${query}"`
+      ).not.toContain('audio')
     }
   })
 
