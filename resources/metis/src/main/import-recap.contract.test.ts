@@ -12,16 +12,15 @@ const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const brainIpcSrc = ipcModuleSource('brain-ipc')
 const recapSrc = readFileSync(join(__dirname, 'import-recap.ts'), 'utf8')
 
-// Diarized import lines carry line.name ("Jane Doe" / "Speaker N"). The recap prompt asks the model to
-// attribute by those labels — flattening every line to bare "SPEAKER:" erased attribution and made every
-// import look like one anonymous talker.
+// A real name stays on the line. A voice cluster is not a person, so it is not sent as Speaker 1.
 describe('importedTranscriptText preserves diarization names for the recap prompt', () => {
-  it('formats each line as `${line.name || SPEAKER}: text`, not a hard-coded SPEAKER label', () => {
+  it('uses a person label and does not hard-code every line as SPEAKER', () => {
     const start = recapSrc.indexOf('export function importedTranscriptText')
     expect(start).toBeGreaterThan(-1)
-    const body = recapSrc.slice(start, start + 500)
-    expect(body).toMatch(/\$\{line\.name\?\.trim\(\) \|\| 'SPEAKER'\}: \$\{line\.text\}/)
+    const body = recapSrc.slice(start, start + 400)
+    expect(body).toContain('importSpeakerLabel')
     expect(body).not.toMatch(/`SPEAKER: \$\{line\.text\}`/)
+    expect(recapSrc).not.toContain('e.g. "Speaker 1"')
   })
 })
 
