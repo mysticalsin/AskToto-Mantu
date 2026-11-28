@@ -154,7 +154,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         coach={coach}
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
-        contentProtection={settings?.contentProtection ?? true}
+        contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
         onHideIt={() => void patch({ contentProtection: true })}
       />
       {showBarOrb ? (
