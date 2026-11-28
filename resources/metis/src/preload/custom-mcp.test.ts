@@ -68,4 +68,19 @@ describe('custom MCP preload bridge (G63-1)', () => {
     expect(invoke.mock.calls.map((c) => (c as unknown[])[0])).toEqual(['custom-mcp:list', 'custom-mcp:remove'])
     expect(await customMcp.remove('../x')).toEqual({ ok: false, error: 'invalid_input' })
   })
+
+  it('maps a rejected invoke to call_failed and does not return the thrown text', async () => {
+    const invoke = vi.fn(async () => {
+      throw new Error('fixture-token https://user:secret@example.invalid/mcp')
+    })
+    const { customMcp } = createCustomMcpPreloadApi({ invoke })
+    const listed = await customMcp.list()
+    const id = `cmcp-${'a'.repeat(24)}`
+    const removed = await customMcp.remove(id)
+    expect(listed).toEqual({ ok: false, error: 'call_failed' })
+    expect(removed).toEqual({ ok: false, error: 'call_failed' })
+    expect(JSON.stringify(listed)).not.toContain('fixture-token')
+    expect(JSON.stringify(removed)).not.toContain('secret@')
+    expect(invoke).toHaveBeenCalledTimes(2)
+  })
 })
