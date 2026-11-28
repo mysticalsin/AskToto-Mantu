@@ -36,9 +36,11 @@ export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () 
 }
 
 /** The line shown in place of the list: a search with no hits, or no saved meetings at all.
- *  `canListen` is false only after this computer reports no microphone. Unknown stays on the button. */
-export function emptyHistoryCopy(query: string, canListen: boolean | null = null): string {
+ *  `canListen` is false only after this computer reports no microphone. Unknown stays on the button.
+ *  `noSpeaker` is known only once the device list has arrived. */
+export function emptyHistoryCopy(query: string, canListen: boolean | null = null, noSpeaker = false): string {
   if (query.trim()) return 'No matching meetings.'
+  if (canListen === false && noSpeaker) return 'No meetings saved yet. No microphone or speaker was found.'
   if (canListen === false) return 'No meetings saved yet. Connect a microphone, then choose Start listening.'
   return `No meetings saved yet. Start listening, then choose ${END_MEETING_LABEL}.`
 }

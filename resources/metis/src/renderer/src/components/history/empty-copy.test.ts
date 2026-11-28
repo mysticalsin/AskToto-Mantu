@@ -20,6 +20,8 @@ describe('History empty state (PE-9)', () => {
       'No meetings saved yet. Connect a microphone, then choose Start listening.'
     )
     expect(emptyHistoryCopy('', false)).not.toContain(END_MEETING_LABEL)
+    expect(emptyHistoryCopy('', false, true)).toBe('No meetings saved yet. No microphone or speaker was found.')
+    expect(emptyHistoryCopy('', false, true)).not.toContain('Connect a microphone')
     expect(emptyHistoryCopy('', null)).toContain('Start listening')
     expect(emptyHistoryCopy('', true)).toContain(END_MEETING_LABEL)
   })
