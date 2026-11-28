@@ -77,6 +77,23 @@ function getAudioChoices(): {
 const AUDIO_SOURCE_LOCK_REASON =
   "Your organization chooses whose audio is transcribed. You can't change it here."
 
+/** The line under a Listen to choice. A missing device is named. A present device keeps the requirement. */
+export function audioChoiceLine(
+  id: PublicSettings['audioSource'],
+  perm: string,
+  devices: { input: number; output: number } | null
+): string {
+  if (!devices) return perm
+  const noMic = devices.input === 0
+  const noSpeaker = devices.output === 0
+  if (id === 'mic' && noMic) return 'No microphone was found.'
+  if (id === 'system' && noSpeaker) return 'No speaker was found.'
+  if (id === 'both' && noMic && noSpeaker) return 'No microphone or speaker was found.'
+  if (id === 'both' && noMic) return 'No microphone was found.'
+  if (id === 'both' && noSpeaker) return 'No speaker was found.'
+  return perm
+}
+
 function AudioChoices({
   settings,
   patch
@@ -113,7 +130,7 @@ function AudioChoices({
             aria-pressed={active}
             disabled={locked || unavailable}
             aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
-            title={unavailable ? c.perm : undefined}
+            title={unavailable ? audioChoiceLine(c.id, c.perm, devices) : undefined}
             onClick={() => patch({ audioSource: c.id })}
             className={[
               'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
@@ -129,7 +146,9 @@ function AudioChoices({
             />
             <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
             <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
-            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
+            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {audioChoiceLine(c.id, c.perm, devices)}
+            </span>
           </button>
         )
       })}
