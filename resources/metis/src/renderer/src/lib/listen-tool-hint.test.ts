@@ -13,6 +13,13 @@ describe('listen tool hint', () => {
     expect(listenToolVisibleHint(false, 0)).not.toBe(START_LISTENING_LABEL)
   })
 
+  it('uses the same reason the click shows when both sides are missing', () => {
+    expect(listenToolVisibleHint(false, 0, 'both', { input: 0, output: 0 })).toBe(
+      'No microphone or speaker was found.'
+    )
+    expect(listenToolVisibleHint(false, 0, 'system', { input: 0, output: 1 })).toBe(START_LISTENING_LABEL)
+  })
+
   it('does not open a meeting when the chosen source has no device', () => {
     const none = { input: 0, output: 0 }
     expect(listenDeviceBlock('both', none)).toBe('No microphone or speaker was found.')

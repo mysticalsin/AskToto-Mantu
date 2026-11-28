@@ -146,6 +146,8 @@ export interface BarProps {
   onStop: () => void
   busy: boolean
   listening: boolean
+  /** Which side Listen uses. Omitted means both, the saved default. */
+  audioSource?: 'mic' | 'system' | 'both'
   onToggleListen: () => void
   /** True while a listening session is suspended mid-meeting (audio capture paused, nothing torn down). */
   paused: boolean
@@ -347,7 +349,12 @@ function IconTool({
 export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
   const audioDevices = useAudioDeviceCounts()
-  const listenHint = listenToolVisibleHint(props.listening, audioDevices == null ? null : audioDevices.input)
+  const listenHint = listenToolVisibleHint(
+    props.listening,
+    audioDevices == null ? null : audioDevices.input,
+    props.audioSource ?? 'both',
+    audioDevices
+  )
 
   useEffect(() => {
     if (props.focusSignal > 0) inputRef.current?.focus()

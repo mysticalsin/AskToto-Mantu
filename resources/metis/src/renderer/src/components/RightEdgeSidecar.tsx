@@ -31,7 +31,7 @@ import { LiveCoachMount } from './live-coach/LiveCoachMount'
 import { CoachBriefView } from './live-coach/CoachBriefCard'
 import { useCoachBrief } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
-import { listenNeedsAMicrophone } from '../lib/listen-tool-hint'
+import { listenDeviceBlock } from '../lib/listen-tool-hint'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
@@ -307,6 +307,8 @@ export interface RightEdgeDockActions {
   pausedMs?: number
   pausedAt?: number | null
   onToggleListen?: () => void
+  /** Which side Listen uses. Omitted means both, the saved default. */
+  audioSource?: 'mic' | 'system' | 'both'
   onTogglePause?: () => void
   onTranscript?: () => void
   transcriptShown?: boolean
@@ -367,6 +369,7 @@ export function RightEdgeSidecar({
   pausedMs = 0,
   pausedAt = null,
   onToggleListen,
+  audioSource = 'both',
   onTogglePause,
   onTranscript,
   transcriptShown = false,
@@ -408,7 +411,7 @@ export function RightEdgeSidecar({
   const coachBrief = useCoachBrief()
   const pendingCancel = usePendingCommandCancel(commandState)
   const audioDevices = useAudioDeviceCounts()
-  const noMicrophone = listenNeedsAMicrophone(audioDevices == null ? null : audioDevices.input)
+  const listenBlock = listenDeviceBlock(audioSource, audioDevices)
   const [intelligence, setIntelligence] = useState<{ status: 'idle' | 'opening' | 'error'; error?: string }>({
     status: 'idle'
   })
@@ -749,7 +752,7 @@ export function RightEdgeSidecar({
               {!listening && onToggleListen ? (
                 <DockAction
                   label="Start listening"
-                  status={noMicrophone ? 'Connect a microphone first' : undefined}
+                  status={listenBlock ?? undefined}
                   onClick={onToggleListen}
                   meetingStart
                 >

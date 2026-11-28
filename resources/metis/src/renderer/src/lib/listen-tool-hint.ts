@@ -18,9 +18,17 @@ export function listenNeedsAMicrophone(microphoneCount: number | null): boolean 
 }
 
 /** What the listen control shows on hover. Unknown device counts keep the plain name. */
-export function listenToolVisibleHint(listening: boolean, microphoneCount: number | null): string {
+export function listenToolVisibleHint(
+  listening: boolean,
+  microphoneCount: number | null,
+  source: 'mic' | 'system' | 'both' = 'both',
+  devices: { input: number; output: number } | null = null
+): string {
   if (listening) return END_MEETING_LABEL
-  if (listenNeedsAMicrophone(microphoneCount)) return NO_MICROPHONE_NOTE
+  if (devices) {
+    return listenDeviceBlock(source, devices) ?? START_LISTENING_LABEL
+  }
+  if (listenNeedsAMicrophone(microphoneCount) && source !== 'system') return NO_MICROPHONE_NOTE
   return START_LISTENING_LABEL
 }
 

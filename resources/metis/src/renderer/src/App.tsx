@@ -3265,6 +3265,7 @@ export function App(): JSX.Element {
                 pausedMs={meetingPauseRef.current.pausedMs}
                 pausedAt={meetingPauseRef.current.pausedAt}
                 onToggleListen={toggleListen}
+                audioSource={settings?.audioSource}
                 onTogglePause={onTogglePause}
                 onTranscript={toggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
@@ -3304,6 +3305,7 @@ export function App(): JSX.Element {
                 askPlaceholder={askBoxPlaceholder}
                 busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
                 listening={showListeningChrome}
+                audioSource={settings?.audioSource}
                 onToggleListen={toggleListen}
                 paused={listen.paused}
                 captureDegraded={listen.captureDegraded}
