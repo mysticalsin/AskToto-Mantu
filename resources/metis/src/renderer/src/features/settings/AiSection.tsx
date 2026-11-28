@@ -1189,6 +1189,12 @@ function FallbackOrderEditor({
 
 export { AsrModelRow, WhisperQualityRow, asrImportModelDescription } from './WhisperQualityRow'
 
+/** One reason. A missing microphone does not also talk about voice data. */
+export function speakerIdDesc(noMic: boolean): string {
+  if (noMic) return 'No microphone was found, so speakers cannot be labeled.'
+  return "Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
+}
+
 /** Speaker identification. Its toggles lived inside the removed Local AI card; the feature is separate. */
 function SpeakerIdSection({
   settings,
@@ -1207,13 +1213,12 @@ function SpeakerIdSection({
             disabled={settings.managedKeys.includes('speakerId') || noMic}
             managedChip={settings.managedKeys.includes('speakerId')}
             label="Speaker identification (beta)"
-            desc={
-              noMic
-                ? 'No microphone was found, so speakers cannot be labeled. Voice data never leaves this device.'
-                : "Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
-            }
+            desc={speakerIdDesc(noMic)}
             on={noMic ? false : settings.speakerId.enabled}
-            onChange={(v) => patch({ speakerId: { ...settings.speakerId, enabled: v } })}
+            onChange={(v) => {
+              if (noMic) return
+              patch({ speakerId: { ...settings.speakerId, enabled: v } })
+            }}
           />
           {settings.speakerId.enabled && !noMic && (
             <ToggleRow
