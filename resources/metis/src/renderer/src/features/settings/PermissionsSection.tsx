@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check } from 'lucide-react'
 import type { PlatformPermissions, ScreenCaptureCheckResult } from '@shared/ipc'
 import type { ScreenDiagnosisAction } from '@shared/screen-permission'
-import { nextScreenCheckPass } from '@shared/screen-capture-check'
 import { PermissionDot } from '../../components/ScreenPermissionRow'
 import { usePermissions } from '../../state'
 import { isWindows } from '../../lib/keys'
@@ -146,24 +145,28 @@ export function PermissionRow({
   )
 }
 
+/** The screen check looks at permission. It does not send a picture to an AI. */
+export function screenCheckNote(readerOff: boolean): string {
+  if (readerOff) return 'The screen reader is not on this computer. This check only looks at permission.'
+  return 'This check only looks at permission. A screen question reads the words on this computer. The picture is not sent.'
+}
+
 export function PermissionsSection(): JSX.Element {
   const { permissions } = usePermissions()
-  const [lastCheckPass, setLastCheckPass] = useState<ScreenCaptureCheckResult['pass'] | null>(null)
   const [checkBusy, setCheckBusy] = useState(false)
   const [checkResult, setCheckResult] = useState<ScreenCaptureCheckResult | null>(null)
-  const [canReadFrame, setCanReadFrame] = useState<boolean | null>(null)
+  const [readerOff, setReaderOff] = useState(false)
   const alive = useRef(true)
   const checkLock = useRef(false)
   useEffect(() => {
     alive.current = true
-    void window.toto
-      .getSettings()
+    const read = window.toto.getSettings
+    if (typeof read !== 'function') return
+    void read()
       .then((settings) => {
-        if (alive.current) setCanReadFrame(settings.visionReady === true)
+        if (alive.current) setReaderOff(settings.ocrAvailable === false)
       })
-      .catch(() => {
-        if (alive.current) setCanReadFrame(false)
-      })
+      .catch(() => undefined)
     return () => {
       alive.current = false
     }
@@ -172,21 +175,18 @@ export function PermissionsSection(): JSX.Element {
   const runScreenCheck = (): void => {
     if (checkLock.current) return
     checkLock.current = true
-    const pass = nextScreenCheckPass(lastCheckPass)
     setCheckBusy(true)
     void window.toto
-      .screenCaptureCheck(pass)
+      .screenCaptureCheck('probe')
       .then((result) => {
         if (!alive.current) return
-        setLastCheckPass(result.pass)
         setCheckResult(result)
       })
       .catch((err) => {
         if (!alive.current) return
-        setLastCheckPass(pass)
         setCheckResult({
           ok: false,
-          pass,
+          pass: 'probe',
           message: err instanceof Error ? err.message : 'Screen capture check failed.'
         })
       })
@@ -213,27 +213,14 @@ export function PermissionsSection(): JSX.Element {
           <button
             type="button"
             onClick={runScreenCheck}
-            disabled={checkBusy || (lastCheckPass != null && canReadFrame === false)}
-            title={
-              lastCheckPass != null && canReadFrame === false
-                ? 'Connect an AI that can read images in Settings → AI first.'
-                : undefined
-            }
+            disabled={checkBusy}
             className="no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60"
           >
-            {checkBusy
-              ? lastCheckPass == null
-                ? 'Checking…'
-                : 'Asking the model…'
-              : lastCheckPass == null
-                ? 'Check screen capture'
-                : 'Check again with AI'}
+            {checkBusy ? 'Checking…' : 'Check screen capture'}
           </button>
         </div>
         <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {canReadFrame
-            ? 'The first check only looks at permission. Check again to ask your AI to read one frame. That frame goes to the AI you connected. The written result stays on this computer.'
-            : 'The first check only looks at permission. A second check can ask an AI to read one frame once one that can read images is connected in Settings → AI. The written result stays on this computer.'}
+          {screenCheckNote(readerOff)}
         </div>
         <div role="status" data-check-state={checkState}>
           {checkBusy ? (
