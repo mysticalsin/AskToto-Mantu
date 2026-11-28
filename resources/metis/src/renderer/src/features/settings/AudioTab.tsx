@@ -641,30 +641,36 @@ export function AudioTab({
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             Spoken language
-            <FieldHint
-              text={spokenLanguageHint(settings.asrEngine, noMic && noSpeaker)}
-            >
-              <Info
-                size={12}
-                className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-              />
-            </FieldHint>
+            {noMic && noSpeaker ? null : (
+              <FieldHint text={spokenLanguageHint(settings.asrEngine, false)}>
+                <Info
+                  size={12}
+                  className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+                />
+              </FieldHint>
+            )}
             <ManagedChip keys={settings.managedKeys} k="asrLanguage" />
           </label>
-          <select
-            value={settings.asrLanguage}
-            onChange={(e) => patch({ asrLanguage: e.target.value })}
-            disabled={settings.managedKeys.includes('asrLanguage')}
-            aria-label="Spoken language"
-            className={'w-full ' + ctl}
-          >
-            <option value="auto">Auto · detect per phrase</option>
-            {spokenLanguageChoices(settings.asrEngine, settings.asrLanguage, LANGUAGE_OPTIONS).map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
+          {noMic && noSpeaker ? (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {spokenLanguageHint(settings.asrEngine, true)}
+            </p>
+          ) : (
+            <select
+              value={settings.asrLanguage}
+              onChange={(e) => patch({ asrLanguage: e.target.value })}
+              disabled={settings.managedKeys.includes('asrLanguage')}
+              aria-label="Spoken language"
+              className={'w-full ' + ctl}
+            >
+              <option value="auto">Auto · detect per phrase</option>
+              {spokenLanguageChoices(settings.asrEngine, settings.asrLanguage, LANGUAGE_OPTIONS).map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         {/* Engine broken in this build (native addon failed to load) — distinct from missing
                       packaged assets, which require a complete installer. */}
