@@ -299,6 +299,7 @@ export function DictationSection({
           />
         )}
 
+        {testBlock === 'microphone' ? null : (
         <div className="flex flex-col gap-1.5 px-1 py-1" data-dictation-test={testing ? 'active' : 'idle'}>
           <div className="flex items-center justify-between gap-3">
             <label htmlFor="dictation-test-box" className="text-[13px] text-[color:var(--cl-foreground)]">
@@ -335,6 +336,7 @@ export function DictationSection({
             {live}
           </span>
         </div>
+        )}
       </div>
 
       {on && mac && (
