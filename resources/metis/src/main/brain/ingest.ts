@@ -44,8 +44,8 @@ import {
   type SourceScan
 } from './inputs'
 // Static (eager) import — NOT `await import()`: the main process is bytecode-compiled and dynamic import
-// throws there (see llm/dust.ts's own note). dustcli.ts imports nothing from brain/, so no cycle.
-import { refreshDustCliSession } from '../dustcli'
+// throws there (see llm/dust.ts's own note). dust-oauth.ts imports nothing from brain/, so no cycle.
+import { refreshDustOAuthSession } from '../dust-oauth'
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
@@ -265,22 +265,22 @@ function isIngestTransportFailure(err: unknown): boolean {
 }
 
 /**
- * MQA-055: re-mint an expired Dust OAuth token so a background extraction self-heals instead of dying on
- * a 401. Dust CLI tokens live ~1h; ingest was the ONLY Dust caller that omitted this option, so an
- * unattended backfill spanning the token's expiry failed every remaining meeting while the very same
- * request through the ask path succeeded. Not a shared helper with index.ts's two identical closures:
+ * MQA-055: re-mint an expired native OAuth Dust token so a background extraction self-heals instead of
+ * dying on a 401. Tokens live ~1h. A pasted key cannot be re-minted. Not a shared helper with index.ts:
  * index.ts owns the interactive paths and this file must not import it (it is imported BY index.ts).
- * refreshDustCliSession is single-flighted with a 30s result cache, so concurrent extractions cannot
- * burn the rotating refresh token.
+ * The OAuth refresh is single-flighted, so concurrent extractions cannot burn the rotating refresh token.
  */
 async function refreshDustAuthForIngest(): Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null> {
-  const fresh = await refreshDustCliSession()
-  if (!fresh.ok || !fresh.token || !fresh.workspaceId) return null
-  setApiKey('dust', fresh.token)
-  const baseURL = fresh.baseUrl || 'https://dust.tt'
-  setSettings({ dustWorkspaceId: fresh.workspaceId, dustBaseUrl: baseURL, dustTokenMintedAt: Date.now() })
+  const settings = getSettings()
+  if (settings.dustSessionOrigin !== 'oauth') return null
+  const fresh = await refreshDustOAuthSession()
+  if (!fresh.ok || !fresh.token) return null
   auditLog('dust.token.refreshed', {})
-  return { apiKey: fresh.token, workspaceId: fresh.workspaceId, baseURL }
+  return {
+    apiKey: fresh.token,
+    workspaceId: settings.dustWorkspaceId,
+    baseURL: settings.dustBaseUrl || 'https://dust.tt'
+  }
 }
 
 /** Run one accumulate-the-stream completion against a SPECIFIC candidate. Rejects on stream error. */

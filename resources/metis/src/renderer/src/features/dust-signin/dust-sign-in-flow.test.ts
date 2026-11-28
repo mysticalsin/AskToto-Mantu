@@ -28,7 +28,6 @@ function harness(over: Partial<DustSignInDeps> = {}) {
     begin: vi.fn(async () => ({ ok: true, userCode: 'ABCD-EFGH', verificationUri: 'https://signin.example/device', intervalSec: 5, expiresInSec: 300 })),
     poll: vi.fn(async () => ({ status: 'ok', workspaces: [MANTU] })),
     pick: vi.fn(async () => ({ ok: true })),
-    installCli: vi.fn(async () => ({ ok: true })),
     useDust: vi.fn(async () => {}),
     preferredWorkspaceId: () => '',
     now: () => t,
@@ -80,11 +79,12 @@ describe('DustSignInFlow (FR-002..005)', () => {
     expect(h.flow.current).toEqual({ phase: 'done', workspaceName: 'Sandbox' })
   })
 
-  it('a failed CLI install never fails sign-in (FR-004)', async () => {
-    const h = harness({ installCli: vi.fn(async () => Promise.reject(new Error('npm unreachable'))) })
+  it('sign-in does not install a CLI', async () => {
+    const h = harness()
     await h.flow.start()
-    expect(h.deps.installCli).toHaveBeenCalledTimes(1)
     expect(h.flow.current.phase).toBe('done')
+    expect(h.deps).not.toHaveProperty('installCli')
+    expect(h.deps.begin).toHaveBeenCalledTimes(1)
   })
 
   it('an expired code ends in a plain Try again message', async () => {

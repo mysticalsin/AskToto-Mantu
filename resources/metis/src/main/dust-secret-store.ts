@@ -8,9 +8,10 @@ const exec = promisify(execFile)
 /**
  * Read the Dust CLI's OAuth session out of the OS secret store, cross-platform.
  *
- * The Dust CLI (`@dust-tt/dust-cli`) persists its session via keytar under service `dust-cli`, accounts
- * `access_token` / `workspace_sid` / `region` (also `refresh_token`, which we don't need — `dust status`
- * refreshes for us). keytar uses a different native store per OS, so the read is per-OS but always a
+ * The Dust CLI persists its session via keytar under service `dust-cli`, accounts
+ * `access_token` / `workspace_sid` / `region`. Connect CLI reads the first two and returns a boolean.
+ * It does not copy the token out, and it does not run `dust status` (that command rotates a refresh
+ * token). keytar uses a different native store per OS, so the read is per-OS but always a
  * native-module-free shell-out (exactly like the original macOS-only `security` path):
  *   - macOS   → Keychain generic password           → `security find-generic-password`
  *   - Windows → Credential Manager (CRED_TYPE_GENERIC, target "dust-cli/<account>") → PowerShell CredRead
@@ -115,6 +116,17 @@ async function readLinux(account: string, service: string): Promise<DustSecretRe
   } catch {
     return { value: null, accessDenied: false }
   }
+}
+
+/**
+ * Whether the Dust CLI already has a usable session. Connect CLI uses this boolean only.
+ * The token stays in this module.
+ */
+export async function dustCliSignedIn(service: string = DUST_KEYCHAIN_SERVICE): Promise<boolean> {
+  const token = await readDustSecret('access_token', service)
+  if (token.accessDenied || !token.value) return false
+  const workspace = await readDustSecret('workspace_sid', service)
+  return !workspace.accessDenied && !!workspace.value
 }
 
 /** Read one field of the Dust CLI session (access_token / workspace_sid / region) from the OS store. */

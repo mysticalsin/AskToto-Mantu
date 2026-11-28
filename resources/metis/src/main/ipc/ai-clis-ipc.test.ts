@@ -10,7 +10,7 @@ vi.mock('electron', () => ({ ipcMain: { handle: (c: string, fn: (e: unknown) => 
 vi.mock('../auth', () => ({ requireAuth: () => h.authed }))
 vi.mock('../cli', () => ({ checkCliSession: vi.fn(), resolveBin: vi.fn(), resolveSpawnTarget: vi.fn() }))
 vi.mock('../ai-cli-detect', () => ({ detectAiClis: h.detect, connectAiClis: h.connect }))
-vi.mock('../dustcli', () => ({ importDustCliSession: vi.fn(async () => ({ ok: false })) }))
+vi.mock('../dust-secret-store', () => ({ dustCliSignedIn: vi.fn(async () => false) }))
 vi.mock('../secrets', () => ({ localKeystoreExplicitlyForced: () => false }))
 vi.mock('../store', () => ({ getAllowedProviders: () => null, getSettings: () => ({}), setSettings: vi.fn() }))
 

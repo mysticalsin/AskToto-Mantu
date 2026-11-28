@@ -907,8 +907,6 @@ import { registerOverlayAirIpc } from './ipc/overlay-air-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
-import { importDustCliSession, refreshDustCliSession } from './dustcli'
-import { ensureManagedDustCli } from './dust-cli-chat'
 import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
@@ -1007,11 +1005,9 @@ import {
 } from './embedded-cloudflare-key'
 
 /**
- * Builds the `refreshDustAuth` callback a Dust-routed stream/recap call hands to createStream — branches
- * on which login path minted the CURRENT session (dustSessionOrigin) so a mid-stream 401 always re-mints
- * through the SAME flow the token came from. Mixing the native-OAuth and CLI-import refresh paths for one
- * session would recreate the single-use-rotating-refresh-token race each refresh function individually
- * guards against (see dust-oauth.ts's and dustcli.ts's own single-flight comments).
+ * Builds the `refreshDustAuth` callback a Dust-routed stream hands to createStream. Only a native OAuth
+ * session can be re-minted. Origin 'cli' is a pasted key or a retired session, and a stale imported
+ * session is left alone so it cannot be overwritten.
  */
 function makeRefreshDustAuth(current: {
   dustSessionOrigin: 'oauth' | 'cli'
@@ -1019,26 +1015,18 @@ function makeRefreshDustAuth(current: {
   dustBaseUrl: string
 }): () => Promise<{ apiKey: string; workspaceId: string; baseURL: string } | null> {
   return async () => {
-    if (current.dustSessionOrigin === 'oauth') {
-      const fresh = await refreshDustOAuthSession()
-      if (!fresh.ok || !fresh.token) return null
-      return { apiKey: fresh.token, workspaceId: current.dustWorkspaceId, baseURL: current.dustBaseUrl }
-    }
-    const fresh = await refreshDustCliSession()
-    if (!fresh.ok || !fresh.token || !fresh.workspaceId) return null
-    setApiKey('dust', fresh.token)
-    const baseURL = fresh.baseUrl || 'https://dust.tt'
-    setSettings({ dustWorkspaceId: fresh.workspaceId, dustBaseUrl: baseURL, dustTokenMintedAt: Date.now() })
-    auditLog('dust.token.refreshed', { at: 'cli-mid-stream' })
-    return { apiKey: fresh.token, workspaceId: fresh.workspaceId, baseURL }
+    if (current.dustSessionOrigin !== 'oauth') return null
+    const fresh = await refreshDustOAuthSession()
+    if (!fresh.ok || !fresh.token) return null
+    return { apiKey: fresh.token, workspaceId: current.dustWorkspaceId, baseURL: current.dustBaseUrl }
   }
 }
 
 // KEYSTORE BACKEND — the default is PLATFORM-SPECIFIC, not global.
 //
 // macOS production does not force the file keystore. Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY so
-// the master key stays in the login Keychain via /usr/bin/security, and Dust import plus safeStorage
-// recovery stay available. Only an isolated profile (ASKTOTO_USERDATA: the Mac test, or self-test)
+// the master key stays in the login Keychain via /usr/bin/security, and safeStorage recovery stays
+// available. Only an isolated profile (ASKTOTO_USERDATA: the Mac test, or self-test)
 // defaults ASKTOTO_LOCAL_KEYSTORE, and only the exact string 1 enables it. "true" does not.
 // USERDATA is the gate rather than ASKTOTO_MAC_KEYCHAIN_KEY: production sets that keychain flag on
 // every darwin launch, so keying the default off it would turn the file keystore on for every Mac user.
@@ -2351,10 +2339,9 @@ function retireCli(provider: ProviderId, message: string): void {
 /**
  * MQA-062: retiring on a credential rejection only fires once the user has already ASKED something and
  * watched it fail. Until then Settings shows the card as Connected/Active, providerReady is true and the
- * Bar's setup CTA stays hidden — the app asserting a session it has not checked. Dust's rule for this
- * exact credential class (renderer/lib/dust-live-check.ts) is that opening Settings must verify the real
- * session rather than trust "already connected"; this is that check for the two CLI providers, run once
- * at startup and whenever the AI settings tab opens.
+ * Bar's setup CTA stays hidden — the app asserting a session it has not checked. A saved Connected flag
+ * is not proof the session still works, so this check runs for the CLI providers once at startup and
+ * whenever the AI settings tab opens.
  *
  * Throttled per provider because the probe spawns a (cheap, zero-token) child process and the settings
  * panel can be opened repeatedly. Only an explicit 'signed-out' or 'missing' retires the flag — a
@@ -6358,83 +6345,16 @@ function registerIpc(): void {
       r = await listDustAgents()
     }
     if (r.ok) return r
-    // On-401 self-heal: the Dust OAuth token lasts ~1h; refresh it once and retry so the picker doesn't
-    // just go empty when the token lapses between sessions. Branches on dustSessionOrigin — a native-OAuth
-    // session must never be refreshed via the CLI path (there is no `dust-cli` keytar item to read) and
-    // vice versa.
-    if (isDustAuthError(r.error)) {
-      const origin = getSettings().dustSessionOrigin
-      if (origin === 'oauth') {
-        const fresh = await refreshDustOAuthSession()
-        if (!fresh.ok || !fresh.token) return r
-      } else {
-        const s = await refreshDustCliSession()
-        if (!s.ok || !s.token || !s.workspaceId) return r
-        setApiKey('dust', s.token)
-        setSettings({
-          dustWorkspaceId: s.workspaceId,
-          dustBaseUrl: s.baseUrl || 'https://dust.tt',
-          dustTokenMintedAt: Date.now()
-        })
-      }
+    // On-401 self-heal: a native OAuth token lasts ~1h. Refresh it once and retry so the picker does not
+    // go empty between sessions. A pasted key cannot be re-minted.
+    if (isDustAuthError(r.error) && getSettings().dustSessionOrigin === 'oauth') {
+      const fresh = await refreshDustOAuthSession()
+      if (!fresh.ok || !fresh.token) return r
       return await listDustAgents()
     }
     // Still unreachable after retries → a clean, actionable message instead of the raw fetch error.
     if (isTransient(r.error)) return { ok: false, error: 'Could not reach Dust. Check your connection and try again.' }
     return r
-  })
-
-  // Connect to Dust locally by importing the Dust CLI's keychain session (token + workspace + region).
-  // refreshDustCliSession first runs `dust status` so the CLI mints a fresh access token before we read
-  // it — without this, a reconnect after the ~1h OAuth token expires imports the stale token (import
-  // "succeeds" but every agent call then 401s). Refresh is cheap when the token is still valid.
-  ipcMain.handle(IPC.dustImportCli, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const s = await refreshDustCliSession()
-    if (!s.ok || !s.token || !s.workspaceId)
-      return { ok: false, error: s.error, accessDenied: s.accessDenied, incomplete: s.incomplete }
-    setApiKey('dust', s.token)
-    setSettings({
-      dustWorkspaceId: s.workspaceId,
-      dustBaseUrl: s.baseUrl || 'https://dust.tt',
-      dustTokenMintedAt: Date.now(),
-      dustSessionOrigin: 'cli'
-    })
-    return { ok: true, workspaceId: s.workspaceId, baseUrl: s.baseUrl }
-  })
-
-  // Read-only session probe for the Settings-open live check. CRITICALLY this does NOT call
-  // refreshDustCliSession: that runs `dust status`, which rotates the single-use OAuth token, and firing
-  // it on mount races the concurrent agent-list load onto a token the rotation just invalidated (a 401
-  // cascade). importDustCliSession only READS the keychain — no rotation, no persist — and returns
-  // booleans only (the token never crosses to the renderer). A present-but-expired token reports ok:true
-  // (it is refreshable on the ask/list path); only a genuinely absent session reports ok:false.
-  ipcMain.handle(IPC.dustInstallCli, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const r = await ensureManagedDustCli((p) => {
-      const line =
-        p.phase === 'downloading' && p.totalBytes
-          ? `Downloading Dust CLI… ${Math.floor(((p.receivedBytes ?? 0) / p.totalBytes) * 100)}%`
-          : p.phase === 'resolving'
-            ? 'Finding the Dust CLI…'
-            : p.phase === 'verifying'
-              ? 'Verifying Dust CLI…'
-              : p.phase === 'extracting'
-                ? 'Installing Dust CLI…'
-                : p.phase === 'error'
-                  ? p.error || 'Dust CLI install failed.'
-                  : 'Dust CLI ready.'
-      win?.webContents.send(IPC.dustInstallCliProgress, { line })
-    })
-    return r.ok ? { ok: true } : { ok: false, error: r.error }
-  })
-
-  ipcMain.handle(IPC.dustProbeSession, async (e) => {
-    assertMainWindow(e)
-    const s = await importDustCliSession()
-    return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
   })
 
   // Native OAuth sign-in (see main/dust-oauth.ts). `pendingDustLogin` bridges a successful poll to the workspace
@@ -9305,54 +9225,31 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
       // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
       // taskbar is skipped.
-      // Eagerly refresh the Dust CLI session at launch (Tony: "always stay connected") rather than waiting for a
-      // request to 401 first. Only if Dust was connected before; best-effort and silent on failure (the lazy on-401
-      // refresh, refreshDustAuth above, still covers it). Reading the CLI's keychain item can cost a one-time macOS
-      // "allow access" prompt (remembered as "Always Allow" on a stable install) and a password prompt on builds whose
-      // code identity churns, so it is skipped while the imported token is fresh (<45 min of its ~1h life).
-      // MQA-051/MQA-054: that freshness window is the ONLY gate. The keep-warm was once darwin-only, but the prompt
-      // cost does not exist off macOS (dust-secret-store.ts: the current user's own credential never prompts) and
-      // dustcli.ts routes the Windows `dust.cmd` shim; darwin-only left Windows with no proactive re-mint, so the ~1h
-      // token lapsed and hookless background paths (brain ingest) dead-ended on a 401.
+      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than waiting for
+      // a request to 401. Only if Dust was connected before, and only while the token is older than 45 min of
+      // its ~1h life. A pasted key is left alone. Best-effort: the lazy on-401 refresh still covers a miss.
+      // MQA-051/MQA-054: the freshness window is the ONLY gate, on every platform.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
         if (!hasApiKey('dust')) return
         const current = getSettings()
         if (Date.now() - current.dustTokenMintedAt <= DUST_TOKEN_FRESH_MS) return
-        // Branches on dustSessionOrigin — see makeRefreshDustAuth's doc comment for why the two refresh paths
-        // must never be mixed for one session.
-        if (current.dustSessionOrigin === 'oauth') {
-          void refreshDustOAuthSession()
-            .then((fresh) => {
-              if (fresh.ok) auditLog('dust.token.refreshed', { at })
-            })
-            .catch(() => {
-              /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
-            })
-          return
-        }
-        void refreshDustCliSession()
+        if (current.dustSessionOrigin !== 'oauth') return
+        void refreshDustOAuthSession()
           .then((fresh) => {
-            if (!fresh.ok || !fresh.token || !fresh.workspaceId) return
-            setApiKey('dust', fresh.token)
-            setSettings({
-              dustWorkspaceId: fresh.workspaceId,
-              dustBaseUrl: fresh.baseUrl || 'https://dust.tt',
-              dustTokenMintedAt: Date.now()
-            })
-            auditLog('dust.token.refreshed', { at })
+            if (fresh.ok) auditLog('dust.token.refreshed', { at })
           })
           .catch(() => {
             /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
           })
       }
       // Wrapped in runStep: refreshAndPersistDust does synchronous work (getSettings, hasApiKey) before its
-      // async refreshDustCliSession() call, so an unguarded throw here would abort createTray/registerShortcuts/
-      // createWindow below it — a startup Dust-refresh hiccup must never take down window creation.
+      // async refresh, so an unguarded throw here would abort createTray/registerShortcuts/createWindow
+      // below it — a startup Dust-refresh hiccup must never take down window creation.
       runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
-      // single-flight guard inside refreshDustCliSession makes this safe alongside the on-401 path.
+      // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
       trackTimer(setInterval(() => refreshAndPersistDust('interval'), 10 * 60 * 1000))
 
       // Catch the case where encryption was already on (managed-config or a previous run) with a stale

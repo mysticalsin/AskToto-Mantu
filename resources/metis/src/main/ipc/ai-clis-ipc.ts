@@ -10,7 +10,7 @@ import { requireAuth } from '../auth'
 import { checkCliSession, cliEnv, resolveBin, resolveSpawnTarget } from '../cli'
 import { connectAiClis, detectAiClis } from '../ai-cli-detect'
 import { dustDetectSignedIn, scrubCliStatusText } from '../cli-connect'
-import { importDustCliSession } from '../dustcli'
+import { dustCliSignedIn } from '../dust-secret-store'
 import { execFileNoShellOutput } from '../infra/process/exec-file'
 import { localKeystoreExplicitlyForced } from '../secrets'
 import { getAllowedProviders, getSettings, setSettings } from '../store'
@@ -46,10 +46,7 @@ async function loginFile(path: string): Promise<boolean> {
 }
 
 function dustSignedIn(): Promise<boolean> {
-  return dustDetectSignedIn(localKeystoreExplicitlyForced(), async () => {
-    const session = await importDustCliSession()
-    return session.ok === true
-  })
+  return dustDetectSignedIn(localKeystoreExplicitlyForced(), () => dustCliSignedIn())
 }
 
 const detect = () => detectAiClis({ resolveBin, probe: checkCliSession, runStatus, loginFile, dustSignedIn })

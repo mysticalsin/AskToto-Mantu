@@ -35,7 +35,6 @@ export type CredentialId =
   | 'operator-ingest-secret'
   | 'operator-enrol-token'
   | 'dust-oauth-refresh'
-  | 'dust-cli-seed'
   | 'mcp-api-key'
   | 'custom-mcp-secret'
   | 'mcp-oauth-refresh'
@@ -236,17 +235,6 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     secretSettingsKeys: [],
     companionSettingsKeys: [],
     note: 'Single-use and rotating; the access token is the dust provider key.'
-  },
-  {
-    id: 'dust-cli-seed',
-    label: 'Dust CLI keychain seed (access token, workspace, region)',
-    holder: { kind: 'os-keychain', service: 'dust-cli', accounts: ['access_token', 'workspace_sid', 'region'] },
-    readers: ['cli-child'],
-    renderer: 'never',
-    cleanup: { signOut: CLEAR, accountSwitch: CLEAR, reset: CLEAR },
-    secretSettingsKeys: [],
-    companionSettingsKeys: [],
-    note: "A copy outside Métis. Removed only while it still equals the token Métis seeded; a session imported from the user's own Dust CLI is never touched. Re-seeded on the next Spotlight chat."
   },
   {
     id: 'mcp-api-key',

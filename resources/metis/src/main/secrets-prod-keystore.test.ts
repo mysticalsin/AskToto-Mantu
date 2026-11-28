@@ -342,19 +342,26 @@ describe('D-F1 (a) production refuses the raw file keystore', () => {
     expect(read.accessDenied).toBe(false)
   })
 
-  it('production disconnect cleanup does not skip Dust CLI cleanup because of the planted env', async () => {
-    let lookups = 0
-    vi.doMock('./cli-installer', () => ({
-      managedCliEntry: (): null => {
-        lookups += 1
-        return null
-      },
-      installManagedCli: async (): Promise<{ ok: false; error: string }> => ({ ok: false, error: 'not-used' })
-    }))
-    await boot({ packaged: true, localKeystore: true })
-    const { clearSeededDustCliSession } = await import('./dust-cli-chat')
-    await expect(clearSeededDustCliSession('synthetic-token')).resolves.toEqual({ cleared: false })
-    expect(lookups).toBe(1)
+  it('production sign-in check still reads the OS store when the planted env is set', async () => {
+    const calls: string[] = []
+    vi.doMock('node:child_process', () => {
+      const execFile = ((file: string, _args: unknown, _opts: unknown, cb?: unknown): void => {
+        const callback = typeof _opts === 'function' ? _opts : cb
+        calls.push(String(file))
+        if (typeof callback !== 'function') return
+        const done = callback as (error: null, stdout: string, stderr: string) => void
+        done(null, 'synthetic-token\n', '')
+      }) as unknown as typeof import('node:child_process').execFile
+      ;(execFile as unknown as { [promisify.custom]: unknown })[promisify.custom] = async (file: string) => {
+        calls.push(String(file))
+        return { stdout: 'synthetic-token\n', stderr: '' }
+      }
+      return { execFile }
+    })
+    await boot({ packaged: true, localKeystore: true, platform: 'darwin' })
+    const { dustCliSignedIn } = await import('./dust-secret-store')
+    await expect(dustCliSignedIn()).resolves.toBe(true)
+    expect(calls.some((file) => file === 'security' || file.endsWith('/security'))).toBe(true)
   })
 
   it('production custom MCP bootstrap does not force the file backend from the planted env', async () => {

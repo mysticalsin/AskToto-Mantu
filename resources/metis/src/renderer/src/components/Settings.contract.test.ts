@@ -80,24 +80,12 @@ function blockAfter(startAnchor: string, endMarker: string): string {
   return source.slice(start, end)
 }
 
-describe('connectCli() branches on accessDenied instead of misdirecting into a generic "no session" message (finding 3)', () => {
-  // The failure messages moved to dust-setup-calls.ts (dustImportFailureState), unchanged.
-  const block = blockAfter('export function dustImportFailureState', '\n// FILE: ')
+describe('Dust sign-in does not import a CLI session', () => {
+  const block = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
 
-  it('checks r.accessDenied before falling through to the generic no-session message', () => {
-    const deniedIdx = block.indexOf('r.accessDenied')
-    const genericIdx = block.indexOf('No Dust CLI session found')
-    expect(deniedIdx).toBeGreaterThan(-1)
-    expect(genericIdx).toBeGreaterThan(-1)
-    expect(deniedIdx).toBeLessThan(genericIdx)
-  })
-
-  it('the accessDenied branch returns before reaching the generic no-session message', () => {
-    const deniedIdx = block.indexOf('if (r.accessDenied)')
-    const nextReturn = block.indexOf('return', deniedIdx)
-    const genericIdx = block.indexOf('No Dust CLI session found', deniedIdx)
-    expect(nextReturn).toBeGreaterThan(-1)
-    expect(nextReturn).toBeLessThan(genericIdx)
+  it('calls dustLoginBegin and does not install or import a CLI', () => {
+    expect(block).toMatch(/window\.toto\.dustLoginBegin\(\)/)
+    expect(block).not.toMatch(/dustInstallCli|dustImportCli|dustProbeSession/)
   })
 })
 
@@ -278,10 +266,8 @@ describe('MQA-095 — provider auto-selection respects the org allowlist', () =>
 })
 
 // MQA-062 — the CLI cards used to render straight off the persisted `cliConnected` flag with no live
-// check, so a `claude logout` in a terminal left them reading Connected/Active indefinitely. Dust already
-// states the rule for this credential class (lib/dust-live-check.ts: "Persisted state can lie … opening
-// Settings must verify the real session instead of taking 'already connected' for granted") and
-// implements it for itself; this is the same check for the two CLI providers.
+// check, so a `claude logout` in a terminal left them reading Connected/Active indefinitely. Opening
+// Settings verifies the real session instead of trusting "already connected".
 describe('MQA-062 — CLI Integration verifies the real session when the panel opens', () => {
   const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [noticeDismissed')
 
@@ -365,21 +351,20 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
   })
 })
 
-describe('Set up Dust installs the managed CLI, then signs in', () => {
-  it('beginDustSignIn starts the CLI install in the background, then signs in without waiting on it', () => {
-    // The sign-in start lives in dust-setup-calls.ts (beginDustSignIn); startDustOAuth awaits it.
+describe('Set up Dust signs in through the browser', () => {
+  it('beginDustSignIn signs in without installing a CLI', () => {
     const body = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
-    expect(body).toMatch(/void window\.toto\.dustInstallCli\(\)\.catch\(/)
     expect(body).toMatch(/window\.toto\.dustLoginBegin\(\)/)
-    expect(body.indexOf('dustInstallCli()')).toBeLessThan(body.indexOf('dustLoginBegin()'))
-    expect(body).not.toMatch(/await window\.toto\.dustInstallCli/)
+    expect(body).not.toMatch(/dustInstallCli/)
   })
 
-  it('the Set up Dust button copy is install, not reconnect / No CLI', () => {
+  it('the Set up Dust button copy is browser sign-in, not a CLI install', () => {
     const block = blockAfter("title={active ? 'Dust CLI · Your agents (active)'", '\n// FILE: ')
     const copy = block.replace(/^\s*\/\/.*$/gm, '')
-    expect(copy).toMatch(/Installing Dust CLI/)
-    expect(copy).toMatch(/Installs the Dust CLI, then opens your browser/)
+    expect(copy).toMatch(/Starting sign-in/)
+    expect(copy).toMatch(/Opens your browser to sign in/)
+    expect(copy).not.toMatch(/Installing Dust CLI/)
+    expect(copy).not.toMatch(/Installs the Dust CLI/)
     expect(copy).not.toMatch(/No CLI/)
     expect(copy.toLowerCase()).not.toMatch(/reconnect dust in settings/)
   })
@@ -447,11 +432,11 @@ describe('Dust instant validate proves a live connection', () => {
   const setup = (): string => blockAfter('function DustSetup(', '\n// FILE: ')
   const copy = (): string => setup().replace(/^\s*\/\/.*$/gm, '')
 
-  it('CLI import does not paint ok:true / Loading agents before the live prove', () => {
-    const connect = blockAfter('const connectCli = async ()', '\n  const oauthIdle')
-    expect(connect).not.toMatch(/ok:\s*true[\s\S]{0,80}Loading agents/)
-    expect(connect).toMatch(/proveAfterConnect/)
-    expect(connect).toMatch(/Checking Dust connection/)
+  it('sign-in does not import a CLI session, and a finished sign-in still proves the connection', () => {
+    const body = setup()
+    expect(body).not.toMatch(/dustImportCli|Import that session|dustInstallCli/)
+    expect(body).toMatch(/proveAfterConnect/)
+    expect(body).toMatch(/Checking Dust connection/)
   })
 
   it('OAuth workspace pick awaits the live prove and fails the oauth phase on error', () => {
@@ -486,11 +471,10 @@ describe('Dust instant validate proves a live connection', () => {
     expect(setup()).toMatch(/Checking Dust connection/)
   })
 
-  it('Reconnect starts the CLI install, but a failed install never blocks sign-in, and never reads Connected', () => {
+  it('Reconnect signs in without installing a CLI, and the start path never reads Connected', () => {
     const start = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
-    expect(start).toMatch(/dustInstallCli/)
-    expect(start.indexOf('dustInstallCli')).toBeLessThan(start.indexOf('dustLoginBegin'))
-    expect(start).not.toMatch(/if \(!installed\.ok\)/)
+    expect(start).toMatch(/dustLoginBegin/)
+    expect(start).not.toMatch(/dustInstallCli/)
     expect(start).toMatch(/phase: 'error'/)
     expect(start).not.toMatch(/Connected/)
   })
