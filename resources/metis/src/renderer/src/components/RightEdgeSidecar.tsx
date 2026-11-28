@@ -545,7 +545,7 @@ export function RightEdgeSidecar({
                   {sidecarReadyLine({ busy: !!busy, noAudio, readerOff })}
                 </span>
                 <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
-                  {onChange
+                  {onChange && !noAudio
                     ? SIDECAR_SUGGESTIONS.map((prompt) => (
                         <button
                           key={prompt}
@@ -560,7 +560,7 @@ export function RightEdgeSidecar({
                         </button>
                       ))
                     : null}
-                  {onCapture ? (
+                  {onCapture && !readerOff ? (
                     <button
                       type="button"
                       className="right-edge-sidecar__suggestion no-drag focus-ring"

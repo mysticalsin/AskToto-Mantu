@@ -1,5 +1,7 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { sidecarReadyLine } from './RightEdgeSidecar'
+import { RightEdgeSidecar, sidecarReadyLine } from './RightEdgeSidecar'
 
 describe('right-edge empty line', () => {
   it('keeps the full invitation when a meeting and a screen read can both happen', () => {
@@ -16,6 +18,26 @@ describe('right-edge empty line', () => {
     expect(sidecarReadyLine({ busy: false, noAudio: false, readerOff: true })).toBe(
       'Ask Métis, or start a meeting.'
     )
+  })
+
+  it('hides meeting suggestions and the capture chip when neither can happen', () => {
+    const html = renderToStaticMarkup(
+      createElement(RightEdgeSidecar, {
+        open: true,
+        onOpen: () => undefined,
+        onClose: () => undefined,
+        value: '',
+        onChange: () => undefined,
+        onSubmit: () => undefined,
+        onCapture: () => undefined,
+        noAudio: true,
+        readerOff: true
+      })
+    )
+    expect(html).toContain('Ask Métis a question.')
+    expect(html).not.toContain('Summarize the last few minutes')
+    expect(html).not.toContain('Capture my screen')
+    expect(html).not.toContain('start a meeting')
   })
 
   it('says the answer will appear while work is in progress', () => {
