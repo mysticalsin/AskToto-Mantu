@@ -715,9 +715,9 @@ export function Settings({
                   />
                 </Section>
                 {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
-                <Section title="Keyboard shortcuts" icon={Settings2}>
+                <ExpandableSection title="Keyboard shortcuts">
                   <Shortcuts settings={settings} patch={reportedPatch} />
-                </Section>
+                </ExpandableSection>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"

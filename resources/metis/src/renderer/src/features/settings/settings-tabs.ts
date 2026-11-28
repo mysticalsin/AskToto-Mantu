@@ -52,7 +52,11 @@ export const TABS: SettingsTab[] = [
       'prompt',
       'context documents',
       'where métis sits',
-      'right edge'
+      'right edge',
+      'keep métis above other windows',
+      'above other windows',
+      'taskbar',
+      'always on top'
     ]
   },
   {
