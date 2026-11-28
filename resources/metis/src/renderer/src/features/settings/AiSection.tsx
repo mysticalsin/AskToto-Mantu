@@ -776,7 +776,7 @@ export function AiSection({
         <div className="min-w-0 flex flex-col gap-0.5">
           <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{PROVIDERS.anthropic.label}</span>
           <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {PROVIDERS.anthropic.blurb}
+            {anthropicConnectionNote(provider === 'anthropic' && !!settings.hasKeys.anthropic, anthropicAllowed)}
           </span>
         </div>
         {provider === 'anthropic' && anthropicAllowed && settings.hasKeys.anthropic ? (
@@ -1007,6 +1007,12 @@ export function AiSection({
       </Section>
     </div>
   )
+}
+
+/** Claude's featured row. The catalog blurb stays for a connected key. Otherwise it must not sound in use. */
+export function anthropicConnectionNote(connected: boolean, allowed = true): string {
+  if (!allowed || connected) return PROVIDERS.anthropic.blurb
+  return 'Claude is not connected. Paste a key to use it.'
 }
 
 /** Operator has not set a model policy. With no AI connected, the line must not say a model is in use. */
