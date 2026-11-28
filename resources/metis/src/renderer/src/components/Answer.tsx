@@ -21,7 +21,6 @@ import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
-import { LinkFailureNotice } from './LinkFailureNotice'
 import { KeepOpenButton } from './KeepOpenButton'
 import { copyText, markdownToPlainText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
@@ -553,7 +552,6 @@ export const Answer = memo(function Answer({
           )}
         </div>
         <ArtifactChips turnId={askId} settled={!streaming} refreshKey={artifactRefresh} />
-        <LinkFailureNotice />
         {saveError && (
           <div
             role="alert"

@@ -32,6 +32,22 @@ describe('openExternalLink (G55)', () => {
     expect(n).toHaveBeenCalledTimes(1)
   })
 
+  it('reports a failure when the opener never answers', async () => {
+    vi.useFakeTimers()
+    try {
+      const d = deps(() => new Promise(() => {}))
+      const n = vi.fn()
+      const pending = openExternalLink('https://example.com/a', { ...d, notifyFailure: n })
+      await vi.advanceTimersByTimeAsync(3_999)
+      expect(n).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending).toBe(false)
+      expect(n).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reports a rejected open instead of an unhandled promise or fake success', async () => {
     const d = deps(async () => {
       throw new Error('no handler')

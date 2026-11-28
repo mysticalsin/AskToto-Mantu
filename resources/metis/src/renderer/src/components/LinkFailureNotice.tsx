@@ -45,7 +45,8 @@ export function LinkFailureNoticeView({ at }: { at: { x: number; y: number } | n
 
 /**
  * Transient feedback for a link that did not open (G55), shown next to where the user last pressed the pointer.
- * Mounted once in the answer surface; main pushes the event with no URL, so the copy is always the same fixed line.
+ * Mounted once for the whole window, so a link in Settings gets the same sentence as a link in an answer.
+ * Main pushes the event with no URL, so the copy is always the same fixed line.
  */
 export function LinkFailureNotice(): JSX.Element {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)

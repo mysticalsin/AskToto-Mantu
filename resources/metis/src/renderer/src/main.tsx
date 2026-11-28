@@ -3,10 +3,12 @@ import { createRoot } from 'react-dom/client'
 import 'streamdown/styles.css'
 import './styles.css'
 import { App } from './App'
+import { LinkFailureNotice } from './components/LinkFailureNotice'
 import { useAutoResize } from './state'
 import { crashReport } from './lib/crash-context'
 import { createCrashReportLimiter, createReloadBudget, installGlobalCrashHandlers } from './lib/renderer-crash-guard'
 import { installVoiceTurnCapture } from './lib/voice-turn-capture'
+import { openClickedLink } from './lib/clicked-link'
 
 /**
  * The boundary's fallback replaces the ENTIRE App tree — including App's useAutoResize instance, the
@@ -104,10 +106,14 @@ try {
   /* voice actions are optional */
 }
 
+// A plain click on a link does not leave this window. Hand the address to the opener main already trusts.
+document.addEventListener('click', openClickedLink)
+
 createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary>
       <App />
+      <LinkFailureNotice />
     </ErrorBoundary>
   </React.StrictMode>
 )
