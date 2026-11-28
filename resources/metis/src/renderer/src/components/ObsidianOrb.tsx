@@ -1,16 +1,21 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { useWindowDrag } from '../lib/window-drag'
-import { BAR_PILL_VISIBLE_PX, type OrbMood } from '../lib/bar-pill-orb'
+import { BAR_PILL_VISIBLE_PX, shouldAnimateOrb, type OrbMood } from '../lib/bar-pill-orb'
 import { resolveJarvisOrbState } from '../lib/jarvis-orb-state'
-import { orbMotionScale, prefersReducedMotion, subscribeReducedMotion } from '../lib/orb-motion'
+import { prefersReducedMotion, subscribeReducedMotion } from '../lib/orb-motion'
 import type { JarvisOrbHandle } from '../lib/jarvis-orb'
 
 /**
  * Jarvis circle. Real tonys-jarvis / jarvis2.0 particle cloud, sized to the 41 pill.
  * Not CSS rings. Not a gray box. Not a static Métis M.
  *
- * Three.js loads only when this orb mounts (dynamic import) — exclusive Act 1 must not
+ * Three.js loads only when this orb mounts (dynamic import). Exclusive Act 1 must not
  * pay WebGL parse/compile before the lady+planet poster paints.
+ *
+ * Reduced motion, on macOS and Windows, passes reducedMotion so the engine paints one
+ * frame and does not run its loop. Flipping the query off mounts the loop again.
+ * An unselected picker card stays frozen even when reduced motion is off.
+ * A motion scale of 0 is never passed: the engine would treat it as full speed.
  */
 export function ObsidianOrb({
   onActivate,
@@ -48,25 +53,36 @@ export function ObsidianOrb({
     const canvas = canvasRef.current
     if (!canvas) return
     let cancelled = false
-    // Brand chrome: always animate on the live Bar. Windows "Show animations" off
-    // maps to prefers-reduced-motion and was freezing the Jarvis pill to one frame;
-    // OS reduce now slows the cloud instead (lib/orb-motion.ts), never freezes it.
-    // Settings picker freezes the non-selected card (animate=false) so Circle+Jarvis
-    // never run two live rAF/WebGL loops side by side.
-    // Dynamic import keeps three.js out of the exclusive-onboarding first-paint chunk.
-    void import('../lib/jarvis-orb').then(({ createJarvisOrb }) => {
-      if (cancelled || !canvasRef.current) return
-      const handle = createJarvisOrb(canvasRef.current, {
-        reducedMotion: !animate,
-        motionScale: orbMotionScale(prefersReducedMotion()),
+    let held: boolean | null = null
+    let createOrb: typeof import('../lib/jarvis-orb').createJarvisOrb | null = null
+
+    const mountOrb = (reduced: boolean): void => {
+      const target = canvasRef.current
+      if (cancelled || !createOrb || !target) return
+      const still = !animate || !shouldAnimateOrb(reduced)
+      if (still === held && handleRef.current) return
+      // reducedMotion is fixed at creation, so a query flip mounts again.
+      // three r143 dispose keeps the canvas context; the next renderer reuses it.
+      handleRef.current?.dispose()
+      handleRef.current = null
+      const handle = createOrb(target, {
+        reducedMotion: still,
         state: latestStateRef.current,
         hostPx: BAR_PILL_VISIBLE_PX
       })
       handleRef.current = handle
+      held = still
       handle?.setState(latestStateRef.current)
+    }
+
+    // Dynamic import keeps three.js out of the exclusive-onboarding first-paint chunk.
+    void import('../lib/jarvis-orb').then(({ createJarvisOrb }) => {
+      if (cancelled || !canvasRef.current) return
+      createOrb = createJarvisOrb
+      mountOrb(prefersReducedMotion())
     })
     const unsubscribeReduced = subscribeReducedMotion((reduced) => {
-      handleRef.current?.setMotionScale(orbMotionScale(reduced))
+      mountOrb(reduced)
     })
     return () => {
       cancelled = true

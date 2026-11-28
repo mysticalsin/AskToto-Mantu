@@ -273,12 +273,6 @@
     animation: asktoto-loading-pulse 1.4s ease-in-out infinite !important;
     animation-duration: 1.4s !important;
   }
-  /* The rainbow contour signals "agent is working" — keep it alive without rotation via a gentle
-     opacity breathe (the static gradient still reads as the rainbow outline). */
-  .rainbow-ring::before {
-    animation: asktoto-loading-pulse 1.6s ease-in-out infinite !important;
-    animation-duration: 1.6s !important;
-  }
   .work-progress__value {
     transition: opacity 150ms var(--ease-spring);
   }

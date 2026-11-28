@@ -10,10 +10,11 @@
  * runs with backgroundThrottling off, so its document never reports hidden; main's signal covers hide,
  * minimize and the tray Show/Hide.
  *
- * OS reduced motion slows the orb clock instead of freezing it: same path, gentler pace.
+ * OS reduced motion stops the mounted Bar orbs (`shouldAnimateOrb`): one still frame, no clock.
+ * `ORB_REDUCED_MOTION_SCALE` stays for a caller that opts into a slower clock. It is above 0.
  */
 
-/** Clock multiplier under OS reduced motion. Above 0: the orb keeps moving. */
+/** Opt-in slower clock. Above 0: a caller that uses it keeps moving. Bar orbs do not. */
 export const ORB_REDUCED_MOTION_SCALE = 0.35
 
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'

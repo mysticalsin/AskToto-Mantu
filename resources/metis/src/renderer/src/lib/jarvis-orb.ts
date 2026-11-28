@@ -220,7 +220,7 @@ export interface JarvisOrbHandle {
 }
 
 export interface JarvisOrbOptions {
-  /** One static frame, no loop. Only the Settings picker card that is not selected passes this. */
+  /** One static frame, no loop. Unselected picker cards and OS reduced motion pass true. */
   reducedMotion?: boolean
   /** Clock and drift multiplier (lib/orb-motion.ts orbMotionScale). 1 by default. */
   motionScale?: number
@@ -620,6 +620,8 @@ export function createJarvisOrb(
     camera.updateProjectionMatrix()
     mat.size = jarvisPointSizeForHost(currentSize, hostPx)
     electronMat.size = jarvisPointSizeForHost(0.8, hostPx)
+    // setSize assigns canvas.width on every call and clears the bitmap. One frame, no loop.
+    if (reduced) paint()
   }
 
   let ro: ResizeObserver | null = null

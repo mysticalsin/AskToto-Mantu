@@ -1,8 +1,9 @@
 import { useEffect, useRef, type CanvasHTMLAttributes } from 'react'
 import { MODE_DRAWS, resolvePreset, type OrbState, type OrbTheme } from 'thinking-orbs'
-import { ORB_STATE } from '../lib/bar-pill-orb'
+import { ORB_STATE, shouldAnimateOrb } from '../lib/bar-pill-orb'
 import { createFrameLoop, orbFrameBudget } from '../lib/decorative-frame-loop'
 import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas, subscribeDevicePixelRatio } from '../lib/orb-backing'
+import { PACKAGE_REDUCED_POSE_T } from '../lib/orb-first-frame'
 import {
   createDeferredPaint,
   createOrbClock,
@@ -14,16 +15,17 @@ import {
 
 /**
  * Jakub thinking-orb for the Métis Bar / Settings Circle.
- * Always animates: Windows Show animations off maps to OS reduce media query
- * and the stock ThinkingOrb freezes to one frame — that killed the product identity.
- * OS reduce slows the clock instead (lib/orb-motion.ts): gentle, never frozen.
- * Pauses only when the overlay is hidden (document or main's overlay signal) or the host is off-screen.
- * Focus and input idleness change the cadence (lib/decorative-frame-loop.ts), never stop it: round-7 QA
- * found the resting Circle frozen by the decorative idle gate.
+ * The frame loop runs only when `animate` is true and `shouldAnimateOrb` is true.
+ * Reduced motion paints the package still frame (t = 0.6) and stops the clock.
+ * macOS and Windows share that path. Flipping the query off starts the loop again.
+ * Picker cards with `animate={false}` stay on one frame even when motion is allowed.
+ * Pauses when the overlay is hidden or the host is off-screen.
+ * Focus and pointer change the cadence (lib/decorative-frame-loop.ts) while motion is allowed.
+ * Round-7 QA: the decorative idle gate froze the resting Circle, so idleness never stops it.
  * The backing store follows lib/orb-backing.ts with the caller's floor, the same rule as the first frame,
  * and is re-sized when the window moves to a display with another pixel ratio.
  * One-off repaints (mount, state, pixel ratio, reduced motion) wait while the overlay is hidden and run once
- * on show. A live reduced-motion toggle carries the clock phase over, so the motion never jumps.
+ * on show.
  */
 export function BrandThinkingOrb({
   state = 'solving',
@@ -58,17 +60,21 @@ export function BrandThinkingOrb({
     const { mode, speed: presetSpeed, opts } = resolvePreset(state, size)
     const draw = MODE_DRAWS[mode]
     const rate = presetSpeed * speed
-    const clock = createOrbClock(rate, prefersReducedMotion(), performance.now())
+    // The still pose does not use this clock. Reduced motion stops the loop, so resume stays at full rate.
+    const clock = createOrbClock(rate, false, performance.now())
+    let moving = shouldAnimateOrb(prefersReducedMotion())
     const paint = (t: number): void => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, size, size)
       draw(ctx, size, t, dark, opts)
     }
-    const paintNow = (): void => paint(clock.seconds(performance.now()))
+    const paintNow = (): void => {
+      paint(moving ? clock.seconds(performance.now()) : PACKAGE_REDUCED_POSE_T)
+    }
     const surfaceHidden = (): boolean => document.visibilityState === 'hidden' || overlayHidden()
     const deferred = createDeferredPaint(paintNow, surfaceHidden)
     // The resting orb paints at 60 fps with the user's focus or pointer and 30 fps otherwise.
-    // Every other state runs at the 60 fps cap.
+    // Every other state runs at the 60 fps cap. Reduced motion never reaches this budget.
     const resting = state === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
@@ -105,11 +111,12 @@ export function BrandThinkingOrb({
     }
     // No IntersectionObserver: treat the canvas as on screen. With one, wait for its first report.
     let onScreen = typeof IntersectionObserver === 'undefined'
-    const controller = createOrbLoopController(loop, {
-      animate,
+    const policy = {
+      animate: moving,
       documentHidden: () => document.visibilityState === 'hidden',
       onScreen: () => onScreen
-    })
+    }
+    const controller = createOrbLoopController(loop, policy)
     syncLoop = controller.sync
     const io =
       typeof IntersectionObserver !== 'undefined'
@@ -129,8 +136,14 @@ export function BrandThinkingOrb({
     document.addEventListener('pointerover', onPointerOver)
     document.addEventListener('pointerout', onPointerOut)
     const unsubscribeReduced = subscribeReducedMotion((next) => {
-      clock.setReduced(next, performance.now())
-      deferred.request()
+      moving = shouldAnimateOrb(next)
+      policy.animate = moving
+      if (!policy.animate) {
+        loop.stop()
+        deferred.request()
+      } else {
+        syncLoop()
+      }
     })
     syncLoop()
     return () => {

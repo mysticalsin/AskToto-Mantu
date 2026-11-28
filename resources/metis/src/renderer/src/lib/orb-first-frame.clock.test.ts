@@ -27,18 +27,27 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('first orb frame hands off to the live clock (no frozen pose, no jump)', () => {
-  it('without reduce, the first frame is the live wall-clock pose', () => {
-    expect(paintAt(10_000, false)).toBeCloseTo(20)
+describe('first orb frame holds the package still pose under reduced motion', () => {
+  it('without reduce, the brand clock is the live wall-clock pose and it advances', () => {
+    expect(paintAt(10_000, false, 'brand')).toBeCloseTo(20)
+    expect(paintAt(11_000, false, 'brand')).toBeCloseTo(22)
   })
 
-  it('under OS reduce, the first frame is on the slowed live clock, not a frozen static pose', () => {
-    const first = paintAt(10_000, true)
-    const later = paintAt(11_000, true)
-    expect(first).not.toBe(0.6)
-    expect(first).toBeGreaterThan(0)
-    expect(first).toBeLessThan(20)
-    expect(later).toBeGreaterThan(first)
+  it('under OS reduce, brand and package both hold t = 0.6 and do not advance', () => {
+    expect(paintAt(10_000, true, 'brand')).toBe(0.6)
+    expect(paintAt(11_000, true, 'brand')).toBe(0.6)
+    expect(paintAt(10_000, true, 'package')).toBe(0.6)
+    expect(paintAt(11_000, true, 'package')).toBe(0.6)
+  })
+
+  it('a throwing matchMedia stays on the live clock instead of the still pose', () => {
+    vi.stubGlobal('matchMedia', () => {
+      throw new Error('matchMedia unavailable')
+    })
+    vi.spyOn(performance, 'now').mockReturnValue(10_000)
+    draw.mockClear()
+    paintOrbFirstFrame(canvas(), 'solving', 64, true, 1, 'brand')
+    expect(draw.mock.calls[0][2]).toBeCloseTo(20)
   })
 
   it('stock package orbs (AgentStatus) match the package: live clock, static pose under reduce', () => {
