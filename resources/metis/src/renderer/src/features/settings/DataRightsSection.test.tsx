@@ -94,8 +94,28 @@ describe('DataRightsSection erase while signed out', () => {
     await mounted.settle()
     expect(toto.signIn).toHaveBeenCalledTimes(1)
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Signed in. Select Erase again.')
     expect(mounted.text()).not.toContain('Nothing was erased.')
     expect(mounted.text()).not.toContain('will be erased')
+  })
+
+  it('says what is missing when sign-in cannot start', async () => {
+    decide = true
+    toto.signIn.mockResolvedValue({ ok: true, configured: false })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Add your organization\u2019s IDs in Settings → Meetings first.')
+    expect(mounted.text()).not.toContain('Nothing was erased.')
+  })
+
+  it('shows the sign-in error instead of going quiet', async () => {
+    decide = true
+    toto.signIn.mockResolvedValue({ ok: false, error: 'A sign-in is already in progress.' })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(mounted.text()).toContain('A sign-in is already in progress.')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
   })
 
   it('any other refusal stays a plain message and does not open the sheet', async () => {

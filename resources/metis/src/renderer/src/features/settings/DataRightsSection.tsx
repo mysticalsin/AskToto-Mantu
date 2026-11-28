@@ -49,8 +49,12 @@ export function DataRightsSection(): JSX.Element {
           setMessage(signedOutEraseAudit().summary)
           return
         }
-        setMessage(null)
-        await window.toto.signIn()
+        const result = await window.toto.signIn()
+        if (!result?.ok || result.configured === false) {
+          setMessage(result?.error || 'Add your organization\u2019s IDs in Settings → Meetings first.')
+          return
+        }
+        setMessage('Signed in. Select Erase again.')
         return
       }
       if (!preview.ok) return setMessage(refusalText(preview.reason))
