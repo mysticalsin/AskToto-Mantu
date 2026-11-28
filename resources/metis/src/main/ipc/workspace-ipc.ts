@@ -128,7 +128,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     if (!requireAuth()) return ''
     const html = graphHtml()
     if (!html) return ''
-    await openPath(html)
+    const failed = await openPathWithDeadline(openPath, html)
+    if (failed) return `open-failed:${failed}`
     return html
   })
 
@@ -209,7 +210,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     const dir = wikiDir(s)
     if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: dir }
     const failed = await openPathWithDeadline(openPath, dir)
-    if (failed) return { ok: false, path: dir }
+    if (failed) return { ok: false, path: dir, error: failed }
     return { ok: true, path: dir }
   })
 }
