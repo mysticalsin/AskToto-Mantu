@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   PROACTIVE_CONTROLS_COPY,
   automaticCardsNote,
+  automaticCardsSelectDisabled,
   questionsChoiceDisabled,
   shownInterruptionMode
 } from './ProactiveControlsSection'
@@ -17,6 +18,9 @@ describe('When Métis speaks up copy', () => {
     expect(shownInterruptionMode('questions', true)).toBe('manual')
     expect(shownInterruptionMode('questions', false)).toBe('questions')
     expect(shownInterruptionMode('manual', true)).toBe('manual')
+    expect(automaticCardsSelectDisabled({ locked: false, noMic: true })).toBe(true)
+    expect(automaticCardsSelectDisabled({ locked: false, noMic: false })).toBe(false)
+    expect(automaticCardsSelectDisabled({ locked: true, noMic: false })).toBe(true)
   })
 
   it('keeps the mode labels', () => {

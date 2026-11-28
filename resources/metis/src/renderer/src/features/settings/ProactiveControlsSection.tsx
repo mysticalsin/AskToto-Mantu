@@ -27,6 +27,14 @@ export function questionsChoiceDisabled(noMic: boolean): boolean {
   return noMic
 }
 
+/**
+ * The menu cannot offer a room question without a microphone. While that choice is hidden, the menu
+ * must not be used: picking the stand-in would save "Only when I ask" over the choice that is waiting.
+ */
+export function automaticCardsSelectDisabled(input: { locked: boolean; noMic: boolean }): boolean {
+  return input.locked || input.noMic
+}
+
 /** The choice the page shows. A saved room question stays saved, and the page shows the choice that can run. */
 export function shownInterruptionMode(mode: InterruptionMode, noMic: boolean): InterruptionMode {
   if (noMic && mode === 'questions') return 'manual'
@@ -66,16 +74,18 @@ export function ProactiveControlsSection({
         <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           {PROACTIVE_CONTROLS_COPY.label} <ManagedChip keys={settings.managedKeys} k="interruptionMode" />
         </span>
-        <span>{note}</span>
+        <span id="automatic-cards-note">{note}</span>
         <select
           value={shownInterruptionMode(settings.interruptionMode, noMic)}
+          aria-describedby="automatic-cards-note"
           onChange={(e) => {
+            if (automaticCardsSelectDisabled({ locked, noMic })) return
             const next = e.target.value as InterruptionMode
             if (next === 'questions' && questionsChoiceDisabled(noMic)) return
             patch({ interruptionMode: next })
           }}
-          disabled={locked}
-          className={'w-full ' + ctl}
+          disabled={automaticCardsSelectDisabled({ locked, noMic })}
+          className={'w-full disabled:cursor-not-allowed disabled:opacity-60 ' + ctl}
         >
           {INTERRUPTION_MODES.filter((mode) => !(mode === 'questions' && questionsChoiceDisabled(noMic))).map((mode) => (
             <option key={mode} value={mode}>
