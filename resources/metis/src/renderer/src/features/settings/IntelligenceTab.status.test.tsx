@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GraphStatus, PublicSettings } from '@shared/ipc'
 import { AgentStatus } from '../../components/AgentStatus'
 import { deferred, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
-import { GraphSection } from './IntelligenceTab'
+import { GraphSection, knowledgeGraphLabel } from './IntelligenceTab'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -130,6 +130,9 @@ describe('Intelligence graph status', () => {
     expect(toggle?.props.on).toBe(false)
     expect(toggle?.props.disabled).toBe(true)
     expect(toggle?.props.managedChip).toBe(false)
+    expect(knowledgeGraphLabel(0)).toBe('Build a knowledge graph')
+    expect(knowledgeGraphLabel(0)).not.toContain('my notes')
+    expect(knowledgeGraphLabel(2)).toBe('Build a knowledge graph of my notes')
   })
 
   it('keeps the error and hides the loader when Retry rejects again', async () => {

@@ -419,7 +419,11 @@ export function IntelligenceTab({
         </div>
       </Section>
 
-      <GraphSection settings={settings} patch={patch} />
+      <GraphSection
+        settings={settings}
+        patch={patch}
+        savedMeetings={meetings == null ? null : meetings.length}
+      />
 
       <Section title="Brain consolidation" icon={Cpu}>
         <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
@@ -633,12 +637,20 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   )
 }
 
+/** The graph switch. With no saved meeting it does not say the graph is of notes that exist. */
+export function knowledgeGraphLabel(savedMeetings?: number | null): string {
+  if (savedMeetings === 0) return 'Build a knowledge graph'
+  return 'Build a knowledge graph of my notes'
+}
+
 export function GraphSection({
   settings,
-  patch
+  patch,
+  savedMeetings = null
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
+  savedMeetings?: number | null
 }): JSX.Element {
   const [status, setStatus] = useState<GraphStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -701,7 +713,7 @@ export function GraphSection({
       <ToggleRow
         disabled={graphManaged || builderMissing}
         managedChip={graphManaged}
-        label="Build a knowledge graph of my notes"
+        label={knowledgeGraphLabel(savedMeetings)}
         on={builderMissing ? false : settings.graphifyEnabled}
         onChange={(v) => {
           if (builderMissing) return
