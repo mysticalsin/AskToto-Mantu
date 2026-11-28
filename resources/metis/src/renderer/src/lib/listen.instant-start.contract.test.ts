@@ -14,8 +14,14 @@ import { CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED, resolveEnterpriseLiveProfile } from 
 import { cloudSttLanguageForListen } from './listen-cloud-language'
 import { resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../../test-helpers/module-source'
 
-const SRC = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+const listenText = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+const brokerText = readModuleSource(__dirname, './listen-broker-transport').text.replace(/\r\n/g, '\n')
+const workerText = readModuleSource(__dirname, './listen-worker-host').text.replace(/\r\n/g, '\n')
+const decodeText = readModuleSource(__dirname, './listen-decode-pump').text.replace(/\r\n/g, '\n')
+const stopText = readModuleSource(__dirname, './listen-stop-controller').text.replace(/\r\n/g, '\n')
+const SRC = [listenText, brokerText, workerText, decodeText, stopText].join('\n')
 const APP = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
 function blockBetween(src: string, from: string, to: string): string {
@@ -34,12 +40,18 @@ function codeOnly(s: string): string {
     .join('\n')
 }
 
-const startBody = codeOnly(blockBetween(SRC, 'const start = useCallback(', 'const closeChannel = useCallback'))
+const startBody = codeOnly(
+  [
+    blockBetween(brokerText, 'const runListenStart = async (', 'const onDevice = createOnDeviceSwitch'),
+    blockBetween(workerText, 'const bootSessionEngines = async (', 'const installPrewarm ='),
+    blockBetween(decodeText, 'const openAdmittedCapture = async (', 'return {')
+  ].join('\n')
+)
 const prewarm = codeOnly(
-  blockBetween(SRC, '// MQA-285: once Settings has resolved', '// Mid-session spoken-language change')
+  blockBetween(workerText, '// MQA-285: once Settings has resolved', '// Mid-session spoken-language change')
 )
 const finishTeardown = codeOnly(
-  blockBetween(SRC, 'const finishTeardown = (): void => {', 'const waitForDrain = (): void => {')
+  blockBetween(stopText, 'const finishTeardown = (): void => {', 'const waitForDrain = (): void => {')
 )
 const endReview = codeOnly(blockBetween(APP, 'const endReview = useCallback(', 'const toggleListen = useCallback('))
 
@@ -119,7 +131,7 @@ describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
   })
 
   it('blocks silent Parakeet→Whisper fallback under CLOUD_ONLY', () => {
-    const fb = codeOnly(blockBetween(SRC, 'const fallBackToWhisper = useCallback', 'const networkRetryCleanupRef'))
+    const fb = codeOnly(blockBetween(decodeText, 'const fallBackToWhisper =', 'const parakeetStalled ='))
     expect(fb).toMatch(/whisperFallbackGate/)
     expect(whisperFallbackGate({ managed: true, inferenceMode: 'cloud-only' })).toEqual({
       ok: false,
