@@ -4,6 +4,7 @@ import {
   audioChoiceLine,
   listenToChoicesAbsent,
   liveTranscriptDesc,
+  instantSuggestionsNote,
   spokenLanguageHint,
   autoAnswerDesc,
   preloadScreenControl,
@@ -23,6 +24,18 @@ describe('Auto-answer', () => {
     expect(autoAnswerDesc({ noMic: false, canDraft: true })).toBe(
       'Draft a reply the moment they ask a question.'
     )
+  })
+})
+
+describe('Instant suggestions', () => {
+  it('names one blocker, the missing AI before the missing microphone', () => {
+    expect(instantSuggestionsNote({ canPrepare: false, noMic: true })).toBe(
+      'No AI is connected, so this cannot prepare a reply.'
+    )
+    expect(instantSuggestionsNote({ canPrepare: true, noMic: true })).toBe(
+      'No microphone was found, so a live meeting cannot prepare a reply.'
+    )
+    expect(instantSuggestionsNote({ canPrepare: true, noMic: false })).toBeNull()
   })
 })
 

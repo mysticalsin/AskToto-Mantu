@@ -133,6 +133,13 @@ export function autoAnswerDesc(input: { noMic: boolean; canDraft: boolean }): st
   return 'Draft a reply the moment they ask a question.'
 }
 
+/** Instant suggestions need an AI and a live meeting. One reason, or null when the switch can show. */
+export function instantSuggestionsNote(input: { canPrepare: boolean; noMic: boolean }): string | null {
+  if (!input.canPrepare) return 'No AI is connected, so this cannot prepare a reply.'
+  if (input.noMic) return 'No microphone was found, so a live meeting cannot prepare a reply.'
+  return null
+}
+
 /** The spoken-language hint. With nothing to hear, it does not describe a meeting. */
 export function spokenLanguageHint(engine: string, noAudio: boolean): string {
   if (noAudio) return 'No microphone or speaker was found, so there is no spoken language to detect.'
@@ -415,6 +422,7 @@ export function AudioTab({
   const replyWaitLocked = settings.managedKeys.includes('suggestEverySec')
   const replyWaitPaused = !canDraft || noMic
   const canPrepare = settings.providerReady || settings.localSuggestReady
+  const instantNote = instantSuggestionsNote({ canPrepare, noMic })
   const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
   const review = reviewTranscriptRow({
     savedOn: settings.showFullTranscriptInReview,
@@ -763,18 +771,18 @@ export function AudioTab({
             disabled={settings.managedKeys.includes('quickActionsRainbow')}
           />
         )}
-        <ToggleRow
-          label="Instant suggestions"
-          desc={
-            canPrepare
-              ? "Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
-              : 'No AI is connected, so this cannot prepare a reply.'
-          }
-          on={canPrepare ? settings.instantSuggestions : false}
-          onChange={(v) => patch({ instantSuggestions: v })}
-          disabled={settings.managedKeys.includes('instantSuggestions') || !canPrepare}
-          managedChip={settings.managedKeys.includes('instantSuggestions')}
-        />
+        {instantNote ? (
+          <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{instantNote}</p>
+        ) : (
+          <ToggleRow
+            label="Instant suggestions"
+            desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
+            on={settings.instantSuggestions}
+            onChange={(v) => patch({ instantSuggestions: v })}
+            disabled={settings.managedKeys.includes('instantSuggestions')}
+            managedChip={settings.managedKeys.includes('instantSuggestions')}
+          />
+        )}
         <ToggleRow
           label="Preload screen context (on-device)"
           desc={
