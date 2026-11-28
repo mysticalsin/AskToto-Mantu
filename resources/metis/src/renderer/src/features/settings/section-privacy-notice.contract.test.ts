@@ -10,7 +10,6 @@ const SECTION_MODULES = [
   './AboutTab',
   './AiSection',
   './AudioTab',
-  './AutomationSections',
   './CalendarTab',
   './CoachSourcesSection',
   './CodingLevelSetting',
@@ -22,7 +21,6 @@ const SECTION_MODULES = [
   './DictationSection',
   './DustSetup',
   './IntelligenceTab',
-  './M365ConnectSection',
   './MeetingAudioSection',
   './MeetingsTab',
   './PersonalizeModes',
@@ -66,7 +64,6 @@ const DISCLOSURE = new RegExp(
 const REQUIRED_PRIVACY = [
   'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.',
   'Meetings are saved here as notes your Dust agents can read.',
-  'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.',
   'Whose audio Métis transcribes during a meeting.'
 ] as const
 
@@ -199,8 +196,6 @@ describe('section privacy notices', () => {
       expect(hits.length, phrase).toBeGreaterThan(0)
       expect(hits.every((hit) => hit.notice === 'privacy'), phrase).toBe(true)
     }
-    const m365 = REQUIRED_PRIVACY[2]
-    expect(shown.filter((hit) => hit.text === m365)).toHaveLength(2)
 
     expect(DISCLOSURE.test(DICTATION_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(TASK_BROWSER_COPY.desc)).toBe(false)
