@@ -138,10 +138,11 @@ describe('settings pass 1 pinned copy', () => {
     expect(ai).not.toContain('title="CLI Integration"')
   })
 
-  it('keeps the licence lockout warning and drops the deploy-a-server instruction', () => {
-    const license = readModuleSource(__dirname, './LicenseSection').text
-    expect(license).not.toContain('deployed a license server')
-    expect(license).toContain('locks this device out')
+  it('does not render a Settings license section', () => {
+    const settings = readModuleSource(__dirname, './SettingsRoot').text
+    expect(settings).not.toContain('LicenseSection')
+    expect(settings).not.toContain('deployed a license server')
+    expect(settings).not.toContain('locks this device out')
   })
 
   it('keeps Why Métis to one sentence', () => {

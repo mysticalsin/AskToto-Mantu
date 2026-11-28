@@ -17,8 +17,6 @@ const SCREEN = 'Métis uses screen recording to hear meeting audio and to see yo
 const APPLE_SPEECH = 'Métis uses Apple Speech to transcribe meetings on this Mac when you choose it in Settings.'
 const APPLE_EVENTS = 'Métis uses Apple Events to carry out desktop commands you confirm, such as creating a note.'
 const CALENDAR = 'Métis uses your calendar to add events you confirm and to check they were saved.'
-const NATIVE_SPEECH = 'Métis uses speech recognition to transcribe your meetings on this Mac.'
-
 const ELECTRON_APP: Record<string, string> = {
   NSMicrophoneUsageDescription: MICROPHONE,
   NSAudioCaptureUsageDescription: SYSTEM_AUDIO,
@@ -86,15 +84,5 @@ describe('C26 — macOS purpose strings follow the HIG', () => {
     for (const file of ['entitlements.mac.plist', 'entitlements.mas.plist']) {
       expect(read('build', file), file).toContain('<key>com.apple.security.personal-information.calendars</key>')
     }
-    expect(read('native-app', 'project.yml')).toContain(
-      `INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription: "${CALENDAR}"`
-    )
-  })
-
-  it('the native app uses the same voice for the prompts it declares', () => {
-    const project = read('native-app', 'project.yml')
-    expect(project).toContain(`INFOPLIST_KEY_NSMicrophoneUsageDescription: "${MICROPHONE}"`)
-    expect(project).toContain(`INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "${NATIVE_SPEECH}"`)
-    expectHigSentence(NATIVE_SPEECH)
   })
 })

@@ -101,19 +101,18 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
 })
 
 describe('MQA-068 — the license enforcement switch no longer advertises a safe one-line flip', () => {
-  // NOT a behavioural fix: enforcement stays compiled off (flipping it alone would ship a blocking gate
-  // with no activation form, since that form is gated by Settings.tsx's own LICENSE_UI_ENABLED). What is
-  // pinned here is the disclosure — the comment used to promise that flipping THIS constant restored
-  // licensing "exactly as before", which is the trap that produced the drift in the first place.
+  // Enforcement stays compiled off. The Settings license section is gone. The comment must not
+  // promise that flipping this constant restores a settings activation form.
   const block = blockBetween('// ── License enforcement master switch', 'const licenseEnforced')
 
   it('still ships with enforcement off', () => {
     expect(block).toMatch(/const LICENSE_ENFORCEMENT = false/)
   })
 
-  it('names the paired Settings switch and drops the "flip this ONE constant" claim', () => {
-    expect(block).toMatch(/LICENSE_UI_ENABLED/)
+  it('says the Settings license section is removed and drops the "flip this ONE constant" claim', () => {
+    expect(block).toMatch(/Settings license section is removed/)
     expect(block).not.toMatch(/flip this ONE constant/)
+    expect(block).not.toMatch(/LICENSE_UI_ENABLED/)
   })
 
   it('states that a managed-config licenseGateEnabled is inert while the switch is off', () => {
