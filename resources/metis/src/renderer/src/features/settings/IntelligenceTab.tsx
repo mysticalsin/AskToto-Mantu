@@ -18,6 +18,8 @@ import type { BrainStructureView } from '@shared/brain-structure'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
+import { emptyHistoryCopy } from '../../components/history/list-status'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
@@ -185,6 +187,12 @@ export function IntelligenceTab({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const emptyMeetings = emptyHistoryCopy(
+    '',
+    audioDevices == null ? null : audioDevices.input > 0,
+    audioDevices != null && audioDevices.output === 0
+  )
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
   const [brainLine, setBrainLine] = useState('Organized')
   const [brainItems, setBrainItems] = useState<string[]>([])
@@ -340,7 +348,7 @@ export function IntelligenceTab({
             </div>
           ) : recent.length === 0 ? (
             <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              No meetings saved yet. They appear here as soon as one ends.
+              {emptyMeetings}
             </div>
           ) : (
             recent.map((m) => (
