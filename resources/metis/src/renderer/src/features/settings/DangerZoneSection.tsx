@@ -52,7 +52,10 @@ const RECORDINGS_CAPTURE_OTHERS =
   "Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
 
 /** The danger-zone notice. With no audio, it does not say a recording is capturing anyone. */
-export function dangerZoneNotice(noAudio: boolean): string {
+export function dangerZoneNotice(noAudio: boolean, savedMeetings?: number | null): string {
+  if (noAudio && savedMeetings === 0) {
+    return 'No microphone or speaker was found, so this computer has no new recording. There is no saved meeting for these controls to erase.'
+  }
   if (noAudio) {
     return 'No microphone or speaker was found, so this computer has no new recording. These controls still erase meetings, notes, and the knowledge graph already stored on this device.'
   }
@@ -77,10 +80,13 @@ function formatPreservedIndexSize(bytes: number): string {
  *  Settings that lets that be bounded or fully erased on demand, not just left to manual per-file cleanup. */
 export function DangerZoneSection({
   settings,
-  patch
+  patch,
+  savedMeetings = null
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
+  /** Known meeting count. Zero drops the claim that meetings are already stored. */
+  savedMeetings?: number | null
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<RecallDeleteAllOutcome | null>(null)
@@ -166,7 +172,7 @@ export function DangerZoneSection({
   return (
     <Section
       title="Danger zone"
-      desc={dangerZoneNotice(noAudio)}
+      desc={dangerZoneNotice(noAudio, savedMeetings)}
       notice="data-loss"
       icon={AlertCircle}
     >

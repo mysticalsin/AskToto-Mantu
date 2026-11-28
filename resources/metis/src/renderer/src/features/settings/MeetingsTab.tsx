@@ -359,7 +359,7 @@ export function MeetingsTab({
           {loginItem.hint && <OsSettingsHint id={loginHintId} text={loginItem.hint} pane="loginItems" />}
         </div>
       </Section>
-      <DangerZoneSection settings={settings} patch={patch} />
+      <DangerZoneSection settings={settings} patch={patch} savedMeetings={savedMeetings} />
       <DataRightsSection />
     </>
   )
