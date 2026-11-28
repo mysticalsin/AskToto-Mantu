@@ -178,9 +178,8 @@ export const TABS: SettingsTab[] = [
     label: 'Coach',
     icon: Radio,
     keywords: [
-      'métis coach',
+      'live coach',
       'coach',
-      'live tips',
       'how often',
       'gentle',
       'standard',
