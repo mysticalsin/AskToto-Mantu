@@ -687,6 +687,21 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     expect(quiet.setView).toHaveBeenCalledWith('answer')
   })
 
+  it('does not capture the screen during an assist when the reader is off', async () => {
+    const { api, suggest, setCaptureError } = render({
+      listen: { lines: [], text: () => 'them', listening: true, paused: false },
+      settings: { providerReady: true, screenAsk: true, visionAvailable: true, ocrAvailable: false }
+    })
+    window.toto.capture = vi.fn()
+    await api.assist()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(setCaptureError).not.toHaveBeenCalledWith(expect.any(String))
+    expect(suggest.run).toHaveBeenCalled()
+    const run = suggest.run.mock.calls[0][0]
+    expect(run.mode).toBe('answer')
+    expect(run.image).toBeUndefined()
+  })
+
   it('drops an assist when the meeting changes during the capture', async () => {
     const { api, suggest, meetingSessionRef } = render({
       settings: { providerReady: true, screenAsk: true, visionAvailable: true }

@@ -320,7 +320,10 @@ export function useAskController(deps: AskControllerDeps) {
     setView('copilot')
     setCollapsed(false)
     setCaptureError(null)
-    const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
+    // Same gate as a screen ask: a missing on-device reader must not take a picture.
+    const canUseScreen = Boolean(
+      (settings?.screenAsk ?? true) && settings?.visionAvailable && settings?.ocrAvailable !== false
+    )
     if (canUseScreen) {
       try {
         const shot = await withCaptureTimeout(window.toto.capture())
@@ -357,7 +360,7 @@ export function useAskController(deps: AskControllerDeps) {
       context: promptContext('manual', 4000, false),
       history: copilotHistoryRef.current
     })
-  }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, requireProvider])
+  }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, settings?.ocrAvailable, requireProvider])
 
   const submit = useCallback(() => {
     const typed = input.trim()
