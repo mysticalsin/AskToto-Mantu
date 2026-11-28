@@ -6,6 +6,7 @@ import {
   healthStatusLine,
   type BrainStructureView
 } from '@shared/brain-structure'
+import { allowRoots, isVaultEscape } from './contain'
 import { checkBrainHealth } from './health'
 import { cloudSyncActive, exists, readText, withRootLock, writeText } from './io'
 import { migrateBrain, planMigration, restoreBrain } from './migrate'
@@ -15,7 +16,7 @@ const RESTORE_PROGRESS = 'Restoring the previous layout.'
 const REORGANIZE_PROGRESS = 'Reorganizing the brain.'
 const RESTORE_STOPPED = `${BRAIN_RESTORE_FAILED} ${BRAIN_LAYOUT_INCOMPLETE}`
 const REORGANIZE_STOPPED = `${BRAIN_REORGANIZE_FAILED} ${BRAIN_LAYOUT_INCOMPLETE}`
-const MIGRATE_ERRORS = new Set(['busy', 'sync', 'disk-space', 'backup', 'conflict', 'interrupted'])
+const MIGRATE_ERRORS = new Set(['busy', 'sync', 'disk-space', 'backup', 'conflict', 'interrupted', 'link'])
 const PARTIAL_MIGRATE = new Set(['backup', 'conflict', 'interrupted'])
 
 type LayoutKind = 'restore' | 'reorganize'
@@ -94,6 +95,30 @@ function syncedRoot(root: string): boolean {
 }
 
 async function migrationPending(root: string): Promise<boolean> {
+  try {
+    return await allowRoots([root], () => migrationPendingInside(root))
+  } catch (err) {
+    if (!isVaultEscape(err)) throw err
+  }
+  // The map path left the vault. Plan from real files only, and do not read the link.
+  try {
+    return await allowRoots([root], () => pendingFromPlan(root))
+  } catch (err) {
+    if (isVaultEscape(err)) return true
+    throw err
+  }
+}
+
+async function pendingFromPlan(root: string): Promise<boolean> {
+  const plan = await planMigration(root)
+  if (plan.moves.length > 0) return true
+  for (const item of plan.projections) {
+    if (!(await exists(join(root, item.to)))) return true
+  }
+  return false
+}
+
+async function migrationPendingInside(root: string): Promise<boolean> {
   const raw = await readText(join(root, '.metis/migration-map.json'))
   if (raw) {
     try {
@@ -126,22 +151,25 @@ function safeProgress(line: unknown, fallback: string): string {
   return clean
 }
 
-function reorganizeFailure(error: unknown): BrainStructureView {
+function reorganizeFailure(error: unknown, backup: unknown): BrainStructureView {
   const token = migrateToken(error)
-  const partial = token === 'failed' || PARTIAL_MIGRATE.has(token)
+  // A link with no backup stopped before any copy. A backup means files may already have moved.
+  const closedLink = token === 'link' && typeof backup !== 'string'
+  const partial = !closedLink && (token === 'failed' || PARTIAL_MIGRATE.has(token) || token === 'link')
   return failure(partial ? REORGANIZE_STOPPED : BRAIN_REORGANIZE_FAILED, token)
 }
 
 function reorganizeSettled(result: unknown): BrainStructureView | null {
-  const rec = result && typeof result === 'object' ? (result as { ok?: unknown; error?: unknown }) : null
+  const rec =
+    result && typeof result === 'object' ? (result as { ok?: unknown; error?: unknown; backup?: unknown }) : null
   if (rec?.ok === true && (typeof rec.error !== 'string' || rec.error.length === 0)) return null
-  return reorganizeFailure(rec?.error)
+  return reorganizeFailure(rec?.error, rec?.backup)
 }
 
 function restoreSettled(result: unknown): BrainStructureView | null {
   const rec =
     result && typeof result === 'object' ? (result as { ok?: unknown; kept?: unknown; error?: unknown }) : null
-  if (!rec || rec.ok !== true) return failure(BRAIN_RESTORE_FAILED, 'failed')
+  if (!rec || rec.ok !== true) return failure(BRAIN_RESTORE_FAILED, rec?.error === 'link' ? 'link' : 'failed')
   if (typeof rec.error === 'string' && rec.error.length > 0) return failure(BRAIN_LAYOUT_INCOMPLETE, 'partial')
   if (!Array.isArray(rec.kept) || rec.kept.length > 0) return failure(BRAIN_LAYOUT_INCOMPLETE, 'partial')
   return null

@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { isVaultEscape } from './contain'
 import { checkBrainHealth } from './health'
 import { appendLog, rebuildIndexes } from './indexes'
 import { exists, losslessText, replaceText, withRootLock, writeText } from './io'
@@ -49,6 +50,15 @@ export interface MeetingInput {
 
 function stamp(now?: string): string {
   return now && !Number.isNaN(Date.parse(now)) ? now : new Date().toISOString()
+}
+
+async function locked(root: string, fn: () => Promise<WriteResult>): Promise<WriteResult> {
+  try {
+    return await withRootLock(root, fn)
+  } catch (err) {
+    if (isVaultEscape(err)) return { ok: false, error: 'link' }
+    throw err
+  }
 }
 
 function pageFields(type: string, title: string, extra: Record<string, string>): Record<string, string> {
@@ -145,7 +155,7 @@ export async function writePerson(root: string, input: PersonInput): Promise<Wri
   if (!name) return { ok: false, error: 'title' }
   const blocked = refusalError(`${name}\n${input.description ?? ''}`)
   if (blocked) return { ok: false, error: blocked }
-  return withRootLock(root, async () => {
+  return locked(root, async () => {
     const now = stamp(input.now)
     const rel = await ensureEntity(root, 'people', 'person', name, now, input.description?.trim() ?? '')
     if (input.aliases?.length) {
@@ -169,7 +179,7 @@ export async function writeMeeting(root: string, input: MeetingInput): Promise<W
   if (blocked) return { ok: false, error: blocked }
   const confidential = input.confidential === true || looksConfidential(joined)
   const store = confidential && input.storeConfidential === true
-  return withRootLock(root, async () => {
+  return locked(root, async () => {
     const now = stamp(input.now)
     const rel = `meetings/${meetingFileName(input.date, title)}`
     const people: { name: string; rel: string }[] = []
@@ -257,13 +267,17 @@ export async function writeMeeting(root: string, input: MeetingInput): Promise<W
 }
 
 export async function ensureDataSource(root: string, slug: string, title: string, resource: string): Promise<void> {
-  await withRootLock(root, async () => {
-    const rel = `sources/${slugifyConcept(slug)}.md`
-    if (await exists(join(root, rel))) return
-    const now = new Date().toISOString()
-    const fields = pageFields('data-source', title, { resource, timestamp: now, description: resource })
-    await writeText(join(root, rel), renderPage(fields, `# ${title}\n\n${resource}\n`))
-    await appendLog(root, `${now} data-source ${rel}`)
-    await rebuildIndexes(root)
-  })
+  try {
+    await withRootLock(root, async () => {
+      const rel = `sources/${slugifyConcept(slug)}.md`
+      if (await exists(join(root, rel))) return
+      const now = new Date().toISOString()
+      const fields = pageFields('data-source', title, { resource, timestamp: now, description: resource })
+      await writeText(join(root, rel), renderPage(fields, `# ${title}\n\n${resource}\n`))
+      await appendLog(root, `${now} data-source ${rel}`)
+      await rebuildIndexes(root)
+    })
+  } catch (err) {
+    if (!isVaultEscape(err)) throw err
+  }
 }

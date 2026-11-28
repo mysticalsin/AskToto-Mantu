@@ -1,7 +1,7 @@
-import { appendFile, copyFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { FOUNDATION_FOLDERS, FOLDER_TYPE } from './legacy-map'
+import { allowRoots, appendBounded, copyBounded, mkdirBounded, vaultHasLink } from './contain'
 import { exists, listFiles, readText, replaceText } from './io'
+import { FOUNDATION_FOLDERS, FOLDER_TYPE } from './legacy-map'
 import { headingTitle, oneLine, parsePage } from './text'
 
 const GENERATED_INDEX = '<!-- metis-generated-index -->'
@@ -71,8 +71,8 @@ async function parkIndex(root: string, rel: string): Promise<void> {
     n += 1
   }
   const dest = join(root, destRel)
-  await mkdir(dirname(dest), { recursive: true })
-  await copyFile(abs, dest)
+  await mkdirBounded(dirname(dest))
+  await copyBounded(abs, dest)
 }
 
 async function writeIndex(root: string, rel: string, body: string): Promise<void> {
@@ -82,6 +82,11 @@ async function writeIndex(root: string, rel: string, body: string): Promise<void
 }
 
 export async function rebuildIndexes(root: string): Promise<void> {
+  await allowRoots([root], () => rebuildIndexesInside(root))
+}
+
+async function rebuildIndexesInside(root: string): Promise<void> {
+  if (await vaultHasLink(root)) return
   const counts: Record<string, number> = {}
   for (const folder of FOUNDATION_FOLDERS) {
     const entries = await folderEntries(root, folder)
@@ -119,8 +124,10 @@ export async function rebuildIndexes(root: string): Promise<void> {
 }
 
 export async function appendLog(root: string, line: string): Promise<void> {
-  await mkdir(root, { recursive: true })
-  await appendFile(join(root, 'log.md'), `${line}\n`)
+  await allowRoots([root], async () => {
+    await mkdirBounded(root)
+    await appendBounded(join(root, 'log.md'), `${line}\n`)
+  })
 }
 
 export function folderForType(type: string): string | null {
