@@ -233,7 +233,11 @@ import {
   type SpeakerLabel
 } from './speaker-id'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit, speakerEmbeddingIsWarm } from './speaker-embedding-client'
-import { ensurePinnedSpeakerModel, type SpeakerModelFetch } from './speaker-model'
+import {
+  ensurePinnedSpeakerModel,
+  speakerPrepareRetryAt as nextSpeakerPrepareRetry,
+  type SpeakerModelFetch
+} from './speaker-model'
 import {
   clampAxis,
   clampHeight as islandClampHeight,
@@ -572,7 +576,7 @@ function prepareSpeakerIdentification(): Promise<void> {
     if (!speakerEmbeddingIsWarm()) speakerPrepareRetryAt = Date.now() + 30_000
   })()
     .catch((error) => {
-      speakerPrepareRetryAt = Date.now() + 30_000
+      speakerPrepareRetryAt = nextSpeakerPrepareRetry(error)
       warnSpeakerFailure('speaker model prepare failed', error)
     })
     .finally(() => {

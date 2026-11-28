@@ -15,6 +15,14 @@ export const SPEAKER_MODEL_SHA256 = '357a834f702b80161e5b981182c038e18553c1f2ca7
 export const SPEAKER_MODEL_BYTES = 29_596_978
 const MAX_SPEAKER_MODEL_BYTES = 40 * 1024 * 1024
 
+const SPEAKER_PREPARE_RETRY_MS = 30_000
+
+/** A checksum miss stays wrong until the pinned file changes. Other failures can be tried again. */
+export function speakerPrepareRetryAt(error: unknown, now = Date.now()): number {
+  if (error instanceof SpeakerModelChecksumError) return Number.POSITIVE_INFINITY
+  return now + SPEAKER_PREPARE_RETRY_MS
+}
+
 export class SpeakerModelChecksumError extends Error {
   readonly code = 'SPEAKER_MODEL_CHECKSUM'
   readonly actual: string

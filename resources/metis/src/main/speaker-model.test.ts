@@ -8,6 +8,7 @@ import {
   SpeakerModelChecksumError,
   ensurePinnedSpeakerModel,
   fileMatchesSpeakerPin,
+  speakerPrepareRetryAt,
   resetSpeakerModelEnsureState,
   resolveVerifiedSpeakerModel,
   type SpeakerModelFetch
@@ -29,6 +30,13 @@ function locations() {
     userData: join(dir, 'user', 'models', 'speaker', 'embedding.onnx')
   }
 }
+
+describe('speaker prepare retry', () => {
+  it('does not retry a checksum miss, and retries other failures', () => {
+    expect(speakerPrepareRetryAt(new SpeakerModelChecksumError('abc'), 1_000)).toBe(Number.POSITIVE_INFINITY)
+    expect(speakerPrepareRetryAt(new Error('network'), 1_000)).toBe(31_000)
+  })
+})
 
 describe('spoken model pin', () => {
   it('uses the same URL and checksum the packaging script and runtime manifest pin', () => {
