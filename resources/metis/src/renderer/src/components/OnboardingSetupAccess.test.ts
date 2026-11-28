@@ -34,6 +34,8 @@ describe('P1 #5: onboarding permissions step', () => {
     if (settingsCopyPlatform() !== 'linux') return
     expect(setupRowsForSpeechPackPolicy('offered').find((row) => row.key === 'access')?.label).toBe('Typing and keys')
     expect(accessRowStatus({ microphone: 'not-required' }).state).toBe('ready')
+    expect(accessRowStatus({ microphone: 'not-required' }).detail).toBe('Nothing extra to allow on this computer.')
+    expect(accessRowStatus({ microphone: 'denied' }).detail).not.toMatch(/Windows/)
   })
 
   it('Windows: no Accessibility; the row follows the microphone privacy setting', () => {
@@ -68,12 +70,12 @@ describe('P1 #5: onboarding permissions step', () => {
         const row = micRowStatus(status)
         expect(row.state).toBe('action')
         const html = renderToStaticMarkup(
-          createElement(MicSetupActions, { state: row.state, onContinue: () => {}, windows })
+          createElement(MicSetupActions, { state: row.state, onContinue: () => {}, windows, linux: false })
         )
         expect(buttons(html)).toEqual(['Continue'])
       }
       const denied = renderToStaticMarkup(
-        createElement(MicSetupActions, { state: micRowStatus('denied').state, onContinue: () => {}, windows })
+        createElement(MicSetupActions, { state: micRowStatus('denied').state, onContinue: () => {}, windows, linux: false })
       )
       expect(buttons(denied)).toEqual([openSettingsTitle(windows)])
       expect(buttons(renderToStaticMarkup(createElement(MicSetupActions, { state: 'ready', onContinue: () => {}, windows })))).toEqual([])

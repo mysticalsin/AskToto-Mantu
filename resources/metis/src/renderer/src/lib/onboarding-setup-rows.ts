@@ -68,6 +68,9 @@ export function accessRowStatus(
   windows?: boolean
 ): { state: SetupRowState; detail: string } {
   if (!macAccessibility(windows)) {
+    if (windows !== true && settingsCopyPlatform() === 'linux') {
+      return { state: 'ready', detail: 'Nothing extra to allow on this computer.' }
+    }
     return perms?.microphone === 'denied'
       ? { state: 'action', detail: 'Windows microphone privacy is off for desktop apps' }
       : { state: 'ready', detail: 'nothing to allow on Windows, microphone privacy is on' }
