@@ -897,12 +897,14 @@ export function RecallView({
       {/* ── BOTTOM ACTION BAR ───────────────────────────────────────────── */}
       <div className="mt-2 flex items-center justify-between border-t border-[var(--color-hair-soft)] pt-2">
         <div className="flex items-center gap-1.5">
-          <TextButton onClick={openSelected} disabled={items.length === 0}>
-            Open
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-              {accelLabel('Return')}
-            </kbd>
-          </TextButton>
+          {items.length > 0 ? (
+            <TextButton onClick={openSelected}>
+              Open
+              <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+                {accelLabel('Return')}
+              </kbd>
+            </TextButton>
+          ) : null}
           <TextButton icon={FolderOpen} onClick={onOpenFolder}>
             Open folder
           </TextButton>
