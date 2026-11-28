@@ -68,6 +68,8 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('background').map((t) => t.id)).toEqual(['privacy'])
     expect(searchSettingsTabs('always keep').map((t) => t.id)).toEqual(['personalize'])
     expect(searchSettingsTabs('voiceprints').map((t) => t.id)).toEqual(['ai'])
+    expect(searchSettingsTabs('diagnostics').map((t) => t.id)).toEqual(['privacy'])
+    expect(searchSettingsTabs('servers you add').map((t) => t.id)).toEqual(['intelligence'])
     expect(searchSettingsTabs('suggestions').map((t) => t.id)).toEqual(expect.arrayContaining(['audio', 'intelligence']))
   })
 
