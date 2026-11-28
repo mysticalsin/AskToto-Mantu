@@ -1,13 +1,4 @@
-import {
-  app,
-  net,
-  powerMonitor,
-  shell,
-  webContents,
-  webFrameMain,
-  type IpcMain,
-  type IpcMainInvokeEvent
-} from 'electron'
+import { app, webContents, webFrameMain, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { coachSwitchedOn } from '../features/live-coach/coach-gate'
 import { createMainTranscriptRevision } from '../features/meetings/main-transcript-revision'
 import { bindLiveTranslation } from '../features/translation/wiring'
@@ -36,9 +27,7 @@ import { listMeetings } from '../history-read'
 import { decryptSecret, encryptSecret } from '../secrets'
 import type { SpeechDesktopHooks } from '../speech-desktop-boundary'
 import type { RendererResetSource } from '../features/meetings/session-closure'
-import { readQuietPolicy, showQuietNotification } from '../quiet-output'
 import { bootstrapAssistants } from './assistants-wiring'
-import { bootstrapRoutines } from './routines-wiring'
 import { bootstrapConversations } from './conversations-wiring'
 import { dustConversationState } from '../llm/dust-conversation-state'
 import { bootstrapDataRights } from './data-rights-wiring'
@@ -49,8 +38,6 @@ import { bootstrapMeetingRecord } from './meeting-record-wiring'
 import { bootstrapMeetingAudio } from './meeting-audio-wiring'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 import { readBrainRetentionPolicy } from '../brain/retention-stage'
-import { bootstrapSuggestions } from './suggestions-wiring'
-import { defaultResearchSources } from '../features/suggestions/default-sources'
 import {
   bootstrapLiveMeetingJournal,
   localFinalJournalSink,
@@ -63,7 +50,6 @@ import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './o
 import { bootstrapConnectorAccounts } from '../features/connectors'
 import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
-import { bootstrapM365 } from '../features/m365'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
 export interface OwnerSessionWiringDeps {
@@ -145,14 +131,6 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     requireAuth: () => requireAuth(),
     ownerSession,
     userDataPath: () => app.getPath('userData')
-  })
-  // Microsoft 365 connect (Settings only; Ask does not use it yet): the admin policy decides (default deny, decision (a)).
-  bootstrapM365({
-    policyAllows: customMcp.m365Allowed,
-    openExternal: (url) => shell.openExternal(url),
-    userDataPath: () => app.getPath('userData'),
-    ownerSession,
-    ipc: { ipcMain, assertMainWindow, requireAuth: () => requireAuth() }
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
@@ -261,24 +239,6 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (record) => auditLog('assistant.store', { ...record }),
     onboardingAudit: (record) => auditLog('onboarding.interview', { ...record })
   })
-  // G66 routines: the sealed, owner-scoped routine engine. Runs only while Métis is open; output goes through the quiet gate.
-  bootstrapRoutines({
-    ipcMain,
-    authorizeSender,
-    requireAuth: () => requireAuth(),
-    ownerSession,
-    userDataPath: () => app.getPath('userData'),
-    seal: encryptSecret,
-    open: decryptSecret,
-    assistants,
-    powerMonitor,
-    isOnline: () => net.isOnline(),
-    quietAction: () => readQuietPolicy().toast,
-    notify: showQuietNotification,
-    audit: (record) => auditLog('routine.engine', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
-  })
-
   // G49 conversations: sealed, owner- and tenant-scoped threads with dead-thread linkage, drafts and paged history.
   const conversations = bootstrapConversations({
     ipcMain,
@@ -341,21 +301,6 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
       const published = getPublishedSettingsObservation()
       return published?.readable === true && !readBrainRetentionPolicy(published.settings).coaching
     }
-  })
-
-  // G67 suggestions: read-only research over already-granted sources; off until the owner turns it on, nudges only through the quiet gate.
-  bootstrapSuggestions({
-    ipcMain,
-    authorizeSender,
-    requireAuth: () => requireAuth(),
-    ownerSession,
-    userDataPath: () => app.getPath('userData'),
-    seal: encryptSecret,
-    open: decryptSecret,
-    sources: defaultResearchSources(),
-    enabled: () => getPublishedSettingsObservation()?.settings.suggestionsEnabled === true,
-    notify: showQuietNotification,
-    audit: (record) => auditLog('suggestion.research', { ...record })
   })
 
   // G82 data rights: the store inventory's erasure with receipts, the erasure fence and the export.

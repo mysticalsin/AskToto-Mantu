@@ -3,7 +3,7 @@
 **Area id**: `MEETINGS` · **Status**: Draft · **Last updated**: 2026-11-12
 **Code** (under `resources/metis/`): `src/main/transcripts.ts`, `src/main/meeting-*.ts`, `src/main/features/meetings/`,
 `src/main/features/meeting-record/`, `src/main/features/meeting-participant/`, `src/main/features/export/`,
-`src/main/features/calendar/`, `src/main/features/handoff/`, `src/main/calendar.ts`, `src/main/calendar/`,
+`src/main/features/calendar/`, `src/main/calendar.ts`, `src/main/calendar/`,
 `src/main/import-*.ts`, `src/main/graph-transcript.ts`; renderer `MeetingRecordPanel.tsx`, `AgendaView.tsx`,
 `ImportQueue*.tsx`, `ModeRecap.tsx`, `components/history/`
 · **UI rules**: `resources/metis/DESIGN.md` (Summaries, Copy)
@@ -77,8 +77,6 @@ record of decisions and actions, imported recordings, exports, and the calendar 
   before it starts, stating the real time left; clicking reveals the overlay and starts nothing.
 - **MEETINGS-FR-20** (macOS): Adding an event to Apple Calendar MUST go through the confirmation card, and counts as
   created only when the calendar's readback matches what was confirmed.
-- **MEETINGS-FR-21**: A `metis://handoff` link MUST be checked (shape, size, origin allowlist, time window, digest,
-  single-use nonce, rate limit) before a confirmation card proposes one note; the payload is data, never an instruction.
 
 **Teams and the meeting participant**
 
@@ -109,7 +107,6 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-13 | Export target already exists | User exports | Keep both, replace or cancel is offered; cancel leaves the file intact | test `src/main/features/export/export-service.test.ts` |
 | MEETINGS-AC-14 | Calendar event with a `javascript:` join URL | Agenda loads | The link is dropped; `https` Teams links are kept | test `src/main/calendar.test.ts` |
 | MEETINGS-AC-15 | Notifications on, event in 45 s | Two notifier ticks run | One notification "starts in less than a minute" | test `src/main/calendar/meeting-alert.test.ts` |
-| MEETINGS-AC-16 | A replayed handoff link | It is opened | It is refused and no card is shown | test `src/main/features/handoff/handoff.test.ts` |
 | MEETINGS-AC-17 | Source tree | Contract check runs | No Teams calling/join API, no auto-join key; Join is a user-click link | test `src/main/teams-auto-join-disposition.contract.test.ts` |
 | MEETINGS-AC-18 | Meeting participant opt-in off | A register is attempted | It is refused `not_opted_in` and no request is sent | test `src/main/features/meeting-participant/service.test.ts` |
 | MEETINGS-AC-19 | macOS, Apple Calendar permission granted | User confirms "Add to calendar" | Event is reported created only after readback matches | by hand |
