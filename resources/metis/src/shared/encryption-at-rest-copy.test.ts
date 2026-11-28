@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   apiKeyStorageCopy,
@@ -76,5 +77,17 @@ describe('encryption at rest copy', () => {
     expect(note).toMatch(/login Keychain/)
     expect(note).toMatch(/could still request it/)
     expect(encryptionAtRestCopy('windows', true)).toBe(encryptionAtRestCopy('windows'))
+  })
+
+  it('shows the limit on the page, not only in a hint', () => {
+    const src = readFileSync(
+      new URL('../renderer/src/features/settings/MeetingsTab.tsx', import.meta.url),
+      'utf8'
+    )
+    const start = src.indexOf('label="Encrypt transcripts at rest"')
+    const row = src.slice(start, start + 700)
+    expect(row).toContain('{encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}')
+    expect(row).toContain('<p className="m-0 mt-1 text-[11px] leading-snug')
+    expect(row).not.toContain('desc={encryptionAtRestCopy')
   })
 })

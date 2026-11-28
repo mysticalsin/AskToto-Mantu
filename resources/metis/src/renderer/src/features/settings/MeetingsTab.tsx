@@ -250,11 +250,14 @@ export function MeetingsTab({
           )}
           <ToggleRow
             label="Encrypt transcripts at rest"
-            desc={encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}
             on={settings.encryptTranscripts}
             onChange={(v) => patch({ encryptTranscripts: v })}
             disabled={settings.managedKeys.includes('encryptTranscripts')}
+            managedChip={settings.managedKeys.includes('encryptTranscripts')}
           >
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain)}
+            </p>
             {settings.encryptTranscripts && (
               <div className="mt-1 flex items-start gap-1.5 px-1 text-[11px] leading-snug text-[color:var(--cl-success)]">
                 <CircleCheck size={12} className="mt-0.5 shrink-0" />
