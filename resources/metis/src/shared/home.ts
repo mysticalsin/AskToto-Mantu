@@ -77,7 +77,14 @@ export const HomeCuesSchema = z
       .strict()
       .nullable(),
     meeting: z.enum(['recording', 'idle']),
-    quiet: z.object({ mode: QuietModeSchema, active: z.boolean() }).strict()
+    quiet: z
+      .object({
+        mode: QuietModeSchema,
+        active: z.boolean(),
+        /** What this computer knows about a screen share. Unknown stays a possible share. */
+        share: z.enum(['unknown', 'sharing', 'not-sharing']).default('unknown')
+      })
+      .strict()
   })
   .strict()
 export type HomeCues = z.infer<typeof HomeCuesSchema>

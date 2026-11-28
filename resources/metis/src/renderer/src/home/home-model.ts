@@ -172,13 +172,22 @@ export function cueViews(cues: HomeCues): CueView[] {
     cues.meeting === 'recording'
       ? { key: 'meeting', text: 'Recording', label: 'A meeting is recording.', tone: 'live' }
       : { key: 'meeting', text: 'No meeting', label: 'No meeting is recording.', tone: 'neutral' }
+  const shareUnknown = cues.quiet.mode === 'calls-and-screen-sharing' && (cues.quiet.share ?? 'unknown') === 'unknown'
   const quiet: CueView = cues.quiet.active
-    ? {
-        key: 'quiet',
-        text: 'Quiet now',
-        label: 'Quiet mode is on now. Notifications wait until it ends.',
-        tone: 'quiet'
-      }
+    ? shareUnknown
+      ? {
+          key: 'quiet',
+          text: "Can't see sharing",
+          label:
+            'Quiet mode is on. This computer cannot tell when a screen is being shared, so it stays on until that can be ruled out.',
+          tone: 'quiet'
+        }
+      : {
+          key: 'quiet',
+          text: 'Quiet now',
+          label: 'Quiet mode is on now. Notifications wait until it ends.',
+          tone: 'quiet'
+        }
     : {
         key: 'quiet',
         text: QUIET_IDLE_TEXT[cues.quiet.mode],

@@ -65,11 +65,22 @@ describe('Home view model (G51)', () => {
     const live = cueViews({
       role: { assistantId: 'sys-sales', name: null },
       meeting: 'recording',
-      quiet: { mode: 'calls-and-screen-sharing', active: true }
+      quiet: { mode: 'calls-and-screen-sharing', active: true, share: 'sharing' }
     })
     expect(live.map((c) => c.text)).toEqual(['Role unknown', 'Recording', 'Quiet now'])
     expect(live.map((c) => c.tone)).toEqual(['neutral', 'live', 'quiet'])
-    expect(cueViews({ role: null, meeting: 'idle', quiet: { mode: 'always', active: false } })[0].text).toBe('No role')
+    expect(cueViews({ role: null, meeting: 'idle', quiet: { mode: 'always', active: false, share: 'unknown' } })[0].text).toBe(
+      'No role'
+    )
+    const unknownShare = cueViews({
+      role: null,
+      meeting: 'idle',
+      quiet: { mode: 'calls-and-screen-sharing', active: true, share: 'unknown' }
+    }).find((cue) => cue.key === 'quiet')
+    expect(unknownShare?.text).toBe("Can't see sharing")
+    expect(unknownShare?.label).toBe(
+      'Quiet mode is on. This computer cannot tell when a screen is being shared, so it stays on until that can be ruled out.'
+    )
     for (const cue of live) expect(cue.label).toMatch(/\.$/)
   })
 
@@ -86,7 +97,7 @@ describe('Home view model (G51)', () => {
 
   it('copy has no em dash', () => {
     const texts = [
-      ...cueViews({ role: null, meeting: 'recording', quiet: { mode: 'always', active: true } }).flatMap((c) => [
+      ...cueViews({ role: null, meeting: 'recording', quiet: { mode: 'always', active: true, share: 'unknown' } }).flatMap((c) => [
         c.text,
         c.label
       ]),
