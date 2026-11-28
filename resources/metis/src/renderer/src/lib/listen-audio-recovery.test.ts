@@ -246,7 +246,7 @@ describe('Q03 mic recovery resilience (D2-3)', () => {
 
 describe('MF-18 one in-flight loopback acquire per listen epoch', () => {
   it('listen start joins its epoch and a no-epoch self-test stays on its own call', () => {
-    const listen = readModuleSource(__dirname, './listen').text
+    const listen = readModuleSource(__dirname, './listen-decode-pump').text
     const recovery = readModuleSource(__dirname, './listen-audio-recovery').text
     const selfTest = readModuleSource(__dirname, './loopback-self-test').text
     const meetingCheck = readModuleSource(__dirname, './meeting-audio-test').text

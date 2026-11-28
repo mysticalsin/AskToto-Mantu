@@ -31,7 +31,7 @@ describe('sweep C: a long meeting does not mount every line', () => {
   })
 
   it('live lines are capped, the way cloud segment ids already are', () => {
-    const listen = src('src/renderer/src/lib/listen.ts')
+    const listen = src('src/renderer/src/lib/listen-transcript-pipeline.ts')
     const at = listen.indexOf('const next = [...withoutStale, line]')
     expect(at).toBeGreaterThan(-1)
     const commit = listen.slice(at, listen.indexOf('setLines(next)', at))

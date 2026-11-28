@@ -160,7 +160,7 @@ describe('Start without a trusted click says so, in one specific sentence', () =
 
   it('Listen shows the specific sentence from the admission failure, and the trusted-click rule is unchanged', () => {
     const root = join(__dirname, '..', '..', '..')
-    const listen = readFileSync(join(root, 'renderer', 'src', 'lib', 'listen.ts'), 'utf8')
+    const listen = readFileSync(join(root, 'renderer', 'src', 'lib', 'listen-broker-transport.ts'), 'utf8')
     expect(listen).toMatch(/failAdmittedCapture\(admissionDeniedMessage\(/)
     const preload = readFileSync(join(root, 'preload', 'index.ts'), 'utf8')
     expect(preload).toMatch(/if \(!event\.isTrusted\) return/)

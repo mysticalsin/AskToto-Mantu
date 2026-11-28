@@ -3,6 +3,7 @@
  * prefixes: it yields fixed 100 ms frames plus one bounded final remainder when sealed.
  */
 import { PCM_16K_RESAMPLER_SRC } from './pcm-format'
+import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 
 export const CLOUD_CAPTURE_WORKLET_SRC = `
 const TARGET_RATE = 16000
@@ -67,3 +68,22 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
 }
 registerProcessor('cloud-capture-worklet', CloudCaptureWorklet)
 `
+
+let whisperUrl: string | null = null
+let cloudUrl: string | null = null
+
+/** Blob URL for the VAD worklet. One URL is reused for dev and the packaged build. */
+export function whisperWorkletUrl(): string {
+  if (!whisperUrl) {
+    whisperUrl = URL.createObjectURL(new Blob([WHISPER_WORKLET_SRC], { type: 'application/javascript' }))
+  }
+  return whisperUrl
+}
+
+/** Blob URL for the continuous cloud capture worklet. */
+export function cloudCaptureWorkletUrl(): string {
+  if (!cloudUrl) {
+    cloudUrl = URL.createObjectURL(new Blob([CLOUD_CAPTURE_WORKLET_SRC], { type: 'application/javascript' }))
+  }
+  return cloudUrl
+}

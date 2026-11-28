@@ -28,6 +28,9 @@ function readAppSurface(): string {
 const app = readAppSurface()
 const listenPath = join(__dirname, 'lib', 'listen.ts')
 const listen = readFileSync(listenPath, 'utf8').replace(/\r\n/g, '\n')
+const decode = readModuleSource(__dirname, './lib/listen-decode-pump').text.replace(/\r\n/g, '\n')
+const broker = readModuleSource(__dirname, './lib/listen-broker-transport').text.replace(/\r\n/g, '\n')
+const stopController = readModuleSource(__dirname, './lib/listen-stop-controller').text.replace(/\r\n/g, '\n')
 // The recovery note literals moved out of listen.ts into listen-notes.ts (0a89199f); listen.ts imports them.
 const listenNotesModule = readModuleSource(__dirname, './lib/listen-notes')
 const listenNotesPath = listenNotesModule.path
@@ -273,13 +276,14 @@ describe('mic-only capture degradation stays visible', () => {
     expect(listen).toMatch(
       /export type \{ CaptureDegraded, CaptureHealth, CaptureSelectionOutcome \} from '\.\/listen-capture-state'/
     )
-    expect(listen).toMatch(/captureDegraded: CaptureDegraded \| null/)
+    expect(decode).toMatch(/captureDegraded: CaptureDegraded \| null/)
     // Set from the start()-time soft note, with the Screen-Recording cause carried as `permission`.
-    expect(listen).toMatch(/const micCaptured = capturedTracks\.includes\('microphone'\)/)
-    expect(listen).toMatch(/side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/)
+    expect(decode).toMatch(/const micCaptured = capturedTracks\.includes\('microphone'\)/)
+    expect(decode).toMatch(/side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/)
     // Fresh start clears the previous session in the phase reducer, then projects that clear onto the
     // view. listening/capturing/paused are no longer a sibling literal of captureDegraded: null.
-    expect(listen).toMatch(/type: 'START_REQUEST'/)
+    // runListenStart owns the dispatch; useListen still projects the reducer view.
+    expect(broker).toMatch(/type: 'START_REQUEST'/)
     expect(listen).toMatch(/projectListenView\(/)
     const them = {
       side: 'them' as const,
@@ -376,7 +380,7 @@ describe('mic-only capture degradation stays visible', () => {
       capturing: false,
       paused: false
     })
-    expect(listen).toMatch(
+    expect(stopController).toMatch(
       new RegExp(
         'listening: false,\\s+capturing: false,\\s+paused: false,\\s+' +
           'loading: false,\\s+error,\\s+captureDegraded: null,\\s+captureHealth: null'

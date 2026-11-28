@@ -52,7 +52,7 @@ function codeOnly(src: string): string {
 }
 
 describe('startup deferral', () => {
-  const listen = codeOnly(readFileSync(join(__dirname, './listen.ts'), 'utf8'))
+  const listen = codeOnly(readFileSync(join(__dirname, './listen-worker-host.ts'), 'utf8'))
   const views = codeOnly(readFileSync(join(__dirname, './lazy-views.ts'), 'utf8'))
 
   it('defers the Whisper model warm and the Shiki-bearing view chunks until after first paint', () => {
