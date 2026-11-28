@@ -407,7 +407,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   custom: {
     id: 'custom',
     label: 'Custom · OpenAI-compatible',
-    blurb: 'Point at any OpenAI-compatible endpoint you already run, to add more LLMs via API.',
+    blurb: 'Point at an OpenAI-compatible endpoint to add more models.',
     kind: 'openai',
     // Featured alongside Cloudflare so adding another API endpoint is one click, not buried in "more".
     tier: 'featured',
@@ -443,7 +443,7 @@ export interface ProviderEndpointSettings {
 /**
  * True when the registry ships NO endpoint for this provider, so the app cannot send a request until the
  * user supplies one.
- *  - 'custom'     — any OpenAI-compatible endpoint the user already runs.
+ *  - 'custom'     — an OpenAI-compatible endpoint the user supplies.
  *  - 'cloudflare' — the operator's own Cloudflare Worker. Cloudflare's REST endpoint authenticates with
  *    a Cloudflare ACCOUNT token, which a packaged Electron app is not a safe place for
  *    (`npx asar extract` recovers any embedded string). The account token therefore stays a Wrangler
