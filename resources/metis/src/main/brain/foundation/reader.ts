@@ -1,7 +1,8 @@
 import { join } from 'node:path'
-import { FOUNDATION_FOLDERS, FOLDER_TYPE, legacyConceptKind } from './legacy-map'
 import type { CompanyBrain } from './company'
+import { allowRoots } from './contain'
 import { listFiles, readText } from './io'
+import { FOUNDATION_FOLDERS, FOLDER_TYPE, legacyConceptKind } from './legacy-map'
 import { slugifyConcept } from './slug'
 import { headingTitle, parsePage } from './text'
 
@@ -39,6 +40,10 @@ function matches(query: string, parts: string[]): boolean {
 }
 
 async function foundationPages(root: string): Promise<FoundPage[]> {
+  return allowRoots([root], () => collectFoundationPages(root))
+}
+
+async function collectFoundationPages(root: string): Promise<FoundPage[]> {
   const pages: FoundPage[] = []
   for (const folder of FOUNDATION_FOLDERS) {
     const type = FOLDER_TYPE[folder] ?? 'topic'
@@ -62,6 +67,10 @@ async function foundationPages(root: string): Promise<FoundPage[]> {
 }
 
 async function legacyHits(root: string, query: string): Promise<BrainHit[]> {
+  return allowRoots([root], () => collectLegacyHits(root, query))
+}
+
+async function collectLegacyHits(root: string, query: string): Promise<BrainHit[]> {
   const hits: BrainHit[] = []
   for (const file of await listFiles(root)) {
     if (file.rel.startsWith('.metis/') || !file.rel.endsWith('.json')) continue

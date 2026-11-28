@@ -1,5 +1,16 @@
-import { copyFile, cp, mkdir, readFile, rm, statfs } from 'node:fs/promises'
+import { statfs } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import {
+  allowRoots,
+  copyBounded,
+  copyTreeUnfollowed,
+  isVaultEscape,
+  mkdirBounded,
+  pathKind,
+  readBounded,
+  removeBounded,
+  vaultHasLink
+} from './contain'
 import { checkBrainHealth } from './health'
 import { appendLog } from './indexes'
 import {
@@ -74,6 +85,13 @@ function backupDir(root: string, name: string): string {
   return join(dirname(root), name)
 }
 
+/** A backup is only the sibling this migration created. Anything else can point outside the vault. */
+function safeBackupName(root: string, name: string): boolean {
+  const prefix = `${basename(root)}.backup-`
+  if (!name.startsWith(prefix) || name.length === prefix.length) return false
+  return !name.includes('/') && !name.includes('\\') && !name.includes('\0')
+}
+
 async function measure(dir: string): Promise<{ count: number; bytes: number }> {
   const files = await listFiles(dir)
   return { count: files.length, bytes: files.reduce((sum, file) => sum + file.bytes, 0) }
@@ -111,6 +129,10 @@ function projectionDest(rel: string, used: Set<string>, onDisk: Set<string>): st
 }
 
 export async function planMigration(root: string): Promise<MigrationPlan> {
+  return allowRoots([root], () => planMigrationInside(root))
+}
+
+async function planMigrationInside(root: string): Promise<MigrationPlan> {
   const moves: PlannedMove[] = []
   const projections: PlannedMove[] = []
   const kept: { path: string; reason: string }[] = []
@@ -209,7 +231,7 @@ function jsonPage(rel: string, raw: string, type: string): string {
 async function applyMove(root: string, move: StoredMove): Promise<void> {
   const from = join(root, move.from)
   if (move.convert) {
-    const bytes = await readFile(from)
+    const bytes = await readBounded(from)
     const kind = legacyConceptKind(move.from)
     await writeText(join(root, move.to), jsonPage(move.from, bytes.toString('utf8'), kind.type))
     await moveFile(from, join(root, '.metis/originals', move.from))
@@ -329,6 +351,7 @@ async function beginMap(
   plan: MigrationPlan,
   opts: MigrateOptions
 ): Promise<{ ok: true; map: MapFile } | { ok: false; error: string }> {
+  if (await vaultHasLink(root)) return { ok: false, error: 'link' }
   const source = await measure(root)
   const free = await freeOn(root, opts)
   const need = plan.moves.length > 0 ? source.bytes : PROJECTION_BYTES
@@ -340,8 +363,8 @@ async function beginMap(
     const when = opts.now ? opts.now() : new Date()
     backup = `${basename(root)}.backup-${stampOf(when)}`
     const dest = backupDir(root, backup)
-    await cp(root, dest, { recursive: true })
-    const copied = await measure(dest)
+    await copyTreeUnfollowed(root, dest)
+    const copied = await allowRoots([dest], () => measure(dest))
     if (copied.count !== source.count || copied.bytes !== source.bytes) return { ok: false, error: 'backup' }
     backupFiles = copied.count
     backupBytes = copied.bytes
@@ -386,7 +409,7 @@ async function applyMap(
       }
       if (fromOk && toOk) {
         if (await sameBytes(fromAbs, toAbs)) {
-          await rm(fromAbs, { force: true })
+          await removeBounded(fromAbs)
           move.done = true
           continue
         }
@@ -400,7 +423,8 @@ async function applyMap(
       }
       try {
         await applyMove(root, move)
-      } catch {
+      } catch (err) {
+        if (isVaultEscape(err)) throw err
         await saveMap(root, map)
         return { ok: false, error: 'conflict', backup: map.backup }
       }
@@ -414,7 +438,8 @@ async function applyMap(
     }
     try {
       await opts.afterBatch?.(changed)
-    } catch {
+    } catch (err) {
+      if (isVaultEscape(err)) throw err
       return { ok: false, error: 'interrupted', backup: map.backup }
     }
     const created = new Set(applied.map((move) => move.to))
@@ -434,6 +459,7 @@ async function applyMap(
     item.done = true
   }
   await saveMap(root, map)
+  if (await vaultHasLink(root)) return { ok: false, error: 'link', backup: map.backup }
   await rewriteLinks(root, [...map.moves, ...map.projections])
   const when = (opts.now ? opts.now() : new Date()).toISOString()
   await appendLog(root, `${when} migrate ${map.moves.length} project ${projected}`)
@@ -459,13 +485,25 @@ export async function migrateBrain(
   opts: MigrateOptions = {}
 ): Promise<{ ok: boolean; error?: string; backup?: string; changed?: number }> {
   return withRootLock(root, async () => {
-    const claimed = await claimRootLock(root)
-    if (!claimed) return { ok: false, error: 'busy' }
+    let claimed = false
     try {
+      if (await vaultHasLink(root)) return { ok: false, error: 'link' }
+      claimed = await claimRootLock(root)
+      if (!claimed) return { ok: false, error: 'busy' }
       if (!(await waitOutCloudSync(root, opts))) return { ok: false, error: 'sync' }
       return await migrateUnlocked(root, opts)
+    } catch (err) {
+      if (!isVaultEscape(err)) throw err
+      let backup: string | undefined
+      try {
+        backup = (await readMap(root))?.backup
+      } catch (readErr) {
+        if (!isVaultEscape(readErr)) throw readErr
+      }
+      if (backup) return { ok: false, error: 'link', backup }
+      return { ok: false, error: 'link' }
     } finally {
-      await releaseRootLock(root)
+      if (claimed) await releaseRootLock(root)
     }
   })
 }
@@ -479,16 +517,30 @@ async function migrateUnlocked(
   if (existing?.completed && plan.moves.length === 0 && !(await projectionsPending(root, plan))) {
     return { ok: true, changed: 0 }
   }
-  if (existing && !existing.completed) {
-    if (existing.backup && !(await exists(backupDir(root, existing.backup)))) {
-      return { ok: false, error: 'backup' }
-    }
-    return applyMap(root, existing, opts)
-  }
+  if (existing && !existing.completed) return runMap(root, existing, opts)
   if (plan.moves.length === 0 && !(await projectionsPending(root, plan))) return { ok: true, changed: 0 }
   const begun = await beginMap(root, plan, opts)
   if (!begun.ok) return begun
-  return applyMap(root, begun.map, opts)
+  return runMap(root, begun.map, opts)
+}
+
+async function runMap(
+  root: string,
+  map: MapFile,
+  opts: MigrateOptions
+): Promise<{ ok: boolean; error?: string; backup?: string; changed?: number }> {
+  const extra: string[] = []
+  if (map.backup) {
+    if (!safeBackupName(root, map.backup)) return { ok: false, error: 'backup', backup: map.backup }
+    const dir = backupDir(root, map.backup)
+    const kind = await pathKind(dir)
+    if (kind === 'link') return { ok: false, error: 'link', backup: map.backup }
+    if (kind !== 'dir') return { ok: false, error: 'backup', backup: map.backup }
+    if (await vaultHasLink(dir)) return { ok: false, error: 'link', backup: map.backup }
+    extra.push(dir)
+  }
+  if (await vaultHasLink(root)) return { ok: false, error: 'link', backup: map.backup }
+  return allowRoots(extra, () => applyMap(root, map, opts))
 }
 
 function siblingRel(rel: string, used: Set<string>): string {
@@ -540,24 +592,43 @@ async function parkAside(root: string, rel: string): Promise<void> {
   await moveFile(abs, join(root, destRel))
 }
 
-export async function restoreBrain(root: string): Promise<{ ok: boolean; kept: string[] }> {
+export async function restoreBrain(root: string): Promise<{ ok: boolean; kept: string[]; error?: string }> {
   return withRootLock(root, async () => {
-    const claimed = await claimRootLock(root)
-    if (!claimed) return { ok: false, kept: [] }
+    let claimed = false
     try {
+      if (await vaultHasLink(root)) return { ok: false, kept: [], error: 'link' }
+      claimed = await claimRootLock(root)
+      if (!claimed) return { ok: false, kept: [] }
       return await restoreUnlocked(root)
+    } catch (err) {
+      if (isVaultEscape(err)) return { ok: false, kept: [], error: 'link' }
+      throw err
     } finally {
-      await releaseRootLock(root)
+      if (claimed) await releaseRootLock(root)
     }
   })
 }
 
-async function restoreUnlocked(root: string): Promise<{ ok: boolean; kept: string[] }> {
+async function restoreUnlocked(root: string): Promise<{ ok: boolean; kept: string[]; error?: string }> {
   const map = await readMap(root)
   if (!map) return { ok: false, kept: [] }
+  if (map.backup && !safeBackupName(root, map.backup)) return { ok: false, kept: [], error: 'backup' }
+  const backup = map.backup ? backupDir(root, map.backup) : ''
+  const kind = backup ? await pathKind(backup) : 'missing'
+  if (kind === 'link' || (kind === 'dir' && (await vaultHasLink(backup)))) {
+    return { ok: false, kept: [], error: 'link' }
+  }
+  const work = () => restoreFromMap(root, map, kind === 'dir')
+  return kind === 'dir' ? allowRoots([backup], work) : work()
+}
+
+async function restoreFromMap(
+  root: string,
+  map: MapFile,
+  fromBackup: boolean
+): Promise<{ ok: boolean; kept: string[]; error?: string }> {
   const kept: string[] = []
   const backup = map.backup ? backupDir(root, map.backup) : ''
-  const fromBackup = backup !== '' && (await exists(backup))
   const restored = new Set<string>()
   if (fromBackup) {
     for (const move of map.moves) {
@@ -570,14 +641,14 @@ async function restoreUnlocked(root: string): Promise<{ ok: boolean; kept: strin
             const taken = new Set((await listFiles(root)).map((file) => file.rel))
             taken.add(move.from)
             const alt = siblingRel(move.from, taken)
-            await mkdir(dirname(join(root, alt)), { recursive: true })
-            await copyFile(src, join(root, alt))
+            await mkdirBounded(dirname(join(root, alt)))
+            await copyBounded(src, join(root, alt))
           }
           kept.push(move.from)
         }
       } else {
-        await mkdir(dirname(dest), { recursive: true })
-        await copyFile(src, dest)
+        await mkdirBounded(dirname(dest))
+        await copyBounded(src, dest)
       }
       restored.add(move.from)
       if (move.to !== move.from) await parkAside(root, move.to)
