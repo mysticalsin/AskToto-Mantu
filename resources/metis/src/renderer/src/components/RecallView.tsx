@@ -392,6 +392,23 @@ export function RecallView({
   const [items, setItems] = useState<HistoryItem[]>([])
   /** How many meetings the current search matched in all (main returns at most the top few). */
   const [matchTotal, setMatchTotal] = useState(0)
+  /** The folder the list is reading. Null until settings answer. OneDrive is named only when the path is one. */
+  const [meetingsFolder, setMeetingsFolder] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    const read = window.toto?.getSettings
+    if (typeof read !== 'function') return
+    void read()
+      .then((settings) => {
+        if (live) setMeetingsFolder(settings?.resolvedMeetingsFolder ?? '')
+      })
+      .catch(() => {
+        if (live) setMeetingsFolder('')
+      })
+    return () => {
+      live = false
+    }
+  }, [])
   /** The list request's phase (list-status.ts): bounded loading, slow, failed or answered. */
   const [phase, setPhase] = useState<ListPhase>('loading')
   /** Bumped by the degraded banner's Retry to re-run the fetch effect below for the same query. */
@@ -755,7 +772,7 @@ export function RecallView({
   // A search answer holds only the best matches: say so when more meetings matched than are shown.
   const capNotice = debouncedQ ? searchCapNotice(items.length, matchTotal) : null
   const body = listBody(phase, totalCount)
-  const banner = useMemo(() => degradedBanner(phase, items), [phase, items])
+  const banner = useMemo(() => degradedBanner(phase, items, meetingsFolder), [phase, items, meetingsFolder])
 
   return (
     <div

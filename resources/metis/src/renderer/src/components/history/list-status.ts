@@ -35,6 +35,24 @@ export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () 
   return () => clearTimeout(timer)
 }
 
+/** True when the resolved meetings folder is a OneDrive root. Any other path, including an unknown one, is not. */
+export function meetingsFolderIsOneDrive(folder: string | null | undefined): boolean {
+  if (!folder) return false
+  return /(?:^|[\\/])OneDrive(?:Commercial|[\\/.\- ]|$)/i.test(folder)
+}
+
+/** The slow-list sentence. Names OneDrive only when that is the folder being read. */
+export function historyLoadSlowMessage(folder: string | null | undefined): string {
+  const place = meetingsFolderIsOneDrive(folder) ? 'OneDrive' : 'The meetings folder'
+  return `${place} is slow to answer. Meetings appear here as soon as it does.`
+}
+
+/** The failed-list sentence. Names OneDrive only when that is the folder being read. */
+export function historyLoadFailedMessage(folder: string | null | undefined): string {
+  const place = meetingsFolderIsOneDrive(folder) ? 'OneDrive' : 'the meetings folder'
+  return `Could not load your meetings. Check that ${place} is reachable, then retry.`
+}
+
 /** The line shown in place of the list: a search with no hits, or no saved meetings at all.
  *  `canListen` is false only after this computer reports no microphone. Unknown stays on the button.
  *  `noSpeaker` is known only once the device list has arrived. */
@@ -89,19 +107,20 @@ export interface DegradedBanner {
 
 export function degradedBanner(
   phase: ListPhase,
-  rows: readonly Pick<MeetingSummary, 'unavailable'>[]
+  rows: readonly Pick<MeetingSummary, 'unavailable'>[],
+  folder: string | null | undefined = null
 ): DegradedBanner | null {
   if (phase === 'slow') {
     return {
       kind: 'slow',
-      message: 'OneDrive is slow to answer. Meetings appear here as soon as it does.',
+      message: historyLoadSlowMessage(folder),
       retry: false
     }
   }
   if (phase === 'failed') {
     return {
       kind: 'failed',
-      message: 'Could not load your meetings. Check that OneDrive is reachable, then retry.',
+      message: historyLoadFailedMessage(folder),
       retry: true
     }
   }

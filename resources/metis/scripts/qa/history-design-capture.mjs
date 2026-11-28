@@ -114,7 +114,7 @@ async function waitForRendererReady(profile, child) {
  * the variant is where main's GC happened to land, not a cause.
  */
 export const PENDING_ANSWER_ROOT_CAUSE =
-  "A pending fixture answered History's request with an unreferenced `new Promise(() => {})`. Electron's ipcMain.handle awaits the handler's result in an async frame that is the only holder of the invoke's reply channel (lib/browser/api/web-contents.ts, '-ipc-invoke'); with nothing else referencing the promise, a main-process garbage collection frees that frame and the channel, and the channel's destructor rejects the renderer's ipcRenderer.invoke with 'reply was never sent' (shell/browser/api/electron_api_web_contents.cc, ReplyChannel). RecallView's catch then moves the list to 'failed' before HISTORY_DEGRADED_MS, so the 'OneDrive is slow to answer' status never renders and driveState's cue wait times out (state not reached). Whether a collection lands inside that 2 s window depends on main's GC schedule, which is why the miss moves between pending captures (slow / light-1x-reduced-motion in run 37443712731, slow-with-rows / light-1x-reduced-motion in run 37444948019) while the same states pass in every other variant. The fix parks every pending answer in globalThis.__historyDesign.parked so it stays reachable, and forces HeapProfiler.collectGarbage after each pending request reaches main, so a fixture that lets an answer be collected fails every pending capture instead of one by GC timing."
+  "A pending fixture answered History's request with an unreferenced `new Promise(() => {})`. Electron's ipcMain.handle awaits the handler's result in an async frame that is the only holder of the invoke's reply channel (lib/browser/api/web-contents.ts, '-ipc-invoke'); with nothing else referencing the promise, a main-process garbage collection frees that frame and the channel, and the channel's destructor rejects the renderer's ipcRenderer.invoke with 'reply was never sent' (shell/browser/api/electron_api_web_contents.cc, ReplyChannel). RecallView's catch then moves the list to 'failed' before HISTORY_DEGRADED_MS, so the 'is slow to answer' status never renders and driveState's cue wait times out (state not reached). Whether a collection lands inside that 2 s window depends on main's GC schedule, which is why the miss moves between pending captures (slow / light-1x-reduced-motion in run 37443712731, slow-with-rows / light-1x-reduced-motion in run 37444948019) while the same states pass in every other variant. The fix parks every pending answer in globalThis.__historyDesign.parked so it stays reachable, and forces HeapProfiler.collectGarbage after each pending request reaches main, so a fixture that lets an answer be collected fails every pending capture instead of one by GC timing."
 
 /**
  * Replaces History's list, search and explicit-open handlers with fixtures driven by __historyDesign. A
@@ -393,8 +393,8 @@ export async function waitForHistoryDesignCue(page, { text, role = null, timeout
 }
 
 const HISTORY_DESIGN_CUE_BY_STATE = Object.freeze({
-  slow: Object.freeze({ text: 'OneDrive is slow to answer', role: 'status' }),
-  'slow-with-rows': Object.freeze({ text: 'OneDrive is slow to answer', role: 'status' }),
+  slow: Object.freeze({ text: 'is slow to answer', role: 'status' }),
+  'slow-with-rows': Object.freeze({ text: 'is slow to answer', role: 'status' }),
   failed: Object.freeze({ text: 'Could not load your meetings', role: 'alert' }),
   unavailable: Object.freeze({ text: 'could not be read right now', role: 'status' })
 })

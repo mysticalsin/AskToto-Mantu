@@ -170,6 +170,21 @@ describe('History list request (list-status)', () => {
     expect(degradedBanner('loading', [{ unavailable: true }])).toBeNull()
   })
 
+  it('names OneDrive only when the meetings folder is a OneDrive path', () => {
+    expect(degradedBanner('slow', [], '/tmp/asktoto/Métis Meetings')?.message).toBe(
+      'The meetings folder is slow to answer. Meetings appear here as soon as it does.'
+    )
+    expect(degradedBanner('failed', [], '/tmp/asktoto/Métis Meetings')?.message).toBe(
+      'Could not load your meetings. Check that the meetings folder is reachable, then retry.'
+    )
+    expect(degradedBanner('slow', [], null)?.message).not.toContain('OneDrive')
+    expect(degradedBanner('slow', [], 'C:\\Users\\a\\OneDrive\\Métis Meetings')?.message).toContain('OneDrive is slow')
+    expect(degradedBanner('failed', [], '/Users/a/Library/CloudStorage/OneDrive-Contoso/Métis Meetings')?.message).toContain(
+      'Check that OneDrive is reachable'
+    )
+    expect(degradedBanner('slow', [], '/Users/a/OneDrive - Contoso/Métis Meetings')?.message).toContain('OneDrive is slow')
+  })
+
   it('writes every banner without an em dash (user-facing copy rule)', () => {
     for (const banner of [degradedBanner('slow', []), degradedBanner('failed', []), degradedBanner('ready', [{ unavailable: true }])]) {
       expect(banner?.message).not.toContain('—')
