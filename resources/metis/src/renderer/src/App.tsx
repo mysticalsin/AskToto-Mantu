@@ -3265,6 +3265,8 @@ export function App(): JSX.Element {
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
                 capturing={capturing}
                 captureWaiting={captureWaiting}
+                noAudio={audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0}
+                readerOff={screenReader === 'off'}
                 onCapture={capture}
                 onOpenIntelligence={openIntelligenceDashboard}
                 onSpotlightRef={spotlightRef}

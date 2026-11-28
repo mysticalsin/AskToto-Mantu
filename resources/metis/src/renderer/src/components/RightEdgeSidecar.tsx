@@ -272,6 +272,15 @@ export function RightEdgeAnswerSummary({
   )
 }
 
+/** The empty dock. It does not invite a capture or a meeting this computer cannot do. */
+export function sidecarReadyLine(input: { busy: boolean; noAudio: boolean; readerOff: boolean }): string {
+  if (input.busy) return 'The answer will appear here.'
+  if (input.noAudio && input.readerOff) return 'Ask Métis a question.'
+  if (input.noAudio) return 'Ask Métis, or capture your screen.'
+  if (input.readerOff) return 'Ask Métis, or start a meeting.'
+  return 'Ask Métis, capture your screen, or start a meeting.'
+}
+
 /** Escape hides the dock whenever it can park, except while an IME composition owns the key (Escape
  *  cancels the composition there and must never hide the dock). */
 export function dockEscapeHides(event: { key: string; isComposing: boolean }, canClose: boolean): boolean {
@@ -291,6 +300,10 @@ export interface RightEdgeDockActions {
   capturing?: boolean
   /** Short reason a screen shot cannot be used yet. The Capture control stays. */
   captureWaiting?: string
+  /** Known only once the device list has arrived and both counts are zero. */
+  noAudio?: boolean
+  /** The screen reader is not on this computer. */
+  readerOff?: boolean
   onCapture?: () => void
   /** Opens the existing standalone Intelligence dashboard and reports an honest failure to the dock. */
   onOpenIntelligence?: () => Promise<{ ok: boolean; error?: string }>
@@ -336,6 +349,8 @@ export function RightEdgeSidecar({
   transcriptShown = false,
   capturing = false,
   captureWaiting,
+  noAudio = false,
+  readerOff = false,
   onCapture,
   onOpenIntelligence,
   onSpotlightRef,
@@ -527,7 +542,7 @@ export function RightEdgeSidecar({
                 </span>
                 <p>{busy ? 'Working on it…' : 'Ready when you are'}</p>
                 <span>
-                  {busy ? 'The answer will appear here.' : 'Ask Métis, capture your screen, or start a meeting.'}
+                  {sidecarReadyLine({ busy: !!busy, noAudio, readerOff })}
                 </span>
                 <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
                   {onChange
