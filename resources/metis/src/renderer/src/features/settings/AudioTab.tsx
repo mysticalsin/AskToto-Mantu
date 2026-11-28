@@ -102,6 +102,13 @@ export function preloadScreenControl(input: {
   }
 }
 
+/** Both devices are known to be missing, so the three Listen to choices cannot run. */
+export function listenToChoicesAbsent(devices: { input: number; output: number } | null): boolean {
+  return devices != null && devices.input === 0 && devices.output === 0
+}
+
+export const LISTEN_TO_ABSENT = 'No microphone or speaker was found, so there is no audio to choose.'
+
 /** The line under a Listen to choice. A missing device is named. A present device keeps the requirement. */
 export function audioChoiceLine(
   id: PublicSettings['audioSource'],
@@ -177,6 +184,9 @@ function AudioChoices({
 }): JSX.Element {
   const locked = settings.managedKeys.includes('audioSource')
   const devices = useAudioDeviceCounts()
+  if (listenToChoicesAbsent(devices)) {
+    return <p className="m-0 px-1 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">{LISTEN_TO_ABSENT}</p>
+  }
   const missing = (id: PublicSettings['audioSource']): boolean => {
     if (!devices) return false
     if (id === 'mic') return devices.input === 0
@@ -325,6 +335,7 @@ function MicPicker({
 
   const locked = settings.managedKeys.includes('micDeviceId')
   const noMic = devicesKnown && devices.length === 0
+  if (noMic) return <></>
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2">

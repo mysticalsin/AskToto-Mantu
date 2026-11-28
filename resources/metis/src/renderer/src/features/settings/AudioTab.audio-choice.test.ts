@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  LISTEN_TO_ABSENT,
   audioChoiceLine,
+  listenToChoicesAbsent,
   liveTranscriptDesc,
   spokenLanguageHint,
   autoAnswerDesc,
@@ -35,6 +37,16 @@ describe('Spoken language hint', () => {
   it('keeps the engine explanation when something can be heard', () => {
     expect(spokenLanguageHint('parakeet', false)).toContain('that meeting uses Whisper')
     expect(spokenLanguageHint('whisper', false)).toContain('including during a meeting')
+  })
+})
+
+describe('Listen to choices', () => {
+  it('hides the three choices only when both devices are known to be missing', () => {
+    expect(listenToChoicesAbsent(null)).toBe(false)
+    expect(listenToChoicesAbsent({ input: 1, output: 0 })).toBe(false)
+    expect(listenToChoicesAbsent({ input: 0, output: 1 })).toBe(false)
+    expect(listenToChoicesAbsent({ input: 0, output: 0 })).toBe(true)
+    expect(LISTEN_TO_ABSENT).toBe('No microphone or speaker was found, so there is no audio to choose.')
   })
 })
 
