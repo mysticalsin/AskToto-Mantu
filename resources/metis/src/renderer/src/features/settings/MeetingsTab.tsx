@@ -33,7 +33,7 @@ export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): 
 export function meetingsAlwaysSaved(noAudio: boolean): { title: string; body: string; marked: boolean } {
   if (noAudio) {
     return {
-      title: 'Meetings are always saved',
+      title: 'No meeting to save',
       body: 'No microphone or speaker was found, so there is no meeting to write to the folder above.',
       marked: false
     }

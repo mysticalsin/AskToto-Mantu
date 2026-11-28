@@ -37,10 +37,11 @@ describe('privacy disclosures stay on the section', () => {
 
   it('does not mark meetings as saved when this computer has no audio', () => {
     expect(meetingsAlwaysSaved(true)).toEqual({
-      title: 'Meetings are always saved',
+      title: 'No meeting to save',
       body: 'No microphone or speaker was found, so there is no meeting to write to the folder above.',
       marked: false
     })
+    expect(meetingsAlwaysSaved(true).title).not.toContain('always saved')
     expect(meetingsAlwaysSaved(false).marked).toBe(true)
     expect(meetingsAlwaysSaved(false).body).toContain('written to the folder above')
   })
