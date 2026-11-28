@@ -16,7 +16,6 @@ import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   pickReadyProvider,
   detectHint,
-  licenseErrorMessage,
   SETTINGS_CONTENT_SCROLL_CLASS,
   settingsScrollClipsOverflowX
 } from './Settings'
@@ -59,13 +58,13 @@ const source = sourceFiles
 
 describe('legacy licence activation errors', () => {
   it('explains a non-persistent device setup without blaming the network', () => {
-    const message = licenseErrorMessage('device_identity_unavailable')
+    const message = gateLicenseErrorMessage('device_identity_unavailable')
     expect(message).toMatch(/data folder.*writable/i)
     expect(message).not.toMatch(/server|network|machine id|license key/i)
   })
 
-  it('explains insecure server addresses and local device setup on every activation surface', () => {
-    for (const copy of [licenseErrorMessage, onboardingLicenseErrorMessage, gateLicenseErrorMessage]) {
+  it('explains insecure server addresses and local device setup on the surfaces that stay', () => {
+    for (const copy of [onboardingLicenseErrorMessage, gateLicenseErrorMessage]) {
       expect(copy('insecure_url')).toMatch(/HTTPS.*localhost.*HTTP/i)
       expect(copy('device_identity_unavailable')).toMatch(/data folder.*writable/i)
     }
