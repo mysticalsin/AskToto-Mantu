@@ -9,9 +9,13 @@ import { SuggestionCarousel, useSuggestionList } from './SuggestionCarousel'
 import { ackRefusalCopy, queueHealth } from './suggestion-copy'
 
 /** Calendar suggestions need Microsoft sign-in. Until that is known, the row keeps the ordinary sentence. */
-export function suggestionsDesc(calendarReady: boolean | null): string {
+export function suggestionsDesc(calendarReady: boolean | null, remembered?: number | null): string {
   if (calendarReady === false) {
-    return 'Off by default. It can use what you have asked Métis to remember. Calendar suggestions wait until Microsoft sign-in can read your calendar.'
+    const memory =
+      remembered === 0
+        ? 'Nothing is remembered yet.'
+        : 'It can use what you have asked Métis to remember.'
+    return `Off by default. ${memory} Calendar suggestions wait until Microsoft sign-in can read your calendar.`
   }
   return 'Off by default. When on, Métis reads your calendar and memory to suggest what to prepare.'
 }
@@ -29,6 +33,7 @@ export function SuggestionsSection({
   const [notice, setNotice] = useState('')
   const managed = (settings.managedKeys ?? []).includes('suggestionsEnabled')
   const [calendarReady, setCalendarReady] = useState<boolean | null>(null)
+  const [remembered, setRemembered] = useState<number | null>(null)
   useEffect(() => {
     let alive = true
     const read = window.toto?.authStatus
@@ -44,9 +49,26 @@ export function SuggestionsSection({
       alive = false
     }
   }, [])
+  useEffect(() => {
+    let alive = true
+    const read = window.toto?.userMemory?.list
+    if (typeof read !== 'function') return
+    void Promise.resolve(read())
+      .then((list) => {
+        if (!alive) return
+        const items = list && list.status === 'ok' && Array.isArray(list.items) ? list.items.length : null
+        setRemembered(items)
+      })
+      .catch(() => {
+        if (alive) setRemembered(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
   const health = source.list ? queueHealth(source.list) : null
   const calendarWaits = calendarReady === false
-  const desc = suggestionsDesc(calendarReady)
+  const desc = suggestionsDesc(calendarReady, remembered)
 
   const checkNow = (): void => {
     setChecking(true)
