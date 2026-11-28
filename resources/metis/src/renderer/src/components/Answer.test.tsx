@@ -163,6 +163,24 @@ describe('Answer stopped by the person (PE-2, PE-3)', () => {
     expect(html).toContain('Partial answer.')
   })
 
+  it('shows a missing screen reader as a status, not a failed answer', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="The screen reader is not on this computer."
+        onRetry={() => undefined}
+        onOpenSettings={() => undefined}
+      />
+    )
+    expect(html).toContain('data-answer-status')
+    expect(html).toContain('role="status"')
+    expect(html).toContain('The screen reader is not on this computer.')
+    expect(html).not.toContain('>Retry<')
+    expect(html).not.toContain('Open Settings')
+    expect(html).not.toContain('capture your screen')
+  })
+
   it('does not invite another capture when the screen reader is missing', () => {
     const html = renderToStaticMarkup(
       <Answer

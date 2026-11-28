@@ -53,8 +53,8 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
   return { key: m[1].toUpperCase(), rest: text.slice((m.index ?? 0) + m[0].length).replace(/^[\s:.-]*/, '') }
 }
 
-/** What fixes an error: a visit to Settings, or simply trying again. */
-type ErrorFix = 'settings' | 'retry' | 'dust'
+/** What fixes an error: a visit to Settings, or simply trying again. `none` has no action. */
+type ErrorFix = 'settings' | 'retry' | 'dust' | 'none'
 
 /** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
  *  states). The raw message is kept so it can sit behind a Details disclosure. */
@@ -83,6 +83,8 @@ function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
 /** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
  *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
 function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  // A missing reader is not a failed answer, and Settings cannot add one.
+  if (error === SCREEN_READER_ABSENT) return { sentence: error, detail: null, fix: 'none', setup: true }
   // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.
   if (/ is at its cap \(| is out of credit:| hit its usage limit| is rate-limited right now/.test(error))
     return { sentence: error, detail: null, fix: 'settings', setup: true }
@@ -574,7 +576,8 @@ export const Answer = memo(function Answer({
 
   if (error) {
     const { sentence, detail, fix, setup } = describeError(error)
-    const run = fix === 'dust' ? (onSignInDust ?? onOpenSettings) : fix === 'settings' ? onOpenSettings : onRetry
+    const run =
+      fix === 'none' ? undefined : fix === 'dust' ? (onSignInDust ?? onOpenSettings) : fix === 'settings' ? onOpenSettings : onRetry
     const actionLabel = fix === 'dust' ? (onSignInDust ? 'Sign in to Dust' : 'Open Settings')
       : fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
