@@ -20,6 +20,7 @@ describe('Auto-answer', () => {
     expect(src).toContain('Auto-answer. {autoAnswerDesc({ noMic, canDraft })}')
     expect(src).toContain('Show live transcript. {liveTranscriptDesc(true)}')
     expect(src).toContain('Show full transcript in review. {review.desc}')
+    expect(src).toContain('Instant suggestions. {instantNote}')
   })
 
   it('names one blocker, the microphone before the missing AI', () => {

@@ -800,7 +800,9 @@ export function AudioTab({
           />
         )}
         {instantNote ? (
-          <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{instantNote}</p>
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Instant suggestions. {instantNote}
+          </p>
         ) : (
           <ToggleRow
             label="Instant suggestions"
