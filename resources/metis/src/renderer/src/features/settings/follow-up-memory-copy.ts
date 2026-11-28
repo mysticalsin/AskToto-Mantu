@@ -5,7 +5,8 @@ export function keepChatsDesc(on: boolean): string {
 }
 
 /** Follow-up memory. A meeting's context is named only when this computer can hear one. */
-export function followUpMemoryDesc(noAudio: boolean): string {
+export function followUpMemoryDesc(noAudio: boolean | null): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   if (noAudio) {
     return "On by default. Follow-ups can use this chat's recent answers for 10 minutes, once an answer exists."
   }

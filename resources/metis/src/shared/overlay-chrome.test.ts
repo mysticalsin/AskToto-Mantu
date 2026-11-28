@@ -327,6 +327,8 @@ describe('overlay chrome modes', () => {
     expect(keepOnTopDesc(false)).toContain('during calls')
     expect(keepOnTopDesc(true)).not.toContain('during calls')
     expect(keepOnTopDesc(true)).toContain('floats over every app')
+    expect(keepOnTopDesc(null)).toBe('Checking whether a microphone or speaker is connected.')
+    expect(keepOnTopDesc(null)).not.toContain('during calls')
   })
 
   it('right-edge Settings copy says to move to the right edge, never the top', () => {

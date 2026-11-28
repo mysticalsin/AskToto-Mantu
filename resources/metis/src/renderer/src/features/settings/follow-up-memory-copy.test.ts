@@ -14,6 +14,8 @@ describe('follow-up memory copy', () => {
       "On by default. Follow-ups can use this chat's recent answers for 10 minutes, once an answer exists."
     )
     expect(text).not.toContain('live meeting')
+    expect(followUpMemoryDesc(null)).toBe('Checking whether a microphone or speaker is connected.')
+    expect(followUpMemoryDesc(null)).not.toContain('live meeting')
   })
 
   it('does not say a chat is saved while the switch is off', () => {

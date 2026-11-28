@@ -29,7 +29,8 @@ export const OVERLAY_LAYOUT_COPY: Record<OverlayLayout, { title: string; desc: s
 }
 
 /** Keep above other windows. With no meeting audio it does not use a call as the example. */
-export function keepOnTopDesc(noAudio: boolean): string {
+export function keepOnTopDesc(noAudio: boolean | null): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
   const off = 'Off: an ordinary window you can minimize from the taskbar.'
   if (noAudio) return `On: Métis floats over every app. ${off}`
   return `On: Métis floats over every app, like a copilot during calls. ${off}`

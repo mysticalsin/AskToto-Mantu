@@ -21,6 +21,8 @@ import * as suggestionCopy from '../features/suggestions/suggestion-copy'
 import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
 import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
+import { followUpMemoryDesc } from '../features/settings/follow-up-memory-copy'
+import { recordingConsentSectionDesc } from '../features/settings/consent-reminder-copy'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -370,7 +372,6 @@ describe('safety, consent and privacy copy is kept', () => {
   it.each([
     'never see it',
     'Private View',
-    'getting their consent is on you',
     'Nothing is sent or changed',
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
@@ -404,8 +405,12 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('Conversation memory says On is the default and meeting context is always kept', () => {
-    expect(privacy).toContain('On by default.')
-    expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
+    expect(followUpMemoryDesc(false)).toContain('During a live meeting, the meeting context is always kept.')
+    expect(followUpMemoryDesc(false)).toContain('On by default.')
+    expect(recordingConsentSectionDesc(false)).toContain('getting their consent is on you')
+    const waiting = privacy.includes('Checking whether a microphone or speaker is connected.')
+    const heard = privacy.includes('During a live meeting, the meeting context is always kept.')
+    expect(waiting || heard).toBe(true)
   })
 
   it('each push card says what it sends', () => {

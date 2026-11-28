@@ -178,7 +178,8 @@ export function Settings({
   // A moved tab id (the old 'calendar') is mapped before the saved pane is validated, so it never falls back.
   const initialTarget = resolveSettingsTab(initialTab)
   const audioDevices = useAudioDeviceCounts()
-  const noAudio = audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   const [tab, setTab] = useState<TabId>(
     () => initialTarget ?? resolveSettingsTab(readLastSettingsPane(SAVED_PANE_IDS)) ?? 'personalize'
   )

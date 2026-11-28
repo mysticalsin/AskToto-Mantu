@@ -42,5 +42,8 @@ describe('consent reminder copy', () => {
       'No microphone or speaker was found, so there is no consent reminder to show.'
     )
     expect(recordingConsentSectionDesc(true)).not.toContain('getting their consent')
+    expect(recordingAcknowledgement(null)).toBe('Checking whether a microphone or speaker is connected.')
+    expect(recordingConsentSectionDesc(null)).not.toContain('getting their consent')
+    expect(consentReminderDesc(null)).not.toContain('Listen starts')
   })
 })
