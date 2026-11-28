@@ -51,6 +51,12 @@ export async function confirmRetentionChange(
 const RECORDINGS_CAPTURE_OTHERS =
   "Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
 
+/** The delete-meetings line. An empty list does not say meetings are removed. */
+export function deleteMeetingsDesc(savedMeetings?: number | null): string {
+  if (savedMeetings === 0) return 'There is no saved meeting to delete.'
+  return 'Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.'
+}
+
 /** The danger-zone notice. With no audio, it does not say a recording is capturing anyone. */
 export function dangerZoneNotice(noAudio: boolean, savedMeetings?: number | null): string {
   if (noAudio && savedMeetings === 0) {
@@ -197,7 +203,7 @@ export function DangerZoneSection({
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete saved meetings</div>
           <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.
+            {deleteMeetingsDesc(savedMeetings)}
           </div>
         </div>
         <button

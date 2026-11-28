@@ -10,7 +10,7 @@ import {
   retentionDeleteConfirmation,
   retentionDeleteUnknownConfirmation
 } from './settings-confirmations'
-import { confirmRetentionChange, dangerZoneNotice, retentionLabel } from './DangerZoneSection'
+import { confirmRetentionChange, dangerZoneNotice, deleteMeetingsDesc, retentionLabel } from './DangerZoneSection'
 
 const ALL: [string, ConfirmActionInput][] = [
   ['log out', LOG_OUT_CONFIRMATION],
@@ -110,6 +110,8 @@ describe('danger zone notice', () => {
     expect(dangerZoneNotice(true, 0)).toContain('no saved meeting')
     expect(dangerZoneNotice(true, 0)).not.toContain('already stored')
     expect(dangerZoneNotice(true, 2)).toContain('already stored')
+    expect(deleteMeetingsDesc(0)).toBe('There is no saved meeting to delete.')
+    expect(deleteMeetingsDesc(2)).toContain('Permanently removes every saved meeting')
     expect(dangerZoneNotice(false)).toMatch(/other people's speech/)
   })
 })
