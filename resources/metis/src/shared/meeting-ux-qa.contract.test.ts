@@ -48,6 +48,7 @@ function view(state: CoachEdgeView['state'], over: Partial<CoachEdgeView> = {}):
     aiReady: null,
     harness: false,
     brief: { shown: false, loading: false, result: null },
+    context: null,
     ...over
   }
 }
