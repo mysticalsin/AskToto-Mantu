@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
+import { traceLoop, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -484,7 +484,7 @@ export async function writeSaved(
   encrypt: boolean,
   beforeReplace?: () => void
 ): Promise<void> {
-  let data: Buffer = await utf8Buffer(content)
+  let data: Buffer = await traceLoop('utf8-buffer', () => utf8Buffer(content))
   if (encrypt) {
     // encryptEnvelopeV2 always produces an ATKENC2-marked encrypted envelope — safeStorage path
     // when the keychain is available, AES-GCM file-backend path otherwise. Any error propagates

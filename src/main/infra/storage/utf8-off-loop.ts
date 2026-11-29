@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 
 /** Bytes decoded or encoded before the event loop gets another turn. */
@@ -5,6 +6,18 @@ const CHUNK = 8_192
 
 function yieldNow(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
+}
+
+export async function traceLoop<T>(label: string, body: () => Promise<T>): Promise<T> {
+  if (process.env.METIS_LOOP_DEBUG !== '1') return body()
+  const delay = monitorEventLoopDelay({ resolution: 10 })
+  delay.enable()
+  try {
+    return await body()
+  } finally {
+    delay.disable()
+    console.log('loop', label, (delay.max / 1e6).toFixed(1))
+  }
 }
 
 function textEnd(text: string, start: number): number {

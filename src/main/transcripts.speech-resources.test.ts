@@ -112,7 +112,7 @@ async function workload(): Promise<SaveMeeting> {
           words
         }
       })
-      if (lines.length % 8 === 0) await yieldImmediate()
+      await yieldImmediate()
     }
   }
   const parsed: TranscriptLine[] = []
@@ -120,7 +120,7 @@ async function workload(): Promise<SaveMeeting> {
     const line = TranscriptLineSchema.safeParse(lines[index])
     if (!line.success) throw new Error('Speech resource fixture did not match the transcript line schema.')
     parsed.push(line.data)
-    if (index % 2 === 1) await yieldImmediate()
+    await yieldImmediate()
   }
   const accepted = SaveMeetingSchema.parse({
     title: 'Synthetic declared four hour workload',
@@ -265,6 +265,7 @@ describe('actual declared speech persistence resource measurements', () => {
           })
         )
       }
+      process.env.METIS_LOOP_DEBUG = '1'
       delay.enable()
       const before = process.memoryUsage()
       const phaseMax: string[] = []
@@ -392,6 +393,7 @@ describe('actual declared speech persistence resource measurements', () => {
         writeFileSync(report, JSON.stringify({ schema: 2, workloadOnly: true, measurements }) + '\n', { mode: 0o600 })
       console.log('Declared speech workload measurements', JSON.stringify(metrics))
     } finally {
+      delete process.env.METIS_LOOP_DEBUG
       delay.disable()
       await rm(folder, { recursive: true, force: true })
     }
