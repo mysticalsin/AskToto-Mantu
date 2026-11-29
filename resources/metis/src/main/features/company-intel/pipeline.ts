@@ -24,7 +24,7 @@ import {
 } from '@shared/live-coach/company-intel'
 import { injectionLike } from '@shared/live-coach/sources'
 import { hostAllowed } from '../../net/egress-policy'
-import { sanitizeToolOutput } from '../custom-mcp/untrusted-output'
+import { sanitizeToolOutput } from '../custom-mcp'
 import { buildAdapters, publishersFrom, validContact, type IntelAdapter } from './adapters'
 import { bulletsFromReply, headlineBullets, type SummariseItem } from './compose'
 import { createGuardedHttp, type FetchLike } from './http'

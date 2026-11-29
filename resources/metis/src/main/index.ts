@@ -8796,7 +8796,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
           // MQA-062: check the session those flags claim, once per launch (a `claude logout` between runs).
-          restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json')); void verifyCliSessions()
+          await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json')); void verifyCliSessions()
         }
       })
       // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
@@ -8920,7 +8920,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         app.quit()
         return
       }
-      if (!app.isPackaged) loadDotEnv(app.getAppPath()) // dev convenience only; never read a stray .env in production
+      if (!app.isPackaged) await loadDotEnv(app.getAppPath()) // dev only; production never reads .env
       // Remove decrypted-transcript temp copies orphaned by a previous hard-kill after first show; the sweep
       // can touch the profile filesystem and first paint does not depend on it.
       bootWork.run('sweepStaleTempFiles', sweepStaleTempFiles)

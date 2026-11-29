@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { rm, stat } from 'node:fs/promises'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { ensureLogDir } from './infra/storage/log-dir'
 import {
   isObservabilityEvent,
   projectEvent,
@@ -45,7 +46,7 @@ if (isolatedLogDir) {
  */
 function withLogDir(file: string): string {
   try {
-    mkdirSync(dirname(file), { recursive: true })
+    ensureLogDir(dirname(file))
   } catch {
     /* logging is best-effort: electron-log reports the write failure itself */
   }

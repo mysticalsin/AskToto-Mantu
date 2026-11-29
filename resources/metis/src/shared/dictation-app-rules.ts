@@ -14,7 +14,7 @@ export const DICTATION_PASTE_APPS_MAX = 50
 export const DICTATION_PASTE_APP_MAX_CHARS = 120
 
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 
 /** A clean list: trimmed, no blanks, controls or oversize entries, de-duplicated ignoring case, capped. */
 export function normalizePasteApps(raw: unknown): string[] {

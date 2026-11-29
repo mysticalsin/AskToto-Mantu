@@ -37,6 +37,7 @@ import {
 } from '../features/dictation'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
+import { startRepeatingTimer } from '../infra/scheduler/repeating-timer'
 import type { ChordWatcherEvent } from './chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from './chord-wiring'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
@@ -234,10 +235,10 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   let voiceArmed = false
   let escapeHeld = false
   // While the press is pending the arm is renewed, so it is dropped only when the hold is confirmed or refused.
-  let keepAlive: ReturnType<typeof setInterval> | null = null
+  let stopKeepAliveTimer: (() => void) | null = null
   const stopKeepAlive = (): void => {
-    if (keepAlive) clearInterval(keepAlive)
-    keepAlive = null
+    stopKeepAliveTimer?.()
+    stopKeepAliveTimer = null
   }
   // The turn whose text was claimed with the window hidden and so revealed: its outcome notice is still shown after the
   // window became visible (the window shows an answer, not a failure it never saw). One turn, cleared at the next hold.
@@ -276,7 +277,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
           voiceArmed = true
           stopKeepAlive()
           let renewals = 0
-          keepAlive = setInterval(() => {
+          stopKeepAliveTimer = startRepeatingTimer(() => {
             if (renewals >= KEEP_ARM_MAX) {
               stopKeepAlive()
               capture.disarm?.()
