@@ -6,6 +6,8 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
 
+export { registerWindowControlsIpc } from './window-controls-ipc'
+
 export interface OverlayAirIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
   assertMainWindow: (event: IpcMainInvokeEvent) => void

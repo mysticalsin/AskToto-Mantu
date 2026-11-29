@@ -261,7 +261,7 @@ export const IPC = {
   windowRelaunch: 'window:relaunch',
   // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
   quitFlushDone: 'window:quitFlushDone',
-  windowMinimize: 'window:minimize',
+  windowMinimize: 'window:minimize', windowMinimizeOs: 'window:minimizeOs',
   // Vibe-Island auto-hide: pin the overlay to the top-center of its current display and re-arm the
   // resizeTo anchor there, so the peek strip / revealed bar grow downward from the top edge. Never
   // shows or focuses the window — a pure setBounds, so the user's foreground app keeps focus.
@@ -1038,7 +1038,7 @@ export const BaseSettingsSchema = z.object({
     .transform(foldCustomModes),
   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
   meetingNotifications: z.boolean().default(false),
-  teamsChatNotice: z.boolean().default(false), // Opt-in: posts one line in the Teams meeting chat, as the user, on Listen
+  meetingAutoRecord: z.boolean().default(false), teamsChatNotice: z.boolean().default(true),
   keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
@@ -1555,7 +1555,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
-  teamsChatNotice: false,
+  meetingAutoRecord: false, teamsChatNotice: true,
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,

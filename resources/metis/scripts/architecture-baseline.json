@@ -49,7 +49,7 @@
     "src/shared/data-disclosure.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 904,
+    "src/main/auth.ts": 897,
     "src/main/brain/corrections.ts": 1633,
     "src/main/brain/ingest.ts": 2716,
     "src/main/brain/publish.ts": 953,
@@ -57,15 +57,15 @@
     "src/main/cli.ts": 1649,
     "src/main/import-jobs.ts": 999,
     "src/main/index.ts": 9463,
-    "src/main/store.ts": 1379,
+    "src/main/store.ts": 1357,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 2385,
     "src/renderer/src/components/Bar.tsx": 941,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1093,
     "src/renderer/src/components/OnboardingExperience.tsx": 1440,
-    "src/renderer/src/components/RecallView.tsx": 929,
-    "src/renderer/src/components/Review.tsx": 1748,
+    "src/renderer/src/components/RecallView.tsx": 919,
+    "src/renderer/src/components/Review.tsx": 1742,
     "src/renderer/src/features/settings/AiSection.tsx": 1313,
     "src/renderer/src/features/settings/DustSetup.tsx": 865,
     "src/shared/ipc.ts": 2062
@@ -94,7 +94,7 @@
     "src/main/import-audio.ts": 2,
     "src/main/import-job-store.ts": 1,
     "src/main/import-magic.ts": 3,
-    "src/main/index.ts": 11,
+    "src/main/index.ts": 9,
     "src/main/infra/observability/stall-sampler.ts": 1,
     "src/main/infra/process/reaper.ts": 3,
     "src/main/infra/process/registry.ts": 3,
@@ -296,7 +296,7 @@
     "src/renderer/src/lib/listen.instant-start.contract.test.ts": 2,
     "src/renderer/src/lib/listen.pcm-format.contract.test.ts": 1,
     "src/renderer/src/lib/listen.test.ts": 1,
-    "src/renderer/src/lib/loopback-self-test.reasons.test.ts": 2,
+    "src/renderer/src/lib/loopback-self-test.reasons.test.ts": 1,
     "src/renderer/src/lib/no-native-dialogs.test.ts": 4,
     "src/renderer/src/lib/onboarding-appearance.test.ts": 5,
     "src/renderer/src/lib/onboarding-boot.test.ts": 8,
@@ -341,7 +341,7 @@
     "src/shared/sso-onboarding.profile-name.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 98
+    "src/main/index.ts": 95
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,
