@@ -165,12 +165,12 @@ describe('LiveCoachMount cue and states', () => {
   it('says the transcript is unavailable once and does not claim to be listening', () => {
     const out = html({ coach: coachOf({ status: 'paused-transcript' }) })
     expect(count(out, 'Coach paused: transcript unavailable.')).toBe(1)
-    expect(out).not.toContain('I will speak up')
+    expect(out).not.toContain(LIVE_COACH_COPY.idle)
   })
 
   it('does not claim to be listening while paused by the user or by quiet mode', () => {
     for (const status of ['paused-user', 'paused-quiet'] as const) {
-      expect(html({ coach: coachOf({ status }) }), status).not.toContain('I will speak up')
+      expect(html({ coach: coachOf({ status }) }), status).not.toContain(LIVE_COACH_COPY.idle)
     }
   })
 
@@ -200,7 +200,8 @@ describe('LiveCoachMount cue and states', () => {
   })
 
   it('shows the idle line when on with no cue', () => {
-    expect(html()).toContain('Listening. I will speak up only when it helps.')
+    expect(html()).toContain(LIVE_COACH_COPY.idle)
+    expect(LIVE_COACH_COPY.idle).toBe('Listening. Context shows here when there is something worth knowing.')
   })
 })
 
