@@ -231,14 +231,14 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
       pending.push(parsed.data)
       if (pending.length === lineOffLoopBatch || index + cursor === rows.length - 1) {
         noteTurn('')
+        await yieldForTurn(true)
         await commit()
         noteTurn('jy')
-      } else await yieldNow()
+      } else await yieldForTurn(process.platform === 'win32')
     }
   }
   return state.out
 }
-
 function safeJson(value: unknown): string {
   return JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 }

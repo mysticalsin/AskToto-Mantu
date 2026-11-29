@@ -214,8 +214,8 @@ export async function estimatedBytesOffLoop(
       await yieldNow()
       continue
     }
-    // Four steps, not sixteen: a sixteen-step batch was a 30ms Windows turn.
-    if (++batch === 4) {
+    // Two steps: four steps were a 21ms Windows turn.
+    if (++batch === 2) {
       batch = 0
       noteTurn('ey')
       await yieldForTurn(true)
