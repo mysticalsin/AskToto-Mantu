@@ -112,6 +112,39 @@ describe('feedback outbox', () => {
     expect(await files(userData)).not.toContain(`${dropId}.bin`)
   })
 
+  it('clamps a retry hint that is too small, not a number, or longer than an hour', async () => {
+    const { userData, outbox } = await box()
+    const now = 1_700_000_000_000
+    const hour = 60 * 60 * 1000
+    const zeroId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1'
+    const hugeId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2'
+    const nanId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3'
+    const infId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4'
+    const negId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5'
+    await outbox.enqueue(payload(zeroId, 'zero'), now)
+    await outbox.enqueue(payload(hugeId, 'huge'), now)
+    await outbox.enqueue(payload(nanId, 'nan'), now)
+    await outbox.enqueue(payload(infId, 'inf'), now)
+    await outbox.enqueue(payload(negId, 'neg'), now)
+    await outbox.drain(async (body) => {
+      const hint: Record<string, number> = {
+        [zeroId]: 0,
+        [hugeId]: 48 * hour,
+        [nanId]: Number.NaN,
+        [infId]: Number.POSITIVE_INFINITY,
+        [negId]: -5
+      }
+      return { ok: false, status: 429, retryAfterMs: hint[body.reportId] }
+    }, now)
+    const read = async (id: string) =>
+      JSON.parse(open(await readFile(join(userData, 'feedback-outbox', `${id}.bin`)))) as { nextAttemptAt: number }
+    expect((await read(zeroId)).nextAttemptAt).toBe(now + 1_000)
+    expect((await read(hugeId)).nextAttemptAt).toBe(now + hour)
+    expect((await read(infId)).nextAttemptAt).toBe(now + hour)
+    expect((await read(nanId)).nextAttemptAt).toBe(now + backoffForAttempt(1))
+    expect((await read(negId)).nextAttemptAt).toBe(now + backoffForAttempt(1))
+  })
+
   it('drops the oldest, a 15-day-old report, a revoked report, and a screenshot without encryption', async () => {
     const now = 1_700_000_000_000
     const capped = await box()

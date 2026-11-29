@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { enqueueOperatorItem, loadQueueState, purgeOperatorQueue } from './operator-queue'
 import { configureOperatorReportingPolicy } from './operator-reporting-policy'
 import { nextAskRoute } from '@shared/ask-routing'
+import { readModuleSource } from '../test-helpers/module-source'
 
 vi.mock('electron', () => ({ app: { getVersion: () => '1.8.2', getPath: () => '/tmp' } }))
 const durableMachineId = vi.hoisted(() => vi.fn((): string | null => 'machine-test'))
@@ -213,6 +214,20 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     })
     expect(t).toEqual({ url: 'https://operator.test', secret: 'ingest-secret' })
     expect(JSON.stringify(t)).not.toMatch(/sk-ant|sk-|ANTHROPIC/)
+  })
+
+  it('returns no ask transport when IT has turned reporting off', () => {
+    configureOperatorReportingPolicy({ readAdmin: () => '{"operatorReporting":false}' })
+    expect(
+      operatorAskTransport({
+        operatorUrl: 'https://operator.test',
+        operatorIngestSecret: 'ingest-secret'
+      })
+    ).toBeNull()
+    const text = readModuleSource(__dirname, './operator-ingest').text
+    const start = text.indexOf('export function operatorAskTransport')
+    const end = text.indexOf('export async function confirmOperatorLicenseConnection')
+    expect(text.slice(start, end)).toMatch(/if \(!operatorReportingAllowed\(\)\) return null/)
   })
 
   it('uses the pasted licence to connect without requiring a separate shared secret', () => {

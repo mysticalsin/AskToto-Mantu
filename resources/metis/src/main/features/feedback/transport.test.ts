@@ -68,4 +68,53 @@ describe('feedback transport', () => {
     )
     expect(network).toMatchObject({ ok: false, network: true })
   })
+
+  it('clamps retry hints into one second through one hour', async () => {
+    const hour = 60 * 60 * 1000
+    const send = (retryAfterMs: unknown) =>
+      sendFeedback(
+        payload,
+        { url: 'https://operator.example', secret: 's', deviceId: 'd' },
+        fetchMock(429, { retryAfterMs }) as unknown as typeof fetch
+      )
+    expect(await send(0)).toMatchObject({ ok: false, status: 429, retryAfterMs: 1_000 })
+    expect(await send(999)).toMatchObject({ retryAfterMs: 1_000 })
+    expect(await send(1_000)).toMatchObject({ retryAfterMs: 1_000 })
+    expect(await send(2_500)).toMatchObject({ retryAfterMs: 2_500 })
+    expect(await send(hour)).toMatchObject({ retryAfterMs: hour })
+    expect(await send(hour + 1)).toMatchObject({ retryAfterMs: hour })
+    expect(await send(48 * hour)).toMatchObject({ retryAfterMs: hour })
+    const infinite = vi.fn(async () => {
+      return { ok: false, status: 429, json: async () => ({ retryAfterMs: Infinity }) } as Response
+    })
+    expect(
+      await sendFeedback(
+        payload,
+        { url: 'https://operator.example', secret: 's', deviceId: 'd' },
+        infinite as unknown as typeof fetch
+      )
+    ).toMatchObject({ retryAfterMs: hour })
+    expect((await send(-5)).retryAfterMs).toBeUndefined()
+    expect((await send('soon')).retryAfterMs).toBeUndefined()
+    const notANumber = vi.fn(async () => {
+      return { ok: false, status: 429, json: async () => ({ retryAfterMs: Number.NaN }) } as Response
+    })
+    expect(
+      (
+        await sendFeedback(
+          payload,
+          { url: 'https://operator.example', secret: 's', deviceId: 'd' },
+          notANumber as unknown as typeof fetch
+        )
+      ).retryAfterMs
+    ).toBeUndefined()
+    const broken = vi.fn(async () => new Response('not-json', { status: 429 }))
+    const malformed = await sendFeedback(
+      payload,
+      { url: 'https://operator.example', secret: 's', deviceId: 'd' },
+      broken as unknown as typeof fetch
+    )
+    expect(malformed).toMatchObject({ ok: false, status: 429 })
+    expect(malformed.retryAfterMs).toBeUndefined()
+  })
 })
