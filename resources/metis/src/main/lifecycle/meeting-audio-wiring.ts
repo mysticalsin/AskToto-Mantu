@@ -3,6 +3,7 @@ import { meetingAudioBase } from '../features/meetings/meeting-audio-root'
 import { removeMeetingAudioOnQuit } from '../features/meetings/meeting-audio-quit'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import { applyTermCorrector, compileTermCorrector } from '@shared/asr-term-corrector'
+import { applyTranscriptPostPass } from '@shared/transcript-post-pass'
 import { collapseRepeatedPhrase, isNonSpeechLine } from '@shared/transcript-filter'
 import { createCarefulPassPowerReader } from '../careful-pass-power-reader'
 import { createCarefulPassService, type CarefulPassService } from '../features/meetings/careful-pass-service'
@@ -126,8 +127,10 @@ export function bootstrapMeetingAudio(
           osLocale: hostLocale()
         })
       ),
-    clean: (text) =>
-      !text || isNonSpeechLine(text) ? '' : applyTermCorrector(corrector, collapseRepeatedPhrase(text)),
+    clean: (text) => {
+      if (!text || isNonSpeechLine(text)) return ''
+      return applyTranscriptPostPass(applyTermCorrector(corrector, collapseRepeatedPhrase(text)))
+    },
     modelReady: () => parakeetModelReady(),
     readPower: createCarefulPassPowerReader()
   })

@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
 import { resolveFrenchLanguageHint } from '../../src/shared/asr-decode-bias'
 import { applyTermCorrector, BUILTIN_TERMS, compileTermCorrector } from '../../src/shared/asr-term-corrector'
+import { applyTranscriptPostPass } from '../../src/shared/transcript-post-pass'
 import { collapseRepeatedPhrase, isNonSpeechLine } from '../../src/shared/transcript-filter'
 import { isSilentChunk } from '../../src/main/silence-gate'
 import { CAREFUL_WINDOW_SEC, runCarefulPass } from '../../src/main/careful-pass-runner'
@@ -78,7 +79,7 @@ function modelFiles(dir: string) {
 
 function clean(text: string): string {
   if (!text || isNonSpeechLine(text)) return ''
-  return applyTermCorrector(corrector, collapseRepeatedPhrase(text))
+  return applyTranscriptPostPass(applyTermCorrector(corrector, collapseRepeatedPhrase(text)))
 }
 
 export async function warmup(modelDir: string): Promise<void> {
