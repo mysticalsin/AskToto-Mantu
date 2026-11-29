@@ -139,6 +139,7 @@ import {
   readSettingsAtAuthorityBoundary,
   migrateSettingsFileOnBoot
 } from './store'
+import { keyTailMap } from './api-key-tails'
 import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
@@ -2494,13 +2495,12 @@ function publicSettings(): PublicSettings {
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
     backgroundScreenReady: screenPreprocess.canRun(),
-    // Live sidecar process state (distinct from localReady's eligibility check) — drives the Local AI
-    // card's status line only. localRuntimeState is the precise tri-state (stopped/starting/running/
-    // unavailable) so the card can distinguish a normal idle stop from a session-long 'unavailable'
-    // lockout; localRuntimeRunning is kept for existing boolean consumers.
+    // Live sidecar state for the Local AI card: stopped, starting, running, or unavailable.
+    // localRuntimeRunning stays for callers that only need the boolean.
+    // A session-long unavailable lockout clears only when the app relaunches.
     localRuntimeRunning: localRuntime.isRunning(),
     localRuntimeState: localRuntime.getState(),
-    hasKeys: hasKeysMap(),
+    hasKeys: hasKeysMap(), keyTails: keyTailMap(),
     ...encryptionView(),
     resolvedMeetingsFolder: withoutVerbatimPrefix(resolveMeetingsFolder(s)),
     managedKeys: getLockedKeys(),

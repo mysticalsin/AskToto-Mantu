@@ -20,7 +20,6 @@ import {
   migrateRetiredModelMap,
   providerBaseUrl,
   requiresUserBaseUrl,
-  resolveModel,
   type ProviderId
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
@@ -55,8 +54,7 @@ import { parseEgressAllowlist } from './net/egress-policy'
 // bytecodePlugin). These SDKs are already eager-loaded by the streaming modules (llm/anthropic|dust|openai),
 // so this adds no startup cost; it just makes the key-test + Dust-agent-list paths bytecode-safe.
 import { createDustApi, scrubDustLogText } from './llm/dust-client'
-import Anthropic from '@anthropic-ai/sdk'
-import OpenAI from 'openai'
+import { probeApiKey, scrubKey } from './api-key-probe'
 import { stripProxyFaultMarker } from './llm/retry'
 import { applyOverlayMigrations } from '@shared/overlay-chrome'
 import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
@@ -1005,50 +1003,27 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
       // ping that ignored `view` used to succeed while the picker (and later asks) saw no agents.
       const listed = await fetchDustAgentList(trimmed, settings)
       if (!listed.ok) return { ok: false, error: listed.error }
-    } else if (def.kind === 'anthropic') {
-      const client = new Anthropic({ apiKey: trimmed })
-      await client.messages.create({
-        model: def.fastModel || def.defaultModel,
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'hi' }]
-      })
     } else {
       const baseURL = providerBaseUrl(provider, settings)
       if (requiresUserBaseUrl(provider) && !baseURL) {
-        return {
-          ok: false,
-          error:
-            provider === 'cloudflare'
-              ? 'Cloudflare needs your Worker URL in Advanced settings first.'
-              : 'Custom provider requires a base URL in Advanced settings.'
-        }
+        const missing =
+          provider === 'cloudflare'
+            ? 'Cloudflare needs your Worker URL in Advanced settings first.'
+            : 'Custom provider requires a base URL in Advanced settings.'
+        return { ok: false, error: missing }
       }
-      // Precedence must match the real ask flow (resolveModelTier / resolveModel in providers.ts): a
-      // user's Advanced Base-model override wins over the built-in fastModel, so Test never reports
-      // "valid" on a model the app won't actually use. Custom has no built-in model at all — for it,
-      // this resolves to the user's chosen model id, or '' (the test is meaningless without one).
-      const model = resolveModel(provider, settings.providerModels, true)
-      if (!model) {
-        return { ok: false, error: 'Set a model id in Advanced first, then test.' }
+      // No prompt leaves this machine. The probe picks the call that actually reads the key.
+      const probed = await probeApiKey({ provider, key: trimmed, baseUrl: baseURL })
+      if (!probed.ok) {
+        return { ok: false, error: stripProxyFaultMarker(probed.error || 'Could not verify this key.') }
       }
-      const client = new OpenAI({ apiKey: trimmed, baseURL: baseURL || undefined })
-      // OpenAI o-series reasoning models (o1/o3/o4…) reject `max_tokens` — they require
-      // `max_completion_tokens` instead. Mirrors the isOSeries branch in llm/openai.ts's real
-      // streaming path so Test doesn't 400 on a valid key just because the resolved model is o-series.
-      const isOSeries = /(^|\/)o\d/i.test(model)
-      await client.chat.completions.create({
-        model,
-        ...(isOSeries ? { max_completion_tokens: 1 } : { max_tokens: 1 }),
-        messages: [{ role: 'user', content: 'hi' }]
-      })
     }
     return { ok: true }
   } catch (e) {
     // Strip the gateway's operator-fault marker: it is routing plumbing for the ask path (see
-    // llm/retry.ts), and this string goes straight onto the Settings → Test button. The SENTENCE is
-    // exactly what the user should see here — a proxy whose account token is dead is worth saying
-    // plainly — but "[metis-proxy-config]" in front of it is noise they cannot act on.
-    const msg = stripProxyFaultMarker(e instanceof Error ? e.message : String(e))
+    // llm/retry.ts), and this string goes straight onto the Settings key status. The sentence is
+    // what the user should see. "[metis-proxy-config]" in front of it is noise they cannot act on.
+    const msg = scrubKey(stripProxyFaultMarker(e instanceof Error ? e.message : String(e)), trimmed)
     return { ok: false, error: msg }
   }
 }

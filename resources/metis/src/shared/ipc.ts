@@ -1450,10 +1450,10 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
    *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
   localRuntimeRunning: z.boolean().default(false),
-  /** Precise sidecar state: tells a normal idle 'stopped' from a session-long 'unavailable' lockout (restart
-   *  budget exhausted, cleared only by relaunch). */
+  /** Sidecar state: idle 'stopped', or 'unavailable' until the app is relaunched. */
   localRuntimeState: z.enum(['stopped', 'starting', 'running', 'unavailable']).default('stopped'),
   hasKeys: z.record(z.string(), z.boolean()),
+  keyTails: z.record(z.string(), z.string().regex(/^[A-Za-z0-9_-]{4}$/)).optional(),
   hasEncryption: z.boolean(),
   masterKeyInKeychain: z.boolean().default(false),
   resolvedMeetingsFolder: z.string(),
