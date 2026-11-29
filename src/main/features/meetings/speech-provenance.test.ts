@@ -59,6 +59,7 @@ describe('bounded meeting speech codec', () => {
           ...speech,
           segment: {
             ...speech.segment,
+            text: 'Next line <tag>, "quote"',
             index: speech.segment.index + 1,
             stream: { ...speech.segment.stream, track: 'microphone' }
           }

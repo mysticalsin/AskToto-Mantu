@@ -74,7 +74,7 @@ export async function formatTranscriptWithClocksOffLoop(
   let prevLang: string | undefined
   for (const [index, line] of lines.entries()) {
     prevLang = appendTranscriptLine(parts, line, index, clocks, prevLang)
-    if (index % 24 === 23) await new Promise<void>((resolve) => setImmediate(resolve))
+    if (index % 4 === 3) await new Promise<void>((resolve) => setImmediate(resolve))
   }
   return joinOffLoop(parts, '\n\n')
 }
@@ -82,8 +82,8 @@ export async function formatTranscriptWithClocksOffLoop(
 async function joinOffLoop(parts: string[], separator: string): Promise<string> {
   if (parts.length === 0) return ''
   const groups: string[] = []
-  for (let index = 0; index < parts.length; index += 16) {
-    groups.push(parts.slice(index, index + 16).join(separator))
+  for (let index = 0; index < parts.length; index += 8) {
+    groups.push(parts.slice(index, index + 8).join(separator))
     await new Promise<void>((resolve) => setImmediate(resolve))
   }
   let out = groups[0] ?? ''

@@ -11,6 +11,7 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
+import { setImmediate } from 'node:timers'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -478,13 +479,37 @@ export function isEncryptedFile(path: string): boolean {
 /** Atomic write; encrypts at rest when `encrypt` is true. Cleans up temp on failure.
  *  Exported for the brain store (src/main/brain/) so derived knowledge files share the exact same
  *  at-rest encryption semantics as the transcripts they're built from. */
+async function utf8Buffer(content: string): Promise<Buffer> {
+  if (content.length <= 8_192) return Buffer.from(content, 'utf8')
+  const parts: Buffer[] = []
+  for (let index = 0; index < content.length; ) {
+    let end = Math.min(content.length, index + 8_192)
+    if (end < content.length) {
+      const tail = content.charCodeAt(end - 1)
+      if (tail >= 0xd800 && tail <= 0xdbff) end--
+      if (end <= index) end = Math.min(content.length, index + 8_192)
+    }
+    parts.push(Buffer.from(content.slice(index, end), 'utf8'))
+    index = end
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  const data = Buffer.allocUnsafe(parts.reduce((sum, part) => sum + part.length, 0))
+  let offset = 0
+  for (const part of parts) {
+    part.copy(data, offset)
+    offset += part.length
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  return data
+}
+
 export async function writeSaved(
   file: string,
   content: string,
   encrypt: boolean,
   beforeReplace?: () => void
 ): Promise<void> {
-  let data: Buffer = Buffer.from(content, 'utf8')
+  let data: Buffer = await utf8Buffer(content)
   if (encrypt) {
     // encryptEnvelopeV2 always produces an ATKENC2-marked encrypted envelope — safeStorage path
     // when the keychain is available, AES-GCM file-backend path otherwise. Any error propagates

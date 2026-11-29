@@ -121,11 +121,95 @@ function yieldNow(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
+/** One turn stays inside this many characters. A surrogate pair is never split, so UTF-8 lengths still add up. */
+const LOOP_CHUNK = 8_192
+
+function textSliceEnd(text: string, start: number): number {
+  let end = Math.min(text.length, start + LOOP_CHUNK)
+  if (end < text.length && end > start) {
+    const tail = text.charCodeAt(end - 1)
+    if (tail >= 0xd800 && tail <= 0xdbff) end--
+  }
+  if (end <= start) end = Math.min(text.length, start + LOOP_CHUNK)
+  return end
+}
+
+async function hashOffLoop(text: string): Promise<string> {
+  if (text.length <= LOOP_CHUNK) return hash(text)
+  const digest = createHash('sha256')
+  for (let index = 0; index < text.length; ) {
+    const end = textSliceEnd(text, index)
+    digest.update(text.slice(index, end))
+    index = end
+    await yieldNow()
+  }
+  return digest.digest('hex')
+}
+
+async function sameText(left: string, right: string): Promise<boolean> {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; ) {
+    const end = textSliceEnd(left, index)
+    if (left.slice(index, end) !== right.slice(index, end)) return false
+    index = end
+    await yieldNow()
+  }
+  return true
+}
+
+async function utf8Bytes(text: string): Promise<number> {
+  return utf8BytesRange(text, 0, text.length)
+}
+
+async function utf8BytesRange(text: string, start: number, end: number): Promise<number> {
+  if (end - start <= LOOP_CHUNK) return bytes(text.slice(start, end))
+  let size = 0
+  for (let index = start; index < end; ) {
+    const piece = Math.min(end, textSliceEnd(text, index))
+    size += bytes(text.slice(index, piece))
+    index = piece
+    await yieldNow()
+  }
+  return size
+}
+
+async function stripCarriageReturns(text: string): Promise<string> {
+  for (let index = 0; index < text.length; ) {
+    const end = textSliceEnd(text, index)
+    if (!text.slice(index, end).includes('\r')) {
+      index = end
+      if (index < text.length) await yieldNow()
+      continue
+    }
+    const parts: string[] = []
+    for (let cursor = 0; cursor < text.length; ) {
+      let piece = textSliceEnd(text, cursor)
+      if (piece < text.length && text[piece - 1] === '\r') piece--
+      if (piece <= cursor) piece = textSliceEnd(text, cursor)
+      parts.push(text.slice(cursor, piece).replaceAll('\r\n', '\n'))
+      cursor = piece
+      await yieldNow()
+    }
+    return joinOffLoop(parts, '')
+  }
+  return text
+}
+
+async function jsonClockArray(clocks: readonly string[]): Promise<string> {
+  const parts = ['[']
+  for (let index = 0; index < clocks.length; index++) {
+    parts.push((index === 0 ? '' : ',') + JSON.stringify(clocks[index]))
+    if (index % 64 === 63) await yieldNow()
+  }
+  parts.push(']')
+  return joinOffLoop(parts, '')
+}
+
 async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLimits): Promise<TranscriptLine[]> {
   const state = beginCanonical(input, limits)
   for (const raw of input as unknown[]) {
     acceptCanonicalLine(state, raw, limits)
-    if (state.out.length % 4 === 0) await yieldNow()
+    await yieldNow()
   }
   return state.out
 }
@@ -133,8 +217,8 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
 async function joinOffLoop(parts: readonly string[], separator: string): Promise<string> {
   if (parts.length === 0) return ''
   const groups: string[] = []
-  for (let index = 0; index < parts.length; index += 16) {
-    groups.push(parts.slice(index, index + 16).join(separator))
+  for (let index = 0; index < parts.length; index += 8) {
+    groups.push(parts.slice(index, index + 8).join(separator))
     await yieldNow()
   }
   let out = groups[0] ?? ''
@@ -216,17 +300,16 @@ export async function encodeSpeechTranscriptOffLoop(
         if (index % 64 === 63) await yieldNow()
       }
     }
-    const transcript = escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, clocks)).replaceAll(
-      '\r\n',
-      '\n'
-    )
+    const formatted = await formatTranscriptWithClocksOffLoop(lines, clocks)
+    const transcript = await stripCarriageReturns(escapeSpeechMarkers(formatted))
     const serialized: string[] = []
     for (let index = 0; index < lines.length; index++) {
       serialized.push(safeJson(lines[index]))
-      if (index % 16 === 15) await yieldNow()
+      await yieldNow()
     }
-    const prefix = `{"version":1,"clocks":${safeJson(clocks)},"lines":[`
-    const suffix = `],"transcriptSha256":"${hash(transcript)}"}`
+    const clocksJson = clocks.length > 64 ? await jsonClockArray(clocks) : safeJson(clocks)
+    const prefix = `{"version":1,"clocks":${clocksJson},"lines":[`
+    const suffix = `],"transcriptSha256":"${await hashOffLoop(transcript)}"}`
     let total = bytes(prefix) + bytes(suffix) + Math.max(0, serialized.length - 1)
     for (let index = 0; index < serialized.length; index++) {
       total += bytes(serialized[index])
@@ -286,8 +369,134 @@ function frame(
   }
 }
 
+const PROVENANCE_PREFIX = '<!-- metis-speech-provenance:'
+const PROVENANCE_END_LINE = '<!-- /metis-speech-provenance -->'
+const TRANSCRIPT_BEGIN_LINE = '<!-- metis-speech-transcript:v1 -->'
+const TRANSCRIPT_END_LINE = '<!-- /metis-speech-transcript -->'
+
+function lineIs(text: string, start: number, end: number, exact: string): boolean {
+  return end - start === exact.length && text.startsWith(exact, start)
+}
+
+function lineIsProvenanceBegin(text: string, start: number, end: number): boolean {
+  const length = end - start
+  if (length > 512 || length < PROVENANCE_PREFIX.length + 4) return false
+  if (!text.startsWith(PROVENANCE_PREFIX, start) || !text.startsWith(' -->', end - 4)) return false
+  const middle = text.slice(start + PROVENANCE_PREFIX.length, end - 4)
+  return !/[\r\n>]/.test(middle)
+}
+
+async function countReservedMarkers(text: string): Promise<number> {
+  let count = 0
+  let index = 0
+  let sinceYield = 0
+  while (index < text.length) {
+    if (text.startsWith('<!--', index)) {
+      let cursor = index + 4
+      while (cursor < text.length && /\s/.test(text[cursor])) {
+        cursor++
+        if (++sinceYield >= LOOP_CHUNK) {
+          await yieldNow()
+          sinceYield = 0
+        }
+      }
+      if (text[cursor] === '/') cursor++
+      if (text.startsWith('metis-speech-', cursor)) {
+        count++
+        index = cursor + 'metis-speech-'.length
+        continue
+      }
+    }
+    index++
+    if (++sinceYield >= LOOP_CHUNK) {
+      await yieldNow()
+      sinceYield = 0
+    }
+  }
+  return count
+}
+
+/** Same spans as frame(). A multi-megabyte private line is never copied just to see that it is not a marker. */
+async function frameOffLoop(
+  text: string
+): Promise<
+  | { ok: true; normalized: string; begin?: Span; end?: Span; transcriptBegin?: Span; transcriptEnd?: Span }
+  | { ok: false; reason: 'FRAME_AMBIGUOUS' }
+> {
+  const normalized = await stripCarriageReturns(text)
+  const begin: Span[] = []
+  const end: Span[] = []
+  const transcriptBegin: Span[] = []
+  const transcriptEnd: Span[] = []
+  let offset = 0
+  while (offset <= normalized.length) {
+    let cursor = offset
+    let newline = -1
+    while (cursor < normalized.length) {
+      const windowEnd = Math.min(normalized.length, cursor + LOOP_CHUNK)
+      const at = normalized.slice(cursor, windowEnd).indexOf('\n')
+      if (at >= 0) {
+        newline = cursor + at
+        break
+      }
+      cursor = windowEnd
+      await yieldNow()
+    }
+    const lineEnd = newline < 0 ? normalized.length : newline
+    if (lineEnd - offset <= 512) {
+      if (lineIsProvenanceBegin(normalized, offset, lineEnd)) begin.push({ start: offset, end: lineEnd })
+      else if (lineIs(normalized, offset, lineEnd, PROVENANCE_END_LINE)) end.push({ start: offset, end: lineEnd })
+      else if (lineIs(normalized, offset, lineEnd, TRANSCRIPT_BEGIN_LINE))
+        transcriptBegin.push({ start: offset, end: lineEnd })
+      else if (lineIs(normalized, offset, lineEnd, TRANSCRIPT_END_LINE))
+        transcriptEnd.push({ start: offset, end: lineEnd })
+    }
+    if (newline < 0) break
+    offset = newline + 1
+    await yieldNow()
+  }
+  const reserved = await countReservedMarkers(normalized)
+  if (reserved !== begin.length + end.length + transcriptBegin.length + transcriptEnd.length)
+    return { ok: false, reason: 'FRAME_AMBIGUOUS' }
+  if (
+    begin.length > 1 ||
+    end.length > 1 ||
+    transcriptBegin.length > 1 ||
+    transcriptEnd.length > 1 ||
+    (end.length && !begin.length) ||
+    (begin.length && end.length && begin[0].end >= end[0].start) ||
+    transcriptBegin.length !== transcriptEnd.length ||
+    (transcriptBegin.length &&
+      (transcriptBegin[0].end >= transcriptEnd[0].start || !begin.length || transcriptEnd[0].end > begin[0].start))
+  )
+    return { ok: false, reason: 'FRAME_AMBIGUOUS' }
+  return {
+    ok: true,
+    normalized,
+    begin: begin[0],
+    end: end[0],
+    transcriptBegin: transcriptBegin[0],
+    transcriptEnd: transcriptEnd[0]
+  }
+}
+
 export function projectMeetingSpeech(text: string): SpeechProjection {
   const located = frame(text)
+  if (!located.ok) return located
+  if (!located.begin) return { ok: true, publicMarkdown: text }
+  const privateEnd = located.end ? located.end.end : located.normalized.length
+  let publicMarkdown = located.normalized.slice(0, located.begin.start) + located.normalized.slice(privateEnd)
+  if (located.transcriptBegin && located.transcriptEnd)
+    publicMarkdown = publicMarkdown
+      .replace(SPEECH_TRANSCRIPT_BEGIN + '\n', '')
+      .replace('\n' + SPEECH_TRANSCRIPT_END, '')
+  return { ok: true, publicMarkdown }
+}
+
+/** Same public bytes as projectMeetingSpeech. Marker search yields so a saved meeting does not freeze the loop. */
+export async function projectMeetingSpeechOffLoop(text: string): Promise<SpeechProjection> {
+  if (text.length <= LOOP_CHUNK) return projectMeetingSpeech(text)
+  const located = await frameOffLoop(text)
   if (!located.ok) return located
   if (!located.begin) return { ok: true, publicMarkdown: text }
   const privateEnd = located.end ? located.end.end : located.normalized.length
@@ -414,8 +623,8 @@ async function parseJsonArrayOffLoop(text: string, start: number): Promise<{ val
   }
 }
 
-async function parseSpeechPayloadOffLoop(payloadText: string): Promise<Record<string, unknown>> {
-  let index = skipWs(payloadText, 0)
+async function parseSpeechPayloadOffLoop(payloadText: string, start = 0): Promise<Record<string, unknown>> {
+  let index = skipWs(payloadText, start)
   if (payloadText[index] !== '{') throw new Error('object')
   index++
   const result: Record<string, unknown> = {}
@@ -461,9 +670,9 @@ export async function decodeMeetingSpeechOffLoop(
   limits?: SpeechProvenanceLimits
 ): Promise<SpeechDecoded> {
   if (!text.includes('metis-speech-')) return decodeMeetingSpeech(text, limits)
-  const projected = projectMeetingSpeech(text)
+  const projected = await projectMeetingSpeechOffLoop(text)
   if (!projected.ok) return projected
-  const located = frame(text)
+  const located = await frameOffLoop(text)
   if (!located.ok) return located
   if (!located.begin) return { ...projected, status: 'absent' }
   const unavailable = { ...projected, status: 'unavailable' as const }
@@ -471,10 +680,12 @@ export async function decodeMeetingSpeechOffLoop(
   try {
     trustedLimits(limits)
     if (located.normalized.slice(located.begin.start, located.begin.end) !== PRIVATE_BEGIN) return unavailable
-    const payloadText = located.normalized.slice(located.begin.end, located.end.start).trim()
-    if (bytes(payloadText) > limits.maxPayloadBytes) return unavailable
+    const payloadStart = skipWs(located.normalized, located.begin.end)
+    let payloadEnd = located.end.start
+    while (payloadEnd > payloadStart && located.normalized.charCodeAt(payloadEnd - 1) <= 32) payloadEnd--
+    if ((await utf8BytesRange(located.normalized, payloadStart, payloadEnd)) > limits.maxPayloadBytes) return unavailable
     await yieldNow()
-    const payload = await parseSpeechPayloadOffLoop(payloadText)
+    const payload = await parseSpeechPayloadOffLoop(located.normalized, payloadStart)
     if (
       Object.keys(payload).sort().join(',') !== 'clocks,lines,transcriptSha256,version' ||
       payload.version !== 1 ||
@@ -489,10 +700,11 @@ export async function decodeMeetingSpeechOffLoop(
     const lines = await canonicalLinesOffLoop(payload.lines, limits)
     if (!lines.some((line) => line.speech)) return unavailable
     const transcript = located.normalized.slice(located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
-    const canonical = escapeSpeechMarkers(
-      await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[])
-    ).replaceAll('\r\n', '\n')
-    if (canonical !== transcript || hash(transcript) !== payload.transcriptSha256) return unavailable
+    const canonical = await stripCarriageReturns(
+      escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[]))
+    )
+    if (!(await sameText(canonical, transcript)) || (await hashOffLoop(transcript)) !== payload.transcriptSha256)
+      return unavailable
     return { ...projected, status: 'valid', lines, clocks: payload.clocks as string[] }
   } catch {
     return unavailable
