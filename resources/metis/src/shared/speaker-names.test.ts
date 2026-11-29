@@ -13,6 +13,7 @@ import {
   remapTranscriptSpeakerNames,
   sessionLabelFromCloudCluster,
   sessionSpeakerLabels,
+  systemSpeakerFeed,
   transcriptDisplayName,
   unknownSpeakerLabel
 } from './speaker-names'
@@ -137,6 +138,36 @@ describe('applyConfirmedSpeakerNames', () => {
   })
 })
 
+describe('systemSpeakerFeed', () => {
+  it('prefers a roster name, then the cluster, then an honest notice', () => {
+    expect(systemSpeakerFeed({ name: 'Speaker 1', displayName: '  Nia Moss  ' }, false)).toEqual({
+      kind: 'name',
+      name: 'Nia Moss'
+    })
+    expect(systemSpeakerFeed({ name: 'Speaker 2', displayName: 'Speaker separation is warming up' }, false)).toEqual({
+      kind: 'name',
+      name: 'Speaker 2'
+    })
+    expect(systemSpeakerFeed({ name: 'Speaker 1', displayName: 4 as unknown as string }, true)).toEqual({
+      kind: 'name',
+      name: 'Speaker 1'
+    })
+    expect(systemSpeakerFeed(null, true)).toEqual({
+      kind: 'notice',
+      name: 'Speaker separation is warming up',
+      separation: 'warming'
+    })
+    expect(systemSpeakerFeed({ name: '   ' }, false)).toEqual({
+      kind: 'notice',
+      name: 'Speaker separation unavailable',
+      separation: 'unavailable'
+    })
+    expect(transcriptDisplayName({ speaker: 'them', name: 'Speaker separation unavailable' })).toBe(
+      'Speaker separation unavailable'
+    )
+  })
+})
+
 describe('canUpgradeSpeakerLabel', () => {
   it('allows empty, Speaker N, and Unknown speaker N', () => {
     expect(canUpgradeSpeakerLabel(undefined)).toBe(true)
@@ -148,6 +179,8 @@ describe('canUpgradeSpeakerLabel', () => {
   it('never upgrades a confirmed person name', () => {
     expect(canUpgradeSpeakerLabel('Ada Lovelace')).toBe(false)
     expect(canUpgradeSpeakerLabel('Metis Maintainers')).toBe(false)
+    expect(canUpgradeSpeakerLabel('Speaker separation is warming up')).toBe(true)
+    expect(canUpgradeSpeakerLabel('Speaker separation unavailable')).toBe(true)
   })
 })
 

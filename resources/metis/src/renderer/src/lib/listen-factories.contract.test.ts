@@ -350,6 +350,49 @@ describe('decode pump partial windows and echo captions', () => {
     expect(host.dropProvisionalSpeaker).not.toHaveBeenCalled()
   })
 
+  it('applies the same label promise and does not embed a warming line again', async () => {
+    const host = livePumpHost('parakeet')
+    host.commitLine = vi.fn(() => 90)
+    host.attachSpeakerName = vi.fn()
+    host.dropCommittedLine = vi.fn()
+    const audio = Float32Array.from([0.2, 0.2, 0.2])
+    let resolveLabel: (value: { name: string; displayName?: string }) => void = () => undefined
+    const pending = new Promise<{ name: string; displayName?: string }>((resolve) => {
+      resolveLabel = resolve
+    })
+    const parakeetFeed = vi.fn(async () => ({
+      text: 'hello',
+      name: 'Speaker separation is warming up',
+      separation: 'warming' as const,
+      pending
+    }))
+    const speakerEmbed = vi.fn(async () => ({ name: 'Speaker 9' }))
+    ;(globalThis as { window?: unknown }).window = { toto: { parakeetFeed, speakerEmbed } }
+    const decode = createListenDecodePump(() => host)
+    host.queue.current.push({ audio, speaker: 'them', partial: false, startedAt: 44 })
+    decode.pump()
+    await vi.waitFor(() =>
+      expect(host.commitLine).toHaveBeenCalledWith('hello', 'them', 'Speaker separation is warming up', false)
+    )
+    expect(speakerEmbed).not.toHaveBeenCalled()
+    resolveLabel({ name: 'Speaker 2', displayName: 'Nia Moss' })
+    await vi.waitFor(() => expect(host.attachSpeakerName).toHaveBeenCalledWith(90, 'Nia Moss'))
+    expect(speakerEmbed).not.toHaveBeenCalled()
+
+    host.attachSpeakerName.mockClear()
+    speakerEmbed.mockClear()
+    parakeetFeed.mockResolvedValueOnce({
+      text: 'echoed',
+      echo: true,
+      name: 'Speaker separation is warming up'
+    })
+    host.queue.current.push({ audio, speaker: 'them', partial: false, startedAt: 45 })
+    decode.pump()
+    await vi.waitFor(() => expect(host.busy.current).toBe(false))
+    expect(speakerEmbed).not.toHaveBeenCalled()
+    expect(host.attachSpeakerName).not.toHaveBeenCalled()
+  })
+
   it('does not drop a provisional caption when the Parakeet feed rejects', async () => {
     const host = livePumpHost('parakeet')
     const audio = Float32Array.from([0.2, 0.2, 0.2])

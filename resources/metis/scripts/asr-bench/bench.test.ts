@@ -8,7 +8,9 @@ import { assertDuration, cafeBed, ensureLevel, mixAtSnr, pinkNoise, rms } from '
 import { encodeOpus, generationBlock } from './make-corpus.mjs'
 import { filesReady, modelLabel, resolveModelDir } from './model-dir.mjs'
 import { characterErrorRate, normalizeTranscript, wordConfusions, wordErrorRate } from './normalize.mjs'
-import { aaSpread, assertReportHasNoHome, buildReport, percentile, scoreClip } from './report.mjs'
+import { createSpeakerClusterer } from '../../src/main/speaker-cluster'
+import { aaSpread, assertReportHasNoHome, buildReport, percentile, renderMarkdown, scoreClip } from './report.mjs'
+import { clusterLabels, diarizationErrorRate, fixtureDiarization } from './diarize.mjs'
 import { decodeOpus, formatSpread, loadManifest, runBench, withTimeout } from './run.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -133,6 +135,126 @@ describe('asr bench scoring', () => {
     expect(filesReady(here)).toBe(false)
     expect(() => resolveModelDir('/', {})).toThrow(/ASKTOTO_ASR_MODEL_DIR/)
     expect(modelLabel('/packs/sherpa-onnx-demo/1')).toBe('sherpa-onnx-demo')
+  })
+
+  it('reports diarization error for three fixture voices and an A/A spread', () => {
+    const manifest = JSON.parse(
+      readFileSync(join(here, '../../test-fixtures/asr-bench/manifest.json'), 'utf8')
+    ) as { clips: { id: string; voice?: string }[] }
+    const voices: { id: string; voice: string }[] = []
+    const seen = new Set<string>()
+    for (const clip of manifest.clips) {
+      if (!clip.voice || seen.has(clip.voice)) continue
+      seen.add(clip.voice)
+      voices.push({ id: clip.id, voice: clip.voice })
+      if (voices.length === 3) break
+    }
+    expect(voices).toHaveLength(3)
+    expect(new Set(voices.map((clip) => clip.voice)).size).toBe(3)
+    const embeddings = voices.map((_, index) => {
+      const row = new Float32Array(voices.length)
+      row[index] = 1
+      return row
+    })
+    const clusterer = createSpeakerClusterer()
+    expect(clusterLabels(embeddings)).toEqual(embeddings.map((row) => clusterer.assign(row).label))
+    const rows = [{ ...scoreClip('one two', 'one two'), id: 'a', category: 'clean-en', reference: 'one two' }]
+    const report = buildReport({ rows, model: 'parakeet', aa: aaSpread(rows, rows), speakers: voices })
+    const der = report.diarization
+    if (!der) throw new Error('missing diarization')
+    expect(der.voices).toEqual(voices.map((clip) => clip.voice))
+    expect(der.separatedDer).toBeNull()
+    expect(der.unavailable).toBe(true)
+    expect(der.collapsedDer).toBeCloseTo(2 / 3)
+    expect(renderMarkdown(report)).toMatch(/Diarization unavailable/)
+    expect(renderMarkdown(report)).not.toMatch(/Diarization error 0\.00%/)
+    expect(() => diarizationErrorRate(['a'], ['a', 'b'])).toThrow(/aligned/)
+    expect(() => fixtureDiarization([{ voice: 'only' }])).toThrow(/at least two/)
+  })
+
+  it('adds diarization to a bench run that has two fixture voices', async () => {
+    const pcm = Float32Array.from([0.1, -0.1, 0.1])
+    const clip = (id: string, voice: string) => ({ id, voice, category: 'clean-en', reference: 'hi', pcm })
+    const { report } = await runBench({
+      clips: [clip('a', 'alpha'), clip('b', 'beta')],
+      transcribe: async () => 'hi'
+    })
+    const der = report.diarization
+    if (!der) throw new Error('missing diarization')
+    expect(der.voices).toEqual(['alpha', 'beta'])
+    expect(der.separatedDer).toBeNull()
+    expect(der.unavailable).toBe(true)
+    expect(der.collapsedDer).toBeCloseTo(0.5)
+    expect(renderMarkdown(report)).toMatch(/Diarization unavailable/)
+    expect(renderMarkdown(report)).not.toMatch(/Diarization error 0\.00%/)
+  })
+
+  it('scores separated error from each clip PCM and refuses a zero that ignores the audio', async () => {
+    const shared = Float32Array.from([0.25, -0.1, 0.25, -0.1])
+    const other = Float32Array.from([0.9, 0.2, -0.4, 0.1])
+    const clip = (id: string, voice: string, pcm: Float32Array) => ({
+      id,
+      voice,
+      category: 'clean-en',
+      reference: 'one two',
+      pcm
+    })
+    const clips = [clip('a', 'alpha', shared), clip('b', 'beta', Float32Array.from(shared)), clip('c', 'gamma', other)]
+    const seen: number[][] = []
+    const { report } = await runBench({
+      clips,
+      transcribe: async () => 'one two',
+      embed: async (pcm: Float32Array) => {
+        seen.push(Array.from(pcm))
+        return Float32Array.from(pcm)
+      }
+    })
+    expect(seen).toEqual(clips.map((item) => Array.from(item.pcm)))
+    const der = report.diarization
+    if (!der) throw new Error('missing diarization')
+    expect(der.unavailable).toBe(false)
+    expect(der.separatedDer).not.toBe(0)
+    expect(der.separatedDer).toBeCloseTo(1 / 3)
+    expect(der.collapsedDer).toBeCloseTo(2 / 3)
+    expect(der.aaSpread).toBe(0)
+    expect(renderMarkdown(report)).toMatch(/Diarization error 33\.33%/)
+    expect(renderMarkdown(report)).not.toMatch(/Diarization unavailable/)
+  })
+
+  it('marks diarization unavailable when the embedding call fails or returns nothing', async () => {
+    const pcm = Float32Array.from([0.2, -0.2, 0.2])
+    const clip = (id: string, voice: string) => ({ id, voice, category: 'clean-en', reference: 'hi', pcm })
+    const failed = await runBench({
+      clips: [clip('a', 'alpha'), clip('b', 'beta')],
+      transcribe: async () => 'hi',
+      embed: async () => {
+        throw new Error(process.platform === 'win32' ? 'win model missing' : 'mac model missing')
+      }
+    })
+    expect(failed.report.diarization?.separatedDer).toBeNull()
+    expect(failed.report.diarization?.unavailable).toBe(true)
+    expect(failed.report.diarization?.collapsedDer).toBeCloseTo(0.5)
+    expect(failed.report.overall.clips).toBe(2)
+    const empty = await runBench({
+      clips: [clip('c', 'alpha'), clip('d', 'beta'), clip('e', 'gamma')],
+      transcribe: async () => 'hi',
+      embed: async () => null
+    })
+    expect(empty.report.diarization?.separatedDer).toBeNull()
+    expect(empty.report.diarization?.unavailable).toBe(true)
+    expect(empty.report.diarization?.collapsedDer).toBeCloseTo(2 / 3)
+    expect(renderMarkdown(empty.report)).toMatch(/Diarization unavailable/)
+    expect(renderMarkdown(empty.report)).not.toMatch(/Diarization error 0\.00%/)
+  })
+
+  it('caps a ninth orthogonal voice the same way as the live clusterer', () => {
+    const wide = Array.from({ length: 9 }, (_, index) => {
+      const row = new Float32Array(9)
+      row[index] = 1
+      return row
+    })
+    const clusterer = createSpeakerClusterer()
+    expect(clusterLabels(wide)).toEqual(wide.map((row) => clusterer.assign(row).label))
   })
 
   it('calls the product decoder pieces and keeps fixtures synthetic', () => {
