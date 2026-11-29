@@ -2,3 +2,5 @@
 # overridden here: a global rule would renormalize files the desktop build pins on purpose.
 /*.md text eol=lf
 /.claude/** text eol=lf
+/specs/** text eol=lf
+/.specify/**/*.md text eol=lf

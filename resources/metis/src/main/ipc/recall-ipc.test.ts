@@ -45,7 +45,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   }
 })
 vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
-vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain }))
+vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain, FORGOTTEN_FILE: 'forgotten.json' }))
 vi.mock('../memory-partition/memory-access', () => ({
   memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
   onMemoryPartitionChange: mocks.onMemoryPartitionChange
