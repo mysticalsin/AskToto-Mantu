@@ -181,6 +181,12 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     else if (a === 'spotlight-ref') guardReviewNav(spotlightRef)
     else if (a === 'settings') {
       guardReviewNav(openSettingsDefault)
+    } else if (a === 'home') {
+      // The stored shortcut id stays `home` so an existing accelerator still works. It opens History.
+      guardReviewNav(() => {
+        setView('history')
+        setCollapsed(false)
+      })
     } else if (a === 'agenda') {
       // Re-homed from the dropped Bar button to the tray → open the agenda panel.
       guardReviewNav(() => {

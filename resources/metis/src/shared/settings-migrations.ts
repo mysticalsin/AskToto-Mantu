@@ -22,7 +22,7 @@ import { withoutRetiredCommandShortcut } from './retired-command-shortcut'
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 7
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 8
 
 export interface SettingsMigration {
   readonly id: string
@@ -120,6 +120,15 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     from: 6,
     to: 7,
     up: (raw) => withoutRetiredCommandShortcut(raw)
+  },
+  // The Home window is gone. Drop only its remembered bounds. A file that never had them is unchanged,
+  // so boot does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-home-bounds',
+    from: 7,
+    to: 8,
+    up: (raw) => withoutStoredKey(raw, 'homeBoundsByDisplay'),
+    removes: ['homeBoundsByDisplay']
   }
 ]
 

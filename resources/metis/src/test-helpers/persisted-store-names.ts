@@ -161,6 +161,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     skip('a file inside the support bundle the owner previews and exports')
   ],
   ['features/export/diagnostics-bundle.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
+  ['features/history-merge/ask-attachments.ts::ask-attachment-names.json', store('conversations')],
   ['features/meetings/main-save-receipts.ts::receipts.v1.json', store('transcript-receipts')],
   ['features/context-grants/snapshot-io.ts::${id}.sealed', store('context-snapshots')],
   ['features/meetings/live-meeting-journal.ts::meeting-journal', store('meeting-journal')],

@@ -2,7 +2,7 @@
 
 **Area id**: `OVERLAY` · **Status**: Draft · **Last updated**: 2026-11-12
 **Code** (under `resources/metis/`): `src/main/index.ts` (window, hotkeys, tray, cursor watch), `src/main/island/`,
-`src/main/features/overlay-state/`, `src/main/features/home/`, `src/main/windows/`, `src/main/boot-tray.ts`,
+`src/main/features/overlay-state/`, `src/main/windows/`, `src/main/boot-tray.ts`,
 `src/shared/overlay-chrome.ts`, `src/shared/overlay-placement.ts`, `src/shared/overlay-orb.ts`,
 `src/shared/window-layering.ts`, `src/shared/ipc.ts` (`DEFAULT_SHORTCUTS`), `src/renderer/src/components/Bar.tsx`,
 `ControlPill.tsx`, `OverlayPeek.tsx` · **UI rules**: `resources/metis/DESIGN.md` (Chrome, Island Y, Hover / leave,
@@ -71,15 +71,14 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
   move only vertically and remember the position per display.
 - **OVERLAY-FR-20** (macOS): `Command+Control+Escape` MUST request a graceful quit of Métis and cannot be rebound.
 - **OVERLAY-FR-21**: The tray / menu-bar item MUST offer Show / Hide, Settings, Start / Stop Listening (named for the
-  action it performs now), Today's agenda, New, Open Home, Copy diagnostics summary, Restart Métis window (disabled
+  action it performs now), Today's agenda, New, History, Copy diagnostics summary, Restart Métis window (disabled
   while capturing), Force Quit and Quit, with current shortcut labels. Clicking the item itself MUST open Settings.
 - **OVERLAY-FR-22**: The overlay MUST open on the display under the pointer. After a display is removed, it MUST move
   to the top edge of the nearest remaining work area; after resume, unlock, a display change or a Spaces change it
   MUST restore its position, always-on-top and capture protection, but MUST NOT re-show a window the user hid or
   re-enable a protection the user turned off.
-- **OVERLAY-FR-23**: Home MUST be one ordinary (not always-on-top) window opened from the Home shortcut or the tray;
-  every entry point opens or focuses the same window, it opens on the pointer's display and it does not open before
-  onboarding is done.
+- **OVERLAY-FR-23**: The History shortcut and the tray History item MUST open History inside the overlay. They
+  MUST NOT open a second window. History does not open before onboarding is done.
 
 ## Acceptance criteria
 
@@ -103,7 +102,7 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | OVERLAY-AC-16 | Listen is active | Tray menu is built | The item reads "Stop Listening" | test `resources/metis/src/main/boot-tray.test.ts` |
 | OVERLAY-AC-17 | Overlay visible, layout Bar | User presses the show/hide shortcut twice | It hides, then reveals with the ask input focused | by hand |
 | OVERLAY-AC-18 | Top-center Hide or Island | User presses a move shortcut | The overlay does not move | by hand |
-| OVERLAY-AC-19 | Onboarding not done | Home shortcut is pressed | Home does not open | test `resources/metis/src/main/features/home/home-runtime.test.ts` |
+| OVERLAY-AC-19 | Onboarding not done | History shortcut is pressed | History does not open | useGlobalHotkeys.test.ts |
 
 ## Out of scope
 

@@ -24,7 +24,6 @@ export type NativeWindowId =
   | 'import-decoder'
   | 'recap-pdf'
   | 'task-browser'
-  | 'home'
   | 'connector-confirm'
   | 'coach'
   | 'dictation-hud'
@@ -109,17 +108,6 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     appearsInCaptureWhenUnprotected: true
   },
   {
-    // G51: the Home window. A normal titled window (no always-on-top), hidden from capture by the setting.
-    id: 'home',
-    site: { module: 'windows/home-window', variable: 'win' },
-    composited: true,
-    contentProtection: 'follows-setting',
-    alwaysOnTop: null,
-    relativeLevel: null,
-    appearsInCaptureWhenProtected: false,
-    appearsInCaptureWhenUnprotected: true
-  },
-  {
     // G97: connector confirm sits above the coach (relativeLevel 3) and follows the capture setting.
     id: 'connector-confirm',
     site: { module: 'windows/connector-confirm-window', variable: 'win' },
@@ -189,7 +177,6 @@ export type UiSurfaceId =
   | 'review-and-history'
   | 'intelligence-dashboard'
   | 'permission-guide'
-  | 'home-workspace'
   | 'connector-confirm-card'
   | 'coach-edge'
 
@@ -213,7 +200,6 @@ export const UI_SURFACE_HOST: Readonly<Record<UiSurfaceId, NativeWindowId>> = {
   'review-and-history': 'overlay',
   'intelligence-dashboard': 'intelligence',
   'permission-guide': 'permission-helper',
-  'home-workspace': 'home',
   // G97: the connector confirm card is drawn only in its own window, never in the overlay script could reach.
   'connector-confirm-card': 'connector-confirm',
   'coach-edge': 'coach'

@@ -16,7 +16,6 @@ const MODULES = [
   'windows/permission-helper-window',
   'windows/annotation-window',
   'windows/task-browser-window',
-  'windows/home-window',
   'windows/connector-confirm-window',
   'windows/coach-window',
   'windows/dictation-hud-window'

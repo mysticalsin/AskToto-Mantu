@@ -1,0 +1,87 @@
+/**
+ * Copies sealed asks into the meetings folder the first time history is read, then skips a repeat.
+ * A failure here never blanks the meeting list. The sealed store is not opened for deletion.
+ */
+import { join } from 'node:path'
+import { storageAt } from '../../infra/storage/meetings-storage'
+import { getSettings } from '../../store'
+import { decodeSavedMeetingAsync, ensureMeetingsFolder, writeSaved } from '../../transcripts'
+import {
+  askAttachmentGeneration,
+  clearNotedAttachments,
+  hasPendingAskAttachments,
+  hydrateAskAttachments
+} from './ask-attachments'
+import type { LoadedAsks } from './ask-source'
+import { settleAskMigration } from './migrate-asks'
+
+const ASK_FILE = /^ask-c_[0-9a-f]{32}\.md$/
+
+type LoadAsks = (hint: { fingerprint: string; pending: boolean }) => Promise<LoadedAsks | null>
+
+let loadAsks: LoadAsks | null = null
+let fingerprint = ''
+let depth = 0
+
+export function installAskHistorySource(next: LoadAsks | null): void {
+  loadAsks = next
+  fingerprint = ''
+}
+
+async function readAsk(folder: string, name: string): Promise<string | null> {
+  if (!ASK_FILE.test(name)) return null
+  try {
+    const raw = await storageAt(folder).read(name)
+    if (raw.status !== 'ok') return null
+    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, name))
+    return decoded.ok && decoded.text ? decoded.text : null
+  } catch {
+    return null
+  }
+}
+
+async function migrateNow(): Promise<void> {
+  const load = loadAsks
+  if (!load) return
+  await hydrateAskAttachments()
+  const pending = hasPendingAskAttachments()
+  const notedAt = askAttachmentGeneration()
+  const loaded = await load({ fingerprint, pending })
+  if (!loaded || loaded.skipped) return
+  const settings = getSettings()
+  const folder = ensureMeetingsFolder(settings)
+  const encrypt = settings.encryptTranscripts === true
+  const listing = await storageAt(folder).list('')
+  if (listing.status !== 'ok') return
+  const names = listing.names.filter((name) => ASK_FILE.test(name))
+  const files = await Promise.all(names.map(async (name) => ({ name, text: await readAsk(folder, name) })))
+  const settled = await settleAskMigration(loaded.asks, pending, fingerprint, {
+    files,
+    async write(name, document) {
+      if (!ASK_FILE.test(name)) throw new Error('ask file name refused')
+      await writeSaved(join(folder, name), document, encrypt)
+    },
+    read: (name) => readAsk(folder, name)
+  })
+  if (settled.clear && loaded.fingerprint && askAttachmentGeneration() === notedAt) {
+    fingerprint = loaded.fingerprint
+    const times = loaded.asks.map((ask) => ask.updatedAt)
+    const newest = times.length ? Math.max(...times) : 0
+    const clearComposer = times.filter((time) => time === newest).length === 1
+    clearNotedAttachments(
+      loaded.asks.map((ask) => ask.id),
+      clearComposer
+    )
+  }
+}
+
+/** History list and search await this. Re-entering from the conversation service's meeting lookup returns at once. */
+export function migrateAsksIfInstalled(): Promise<void> {
+  if (!loadAsks || depth > 0) return Promise.resolve()
+  depth += 1
+  return migrateNow()
+    .catch(() => undefined)
+    .finally(() => {
+      depth -= 1
+    })
+}

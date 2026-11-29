@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
 import { createMemoryKeyring, type DictationKeyCustody } from '../features/dictation'
+import { foldMemoryIntoBrain } from '../features/history-merge/memory-brain'
+import { syncUserMemoryNotes } from '../features/history-merge/memory-notes-io'
 import { createUserMemory, createUserMemoryStore, installUserMemory, type UserMemory } from '../features/user-memory'
 import {
   generateContentKey,
@@ -46,12 +48,15 @@ function activePartition(): string | null {
  */
 export function bootstrapUserMemory(deps: UserMemoryWiringDeps): UserMemory {
   const root = join(deps.userDataPath(), 'user-memory')
-  const store = createUserMemoryStore({
-    rootDir: () => root,
-    keyring: createMemoryKeyring({ keyPath: join(root, 'key.v1'), keys: deps.keys ?? DEFAULT_KEYS }),
-    partition: deps.partition ?? activePartition,
-    now: Date.now
-  })
+  const store = foldMemoryIntoBrain(
+    createUserMemoryStore({
+      rootDir: () => root,
+      keyring: createMemoryKeyring({ keyPath: join(root, 'key.v1'), keys: deps.keys ?? DEFAULT_KEYS }),
+      partition: deps.partition ?? activePartition,
+      now: Date.now
+    }),
+    { sync: syncUserMemoryNotes }
+  )
   const memory = createUserMemory(store)
   registerUserMemoryIpc({
     ipcMain: deps.ipcMain,
