@@ -178,6 +178,8 @@ async function withinOutputBytes(text: string, maxOutputBytes: number): Promise<
   return traceLoop('out-bytes', async () => {
     const known = await byteLengthRange(text, 0, text.length)
     if (known !== undefined) return known <= maxOutputBytes
+    // `length` does not flatten. Four bytes per code unit covers UTF-8, so a long rope is not read.
+    if (text.length > 8_192) return text.length * 4 <= maxOutputBytes
     return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
   })
 }

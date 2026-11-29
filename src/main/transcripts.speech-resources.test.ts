@@ -273,6 +273,26 @@ describe('actual declared speech persistence resource measurements', () => {
         )
       }
       process.env.METIS_LOOP_DEBUG = '1'
+      await new Promise<void>((resolve) => {
+        let settled = false
+        const finish = (): void => {
+          if (settled) return
+          settled = true
+          warmGc.disconnect()
+          resolve()
+        }
+        const warmGc = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            const kind = (entry as { detail?: { kind?: number } }).detail?.kind ?? 0
+            if ((kind & 4) !== 0) finish()
+          }
+        })
+        warmGc.observe({ entryTypes: ['gc'] })
+        const junk: string[] = []
+        for (let round = 0; round < 8; round++) junk.push('x'.repeat(4 * 1024 * 1024))
+        junk.length = 0
+        setTimeout(finish, 200)
+      })
       delay.enable()
       const before = process.memoryUsage()
       const phaseMax: string[] = []
