@@ -136,4 +136,12 @@ describe('G56 interview quality bar', () => {
   it('has no em dash in the new copy', () => {
     for (const text of texts) expect(text).not.toContain('—')
   })
+
+  it('creates the default assistants without a team slide', () => {
+    const scene = texts[0]
+    expect(scene).toContain('createDefaultAssistants')
+    expect(scene).toContain('startedRef.current = false')
+    expect(scene).not.toContain('Not now')
+    expect(scene).not.toMatch(/Here[’']s your team/)
+  })
 })

@@ -179,24 +179,40 @@ function sceneProblems(scene: string): string[] {
         '.onboard-interview-chip',
         '[data-testid="coach-edge-preview"]',
         '[data-setup-scene] .glass-strong',
-        '.onboard-coach-choice'
+        '.onboard-coach-choice',
+        '.overlay-chrome-diagram',
+        '.onboard-appearance-preview__bar'
       ].join(',')
     )
   ]
-  for (const label of ['Turn on later', 'Turn on now']) {
-    const choice = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === label)
-    if (choice && alphaOf(choice) < 0.92) problems.push(`${scene}: ${label} alpha ${alphaOf(choice)}`)
+  const darkPurple = (el: Element): boolean => {
+    const match = /rgba?\(([^)]+)\)/.exec(getComputedStyle(el).backgroundColor)
+    if (!match) return false
+    const parts = match[1].split(',').map((part) => Number(part.trim()))
+    const alpha = parts.length < 4 || Number.isNaN(parts[3]) ? 1 : parts[3]
+    if (alpha < 0.45) return false
+    const red = parts[0] ?? 0
+    const green = parts[1] ?? 0
+    const blue = parts[2] ?? 0
+    return blue > green && red < 120 && blue > 30 && green < 90
+  }
+  const darkImage = (el: Element): boolean =>
+    /58,\s*11,\s*107|26,\s*6,\s*48|42,\s*24,\s*64|52,\s*32,\s*80|61,\s*36,\s*104|36,\s*22,\s*47/.test(
+      getComputedStyle(el).backgroundImage
+    )
+  for (const el of document.querySelectorAll('.onboard-root *')) {
+    if (darkImage(el)) problems.push(`${scene}: dark gradient ${el.className}`)
   }
   for (const el of opaque) {
     const rect = el.getBoundingClientRect()
     if (rect.left < pad - 1 || rect.right > viewW - pad + 1) {
       problems.push(`${scene}: ${el.className} escapes scene padding`)
     }
-    if (alphaOf(el) < 0.92) problems.push(`${scene}: ${el.className} alpha ${alphaOf(el)}`)
+    if (darkPurple(el) || darkImage(el)) problems.push(`${scene}: ${el.className} darker purple`)
   }
   const input = document.querySelector('input')
-  if (scene === 'surfaces' && input && alphaOf(input) < 0.92) {
-    problems.push(`${scene}: name input alpha ${alphaOf(input)}`)
+  if (scene === 'surfaces' && input && darkPurple(input)) {
+    problems.push(`${scene}: name input darker purple`)
   }
   const row = document.querySelector('.onboard-persona-row')
   const tell = document.querySelector('.onboard-tell-card')
