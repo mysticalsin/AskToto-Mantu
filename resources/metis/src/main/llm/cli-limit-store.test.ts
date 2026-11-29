@@ -2,9 +2,15 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { restoreCliLimits } from './cli-limit-store'
+import { cliLimitsSettled, restoreCliLimits } from './cli-limit-store'
 import { parkCliLimit } from './cli-limit-park'
-import { isCoolingDown, recordExhausted, resetAllProviderHealth, resetProviderHealth, unhealthyProviders } from './provider-health'
+import {
+  isCoolingDown,
+  recordExhausted,
+  resetAllProviderHealth,
+  resetProviderHealth,
+  unhealthyProviders
+} from './provider-health'
 
 const HOUR = 60 * 60 * 1000
 const now = Date.now()
@@ -16,36 +22,40 @@ beforeEach(() => {
 })
 
 describe('a capped CLI login survives a restart', () => {
-  it('writes the limit with its reset when it is parked, and a fresh process restores it', () => {
-    restoreCliLimits(file, now)
+  it('writes the limit with its reset when it is parked, and a fresh process restores it', async () => {
+    await restoreCliLimits(file, now)
     recordExhausted('codex-cli', 'usage-cap', { resetAt: now + 20 * HOUR, message: 'Usage limit reached.' }, now)
+    await cliLimitsSettled()
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([
       { provider: 'codex-cli', until: now + 20 * HOUR, error: 'Usage limit reached.' }
     ])
     resetAllProviderHealth() // the restart: the in-memory record is gone
-    restoreCliLimits(file, now + HOUR)
+    await restoreCliLimits(file, now + HOUR)
     const row = unhealthyProviders(now + HOUR).find((u) => u.provider === 'codex-cli')
     expect(row?.reason).toBe('usage-cap')
     expect(row?.until).toBe(now + 20 * HOUR)
   })
 
-  it('parking through a probe is stored too', () => {
-    restoreCliLimits(file, now)
+  it('parking through a probe is stored too', async () => {
+    await restoreCliLimits(file, now)
     parkCliLimit('claude-cli', 'weekly-limit', 'weekly usage limit reached', now)
+    await cliLimitsSettled()
     expect(JSON.parse(readFileSync(file, 'utf8'))[0].provider).toBe('claude-cli')
   })
 
-  it('Check again (lifting the park) clears the stored limit', () => {
-    restoreCliLimits(file, now)
+  it('Check again (lifting the park) clears the stored limit', async () => {
+    await restoreCliLimits(file, now)
     recordExhausted('codex-cli', 'usage-cap', { resetAt: now + 20 * HOUR }, now)
+    await cliLimitsSettled()
     resetProviderHealth('codex-cli')
+    await cliLimitsSettled()
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
     resetAllProviderHealth()
-    restoreCliLimits(file, now)
+    await restoreCliLimits(file, now)
     expect(isCoolingDown('codex-cli', now)).toBe(false)
   })
 
-  it('ignores a limit whose reset has passed, a damaged file, and anything that is not a CLI login', () => {
+  it('ignores a limit whose reset has passed, a damaged file, and anything that is not a CLI login', async () => {
     writeFileSync(
       file,
       JSON.stringify([
@@ -53,16 +63,17 @@ describe('a capped CLI login survives a restart', () => {
         { provider: 'openai', until: now + HOUR, error: 'api key verdicts stay in memory' }
       ])
     )
-    restoreCliLimits(file, now)
+    await restoreCliLimits(file, now)
     expect(unhealthyProviders(now)).toEqual([])
     writeFileSync(file, '{not json')
-    expect(() => restoreCliLimits(file, now)).not.toThrow()
+    await expect(restoreCliLimits(file, now)).resolves.toBeUndefined()
     expect(unhealthyProviders(now)).toEqual([])
   })
 
-  it('API-key providers are never written', () => {
-    restoreCliLimits(file, now)
+  it('API-key providers are never written', async () => {
+    await restoreCliLimits(file, now)
     recordExhausted('openai', 'usage-cap', { resetAt: now + HOUR }, now)
+    await cliLimitsSettled()
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
   })
 })

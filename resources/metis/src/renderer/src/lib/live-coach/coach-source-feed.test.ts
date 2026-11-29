@@ -117,6 +117,36 @@ describe('coach source feed: reading', () => {
     expect(sourcesQuery).toHaveBeenCalledTimes(2)
     expect(sourcesQuery.mock.calls[1][0]).toMatchObject({ company: 'Globex', topics: ['sap'] })
   })
+  it('asks with the company and a short topic tag, never the counterpart line or the full pain', async () => {
+    const canary = 'the zebra quartet ships on the ninth of fog'
+    const pain = 'our onboarding approvals take far too long for every regional team'
+    const { feed, sourcesQuery, flush } = setup([row()])
+    const tick = {
+      meetingStartedAt: 1_700_000_000_000,
+      company: 'Northwind Example',
+      captures: [
+        { kind: 'pain' as const, text: pain, t: 5, by: 'them' as const, source: 'model' as const },
+        { kind: 'commitment' as const, text: canary, t: 8, by: 'you' as const, source: 'local' as const }
+      ],
+      lines: [
+        { speaker: 'you' as const, text: canary, t: 4, provisional: false },
+        { speaker: 'them' as const, text: canary, t: 9, provisional: false }
+      ]
+    }
+    feed.tick({ ...tick, now: 0 })
+    await flush()
+    feed.tick({ ...tick, now: 1 })
+    await flush()
+    expect(sourcesQuery).toHaveBeenCalledTimes(1)
+    expect(sourcesQuery.mock.calls[0][0]).toEqual({
+      meetingStartedAt: 1_700_000_000_000,
+      company: 'Northwind Example',
+      topics: ['onboarding approvals take']
+    })
+    const sent = JSON.stringify(sourcesQuery.mock.calls)
+    expect(sent).not.toMatch(/\b(zebra|quartet|ninth|fog)\b/i)
+    expect(sent).not.toContain(pain)
+  })
   it('drops an answer that arrives after the meeting was reset', async () => {
     const { feed, base, flush } = setup([row()])
     feed.tick({ ...base, now: 0 })

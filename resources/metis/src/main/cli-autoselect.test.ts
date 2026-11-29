@@ -51,9 +51,15 @@ function harness(initial: Partial<AutoSelectState> = {}, allowed: string[] | nul
   const state: AutoSelectState = { cliConnected: {}, lastClickedCli: null, provider: 'cloudflare', ...initial }
   const offeredSet = new Set<CliProviderId>()
   const offered: OfferedStore = {
-    has: (id) => offeredSet.has(id),
-    add: (id) => void offeredSet.add(id),
-    delete: (id) => void offeredSet.delete(id)
+    has: (id) => Promise.resolve(offeredSet.has(id)),
+    add: (id) => {
+      offeredSet.add(id)
+      return Promise.resolve()
+    },
+    delete: (id) => {
+      offeredSet.delete(id)
+      return Promise.resolve()
+    }
   }
   return {
     state,
@@ -132,7 +138,7 @@ describe('P0 #2: the signed-in CLI answers Ask with no setup', () => {
       probe: () => Promise.reject(new Error('spawn blew up')),
       read: () => h.state,
       write: (p) => Object.assign(h.state, p),
-      offered: { has: () => false, add: () => {}, delete: () => {} },
+      offered: { has: async () => false, add: async () => {}, delete: async () => {} },
       allowed: () => null
     })
     expect(r).toMatchObject({ selected: null, changed: false })
@@ -204,7 +210,7 @@ describe('start-up auto-select never connects a new vendor without a click', () 
       },
       read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
       write: (patch) => void written.push(patch),
-      offered: { has: () => false, add: () => undefined, delete: () => undefined },
+      offered: { has: async () => false, add: async () => undefined, delete: async () => undefined },
       allowed: () => null
     })
     expect(probed).toEqual(['claude-cli', 'codex-cli'])
