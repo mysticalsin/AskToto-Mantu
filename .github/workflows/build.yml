@@ -1,16 +1,15 @@
 name: Build & Test
 
 on:
-  # branches: ['**'] is LOAD-BEARING, not decorative: GitHub's documented push-filter semantics say a
-  # push: block defining ONLY tags/tags-ignore never runs for branch pushes at all. Without this line,
-  # branch CI is silently disabled repo-wide (bitten once — a main push produced zero runs). It also
-  # keeps every branch covered: an empty check-suite reports "failure" rather than skipped, so filtering
-  # to main/master would show phantom red X's on feature branches.
+  # Push names main and master. A push block that sets ONLY tags/tags-ignore never runs for branch
+  # pushes (that outage happened once — a main push produced zero runs). pull_request below is what
+  # covers a feature branch, so branches: ['**'] is not required for that coverage and it started this
+  # workflow a second time for every pull-request head (~130 runner-minutes, plan B1). A push to a
+  # feature branch that is not a pull request does not start this workflow.
   # tags-ignore: v* tags already run the customer release.yml pipeline (running this verification-only
   # workflow too just doubles CI minutes); ffmpeg-sidecar-* tags only carry CI provisioning assets.
   push:
-    branches:
-      - '**'
+    branches: [main, master]
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'

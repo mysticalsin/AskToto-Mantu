@@ -3,8 +3,11 @@ name: Agent Browser smoke
 # A small, isolated Electron/CDP lane for every branch. It tests the built app on disposable hosted
 # Mac and Windows machines. It never enables debugging in shipped product startup code.
 on:
+  # main and master only. pull_request covers feature branches, including m2/integration.
+  # A push block with only tags-ignore would disable branch runs; branches: ['**'] ran this
+  # workflow twice per pull-request head.
   push:
-    branches: ['**']
+    branches: [main, master]
     tags-ignore: ['v*', 'ffmpeg-sidecar-*']
   pull_request:
     branches: [main, master, m2/integration]
