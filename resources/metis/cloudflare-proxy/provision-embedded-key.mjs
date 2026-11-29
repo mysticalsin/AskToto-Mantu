@@ -56,14 +56,20 @@ if (typeof proxyKey !== 'string' || !proxyKey.trim()) {
 }
 console.log(`[provision] key loaded from ${bundlePath.replace(repoRoot, '.')} (${proxyKey.length} chars, not shown)`)
 
-// The endpoint the app itself ships, read from source so this can never validate a different Worker.
+// The endpoint to probe: METIS_WORKER_URL from the environment, else the source default. Empty means unset.
 const ipc = readFileSync(join(repoRoot, 'src', 'shared', 'ipc.ts'), 'utf8')
-const workerUrl = ipc.match(/export const METIS_WORKER_URL = '([^']+)'/)?.[1]
-if (!workerUrl) {
+const match = ipc.match(/export const METIS_WORKER_URL = '([^']*)'/)
+if (!match) {
   console.error('[provision] FAIL — could not read METIS_WORKER_URL from src/shared/ipc.ts.')
   process.exit(1)
 }
-const chatUrl = `${workerUrl.replace(/\/+$/, '')}/chat/completions`
+const fromEnv = String(process.env.METIS_WORKER_URL ?? '').trim()
+const workerUrl = (fromEnv || match[1]).replace(/\/+$/, '')
+if (!/^https:\/\//i.test(workerUrl)) {
+  console.error('[provision] FAIL — METIS_WORKER_URL is empty. Set it in the environment to the https Worker to probe.')
+  process.exit(1)
+}
+const chatUrl = `${workerUrl}/chat/completions`
 
 /** The model the app actually sends. `auto` is not a Workers AI id — the Worker forwards it and
  *  Cloudflare answers 400, which reads as a broken key when the key is fine. Read from the registry so

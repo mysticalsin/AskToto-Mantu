@@ -280,7 +280,10 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
       )
     })
     const token = 'METIS-OP-1.abcdef0123456789.100.200.abcdefghijklmnopqrstuv'
-    const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: token })
+    const result = await confirmOperatorLicenseConnection({
+      operatorUrl: 'https://operator.example.test',
+      operatorLicenseToken: token
+    })
     expect(result.ok).toBe(true)
     expect(requestHeaders?.get('x-metis-license')).toBe(token)
     expect(metadata.setSettings).not.toHaveBeenCalled()
@@ -297,7 +300,10 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     )
     setOperatorFetchForTests(network)
 
-    const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: 'METIS-OP-1.test' })
+    const result = await confirmOperatorLicenseConnection({
+      operatorUrl: 'https://operator.example.test',
+      operatorLicenseToken: 'METIS-OP-1.test'
+    })
 
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(/device identity.*data folder.*writable/i)
@@ -313,7 +319,10 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     setOperatorFetchForTests(
       async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
     )
-    const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: 'METIS-OP-1.test' })
+    const result = await confirmOperatorLicenseConnection({
+      operatorUrl: 'https://operator.example.test',
+      operatorLicenseToken: 'METIS-OP-1.test'
+    })
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(error as RegExp)
   })
