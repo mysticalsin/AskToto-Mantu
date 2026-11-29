@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app } from 'electron'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
@@ -28,6 +28,7 @@ import { getSettings } from '../store'
 import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
 import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
+import { showOverlayMessageBox, showOverlaySaveDialog } from './overlay-native-dialog'
 
 export interface ProductionDataRightsParts {
   artifacts: Pick<ArtifactRegistry, 'clear'>
@@ -40,14 +41,9 @@ export interface ProductionDataRightsParts {
 const EXPORT_RECEIPTS = DATA_STORES.find((entry) => entry.id === 'export-receipts')?.paths?.[0] ?? ''
 
 const exportService: ExportService = createExportService({
-  showSaveDialog: (options) => {
-    const window = BrowserWindow.getFocusedWindow()
-    return window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options)
-  },
-  showMessageBox: (options) => {
-    const window = BrowserWindow.getFocusedWindow()
-    return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
-  },
+  // Unparented on a Mac. A sheet on the overlay never appears and leaves Export on "Exporting…".
+  showSaveDialog: (options) => showOverlaySaveDialog(options),
+  showMessageBox: (options) => showOverlayMessageBox(options),
   receiptLogPath: () => join(app.getPath('userData'), EXPORT_RECEIPTS)
 })
 
