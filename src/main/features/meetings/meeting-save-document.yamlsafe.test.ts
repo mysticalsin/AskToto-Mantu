@@ -26,7 +26,7 @@ function document(breakChar: string): string {
     title: `Weekly${breakChar}X`,
     mode: `general${breakChar}X`,
     started: STARTED,
-    durationMin: (`12${breakChar}injected: yes`) as unknown as number,
+    durationMin: `12${breakChar}injected: yes` as unknown as number,
     participants: ['You'],
     tags: [`pricing${breakChar}X`],
     summaryOnly: false,
@@ -35,22 +35,19 @@ function document(breakChar: string): string {
 }
 
 describe('METIS-61240-G2 YAML-safe duration', () => {
-  it.each(LINE_BREAKS)(
-    'keeps a %s out of duration, the heading, and the other YAML scalars',
-    (_name, breakChar) => {
-      const doc = document(breakChar)
-      expect(doc).not.toMatch(/\r|\u0085|\u2028|\u2029/)
-      const fields = readMeetingFields(doc)
-      expect(fields.duration_min).toBe('0')
-      expect(fields.injected).toBeUndefined()
-      expect(fields.title).toBe('Weekly X')
-      expect(fields.mode).toBe('general X')
-      expect(fields.topics).toBe('pricing X')
-      expect(fields.status).toBe('ready-for-followup')
-      expect(doc.split('\n').filter((line) => line.startsWith('# '))).toEqual(['# Weekly X'])
-      expect(doc).toContain('· call X · 0 min · Métis_')
-    }
-  )
+  it.each(LINE_BREAKS)('keeps a %s out of duration, the heading, and the other YAML scalars', (_name, breakChar) => {
+    const doc = document(breakChar)
+    expect(doc).not.toMatch(/\r|\u0085|\u2028|\u2029/)
+    const fields = readMeetingFields(doc)
+    expect(fields.duration_min).toBe('0')
+    expect(fields.injected).toBeUndefined()
+    expect(fields.title).toBe('Weekly X')
+    expect(fields.mode).toBe('general X')
+    expect(fields.topics).toBe('pricing X')
+    expect(fields.status).toBe('ready-for-followup')
+    expect(doc.split('\n').filter((line) => line.startsWith('# '))).toEqual(['# Weekly X'])
+    expect(doc).toContain('· call X · 0 min · Métis_')
+  })
 
   it('writes a finite duration as a plain YAML number and leaves quotes in the heading', () => {
     const doc = buildMeetingSaveDocument({
