@@ -281,7 +281,7 @@ import {
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
-import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { lowerOverlayWindow, pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
@@ -2988,7 +2988,7 @@ function currentOverlayAppWindow(transparent = overlayWindowTransparent): Return
 }
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
-  if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
+  if (!currentOverlayAppWindow().pinnedOnTop) return void lowerOverlayWindow(w)
   try {
     w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
     pinWindowOnAllWorkspaces(w)

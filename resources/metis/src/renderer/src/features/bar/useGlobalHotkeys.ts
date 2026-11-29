@@ -150,18 +150,25 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     if (a !== 'hide' && minimized) unminimize()
     if (a === 'ask') {
       guardReviewNav(() => {
-        setView(listen.listening ? 'copilot' : 'answer')
-        setCollapsed(false)
-        setFocusSignal((x) => x + 1)
-        // A summoned right-edge dock opens at once with the composer focused, even after an explicit Hide.
-        if (rightEdgePresentation) {
-          setRightEdgeReaderRequest(null)
-          rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-            type: 'explicit-reveal'
-          })
-          setRightEdgeDockDismissed(false)
-          dispatchAutoHide({ type: 'reveal-now' })
-        }
+        void (async () => {
+          try {
+            await window.toto.focusOverlayForTyping()
+          } catch {
+            /* field still focuses */
+          }
+          setView(listen.listening ? 'copilot' : 'answer')
+          setCollapsed(false)
+          setFocusSignal((x) => x + 1)
+          // A summoned dock opens with the composer, including after Hide.
+          if (rightEdgePresentation) {
+            setRightEdgeReaderRequest(null)
+            rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
+              type: 'explicit-reveal'
+            })
+            setRightEdgeDockDismissed(false)
+            dispatchAutoHide({ type: 'reveal-now' })
+          }
+        })()
       })
     } else if (a === 'hide') {
       // toggle(), not hide(): this branch is hide/show. window.toto.hide() is one-way, so a second press
