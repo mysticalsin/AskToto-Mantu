@@ -15,6 +15,7 @@ import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
+import { ODOO_MCP_IPC } from '@shared/odoo-mcp'
 import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
@@ -105,6 +106,7 @@ describe('owner session wiring', () => {
       CONNECTOR_CONFIRM_IPC.cancel,
       ...Object.values(APPLE_CALENDAR_IPC),
       ...Object.values(CUSTOM_MCP_IPC),
+      ...Object.values(ODOO_MCP_IPC),
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
       ...Object.values(MEETING_AUDIO_IPC),
@@ -185,6 +187,7 @@ describe('owner session wiring', () => {
             3 +
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
+            Object.values(ODOO_MCP_IPC).length +
             Object.values(MEETING_AUDIO_IPC).length +
             Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
             7 +

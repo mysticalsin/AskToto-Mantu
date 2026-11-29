@@ -114,9 +114,10 @@ describe('Intelligence connections', () => {
     expect(body).not.toContain('title="Polo Pre-Sales"')
     expect(body).not.toContain('title="Plane"')
     expect(body).not.toContain('title="ClickUp"')
+    expect(searchSettingsTabs('Odoo').map((tab) => tab.id)).toContain('intelligence')
     const html = renderToStaticMarkup(<IntelligenceTab settings={settings()} patch={() => {}} />)
     const rows = [...html.matchAll(/data-connection-row="([^"]+)"/g)]
-    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'plane', 'clickup'])
+    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'plane', 'clickup', 'odoo'])
     for (const row of rows) {
       const start = row.index ?? 0
       const next = html.indexOf('data-connection-row=', start + 1)
