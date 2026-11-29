@@ -9,6 +9,7 @@ vi.mock('../mac-helper', () => ({ macStatFlagsSpawnSpec: vi.fn(() => null) }))
 
 import { auditLog, mainLog } from '../logger'
 import { createBootWork, type BootWorkWindow } from './boot-work'
+import { isBootFirstShowDeferred, scheduleCurrentFirstShow, withBootFirstShowDeferred } from './first-show'
 
 function fakeWindow(
   opts: { visible?: boolean; destroyed?: boolean } = {}
@@ -204,6 +205,41 @@ describe('createBootWork (M2-0031)', () => {
     expect(vi.mocked(mainLog.warn)).toHaveBeenCalledWith('[boot] throws failed:', expect.any(Error))
     expect(vi.mocked(mainLog.warn)).toHaveBeenCalledWith('[boot] rejects failed:', expect.any(Error))
   })
+
+  it('shows the boot window strictly before deferred init jobs start (MF-100)', async () => {
+    const win = fakeWindow()
+    const order: string[] = []
+    const work = createBootWork({ limit: 4, fallbackMs: 60_000 })
+    const deferredJobs = [
+      'startVoiceActions',
+      'ensureMeetingSendConsentFile',
+      'pruneCrashLogs',
+      'refreshDustSession',
+      'purgeGraphIfEncryptedAndStale',
+      'initializeImportJobs',
+      'startOperator',
+      'startMeetingNotifier',
+      'reconcileAfterUpdate',
+      'initAutoUpdate'
+    ]
+    for (const name of deferredJobs) {
+      work.run(name, () => order.push(`init:${name}`))
+    }
+    let deferredInCreate = false
+    withBootFirstShowDeferred(() => {
+      deferredInCreate = isBootFirstShowDeferred()
+      scheduleCurrentFirstShow(win, () => win, (shown) => {
+        order.push('window:show')
+        shown.show()
+      })
+    })
+    work.releaseAfterFirstShow(win)
+    expect(deferredInCreate).toBe(true)
+    expect(order).toEqual([])
+    await settle()
+    expect(order[0]).toBe('window:show')
+    expect(order.slice(1)).toEqual(deferredJobs.map((name) => `init:${name}`))
+  })
 })
 
 describe('boot wiring in index.ts (M2-0518)', () => {
@@ -248,7 +284,17 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'recoverOrphanDrafts',
     'runRetentionSweep',
     'endBootWatch',
-    'probeScreenCapture'
+    'probeScreenCapture',
+    'voiceActions',
+    'ensureMeetingSendConsentFile',
+    'pruneCrashLogs',
+    'refreshAndPersistDust',
+    'purgeGraphIfEncryptedAndStale',
+    'initializeImportJobs',
+    'startOperatorEnrollment',
+    'startOperatorRuntime',
+    'startOperatorOverlayPoll',
+    'startMeetingNotifier'
   ])('starts %s at launch only through the boot-work queue', (name) => {
     expect(whenReady).toHaveLength(1)
     expect(bootCallback).toBeDefined()
@@ -288,5 +334,27 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     ) as ts.CallExpression[]
     expect(holds).toHaveLength(1)
     expect(holds[0].arguments[1].getText(indexSource)).toBe('powerSaveBlocker')
+  })
+
+  it('defers updater boot init and speech auto-backup behind bootWork after window creation (MF-100)', () => {
+    expect(bootCallback).toBeDefined()
+    for (const callee of ['updater.reconcileAfterUpdate', 'updater.initAutoUpdate']) {
+      const calls = findAll(bootCallback!, (node) => isCallTo(node, callee))
+      expect(calls.length, `${callee} is never started at launch`).toBeGreaterThan(0)
+      for (const call of calls) {
+        const { line } = indexSource.getLineAndCharacterOfPosition(call.getStart(indexSource))
+        expect(insideBootJob(call), `index.ts:${line + 1} starts ${callee} outside bootWork.run`).toBe(true)
+      }
+    }
+    const speechCalls = findAll(bootCallback!, (node) => isCallTo(node, 'startSpeechPackDesktopFromMain'))
+    expect(speechCalls).toHaveLength(1)
+    expect(speechCalls[0].getText(indexSource)).toMatch(/deferBackground:\s*bootWork\.run/)
+    const releaseCalls = findAll(bootCallback!, (node) => isCallTo(node, 'bootWork.releaseAfterFirstShow'))
+    const windowCalls = findAll(bootCallback!, (node) => isCallTo(node, 'withBootFirstShowDeferred'))
+    expect(windowCalls.length).toBeGreaterThan(0)
+    expect(releaseCalls).toHaveLength(1)
+    for (const call of windowCalls) {
+      expect(call.getStart(indexSource)).toBeLessThan(releaseCalls[0].getStart(indexSource))
+    }
   })
 })
