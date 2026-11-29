@@ -13,9 +13,9 @@ describe('R6 settings copy', () => {
     expect(card).toMatch(/limitRow\s*\?\s*'Limit reached'\s*:\s*'Connected'/)
     expect(card).toContain('Connect CLI')
   })
-  it('the Hey Métis row is not rendered while its gate is closed', () => {
+  it('voice actions stay, and the section has no wake-word row', () => {
     const src = read('VoiceActionsSection.tsx')
-    expect(src).toMatch(/\{wakeOpen && \(\s*<ToggleRow/)
-    expect(src).not.toContain('wakeUnavailable')
+    expect(src).toContain('Use voice actions')
+    expect(src).not.toMatch(/Hey Métis|wakeWord|wakeOpen/)
   })
 })

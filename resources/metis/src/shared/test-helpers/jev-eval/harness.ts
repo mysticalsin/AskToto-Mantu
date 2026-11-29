@@ -76,7 +76,6 @@ export interface RunOptions {
 const ALLOW_ALL: QuietPolicy = {
   toast: 'allow',
   sound: 'allow',
-  spokenReply: 'allow',
   proactiveSuggestion: 'allow',
   autoAnswerCard: 'allow',
   coachCue: 'allow'

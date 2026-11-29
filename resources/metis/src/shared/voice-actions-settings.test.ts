@@ -6,7 +6,6 @@ import {
   DEFAULT_VOICE_ACTIONS_SETTINGS,
   VOICE_ACTIONS_FEATURE,
   VOICE_ACTIONS_RELEASE_DEFAULT_ON,
-  VOICE_WAKE_WORD_GATE_PASSED,
   VoiceActionsSettingsSchema,
   VOICE_CHORD_TOKENS,
   resolveVoiceActionsChord,
@@ -26,11 +25,11 @@ describe('voiceActions settings feature module', () => {
     expect(DEFAULT_SETTINGS.voiceActions).toEqual(DEFAULT_VOICE_ACTIONS_SETTINGS)
   })
 
-  it('a fresh profile follows the build default and never listens for a wake word', () => {
+  it('a fresh profile follows the build default', () => {
     const fresh = BaseSettingsSchema.shape.voiceActions.parse(undefined)
     expect(fresh.enabled).toBeNull()
-    expect(fresh.wakeWord).toBe(false)
     expect(fresh.firstUseHintsShown).toBe(0)
+    expect('wakeWord' in fresh).toBe(false)
   })
 
   it('defaults to holding Right Command on macOS and Right Control on Windows', () => {
@@ -115,8 +114,3 @@ describe('one chord vocabulary shared with the hold watcher', () => {
   })
 })
 
-describe('the wake word gate', () => {
-  it('ships closed: Settings shows "Hey Métis" off with a reason until the V07 measurement passes', () => {
-    expect(VOICE_WAKE_WORD_GATE_PASSED).toBe(false)
-  })
-})

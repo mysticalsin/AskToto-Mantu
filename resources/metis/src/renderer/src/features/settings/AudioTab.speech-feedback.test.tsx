@@ -88,14 +88,7 @@ function totoStub() {
     onSpeechPackProgress: subscribe,
     speechPackAction: async () => ({ ok: false, reason: 'unavailable' }),
     voiceActions: { onState: subscribe, getState: async () => null, setChordRecorderActive: async () => undefined },
-    dictationStatus: { onState: subscribe, getState: async () => null },
-    spokenReplies: {
-      onState: subscribe,
-      getState: async () => null,
-      voices: async () => [],
-      preview: async () => ({ ok: true }),
-      stop: async () => ({ ok: true })
-    }
+    dictationStatus: { onState: subscribe, getState: async () => null }
   }
 }
 

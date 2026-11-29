@@ -73,7 +73,6 @@ function stubBridge(installUpdate: ReturnType<typeof vi.fn>): void {
   const allow = {
     toast: 'allow',
     sound: 'allow',
-    spokenReply: 'allow',
     proactiveSuggestion: 'allow',
     autoAnswerCard: 'allow',
     coachCue: 'allow'
