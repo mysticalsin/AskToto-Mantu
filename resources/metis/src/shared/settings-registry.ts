@@ -10,7 +10,6 @@ import { z } from 'zod'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
 import { CLOUD_SPEECH_FEATURE } from './broker-speech-settings'
 import { BRAIN_RETENTION_FEATURE } from './brain-retention-settings'
-import { HOME_WINDOW_FEATURE } from './home-window-settings'
 import { OPERATOR_REPORTING_FEATURE } from './operator-reporting-settings'
 import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
 import { SCREEN_OBSERVATION_FEATURE } from './screen-observation-settings'
@@ -49,7 +48,6 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   QUIET_MODE_FEATURE,
   VOICE_ACTIONS_FEATURE,
   LIVE_TRANSLATION_FEATURE,
-  HOME_WINDOW_FEATURE,
   BRAIN_RETENTION_FEATURE,
   LIVE_COACH_FEATURE,
   MEETING_AUDIO_FEATURE

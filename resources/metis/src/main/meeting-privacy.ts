@@ -6,7 +6,13 @@ import { DRAFT_FILENAME, UNREADABLE } from './history-read'
 import { storageAt } from './infra/storage/meetings-storage'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
 
-const OWNED_FRONTMATTER_TYPES = new Set(['meeting-transcript', 'meeting-summary', 'meeting-transcript-draft', 'note'])
+const OWNED_FRONTMATTER_TYPES = new Set([
+  'meeting-transcript',
+  'meeting-summary',
+  'meeting-transcript-draft',
+  'note',
+  'ask'
+])
 
 /** Shared by ownership checks and retention. Timestamp-shaped meeting files are Métis-owned. */
 export const FILENAME_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})-/

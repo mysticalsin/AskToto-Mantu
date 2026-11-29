@@ -7,7 +7,8 @@
  *   - `safeName` is a basename already checked by safeMeetingBasename; these helpers never build a path
  *     from anything else.
  */
-import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
+import { getMeetingSpeechReadLimitBytes } from './features/meetings/meeting-speech'
+import { projectSavedMeetingText } from './history-read'
 import { join } from 'node:path'
 import { storageAt } from './infra/storage/meetings-storage'
 import type { ReadOptions } from './infra/storage/gateway'
@@ -54,7 +55,7 @@ export async function readSavedMeeting(folder: string, safeName: string): Promis
   const read = await storageAt(folder).read(safeName, { ...(maxBytes ? { maxBytes } : {}) })
   if (read.status === 'ok') {
     const decoded = await decodeSavedMeetingAsync(read.bytes, false, join(folder, safeName))
-    return publicMeetingTextAsync(decoded.ok ? decoded.text : '')
+    return projectSavedMeetingText(decoded.ok ? decoded.text : '')
   }
   if (read.status === 'dataless' || read.status === 'unknown') throw new MeetingNotDownloadedError()
   const error = new Error(`meeting file ${read.status}`) as NodeJS.ErrnoException

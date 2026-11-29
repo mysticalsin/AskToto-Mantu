@@ -38,7 +38,7 @@ import { storageAt } from './infra/storage/meetings-storage'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { writeWithAdmission } from './infra/storage/write-with-admission'
 import type { HydrationProgress, ReadOptions } from './infra/storage/gateway'
-import { UNREADABLE, isMeetingDocumentType, meetingFiles, readMeetings } from './history-read'
+import { UNREADABLE, askRecallRead, isMeetingDocumentType, meetingFiles, readMeetings } from './history-read'
 import { isMeetingConfidentialOnDisk, isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile } from './meeting-files'
 import { getSettings } from './store'
@@ -217,6 +217,8 @@ export async function recallRead(
   const decoded = await decodeSavedMeetingAsync(read.bytes, false, join(folder, safeName))
   if (!decoded.ok) return { ok: false, error: 'Meeting file could not be decrypted on this device.' }
   const completeText = decoded.text
+  const askRead = askRecallRead(completeText, safeName.replace(/\.md$/, ''))
+  if (askRead) return { ok: true, lines: [], title: askRead.title, recap: askRead.recap }
   const speech = await decodeStoredMeetingSpeechAsync(completeText)
   if (!speech.ok) return { ok: false, error: 'Meeting text could not be projected safely.' }
   const text = speech.publicMarkdown
