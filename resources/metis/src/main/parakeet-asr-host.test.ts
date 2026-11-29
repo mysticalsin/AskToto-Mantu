@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { ensureLevel, mixAtSnr, pinkNoise } from '../../scripts/asr-bench/audio.mjs'
 import { readModuleSource } from '../test-helpers/module-source'
+import { parakeetRecognizerConfig } from './parakeet-decode-config'
 import { attachParakeetHost, PARAKEET_BLANK_PENALTY, type ParakeetHostPort } from './parakeet-asr-host'
 
 class FakePort extends EventEmitter implements ParakeetHostPort {
@@ -36,6 +37,24 @@ describe('parakeet-asr-host native boundary', () => {
     expect(loadSherpa).toHaveBeenCalledTimes(1)
     expect(construct).not.toHaveBeenCalled()
     expect(port.sent[0]).toEqual({ type: 'result', id: 'g1:r1' })
+  })
+
+  it('warmup builds the measured recognizer config and does not attach hotwords', async () => {
+    const port = new FakePort()
+    const construct = vi.fn(function () {
+      return {}
+    })
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: construct }), logError: vi.fn() })
+    port.emit('message', { data: { type: 'warmup', id: 'cfg', files } })
+    await waitForCount(port, 1)
+    expect(construct).toHaveBeenCalledTimes(1)
+    const calls = construct.mock.calls as unknown as Array<[ReturnType<typeof parakeetRecognizerConfig>]>
+    const config = calls[0]?.[0]
+    if (!config) throw new Error('recognizer was not constructed')
+    expect(config.decodingMethod).toBe('greedy_search')
+    expect(config.modelConfig.provider).toBe('cpu')
+    expect(config.modelConfig.transducer.encoder).toBe(files.encoder)
+    expect('hotwordsFile' in config).toBe(false)
   })
 
   it('serializes construction and decode in request order, constructs once, and trims only real text', async () => {
