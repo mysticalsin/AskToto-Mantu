@@ -355,6 +355,8 @@ export function Settings({
                 recoverEncryptedProfile={recoverEncryptedProfile}
                 clearKey={clearKey}
                 testKey={testKey}
+                refresh={refreshSettings}
+                onSignOut={onLogout}
               />
             )}
 
