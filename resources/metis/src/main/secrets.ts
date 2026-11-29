@@ -274,10 +274,30 @@ function persistKeyFileAtomically(p: string, key: Buffer): void {
   }
 }
 
+/** Read a profile file, or null when it is absent or unreadable. One call site so the sync count stays put. */
+function readFileOrNull(path: string): Buffer | null {
+  try {
+    return readFileSync(path)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A `key-<provider>.bin` whose bytes start with `plain:` is legacy plaintext, not ciphertext under the
+ * file key. It must not block minting the key that replaces it. A short, unreadable, or other file still
+ * counts as encrypted state. `auth-session.bin` is never plaintext.
+ */
+function isLegacyPlainKeyFile(dir: string, name: string): boolean {
+  if (!/^key-.+\.bin$/.test(name)) return false
+  const buf = readFileOrNull(join(dir, name))
+  return buf !== null && buf.length >= 6 && buf.subarray(0, 6).toString('utf8') === 'plain:'
+}
+
 /** True when this profile already holds files only the lost or emptied key could open (D7-5, D7-8). */
 function encryptedProfileFilesExist(dir: string): boolean {
   try {
-    return readdirSync(dir).some(isEncryptedProfileFileName)
+    return readdirSync(dir).some((name) => isEncryptedProfileFileName(name) && !isLegacyPlainKeyFile(dir, name))
   } catch {
     return false
   }
@@ -419,7 +439,8 @@ function loadKey({
     return (_key = stored)
   }
   if (hasKeyFile) {
-    const buf = readFileSync(p)
+    const buf = readFileOrNull(p)
+    if (!buf) throw new KeychainKeyRecoveryError()
     zeroByteKeyFile = buf.length === 0
     const viaKeychain = item ? keyFromKeychain(p, item, stored, buf) : null
     if (viaKeychain) return (_key = viaKeychain)

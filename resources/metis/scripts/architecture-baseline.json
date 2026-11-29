@@ -131,7 +131,7 @@
     "src/main/transcripts.ts": 25,
     "src/main/updater.ts": 1,
     "src/main/whisper-asr-host.ts": 1,
-    "src/main/win-security.ts": 7,
+    "src/main/win-security.ts": 6,
     "src/main/infra/storage/log-dir.ts": 1
   },
   "FF-05b": {
