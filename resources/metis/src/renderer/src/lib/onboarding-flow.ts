@@ -99,7 +99,7 @@ export function sceneAfterPersonalize(
   return licenseGateEnabled ? 'license' : 'ready'
 }
 
-/** The interview's Continue (or Not now): license when the gate is on, otherwise Ready. */
+/** After the interview creates the default assistants: license when the gate is on, otherwise Ready. */
 export function sceneAfterInterview(licenseGateEnabled: boolean | null | undefined): OnboardingScene {
   return licenseGateEnabled ? 'license' : 'ready'
 }
