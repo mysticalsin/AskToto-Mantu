@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_OPERATOR_URL } from '@shared/operator'
 import { cloudflareConnectTarget } from './cloudflare-connect'
 
 describe('cloudflareConnectTarget', () => {
-  it('defaults to the live Operator /cloudflare/connect', () => {
+  it('is unavailable when no Operator URL is configured', () => {
     expect(cloudflareConnectTarget({}, {})).toEqual({
-      ok: true,
-      href: `${DEFAULT_OPERATOR_URL}/cloudflare/connect`
+      ok: false,
+      error: 'No Operator is configured, so Cloudflare login is unavailable.'
     })
   })
 
@@ -26,6 +25,22 @@ describe('cloudflareConnectTarget', () => {
 
   it('refuses a non-https base', () => {
     expect(cloudflareConnectTarget({ operatorUrl: 'http://localhost:8787' }, {})).toEqual({
+      ok: false,
+      error: 'Operator URL must be https to open Cloudflare login.'
+    })
+  })
+
+  it('uses the env https address when Settings is only whitespace', () => {
+    expect(
+      cloudflareConnectTarget({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'https://env.example.test' })
+    ).toEqual({
+      ok: true,
+      href: 'https://env.example.test/cloudflare/connect'
+    })
+  })
+
+  it('names https when the only typed address is not https', () => {
+    expect(cloudflareConnectTarget({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'http://localhost:8787' })).toEqual({
       ok: false,
       error: 'Operator URL must be https to open Cloudflare login.'
     })
