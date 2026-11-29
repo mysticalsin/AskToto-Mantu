@@ -145,11 +145,16 @@ describe('settings pass 1 pinned copy', () => {
     expect(settings).not.toContain('locks this device out')
   })
 
-  it('keeps Why Métis to one sentence', () => {
+  it('states the mythology behind the name and drops wise timing', () => {
     const about = readModuleSource(__dirname, './AboutTab').text
     expect(about).not.toContain('Greek goddess')
-    expect(about).toContain(
-      'Métis is named for wise timing, and it listens with you so the right words are within reach.'
-    )
+    expect(about).not.toContain('wise timing')
+    expect(about).toContain('Titaness of wisdom and deep counsel')
+    expect(about).toContain('daughter of Oceanus and Tethys')
+    expect(about).toContain('wise counsel')
+    expect(about).toContain('cunning intelligence')
+    expect(about).toContain("Zeus's first wife")
+    expect(about).toContain('mother of Athena')
+    expect(about).toContain('quiet adviser')
   })
 })
