@@ -57,13 +57,13 @@ describe('spawnProfileFor — the sidecar must fit the machine it is on', () => 
     // A profile that is computed but not passed through would be a silent no-op — the whole point is the
     // flags llama-server receives.
     const small = spawnProfileFor(FOUR_B, 8, 8)
-    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', vision: false, ...small })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...small })
     expect(args[args.indexOf('-ngl') + 1]).toBe('0')
     expect(args[args.indexOf('-c') + 1]).toBe(String(small.ctxSize))
     expect(args[args.indexOf('--parallel') + 1]).toBe(String(small.parallel))
 
     const big = spawnProfileFor(FOUR_B, 64, 8)
-    const bigArgs = buildSpawnArgs({ gguf: 'g', mmproj: 'm', vision: false, ...big })
+    const bigArgs = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...big })
     expect(bigArgs[bigArgs.indexOf('-ngl') + 1]).toBe('99')
   })
 })

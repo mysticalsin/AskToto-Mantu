@@ -16,8 +16,9 @@ describe('known-capped providers are skipped until their reset (round 4)', () =>
     expect(read('cli.ts')).toMatch(/noteCliProbe\(/)
     expect(index).toMatch(/markCliConnected\(p, r\.session, r\.error\)/)
   })
-  it('capture failure advice uses the pure helper that only names usable options', () => {
-    expect(index).toMatch(/visionAdviceText\(\{/)
+  it('a screen read does not offer a switch to a vision model', () => {
+    expect(index).not.toMatch(/visionAdviceText\(/)
+    expect(index).toMatch(/settleScreenAsk\(req\) === 'empty'/)
     expect(index).not.toMatch(/const target = ready \?\? candidates\[0\]/)
   })
   it('instant answers are sent as instant, never as a provider answer', () => {

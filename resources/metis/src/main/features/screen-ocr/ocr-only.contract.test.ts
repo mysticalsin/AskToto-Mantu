@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { WIN_OCR_PRIORITY_CLASS } from './win-ocr'
 
 describe('on-device OCR is the only screen reader', () => {
   it('the background reader never posts a frame to a model', () => {
@@ -47,9 +46,10 @@ describe('on-device OCR is the only screen reader', () => {
   })
 
   it('the Windows helper stays one long-lived process at below-normal priority', () => {
-    expect(WIN_OCR_PRIORITY_CLASS).toBe('BelowNormal')
-    const src = readModuleSource(__dirname, './win-ocr').text
-    expect(src).toContain('WIN_OCR_PRIORITY_CLASS')
-    expect(src).not.toContain('new PowerShell')
+    const gateway = readModuleSource(__dirname, './win-ocr')
+    const script = readFileSync(join(dirname(gateway.path), '../../../../resources/win-ocr/metis-win-ocr.ps1'), 'utf8')
+    expect(script).toContain('[System.Diagnostics.ProcessPriorityClass]::BelowNormal')
+    expect(gateway.text).not.toMatch(/BelowNormal|setPriority|PriorityClass/)
+    expect(gateway.text).not.toContain('new PowerShell')
   })
 })

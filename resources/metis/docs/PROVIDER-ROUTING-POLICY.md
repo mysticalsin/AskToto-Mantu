@@ -14,9 +14,11 @@ Legacy installs without `routingMode` behave as **auto**.
 
 ## Precedence (auto / shared)
 
-1. **Vision privacy** — `localVisionPrivacyRequired` forces `local` (never upload a screenshot the user marked local-only).
+1. **Screen privacy** — pixels are read on device and dropped before routing. An empty read
+   returns the canned line and does not call a model.
 2. **Pinned override** — `providerOverride` / Dust `agentOverride`. Pinned Dust agent → no cross-provider hop (`allowCrossProviderFailover`).
-3. **Local first** — `localEligibleFor`: mode ∈ {suggest, summary, vision}, base tier (vision excepted), `localLlm.useFor[mode]`, binary + model + RAM ready.
+3. **Local first** — `localEligibleFor`: mode ∈ {suggest, summary}, base tier,
+   `localLlm.useFor[mode]`, binary + model + RAM ready.
 4. **CLI primary** — any connected CLI (`claude-cli` / `codex-cli`, last-clicked first) answers every question (`pickWorkingCliPrimary`, `src/shared/ask-routing.ts`). Independent of `providerPriority`, which only orders failover candidates (`'cli'` sorts CLIs first) when `providerFallbackOrder` is empty.
 5. **Active provider** — with no CLI, an Operator-funded provider when one is advertised (`nextAskRoute`); else `settings.provider` (kept in sync with the head of `providerFallbackOrder`).
 6. **Exhaustion / health** — `preferFreeOnExhaustion`, provider cooldowns (`provider-health.ts`), usage headroom preempt.

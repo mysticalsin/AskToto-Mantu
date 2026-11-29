@@ -163,7 +163,6 @@ export interface HkMModules {
   // file, so importing llm/local here would close an import cycle. qa-hooks.ts passes the real function, which tsc checks.
   readonly ensureLocalRuntimeStarted: (
     modelId: string,
-    vision?: boolean,
     canStartSpeculatively?: () => boolean,
     ramFloorOverride?: HkMRamFloorOverride
   ) => Promise<void>
@@ -189,7 +188,7 @@ export function productionHkMDeps(
     // gate (METIS_HK_M_SCENARIO names this row), the same single gate every other QA start goes through; the token
     // only marks this start as the HK-M hook's own.
     startLocalModel: async () => {
-      await modules.ensureLocalRuntimeStarted(HK_M_MODEL_ID, false, undefined, ramFloorOverride)
+      await modules.ensureLocalRuntimeStarted(HK_M_MODEL_ID, undefined, ramFloorOverride)
     },
     beginInference: () => {
       void (async () => {

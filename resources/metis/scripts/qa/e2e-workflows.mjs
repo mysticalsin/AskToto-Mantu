@@ -192,7 +192,7 @@ async function groupBoot() {
     const s = await settings()
     assert(s.localLlm.enabled === false, 'localLlm.enabled should be false by default')
     assert(s.localLlm.fallback === false, 'localLlm.fallback should be false by default')
-    const anyUseFor = s.localLlm.useFor.suggest || s.localLlm.useFor.summary || s.localLlm.useFor.vision
+    const anyUseFor = s.localLlm.useFor.suggest || s.localLlm.useFor.summary
     assert(!anyUseFor, 'a useFor toggle defaults ON — local would preempt a configured cloud provider')
     return s.localLlm
   })

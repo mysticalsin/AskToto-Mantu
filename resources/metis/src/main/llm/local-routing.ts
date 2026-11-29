@@ -17,10 +17,10 @@ import { isDownloaded, assertRamOk } from './local-models'
 import { auditLog } from '../logger'
 import { hostFloorOverridden } from '../qa-hk-m'
 
-/** Ask modes Métis Local is scoped to in v1 — never answer/recap; only opted-in vision may exceed base tier. */
-const LOCAL_SCOPED_MODES: ReadonlySet<AskMode> = new Set(['suggest', 'summary', 'vision'])
+/** Ask modes Métis Local is scoped to in v1 — suggest and summary only. Screen asks are OCR text. */
+const LOCAL_SCOPED_MODES: ReadonlySet<AskMode> = new Set(['suggest', 'summary'])
 
-function isLocalScopedMode(mode: AskMode): mode is 'suggest' | 'summary' | 'vision' {
+function isLocalScopedMode(mode: AskMode): mode is 'suggest' | 'summary' {
   return LOCAL_SCOPED_MODES.has(mode)
 }
 
@@ -90,9 +90,8 @@ export function localBaseReady(s: Pick<Settings, 'localLlm'>, allowed: string[] 
  * key/model eligibility checks the cloud providers go through — index.ts's attempt() ineligible chain and
  * pickFailover's candidate filter both call this instead of the generic logic for provider === 'local' —
  * so an out-of-scope mode (answer/recap, or a text request escalated off the base tier) can never become
- * Métis Local's first attempt OR a failover target. Vision is the deliberate exception to the tier gate:
- * once the user enables local screenshots, prompt complexity must not silently turn a local image into a
- * cloud upload (PLAN.md §4.3: "enforced at BOTH gates").
+ * Métis Local's first attempt or a failover target. Screen asks are OCR text, not a local mode, so this
+ * gate has no image exception (PLAN.md §4.3: "enforced at BOTH gates").
  */
 export function localEligibleFor(
   req: { mode: AskMode },
@@ -101,7 +100,7 @@ export function localEligibleFor(
   allowed: string[] | null
 ): boolean {
   if (!isLocalScopedMode(req.mode)) return false
-  if (req.mode !== 'vision' && tier !== 'base') return false
+  if (tier !== 'base') return false
   if (!s.localLlm.useFor[req.mode]) return false
   return localBaseReady(s, allowed)
 }
@@ -127,7 +126,7 @@ export function localFallbackEligibleFor(
 ): boolean {
   if (!s.localLlm.fallback) return false
   if (!isLocalScopedMode(req.mode)) return false
-  if (req.mode !== 'vision' && tier !== 'base') return false
+  if (tier !== 'base') return false
   return localBaseReady(s, allowed)
 }
 
@@ -136,8 +135,8 @@ export function localFallbackEligibleFor(
  * out of its normal v1 scope (answer/recap) and at any tier? This is the "worst case, no API needed"
  * guarantee — when every cloud/CLI provider is exhausted (rate-limited, out of credit, capped, or simply
  * not configured) and even the free-aggregator hop can't serve, a weak on-device answer beats handing the
- * user an error. Deliberately looser than localFallbackEligibleFor (which stays scoped to suggest/summary/
- * vision at base tier, the modes local is actually good at): this ignores mode-scope and tier because the
+ * user an error. Deliberately looser than localFallbackEligibleFor (which stays scoped to suggest and
+ * summary at base tier, the modes local is actually good at): this ignores mode-scope and tier because the
  * alternative here is not "a better cloud answer" but "no answer at all".
  *
  * Gated only on the same safety-net toggle (localLlm.fallback) and base readiness. index.ts's pickFailover
@@ -151,18 +150,6 @@ export function localAnswerFloorEligibleFor(
 ): boolean {
   if (!s.localLlm.fallback) return false
   return localBaseReady(s, allowed)
-}
-
-/**
- * The screenshot toggle is a privacy policy, not only a routing preference. It is intentionally based on
- * user intent rather than current runtime readiness: if installer assets are damaged or org policy blocks
- * local, the request must fail locally with no upload instead of quietly selecting a cloud provider.
- */
-export function localVisionPrivacyRequired(
-  req: { mode: AskMode },
-  s: Pick<Settings, 'localLlm'>
-): boolean {
-  return req.mode === 'vision' && s.localLlm.enabled && s.localLlm.useFor.vision
 }
 
 /**
@@ -275,7 +262,7 @@ export function localPrimaryEligibleFor(
   if (mode === 'api') return false
   if (mode === 'local') {
     if (!isLocalScopedMode(req.mode)) return false
-    if (req.mode !== 'vision' && tier !== 'base') return false
+    if (tier !== 'base') return false
     return localBaseReady(s, allowed)
   }
   return localEligibleFor(req, s, tier, allowed)
@@ -283,22 +270,20 @@ export function localPrimaryEligibleFor(
 
 /**
  * Precedence for the FIRST provider an ask attempts (index.ts's entry point, PLAN.md §4.3 "Routing
- * precedence, explicit"): an opted-in screenshot privacy policy wins first; otherwise an explicit
- * providerOverride wins (Dust cascades, Spotlight Ref); else 'local' when it's eligible for this specific
- * request; else the CLI-priority primary; else the user's globally active provider. cliPrimary deliberately
- * LOSES to a locally-eligible request — Métis Local is meant to short-circuit even a connected CLI
- * subscription for in-scope suggest/summary/vision asks. `localEligible` is expected to already be
- * routingMode-aware (see localPrimaryEligibleFor) — this function itself stays a plain boolean-precedence
- * table so its own tests need no Settings fixture at all.
+ * precedence, explicit"): an explicit providerOverride wins (Dust cascades, Spotlight Ref); else 'local'
+ * when it's eligible for this specific request; else the CLI-priority primary; else the user's globally
+ * active provider. cliPrimary deliberately LOSES to a locally-eligible request — Métis Local is meant to
+ * short-circuit even a connected CLI subscription for in-scope suggest and summary asks. Screen pixels
+ * are already gone before this pick. `localEligible` is expected to already be routingMode-aware (see
+ * localPrimaryEligibleFor) — this function itself stays a plain boolean-precedence table so its own tests
+ * need no Settings fixture at all.
  */
 export function pickPrimaryProvider(
   providerOverride: ProviderId | undefined,
   localEligible: boolean,
   cliPrimary: ProviderId | undefined,
-  activeProvider: ProviderId,
-  localVisionRequired = false
+  activeProvider: ProviderId
 ): ProviderId {
-  if (localVisionRequired) return 'local'
   if (providerOverride) return providerOverride
   if (localEligible) return 'local'
   if (cliPrimary) return cliPrimary
