@@ -313,6 +313,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     recreatedBy: ['conversation append', 'draft save'],
     names: ['conversations'],
     owner: 'lifecycle/conversations-wiring.ts',
+    paths: ['conversations/ask-attachment-names.json'],
     partitionPaths: ['conversations/{pid}.bin', 'conversations/{pid}']
   }),
   row({

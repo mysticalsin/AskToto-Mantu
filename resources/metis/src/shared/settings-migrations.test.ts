@@ -119,7 +119,7 @@ describe('planSettingsMigration', () => {
   })
 
   it('drops retired keys in order, and a version 2 file changes only for a retired key or exact provider', () => {
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(7)
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(8)
     expect(SETTINGS_MIGRATIONS.map((step) => [step.id, step.from, step.to, [...(step.removes ?? [])]])).toEqual([
       ['stamp-schema-version', 0, 1, []],
       ['drop-desk-tap-control', 1, 2, ['tapControl']],
@@ -127,7 +127,8 @@ describe('planSettingsMigration', () => {
       ['drop-meeting-participant', 3, 4, [participantOptIn, participantDelivery]],
       ['teams-notice-default-on', 4, 5, ['teamsChatNotice']],
       ['drop-retired-soniox-provider', 5, 6, []],
-      ['drop-metis-command-shortcut', 6, 7, []]
+      ['drop-metis-command-shortcut', 6, 7, []],
+      ['drop-home-bounds', 7, 8, ['homeBoundsByDisplay']]
     ])
     const both = {
       temperature: 0.2,
@@ -148,10 +149,11 @@ describe('planSettingsMigration', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(plan.changesData).toBe(true)
-    expect(plan.to).toBe(7)
+    expect(plan.to).toBe(8)
     expect(plan.raw.temperature).toBe(0.2)
     expect(plan.raw.someFutureOrRetiredKey).toBe(1)
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
@@ -175,13 +177,14 @@ describe('planSettingsMigration', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(quietPlan.raw.temperature).toBe(0.2)
     expect(quietPlan.raw).not.toHaveProperty(participantOptIn)
     expect(quietPlan.raw).not.toHaveProperty('cloudSttProvider')
     expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 7,
+      [SETTINGS_VERSION_KEY]: 8,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -198,7 +201,8 @@ describe('planSettingsMigration', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(dropping.raw.temperature).toBe(0.2)
     expect(dropping.raw).not.toHaveProperty('suggestionsEnabled')
@@ -221,7 +225,8 @@ describe('planSettingsMigration', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(fromVersionOne.changesData).toBe(true)
     expect(fromVersionOne.raw.temperature).toBe(0.2)
@@ -249,12 +254,13 @@ describe('planSettingsMigration', () => {
     expect(plan.status).toBe('migrate')
     if (plan.status !== 'migrate') return
     expect(plan.changesData).toBe(true)
-    expect(plan.to).toBe(7)
+    expect(plan.to).toBe(8)
     expect(plan.applied).toEqual([
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
     expect(plan.raw.retiredLegacyKey).toEqual({ cloudSttProvider: 'soniox', keep: true })
@@ -274,12 +280,13 @@ describe('planSettingsMigration', () => {
     const versionFour = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 4, cloudSttProvider: 'soniox' })
     expect(versionFour.status).toBe('migrate')
     if (versionFour.status === 'migrate') {
-      expect(versionFour.to).toBe(7)
+      expect(versionFour.to).toBe(8)
       expect(versionFour.changesData).toBe(true)
       expect(versionFour.applied).toEqual([
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(versionFour.raw.cloudSttProvider).toBe('unconfigured')
     }
@@ -292,9 +299,13 @@ describe('planSettingsMigration', () => {
     })
     expect(versionFive.status).toBe('migrate')
     if (versionFive.status === 'migrate') {
-      expect(versionFive.to).toBe(7)
+      expect(versionFive.to).toBe(8)
       expect(versionFive.changesData).toBe(true)
-      expect(versionFive.applied).toEqual(['drop-retired-soniox-provider', 'drop-metis-command-shortcut'])
+      expect(versionFive.applied).toEqual([
+        'drop-retired-soniox-provider',
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
+      ])
       expect(versionFive.raw.cloudSttProvider).toBe('unconfigured')
       expect(versionFive.raw.teamsChatNotice).toBe(false)
       expect(versionFive.raw.teamsChatNoticeSetByUser).toBe(true)
@@ -306,12 +317,12 @@ describe('planSettingsMigration', () => {
     })
     expect(heldProvider.status).toBe('migrate')
     if (heldProvider.status === 'migrate') {
-      expect(heldProvider.applied).toEqual(['drop-metis-command-shortcut'])
+      expect(heldProvider.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds'])
       expect(heldProvider.changesData).toBe(false)
       expect(heldProvider.raw.cloudSttProvider).toBe('soniox')
-      expect(heldProvider.to).toBe(7)
+      expect(heldProvider.to).toBe(8)
     }
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 7, cloudSttProvider: 'soniox' })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, cloudSttProvider: 'soniox' })).toEqual({
       status: 'current'
     })
   })
@@ -334,12 +345,13 @@ describe('planSettingsMigration', () => {
       expect(plan.status, String(optInValue)).toBe('migrate')
       if (plan.status !== 'migrate') continue
       expect(plan.from).toBe(3)
-      expect(plan.to).toBe(7)
+      expect(plan.to).toBe(8)
       expect(plan.applied).toEqual([
         'drop-meeting-participant',
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(plan.changesData).toBe(true)
       expect(plan.raw.temperature).toBe(0.2)
@@ -366,7 +378,8 @@ describe('planSettingsMigration', () => {
         'drop-meeting-participant',
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(macPlan.raw.micDeviceId).toBe(macMic)
       expect(macPlan.raw).not.toHaveProperty(participantDelivery)
@@ -383,13 +396,14 @@ describe('planSettingsMigration', () => {
         'drop-meeting-participant',
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(quietThreePlan.raw.temperature).toBe(0.2)
       expect(quietThreePlan.raw.someFutureOrRetiredKey).toBe(1)
     }
     expect(stampSettingsVersion(quietThree, { ...quietThree, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 7,
+      [SETTINGS_VERSION_KEY]: 8,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -407,7 +421,8 @@ describe('planSettingsMigration', () => {
         'drop-meeting-participant',
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(mixed.changesData).toBe(true)
       expect(mixed.raw.suggestionsEnabled).toBe(true)
@@ -433,7 +448,8 @@ describe('planSettingsMigration', () => {
         'drop-meeting-participant',
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(fromTwo.changesData).toBe(true)
       expect(fromTwo.raw.encryptTranscripts).toBe(false)
@@ -459,7 +475,8 @@ describe('planSettingsMigration', () => {
       expect(currentPlan.applied).toEqual([
         'teams-notice-default-on',
         'drop-retired-soniox-provider',
-        'drop-metis-command-shortcut'
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
       ])
       expect(currentPlan.changesData).toBe(false)
       expect(currentPlan.raw[participantOptIn]).toBe(true)
@@ -471,7 +488,11 @@ describe('planSettingsMigration', () => {
     expect(passedParticipant.status).toBe('migrate')
     if (passedParticipant.status === 'migrate') {
       expect(passedParticipant.changesData).toBe(false)
-      expect(passedParticipant.applied).toEqual(['drop-retired-soniox-provider', 'drop-metis-command-shortcut'])
+      expect(passedParticipant.applied).toEqual([
+        'drop-retired-soniox-provider',
+        'drop-metis-command-shortcut',
+        'drop-home-bounds'
+      ])
       expect(passedParticipant.raw[participantOptIn]).toBe(true)
     }
     const versionSixParticipant = planSettingsMigration({
@@ -480,23 +501,23 @@ describe('planSettingsMigration', () => {
     })
     expect(versionSixParticipant.status).toBe('migrate')
     if (versionSixParticipant.status === 'migrate') {
-      expect(versionSixParticipant.applied).toEqual(['drop-metis-command-shortcut'])
+      expect(versionSixParticipant.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds'])
       expect(versionSixParticipant.changesData).toBe(false)
       expect(versionSixParticipant.raw[participantOptIn]).toBe(true)
-      expect(versionSixParticipant.to).toBe(7)
+      expect(versionSixParticipant.to).toBe(8)
     }
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 7, [participantOptIn]: true })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, [participantOptIn]: true })).toEqual({
       status: 'current'
     })
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, [participantOptIn]: true })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 9, [participantOptIn]: true })).toEqual({
       status: 'future',
-      version: 8
+      version: 9
     })
     const empty = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 3 })
     expect(empty.status).toBe('migrate')
     if (empty.status === 'migrate') {
       expect(empty.changesData).toBe(false)
-      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 7 })
+      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 8 })
     }
   })
 
@@ -525,7 +546,8 @@ describe('planSettingsMigration', () => {
     expect(dropped.applied).toEqual([
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(dropped.raw).not.toHaveProperty('teamsChatNotice')
     expect(dropped.raw.temperature).toBe(0.2)
@@ -572,13 +594,14 @@ describe('retired Métis command shortcut', () => {
     expect(plan.status).toBe('migrate')
     if (plan.status !== 'migrate') return
     expect(plan.from).toBe(3)
-    expect(plan.to).toBe(7)
+    expect(plan.to).toBe(8)
     expect(plan.changesData).toBe(true)
     expect(plan.applied).toEqual([
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(plan.raw.shortcuts).toEqual({
       ask: 'CommandOrControl+Shift+Return',
@@ -601,8 +624,12 @@ describe('retired Métis command shortcut', () => {
     const plan = planSettingsMigration(withKey)
     expect(plan.status).toBe('migrate')
     if (plan.status !== 'migrate') return
-    expect(plan.to).toBe(7)
-    expect(plan.applied).toEqual(['drop-retired-soniox-provider', 'drop-metis-command-shortcut'])
+    expect(plan.to).toBe(8)
+    expect(plan.applied).toEqual([
+      'drop-retired-soniox-provider',
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
+    ])
     expect(plan.changesData).toBe(true)
     expect(plan.raw.teamsChatNotice).toBe(false)
     expect(plan.raw.shortcuts).toEqual({ ask: 'CommandOrControl+Shift+Return' })
@@ -613,7 +640,11 @@ describe('retired Métis command shortcut', () => {
     expect(quietPlan.status).toBe('migrate')
     if (quietPlan.status !== 'migrate') return
     expect(quietPlan.changesData).toBe(false)
-    expect(quietPlan.applied).toEqual(['drop-retired-soniox-provider', 'drop-metis-command-shortcut'])
+    expect(quietPlan.applied).toEqual([
+      'drop-retired-soniox-provider',
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
+    ])
     expect(quietPlan.raw.teamsChatNotice).toBe(false)
     expect(quietPlan.raw.shortcuts).toEqual({ ask: 'Alt+A' })
 
@@ -626,8 +657,8 @@ describe('retired Métis command shortcut', () => {
     const fromSix = planSettingsMigration(versionSix)
     expect(fromSix.status).toBe('migrate')
     if (fromSix.status !== 'migrate') return
-    expect(fromSix.to).toBe(7)
-    expect(fromSix.applied).toEqual(['drop-metis-command-shortcut'])
+    expect(fromSix.to).toBe(8)
+    expect(fromSix.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds'])
     expect(fromSix.changesData).toBe(true)
     expect(fromSix.raw.teamsChatNotice).toBe(false)
     expect(fromSix.raw.cloudSttProvider).toBe('soniox')
@@ -644,7 +675,7 @@ describe('retired Métis command shortcut', () => {
     expect(quietSixPlan.status).toBe('migrate')
     if (quietSixPlan.status !== 'migrate') return
     expect(quietSixPlan.changesData).toBe(false)
-    expect(quietSixPlan.applied).toEqual(['drop-metis-command-shortcut'])
+    expect(quietSixPlan.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds'])
     expect(quietSixPlan.raw.teamsChatNotice).toBe(false)
     expect(quietSixPlan.raw.cloudSttProvider).toBe('soniox')
   })
@@ -688,6 +719,55 @@ describe('retired Métis command shortcut', () => {
     expect(only.shortcuts['metis-command']).toBe('Alt+Shift+1')
   })
 })
+
+
+  it('drops remembered home bounds after the head migrations and leaves a current file alone', () => {
+    const atHome = { [SETTINGS_VERSION_KEY]: 3, temperature: 0.2, homeBoundsByDisplay: { 1: { x: 0 } } }
+    const homePlan = planSettingsMigration(atHome)
+    expect(homePlan.status).toBe('migrate')
+    if (homePlan.status !== 'migrate') return
+    expect(homePlan.applied).toEqual([
+      'drop-meeting-participant',
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider',
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
+    ])
+    expect(homePlan.changesData).toBe(true)
+    expect(homePlan.to).toBe(8)
+    expect(homePlan.raw.temperature).toBe(0.2)
+    expect(homePlan.raw).not.toHaveProperty('homeBoundsByDisplay')
+    expect(atHome.homeBoundsByDisplay).toEqual({ 1: { x: 0 } })
+
+    const quietSeven = { [SETTINGS_VERSION_KEY]: 7, temperature: 0.2 }
+    const quietPlan = planSettingsMigration(quietSeven)
+    expect(quietPlan.status).toBe('migrate')
+    if (quietPlan.status !== 'migrate') return
+    expect(quietPlan.applied).toEqual(['drop-home-bounds'])
+    expect(quietPlan.changesData).toBe(false)
+    expect(quietPlan.to).toBe(8)
+    expect(quietPlan.raw.temperature).toBe(0.2)
+    expect(quietSeven.temperature).toBe(0.2)
+
+    const withBounds = {
+      [SETTINGS_VERSION_KEY]: 7,
+      homeBoundsByDisplay: { 1: { x: 1, y: 2 } },
+      temperature: 0.2
+    }
+    const boundsPlan = planSettingsMigration(withBounds)
+    expect(boundsPlan.status).toBe('migrate')
+    if (boundsPlan.status !== 'migrate') return
+    expect(boundsPlan.changesData).toBe(true)
+    expect(boundsPlan.applied).toEqual(['drop-home-bounds'])
+    expect(boundsPlan.to).toBe(8)
+    expect(boundsPlan.raw.temperature).toBe(0.2)
+    expect(boundsPlan.raw).not.toHaveProperty('homeBoundsByDisplay')
+    expect(withBounds.homeBoundsByDisplay).toEqual({ 1: { x: 1, y: 2 } })
+
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, homeBoundsByDisplay: { 1: { x: 0 } } })).toEqual({
+      status: 'current'
+    })
+  })
 
 describe('migrateLegacyBidstackConnection (moved from main/store.ts, behaviour unchanged)', () => {
   it('synthesizes the connection once and never when mcpConnections is present', () => {

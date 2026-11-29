@@ -257,7 +257,7 @@ The Summary / recap body Tony reads after a session (Review inside `Panel`, plus
 
 ## Transient pointers (D-04)
 
-Persistent UI stays at the **top edge** (bar, island, pill, confirm card, Home, peek). Only a **transient pointer** may sit away from it, and only where it must point at a target: a screen mark (point, box, arrow, numbered step anchor), a walkthrough coach mark, or a dictation caret hint. Never a panel, an answer, a menu or a button beside the cursor.
+Persistent UI stays at the **top edge** (bar, island, pill, confirm card, peek). Only a **transient pointer** may sit away from it, and only where it must point at a target: a screen mark (point, box, arrow, numbered step anchor), a walkthrough coach mark, or a dictation caret hint. Never a panel, an answer, a menu or a button beside the cursor.
 
 - **Where.** Marks are drawn by the per-display annotation window (G43): click-through, never focusable, `showInactive` only, content-protected always, so Métis never captures or records its own marks. A mark sits exactly on its target in display points; it is never offset to follow the cursor.
 - **What a mark says.** Nothing but a step number (1–15). Instructions and status live in the **coach card** in the sidecar, never on the screen next to the target. A mark never carries text read from the screen.
@@ -265,16 +265,17 @@ Persistent UI stays at the **top edge** (bar, island, pill, confirm card, Home, 
 - **Motion.** Enter 180 ms (fade + scale 0.94 → 1, `--ease-spring`). One focus pulse on the current step's mark (a single 600 ms ring), then still — no looping animation, no idle CPU. Exit 140 ms fade. A stale mark disappears at once (it never animates onto a different screenshot). `prefers-reduced-motion`: no scale, no pulse, opacity only.
 - **Coach card.** In the sidecar with the task cards: "Step 2 of 6", the instruction Métis wrote, one status sentence, and only the controls that work now (I did it / Pause or Resume / Stop). Paused and stopped states say why in one sentence. The 15-step budget is visible only when it matters ("Step 15 of 15 — the last one Métis can guide").
 
-## Home (G51)
+## History
 
-Home is the one window that composes the person's assistants, conversations and their main-owned state (selection, read and unread, pins, archive, search). It is an ordinary titled macOS window at the normal level (never always-on-top), so switching to another app puts it behind that app. It follows Hide from screen capture like every visible Métis window.
+Asks and meetings share one History list inside the overlay. Attachments on an ask are names in that row.
+Artifacts and remembered preferences are brain notes. There is no separate Home window.
 
-- **Entry points.** The Island peek click (hover and focus still only reveal the bar), the global shortcut (Control+Command+A on macOS, Alt+Shift+H on Windows, rebindable in Settings, Shortcuts, with the usual conflict and failure handling), the tray item Open Home, and the Dock while Home is open (an activation brings Home forward and leaves the overlay parked). A launch activation never opens Home. Every entry point opens or focuses the same single window, so all of them show the same selection and unread state.
-- **Place.** Top edge (D-04): centred, below the bar's idle band so the always-on-top bar never covers Home's title bar. The person's move or resize is remembered per display as fractions of that display's work area. Home always lies wholly inside one work area: on open, after a resolution change, and after a display is unplugged (it returns to that display's remembered place or the default).
-- **Look.** The window theme (`--cl-*`, as Settings) with the shared focus, radius and spacing tokens. Header: title, the unread count main derived, and three role state cues as pills, each with its own glyph shape and words (role name or "No role" / "Role unknown"; "Recording" / "No meeting"; "Quiet now" / "Quiet in calls" / "Quiet always" / "Quiet off"). Never colour alone. Sidebar: search, assistant filter chips with unread badges, Show archived, then Pinned and Recent. Detail: the open conversation, newest reply in view, with Mark as Read or Mark as Unread, Pin or Unpin, Archive or Restore.
-- **Keyboard and VoiceOver.** The conversation list is one listbox with roving focus (arrow keys, Home, End, Return); every row's name is a full sentence (name, unread replies, pinned, archived, ended, updated time). Command-F finds, Escape clears the search, Command-W closes. A failed action is one sentence in a polite live region.
-- **Motion.** One 180 ms settle when a conversation opens (opacity and a 4 px rise, `--ease-spring`). Off under Reduce Motion.
-- **Honesty.** Opening a conversation in Home marks it read through its newest reply; following a selection made elsewhere does not. A source Home cannot read is said plainly (sign in, try again), never shown as empty.
+- **Entry points.** The History shortcut keeps its existing accelerator (Control+Command+A on macOS,
+  Alt+Shift+H on Windows, rebindable in Settings). The tray item is History. The Island peek click
+  reveals the overlay; hover and focus do the same. Onboarding not done does not open History.
+- **Place.** History is a view in the overlay, so it follows the overlay's top edge and Hide from screen capture.
+- **Honesty.** A saved conversation is copied into History and the sealed copy is kept. A file that cannot
+  be read is left in place. Empty asks are still listed.
 
 ## Live coach
 

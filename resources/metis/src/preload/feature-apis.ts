@@ -39,7 +39,6 @@ import { createUpdateLifecyclePreloadApi } from './update-lifecycle'
 import { createDataRightsPreloadApi } from './data-rights'
 import { createRecallDeleteAllPreloadApi } from './recall-delete-all'
 import { createConversationPreloadApi } from './conversation'
-import { createHomeOpenPreloadApi } from './home-open'
 import { createCustomMcpPreloadApi } from './custom-mcp'
 import { createSpeechRoutePreloadApi } from './speech-route'
 import { createCallTypePreloadApi } from './call-type'
@@ -102,7 +101,6 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createUpdateLifecyclePreloadApi(ipc),
     ...createDataRightsPreloadApi(ipc),
     ...createRecallDeleteAllPreloadApi(ipc),
-    ...createHomeOpenPreloadApi(ipc),
     ...createConversationPreloadApi(
       ipc,
       (globalThis as typeof globalThis & { document?: Parameters<typeof createConversationPreloadApi>[1] }).document

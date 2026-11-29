@@ -10,7 +10,6 @@ import { APPLE_CALENDAR_IPC } from '@shared/apple-calendar'
 import { ASSISTANT_IPC } from '@shared/assistants'
 import { ONBOARDING_INTERVIEW_IPC } from '@shared/onboarding-interview'
 import { WORKSPACE_IPC } from '@shared/conversation-workspace'
-import { HOME_IPC, HOME_WINDOW_CHANNELS } from '@shared/home'
 import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
@@ -84,9 +83,8 @@ function wire() {
     assertMainWindow: vi.fn(),
     currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
     privateView: () => false,
-    translationProviderDeps: () => ({}) as never,
-    listening: () => false
-  })
+      translationProviderDeps: () => ({}) as never
+    })
   return { ipcMain, wiring }
 }
 
@@ -121,8 +119,6 @@ describe('owner session wiring', () => {
       ...Object.values(WORKSPACE_IPC),
       ...Object.values(CONVERSATION_IPC),
       DISPLAY_TARGET_IPC.list,
-      HOME_IPC.open,
-      ...HOME_WINDOW_CHANNELS,
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
       // The coach registers its checks and consent reads first, then the pre-call brief, then the consent write and
@@ -149,8 +145,7 @@ describe('owner session wiring', () => {
       assertMainWindow: vi.fn(),
       currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
       privateView: () => false,
-      translationProviderDeps: () => ({}) as never,
-      listening: () => false
+      translationProviderDeps: () => ({}) as never
     })
     expect(bootedWith).toEqual([wiring.ownerSession])
     expect(ipcMain.handle).toHaveBeenCalled()
@@ -170,8 +165,7 @@ describe('owner session wiring', () => {
       assertMainWindow: vi.fn(),
       currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
       privateView: () => false,
-      translationProviderDeps: () => ({}) as never,
-      listening: () => false
+      translationProviderDeps: () => ({}) as never
     })
     // Every handler (including owner session, connector accounts, ledger, journal and feature seams) follows policy setup.
     expect(installedAtFirstHandler).toEqual(
@@ -192,8 +186,6 @@ describe('owner session wiring', () => {
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
             Object.values(CONVERSATION_IPC).length +
             Object.values(WORKSPACE_IPC).length +
-            1 +
-            HOME_WINDOW_CHANNELS.length +
             1 +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +

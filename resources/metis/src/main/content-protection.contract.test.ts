@@ -125,7 +125,6 @@ describe('MQA-176 — every window Métis puts on screen is covered by the Priva
       'windows/coach-window.ts: coachWin',
       'windows/connector-confirm-window.ts: win',
       'windows/dictation-hud-window.ts: created',
-      'windows/home-window.ts: win',
       'windows/permission-helper-window.ts: win',
       'windows/task-browser-window.ts: win'
     ])
