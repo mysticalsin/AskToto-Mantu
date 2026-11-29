@@ -13,6 +13,7 @@ import tailwindcss from '@tailwindcss/vite'
  * and speech wrapping stay as proved at 1280x720.
  */
 const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
+const EVIDENCE = '/Users/tony/Developer/Metis/_relay/goal-loop/factory/evidence/owner-ui'
 const VIEW = { width: 1280, height: 720 }
 const PLATES = [
   'hero', 'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
@@ -86,9 +87,16 @@ describe('onboarding setup visual at 1280x720', () => {
             return ctx.getImageData(x, y, 1, 1).data[2] > 20
           })
         }
-        const evidence = '/Users/tony/Developer/Metis/_relay/goal-loop/factory/evidence/owner-ui'
         await page.screenshot({ path: `${SHOTS}/plate-${scene}.png` })
-        await page.screenshot({ path: `${evidence}/onboarding-polish-2-${scene}.png` })
+        if (scene === 'personalize') {
+          await page.setViewportSize({ width: VIEW.width, height: 1400 })
+          await page.waitForFunction(() => {
+            const canvas = document.querySelector('.onboard-kinetic-grid canvas')
+            return canvas instanceof HTMLCanvasElement && canvas.height >= 1200
+          })
+        }
+        await page.screenshot({ path: `${EVIDENCE}/onboarding-polish-3-${scene}.png` })
+        if (scene === 'personalize') await page.setViewportSize(VIEW)
         const bleed = await gridBleed(page)
         if (wide >= 400 && bleed === 0) {
           problems.push(`${scene}: kinetic grid is hidden behind a ${Math.round(wide)}px scene root`)
@@ -104,6 +112,7 @@ describe('onboarding setup visual at 1280x720', () => {
     const page = await openVisual(browser, `${url}?kind=audio`)
     try {
       await page.screenshot({ path: `${SHOTS}/meeting-audio.png` })
+      await page.screenshot({ path: `${EVIDENCE}/onboarding-polish-3-meeting-audio.png` })
       expect(await page.evaluate(audioProblems)).toEqual([])
     } finally {
       await page.close()
@@ -114,6 +123,7 @@ describe('onboarding setup visual at 1280x720', () => {
     const page = await openVisual(browser, `${url}?kind=speech`)
     try {
       await page.screenshot({ path: `${SHOTS}/speech-status.png` })
+      await page.screenshot({ path: `${EVIDENCE}/onboarding-polish-3-speech-status.png` })
       expect(await page.evaluate(speechProblems)).toEqual([])
     } finally {
       await page.close()
@@ -222,6 +232,17 @@ async function plateStyleProblems(page: Page): Promise<string[]> {
     }
     for (const el of document.querySelectorAll('.onboard-root *')) {
       if (darkImage(el)) problems.push(`dark gradient ${el.className}`)
+    }
+    const tell = document.querySelector('.onboard-tell-card')
+    if (tell) {
+      if (alphaOf(tell) > 0.02) problems.push(`tell card alpha ${alphaOf(tell)}`)
+      const tellStyle = getComputedStyle(tell)
+      const tellBlur = `${tellStyle.backdropFilter} ${tellStyle.getPropertyValue('-webkit-backdrop-filter')}`
+      if (tellBlur.includes('blur')) problems.push('tell card blurs the bed')
+    }
+    const heading = document.querySelector('.onboard-act4-heading')
+    if (heading && getComputedStyle(heading, '::before').content !== 'none') {
+      problems.push('heading backdrop')
     }
     const card = document.querySelector('[data-setup-scene] .glass-strong')
     if (card) {
@@ -381,8 +402,9 @@ function personalizeLayoutProblems(expectedName: string): string[] {
   }
   const caption = captions[0]
   const heading = slot.querySelector('.onboard-act4-heading')
+  const row = slot.querySelector('.onboard-persona-row')
   const card = slot.querySelector('.onboard-persona')
-  if (!heading || !card || !caption || !plate) {
+  if (!heading || !row || !card || !caption || !plate) {
     problems.push('name, heading, or card missing')
     return problems
   }
@@ -390,26 +412,25 @@ function personalizeLayoutProblems(expectedName: string): string[] {
     problems.push('name, heading, and card are not on one plate')
   }
   const headingStyle = getComputedStyle(heading)
-  if (headingStyle.overflow !== 'hidden' && headingStyle.overflow !== 'clip') {
-    problems.push(`heading overflow ${headingStyle.overflow}`)
+  if (headingStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' && headingStyle.backgroundColor !== 'transparent') {
+    problems.push(`heading fill ${headingStyle.backgroundColor}`)
   }
   const light = getComputedStyle(heading, '::before')
-  const lightHeight = Number.parseFloat(light.height)
-  if (light.content === 'none' || !(lightHeight > 40)) problems.push('heading light missing')
+  if (light.content !== 'none') problems.push(`heading backdrop ${light.content}`)
   const title = heading.querySelector('.onboard-act4-title')
   if (title && (title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1)) {
     problems.push('heading title clipped')
   }
   const captionBox = boxOf(caption)
   const headingBox = boxOf(heading)
-  const cardBox = boxOf(card)
+  const cardBox = boxOf(row)
   if (captionBox.height < 8 || headingBox.height < 8 || cardBox.height < 8) {
     problems.push('name, heading, or card has no box')
   }
   if (!above(captionBox, headingBox)) problems.push('name caption is not fully above the heading')
-  if (!above(headingBox, cardBox)) problems.push('heading is not fully above the first card')
+  if (!above(headingBox, cardBox)) problems.push('heading is not fully above the mode cards')
   if (overlaps(captionBox, headingBox) || overlaps(captionBox, cardBox) || overlaps(headingBox, cardBox)) {
-    problems.push('name caption, heading, or first card overlap')
+    problems.push('name caption, heading, or mode cards overlap')
   }
   const act = slot.querySelector('.onboard-act4')
   if (act && getComputedStyle(act).transform !== 'none') problems.push('act 4 is shifted over the name')
@@ -539,17 +560,20 @@ function visualPage(): string {
       const { OnboardingOperatorName } = await import('/src/components/OnboardingOperatorName.tsx')
       const { OnboardingPersonaCard } = await import('/src/components/OnboardingPersonaCard.tsx')
       const { ONBOARDING_PERSONAS } = await import('/src/lib/persona-vibe.ts')
-      const persona = ONBOARDING_PERSONAS[0]
+      const { TellTheRoomCard } = await import('/src/components/OnboardingExperience.tsx')
       const name = params.get('name') ?? 'Ada'
       return h('div', { className: 'scene-enter onboard-act4 flex flex-col items-center' },
-        h(OnboardingOperatorName, { name, onName: () => {} }),
+        h(OnboardingOperatorName, { name, onName: () => {}, showDefinition: true }),
         h('div', { className: 'onboard-act4-heading flex flex-col items-center gap-2' },
           h('p', { className: 'onboard-act4-kicker' }, 'Last one'),
-          h('h2', { className: 'onboard-act4-title' }, 'How should Métis show up?'),
-          h('p', { className: 'onboard-act4-lead' },
-            'One pick shapes how it listens and what it says next. Change it anytime in Settings.')),
+          h('h2', { className: 'onboard-act4-title' }, 'How should Métis show up?')),
         h('div', { className: 'onboard-persona-row' },
-          h(OnboardingPersonaCard, { persona, selected: true, onPick: () => {} })))
+          ...ONBOARDING_PERSONAS.map((persona) => h(OnboardingPersonaCard, {
+            persona, selected: persona.id === 'general', onPick: () => {}
+          }))),
+        h('div', { className: 'onboard-tell-stack flex flex-col items-center gap-4' },
+          h(TellTheRoomCard, { consent: false, onConsent: () => {} }),
+          h('button', { type: 'button', className: 'onboard-cta' }, 'Continue')))
     }
 
     async function audioChild(h) {
@@ -627,9 +651,12 @@ describe('personalize step is one plate in source', () => {
     expect(between).toContain('<OnboardingOperatorName')
   })
 
-  it('clips the act 4 heading light to the heading box', () => {
-    const headingRule = css.slice(css.indexOf('.onboard-act4-heading {'), css.indexOf('.onboard-act4-heading::before'))
-    expect(headingRule).toMatch(/overflow:\s*(hidden|clip)\s*;/)
+  it('does not paint a heading backdrop behind act 4', () => {
+    expect(css).not.toMatch(/\.onboard-act4-heading::before/)
+    const start = css.indexOf('.onboard-act4-heading {')
+    const headingRule = css.slice(start, css.indexOf('}', start))
+    expect(headingRule).not.toMatch(/background\s*:/)
+    expect(headingRule).not.toMatch(/overflow:\s*(hidden|clip)/)
   })
 
   it('keeps sign-in chrome, the coach slide, and the speech-pack fail-open', () => {
