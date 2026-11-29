@@ -113,7 +113,7 @@
   gap: 28px;
 }
 
-/* Act 4 on KineticGrid #05010a. Local heading light only — not a full-stage white wash. */
+/* Act 4 on KineticGrid #05010a. Headings sit on the bed, with no local plate. */
 .onboard-act4 {
   position: relative;
   width: min(100%, 920px);
@@ -125,28 +125,6 @@
 }
 .onboard-act4-heading {
   position: relative;
-  overflow: hidden;
-}
-.onboard-act4-heading::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 0;
-  z-index: 0;
-  width: 420px;
-  height: 150px;
-  pointer-events: none;
-  transform: translate(-50%, -18%);
-  background: radial-gradient(
-    ellipse at 50% 28%,
-    rgba(255, 255, 255, 0.2),
-    rgba(196, 132, 252, 0.1) 42%,
-    transparent 72%
-  );
-}
-.onboard-act4-heading > * {
-  position: relative;
-  z-index: 1;
 }
 .onboard-act4-kicker {
   margin: 0;
@@ -223,7 +201,7 @@
   color: rgba(244, 244, 245, 0.7);
 }
 
-/* Act 4: tell-the-room is the important window. Brighter, wider, same card on Skip. */
+/* Act 4: tell-the-room sits on the kinetic bed. Hairline only, same border as a mode card. */
 .onboard-tell-card {
   display: flex;
   width: 100%;
@@ -233,10 +211,18 @@
   align-items: center;
   gap: 16px;
   padding: 32px 30px 26px;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 22px;
   text-align: center;
-  background: rgba(255, 255, 255, 0.22);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.onboard-tell-card::before,
+.onboard-tell-card::after {
+  content: none;
+  background: transparent;
 }
 .onboard-tell-card h3 {
   margin: 0;
