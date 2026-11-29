@@ -1259,7 +1259,7 @@ const meetingAutoStart = bindMeetingAutoStartHost(isMeetingListening, () =>
   inputSessionAuthority.activeLease !== null, sendHotkey, reveal)
 function setListeningActive(on: boolean): void {
   const listeningActive = isMeetingListening()
-  if ((meetingAutoStart.noteListening(on), listeningActive === on)) return
+  meetingAutoStart.noteListening(on); if (listeningActive === on) return
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
