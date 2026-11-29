@@ -156,18 +156,45 @@ export async function pieceRope(text: string, start: number, end = text.length):
 }
 
 export async function joinTextOffLoop(parts: string[]): Promise<string> {
-  // Append each piece. Slicing a long rope flattens all of it, which is the stall this avoids.
+  // Append each flat piece and yield often. One turn must not walk thousands of records.
   let out = ''
-  const recorded: string[] = []
-  for (let index = 0; index < parts.length; index++) {
-    const piece = parts[index]
-    if (piece.length === 0) continue
-    recorded.push(piece)
-    out += piece
-    if (piece.length > 4_096 || index % 24 === 23) await yieldNow()
+  const flat: string[] = []
+  for (const part of parts) {
+    if (part.length === 0) continue
+    const nested = flatPieces(part)
+    const pieces = nested ?? [part]
+    for (const piece of pieces) {
+      if (piece.length === 0) continue
+      flat.push(piece)
+      out += piece
+      if (flat.length % 48 === 0) await yieldNow()
+    }
   }
-  rememberPieces(out, recorded)
+  await storePieces(out, flat)
   return out
+}
+
+async function storePieces(text: string, flat: string[]): Promise<void> {
+  if (flat.length <= 1 || text.length <= CHUNK) return
+  const offsets = new Array<number>(flat.length)
+  let size = 0
+  for (let index = 0; index < flat.length; index++) {
+    offsets[index] = size
+    size += flat[index].length
+    if (index % 256 === 255) await yieldNow()
+  }
+  if (size !== text.length) {
+    if (process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-bail', flat.length, size, text.length)
+    return
+  }
+  piecesOf.set(text, { pieces: flat, offsets })
+  while (piecesOf.size > MAX_REMEMBERED) {
+    const oldest = piecesOf.keys().next().value
+    if (oldest === undefined) break
+    piecesOf.delete(oldest)
+  }
+  lastText = undefined
+  lastRem = undefined
 }
 
 export function includesRemembered(text: string, needle: string): boolean | undefined {
@@ -451,7 +478,7 @@ export async function parsePiecesPayload(
             const valueEnd = scanPieceValue(chars, text, index)
             lines.push(JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? ''))
             index = skip(valueEnd)
-            if (lines.length % 8 === 0) await yieldNow()
+            await yieldNow()
             if (chars.at(index) === ',') {
               index = skip(index + 1)
               continue
