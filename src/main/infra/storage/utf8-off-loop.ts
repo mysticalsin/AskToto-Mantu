@@ -229,10 +229,22 @@ export async function pieceRopeOrSlice(text: string, start: number, end = text.l
 }
 
 export async function joinTextOffLoop(parts: string[]): Promise<string> {
-  // Append each flat piece and yield often. One turn must not walk thousands of records.
+  // Small pieces are flattened into ~256KB chunks. Those are large-object-space strings, so a later
+  // scavenge does not copy the whole meeting. A rope of thousands of tiny pieces does.
   let out = ''
   const flat: string[] = []
+  let chunk = ''
   let slowest = 0
+  const take = async (force: boolean): Promise<void> => {
+    if (!chunk || (!force && chunk.length < 262_144)) return
+    const started = performance.now()
+    const solid = chunk.length > 65_536 ? (' ' + chunk).slice(1) : chunk
+    slowest = Math.max(slowest, performance.now() - started)
+    flat.push(solid)
+    out += solid
+    chunk = ''
+    await yieldNow()
+  }
   for (const part of parts) {
     if (part.length === 0) continue
     const recalled = performance.now()
@@ -241,11 +253,8 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     const pieces = nested ?? [part]
     for (const piece of pieces) {
       if (piece.length === 0) continue
-      const appended = performance.now()
-      flat.push(piece)
-      out += piece
-      slowest = Math.max(slowest, performance.now() - appended)
-      if (flat.length % 8 === 0) await yieldNow()
+      chunk += piece
+      if (chunk.length >= 262_144) await take(true)
     }
     // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
     if (nested) {
@@ -256,6 +265,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       }
     }
   }
+  await take(true)
   await storePieces(out, flat)
   if (process.env.METIS_LOOP_DEBUG === '1' && slowest > 5)
     console.log('join-max', slowest.toFixed(1), out.length, flat.length, parts.length)
@@ -281,7 +291,7 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
       marked.add(index)
     }
     slowest = Math.max(slowest, performance.now() - started)
-    if (index % 32 === 31) await yieldNow()
+    if (piece.length > 65_536 || index % 32 === 31) await yieldNow()
   }
   if (process.env.METIS_LOOP_DEBUG === '1' && slowest > 5) console.log('store-max', slowest.toFixed(1), flat.length, widest)
   if (size !== text.length) {
