@@ -3,7 +3,7 @@
  * (a window of its own to listen in, and the wording repair) unless the caller already chose its own. index.ts imports
  * the runtime through here; tests keep importing voice-actions-runtime.ts, which never opens a window.
  */
-import { currentDictationMemory } from '../features/dictation'
+import { currentDictationMemory, onDictionaryChanged } from '../features/dictation'
 import {
   createDictationRefiner,
   createDictationRescue,
@@ -33,7 +33,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   // One window serves both: dictation and hold-to-talk share the host, so the microphone, the warm model and the
   // pre-roll are not duplicated. A caller that brought its own dictation host (a test) keeps it, and then voice listens
   // in the renderer as before unless it brought a voice host too.
-  const dictionary = createDictationTermCache(loadDictionary)
+  const dictionary = createDictationTermCache(loadDictionary, onDictionaryChanged)
   const own = deps.dictation?.capture ? null : createStandaloneDictationCapture(deps.platform)
   const shared = own ? shareCaptureHost(own) : null
   const capture = deps.dictation?.capture ?? shared?.dictation ?? undefined
