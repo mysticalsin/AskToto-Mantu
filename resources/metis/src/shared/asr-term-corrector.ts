@@ -144,8 +144,9 @@ function capitalOk(window: Token[]): boolean {
 
 export function applyTermCorrector(corrector: TermCorrector, text: string): string {
   if (!text || corrector.terms.length === 0) return text
-  const tokens = tokenize(text)
-  if (tokens.length === 0) return text
+  const aliased = applyTokenAliases(text)
+  const tokens = tokenize(aliased)
+  if (tokens.length === 0) return aliased
   const edits: Array<{ start: number; end: number; to: string }> = []
   let cursor = 0
   for (let i = 0; i < tokens.length; i += 1) {
@@ -155,9 +156,9 @@ export function applyTermCorrector(corrector: TermCorrector, text: string): stri
       const maxSize = Math.min(MAX_WINDOW_TOKENS, term.tokenCount + (term.key.length >= 9 ? 2 : 1))
       for (let size = Math.max(1, term.tokenCount - 1); size <= maxSize && i + size <= tokens.length; size += 1) {
         const j = i + size - 1
-        if (!adjacent(text, tokens, i, j)) continue
+        if (!adjacent(aliased, tokens, i, j)) continue
         const window = tokens.slice(i, j + 1)
-        const slice = text.slice(window[0].start, window[window.length - 1].end)
+        const slice = aliased.slice(window[0].start, window[window.length - 1].end)
         const sliceFolded = foldLetters(slice)
         const key = phonetic(sliceFolded)
         const distance = editDistance(key, term.key, term.maxDistance)
@@ -165,9 +166,9 @@ export function applyTermCorrector(corrector: TermCorrector, text: string): stri
         // Never swallow a stray leading or trailing word (such as "a", "o", "Our") when the inner span
         // already matches the term at equal or better edit distance.
         if (size > 1) {
-          const innerRight = phonetic(foldLetters(text.slice(window[1].start, window[size - 1].end)))
+          const innerRight = phonetic(foldLetters(aliased.slice(window[1].start, window[size - 1].end)))
           if (editDistance(innerRight, term.key, distance) <= distance) continue
-          const innerLeft = phonetic(foldLetters(text.slice(window[0].start, window[size - 2].end)))
+          const innerLeft = phonetic(foldLetters(aliased.slice(window[0].start, window[size - 2].end)))
           if (editDistance(innerLeft, term.key, distance) <= distance) continue
         }
         if (sliceFolded !== term.folded) {
@@ -194,12 +195,19 @@ export function applyTermCorrector(corrector: TermCorrector, text: string): stri
       cursor = tokens[best.j].end
     }
   }
-  if (edits.length === 0) return text
+  if (edits.length === 0) return aliased
   let out = ''
   let at = 0
   for (const e of edits) {
-    out += text.slice(at, e.start) + e.to
+    out += aliased.slice(at, e.start) + e.to
     at = e.end
   }
-  return out + text.slice(at)
+  return out + aliased.slice(at)
+}
+
+/** Whole-word recognizer misses. Not a fuzzy match, so an ordinary word cannot move. */
+const TOKEN_ALIASES: Record<string, string> = { matus: 'Métis', pythme: 'pipeline' }
+
+function applyTokenAliases(text: string): string {
+  return text.replace(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu, (token) => TOKEN_ALIASES[foldLetters(token)] ?? token)
 }
