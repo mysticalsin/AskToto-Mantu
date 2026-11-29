@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStopAll, type OwnedChildren } from '../infra/process/stop-all'
-import { installExitPaths, type ExitApp } from './exit-paths'
+import { installExitPaths, runQuitCleanups, type ExitApp } from './exit-paths'
 
 /** A real OS process that runs until it is killed, on every platform. Standing in for a sidecar so the
  *  exit paths are proven against something the OS actually has to tear down, not a spy. */
@@ -46,7 +48,7 @@ afterEach(() => {
   }
 })
 
-function harness(options: { broken?: boolean } = {}) {
+function harness(options: { broken?: boolean; cleanupQuitResources?: () => void } = {}) {
   const children = [spawnStandIn(), spawnStandIn(), spawnStandIn()]
   liveChildren = children
   const app = new FakeApp(children)
@@ -77,9 +79,45 @@ function harness(options: { broken?: boolean } = {}) {
   })
   const stopAll = createStopAll(families, (name, error) => warn(`[stop-all] ${name} failed to stop`, error))
 
-  const paths = installExitPaths(app, { stopAll, closeBootWatch, warn })
-  return { app, calls, children, closeBootWatch, warn, ...paths }
+  const cleanupQuitResources = vi.fn(options.cleanupQuitResources)
+  const paths = installExitPaths(app, { stopAll, closeBootWatch, cleanupQuitResources, warn })
+  return { app, calls, children, closeBootWatch, cleanupQuitResources, warn, ...paths }
 }
+
+describe('runQuitCleanups', () => {
+  it('runs temps, updater, and auth even when one step throws', () => {
+    const ran: string[] = []
+    const warn = vi.fn()
+
+    runQuitCleanups(
+      [
+        () => ran.push('temps'),
+        () => {
+          ran.push('updater')
+          throw new Error('updater failed')
+        },
+        () => ran.push('auth')
+      ],
+      warn
+    )
+
+    expect(ran).toEqual(['temps', 'updater', 'auth'])
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('app.exit resource cleanup wiring', () => {
+  it('index runs temps, updater, and auth cleanup on the app.exit path', () => {
+    const source = readFileSync(join(__dirname, '../index.ts'), 'utf8')
+    const start = source.indexOf('installExitPaths(app')
+    const block = source.slice(start, source.indexOf('createFatalHandler', start))
+
+    expect(block).toContain('runQuitCleanups')
+    expect(block).toContain('cleanupDecryptedTemps')
+    expect(block).toContain('updater.stopUpdaterForQuit')
+    expect(block).toContain('stopAuthRevalidationForQuit')
+  })
+})
 
 describe('installExitPaths', () => {
   describe('will-quit and the fatal relaunch', () => {
@@ -100,6 +138,26 @@ describe('installExitPaths', () => {
       expect(calls).toEqual(['relaunch', 'exit:0'])
       expect(app.liveAtExit).toBe(0)
       expect(closeBootWatch).not.toHaveBeenCalled()
+      await Promise.all(children.map((child) => exited(child)))
+    })
+
+    it('E4: exitAndRelaunch releases temps, updater, and auth before exit and leaves the boot watch open', async () => {
+      const order: string[] = []
+      const { app, closeBootWatch, children, exitAndRelaunch } = harness({
+        cleanupQuitResources: () => order.push('cleanup')
+      })
+      const exit = app.exit.bind(app)
+      app.exit = (code: number) => {
+        order.push('exit')
+        exit(code)
+      }
+
+      exitAndRelaunch()
+
+      expect(order).toEqual(['cleanup', 'exit'])
+      expect(closeBootWatch).not.toHaveBeenCalled()
+      expect(app.calls).toEqual(['relaunch', 'exit:0'])
+      expect(app.liveAtExit).toBe(0)
       await Promise.all(children.map((child) => exited(child)))
     })
   })
@@ -161,6 +219,56 @@ describe('installExitPaths', () => {
 
       expect(calls).toContain('exit:0')
       await Promise.all(children.map((child) => exited(child)))
+    })
+
+    it('F7: the polite quit does not release resources before the grace expires', () => {
+      const { cleanupQuitResources, forceQuit } = harness()
+
+      forceQuit()
+
+      expect(cleanupQuitResources).not.toHaveBeenCalled()
+    })
+
+    it('F8: hard exit releases resources before app.exit, and a throwing cleanup still exits', async () => {
+      const order: string[] = []
+      const { app, children, forceQuit } = harness({
+        cleanupQuitResources: () => {
+          order.push('cleanup')
+          throw new Error('temps failed')
+        }
+      })
+      const exit = app.exit.bind(app)
+      app.exit = (code: number) => {
+        order.push('exit')
+        exit(code)
+      }
+
+      forceQuit()
+      vi.advanceTimersByTime(5_000)
+
+      expect(order).toEqual(['cleanup', 'exit'])
+      expect(app.calls).toContain('exit:0')
+      expect(app.liveAtExit).toBe(0)
+      await Promise.all(children.map((child) => exited(child)))
+    })
+
+    it('F9: a second press releases resources before the immediate exit', () => {
+      const order: string[] = []
+      const { app, cleanupQuitResources, forceQuit } = harness({
+        cleanupQuitResources: () => order.push('cleanup')
+      })
+      const exit = app.exit.bind(app)
+      app.exit = (code: number) => {
+        order.push('exit')
+        exit(code)
+      }
+
+      forceQuit()
+      forceQuit()
+
+      expect(cleanupQuitResources).toHaveBeenCalledTimes(1)
+      expect(order).toEqual(['cleanup', 'exit'])
+      expect(app.liveAtExit).toBe(0)
     })
   })
 
