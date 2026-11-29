@@ -46,16 +46,33 @@ export function overlayWatchNeedsRestore(input: {
   return input.islandResting || !input.windowVisible
 }
 
-/** Poll while hide/island is resting. 16–32ms — one frame-ish, no Accessibility tap. */
+/** Poll while hide/island is resting and the pointer is moving. 16–32ms — one frame-ish, no Accessibility tap. */
 export const CURSOR_WATCH_INTERVAL_MS = 24
 /**
- * A pointer that has not moved skips getBounds / getSettings geometry until this budget, or until a
- * reveal dwell is already measuring. The poll itself stays at CURSOR_WATCH_INTERVAL_MS so the next
- * real move is still one frame away. This is the mid-session idle path, not the cold-start snapshot.
+ * A still pointer does not need a frame-rate poll. This stays at or under the top-edge dwell, so the
+ * next move is noticed without a 40 Hz native call. METIS_PERF_CURSOR_WATCH_OFF=1 restores the fast poll.
+ */
+export const CURSOR_WATCH_IDLE_MS = 250
+/**
+ * A pointer that has not moved skips getBounds / getSettings until this budget, or until a reveal dwell
+ * is already measuring. Between those ticks the poll waits CURSOR_WATCH_IDLE_MS. A real move uses the
+ * frame poll again. This is the mid-session idle path, not the cold-start snapshot.
  */
 export const CURSOR_WATCH_FULL_TICK_MS = 500
 /** One settings stat snapshot is enough for a burst of geometry ticks. In-process writes still invalidate. */
 export const CURSOR_WATCH_SETTINGS_TTL_MS = 500
+
+function finitePoint(point: { x: number; y: number } | null): point is { x: number; y: number } {
+  return point !== null && Number.isFinite(point.x) && Number.isFinite(point.y)
+}
+
+function pointsDiffer(
+  cursor: { x: number; y: number },
+  previous: { x: number; y: number } | null
+): boolean {
+  if (!finitePoint(cursor) || !finitePoint(previous)) return false
+  return previous.x !== cursor.x || previous.y !== cursor.y
+}
 
 export function cursorWatchSchedule(input: {
   cursor: { x: number; y: number }
@@ -63,10 +80,18 @@ export function cursorWatchSchedule(input: {
   now: number
   lastGeometryAt: number
   dwellArmed: boolean
+  /** Test seam. Omitted reads METIS_PERF_CURSOR_WATCH_OFF, and only the exact value `1` is off. */
+  perfOff?: boolean
 }): { geometry: boolean; delayMs: number } {
-  const moved = input.previous === null || input.previous.x !== input.cursor.x || input.previous.y !== input.cursor.y
+  const first = input.previous === null
+  const previousOk = finitePoint(input.previous)
+  const cursorOk = finitePoint(input.cursor)
+  const moved = pointsDiffer(input.cursor, input.previous)
+  const resync = cursorOk && input.previous !== null && !previousOk
   const stale = input.now - input.lastGeometryAt >= CURSOR_WATCH_FULL_TICK_MS
-  return { geometry: moved || stale || input.dwellArmed, delayMs: CURSOR_WATCH_INTERVAL_MS }
+  const geometry = first || moved || resync || stale || input.dwellArmed
+  const perfOff = input.perfOff === true || process.env.METIS_PERF_CURSOR_WATCH_OFF === '1'
+  return { geometry, delayMs: geometry || perfOff ? CURSOR_WATCH_INTERVAL_MS : CURSOR_WATCH_IDLE_MS }
 }
 /** Same 150ms intentional-hover threshold as the renderer peek. Native polling must dwell too. Right-edge band. */
 export const CURSOR_REVEAL_DWELL_MS = RE_REVEAL_DWELL_MS

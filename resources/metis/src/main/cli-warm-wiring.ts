@@ -1,6 +1,6 @@
 /**
- * The real gate and the process-wide instance of the warm claude-cli session (see cli-warm.ts for the rules).
- * Imported by the CLI ask path; importing it also lets cli.ts's boot warm-up start the session.
+ * Warm claude-cli gate. Boot only watches ownership. An ask starts the child through WarmCli.tryAsk
+ * when the user is signed in. METIS_PERF_LAZY_WARM_OFF=1 restores the boot spawn via demandWarmCli.
  */
 import { app } from 'electron'
 import { authSessionGeneration, requireAuth, subscribeSpeechAuthLeaseInvalidation } from './auth'
@@ -38,7 +38,26 @@ function watchOwnership(): void {
   }
 }
 
+function gateAllowsWarm(): boolean {
+  try {
+    return realWarmGate.eligible()
+  } catch {
+    return false
+  }
+}
+
+/** Start the warm child only when the ask feature needs it and the signed-in gate allows it. */
+export function demandWarmCli(): void {
+  watchOwnership()
+  if (!gateAllowsWarm()) {
+    warmCli.stop()
+    return
+  }
+  warmCli.prewarm(PROVIDERS['claude-cli'].fastModel)
+}
+
 cliWarmHooks.onPrewarm = () => {
   watchOwnership()
-  warmCli.prewarm(PROVIDERS['claude-cli'].fastModel)
+  // Old path: spawn at boot whenever the CLI is connected. Exact `1` only.
+  if (process.env.METIS_PERF_LAZY_WARM_OFF === '1') demandWarmCli()
 }
