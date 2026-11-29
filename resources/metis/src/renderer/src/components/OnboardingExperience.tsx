@@ -1059,7 +1059,9 @@ export function OnboardingExperience({
           ref={tourSlotRef}
           className="onboard-tour-slot onboard-scene-layer flex min-h-0 w-full flex-1 flex-col items-center gap-6"
         >
-          {showsOperatorNameField(scene) && <OnboardingOperatorName name={operatorName} onName={setOperatorName} />}
+          {showsOperatorNameField(scene) && scene !== 'personalize' && (
+            <OnboardingOperatorName name={operatorName} onName={setOperatorName} />
+          )}
           {scene === 'hero' && (
             <HeroWelcome
               onBegin={() => {
@@ -1281,6 +1283,7 @@ export function OnboardingExperience({
 
           {scene === 'personalize' && (
             <div key="personalize" className="scene-enter onboard-act4 flex flex-col items-center">
+              <OnboardingOperatorName name={operatorName} onName={setOperatorName} />
               <div className="onboard-act4-heading flex flex-col items-center gap-2">
                 <p className="onboard-act4-kicker">Last one</p>
                 <h2 className="onboard-act4-title">How should Métis show up?</h2>
@@ -1309,10 +1312,6 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {/* Act 5 (MQA-281/282), re-pointed after personalize by Act 6 (MQA-283) — skipped ENTIRELY when
-          settings.licenseGateEnabled is false (the default): personalize's Continue button above only
-          ever routes here when that setting is already true, so a normal user (licensing off) never
-          sees this scene render, not even for a frame. */}
           {scene === 'interview' && interview.view && (
             <OnboardingInterviewScene
               initial={interview.view}
@@ -1324,6 +1323,7 @@ export function OnboardingExperience({
             />
           )}
 
+          {/* License is skipped when the gate is off, so a normal user never sees it. */}
           {scene === 'license' && (
             <ActLicense
               settings={settings}
