@@ -230,6 +230,16 @@ export function resetAsrVocabularySnapshotForTests(): void {
   installed = null
 }
 
+/** Session language pin, or null when settings are missing or the pin is not a string. */
+export function currentAsrLanguagePin(): string | null {
+  try {
+    const value = getSettings().asrLanguage
+    return typeof value === 'string' ? value : null
+  } catch {
+    return null
+  }
+}
+
 /** The cached list, or null when nothing is ready for the current stamp. */
 export function peekAsrVocabulary(extra?: readonly string[]): string[] | null {
   ensureInstalled()

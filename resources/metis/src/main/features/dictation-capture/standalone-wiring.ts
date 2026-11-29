@@ -7,11 +7,13 @@
  * and the dictation runtime keeps its own (unsupported) path.
  */
 import { join } from 'node:path'
-import { globalShortcut, systemPreferences } from 'electron'
+import { app, globalShortcut, systemPreferences } from 'electron'
+import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
 import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
+import { getSettings } from '../../store'
 import { displayTarget } from '../../display-target-runtime'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
@@ -107,7 +109,18 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: (samples) => parakeetTranscribe(samples, { priority: 'dictation' }),
+    transcribe: (samples) => {
+      let language: 'fr' | null = null
+      try {
+        language = resolveFrenchLanguageHint({
+          session: getSettings().asrLanguage,
+          osLocale: app.getLocale()
+        })
+      } catch {
+        language = null
+      }
+      return parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
+    },
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micGranted: () => {

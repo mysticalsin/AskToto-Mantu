@@ -4,6 +4,7 @@
  * delays the reply. Echo defense is unchanged: a THEM window labeled echo returns no text.
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { IPC } from '@shared/ipc'
 
 interface FeedPayload {
@@ -11,6 +12,7 @@ interface FeedPayload {
   speaker?: unknown
   startedAt?: unknown
   partial?: unknown
+  language?: unknown
 }
 
 interface SpeakerLabel {
@@ -23,7 +25,7 @@ export interface AsrFeedIpcDependencies {
   assertMainWindow(event: IpcMainInvokeEvent): void
   requireAuth(): boolean
   takeHotPath(bucket: 'asr-feed'): boolean
-  parakeetTranscribe(samples: Float32Array): Promise<string>
+  parakeetTranscribe(samples: Float32Array, options?: { language?: 'fr' }): Promise<string>
   appleSpeechTranscribe(samples: Float32Array, locale?: string): Promise<string>
   appleSpeechLocale(language: string | undefined): string | undefined
   getSettings(): { asrLanguage?: string }
@@ -58,7 +60,11 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
-    const decode = parakeetTranscribe(p.samples)
+    const hint = resolveFrenchLanguageHint({
+      session: getSettings().asrLanguage,
+      detected: typeof p.language === 'string' ? p.language : undefined
+    })
+    const decode = parakeetTranscribe(p.samples, hint ? { language: hint } : undefined)
     const labelTask = (
       !partial && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)
     ).catch(() => null)

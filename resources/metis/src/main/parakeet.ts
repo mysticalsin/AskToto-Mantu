@@ -6,10 +6,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { utilityProcess, type UtilityProcess } from 'electron'
+import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
-import { peekAsrVocabulary, readAsrVocabularyForDecode } from './asr-vocabulary-snapshot'
+import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
+import {
+  currentAsrLanguagePin,
+  peekAsrVocabulary,
+  readAsrVocabularyForDecode
+} from './asr-vocabulary-snapshot'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
@@ -19,6 +24,7 @@ import {
   parakeetModelMetadataReady,
   resolveParakeetDir
 } from './asr-bundled-ensure'
+export { carefulFrenchRequest, importParakeetLanguage, majorityTranscriptLanguage } from './french-decode-hint'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -249,8 +255,14 @@ function terminateGeneration(generation: HostGeneration, pendingError: Error): P
 async function requestHost(
   request:
     | { type: 'probe' }
-    | { type: 'warmup'; files: ModelFiles }
-    | { type: 'transcribe'; files: ModelFiles; pcm: ArrayBuffer; vocabulary?: string[] },
+    | { type: 'warmup'; files: ModelFiles; vocabulary?: string[] }
+    | {
+        type: 'transcribe'
+        files: ModelFiles
+        pcm: ArrayBuffer
+        vocabulary?: string[]
+        language?: 'fr'
+      },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
@@ -362,17 +374,38 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
     try {
       const encoderInfo = await stat(files.encoder)
       assertCurrentOperation(revision)
-      if (encoderInfo.size > 1_024) await requestHost({ type: 'warmup', files }, revision)
+      if (encoderInfo.size > 1_024) {
+        // Same terms the next window decodes, so the helper loads the biased recognizer once.
+        const vocabulary = await readAsrVocabularyForDecode()
+        assertCurrentOperation(revision)
+        await requestHost(
+          { type: 'warmup', files, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+          revision
+        )
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
   })
 }
 
+function windowFrenchHint(pinned: string | undefined): 'fr' | null {
+  if (typeof pinned === 'string' && pinned.trim()) {
+    return resolveFrenchLanguageHint({ session: pinned, detected: pinned })
+  }
+  let osLocale: string | null = null
+  try {
+    osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
+  } catch {
+    osLocale = null
+  }
+  return resolveFrenchLanguageHint({ session: currentAsrLanguagePin(), osLocale })
+}
+
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
 export async function parakeetTranscribe(
   samples: Float32Array,
-  options?: { vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
+  options?: { vocabulary?: readonly string[]; priority?: 'dictation' | 'live'; language?: string }
 ): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
@@ -400,8 +433,15 @@ export async function parakeetTranscribe(
     const peeked = peekAsrVocabulary(options?.vocabulary)
     const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
     assertCurrentOperation(revision)
+    const language = windowFrenchHint(options?.language)
     const response = await requestHost(
-      { type: 'transcribe', files, pcm, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+      {
+        type: 'transcribe',
+        files,
+        pcm,
+        ...(vocabulary.length > 0 ? { vocabulary } : {}),
+        ...(language ? { language } : {})
+      },
       revision
     )
     return String(response.text ?? '').trim()

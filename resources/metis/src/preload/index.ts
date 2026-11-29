@@ -325,11 +325,11 @@ const api = {
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),
   // {text, name?, echo?}. echo:true is operator bleed and must not count as an ASR stall.
   parakeetFeed: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number, partial?: boolean
+    samples: Float32Array, speaker: string, startedAt?: number, partial?: boolean, language?: string
   ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) }),
+    ipcRenderer.invoke(IPC.parakeetFeed, {
+      samples, speaker, startedAt, ...(partial ? { partial: true } : {}), ...(language ? { language } : {})
+    }),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
     ipcRenderer.on(IPC.parakeetProgress, h)
