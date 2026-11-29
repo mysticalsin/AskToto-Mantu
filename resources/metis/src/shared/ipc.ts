@@ -902,21 +902,21 @@ const BundledLocalModelIdSchema = z.preprocess(
 )
 
 /**
- * The operator-deployed Worker Métis talks to by default. A URL, never a credential: the Cloudflare
- * account token lives as a Wrangler secret ON this Worker and never ships, which is the whole reason
- * the Worker exists. Shipping the endpoint means a user pastes one string (their METIS_PROXY_KEY)
- * instead of two, and an org can still override it per install through managed config.
+ * Cloudflare Worker base for Ask. Empty until Settings, managed config, or an embedded account
+ * sets cloudflareBaseUrl. A URL is not a credential: the account token stays a Wrangler secret
+ * on the Worker and never ships. No account host is compiled in. An org sets the endpoint
+ * per install through managed config (`cloudflareBaseUrl`) or Settings.
  *
- * Verified live before being pinned here: GET /health returns configured:true, an unauthenticated POST
- * returns 401, and an authenticated one streams SSE frames back.
+ * An empty value sends nothing. publicSettings().providerReady requires an https endpoint
+ * before Cloudflare can answer, so an unconfigured install never places that request.
  */
-export const METIS_WORKER_URL = 'https://metis-cloudflare-proxy.tony-walteur.workers.dev/v1'
+export const METIS_WORKER_URL = ''
 
 export const BaseSettingsSchema = z.object({
   // Default provider: Cloudflare (Tony, 2026-08-21), replacing NVIDIA NIM (2026-08-14). One endpoint the
   // operator deploys reaches Workers AI, OpenAI, Anthropic and Google on a single account credential, so
-  // a fleet is configured once rather than per vendor per user. The build ships the operator's Worker URL
-  // as cloudflareBaseUrl's default (a URL is not a secret); the METIS_PROXY_KEY is either
+  // a fleet is configured once rather than per vendor per user. cloudflareBaseUrl defaults to empty (no host
+  // is compiled in). Settings or managed config sets the https endpoint. The METIS_PROXY_KEY is either
   // installer-embedded (embedded-cloudflare-key.ts) or pasted once in Settings — Cloudflare stays the
   // always-on cloud path. Additional LLMs are additive: paste any featured / "more models" / Custom
   // OpenAI-compatible API key in Settings → AI. Métis Local routing is opt-in (localLlm.enabled defaults
@@ -1320,7 +1320,7 @@ export const BaseSettingsSchema = z.object({
    *  from renderer patches for the same reason as licenseLease — a plain settings patch must not be
    *  able to grant a fresh 14-day trial. */
   trialStartedAt: z.number().nullable().default(null),
-  // Operator control plane (Cloudflare Worker `metis-operator`). Empty URL = the shipped default.
+  // Operator control plane. Empty until Settings, env, or managed config sets an https address.
   operatorUrl: z
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Operator URL must be an https:// URL')
@@ -1381,8 +1381,8 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   operatorConfigured: z.boolean().optional(),
   operatorLegacyCredentialConfigured: z.boolean().optional(),
   operatorReporting: z.enum(['off-by-policy', 'not-configured', 'pending', 'enrolled', 'revoked']).optional(),
-  /** Active provider is actually usable (key present AND any provider-specific setup done) — drives the
-   *  "add your key" CTA so it only shows when the app genuinely can't answer yet. */
+  operatorAddressCleared: z.boolean().default(false),
+  /** Active provider is usable when its key and any extra setup are both present. */
   /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.
    *  Reads the packaged bundle only — it says nothing about whether a key is stored right now, which is
    *  `hasKeys.cloudflare`. Both are needed: the restore affordance shows only when a key IS available and

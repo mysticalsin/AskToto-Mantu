@@ -71,17 +71,22 @@ if (typeof proxyKey !== 'string' || !proxyKey.trim()) {
 }
 
 // Validate against the endpoint a fresh install will actually hit: the embedded DIRECT account endpoint
-// when the blob carries one, otherwise the Worker URL the app ships as the cloudflareBaseUrl default
-// (read from source, never duplicated here). Validating a different endpoint than users hit proves nothing.
+// when the blob carries one, otherwise METIS_WORKER_URL from the environment or the source default
+// (read from source, never duplicated here). An empty source default probes nothing until one is set.
 let baseForProbe = embeddedBaseUrl
 if (!baseForProbe) {
   const ipc = readFileSync(join(repoRoot, 'src', 'shared', 'ipc.ts'), 'utf8')
-  const urlMatch = ipc.match(/export const METIS_WORKER_URL = '([^']+)'/)
+  const urlMatch = ipc.match(/export const METIS_WORKER_URL = '([^']*)'/)
   if (!urlMatch) {
     console.error('[check:cf-key] FAIL — could not read METIS_WORKER_URL from src/shared/ipc.ts.')
     process.exit(1)
   }
-  baseForProbe = urlMatch[1].replace(/\/+$/, '')
+  const fromEnv = String(process.env.METIS_WORKER_URL ?? '').trim()
+  baseForProbe = (fromEnv || urlMatch[1]).replace(/\/+$/, '')
+}
+if (!/^https:\/\//i.test(baseForProbe || '')) {
+  console.error('[check:cf-key] FAIL — no https Worker URL to probe. Set METIS_WORKER_URL or embed a direct baseUrl.')
+  process.exit(1)
 }
 const endpoint = `${baseForProbe}/chat/completions`
 

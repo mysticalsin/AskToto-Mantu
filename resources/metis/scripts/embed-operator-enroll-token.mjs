@@ -6,7 +6,7 @@
  *
  * Reads the token ONLY from the environment, never from a file or from source:
  *   - METIS_OPERATOR_ENROLL_TOKEN        `METIS-ENR-1.<kid>.<secret>`
- *   - METIS_OPERATOR_ENROLL_URL          optional; defaults to DEFAULT_OPERATOR_URL (src/shared/operator.ts)
+ *   - METIS_OPERATOR_ENROLL_URL          https Operator; required when DEFAULT_OPERATOR_URL is empty
  *   - with `--qa`, METIS_OPERATOR_ENROLL_TOKEN_QA and METIS_OPERATOR_ENROLL_URL_QA instead (the QA lane's
  *     staging-channel token, bound to the staging URL).
  *

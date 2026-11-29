@@ -102,7 +102,7 @@ export function OperatorReportingSection({
     }
   }
   const off = settings.operatorReporting === 'off-by-policy'
-  // Address cleared to empty: nothing reports, so the reporting disclosure would be untrue.
+  // No address is in use, so the reporting disclosure would be untrue. This is not the IT-cleared sentence.
   const none = settings.operatorReporting === 'not-configured'
 
   return (
@@ -138,7 +138,7 @@ export function OperatorReportingSection({
           <OperatorUrlField
             value={settings.operatorUrl || ''}
             disabled={settings.managedKeys.includes('operatorUrl')}
-            notConfigured={none}
+            notConfigured={settings.operatorAddressCleared === true}
             patch={reportedPatch}
           />
         </div>
