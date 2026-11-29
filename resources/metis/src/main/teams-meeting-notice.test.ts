@@ -5,8 +5,14 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+const graphToken = vi.hoisted(() => ({
+  impl: async (_scopes: string[]): Promise<string | null> => null
+}))
+
 vi.mock('electron')
-vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
+vi.mock('./auth', () => ({
+  getGraphToken: (scopes: string[]) => graphToken.impl(scopes)
+}))
 vi.mock('./logger', () => ({
   auditLog: vi.fn(),
   mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }
@@ -18,7 +24,6 @@ import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
 import { readModuleSource } from '../test-helpers/module-source'
 import { auditLog } from './logger'
 import {
-  TEAMS_NOTICE_SCOPES,
   TEAMS_NOTICE_TEXT,
   type TeamsNoticeDeps,
   currentTeamsJoinUrl,
@@ -84,6 +89,8 @@ function deps(
   events: unknown[],
   opts: {
     token?: string | null
+    /** Post scopes only. Detection still uses `token` (default `tok`). */
+    postToken?: string | null
     meeting?: unknown
     post?: Response
     now?: () => number
@@ -95,7 +102,10 @@ function deps(
   const d = {
     now: opts.now ?? (() => NOW),
     toldDir,
-    getToken: vi.fn(async () => (opts.token === undefined ? 'tok' : opts.token)),
+    getToken: vi.fn(async (scopes: string[]) => {
+      if (opts.postToken !== undefined && scopes.includes('ChatMessage.Send')) return opts.postToken
+      return opts.token === undefined ? 'tok' : opts.token
+    }),
     fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       calls.push({ url, init })
@@ -119,6 +129,8 @@ const getAllWindows = vi.fn(() => [] as NoticeWindow[])
 afterEach(() => {
   resetTeamsNoticeMemory()
   vi.mocked(auditLog).mockClear()
+  vi.unstubAllGlobals()
+  graphToken.impl = async () => null
   getAllWindows.mockReset()
   getAllWindows.mockImplementation(() => [])
   for (const dir of temps) rmSync(dir, { recursive: true, force: true })
@@ -130,8 +142,11 @@ describe('Teams chat notice', () => {
     const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
     expect(TEAMS_NOTICE_TEXT).toBe(NOTICE)
-    expect(d.getToken).toHaveBeenCalledWith(TEAMS_NOTICE_SCOPES)
-    expect(TEAMS_NOTICE_SCOPES).toEqual(['Calendars.Read', 'OnlineMeetings.Read', 'ChatMessage.Send'])
+    expect(d.getToken).toHaveBeenCalledWith(['ChatMessage.Send'])
+    expect(vi.mocked(d.getToken).mock.calls.map((call) => call[0])).toEqual([
+      ['Calendars.Read'],
+      ['ChatMessage.Send']
+    ])
     expect(vi.mocked(auditLog)).toHaveBeenCalledWith('teams.notice.posted', { variant: 'card' })
     const post = calls.find((c) => c.url.includes('/messages'))
     expect(post?.url).toBe(`https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(THREAD)}/messages`)
@@ -164,7 +179,7 @@ describe('Teams chat notice', () => {
 
   it('stays quiet without a Graph token (permission not granted yet, or signed out)', async () => {
     const { d, calls } = deps([], { token: null })
-    expect(await tellTeamsMeetingChat(true, d)).toBe('no-token')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
     expect(calls).toEqual([])
   })
 
@@ -202,8 +217,10 @@ describe('Teams chat notice', () => {
   })
 
   it('a thrown fetch never escapes', async () => {
-    const { d } = deps([])
-    d.fetch = vi.fn(async () => {
+    const live = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+    const { d } = deps([live])
+    d.fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes('/calendarView')) return ok({ value: [live] })
       throw new Error('offline')
     }) as unknown as typeof fetch
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
@@ -229,8 +246,8 @@ describe('the person is told what happened, in one line', () => {
     await tellTeamsMeetingChat(true, d)
     expect(lines).toEqual([TEAMS_NOTICE_LINES.posted, TEAMS_NOTICE_LINES['already-told']])
     resetTeamsNoticeMemory()
-    expect(await lineFor([NOW_EVENT], { token: null })).toEqual([TEAMS_NOTICE_LINES['no-token']])
-    expect(await lineFor([])).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
+    expect(await lineFor([NOW_EVENT], { postToken: null })).toEqual([TEAMS_NOTICE_LINES['no-token']])
+    expect(await lineFor([])).toEqual([])
     expect(await lineFor([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)])).toEqual([
       TEAMS_NOTICE_LINES['no-chat']
     ])
@@ -315,7 +332,7 @@ describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
   })
 
-  it('refuses to post when two different Teams meetings overlap, and says so in one line', async () => {
+  it('refuses to post or banner when two different Teams meetings overlap', async () => {
     const { d, calls } = deps([
       event('2026-11-24T09:00:00Z', '2026-11-24T11:00:00Z', CLASSIC_JOIN),
       event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', `${CLASSIC_JOIN}&second`)
@@ -325,12 +342,14 @@ describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
     expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
     expect(calls.some((c) => c.url.includes('/messages'))).toBe(false)
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
-    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
+    expect(lines).toEqual([])
+    expect(vi.mocked(d.getToken).mock.calls.some((call) => call[0].includes('ChatMessage.Send'))).toBe(false)
   })
 
   it('a thrown fetch gives the failed outcome line', async () => {
-    const { d } = deps([])
-    d.fetch = vi.fn(async () => {
+    const { d } = deps([NOW_EVENT])
+    d.fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes('/calendarView')) return ok({ value: [NOW_EVENT] })
       throw new Error('offline')
     }) as unknown as typeof fetch
     const lines: string[] = []
@@ -636,6 +655,22 @@ async function loadNotice(windows: NoticeWindow[]) {
   return import('./teams-meeting-notice')
 }
 
+function armLiveMeetingWithoutPostToken(): void {
+  graphToken.impl = async (scopes) => (scopes.includes('ChatMessage.Send') ? null : 'tok')
+  const at = Date.now()
+  const row = {
+    start: { dateTime: new Date(at - 60_000).toISOString() },
+    end: { dateTime: new Date(at + 30 * 60_000).toISOString() },
+    onlineMeeting: {
+      joinUrl: 'https://teams.microsoft.com/l/meetup-join/19%3Ameeting_abc123%40thread.v2/0'
+    }
+  }
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    if (String(input).includes('calendarView')) return ok({ value: [row] })
+    return { ok: false, status: 404, json: async () => ({}) }
+  })
+}
+
 describe('the notice line reaches open windows synchronously', () => {
   const payload = {
     code: 'teams_notice',
@@ -651,11 +686,12 @@ describe('the notice line reaches open windows synchronously', () => {
     const lines: string[] = []
     const { d } = deps([], { token: null })
     d.notify = (line) => lines.push(line)
-    expect(await notice.tellTeamsMeetingChat(true, d)).toBe('no-token')
-    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-token']])
+    expect(await notice.tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(lines).toEqual([])
     expect(getAllWindows).not.toHaveBeenCalled()
     expect(await notice.tellTeamsMeetingChat(false)).toBe('off')
     expect(getAllWindows).not.toHaveBeenCalled()
+    armLiveMeetingWithoutPostToken()
     let looked = false
     getAllWindows.mockImplementation(() => {
       looked = true
@@ -673,6 +709,7 @@ describe('the notice line reaches open windows synchronously', () => {
   })
 
   it('keeps the outcome when the window list is empty, null, or a send throws', async () => {
+    armLiveMeetingWithoutPostToken()
     const empty = await loadNotice([])
     expect(await empty.tellTeamsMeetingChat(true)).toBe('no-token')
     expect(getAllWindows).toHaveBeenCalledTimes(1)
@@ -701,6 +738,7 @@ describe('the notice line reaches open windows synchronously', () => {
   })
 
   it('two notices at once each reach the window before they resolve', async () => {
+    armLiveMeetingWithoutPostToken()
     const send = vi.fn()
     const notice = await loadNotice([live(send)])
     const both = await Promise.all([notice.tellTeamsMeetingChat(true), notice.tellTeamsMeetingChat(true)])
