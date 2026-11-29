@@ -48,4 +48,16 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('microsoft account').map((t) => t.id)).toEqual(['profile'])
     expect(searchSettingsTabs('Account').map((t) => t.id)).toContain('profile')
   })
+
+  it('finds the AI account card without taking the Meetings microsoft search', () => {
+    expect(searchSettingsTabs('your account').map((t) => t.id)).toContain('ai')
+    expect(searchSettingsTabs('microsoft')[0]?.id).toBe('meetings')
+  })
+
+  it('does not offer a removed Other providers search', () => {
+    const ai = TABS.find((t) => t.id === 'ai')
+    expect(ai?.keywords).not.toContain('other providers')
+    expect(searchSettingsTabs('other providers')).toEqual([])
+    expect(searchSettingsTabs('Cloudflare · AI Gateway').map((t) => t.id)).toContain('ai')
+  })
 })
