@@ -1,13 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   FRAME_SLACK_MS,
   ORB_FPS_MAX,
   REST_ORB_FPS_AMBIENT,
   REST_ORB_FPS_ENGAGED,
+  REST_ORB_FPS_IDLE,
   TIMER_LEAD_MS,
   createFrameLoop,
   frameDue,
   frameWaitMs,
+  jarvisLoopFps,
   orbFrameBudget,
   type FrameLoopDeps
 } from './decorative-frame-loop'
@@ -64,11 +66,15 @@ function fakeDisplay(hz: number) {
 }
 
 describe('orbFrameBudget', () => {
-  it('paints the resting orb at 60 fps engaged and 30 fps ambient (never 0: that froze the orb)', () => {
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_AMBIENT)
+  it('paints a parked resting orb at the idle budget, and the kill switch restores 60 and 30', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(REST_ORB_FPS_IDLE).toBeGreaterThan(0)
     expect(REST_ORB_FPS_ENGAGED).toBe(60)
     expect(REST_ORB_FPS_AMBIENT).toBe(30)
+    const on = { envValue: '1' }
+    expect(orbFrameBudget({ resting: true, engaged: true }, on)).toBe(REST_ORB_FPS_ENGAGED)
+    expect(orbFrameBudget({ resting: true, engaged: false }, on)).toBe(REST_ORB_FPS_AMBIENT)
   })
 
   it('caps every state that is animating for a reason at 60 fps (no 120 Hz doubling on ProMotion)', () => {
@@ -88,14 +94,14 @@ describe('orbFrameBudget', () => {
     }
   })
 
-  it('an unfocused resting orb on a 120 Hz panel keeps painting about 30 times a second', () => {
+  it('an unfocused resting orb on the kill switch still paints about 30 times a second', () => {
     const display = fakeDisplay(120)
     let paints = 0
     const loop = createFrameLoop(
       () => {
         paints += 1
       },
-      () => orbFrameBudget({ resting: true, engaged: false }),
+      () => orbFrameBudget({ resting: true, engaged: false }, { envValue: '1' }),
       display.deps
     )
     loop.start()
@@ -239,5 +245,122 @@ describe('createFrameLoop', () => {
     loop.start()
     display.run(3000)
     expect(paints - stoppedAt).toBeLessThanOrEqual(31)
+  })
+})
+
+/** C30 soak: one transparent-overlay frame costs about 2.7 ms in the GPU process plus the renderer. */
+const OVERLAY_FRAME_CPU_MS = 2.7
+/** 1% of one core is 10 ms of CPU time per wall-clock second. */
+const IDLE_CPU_BUDGET_MS = 10
+
+describe('MF-104 idle overlay stays under 1% CPU', () => {
+  it('a focused resting orb, the parked QA bar, stays under 1% at the measured frame cost', () => {
+    const fps = orbFrameBudget({ resting: true, engaged: true })
+    expect(fps).toBeGreaterThan(0)
+    expect(fps * OVERLAY_FRAME_CPU_MS).toBeLessThan(IDLE_CPU_BUDGET_MS)
+  })
+
+  it('an unfocused resting orb stays under the same 1% budget', () => {
+    const fps = orbFrameBudget({ resting: true, engaged: false })
+    expect(fps).toBeGreaterThan(0)
+    expect(fps * OVERLAY_FRAME_CPU_MS).toBeLessThan(IDLE_CPU_BUDGET_MS)
+  })
+
+  it('listening and thinking stay at the 60 fps cap while the resting orb does not', () => {
+    expect(orbFrameBudget({ resting: false, engaged: true })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: true, engaged: true }) * OVERLAY_FRAME_CPU_MS).toBeLessThan(IDLE_CPU_BUDGET_MS)
+  })
+
+  it('only the exact kill-switch value restores the old 60 and 30 resting cadences', () => {
+    const on = { envValue: '1' }
+    expect(orbFrameBudget({ resting: true, engaged: true }, on)).toBe(REST_ORB_FPS_ENGAGED)
+    expect(orbFrameBudget({ resting: true, engaged: false }, on)).toBe(REST_ORB_FPS_AMBIENT)
+    for (const envValue of [undefined, '', '0', 'true', 'yes', ' 1', '1\n', 'off']) {
+      const fps = orbFrameBudget({ resting: true, engaged: true }, { envValue })
+      expect(fps * OVERLAY_FRAME_CPU_MS).toBeLessThan(IDLE_CPU_BUDGET_MS)
+    }
+  })
+
+  it('a focused resting loop on a 120 Hz panel paints about twice a second, not every other vsync', () => {
+    const display = fakeDisplay(120)
+    let paints = 0
+    const loop = createFrameLoop(
+      () => {
+        paints += 1
+      },
+      () => orbFrameBudget({ resting: true, engaged: true }),
+      display.deps
+    )
+    loop.start()
+    display.run(10_000)
+    expect(paints).toBeGreaterThanOrEqual(18)
+    expect(paints).toBeLessThanOrEqual(24)
+    expect(display.stats.frameRequests).toBeLessThanOrEqual(paints + 2)
+  })
+
+  it('a resting loop that starts listening jumps to 60 fps on the next frames', () => {
+    const display = fakeDisplay(120)
+    let resting = true
+    let paints = 0
+    const loop = createFrameLoop(
+      () => {
+        paints += 1
+      },
+      () => orbFrameBudget({ resting, engaged: true }),
+      display.deps
+    )
+    loop.start()
+    display.run(1000)
+    const idlePaints = paints
+    resting = false
+    display.run(2000)
+    expect(idlePaints).toBeGreaterThanOrEqual(1)
+    expect(idlePaints).toBeLessThanOrEqual(4)
+    expect(paints - idlePaints).toBeGreaterThanOrEqual(55)
+  })
+
+  it('an empty source object and a missing bridge keep the idle budget', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true }, {}) * OVERLAY_FRAME_CPU_MS).toBeLessThan(
+      IDLE_CPU_BUDGET_MS
+    )
+    expect(
+      orbFrameBudget({ resting: true, engaged: true }, { bridged: false }) * OVERLAY_FRAME_CPU_MS
+    ).toBeLessThan(IDLE_CPU_BUDGET_MS)
+  })
+
+  it('a bridged kill switch restores 60 fps for a focused resting orb', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true }, { bridged: true })).toBe(REST_ORB_FPS_ENGAGED)
+    expect(orbFrameBudget({ resting: true, engaged: false }, { bridged: true })).toBe(REST_ORB_FPS_AMBIENT)
+  })
+
+  it('the launch argument alone restores the old cadence, and a lookalike argument does not', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true }, { argv: ['--metis-perf-idle-orb-off'] })).toBe(60)
+    const lookalike = orbFrameBudget({ resting: true, engaged: true }, { argv: ['--metis-perf-idle-orb-off=1'] })
+    expect(lookalike * OVERLAY_FRAME_CPU_MS).toBeLessThan(IDLE_CPU_BUDGET_MS)
+  })
+
+  it('reads METIS_PERF_IDLE_ORB_OFF from the process when the caller passes no source', () => {
+    vi.stubEnv('METIS_PERF_IDLE_ORB_OFF', '1')
+    try {
+      expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
+      vi.stubEnv('METIS_PERF_IDLE_ORB_OFF', '0')
+      expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_IDLE)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('an idle Jarvis cloud uses the resting budget; listening, thinking and speaking stay at 60', () => {
+    expect(jarvisLoopFps('idle')).toBe(REST_ORB_FPS_IDLE)
+    expect(jarvisLoopFps('idle') * OVERLAY_FRAME_CPU_MS).toBeLessThan(IDLE_CPU_BUDGET_MS)
+    for (const state of ['listening', 'thinking', 'speaking', '', 'IDLE']) {
+      expect(jarvisLoopFps(state)).toBe(ORB_FPS_MAX)
+    }
+    expect(jarvisLoopFps('idle', { envValue: '1' })).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('listening', { envValue: '1' })).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', { bridged: true })).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', { argv: ['--metis-perf-idle-orb-off'] })).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', { envValue: 'true' })).toBe(REST_ORB_FPS_IDLE)
   })
 })
