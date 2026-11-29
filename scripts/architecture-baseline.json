@@ -141,7 +141,6 @@
     "scripts/ensure-intelligence-bundle.contract.test.ts": 2,
     "scripts/evals/local-recap-safety.test.ts": 3,
     "scripts/mac-chain-gates.contract.test.ts": 2,
-    "scripts/qa/rebuild-waves.contract.test.ts": 9,
     "scripts/release-gates.test.ts": 2,
     "src/main/act1-dom-probe.test.ts": 2,
     "src/main/application-intents.test.ts": 1,

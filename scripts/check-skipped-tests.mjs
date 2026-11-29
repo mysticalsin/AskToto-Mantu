@@ -141,10 +141,6 @@ const REASONS = [
     why: 'Proves the inspectable test copy never alters the shipped app: one case copies a real macOS bundle with the system ditto (macOS only), the other copies through a real hard link and is guarded off Windows by its own skipIf. macOS runs both and Linux runs the hard-link case on every push; the fake-copier cases run everywhere. win32 is raised by exactly two and linux by exactly one.'
   },
   {
-    match: 'sandbox-acceptance/session.test.ts',
-    why: 'Direct-spawns a fake macOS bundle executable (an extension-less bash script at Contents/MacOS/<name>) to exercise the sandbox launch path. Windows cannot execute that script and the harness launches only the macOS QA bundle; the guard, layout, environment and dry-run logic in the same directory run on every platform.'
-  },
-  {
     match: 'install-proxy.test.ts',
     why: 'Proves a lowercase https_proxy is refused separately from HTTPS_PROXY. process.env keys are case-insensitive on Windows, so the two names collapse into one variable there and the distinct-case scenario this test sets up cannot occur.'
   },
@@ -198,7 +194,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // darwin and linux.
 // G56 (2.12.1) added the role-interview case to the declared opt-in OnboardingExperience browser check: +1 on every
 // platform.
-const BASELINE = { win32: 52, darwin: hostedCi ? 50 : 25, linux: hostedCi ? 46 : 49 }
+// G09 removed sandbox-acceptance/session.test.ts, whose six launch cases skipped on win32 only.
+const BASELINE = { win32: 46, darwin: hostedCi ? 50 : 25, linux: hostedCi ? 46 : 49 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
