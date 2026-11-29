@@ -8,9 +8,9 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 /**
- * Tony 2026-11-26, packaged QA, "Your setup": the kinetic grid showed through the title and the
- * privacy line, the meeting-audio card split its status off the hint, and on-device speech
- * ellipsized. Proved at 1280x720, the size the onboarding fit suite already treats as the window.
+ * Tony 2026-11-29: the animated kinetic bed stays visible. Scene roots are clear, so no
+ * darker purple plate covers it. Cards stay opaque. Meeting-audio layout and speech wrapping
+ * stay as proved at 1280x720.
  */
 const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
 const VIEW = { width: 1280, height: 720 }
@@ -65,16 +65,33 @@ describe('onboarding setup visual at 1280x720', () => {
     ])
   }, 20_000)
 
-  it('keeps the kinetic grid outside every scene surface', async () => {
+  it('lets the kinetic grid show through every scene root', async () => {
     const problems: string[] = []
     for (const scene of PLATES) {
       const page = await openVisual(browser, `${url}?kind=plate&scene=${scene}`)
       try {
         problems.push(...(await plateStyleProblems(page)).map((item) => `${scene}: ${item}`))
-        const bleed = await gridBleed(page)
-        if (bleed > 0) problems.push(`${scene}: ${bleed} content pixels change when the grid hides`)
-        if (scene === 'setup' || scene === 'coach' || scene === 'personalize') {
+        const wide = await page.evaluate(() => {
+          const root = document.querySelector('.onboard-tour-slot > *')
+          return root ? root.getBoundingClientRect().width : 0
+        })
+        if (wide >= 400) {
+          await page.waitForFunction(() => {
+            const canvas = document.querySelector('.onboard-kinetic-grid canvas')
+            if (!(canvas instanceof HTMLCanvasElement) || canvas.width < 10) return false
+            const ctx = canvas.getContext('2d')
+            if (!ctx) return false
+            const x = Math.floor(canvas.width / 2)
+            const y = Math.floor(canvas.height * 0.35)
+            return ctx.getImageData(x, y, 1, 1).data[2] > 20
+          })
+        }
+        if (scene === 'setup' || scene === 'coach' || scene === 'personalize' || scene === 'reveal') {
           await page.screenshot({ path: `${SHOTS}/plate-${scene}.png` })
+        }
+        const bleed = await gridBleed(page)
+        if (wide >= 400 && bleed === 0) {
+          problems.push(`${scene}: kinetic grid is hidden behind a ${Math.round(wide)}px scene root`)
         }
       } finally {
         await page.close()
@@ -172,7 +189,14 @@ async function plateStyleProblems(page: Page): Promise<string[]> {
       const rect = el.getBoundingClientRect()
       if (rect.width < 8 || rect.height < 8) continue
       const alpha = alphaOf(el)
-      if (alpha < 0.98) problems.push(`surface alpha ${alpha}`)
+      if (alpha > 0.02) problems.push(`scene root alpha ${alpha}`)
+    }
+    const cards = document.querySelectorAll(
+      '.onboard-persona, .onboard-coach-choice, [data-setup-scene] .glass-strong, .onboard-tell-card'
+    )
+    for (const card of cards) {
+      const alpha = alphaOf(card)
+      if (alpha < 0.98) problems.push(`card alpha ${alpha}`)
     }
     const card = document.querySelector('[data-setup-scene] .glass-strong')
     if (card) {
@@ -321,7 +345,7 @@ function personalizeLayoutProblems(expectedName: string): string[] {
     const match = /rgba?\(([^)]+)\)/.exec(getComputedStyle(plate).backgroundColor)
     const parts = match ? match[1].split(',').map((part) => Number(part.trim())) : []
     const alpha = parts.length < 4 || Number.isNaN(parts[3]) ? 1 : parts[3]
-    if (alpha < 0.98) problems.push(`plate alpha ${alpha}`)
+    if (alpha > 0.02) problems.push(`plate alpha ${alpha}`)
   }
   const captions = [...slot.querySelectorAll('span')].filter((el) => (el.textContent || '').trim() === 'Your name')
   if (captions.length !== 1) problems.push(`name captions ${captions.length}`)
