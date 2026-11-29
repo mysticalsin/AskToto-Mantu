@@ -46,6 +46,23 @@ export function AboutFooterLinks({ address }: { address: string }): JSX.Element 
   )
 }
 
+/**
+ * Why the app is named Métis. Shared facts match the onboarding name definition.
+ * The Hesiod sentence and the quiet-adviser close are the About text only.
+ */
+export const WHY_METIS_COPY =
+  'In Greek mythology, Métis is the Titaness of wisdom and deep counsel, ' +
+  'an Oceanid, daughter of Oceanus and Tethys. ' +
+  'Her name means "wise counsel" or "cunning intelligence": ' +
+  'the practical kind of wisdom that finds the right move in the moment. ' +
+  "She was Zeus's first wife and the mother of Athena. " +
+  "In Hesiod's telling, Zeus swallowed her, " +
+  'and from then on she counselled him from within. ' +
+  'That is the idea behind this app: ' +
+  'a quiet adviser at your side in every meeting, ' +
+  'listening with you, remembering what matters, and ' +
+  'bringing the right context and words when you need them.'
+
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
 export function AboutTab(): JSX.Element {
   return (
@@ -59,9 +76,7 @@ export function AboutTab(): JSX.Element {
       <Section title="Why “Métis”" icon={Sparkles}>
         <div className="flex flex-col items-center gap-2 pb-1 text-center">
           <MetisMark size={76} />
-          <p className="text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-            Métis is named for wise timing, and it listens with you so the right words are within reach.
-          </p>
+          <p className="text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">{WHY_METIS_COPY}</p>
         </div>
       </Section>
       <Section title="Thanks" icon={CircleCheck}>
