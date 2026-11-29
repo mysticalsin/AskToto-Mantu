@@ -23,6 +23,17 @@ export const QuietOutputChannelSchema = z.enum(QUIET_OUTPUT_CHANNELS)
 export type QuietOutputChannel = z.infer<typeof QuietOutputChannelSchema>
 export type QuietAction = 'allow' | 'defer' | 'drop'
 export type QuietPolicy = Record<QuietOutputChannel, QuietAction>
+
+const QUIET_ACTIONS: readonly QuietAction[] = ['allow', 'defer', 'drop']
+
+/** A push is a policy only when every output channel is allow, defer, or drop. */
+export function isQuietPolicy(value: unknown): value is QuietPolicy {
+  if (!value || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return QUIET_OUTPUT_CHANNELS.every(
+    (channel) => typeof record[channel] === 'string' && QUIET_ACTIONS.includes(record[channel] as QuietAction)
+  )
+}
 export interface QuietDeferredBatch {
   channels: QuietOutputChannel[]
   startedAtMs: number

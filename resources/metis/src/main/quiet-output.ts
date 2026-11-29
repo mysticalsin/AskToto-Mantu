@@ -17,12 +17,13 @@ import {
   timeCriticalNoticeAction,
   type QuietPolicyInput
 } from './quiet-policy'
-import type {
-  QuietAction,
-  QuietDeferredBatch,
-  QuietMode,
-  QuietOutputChannel,
-  QuietPolicy
+import {
+  QUIET_OUTPUT_CHANNELS,
+  type QuietAction,
+  type QuietDeferredBatch,
+  type QuietMode,
+  type QuietOutputChannel,
+  type QuietPolicy
 } from '@shared/quiet-mode-settings'
 
 export interface QuietOutputDependencies {
@@ -31,6 +32,8 @@ export interface QuietOutputDependencies {
   readScreenShare?: () => QuietPolicyInput['screenShare']
   readFocus?: () => QuietPolicyInput['focus']
   onQuietReleased?: (batch: QuietDeferredBatch) => void
+  /** Fired from the existing monitor tick, and only when the evaluated policy actually changes. */
+  onQuietPolicyChanged?: (policy: QuietPolicy) => void
   now?: () => number
   monitorIntervalMs?: number
 }
@@ -116,6 +119,10 @@ function offerTimeCriticalNotice(options: HeldNotice): QuietAction {
   }
   rememberHeld(options, 0)
   return 'defer'
+}
+
+function policyKey(policy: QuietPolicy): string {
+  return QUIET_OUTPUT_CHANNELS.map((channel) => policy[channel]).join('\n')
 }
 
 function currentQuietInput(): QuietPolicyInput {
@@ -206,7 +213,40 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
     deps.onQuietReleased?.({ channels: ['proactiveSuggestion', 'autoAnswerCard'], startedAtMs: at, releasedAtMs: at })
   })
   if (deps.isInCall || deps.readScreenShare || deps.readFocus) {
-    stopMonitor = startQuietMonitor(() => quietOutputGate?.refresh(currentQuietInput()), deps.monitorIntervalMs ?? 500)
+    let lastKey: string | null = null
+    try {
+      lastKey = policyKey(evaluateQuietPolicy(quietInputReader()))
+    } catch {
+      lastKey = null
+    }
+    stopMonitor = startQuietMonitor(() => {
+      let input: QuietPolicyInput
+      try {
+        input = currentQuietInput()
+      } catch {
+        return
+      }
+      try {
+        quietOutputGate?.refresh(input)
+      } catch {
+        /* a failed release must not hide the policy change */
+      }
+      let policy: QuietPolicy
+      try {
+        policy = evaluateQuietPolicy(input)
+      } catch {
+        return
+      }
+      const key = policyKey(policy)
+      if (key === lastKey) return
+      try {
+        deps.onQuietPolicyChanged?.(policy)
+      } catch {
+        // A failed push leaves lastKey unchanged so the next tick retries the same policy.
+        return
+      }
+      lastKey = key
+    }, deps.monitorIntervalMs ?? 500)
   }
 }
 

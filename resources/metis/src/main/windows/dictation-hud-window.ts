@@ -86,14 +86,18 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     for (const command of pending.splice(0)) current.webContents.send(DICTATION_HUD_IPC.command, command)
   }
 
-  /** Bottom centre of the target display's work area, then held wholly inside one display (F11), in one move. */
-  const place = (current: BrowserWindow): void => {
+  /** Bottom centre of the target display's work area, then held wholly inside one display (F11). */
+  const placedRect = (): ReturnType<typeof clampToDisplays> => {
     // The display's work area, not a hit test of the pointer against work areas: a pointer in the menu bar or
     // over the taskbar is outside every work area and used to fall back to the first (primary) display.
     const area = opts.workArea?.() ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     const rect = hudPlacement([area], { x: area.x, y: area.y })
     const home = screen.getDisplayMatching(rect)
-    placeWindowOn(current, clampToDisplays(rect, screen.getAllDisplays(), home), platform)
+    return clampToDisplays(rect, screen.getAllDisplays(), home)
+  }
+
+  const place = (current: BrowserWindow): void => {
+    placeWindowOn(current, placedRect(), platform)
   }
 
   const create = (): void => {
@@ -117,9 +121,17 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       (contents, permission, _origin, details) =>
         permission === 'media' && details.mediaType === 'audio' && contents === win?.webContents
     )
+    // Born at the final rect. Omitting x/y lets Electron centre a hidden window, and on macOS
+    // setVisibleOnAllWorkspaces then shows that centred pill on the primary display.
+    let at: { x?: number; y?: number; width: number; height: number } = { ...HUD_WINDOW_SIZE }
+    try {
+      at = placedRect()
+    } catch {
+      /* screen not ready: show() places the window before anything can reveal it */
+    }
     const created = new BrowserWindow({
       ...hudWindowSpec(platform),
-      ...HUD_WINDOW_SIZE,
+      ...at,
       title: 'Métis',
       webPreferences: {
         preload: opts.preload,
@@ -142,7 +154,6 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     created.setIgnoreMouseEvents(true)
     created.setFocusable(false)
     created.setContentProtection(true)
-    created.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     created.webContents.on('will-navigate', (event) => event.preventDefault())
     created.webContents.on('render-process-gone', () => {
@@ -187,6 +198,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       const current = win
       if (!current || current.isDestroyed()) return
       place(current)
+      current.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
       current.showInactive()
       // A hidden HWND still uses the primary DPI, so the pre-show size is wrong on another scale.
       if (platform === 'win32' && !current.isDestroyed()) place(current)
