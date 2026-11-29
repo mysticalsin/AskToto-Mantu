@@ -60,7 +60,7 @@
     "src/main/store.ts": 1321,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 2375,
-    "src/renderer/src/components/Bar.tsx": 939,
+    "src/renderer/src/components/Bar.tsx": 930,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1093,
     "src/renderer/src/components/OnboardingExperience.tsx": 1437,

@@ -24,6 +24,7 @@ import { modeLabel, type ConversationMode, type CustomMode } from '@shared/ipc'
 import { formatScreenFreshness } from '@shared/perception'
 import { accelLabel } from '../lib/keys'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
+import { heardLiveChipTitle } from '../lib/heard-live-chip-title'
 import { CaptureRightFix } from './CaptureRightRow'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
@@ -460,22 +461,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             // Degraded capture (mic-only / no-mic) turns the chip amber with the honest label — the
             // deliberate no-live-banner design stays (nothing new appears, nothing interrupts), but the
             // one piece of persistent chrome that said "Heard live" stops claiming a side it isn't
-            // capturing. Tooltip carries the full platform-aware cause + fix (e.g. Screen Recording).
-            title={
-              !props.paused
-                ? [
-                    props.captureDegraded?.note ?? null,
-                    props.captureHealth
-                      ? `Live microphone: ${props.captureHealth.selectionOutcome}; input ${props.captureHealth.inputSampleRate ?? 'unknown'} Hz, ${props.captureHealth.inputChannelCount ?? 'unknown'} channel(s) → 16 kHz processing. Settings meter is preflight only.`
-                      : null,
-                    props.recognizerStatus
-                      ? `Transcription: ${props.recognizerStatus.model ?? `${props.recognizerStatus.engine} starting`}; language ${props.recognizerStatus.languageMode}${props.recognizerStatus.language ? ` (${props.recognizerStatus.language})` : ''}${props.recognizerStatus.requestedLanguage ? `; requested (${props.recognizerStatus.requestedLanguage})` : ''}.`
-                      : null
-                  ]
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                : undefined
-            }
+            // capturing. A plain capture note stays on the hover. Anything else is one sentence.
+            title={heardLiveChipTitle({
+              paused: props.paused,
+              captureDegraded: props.captureDegraded,
+              selectionOutcome: props.captureHealth?.selectionOutcome,
+              noSpeechWarning: props.noSpeechWarning
+            })}
             className={[
               'flex flex-none items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px]',
               !props.paused &&
@@ -597,7 +589,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.captureDegraded,
       props.captureHealth,
       props.noSpeechWarning,
-      props.recognizerStatus,
       props.value,
       props.onChange,
       props.canPrewarm,
