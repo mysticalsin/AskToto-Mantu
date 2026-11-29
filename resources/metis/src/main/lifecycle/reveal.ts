@@ -33,6 +33,8 @@ export interface RevealControllerDeps {
   restoreInteractiveLayout(): void
   repairOffscreenBounds(): void
   disableClickThrough(): void
+  /** Second-instance only. Raises a coach-edge window that already exists. */
+  handoffCoachEdge?(): void
 }
 
 export interface RevealResult {
@@ -89,13 +91,21 @@ export function createRevealController(deps: RevealControllerDeps): RevealContro
   })
 
   const revealNow = (reason: RevealReason, options: Required<RevealOptions>): RevealResult => {
+    const handoffSecondInstance = (): void => {
+      if (reason === 'second-instance') deps.handoffCoachEdge?.()
+    }
+
     if (deps.legacyRevealEnabled()) {
       deps.legacyReveal(reason, options)
+      handoffSecondInstance()
       return { state: deps.presenterState(), action: 'legacy' }
     }
 
     const w = deps.ensureWindow()
-    if (!w || w.isDestroyed()) return { state: { kind: 'HIDDEN' }, action: 'missing-window' }
+    if (!w || w.isDestroyed()) {
+      handoffSecondInstance()
+      return { state: { kind: 'HIDDEN' }, action: 'missing-window' }
+    }
 
     deps.cancelPendingRepark()
     deps.restoreInteractiveLayout()
@@ -109,6 +119,8 @@ export function createRevealController(deps: RevealControllerDeps): RevealContro
       w.showInactive()
     }
 
+    // After the main window is shown, so a visible coach edge stays above it.
+    handoffSecondInstance()
     return { state: deps.presenterState(), action: 'revealed' }
   }
 

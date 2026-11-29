@@ -272,6 +272,10 @@ let startPromise: Promise<void> | null = null
 // resolvers for any start() call currently blocked in waitForDrain() below.
 let activeStreamCount = 0
 let drainWaiters: Array<() => void> = []
+// stop() advances this so a stream that began before the sidecar was killed cannot endStream() into a
+// later stream's count. A deferred model switch waits on drainWaiters; stop() releases those waiters.
+let streamGeneration = 0
+const openStreamGenerations: number[] = []
 // Sticky Windows CPU fallback. spawnCandidates' Vulkan->CPU fallback only covers a candidate that never
 // reached 'running'; a Vulkan build that initializes fine and then crashes DURING INFERENCE (common on
 // older Intel iGPU drivers) exits via maybeAutoRestart(), which re-spawned the same Vulkan build and
@@ -346,19 +350,39 @@ export function markActivity(): void {
 /** Mark one local HTTP stream as attached to the running sidecar (switch-kill hardening). Call exactly
  *  once, immediately before making the real streamOpenAI() request — never during
  *  ensureLocalRuntimeStarted(), which hasn't touched the wire yet. Paired 1:1 with endStream(). */
-export function beginStream(): void {
+export function beginStream(): number {
   activeStreamCount++
+  openStreamGenerations.push(streamGeneration)
+  return streamGeneration
+}
+
+function releaseDrainWaiters(): void {
+  if (drainWaiters.length === 0) return
+  const waiters = drainWaiters
+  drainWaiters = []
+  for (const resolve of waiters) resolve()
+}
+
+function takeStreamTicket(generation?: number): boolean {
+  const index =
+    generation === undefined
+      ? openStreamGenerations.findIndex((open) => open === streamGeneration)
+      : openStreamGenerations.indexOf(generation)
+  if (index < 0) {
+    if (generation === undefined && openStreamGenerations.length > 0) openStreamGenerations.shift()
+    return false
+  }
+  const ticket = openStreamGenerations[index]
+  openStreamGenerations.splice(index, 1)
+  return ticket === streamGeneration
 }
 
 /** Mark one local HTTP stream as finished — success, error, or abort, exactly once per beginStream()
- *  call. Wakes any start() call currently blocked in waitForDrain() once the count reaches zero. */
-export function endStream(): void {
+ *  call. A generation from before stop() is ignored so a late completion cannot drop a newer stream. */
+export function endStream(generation?: number): void {
+  if (!takeStreamTicket(generation)) return
   if (activeStreamCount > 0) activeStreamCount--
-  if (activeStreamCount === 0 && drainWaiters.length > 0) {
-    const waiters = drainWaiters
-    drainWaiters = []
-    for (const resolve of waiters) resolve()
-  }
+  if (activeStreamCount === 0) releaseDrainWaiters()
 }
 
 /** How many local streams are currently attached to the sidecar. The background screen-preprocess describe
@@ -730,6 +754,12 @@ export function stop(): void {
   startGeneration++
   stopChildProcess()
   state = 'stopped'
+  // The child is gone. Wake a model switch parked in waitForDrain(); killing the sidecar does not
+  // call endStream(). Drop the abandoned count so a late endStream cannot touch a newer stream.
+  streamGeneration++
+  activeStreamCount = 0
+  openStreamGenerations.length = 0
+  releaseDrainWaiters()
   if (wasRunning) auditLog('local.runtime.stop', { reason: 'explicit' })
 }
 

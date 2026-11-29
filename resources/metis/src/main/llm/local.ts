@@ -302,8 +302,8 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
         : opts.req.mode === 'summary'
           ? { id_slot: 1, cache_prompt: true }
           : { cache_prompt: true }
-    localRuntime.beginStream()
-    release = () => localRuntime.endStream()
+    const streamGeneration = localRuntime.beginStream()
+    release = () => localRuntime.endStream(streamGeneration)
     inner = streamOpenAI({
       ...opts,
       baseURL: localRuntime.baseURL(),
