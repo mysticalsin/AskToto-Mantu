@@ -1,6 +1,8 @@
+import { EventEmitter } from 'node:events'
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
 
 /**
  * Source-contract test for the will-quit crash fix (same structural-proof pattern as
@@ -15,7 +17,7 @@ import { join } from 'node:path'
 describe('will-quit handler crash guard', () => {
   const source = readFileSync(join(__dirname, 'lifecycle', 'app-quit-lifecycle.ts'), 'utf8')
   const handler = (() => {
-    const start = source.search(/app\.on\(\s*['"]will-quit['"]\s*,/)
+    const start = source.search(/wrapLifecycleListener\(\s*['"]app_quit['"]/)
     expect(start).toBeGreaterThan(-1)
     // Grab a generous slice of the handler body (wide enough to include the isReady() guard around
     // globalShortcut.unregisterAll() and the tracked background-timer cancellation loop that follows it —
@@ -38,5 +40,31 @@ describe('will-quit handler crash guard', () => {
     const seg = handler.slice(handler.indexOf('app.isReady()'), handler.indexOf('if (notifTimer)'))
     expect(seg).toMatch(/try\s*\{/)
     expect(seg).toMatch(/catch/)
+  })
+
+  it('keeps one will-quit listener across repeated subscribe and unsubscribe cycles', async () => {
+    const app = new EventEmitter()
+    app.setMaxListeners(10)
+    const warnings: string[] = []
+    const onWarning = (warning: Error): void => {
+      warnings.push(warning.name)
+    }
+    process.on('warning', onWarning)
+    try {
+      const stops: Array<() => void> = []
+      for (let cycle = 0; cycle < 6; cycle++) {
+        for (let n = 0; n < 5; n++) stops.push(subscribeWillQuit(app, () => undefined))
+        for (const stop of stops) stop()
+        stops.length = 0
+        expect(app.listenerCount('will-quit')).toBe(0)
+      }
+      for (let n = 0; n < 25; n++) subscribeWillQuit(app, () => undefined)
+      expect(app.listenerCount('will-quit')).toBe(1)
+      app.emit('will-quit')
+      await new Promise((resolve) => setImmediate(resolve))
+    } finally {
+      process.off('warning', onWarning)
+    }
+    expect(warnings).not.toContain('MaxListenersExceededWarning')
   })
 })

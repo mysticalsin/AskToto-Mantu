@@ -221,6 +221,18 @@ describe('actual auth revalidation keeps revocation bound to its session owner',
     expectNoStaleRevocation(calls)
   })
 
+  it('stopAuthRevalidationForQuit clears the interval so app.exit does not leave a sweep armed', async () => {
+    silent.mockResolvedValue({ accessToken: 'synthetic-token' } as AuthenticationResult)
+    expect(auth.authStatus().email).toBe('owner-a@example.test')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(silent).toHaveBeenCalledTimes(1)
+
+    auth.stopAuthRevalidationForQuit()
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000)
+
+    expect(silent).toHaveBeenCalledTimes(1)
+  })
+
   it.each(['valid', 'unknown'] as const)('preserves an unchanged owner for a %s probe result', async (outcome) => {
     const probe = await holdSweep()
     if (outcome === 'valid') probe.resolve({ accessToken: 'synthetic-token' } as AuthenticationResult)
