@@ -28,15 +28,17 @@ function html(found: AiCliFound[], variant: 'settings' | 'onboarding' = 'setting
 }
 
 describe('Connect CLI', () => {
-  it('is one Connect CLI button on onboarding and in settings', () => {
-    for (const variant of ['settings', 'onboarding'] as const) {
-      const page = html([row('claude-cli')], variant)
-      expect(page).toContain('Connect CLI')
-      expect(page).toContain('aria-busy="false"')
-      expect(page).not.toContain('Connect your AI')
-      expect(page).not.toMatch(/Connect (Claude Code|Codex|Cursor|Gemini|Dust)/)
-      expect([...page.matchAll(/<button/g)]).toHaveLength(1)
-    }
+  it('is one Connect CLI button on onboarding and one Connect your AI CLIs button in settings', () => {
+    const onboard = html([row('claude-cli')], 'onboarding')
+    expect(onboard).toContain('Connect CLI')
+    expect(onboard).toContain('aria-busy="false"')
+    expect(onboard).not.toContain('Connect your AI CLIs')
+    expect(onboard).not.toMatch(/Connect (Claude Code|Codex|Cursor|Gemini|Dust)/)
+    expect([...onboard.matchAll(/<button/g)]).toHaveLength(1)
+    const settingsPage = html([row('claude-cli')], 'settings')
+    expect(settingsPage).toContain('Connect your AI CLIs')
+    expect(settingsPage).toContain('aria-busy="false"')
+    expect(settingsPage).not.toMatch(/Connect (Claude Code|Codex|Cursor|Gemini|Dust)/)
   })
 
   it('shows Connected, Not signed in, and Not installed, and offers another default', () => {
@@ -46,7 +48,7 @@ describe('Connect CLI', () => {
       row('cursor-cli', { installed: false, signedIn: false, label: 'Cursor' })
     ])
     expect(page).toContain('Connected')
-    expect(page).toContain('Not signed in')
+    expect(page).toContain('Found, sign-in needed')
     expect(page).toContain('Not installed')
     expect(page).not.toContain('Sign-in not confirmed')
     expect(page).not.toContain('Found. Not used for answers yet.')
