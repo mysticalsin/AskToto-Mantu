@@ -439,8 +439,11 @@ describe('speaker embedding utility client', () => {
     await expect(crashed).rejects.toThrow(/exited unexpectedly/i)
   })
 
-  it('times out a hung request and terminates that exact generation', async () => {
+  it('times out a hung request on a warm helper and terminates that exact generation', async () => {
     vi.useFakeTimers()
+    const warm = api.speakerEmbeddingAvailable('/model.onnx', 'live')
+    child.emit('message', { type: 'result', id: (await request('warmup')).id })
+    await expect(warm).resolves.toBe(true)
     const pending = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
     await request()
     const assertion = expect(pending).rejects.toThrow(/timed out/i)
@@ -448,6 +451,62 @@ describe('speaker embedding utility client', () => {
     await assertion
     expect(child.kill).toHaveBeenCalledTimes(1)
     child.emit('exit', 0)
+  })
+
+  // Mantu laptop (2026-11-18): the first requests to a fresh helper load the model while the local LLM is also
+  // loading; five embeds timed out together at 15 s and the helper was killed. A cold helper gets 60 s.
+  it('gives a helper that has not answered yet a cold-start budget before timing out', async () => {
+    vi.useFakeTimers()
+    const pending = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    const sent = await request()
+    let failed = false
+    pending.catch(() => {
+      failed = true
+    })
+    await vi.advanceTimersByTimeAsync(15_001)
+    expect(failed).toBe(false)
+    expect(child.kill).not.toHaveBeenCalled()
+    child.emit('message', { type: 'result', id: sent.id, embedding: new Float32Array(512).buffer })
+    await expect(pending).resolves.toHaveLength(512)
+  })
+
+  it('still times out a cold helper that never answers within the cold-start budget', async () => {
+    vi.useFakeTimers()
+    const pending = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    await request()
+    const assertion = expect(pending).rejects.toThrow(/timed out/i)
+    await vi.advanceTimersByTimeAsync(60_001)
+    await assertion
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
+  // Same laptop: the kill was sent but no exit event arrived, so every later embed failed for the whole session
+  // ("restart is blocked"). When the OS says the process is gone, the teardown completes instead of blocking.
+  it('does not block restarts when the killed helper process is confirmed gone without an exit event', async () => {
+    vi.useFakeTimers()
+    Object.assign(child, { pid: 424242 })
+    const warm = api.speakerEmbeddingAvailable('/model.onnx', 'live')
+    child.emit('message', { type: 'result', id: (await request('warmup')).id })
+    await warm
+    const kill = vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal?: string | number) => {
+      if (pid === 424242 && signal === 0) throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      return true
+    }) as typeof process.kill)
+    try {
+      const release = api.releaseSpeakerEmbedding('live')
+      await vi.advanceTimersByTimeAsync(5_001)
+      await expect(release).resolves.toBeDefined()
+      const second = new FakeChild()
+      electron.utilityProcess.fork.mockReturnValue(second)
+      const next = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+      const sent = await request('embed', second)
+      second.emit('message', { type: 'result', id: sent.id, embedding: new Float32Array(512).buffer })
+      await expect(next).resolves.toHaveLength(512)
+      expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+    } finally {
+      kill.mockRestore()
+    }
   })
 
   it('waits for exact exit, blocks overlap on unconfirmed exit, and ignores stale exits', async () => {

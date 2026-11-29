@@ -119,4 +119,4 @@ flowchart LR
 
 - Settings panel bug → section code in `src/renderer/src/features/settings/**`, shared primitives in
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
-- "How does it ship" → bump version + tag; CI publishes to `Metis-Releases`; clients poll `latest*.yml`.
+- "How does it ship" → Windows: the Intune package (feature 002); a self-updating channel needs a Mantu-hosted feed first.

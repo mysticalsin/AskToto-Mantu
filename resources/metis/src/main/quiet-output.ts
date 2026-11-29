@@ -1,4 +1,5 @@
 import { Notification } from 'electron'
+import { darwinNoticeActions } from './quiet-notice-actions'
 import { startQuietMonitor } from './infra/scheduler/quiet-monitor'
 import {
   clearDeferredQuietCard,
@@ -43,6 +44,9 @@ interface HeldNotice {
   title: string
   body: string
   onClick?: () => void
+  /** macOS notification buttons. Omitted on other platforms and when the caller passed none. */
+  actions?: { text: string }[]
+  onAction?: (index: number) => void
   /** Failed show() attempts. A second failure drops the notice so the quiet monitor cannot spin. */
   attempts?: number
 }
@@ -53,8 +57,14 @@ const HELD_RELEASE_ATTEMPTS = 2
 let heldNotices: HeldNotice[] = []
 
 function presentQuietNotice(notice: HeldNotice): void {
-  const notification = new Notification({ title: notice.title, body: notice.body })
+  const buttons = darwinNoticeActions(notice.actions)
+  const notification = new Notification({
+    title: notice.title,
+    body: notice.body,
+    ...(buttons ? { actions: buttons } : {})
+  })
   if (notice.onClick) notification.on('click', notice.onClick)
+  if (notice.onAction) notification.on('action', (_event, index) => notice.onAction?.(index))
   notification.show()
 }
 
@@ -64,7 +74,9 @@ function rememberHeld(notice: HeldNotice, attempts: number): void {
     title: notice.title,
     body: notice.body,
     ...(attempts > 0 ? { attempts } : {}),
-    ...(notice.onClick ? { onClick: notice.onClick } : {})
+    ...(notice.onClick ? { onClick: notice.onClick } : {}),
+    ...(notice.actions ? { actions: notice.actions } : {}),
+    ...(notice.onAction ? { onAction: notice.onAction } : {})
   })
 }
 
@@ -213,6 +225,9 @@ export function showQuietNotification(options: {
   /** Import completion sets this. A click target selects the same rule when the flag is omitted. */
   ownerNotice?: boolean
   onClick?: () => void
+  /** Buttons on the notification (macOS only); `onAction` receives the index of the one pressed. */
+  actions?: { text: string }[]
+  onAction?: (index: number) => void
 }): QuietAction {
   if (options.systemNotice === true) {
     if (!Notification.isSupported()) return 'drop'
