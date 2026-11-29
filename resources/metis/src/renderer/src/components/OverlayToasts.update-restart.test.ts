@@ -78,10 +78,13 @@ function stubBridge(installUpdate: ReturnType<typeof vi.fn>): void {
     coachCue: 'allow'
   }
   vi.stubGlobal('window', {
+    addEventListener: () => {},
+    removeEventListener: () => {},
     toto: {
       installUpdate,
       getQuietPolicy: () => Promise.resolve(allow),
       onSettingsChanged: () => () => {},
+      onQuietPolicyChanged: () => () => {},
       onQuietOutputReleased: () => () => {},
       quietOutputOffer: () => Promise.resolve(),
       getShortcutFailures: () => Promise.resolve([]),

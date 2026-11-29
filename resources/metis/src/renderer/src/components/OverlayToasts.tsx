@@ -9,7 +9,7 @@ import { UpdateReadyToast } from './UpdateReadyToast'
 import { VisibilityToast, type VisibilityToastState } from './VisibilityToast'
 import type { UpdateReadyState } from '../lib/update-ready'
 import { updateInstallOutcomeMessage } from '../lib/update-install-outcome'
-import type { QuietDeferredBatch, QuietPolicy } from '@shared/quiet-mode-settings'
+import { isQuietPolicy, type QuietDeferredBatch, type QuietPolicy } from '@shared/quiet-mode-settings'
 import { startQuietPolicyPoll } from '../lib/quiet-policy-poll'
 
 /** Contract-tested inventory of the overlay toasts that can arrive without a current owner request. */
@@ -90,6 +90,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   // Restart says why a relaunch did not begin. A second click waits for that call.
   // A result that arrives after this toast has closed is dropped.
   const alive = useRef(true)
+  const policyGeneration = useRef(0)
   const installing = useRef(false)
   const [restartNotice, setRestartNotice] = useState<string | null>(null)
   const restartForUpdate = (): void => {
@@ -117,10 +118,18 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   useEffect(() => {
     alive.current = true
     let live = true
+    const apply = (policy: unknown): void => {
+      if (!live || !isQuietPolicy(policy)) return
+      policyGeneration.current += 1
+      setQuietPolicy(policy)
+    }
     const refresh = (): void => {
+      const ticket = ++policyGeneration.current
       void window.toto
         .getQuietPolicy()
-        .then((policy) => live && setQuietPolicy(policy))
+        .then((policy) => {
+          if (live && ticket === policyGeneration.current && isQuietPolicy(policy)) setQuietPolicy(policy)
+        })
         .catch(() => {})
     }
     const stopPoll = startQuietPolicyPoll(refresh, {
@@ -135,6 +144,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         })
       }
     })
+    const offPolicy = window.toto.onQuietPolicyChanged?.((policy) => apply(policy))
     const offReleased = window.toto.onQuietOutputReleased((batch) => {
       const channels = batch?.channels
       if (!live || !Array.isArray(channels)) return
@@ -148,6 +158,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       alive.current = false
       live = false
       stopPoll()
+      offPolicy?.()
       offReleased()
     }
   }, [])
