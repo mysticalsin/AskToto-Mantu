@@ -329,11 +329,11 @@ export async function encodeSpeechTranscriptOffLoop(
         '\n',
         PRIVATE_END
     ])
-  } catch {
+  } catch (error) {
+    if (process.env.METIS_LOOP_DEBUG === '1') console.log('encode-fail', error instanceof Error ? error.message : String(error))
     return refuse()
   }
 }
-
 export type SpeechProjection = { ok: true; publicMarkdown: string } | { ok: false; reason: 'FRAME_AMBIGUOUS' }
 interface Span {
   start: number

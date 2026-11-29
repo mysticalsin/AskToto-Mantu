@@ -64,7 +64,10 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
     if (nested) for (const piece of nested) if (piece.length > 0) flat.push(piece)
     else flat.push(part)
   }
-  if (flat.length <= 1 || text.length <= CHUNK) return
+  if (flat.length <= 1 || text.length <= CHUNK) {
+    if (text.length > 1_000_000 && process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-short', flat.length, text.length)
+    return
+  }
   let size = 0
   const offsets = new Array<number>(flat.length)
   for (let index = 0; index < flat.length; index++) {
