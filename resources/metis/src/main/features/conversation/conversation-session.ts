@@ -60,7 +60,7 @@ export interface ConversationSessionDeps {
     /** Hard-stop only the captured window, zeroing any audio it holds. Idempotent. */
     cancel(captureToken: string): void
   }
-  /** The spoken reply (G27). Tokens prevent late playback events from crossing turns or sessions. */
+  /** Optional reply-window cancel. Tokens keep a late finish from crossing turns or sessions. */
   reply?: { cancel(token: ConversationReplyToken): void }
   push: { state(snapshot: ConversationSnapshot): void }
   newSessionId(): string
@@ -273,7 +273,7 @@ export class ConversationSession {
     return { ok: true }
   }
 
-  /** G27 started speaking the reply issued by the current recognized turn. */
+  /** The current reply window took the turn. The microphone stays closed until that window finishes. */
   replyStarted(token: ConversationReplyToken): void {
     const session = this.#session
     if (!session || !this.#matchesReply(session, token) || this.#replying) return
@@ -288,7 +288,7 @@ export class ConversationSession {
       this.#setState('replying', null)
   }
 
-  /** G27 finished or abandoned the exact current reply; stale finishes cannot resume another session. */
+  /** The current reply window finished. A stale token cannot resume another session. */
   replyFinished(token: ConversationReplyToken): void {
     const session = this.#session
     if (!session || !this.#matchesReply(session, token)) return
@@ -539,7 +539,7 @@ export class ConversationSession {
     try {
       this.deps.reply?.cancel(token)
     } catch {
-      /* playback is G27's; a failure there never keeps the session alive */
+      /* a reply-window failure never keeps the session alive */
     }
   }
 

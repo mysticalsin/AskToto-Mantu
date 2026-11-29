@@ -273,7 +273,7 @@ export function judgeDefaultOn({
     problems.push(
       `the stored setting is ${JSON.stringify(storedEnabled)}: a fresh profile should follow the build default (null) or be on`
     )
-  if (wakeWord !== false) problems.push(`wakeWord is ${JSON.stringify(wakeWord)}, not off`)
+  if (wakeWord != null) problems.push(`wakeWord is ${JSON.stringify(wakeWord)}; it is not a setting`)
   if (switchChecked === null) problems.push('the Speech switch for voice actions was not found')
   else if (switchChecked !== true) problems.push('the Speech switch is not checked')
   if (getUserMediaCalls !== 0) problems.push(`getUserMedia was called ${getUserMediaCalls} time(s) before any hold`)

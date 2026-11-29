@@ -40,8 +40,26 @@ import {
   type CommandMicActivationFrame
 } from '../../command-mic-activation-authority'
 import type { InputSessionAuthority } from '../../input-session-authority'
-import type { ReplyLifecycleEvent } from '../spoken-replies'
 import type { AskTurnObservation } from '../session-context'
+
+export type ReplyLifecycleOutcome =
+  | 'finished'
+  | 'off'
+  | 'unavailable'
+  | 'meeting'
+  | 'empty'
+  | 'failed'
+  | 'cancelled'
+  | 'superseded'
+
+export type ReplyLifecycleEvent =
+  | { readonly phase: 'pending' | 'started'; readonly askId: string; readonly generation: number }
+  | {
+      readonly phase: 'settled'
+      readonly askId: string
+      readonly generation: number
+      readonly outcome: ReplyLifecycleOutcome
+    }
 import {
   ConversationSession,
   type ConversationReplyToken,
@@ -635,7 +653,7 @@ export function createConversationRuntime(deps: ConversationRuntimeDeps) {
     askTokens.set(request.id, token)
     tokenAsks.set(key, request.id)
     // This timeout only bounds delivery of the recognized Ask to main. Once
-    // accepted, normal Ask lifecycle events own timeout/cancellation; synthesis
+    // accepted, normal Ask lifecycle events own timeout/cancellation; the answer
     // can legitimately take longer than the handoff window.
     if (pending.timer) clearTimeout(pending.timer)
     pending.timer = null
@@ -653,7 +671,9 @@ export function createConversationRuntime(deps: ConversationRuntimeDeps) {
 
   function observeAsk(event: AskTurnObservation): void {
     if (event.type === 'cancel') failAsk(event.id)
-    else if (event.type === 'event' && event.channel.endsWith(':error')) failAsk(event.id)
+    else if (event.type === 'event' && (event.channel.endsWith(':error') || event.channel.endsWith(':done'))) {
+      failAsk(event.id)
+    }
   }
 
   function onReplyLifecycle(event: ReplyLifecycleEvent): void {

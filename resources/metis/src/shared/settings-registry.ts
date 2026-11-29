@@ -19,7 +19,6 @@ import { LIVE_COACH_FEATURE } from './live-coach-settings'
 import { MEETING_AUDIO_FEATURE } from './meeting-audio-settings'
 import { LIVE_TRANSLATION_FEATURE } from './live-translation-settings'
 import type { SettingsFeatureModule } from './settings-feature-module'
-import { SPOKEN_REPLIES_FEATURE } from './spoken-replies-settings'
 import { VOICE_ACTIONS_FEATURE } from './voice-actions-settings'
 
 export type SettingKind = 'boolean' | 'number' | 'string' | 'enum' | 'array' | 'record' | 'object' | 'union' | 'unknown'
@@ -48,7 +47,6 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   PROACTIVE_CONTROLS_FEATURE,
   SCREEN_OBSERVATION_FEATURE,
   QUIET_MODE_FEATURE,
-  SPOKEN_REPLIES_FEATURE,
   VOICE_ACTIONS_FEATURE,
   LIVE_TRANSLATION_FEATURE,
   HOME_WINDOW_FEATURE,

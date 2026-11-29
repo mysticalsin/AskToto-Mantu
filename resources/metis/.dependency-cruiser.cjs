@@ -96,7 +96,15 @@ module.exports = {
       from: { path: ENTRY_POINTS },
       to: {
         path: '^src/.+\\.tsx?$',
-        pathNot: [TEST_FILE, '\\.d\\.ts$', '/__fixtures__/', '/test-helpers/', ...ENTRY_POINTS],
+        pathNot: [
+          TEST_FILE,
+          '\\.d\\.ts$',
+          '/__fixtures__/',
+          '/test-helpers/',
+          // Protected speech-text suite. Spoken replies were removed, so nothing in the app imports it.
+          'src/main/features/spoken-replies/speech-text\\.ts$',
+          ...ENTRY_POINTS,
+        ],
         reachable: false,
       },
     },

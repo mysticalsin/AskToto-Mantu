@@ -96,7 +96,6 @@ const reviewedScopes = [
   { path: 'src/shared/metis-command-session.ts', axis: 'command-wake' },
   { path: 'src/shared/metis-command-parse.ts', axis: 'command-wake' },
   { path: 'src/shared/metis-command-proposal.ts', axis: 'command-wake' },
-  { path: 'src/shared/metis-wake.ts', axis: 'command-wake' },
   { path: 'src/shared/desktop-actions.ts', axis: 'command-wake' },
   { path: 'src/main/metis-command-register.ts', axis: 'command-wake' },
   { path: 'src/renderer/src/components/CommandProposalCard.tsx', axis: 'command-wake' },
@@ -483,7 +482,7 @@ export const SECTION_25_COVERAGE_ROWS = Object.freeze([
     'NOT_STARTED'
   ],
   ['COV-07', 'Apple intelligence/PCC where truly eligible, with honest portal tracking', ['M2-0175'], 'NOT_STARTED'],
-  ['COV-08', 'Hey Metis activation with no ambient cloud listening', ['M2-0081'], 'NOT_STARTED'],
+  ['COV-08', 'Hold-to-talk commands with no ambient cloud listening', ['M2-0081'], 'NOT_STARTED'],
   ['COV-09', 'Orb-only ARMED; solving orb inside active beam bar; caption above', ['M2-0093'], 'NOT_STARTED'],
   ['COV-10', 'Instant-feeling but safe commands on both platforms', ['M2-0170'], 'NOT_STARTED'],
   ['COV-11', 'Open/focus/gracefully close apps, windows and browser tabs', ['M2-0084', 'M2-0085'], 'NOT_STARTED'],

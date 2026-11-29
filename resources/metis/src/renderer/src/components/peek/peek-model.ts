@@ -128,8 +128,7 @@ export function peekView(i: PeekInputs): PeekView {
 
 const ACTIVITY_PHRASE: Record<ActivitySource, string> = {
   dictation: 'Dictating.',
-  conversation: 'Conversation on.',
-  'spoken-reply': 'Speaking.'
+  conversation: 'Conversation on.'
 }
 
 export function pendingBadge(count: number): string {

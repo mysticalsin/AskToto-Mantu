@@ -22,7 +22,6 @@ import { VoiceActionsSection } from './VoiceActionsSection'
 import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
-import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
@@ -412,7 +411,6 @@ export function AudioTab({
       )}
       <VoiceActionsSection settings={settings} patch={patch} />
       <DictationSection settings={settings} patch={patch} />
-      <SpokenRepliesSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
         <div className="mb-2">

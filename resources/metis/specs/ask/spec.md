@@ -119,7 +119,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 
 ## Out of scope
 
-- Live transcript, auto-answers during a meeting, spoken replies (`LISTEN`).
+- Live transcript and auto-answers during a meeting (`LISTEN`).
 - Connector research tools, MCP and confirm cards before actions (`CONNECTORS`).
 - Recap generation and the brain index itself (meetings / brain areas); Ask only reads brain context.
 - Voice continuous conversation session lifecycle (`src/main/features/conversation/`) beyond Ask turns (`LISTEN`).

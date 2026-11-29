@@ -2,11 +2,7 @@ import { useEffect, useState } from 'react'
 import type { CalendarTodayResult } from '../../../../shared/ipc'
 import type { QuietPolicy } from '../../../../shared/quiet-mode-settings'
 import type { VoiceStateSnapshot } from '../../../../shared/voice/voice-turn'
-import type {
-  ConversationStatusInput,
-  DictationStatusInput,
-  SpokenReplyStatusInput
-} from '../voice/activity-pill-model'
+import type { ConversationStatusInput, DictationStatusInput } from '../voice/activity-pill-model'
 import { pickBridge, totoMembers, watchStateBridge, type StateBridge, type Unsub } from '../voice/use-bridge-state'
 import { peekClockReading, peekClockRuns, pendingBadge, peekView, type PeekView } from './peek-model'
 
@@ -23,7 +19,6 @@ const PEEK_NOW_TICK_MS = 30_000
 export interface PeekBridges {
   dictation?: StateBridge<DictationStatusInput>
   conversation?: StateBridge<ConversationStatusInput>
-  spokenReply?: StateBridge<SpokenReplyStatusInput>
   voice?: StateBridge<VoiceStateSnapshot>
   quiet?: {
     getQuietPolicy(): Promise<QuietPolicy>
@@ -38,7 +33,6 @@ export interface PeekBridges {
 export interface PeekSources {
   dictation?: DictationStatusInput | null
   conversation?: ConversationStatusInput | null
-  spokenReply?: SpokenReplyStatusInput | null
   voice?: VoiceStateSnapshot | null
   quietPolicy?: QuietPolicy | null
   calendar?: CalendarTodayResult | null
@@ -50,7 +44,6 @@ export function livePeekBridges(): PeekBridges {
   return {
     dictation: pickBridge(toto.dictationStatus),
     conversation: pickBridge(toto.conversation),
-    spokenReply: pickBridge(toto.spokenReplies),
     voice: pickBridge(toto.voiceActions),
     quiet:
       fn('getQuietPolicy') && fn('onSettingsChanged') && fn('onQuietOutputReleased')
@@ -64,7 +57,7 @@ export function livePeekBridges(): PeekBridges {
 export function watchPeekSources(bridges: PeekBridges, emit: (patch: PeekSources) => void): Unsub {
   let live = true
   const stops: Unsub[] = []
-  const states = ['dictation', 'conversation', 'spokenReply', 'voice'] as const
+  const states = ['dictation', 'conversation', 'voice'] as const
   for (const name of states) {
     const bridge = bridges[name] as StateBridge<unknown> | undefined
     if (bridge) stops.push(watchStateBridge(bridge, (state) => emit({ [name]: state } as PeekSources)))
@@ -134,7 +127,6 @@ export function usePeekView(
     activity: {
       dictation: sources.dictation ?? null,
       conversation: sources.conversation ?? null,
-      spokenReply: sources.spokenReply ?? null,
       now
     },
     listening,
