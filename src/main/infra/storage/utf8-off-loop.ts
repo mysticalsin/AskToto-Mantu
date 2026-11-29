@@ -7,14 +7,23 @@ const CHUNK = 8_192
 const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
 
+let chunkAt = 0
+
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
+  const note = (globalThis as { __metisChunk?: (spent: number) => void }).__metisChunk
+  if (chunkAt !== 0 && note) note(now - chunkAt)
+  chunkAt = 0
+  const arm = (resolve: () => void): void => {
+    chunkAt = performance.now()
+    resolve()
+  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(resolve, 0))
+    return new Promise((resolve) => setTimeout(arm, 0, resolve))
   }
-  return new Promise((resolve) => setImmediate(resolve))
+  return new Promise((resolve) => setImmediate(arm, resolve))
 }
 
 function yieldNow(): Promise<void> {
