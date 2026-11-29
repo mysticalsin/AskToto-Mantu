@@ -54,7 +54,7 @@ const settingsFor = (overrides: Partial<Settings['localLlm']> = {}): Settings =>
   localLlm: {
     enabled: true,
     modelId: 'qwen3.5-0.8b',
-    useFor: { suggest: true, summary: true, vision: true },
+    useFor: { suggest: true, summary: true },
     fallback: true,
     ...overrides
   }
@@ -74,7 +74,7 @@ describe('localPrewarmEligible', () => {
     // next suggest and nothing else would route on-device.
     expect(
       localPrewarmEligible(
-        settingsFor({ useFor: { suggest: false, summary: true, vision: true } }),
+        settingsFor({ useFor: { suggest: false, summary: true } }),
         null,
         true,
         8
@@ -86,7 +86,7 @@ describe('localPrewarmEligible', () => {
   // so the fallback always hit a COLD ~730 MB model load and the user's first live suggestion timed out
   // against the 15s suggest budget. Prewarm now also engages when local is the likely server.
   describe('zero-API-key install — local is the likely server (MQA-006)', () => {
-    const fallbackOnly = { useFor: { suggest: false, summary: false, vision: false }, fallback: true }
+    const fallbackOnly = { useFor: { suggest: false, summary: false }, fallback: true }
 
     it('true when the fallback is armed and NO cloud provider is ready', () => {
       expect(localPrewarmEligible(settingsFor(fallbackOnly), null, false, 8)).toBe(true)
@@ -112,9 +112,9 @@ describe('localPrewarmEligible', () => {
     })
   })
 
-  it('is independent of useFor.summary/useFor.vision — only the suggest toggle gates prewarm', () => {
+  it('is independent of useFor.summary — only the suggest toggle gates prewarm', () => {
     expect(
-      localPrewarmEligible(settingsFor({ useFor: { suggest: true, summary: false, vision: false } }), null, true, 8)
+      localPrewarmEligible(settingsFor({ useFor: { suggest: true, summary: false } }), null, true, 8)
     ).toBe(true)
   })
 
@@ -133,7 +133,7 @@ const localRuntimeMock = vi.hoisted(() => ({
   isRunning: vi.fn(() => false),
   getState: vi.fn((): import('./local-runtime').RuntimeState => 'stopped'),
   getActiveModelKey: vi.fn((): string | null => null),
-  start: vi.fn(async () => {}),
+  start: vi.fn(async (_paths: { gguf?: string; mmproj?: string; vision?: boolean }) => {}),
   markActivity: vi.fn(),
   prewarm: vi.fn(),
   baseURL: vi.fn(() => 'http://127.0.0.1:54321/v1'),
@@ -176,11 +176,13 @@ describe('ensureLocalRuntimeStarted', () => {
     await ensureLocalRuntimeStarted('qwen3.5-0.8b')
     expect(localModelsMock.verifyIntegrity).toHaveBeenCalledWith('qwen3.5-0.8b')
     expect(localModelsMock.modelPaths).toHaveBeenCalledWith('qwen3.5-0.8b')
-    expect(localRuntimeMock.start).toHaveBeenCalledWith({
-      gguf: '/models/qwen3.5-0.8b/model.gguf',
-      mmproj: '/models/qwen3.5-0.8b/mmproj.gguf',
-      vision: false
-    })
+    expect(localRuntimeMock.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gguf: '/models/qwen3.5-0.8b/model.gguf',
+        mmproj: '/models/qwen3.5-0.8b/mmproj.gguf'
+      })
+    )
+    expect(localRuntimeMock.start.mock.calls.at(-1)?.[0]).not.toHaveProperty('vision')
     expect(order).toEqual(['verify', 'start'])
   })
 
@@ -190,11 +192,13 @@ describe('ensureLocalRuntimeStarted', () => {
   it('F2: still calls start() (idempotently) when the runtime is already running — the no-op/switch decision belongs to start() now', async () => {
     localRuntimeMock.getState.mockReturnValue('running')
     await ensureLocalRuntimeStarted('qwen3.5-0.8b')
-    expect(localRuntimeMock.start).toHaveBeenCalledWith({
-      gguf: '/models/qwen3.5-0.8b/model.gguf',
-      mmproj: '/models/qwen3.5-0.8b/mmproj.gguf',
-      vision: false
-    })
+    expect(localRuntimeMock.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gguf: '/models/qwen3.5-0.8b/model.gguf',
+        mmproj: '/models/qwen3.5-0.8b/mmproj.gguf'
+      })
+    )
+    expect(localRuntimeMock.start.mock.calls.at(-1)?.[0]).not.toHaveProperty('vision')
   })
 
   // F5 hardening: the integrity re-check only runs once per sidecar spawn (cold start), never on every
@@ -253,7 +257,7 @@ describe('ensureLocalRuntimeStarted', () => {
       allowSpeculativeStart = false
     })
 
-    await ensureLocalRuntimeStarted('qwen3.5-0.8b', false, () => allowSpeculativeStart)
+    await ensureLocalRuntimeStarted('qwen3.5-0.8b', () => allowSpeculativeStart)
 
     expect(localModelsMock.verifyIntegrity).toHaveBeenCalledWith('qwen3.5-0.8b')
     expect(localRuntimeMock.start).not.toHaveBeenCalled()
@@ -294,7 +298,7 @@ describe('local:prewarm handler-gating (composed from the tested primitives abov
 
   it('useFor.suggest off -> no prewarm call, even with localLlm enabled', async () => {
     await runPrewarmHandler(
-      settingsFor({ useFor: { suggest: false, summary: true, vision: true } }),
+      settingsFor({ useFor: { suggest: false, summary: true } }),
       null,
       'THEM: any transcript tail'
     )
@@ -365,14 +369,14 @@ describe('M2-0430 — the Stop-time summary warm', () => {
   })
 
   it('is eligible whenever Local summaries serve the recap, even with a ready cloud provider and suggest off', () => {
-    const s = settingsFor({ useFor: { suggest: false, summary: true, vision: false }, fallback: false })
+    const s = settingsFor({ useFor: { suggest: false, summary: true }, fallback: false })
     expect(localPrewarmEligible(s, null, true, 8, 'summary')).toBe(true)
     // The suggest warm keeps its own gate for the same profile.
     expect(localPrewarmEligible(s, null, true, 8)).toBe(false)
   })
 
   it('still honours the org allowlist and the available-memory floor', () => {
-    const s = settingsFor({ useFor: { suggest: false, summary: true, vision: false } })
+    const s = settingsFor({ useFor: { suggest: false, summary: true } })
     expect(localPrewarmEligible(s, ['anthropic'], true, 8, 'summary')).toBe(false)
     expect(localPrewarmEligible(s, null, true, PREWARM_MIN_FREE_RAM_GB - 0.1, 'summary')).toBe(false)
   })

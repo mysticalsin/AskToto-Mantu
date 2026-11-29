@@ -62,7 +62,7 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
   it('the on-device model still only PREEMPTS when the user asks it to', () => {
     // Tony's routing order: a toggled-on local model wins, otherwise the default provider does. These
     // must stay false or local silently becomes primary for everyone.
-    expect(DEFAULT_SETTINGS.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+    expect(DEFAULT_SETTINGS.localLlm.useFor).toEqual({ suggest: false, summary: false })
   })
 })
 

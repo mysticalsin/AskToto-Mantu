@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
-import { NO_SCREEN_TEXT_MESSAGE } from './vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './features/screen-ocr/empty-screen'
 import { createScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'
 
 function harness(over: {

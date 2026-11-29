@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
 import { createScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'
 import type { ScreenReading } from './features/screen-ocr/screen-layout'
-import { NO_SCREEN_TEXT_MESSAGE } from './vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './features/screen-ocr/empty-screen'
 
 const READING: ScreenReading = {
   text: {
@@ -115,6 +115,15 @@ describe('screen preprocess — structured reading with pictures', () => {
     await h.sp._test.describeForWindow('w1')
     expect(h.fetchImpl).not.toHaveBeenCalled()
     expect(h.sp._test.peekCache()?.description).toBe(NO_SCREEN_TEXT_MESSAGE)
+    h.sp.stop()
+  })
+
+  it('keeps a text-poor read in the cache and does not serve it while that window is current', async () => {
+    const h = harness({ reading: { text: { width: 1920, height: 1080, lines: [] }, pictures: [] } })
+    await h.sp._test.describeForWindow('w1')
+    expect(h.sp._test.peekCache()?.description).toBe(NO_SCREEN_TEXT_MESSAGE)
+    expect(h.sp.foreground()?.windowId).toBe('w1')
+    expect(h.sp.currentFreshContext()).toBeNull()
     h.sp.stop()
   })
 })

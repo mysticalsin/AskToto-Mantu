@@ -36,7 +36,7 @@ describe('Local AI is removed from the settings schema', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
+        useFor: { suggest: true, summary: true },
         fallback: true
       },
       routingMode: 'local',
@@ -44,7 +44,7 @@ describe('Local AI is removed from the settings schema', () => {
     })
     expect(parsed.localLlm.enabled).toBe(false)
     expect(parsed.localLlm.fallback).toBe(false)
-    expect(parsed.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+    expect(parsed.localLlm.useFor).toEqual({ suggest: false, summary: false })
     expect(parsed.brainConsolidation.preferLocal).toBe(false)
     expect(parsed.routingMode).toBe('api')
   })
@@ -67,7 +67,7 @@ describe('Local AI is removed from the settings schema', () => {
     const local = BaseSettingsSchema.shape.localLlm.parse({
       enabled: true,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: true, summary: false, vision: false },
+      useFor: { suggest: true, summary: false },
       fallback: true
     })
     expect(local.enabled).toBe(false)

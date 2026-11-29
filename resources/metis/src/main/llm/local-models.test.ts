@@ -75,7 +75,7 @@ const mockAppGetPath = app.getPath as ReturnType<typeof vi.fn>
 async function hkMRamFloorOverride(): Promise<HkMRamFloorOverride> {
   let override: HkMRamFloorOverride | undefined
   const modules = {
-    ensureLocalRuntimeStarted: async (_id: string, _vision?: boolean, _gate?: () => boolean, token?: HkMRamFloorOverride) => {
+    ensureLocalRuntimeStarted: async (_id: string, _gate?: () => boolean, token?: HkMRamFloorOverride) => {
       override = token
     }
   } as unknown as HkMModules

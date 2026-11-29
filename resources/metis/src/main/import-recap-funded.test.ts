@@ -209,7 +209,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
             localLlm: {
               ...DEFAULT_SETTINGS.localLlm,
               enabled: true,
-              useFor: { suggest: false, summary: true, vision: false }
+              useFor: { suggest: false, summary: true }
             }
           }
     )
@@ -235,7 +235,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       localLlm: {
         ...DEFAULT_SETTINGS.localLlm,
         enabled: true,
-        useFor: { suggest: false, summary: true, vision: false }
+        useFor: { suggest: false, summary: true }
       }
     })
     const createStream = vi.fn((opts: StreamOptions) => {

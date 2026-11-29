@@ -159,7 +159,7 @@ describe('brain ingest — audited fixes', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: false, vision: true }, // summary OFF: the cloud-waterfall branch
+        useFor: { suggest: true, summary: false }, // summary OFF: the cloud-waterfall branch
         fallback: true
       }
     })

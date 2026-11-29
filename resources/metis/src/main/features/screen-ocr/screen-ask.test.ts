@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { userText } from '../../llm/shared'
-import { NO_SCREEN_TEXT_MESSAGE } from '../../vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 import { fingerprintBitmap, type FramePrint } from './frame-fingerprint'
 import { CAPTURE_FOLLOW_UP_TTL_MS } from './vision-fallback'
 import {
