@@ -1,28 +1,33 @@
 import { createCipheriv, createHash } from 'node:crypto'
 import { setImmediate, setTimeout } from 'node:timers'
 
-/** Bytes decoded or encoded before the event loop gets another turn. */
 const CHUNK = 8_192
-/** A run of setImmediate stays in the check phase, so timers and I/O see it as one stall. */
 const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
+let chunkAt = 0
+let gapLabel = 'other'
 
-/** Yields inside a short check-phase burst, then returns to timers and I/O. */
-export function yieldForTurn(): Promise<void> {
-  const now = performance.now()
-  if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
-    turnStartedAt = now
-    return new Promise((resolve) => setTimeout(resolve, 0))
-  }
-  return new Promise((resolve) => setImmediate(resolve))
+function watch(label: string): void {
+  gapLabel = label
 }
 
-function noteSlow(label: string, started: number): void {
-  const spent = performance.now() - started
-  const sink = (globalThis as { __metisSlow?: string[] }).__metisSlow
-  if (!sink || spent < 1) return
-  const prev = Number(sink[0]?.split(' ').at(-1) ?? 0)
-  if (spent > prev) sink[0] = `${label} ${spent.toFixed(1)}`
+export function yieldForTurn(): Promise<void> {
+  const now = performance.now()
+  const gaps = (globalThis as { __metisGaps?: Record<string, number> }).__metisGaps
+  if (gaps && chunkAt !== 0) {
+    const spent = now - chunkAt
+    if (spent < 40 && spent > (gaps[gapLabel] ?? 0)) gaps[gapLabel] = Math.round(spent * 10) / 10
+  }
+  chunkAt = 0
+  const arm = (resolve: () => void): void => {
+    chunkAt = performance.now()
+    resolve()
+  }
+  if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
+    turnStartedAt = now
+    return new Promise((resolve) => setTimeout(arm, 0, resolve))
+  }
+  return new Promise((resolve) => setImmediate(arm, resolve))
 }
 
 function yieldNow(): Promise<void> {
@@ -223,24 +228,21 @@ export async function pieceRopeOrSlice(text: string, start: number, end = text.l
 }
 
 export async function joinTextOffLoop(parts: string[]): Promise<string> {
+  watch('join')
   // Repeated `+=` grows one string and copies every byte when it resizes. Keep each piece
   // within one chunk, then combine them as cons nodes so no turn copies the whole meeting.
   const flat: string[] = []
   for (const part of parts) {
     if (part.length === 0) continue
-    const piecesStarted = performance.now()
     const nested = flatPieces(part)
-    noteSlow(`flatPieces:${part.length}`, piecesStarted)
     const pieces = nested ?? [part]
     for (const piece of pieces) {
       if (piece.length === 0) continue
       if (piece.length <= CHUNK) flat.push(piece)
       else {
         for (let index = 0; index < piece.length; ) {
-          const sliceStarted = performance.now()
           const end = textEnd(piece, index)
           flat.push(piece.slice(index, end))
-          noteSlow(`slice:${piece.length}`, sliceStarted)
           index = end
           if (flat.length % 8 === 0) await yieldNow()
         }
@@ -263,6 +265,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
 }
 
 async function storePieces(text: string, flat: string[]): Promise<string> {
+  watch('store')
   if (flat.length <= 1 || text.length <= CHUNK) return text
   const offsets = new Array<number>(flat.length)
   const marked = new Set<number>()
@@ -272,10 +275,8 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
     const piece = flat[index]
     offsets[index] = size
     size += piece.length
-    const markStarted = performance.now()
     digest.update(piece)
     if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
-    noteSlow(`mark:${piece.length}`, markStarted)
     if (index > 0 && markerBoundary(flat[index - 1], piece)) {
       marked.add(index - 1)
       marked.add(index)
@@ -681,17 +682,14 @@ function byteEnd(bytes: Uint8Array, start: number): number {
 }
 
 async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
+  watch('buffer')
   // One buffer, filled from flat pieces. A temporary Buffer per piece was a major collection.
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
-    const lengthStarted = performance.now()
     size += Buffer.byteLength(pieces[index])
-    noteSlow(`bytes:${pieces[index].length}`, lengthStarted)
     if (index % 2 === 1) await yieldNow()
   }
-  const allocStarted = performance.now()
   const data = Buffer.allocUnsafe(size)
-  noteSlow(`alloc:${size}`, allocStarted)
   await yieldNow()
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
@@ -735,6 +733,7 @@ export async function utf8Buffer(content: string): Promise<Buffer> {
 
 /** Same text as `Buffer.toString('utf8')`. A long meeting returns between slices. */
 export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
+  watch('text')
   if (bytes.length <= CHUNK) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
   const parts: string[] = []
   for (let index = 0; index < bytes.length; ) {
@@ -746,6 +745,7 @@ export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
   return joinTextOffLoop(parts)
 }
 async function concatYield(parts: Buffer[]): Promise<Buffer> {
+  watch('concat')
   let length = 0
   for (const part of parts) length += part.length
   const out = Buffer.allocUnsafe(length)
@@ -767,6 +767,7 @@ export async function encryptUtf8Envelope(
   kLocal: string,
   kEscrow?: string
 ): Promise<Buffer> {
+  watch('encrypt')
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const blocks: Buffer[] = []
   for (let index = 0; index < plain.length; index += 32_768) {

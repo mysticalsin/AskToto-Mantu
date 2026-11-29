@@ -249,7 +249,7 @@ function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
   const observer = new PerformanceObserver((list) => {
     gcEntries.push(...list.getEntries())
   })
-  observer.observe({ entryTypes: ['gc'] })
+  observer.observe({ type: 'gc', buffered: true })
   const arm = (): void => {
     const start = performance.now()
     setImmediate(() => {
@@ -283,9 +283,9 @@ function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
           const forwardEnd = Math.min(entry.startTime + entry.duration, gap.end)
           let covered = forwardEnd > forwardStart ? forwardEnd - forwardStart : 0
           // The entry can be stamped at the end of a pause that already filled this gap.
-          // When the pause and the gap are the same length and already touch, measure
-          // the window that ends at startTime as well.
-          if (covered > 0 && Math.abs(wall - entry.duration) <= 3) {
+          // When the pause and the gap are the same length, measure the window that ends
+          // at startTime even if the forward interval lies past the gap.
+          if (Math.abs(wall - entry.duration) <= 3) {
             const backStart = Math.max(entry.startTime - entry.duration, gap.start)
             const backEnd = Math.min(entry.startTime, gap.end)
             if (backEnd > backStart) covered = Math.max(covered, backEnd - backStart)
@@ -335,8 +335,8 @@ describe.skipIf(budgetChild)('speech budget process', () => {
 
 describe.skipIf(!budgetChild)('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
-    const slowTurns: string[] = []
-    ;(globalThis as { __metisSlow?: string[] }).__metisSlow = slowTurns
+    const gaps: Record<string, number> = {}
+    ;(globalThis as { __metisGaps?: Record<string, number> }).__metisGaps = gaps
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
     const delay = monitorEventLoopDelay({ resolution: 1 })
     let stopTurns: (() => Promise<ApplicationTurns>) | undefined
@@ -545,7 +545,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
         eventLoopWallMaxMs: applicationTurns.maxWallMs,
         eventLoopGcMaxMs: applicationTurns.maxGcMs,
         eventLoopP99Ms: delay.percentile(99) / 1e6,
-        slowTurns: slowTurns.slice(0, 8)
+        gaps
       }
       // G07 budget. Application turns must stay within 15ms. The histogram also counts
       // stop-the-world GC, which a scavenge of this fixture exceeds on a loaded runner.
@@ -562,7 +562,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       if (report)
         writeFileSync(report, JSON.stringify({ schema: 2, workloadOnly: true, measurements }) + '\n', { mode: 0o600 })
     } finally {
-      delete (globalThis as { __metisSlow?: string[] }).__metisSlow
+      delete (globalThis as { __metisGaps?: Record<string, number> }).__metisGaps
       await stopTurns?.()
       delay.disable()
       await rm(folder, { recursive: true, force: true })
