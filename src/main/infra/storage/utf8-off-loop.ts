@@ -28,7 +28,9 @@ interface Remembered {
 
 // Strings cannot be WeakMap keys. A bounded Map keeps the pieces for live documents; lookup by the
 // same reference does not flatten. Only ropes above one chunk are stored, so short slices cannot evict them.
-const piecesOf = new Map<string, Remembered>()
+// globalThis: vitest loads this module twice, and a per-instance Map made every lookup miss.
+const piecesOf = ((globalThis as { __metisFlatPieces?: Map<string, Remembered> }).__metisFlatPieces ??=
+  new Map<string, Remembered>())
 const MAX_REMEMBERED = 48
 
 function pieceTotal(rem: Remembered): number {
@@ -69,7 +71,10 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
     offsets[index] = size
     size += flat[index].length
   }
-  if (size !== text.length) return
+  if (size !== text.length) {
+    if (process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-bail', flat.length, size, text.length)
+    return
+  }
   piecesOf.set(text, { pieces: flat, offsets })
   while (piecesOf.size > MAX_REMEMBERED) {
     const oldest = piecesOf.keys().next().value
