@@ -74,3 +74,86 @@ export function collapseRepeatedPhrase(text: string): string {
 export function repeatKey(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, ' ').replace(/[.,!?…\s]+$/g, '')
 }
+
+const PHANTOM_WINDOW = new Set(['hm', 'hmm', 'uh', 'um', 'ah', 'er', 'huh', 'having', 's'])
+
+function wordTokens(text: string): string[] {
+  return [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu)].map((match) => match[0])
+}
+
+function foldWord(word: string): string {
+  return word.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+}
+
+/** A careful window that is only a tail-pad hallucination. A real one-word answer stays. */
+export function isPhantomWindow(text: string): boolean {
+  const tokens = wordTokens(text.trim())
+  if (tokens.length !== 1) return false
+  return PHANTOM_WINDOW.has(foldWord(tokens[0]))
+}
+
+function isCapitalToken(word: string): boolean {
+  const ch = word[0]
+  return ch !== undefined && ch !== ch.toLowerCase() && ch === ch.toUpperCase()
+}
+
+/**
+ * A longer next window loses at most one leading word, and only when that word repeats the end
+ * of `previous`, is lowercase, and has at least four letters ("finir en premier" → "en premier").
+ * A capitalized word that opens a longer window stays. A prefix of two or more words stays.
+ * A one-word capitalized echo ("fin" then "Fin.") is removed. A window that is only the repeated
+ * word ("word" then "word") stays, so each split window still counts.
+ * Returns an empty string when the next window was only that echo.
+ */
+export function dropRepeatedBoundary(previous: string, next: string): string {
+  const prev = wordTokens(previous)
+  const nextWords = wordTokens(next)
+  if (prev.length === 0 || nextWords.length === 0) return next
+  const prevWord = prev[prev.length - 1]
+  const nextWord = nextWords[0]
+  if (!prevWord || !nextWord) return next
+  if (foldWord(prevWord) !== foldWord(nextWord)) return next
+  const capitalEcho = nextWords.length === 1 && isCapitalToken(nextWord) && !isCapitalToken(prevWord)
+  if (capitalEcho) return ''
+  if (nextWords.length === 1 || isCapitalToken(nextWord) || foldWord(nextWord).length < 4) return next
+  const match = /[\p{L}\p{N}][\p{L}\p{N}'’]*/u.exec(next)
+  if (match?.index === undefined) return next
+  return next.slice(match.index + match[0].length).replace(/^[\s,;:.!?-]+/u, '').trim()
+}
+
+/** Last sentence mark on an echo. An ellipsis is stored as a period, matching the earlier rule. */
+function echoMark(removed: string): string {
+  const marks = removed.match(/[.!?…]/gu)
+  const mark = marks?.[marks.length - 1]
+  if (mark === '…') return '.'
+  if (mark === '.' || mark === '!' || mark === '?') return mark
+  return ''
+}
+
+/**
+ * Put the echo's `.` `!` or `?` back when `kept` does not already end with one.
+ * A period earlier in the same line does not block that.
+ */
+export function restoreEchoMark(kept: string, removed: string): string {
+  const mark = echoMark(removed)
+  const stem = kept.trimEnd()
+  if (!mark || /[.!?…]$/u.test(stem)) return kept
+  return `${stem}${mark}`
+}
+
+/** Drop a capitalized echo of the previous word at the end of a line ("fin Fin."). "no, no" stays. */
+export function dropTrailingEcho(text: string): string {
+  const tokens = [...text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'’]*/gu)]
+  if (tokens.length < 2) return text
+  const last = tokens[tokens.length - 1]
+  const prev = tokens[tokens.length - 2]
+  if (!last || !prev) return text
+  if (foldWord(last[0]) !== foldWord(prev[0])) return text
+  if (prev[0][0] === prev[0][0]?.toUpperCase()) return text
+  if (last[0][0] !== last[0][0]?.toUpperCase()) return text
+  const gap = text.slice(prev.index! + prev[0].length, last.index)
+  if (/[,:;]/.test(gap)) return text
+  const removed = text.slice(last.index ?? 0)
+  const stem = text.slice(0, last.index).replace(/[\s]+$/u, '').trim()
+  return restoreEchoMark(stem, removed)
+}
