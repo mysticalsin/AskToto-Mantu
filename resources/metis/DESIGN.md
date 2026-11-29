@@ -312,6 +312,9 @@ Short private cues while the user records a call. The engine is pure and reads t
 - **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
 - **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
 - **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
+- **Sources the coach can show.** Earlier meetings, the company name, and people come from the owner's notes.
+  The notes brief leaves news and CRM empty. Company headlines appear only after company-intel sources are switched on.
+  A connected reference appears only after that connection is switched on. Success stories are not a live-coach source.
 
 Copy, English in this release:
 
@@ -342,8 +345,8 @@ Copy, English in this release:
 | Card buttons | Used it / Skip |
 | Question labels | Then ask (a cue is visible) / Next question (no cue) |
 | Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
-| Idle | Listening. I will speak up only when it helps. |
-| Waiting (paused, nothing to show) | Nothing to add right now. I am here if you need me. |
+| Idle | Listening. Context shows here when there is something worth knowing. |
+| Waiting (paused, nothing to show) | Nothing to add right now. |
 | Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
 | Paused, quiet | Cues are held while Quiet mode is on. |
 | Paused, user | Cues paused. (button: Resume) |

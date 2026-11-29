@@ -6,12 +6,16 @@ import { coachSettingsPatch, type CoachChoice } from '../lib/onboarding-flow'
 /**
  * One short screen that introduces the Métis Coach. The coach stays off unless the person picks
  * "Turn on now"; turning it on only flips the switch, and consent is still asked later, before any
- * recording is coached. Both choices share one button style: the chosen one is marked by a check, with the same room
- * reserved on the other, so neither looks pre-selected or primary. Next is the same Continue as other scenes.
+ * recording is coached. It can show customer context from earlier meetings in the owner's notes.
+ * Connected references and company news appear only for sources the person switches on. Both choices share one
+ * button style: the chosen one is marked by a check, with the same room reserved on the other, so
+ * neither looks pre-selected or primary. Next is the same Continue as other scenes.
  */
 export const COACH_SCENE_TITLE = 'Your coach, on the right edge'
-export const COACH_SCENE_LINES: readonly [string] = [
-  'It is off until you turn it on, and it only listens to your device’s meeting audio after you consent.'
+export const COACH_SCENE_LINES: readonly [string, string] = [
+  'It is off until you turn it on, and it only listens to your device’s meeting audio after you consent.',
+  'It can show who the customer is and what came up in earlier meetings, from your notes. ' +
+    'Connected references and company news appear only when you switch those sources on.'
 ]
 
 const CHOICE_CLASS =
