@@ -217,7 +217,7 @@ function ActProgress({ scene }: { scene: Scene }): JSX.Element | null {
     </div>
   )
 }
-function TellTheRoomCard({
+export function TellTheRoomCard({
   consent,
   onConsent
 }: {
@@ -225,7 +225,7 @@ function TellTheRoomCard({
   onConsent: (next: boolean) => void
 }): JSX.Element {
   return (
-    <div className="onboard-glass onboard-tell-card">
+    <div className="onboard-tell-card">
       <h3>{TELL_THE_ROOM_TITLE}</h3>
       <p>{TELL_THE_ROOM_LEAD}</p>
       <p className="onboard-tell-quote">{TELL_THE_ROOM_QUOTE}</p>

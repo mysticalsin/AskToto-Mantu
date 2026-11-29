@@ -290,7 +290,7 @@ function scenePage(): string {
             key: persona.id, persona, selected: persona.id === 'general', onPick: () => {}
           }))),
         h('div', { className: 'onboard-tell-stack flex flex-col items-center gap-4' },
-          h('div', { className: 'onboard-glass onboard-tell-card' }, h('h3', null, 'Tell the room')),
+          h('div', { className: 'onboard-tell-card' }, h('h3', null, 'Tell the room')),
           h('button', { type: 'button', className: 'onboard-cta' }, 'Continue')),
         h('button', { type: 'button', className: 'onboard-interview-chip' }, 'Consulting'),
         h('div', { className: 'onboard-interview-card' }, 'Workshop lead'))
