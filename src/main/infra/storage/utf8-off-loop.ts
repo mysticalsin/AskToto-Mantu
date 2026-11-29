@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createCipheriv, createHash } from 'node:crypto'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 
@@ -744,4 +744,56 @@ export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
     await yieldNow()
   }
   return joinTextOffLoop(parts)
+}
+async function concatYield(parts: Buffer[]): Promise<Buffer> {
+  let length = 0
+  for (const part of parts) length += part.length
+  const out = Buffer.allocUnsafe(length)
+  let offset = 0
+  for (const part of parts) {
+    for (let index = 0; index < part.length; index += 8_192) {
+      const end = Math.min(part.length, index + 8_192)
+      part.copy(out, offset, index, end)
+      offset += end - index
+      await yieldNow()
+    }
+  }
+  return out
+}
+export async function encryptUtf8Envelope(
+  plain: Buffer,
+  contentKey: Uint8Array,
+  iv: Uint8Array,
+  kLocal: string,
+  kEscrow?: string
+): Promise<Buffer> {
+  const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
+  const blocks: Buffer[] = []
+  for (let index = 0; index < plain.length; index += 32_768) {
+    blocks.push(cipher.update(plain.subarray(index, Math.min(plain.length, index + 32_768))))
+    await yieldNow()
+  }
+  blocks.push(cipher.final())
+  const ciphertext = await concatYield(blocks)
+  const encoded: Buffer[] = []
+  const stride = 3 * 8_192
+  for (let index = 0; index < ciphertext.length; index += stride) {
+    const end = Math.min(ciphertext.length, index + stride)
+    encoded.push(Buffer.from(ciphertext.subarray(index, end).toString('base64'), 'utf8'))
+    await yieldNow()
+  }
+  const ct = await concatYield(encoded)
+  const ivText = Buffer.from(iv).toString('base64')
+  const tagText = cipher.getAuthTag().toString('base64')
+  const prefix = Buffer.from(`{"v":2,"iv":${JSON.stringify(ivText)},"tag":${JSON.stringify(tagText)},"ct":"`, 'utf8')
+  const suffix = Buffer.from(`","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`, 'utf8')
+  const body = await concatYield([prefix, ct, suffix])
+  const marker = Buffer.from('ATKENC2\n')
+  const output = Buffer.allocUnsafe(marker.length + body.length)
+  marker.copy(output, 0)
+  for (let index = 0; index < body.length; index += 8_192) {
+    body.copy(output, marker.length + index, index, Math.min(body.length, index + 8_192))
+    await yieldNow()
+  }
+  return output
 }

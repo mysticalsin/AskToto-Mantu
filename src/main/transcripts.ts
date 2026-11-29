@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { includesText, traceLoop, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
+import { encryptUtf8Envelope, forgetText, includesText, traceLoop, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -74,7 +74,6 @@ import {
 } from './features/meetings/transcript-document-format'
 import {
   decryptMeetingEnvelopeAsync,
-  encryptMeetingEnvelopeAsync,
   getMeetingSpeechReadLimitBytes,
   isMeetingSpeechPersistenceConfigured,
   reportMeetingSpeechTiming,
@@ -262,6 +261,10 @@ function encryptEnvelopeV2(content: string): Buffer {
 
 /** Meeting-framed documents offload bulk AES and envelope serialization after native key wrapping in main. */
 async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer> {
+  return encryptSpeechPlaintext(await utf8Buffer(content))
+}
+
+async function encryptSpeechPlaintext(plain: Buffer): Promise<Buffer> {
   const contentKey = generateContentKey()
   const iv = randomBytes(12)
   let kLocalField: string
@@ -283,10 +286,9 @@ async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer> {
         }
       }
     } finally {
-      // Timing only. Under the resource harness safeStorage is replaced, so that timing is not native OS-key evidence.
       reportMeetingSpeechTiming('native-key-wrap', performance.now() - wrapStartedAt)
     }
-    return await encryptMeetingEnvelopeAsync(content, contentKey, iv, kLocalField, kEscrow)
+    return await encryptUtf8Envelope(plain, contentKey, iv, kLocalField, kEscrow)
   } finally {
     contentKey.fill(0)
     iv.fill(0)
@@ -480,15 +482,16 @@ export function isEncryptedFile(path: string): boolean {
  *  at-rest encryption semantics as the transcripts they're built from. */
 export async function writeSaved(
   file: string,
-  content: string,
+  content: string | Buffer,
   encrypt: boolean,
   beforeReplace?: () => void
 ): Promise<void> {
   // Speech envelopes are sealed from the remembered pieces. includes() would flatten the whole meeting.
-  const speech = includesText(content, '<!-- metis-speech-provenance:v1 -->')
-  let data: Buffer =
-    !encrypt
-      ? await traceLoop('utf8-buffer', () => utf8Buffer(content))
+  const speech = typeof content === 'string' && includesText(content, '<!-- metis-speech-provenance:v1 -->')
+  const data = !encrypt
+    ? await traceLoop('utf8-buffer', () => utf8Buffer(content as string))
+    : content instanceof Buffer
+      ? await traceLoop('encrypt', () => encryptSpeechPlaintext(content))
       : speech
         ? await traceLoop('encrypt', () => encryptSpeechEnvelopeV2(content))
         : encryptEnvelopeV2(content)
@@ -662,41 +665,31 @@ export function meetingDurationMin(m: { startedAt: number; durationMs?: number; 
 
 /** Write a meeting as Dust-readable markdown + frontmatter. Returns the file path. */
 export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeReplace?: () => void): Promise<string> {
-  const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
+  const composed = await composeSavedMeeting(settings, m)
   const folder = ensureMeetingsFolder(settings)
-
+  const encrypt = settings.encryptTranscripts
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
-  const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
-  let file = join(folder, `${stamp(started)}-${namePart}.md`)
-  for (let n = 2; existsSync(file); n++) {
-    file = join(folder, `${stamp(started)}-${namePart}-${n}.md`)
-  }
-  await writeSaved(file, document, settings.encryptTranscripts, beforeReplace)
-
-  if (!settings.encryptTranscripts) {
-    appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
-  }
+  const namePart = encrypt ? opaqueNamePart() : slug(composed.title)
+  let file = join(folder, `${stamp(composed.started)}-${namePart}.md`)
+  for (let n = 2; existsSync(file); n++) file = join(folder, `${stamp(composed.started)}-${namePart}-${n}.md`)
+  let document = composed.document
+  composed.document = ''
+  if (encrypt) {
+    const plain = await utf8Buffer(document)
+    forgetText(document)
+    document = ''
+    await writeSaved(file, plain, true, beforeReplace)
+  } else await writeSaved(file, document, false, beforeReplace)
+  if (!encrypt)
+    appendIndexRow(folder, indexDateString(composed.started), composed.title, m.mode, composed.durMin, file.slice(folder.length + 1))
   return file
 }
 
 /**
- * 90-Second Debrief (innovation #6): append the user's post-meeting gut-read — what was NOT said
- * aloud, hallway remarks, instinct — to the saved meeting as its own section. This is the off-record
- * layer: the transcript records what was spoken; the debrief records what the user sensed. It lives in
- * the same file so it inherits encryption, retention, deletion, and brain ingest (the extraction reads
- * the full markdown, so debrief observations feed signals/missed_signals on the next ingest).
- *
- * Idempotent: a second save REPLACES the debrief section rather than stacking copies. `file` must be a
- * bare basename inside the meetings folder (callers pass basename; we re-basename for defense).
- *
- * The section boundary is TWO layers deep, since either alone can be defeated by adversarial-looking-
- * but-perfectly-normal user text (e.g. a debrief that itself starts with "## "):
- *   1. The debrief body is sanitized on write (escapeHeadingLines) so it can never contain a real
- *      "## "-shaped line in the first place.
- *   2. The section is terminated by an explicit `DEBRIEF_END_MARKER` HTML comment, so the replace logic
- *      finds the exact end of the PREVIOUS debrief instead of scanning for the next "## " (which would
- *      match text inside the debrief body on an older, pre-marker file). Files written before this
- *      marker existed fall back to the old "next heading" search.
+ * Append the post-meeting debrief into the same file so it inherits encryption, retention, and deletion.
+ * A second save replaces the previous section. The body cannot contain a real heading, and the section
+ * ends at an explicit marker so a later "## " inside the body is not the boundary. `file` is a basename
+ * inside the meetings folder.
  */
 export { DEBRIEF_HEADING }
 export async function appendDebrief(
@@ -779,9 +772,16 @@ export async function saveDraftTranscript(
     return await serializeDraftWrite(file, async () => {
       const title = cleanTitle(m.title) || `${m.mode} meeting`
       refuseReservedSpeechProse(title, m.mode)
-      const transcript = await renderMeetingTranscriptAsync(m.lines)
-      const document = await buildDraftTranscriptDocumentOffLoop(m, started, title, transcript)
-      await writeSaved(file, document, settings.encryptTranscripts, admission.guard)
+      let transcript = await renderMeetingTranscriptAsync(m.lines)
+      let document = await buildDraftTranscriptDocumentOffLoop(m, started, title, transcript)
+      if (settings.encryptTranscripts) {
+        const plain = await utf8Buffer(document)
+        forgetText(document)
+        forgetText(transcript)
+        document = ''
+        transcript = ''
+        await writeSaved(file, plain, true, admission.guard)
+      } else await writeSaved(file, document, false, admission.guard)
       return { status: 'saved' }
     })
   } catch {
