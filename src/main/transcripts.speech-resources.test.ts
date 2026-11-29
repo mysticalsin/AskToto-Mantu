@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PerformanceObserver, monitorEventLoopDelay, performance } from 'node:perf_hooks'
-import { setImmediate, setTimeout as scheduleSoon } from 'node:timers'
+import { setImmediate } from 'node:timers'
 import { setImmediate as yieldImmediate } from 'node:timers/promises'
 import { app } from 'electron'
 import type { SaveMeeting, Settings, TranscriptLine } from '@shared/ipc'
@@ -235,10 +235,9 @@ interface ApplicationTurns {
 }
 
 /**
- * Longest stretch of application work between turns. The event-loop histogram also
- * counts V8 stop-the-world collections, and a scavenge of this fixture exceeds 15ms
- * on a loaded runner. Those pauses are not a slice of the codec. A recorded gap
- * keeps only the time that does not overlap a GC entry.
+ * Longest application turn. setImmediate runs in the check phase, so the gap is one
+ * turn and not a timer that fired late. The histogram also counts V8 stop-the-world
+ * collections. A recorded gap keeps only the time that does not overlap a GC entry.
  */
 function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
   const gaps: { start: number; end: number }[] = []
@@ -251,19 +250,17 @@ function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
     gcEntries.push(...list.getEntries())
   })
   observer.observe({ entryTypes: ['gc'] })
-  const arm = (immediate: boolean): void => {
+  const arm = (): void => {
     const start = performance.now()
-    const settle = (): void => {
+    setImmediate(() => {
       const end = performance.now()
       const wall = end - start
       if (wall > 8) gaps.push({ start, end })
       else if (wall > unstoredMax) unstoredMax = wall
-      if (watching) arm(wall >= 2)
-    }
-    if (immediate) setImmediate(settle)
-    else scheduleSoon(settle, 1)
+      if (watching) arm()
+    })
   }
-  arm(true)
+  arm()
   return {
     async stop() {
       if (stopped && result) return result

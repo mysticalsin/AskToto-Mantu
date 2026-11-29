@@ -21,11 +21,6 @@ function yieldNow(): Promise<void> {
   return yieldForTurn()
 }
 
-function noteSlow(label: string, started: number): void {
-  const elapsed = performance.now() - started
-  if (elapsed >= 5 && process.env.METIS_SPEECH_BUDGET_CHILD === '1') console.log('slow-turn', label, elapsed.toFixed(1))
-}
-
 interface Remembered {
   pieces: readonly string[]
   offsets: number[]
@@ -247,9 +242,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
   while (level.length > 1) {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
-      const joinedAt = performance.now()
       next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
-      noteSlow('join-plus', joinedAt)
       if (next.length % 16 === 0) await yieldNow()
     }
     level = next
@@ -669,9 +662,7 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
     size += Buffer.byteLength(pieces[index])
     if (index % 32 === 31) await yieldNow()
   }
-  const allocatedAt = performance.now()
   const data = Buffer.allocUnsafe(size)
-  noteSlow('utf8-alloc', allocatedAt)
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
@@ -725,16 +716,12 @@ export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
 async function concatYield(parts: Buffer[]): Promise<Buffer> {
   let length = 0
   for (const part of parts) length += part.length
-  const allocatedAt = performance.now()
   const out = Buffer.allocUnsafe(length)
-  noteSlow('concat-alloc', allocatedAt)
   let offset = 0
   for (const part of parts) {
     for (let index = 0; index < part.length; index += 8_192) {
       const end = Math.min(part.length, index + 8_192)
-      const copiedAt = performance.now()
       part.copy(out, offset, index, end)
-      noteSlow('concat-copy', copiedAt)
       offset += end - index
       await yieldNow()
     }
@@ -751,9 +738,7 @@ export async function encryptUtf8Envelope(
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const blocks: Buffer[] = []
   for (let index = 0; index < plain.length; index += 32_768) {
-    const updatedAt = performance.now()
     blocks.push(cipher.update(plain.subarray(index, Math.min(plain.length, index + 32_768))))
-    noteSlow('aes-update', updatedAt)
     await yieldNow()
   }
   blocks.push(cipher.final())
@@ -762,9 +747,7 @@ export async function encryptUtf8Envelope(
   const stride = 3 * 8_192
   for (let index = 0; index < ciphertext.length; index += stride) {
     const end = Math.min(ciphertext.length, index + stride)
-    const encodedAt = performance.now()
     encoded.push(Buffer.from(ciphertext.subarray(index, end).toString('base64'), 'utf8'))
-    noteSlow('b64', encodedAt)
     await yieldNow()
   }
   const ct = await concatYield(encoded)
@@ -774,9 +757,7 @@ export async function encryptUtf8Envelope(
   const suffix = Buffer.from(`","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`, 'utf8')
   const body = await concatYield([prefix, ct, suffix])
   const marker = Buffer.from('ATKENC2\n')
-  const outputAt = performance.now()
   const output = Buffer.allocUnsafe(marker.length + body.length)
-  noteSlow('envelope-alloc', outputAt)
   marker.copy(output, 0)
   for (let index = 0; index < body.length; index += 8_192) {
     body.copy(output, marker.length + index, index, Math.min(body.length, index + 8_192))
