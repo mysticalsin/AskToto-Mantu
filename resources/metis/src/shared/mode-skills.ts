@@ -79,10 +79,6 @@ export function parseSkillHeader(raw: string): { id: string; version: string; lo
   }
 }
 
-export function expectedSkillIds(): ModeSkillId[] {
-  return [HUMANIZER_SKILL_ID, CAVEMAN_SKILL_ID, ...CONVERSATION_MODES]
-}
-
 export const LOCKED_MODE_SKILL_BEGIN = '--- LOCKED MODE SKILL'
 export const LOCKED_MODE_SKILL_END = '--- END LOCKED MODE SKILL ---'
 export const LOCKED_HUMANIZER_BEGIN = '--- LOCKED HUMANIZER'
@@ -172,17 +168,4 @@ export function emptyOverlayLock(): ModeSkillLock {
 
 export function overlaySkillRelPath(id: string): string {
   return `${id}/SKILL.md`
-}
-
-export function bumpSkillVersion(version: string): string {
-  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim())
-  if (!m) return '1.0.1'
-  return `${m[1]}.${m[2]}.${Number(m[3]) + 1}`
-}
-
-export function setSkillHeaderVersion(raw: string, version: string): string {
-  const m = SKILL_HEADER_RE.exec(raw)
-  if (!m) return raw
-  const header = m[1].replace(/^version:\s*.*$/m, `version: ${version}`)
-  return `---\n${header}\n---\n${raw.slice(m[0].length)}`
 }
