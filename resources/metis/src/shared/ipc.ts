@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { dropRetiredCommandShortcut } from './retired-command-shortcut'
 import {
   coerceBuiltinMode,
   FOLDED_MODE_TO,
@@ -1062,7 +1063,7 @@ export const BaseSettingsSchema = z.object({
   // default, and registerShortcuts skips falsy accelerators. A `.min(1)` here made Settings' "Clear"
   // button a silent no-op: store.ts's validKeysOnly drops the WHOLE shortcuts record when one value
   // fails, so the old global accelerator stayed bound with no error shown.
-  shortcuts: z.record(z.string(), z.string()).default({}),
+  shortcuts: z.record(z.string(), z.string()).default({}).transform(dropRetiredCommandShortcut),
   autoSuggest: z.boolean().default(true),
   // Screen asks: when on (and a vision-capable provider exists), the EXPLICIT screen paths — Capture
   // button, its shortcut, quick actions, blank Enter — capture the screen and answer about it. Default
@@ -1652,7 +1653,6 @@ export type HotkeyAction =
   | 'hide'
   | 'reset'
   | 'toggle-listen'
-  | 'metis-command'
   | 'capture'
   | 'factcheck'
   // The remaining Quick Action chips (QuickActions.tsx's QuickKind) + Spotlight Ref — previously only
@@ -1684,7 +1684,6 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   hide: 'CommandOrControl+\\',
   reset: 'CommandOrControl+Shift+R',
   'toggle-listen': 'CommandOrControl+Shift+L',
-  'metis-command': 'CommandOrControl+Shift+M',
   capture: 'CommandOrControl+Shift+S',
   factcheck: 'CommandOrControl+Shift+F',
   // Unassigned by default (no free, uncontested global combo obviously reads as "what to say next" /

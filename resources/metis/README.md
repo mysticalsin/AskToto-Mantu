@@ -233,12 +233,13 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 | `⌘⇧S` | `Ctrl+Shift+S` | Capture screen, then ask |
 | `⌘⇧F` | `Ctrl+Shift+F` | Fact-check (input text, or the screen if empty) |
 | `⌘⇧L` | `Ctrl+Shift+L` | Toggle Listen |
-| `⌘⇧M` | `Ctrl+Shift+M` | Summon Métis command |
+| `⌘⇧M` | `Ctrl+Shift+M` | Ask |
 | `⌘⇧R` | `Ctrl+Shift+R` | New / reset |
 | `⌃⌘A` | `Alt+Shift+H` | Open Home |
 | `⌘⌥ + arrows` | `Alt+Shift + arrows` | Move the overlay (Windows avoids the Intel display-rotate keys) |
 
-Defaults from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts`; every one can be rebound in Settings.
+The other rows come from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts` and can be rebound in Settings.
+`⌘⇧M` opens Ask, is not in `DEFAULT_SHORTCUTS`, and has no Settings row.
 
 ## Security & privacy
 

@@ -36,7 +36,6 @@ const SHORTCUT_GROUPS: Record<HotkeyAction, ShortcutGroup> = {
   settings: 'General',
   home: 'General',
   'toggle-listen': 'General',
-  'metis-command': 'General',
   capture: 'General',
   factcheck: 'General',
   whatnext: 'General',
