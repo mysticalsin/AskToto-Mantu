@@ -398,7 +398,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
         return partial
       })
     },
-    listen: { lines: [...lines] },
+    listen: { lines: [...lines], getLines() { return this.lines } },
     meetingStartRef: ref(100),
     savedRef: ref(''),
     discardPendingOwnerRef: ref<string | null>(null),
@@ -2224,6 +2224,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     DEMO: null,
     DEFAULT_ASK_CAVEMAN: false,
     auth: { status: { signedIn: true, configured: false, enforced: false } },
+    ownerKey: 'signed-in',
     ASK_MEMORY_IDLE_MS: 60_000,
     lastTurnAtRef: ref(0),
     reduceRightEdgeDismissalLock: (current: unknown) => current,
@@ -2769,12 +2770,10 @@ describe('the cancel latch after reset', () => {
         addEventListener: vi.fn(),
         removeEventListener: vi.fn()
       }
-      // The same host state App's reset runs on is what App's own hook calls are evaluated against: the
-      // arguments below are App's actual call expressions, so whatever refs App passes (or no longer passes)
-      // are the ones the hooks see.
       const s = stopHost()
       const ctx = s.ctx
       const memoryArgs = appCallArgs('useConversationMemory').join(', ')
+      expect(memoryArgs).toContain('ownerKey')
       const soundArgs = appCallArgs('useAppSoundCues').join(', ')
       const history = ctx.historyRef as { current: Array<{ role: string; content: string }> }
       const render = (answer: AnswerState | null) => {

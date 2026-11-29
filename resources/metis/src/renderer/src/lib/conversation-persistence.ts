@@ -40,7 +40,7 @@ export interface ConversationPersistenceDeps {
 
 export interface ConversationPersistence {
   /** Opens the thread for an assistant, restores the follow-up memory and the composer draft. */
-  start(assistantId: string): Promise<void>
+  start(assistantId: string, owner?: string | null): Promise<void>
   /** The composer text changed: saves the draft in main after a short pause. */
   inputChanged(text: string): void
   /** A completed Ask turn: records it, and follows the link when main started a successor thread. */
@@ -90,6 +90,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The draft text main holds (restored or saved): what is cleared from the screen if the person is signed out. */
   let remembered = ''
+  /** Undefined until a start names an owner. A later different owner drops the previous thread before seeding. */
+  let boundOwner: string | undefined
 
   const setActive = (id: string | null): void => {
     activeId = id
@@ -145,7 +147,13 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   }
 
   return {
-    async start(assistantId) {
+    async start(assistantId, owner) {
+      if (owner === null) return
+      if (typeof owner === 'string' && boundOwner !== undefined && boundOwner !== owner) {
+        dropVisible()
+        deps.setInput('')
+      }
+      if (typeof owner === 'string') boundOwner = owner
       cancelSave()
       epoch += 1
       remembered = ''
@@ -180,6 +188,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       // The thread of the assistant the request was SENT under: a mode switch since then must not re-home the answer.
       const id = assistantId === activeAssistant ? activeId : (threads.get(assistantId) ?? null)
       if (id === null || !persistOn() || !deps.memoryEnabled() || question === '' || answer === '') return
+      const sentAs = boundOwner
       const mine = epoch
       const result = await withChatLoadTimeout(
         bridge.append({
@@ -193,11 +202,14 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
         }),
         CHAT_LOAD_TIMEOUT_MS
       )
+      if (sentAs !== undefined && boundOwner !== sentAs) return
       if (refused(result) || !result.ok) return
       // Main may have continued the conversation in a linked successor thread: follow it.
       if (assistantId === activeAssistant && mine === epoch) {
         if (result.conversationId !== activeId) setActive(result.conversationId)
-      } else if (result.conversationId !== id) threads.set(assistantId, result.conversationId)
+      } else if (threads.get(assistantId) === id && result.conversationId !== id) {
+        threads.set(assistantId, result.conversationId)
+      }
     },
 
     async newThread(assistantId) {
@@ -238,8 +250,10 @@ export function useConversationPersistence(options: {
   lastTurnAt: MutableRefObject<number>
   memoryEnabled: boolean
   persistEnabled: boolean
+  /** Null while auth or settings are still loading. Omitted keeps the single-owner tests. */
+  owner?: string | null
 }): ConversationPersistenceHook {
-  const { assistantId, input, memoryEnabled, persistEnabled } = options
+  const { assistantId, input, memoryEnabled, persistEnabled, owner } = options
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
   const latest = useRef(options)
   latest.current = options
@@ -275,9 +289,10 @@ export function useConversationPersistence(options: {
   const persistence = controller.current
 
   useEffect(() => {
-    void persistence.start(assistantId)
+    if (owner === null) return
+    void persistence.start(assistantId, owner)
     return () => persistence.dispose()
-  }, [assistantId, memoryEnabled, persistEnabled, persistence])
+  }, [assistantId, memoryEnabled, persistEnabled, persistence, owner])
   useEffect(() => persistence.inputChanged(input), [input, persistence])
 
   return {

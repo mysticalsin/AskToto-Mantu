@@ -251,4 +251,83 @@ describe('saving conversations to disk is its own switch (privacy default)', () 
     await a.controller.record('sys-general', 'r1', 'q', 'a')
     expect(a.bridge.append).not.toHaveBeenCalled()
   })
+
+  it('an owner change clears the whole composer and the previous thread before the next owner is seeded', async () => {
+    const a = rig()
+    await a.controller.start('sys-general', 'signed-in:Work:acct-a')
+    a.state.input = 'left on the screen'
+    a.state.history.current = [{ role: 'user', content: 'old' }]
+    await a.controller.start('sys-general', 'signed-in:Work:acct-b')
+    expect(a.state.input).toBe('half-typed')
+    expect(a.state.history.current.map((turn) => turn.content)).toEqual(['q1', 'a1'])
+  })
+
+  it('does not open a thread while the owner is still unknown', async () => {
+    const a = rig()
+    await a.controller.start('sys-general', null)
+    expect(a.bridge.open).not.toHaveBeenCalled()
+  })
+
+  it('a refused append does not drop the owner who now holds the thread', async () => {
+    let release: (value: { ok: false; reason: 'stale' }) => void = () => {}
+    const a = rig({
+      append: () =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    })
+    await a.controller.start('sys-general', 'signed-in:Work:acct-a')
+    const recording = a.controller.record('sys-general', 'r1', 'q', 'a')
+    await a.controller.start('sys-general', 'signed-in:Work:acct-b')
+    a.state.input = 'kept for the next owner'
+    release({ ok: false, reason: 'stale' })
+    await recording
+    expect(a.state.input).toBe('kept for the next owner')
+    expect(a.state.ids.at(-1)).toBe(CID)
+  })
+
+  it('a late successor does not replace the thread a new chat already opened', async () => {
+    const successor = `c_${'c'.repeat(32)}`
+    const fresh = `c_${'d'.repeat(32)}`
+    let release: (value: {
+      ok: true
+      conversationId: string
+      linkedFrom: null
+      deadReason: null
+      lastSeq: number
+    }) => void = () => {}
+    let appends = 0
+    const a = rig({
+      open: vi.fn(async (_assistantId: string, _before?: string, isFresh?: boolean) => ({
+        ok: true as const,
+        conversation: view(isFresh ? fresh : CID),
+        created: isFresh === true
+      })),
+      append: vi.fn((input: { conversationId: string }) => {
+        appends += 1
+        if (appends === 1) {
+          return new Promise((resolve) => {
+            release = resolve
+          })
+        }
+        return Promise.resolve({
+          ok: true as const,
+          conversationId: input.conversationId,
+          linkedFrom: null,
+          deadReason: null,
+          lastSeq: 4
+        })
+      })
+    })
+    await a.controller.start('sys-general')
+    const recording = a.controller.record('sys-general', 'r1', 'q', 'a')
+    await a.controller.newThread('sys-general')
+    release({ ok: true, conversationId: successor, linkedFrom: null, deadReason: null, lastSeq: 4 })
+    await recording
+    await a.controller.start('sys-interview')
+    await a.controller.record('sys-general', 'r2', 'later', 'answer')
+    expect(a.bridge.append).toHaveBeenLastCalledWith(
+      expect.objectContaining({ conversationId: fresh, assistantId: 'sys-general' })
+    )
+  })
 })

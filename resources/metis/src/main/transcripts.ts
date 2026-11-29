@@ -509,8 +509,8 @@ export function cleanupDecryptedTemps(): void {
   clearTrackedDecryptedTemps()
 }
 
-function trackDecryptedTemp(tmp: string): void {
-  trackDecryptedTempPath(tmp)
+function trackDecryptedTemp(source: string, tmp: string): void {
+  trackDecryptedTempPath(tmp, source)
   if (tempCleanupHooked) return
   tempCleanupHooked = true
   subscribeWillQuit(app, cleanupDecryptedTemps, { once: true })
@@ -543,7 +543,7 @@ export function decryptToTemp(path: string, bytes?: Buffer): string {
   )
   writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 })
   lockPathToCurrentUserWin32(tmp) // mode bits are ignored on Windows; enforce owner-only via DACL
-  trackDecryptedTemp(tmp)
+  trackDecryptedTemp(path, tmp)
   return tmp
 }
 
@@ -566,7 +566,7 @@ export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Pr
   await writeSaved(tmp, content, false)
   lockPathToCurrentUserWin32(tmp)
   await makeDisposableCopyReadOnly(tmp)
-  trackDecryptedTemp(tmp)
+  trackDecryptedTemp(path, tmp)
   return tmp
 }
 
