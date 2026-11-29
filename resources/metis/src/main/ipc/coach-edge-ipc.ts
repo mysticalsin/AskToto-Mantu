@@ -20,20 +20,24 @@ import { getSettings } from '../store'
 import { clampToDisplays } from '@shared/display-target'
 import { placeWindowOn } from '../display-target'
 import { scheduleFirstShow } from '../lifecycle/first-show'
-import { createCoachWindow } from '../windows/coach-window'
+import { createCoachWindow, destroyCoachWindow } from '../windows/coach-window'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 let coachWin: BrowserWindow | null = null
-/** Auth generation captured at revoke. A matching generation must not open the coach again. */
+/** Generation captured at revoke. Shut while signed out, and while that generation is still current. */
 let blockedEpoch: number | null = null
 let readGeneration: () => number = () => 0
+/** Tests that omit `signedIn` stay open once the generation moves. Production passes the live profile. */
+let readSignedIn: () => boolean = () => true
 let tearDown: (() => void) | null = null
 
 function sessionBlocked(): boolean {
-  return blockedEpoch !== null && blockedEpoch === readGeneration()
+  if (blockedEpoch === null) return false
+  if (!readSignedIn()) return true
+  return readGeneration() === blockedEpoch
 }
 
-/** End the coach with the session. A late publish cannot rebuild it until the generation moves. */
+/** End the coach with the session. A late publish cannot rebuild it until a later signed-in generation. */
 export function revokeCoachSurface(): void {
   blockedEpoch = readGeneration()
   tearDown?.()
@@ -59,9 +63,12 @@ export function registerCoachEdgeIpc(deps: {
   }
   /** Moves on sign-out and sign-in. Absent in tests that do not cover session teardown. */
   sessionGeneration?: () => number
+  /** Live profile. Omitted tests stay signed in, so a moved generation opens the coach again. */
+  signedIn?: () => boolean
 }): void {
   blockedEpoch = null
   readGeneration = deps.sessionGeneration ?? (() => 0)
+  readSignedIn = deps.signedIn ?? (() => true)
   let overlay: WebContents | null = null
   let latest: unknown = null
   let lastOpen = false
@@ -70,7 +77,7 @@ export function registerCoachEdgeIpc(deps: {
   let stopWatchingScreen: (() => void) | null = null
 
   const close = (): void => {
-    if (coachWin && !coachWin.isDestroyed()) coachWin.destroy()
+    destroyCoachWindow(coachWin)
     coachWin = null
     latest = null
     lastOpen = false
@@ -151,6 +158,8 @@ export function registerCoachEdgeIpc(deps: {
 
   deps.ipcMain.removeHandler?.(COACH_EDGE_IPC)
   deps.ipcMain.handle(COACH_EDGE_IPC, (event: IpcMainInvokeEvent, op: unknown, payload: unknown) => {
+    // Signed out, or still on the generation that revoked: no rebuild and no edge mutation.
+    if (sessionBlocked()) return
     if (op === 'state') {
       deps.authorizeSender(event as unknown as SenderEventLike, {
         surface: 'coach-edge.state',
@@ -158,7 +167,6 @@ export function registerCoachEdgeIpc(deps: {
         allowedFrames: 'main-window-top'
       })
       // Off, or anything unreadable: no window, no cached state.
-      if (sessionBlocked()) return
       if (!isCoachEdgeLive(payload) || !getSettings().onboardingDone) return close()
       overlay = event.sender
       latest = payload
