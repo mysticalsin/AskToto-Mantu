@@ -3,7 +3,7 @@ import { createSpeechPackBridge } from './speech-pack'
 import { meetingPhasePreload } from './meeting-phase'
 import { createFeaturePreloadApis } from './feature-apis'
 import { createActivationDrop, currentWindowRole, gateMainOnlyApis } from '../shared/window-role'
-import { IDLE_ORB_OFF_ENV, idleOrbCadenceOff } from '../shared/perf-idle-orb'
+import { metisPerfFlags } from '../shared/perf-onboarding-compositor'
 import { createStartDenialTracker, type MeetingStartDenial } from './meeting-start-denial'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import { OVERLAY_ASK_TYPING } from '../shared/overlay-ask-typing'
@@ -791,8 +791,7 @@ const api = {
 
 contextBridge.exposeInMainWorld('toto', gateMainOnlyApis(currentWindowRole(), api))
 
-if (idleOrbCadenceOff({ envValue: process.env[IDLE_ORB_OFF_ENV], argv: process.argv })) {
-  contextBridge.exposeInMainWorld('metisPerf', { idleOrbOff: true as const })
-}
+const metisPerf = metisPerfFlags(process.env, process.argv)
+if (metisPerf) contextBridge.exposeInMainWorld('metisPerf', metisPerf)
 
 export type TotoApi = typeof api

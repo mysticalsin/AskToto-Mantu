@@ -150,6 +150,11 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     armTimer = null
     return true
   }
+  /** A key-down that never became a turn. The hidden HUD exists only for that arm. */
+  const endIdleArm = (): void => {
+    deps.hud.send({ type: 'disarm' })
+    if (turn === null) deps.hud.hide()
+  }
 
   const warmRecognizer = (): void => {
     try {
@@ -312,17 +317,20 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     },
 
     arm() {
-      if (disposed || turn || armTimer !== null || !deps.hud.ready() || deps.micGranted?.() !== true) return
+      // The page may still be loading. The arm command creates the hidden HUD and waits there,
+      // so the first key is not dropped and the microphone can open as soon as the page is ready.
+      if (disposed || turn || armTimer !== null || deps.micGranted?.() !== true) return
       armTimer = setTimeout(() => {
         armTimer = null
-        deps.hud.send({ type: 'disarm' })
+        endIdleArm()
       }, HUD_ARM_MS)
       deps.hud.send({ type: 'arm' })
       warmRecognizer()
     },
 
     disarm() {
-      if (dropArm()) deps.hud.send({ type: 'disarm' })
+      if (!dropArm() || turn !== null) return
+      endIdleArm()
     },
 
     keepArm() {
@@ -330,7 +338,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       clearTimeout(armTimer)
       armTimer = setTimeout(() => {
         armTimer = null
-        deps.hud.send({ type: 'disarm' })
+        endIdleArm()
       }, HUD_ARM_MS)
       deps.hud.send({ type: 'arm' })
     },
@@ -442,7 +450,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       else releaseEscape()
       switch (status.state) {
         case 'off':
+          deps.hud.hide()
+          return
         case 'idle':
+          // The key-down idle must not destroy the HUD this arm just created.
+          // disarm() hides that window. Once the timer is gone, idle hides too.
+          if (armTimer !== null) return
           deps.hud.hide()
           return
         default:

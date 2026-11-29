@@ -298,6 +298,12 @@ html.metis-decor-paused .onboard-hero-poster,
 html.metis-decor-paused .onboard-hero-video video {
   animation-play-state: paused;
 }
+/* After onboarding completes, leftover tour motion stays off even while the person is typing. */
+html.metis-onboarding-settled .onboard-hero-poster,
+html.metis-onboarding-settled .onboard-hero-video video,
+html.metis-onboarding-settled .onboard-kinetic-grid {
+  animation: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
   .aw-hidden-rainbow::before {
     animation: none;
