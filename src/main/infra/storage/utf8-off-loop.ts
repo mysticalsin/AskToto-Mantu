@@ -26,18 +26,27 @@ interface Remembered {
   offsets: number[]
 }
 
-const piecesOf = new WeakMap<string, Remembered>()
+// Strings cannot be WeakMap keys. A bounded Map keeps the pieces for live documents; lookup by the
+// same reference does not flatten. Only ropes above one chunk are stored, so short slices cannot evict them.
+const piecesOf = new Map<string, Remembered>()
+const MAX_REMEMBERED = 48
 
 function pieceTotal(rem: Remembered): number {
   const last = rem.pieces.length - 1
   return rem.offsets[last] + rem.pieces[last].length
 }
 
-/** Flat pieces that concatenate to `text`. Reading the rope itself flattens every byte in one turn. */
-export function flatPieces(text: string): readonly string[] | undefined {
+function recall(text: string): Remembered | undefined {
   const rem = piecesOf.get(text)
   if (!rem) return undefined
-  return pieceTotal(rem) === text.length ? rem.pieces : undefined
+  if (pieceTotal(rem) === text.length) return rem
+  piecesOf.delete(text)
+  return undefined
+}
+
+/** Flat pieces that concatenate to `text`. Reading the rope itself flattens every byte in one turn. */
+export function flatPieces(text: string): readonly string[] | undefined {
+  return recall(text)?.pieces
 }
 
 export function hasPieces(text: string): boolean {
@@ -53,7 +62,7 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
     if (nested) for (const piece of nested) if (piece.length > 0) flat.push(piece)
     else flat.push(part)
   }
-  if (flat.length <= 1) return
+  if (flat.length <= 1 || text.length <= CHUNK) return
   let size = 0
   const offsets = new Array<number>(flat.length)
   for (let index = 0; index < flat.length; index++) {
@@ -62,6 +71,11 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
   }
   if (size !== text.length) return
   piecesOf.set(text, { pieces: flat, offsets })
+  while (piecesOf.size > MAX_REMEMBERED) {
+    const oldest = piecesOf.keys().next().value
+    if (oldest === undefined) break
+    piecesOf.delete(oldest)
+  }
 }
 
 function locate(rem: Remembered, index: number): number {
@@ -76,8 +90,8 @@ function locate(rem: Remembered, index: number): number {
 }
 
 function subpieces(text: string, start: number, end: number): string[] | undefined {
-  const rem = piecesOf.get(text)
-  if (!rem || pieceTotal(rem) !== text.length) return undefined
+  const rem = recall(text)
+  if (!rem) return undefined
   if (end <= start) return []
   const out: string[] = []
   let offset = 0
@@ -153,8 +167,8 @@ export function includesText(text: string, needle: string): boolean {
 }
 
 export function findInPieces(text: string, needle: string, from = 0): number | undefined {
-  const rem = piecesOf.get(text)
-  if (!rem || pieceTotal(rem) !== text.length) return undefined
+  const rem = recall(text)
+  if (!rem) return undefined
   if (needle.length === 0) return from
   const overlap = Math.max(0, needle.length - 1)
   let carry = ''
@@ -181,9 +195,9 @@ export async function byteLengthRemembered(text: string): Promise<number | undef
 }
 
 export async function byteLengthRange(text: string, start: number, end: number): Promise<number | undefined> {
-  const pieces = flatPieces(text)
-  if (!pieces) return undefined
-  const rem = piecesOf.get(text)!
+  const rem = recall(text)
+  if (!rem) return undefined
+  const pieces = rem.pieces
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     const origin = rem.offsets[index]
@@ -385,8 +399,8 @@ export async function parsePiecesPayload(
   start: number,
   end: number
 ): Promise<Record<string, unknown> | undefined> {
-  const rem = piecesOf.get(text)
-  if (!rem || pieceTotal(rem) !== text.length || end < start) return undefined
+  const rem = recall(text)
+  if (!rem || end < start) return undefined
   const chars = new PieceWindow(rem, text.length)
   const skip = (index: number): number => {
     while (index < text.length && chars.code(index) <= 32) index++
