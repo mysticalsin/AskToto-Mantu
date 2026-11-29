@@ -55,6 +55,12 @@ describe('Home preload', () => {
     // Optional fields are omitted, not sent as undefined (the main schemas are strict).
     expect(invoked.find(([c]) => c === HOME_IPC.search)?.[1]).toEqual({ query: 'budget', limit: 20 })
     expect(invoked.find(([c]) => c === HOME_IPC.history)?.[1]).toEqual({ conversationId: CONV, limit: 50 })
+    await api.history(CONV, { limit: 50, after: 's2' })
+    expect(invoked.filter(([c]) => c === HOME_IPC.history).at(-1)?.[1]).toEqual({
+      conversationId: CONV,
+      limit: 50,
+      after: 's2'
+    })
   })
 
   it('has no value import that would split a preload chunk, and cannot reach the overlay open channel', () => {
