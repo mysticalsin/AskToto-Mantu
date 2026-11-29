@@ -15,6 +15,10 @@ interface IntelligenceWorkDependencies {
   save(file: string, recap: string, recapStatus: 'complete'): Promise<{ ok: boolean }>
   backfill(options: BackfillStartOptions, beforeComplete: Promise<unknown>): BackfillRun | Promise<BackfillRun>
   logFailure(error: unknown): void
+  /** When set, an unattended recap waits for that meeting's Agree. Absent in unit tests. */
+  meetingSendAgreed?: (file: string) => boolean
+  meetingSendDeclined?: (file: string) => boolean
+  onConsentNeeded?: (file: string) => void
 }
 
 async function recapMissingMeetings(deps: IntelligenceWorkDependencies): Promise<{ recapped: number; failed: number }> {
@@ -24,6 +28,11 @@ async function recapMissingMeetings(deps: IntelligenceWorkDependencies): Promise
     const meetings = await deps.list()
     for (const meeting of meetings) {
       try {
+        const meetingId = meeting.file.split(/[/\\]/).pop() || meeting.file
+        if (deps.meetingSendAgreed && !deps.meetingSendAgreed(meetingId)) {
+          if (!deps.meetingSendDeclined?.(meetingId)) deps.onConsentNeeded?.(meetingId)
+          continue
+        }
         const recap = await deps.generate(meeting)
         if (!recap?.trim() || !(await deps.save(meeting.file, recap, 'complete')).ok) {
           failed++

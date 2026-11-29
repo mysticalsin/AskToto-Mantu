@@ -34,6 +34,15 @@ const LicenseGate = lazy(() => import('./components/LicenseGate').then((m) => ({
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
+import { MeetingSendConsentHost } from './components/MeetingSendConsentCard'
+import {
+  declineOpenMeetingSend,
+  meetingSendAgreed,
+  meetingSendDeclined,
+  noteMeetingSendChoices,
+  requestMeetingSendCard
+} from './lib/meeting-send-consent'
+import { setQuietReleaseMeetingId } from './lib/quiet-release'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
 import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
@@ -1021,6 +1030,7 @@ export function App(): JSX.Element {
   // generated. Healthy queued windows commit first; a no-progress expiry instead leaves an incomplete
   // warning on listen.error — terminal does not itself guarantee a complete transcript. See maybeFireRecap.
   const pendingRecapRef = useRef(false)
+  const recapHeldForConsentRef = useRef(false)
   // True for the current live-session Review when the recap was intentionally skipped because no AI
   // provider is configured (rather than fired and left to fail with a red error) — see maybeFireRecap.
   const [recapSkipped, setRecapSkipped] = useState(false)
@@ -1315,7 +1325,19 @@ export function App(): JSX.Element {
     setFocusSignal((x) => x + 1)
   }, [ask.answer, suggest.answer, view])
   useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds, cancelledRef)
+  setQuietReleaseMeetingId(String(meetingStartRef.current || ''))
   useQuietRelease(listen.listening, settings, suggest)
+  useEffect(() => {
+    const id = pastMeeting?.file
+      ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
+      : savedPath
+        ? savedPath.split(/[/\\]/).pop() || savedPath
+        : ''
+    if (!id) return
+    void window.toto.meetingSendConsentRead(id).then((choice) => {
+      if (choice) noteMeetingSendChoices([id], choice)
+    })
+  }, [pastMeeting?.file, savedPath])
 
   // No-Decision Honk (innovation #5): once per meeting, when the conversation sounds like it's wrapping
   // with nothing decided and nothing owned, push ONE "force the ask" nudge through the existing copilot
@@ -1338,6 +1360,7 @@ export function App(): JSX.Element {
     if (suggest.answer?.streaming) return
     const verdict = detectNoDecisionEnding(listen.lines, meetingStartRef.current, Date.now())
     if (!verdict.honk) return
+    if (!meetingSendAgreed(String(meetingStartRef.current))) return
     honkedRef.current = true
     if (view === 'answer' || view === 'copilot') {
       setView('copilot')
@@ -2087,6 +2110,13 @@ export function App(): JSX.Element {
   const generateFollowup = useCallback(async () => {
     const recapText = (pastMeeting ? pastMeeting.recap : ask.answer?.text) ?? ''
     if (!recapText.trim()) return
+    const meetingId = pastMeeting?.file
+      ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
+      : String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      return
+    }
     const title = pastMeeting?.title
     let winsBlock = ''
     if (includeWins && spotlightRefReady) {
@@ -2128,6 +2158,13 @@ export function App(): JSX.Element {
   const generateBookMeetings = useCallback(() => {
     const notes = coaching.answer?.text ?? ''
     if (!notes.trim()) return
+    const meetingId = pastMeeting?.file
+      ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
+      : String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      return
+    }
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2136,7 +2173,7 @@ export function App(): JSX.Element {
     const prompt = BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
     if (dustReady) booking.run({ mode: 'answer', prompt, providerOverride: 'dust' })
     else booking.run({ mode: 'answer', prompt })
-  }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+  }, [coaching.answer, booking.run, pastMeeting, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
 
   const capture = useCallback(async () => {
     const q = input.trim()
@@ -2163,6 +2200,8 @@ export function App(): JSX.Element {
       }
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent)) return
+      declineOpenMeetingSend()
+      recapHeldForConsentRef.current = false
       stoppingRef.current = false // a fresh session can be stopped again — clear any latch left by the last one
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       // A rapid Stop -> New meeting can start while the previous recap still waits on the old drain
@@ -2267,6 +2306,11 @@ export function App(): JSX.Element {
   const generateColdCallCoaching = useCallback(() => {
     const tx = listen.text()
     if (!tx.trim()) return
+    const meetingId = String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      return
+    }
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2329,6 +2373,13 @@ export function App(): JSX.Element {
       settings?.providerModels ?? {}
     )
     setRecapSaveError(null)
+    const meetingId = String(meetingStartRef.current)
+    if (!preferLocalSummary && !meetingSendAgreed(meetingId)) {
+      recapHeldForConsentRef.current = true
+      requestMeetingSendCard(meetingId)
+      return
+    }
+    recapHeldForConsentRef.current = false
     const runId = ask.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
@@ -2386,6 +2437,8 @@ export function App(): JSX.Element {
     setView('review')
     setCollapsed(false)
     pendingRecapRef.current = true
+    const meetingId = String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId) && !meetingSendDeclined(meetingId)) requestMeetingSendCard(meetingId)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
 
@@ -2479,6 +2532,10 @@ export function App(): JSX.Element {
         if (path && meetingStartRef.current === started) {
           savedRef.current = String(started)
           setSavedPath(path)
+          const base = path.split(/[/\\]/).pop() || path
+          void window.toto.meetingSendConsentRead(base).then((choice) => {
+            if (choice) noteMeetingSendChoices([base, String(started)], choice)
+          })
         }
         return path
       })
@@ -3160,6 +3217,7 @@ export function App(): JSX.Element {
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {
     // Quit with a live meeting: main waits for this ack, so answer before the gates and without guardReviewNav.
     if (a === 'quit-flush') {
+      declineOpenMeetingSend()
       void runQuitFlush(flushLiveMeeting, () => window.toto.quitFlushDone())
       return
     }
@@ -4247,6 +4305,14 @@ export function App(): JSX.Element {
             }}
           >
             {/* One dock element in one tree position, parked or revealed: flipping `open` never re-mounts it. */}
+            <MeetingSendConsentHost
+              onAgreed={() => {
+                if (!recapHeldForConsentRef.current) return
+                recapHeldForConsentRef.current = false
+                pendingRecapRef.current = true
+                maybeFireRecap()
+              }}
+            />
             {rightEdgeDockVisible ? (
               <RightEdgeSidecar
                 open={!overlayPeeked}

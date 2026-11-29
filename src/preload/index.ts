@@ -700,8 +700,19 @@ const api = {
   // Manual releases-feed check for Settings → About → Updates (works on every build, incl. unsigned mac).
   checkForUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.updateCheck),
 
-  openMailDraft: (input: { subject: string; body: string }): Promise<{ truncated: boolean }> =>
-    ipcRenderer.invoke(IPC.openMailDraft, input),
+  openMailDraft: (input: {
+    subject: string
+    body: string
+    meetingId?: string
+  }): Promise<{ truncated: boolean }> => ipcRenderer.invoke(IPC.openMailDraft, input),
+  meetingSendConsentRead: (id: string): Promise<'agree' | 'decline' | null> =>
+    ipcRenderer.invoke(IPC.meetingSendConsentRead, { id }),
+  meetingSendConsentWrite: (input: {
+    id: string
+    choice: 'agree' | 'decline'
+  }): Promise<{ ok: boolean; ids: string[] }> => ipcRenderer.invoke(IPC.meetingSendConsentWrite, input),
+  meetingSendConsentPending: (): Promise<string[]> => ipcRenderer.invoke(IPC.meetingSendConsentPending),
+  onMeetingSendNeeded: (cb: (payload: { id: string }) => void): Unsub => sub(IPC.meetingSendConsentNeeded, cb),
   recapPdf: (input: { markdown: string; title?: string }): Promise<RecapPdfResult> =>
     ipcRenderer.invoke(IPC.recapPdf, input),
 

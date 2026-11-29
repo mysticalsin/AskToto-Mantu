@@ -355,6 +355,10 @@ export const IPC = {
   updateCheck: 'update:check', // manual Settings-driven check against the public releases feed
   recapPdf: 'recap:pdf',
   openMailDraft: 'mail:openDraft',
+  meetingSendConsentRead: 'meeting-send-consent:read',
+  meetingSendConsentWrite: 'meeting-send-consent:write',
+  meetingSendConsentPending: 'meeting-send-consent:pending',
+  meetingSendConsentNeeded: 'meeting-send-consent:needed',
   mcpTestConnection: 'mcp:testConnection',
   mcpSaveConnection: 'mcp:saveConnection',
   mcpDisconnect: 'mcp:disconnect',
@@ -2119,7 +2123,8 @@ export type TimeSavedRecordPayload = z.infer<typeof TimeSavedRecordPayloadSchema
 
 export const OutlookDraftPayloadSchema = z.object({
   subject: z.string().max(200).default(''),
-  body: z.string().max(20_000).default('')
+  body: z.string().max(20_000).default(''),
+  meetingId: z.string().max(300).optional()
 })
 export type OutlookDraftPayload = z.infer<typeof OutlookDraftPayloadSchema>
 

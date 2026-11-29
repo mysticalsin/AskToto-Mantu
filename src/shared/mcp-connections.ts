@@ -75,6 +75,8 @@ export const McpPushPayloadSchema = z.object({
     .record(z.string(), McpArgValueSchema)
     .refine((a) => Object.keys(a).length <= 20, { message: 'Too many fields in the push payload.' }),
   /** Basename of the saved meeting markdown — main re-reads frontmatter for confidential (never trust UI alone). */
-  meetingFile: z.string().min(1).max(260).optional()
+  meetingFile: z.string().min(1).max(260).optional(),
+  /** Meeting the user agreed to send. Main refuses the push when this grant is missing. */
+  meetingId: z.string().max(300).optional()
 })
 export type McpPushPayload = z.infer<typeof McpPushPayloadSchema>
