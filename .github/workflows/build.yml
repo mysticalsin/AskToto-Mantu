@@ -26,6 +26,10 @@ jobs:
     name: Quality checks (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # ubuntu-latest has no CUDA toolkit. onnxruntime-node otherwise downloads a GPU
+      # package that returns 404 and fails npm ci. The CPU runtime still installs.
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     defaults:
       run:
         working-directory: resources/metis
