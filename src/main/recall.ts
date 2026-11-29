@@ -23,7 +23,7 @@ import {
   rewriteStoredSpeechTranscriptAsync
 } from './features/meetings/meeting-speech'
 import {
-  meetingSpeechPrefix,
+  meetingSpeechPrefixOffLoop,
   rewriteMeetingSpeechRecap,
   refuseReservedSpeechProse
 } from './features/meetings/speech-provenance'
@@ -244,7 +244,7 @@ export async function recallRead(
   // the same lookahead stops at the end of the first line too — the exact bug this replaces.
   let recapText = text
   try {
-    if (speech.status === 'valid') recapText = meetingSpeechPrefix(completeText) ?? text
+    if (speech.status === 'valid') recapText = (await meetingSpeechPrefixOffLoop(completeText)) ?? text
   } catch {
     return { ok: false, error: 'Meeting text could not be projected safely.' }
   }

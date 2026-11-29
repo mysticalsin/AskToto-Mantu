@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { setImmediate } from 'node:timers'
 import { constants } from 'node:fs'
 import { lstat, open, rename, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
@@ -353,7 +354,15 @@ export async function atomicSavedWriteStream(
 export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace?: () => void): Promise<void> {
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
   const expectedBytes = data.byteLength
-  const expectedDigest = createHash('sha256').update(data).digest()
+  const contentHash = createHash('sha256')
+  if (data.length <= 8_192) contentHash.update(data)
+  else {
+    for (let offset = 0; offset < data.length; offset += 8_192) {
+      contentHash.update(data.subarray(offset, offset + 8_192))
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
+  const expectedDigest = contentHash.digest()
   let handle: FileHandle | undefined
   let createdIdentity: CreatedIdentity | undefined
   let tempIdentity: TempIdentity | undefined

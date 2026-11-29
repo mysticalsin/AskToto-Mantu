@@ -19,6 +19,7 @@ import {
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
+import { utf8Buffer } from './infra/storage/utf8-off-loop'
 
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -342,19 +343,6 @@ function yieldNow(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
-async function base64ChunksAreValid(text: string): Promise<boolean> {
-  for (let index = 0; index < text.length; ) {
-    const end = Math.min(text.length, index + 8_192)
-    const piece = text.slice(index, end)
-    if (end < text.length) {
-      if (!/^[A-Za-z0-9+/]*$/.test(piece)) return false
-    } else if (!/^[A-Za-z0-9+/]*={0,2}$/.test(piece)) return false
-    index = end
-    await yieldNow()
-  }
-  return true
-}
-
 async function byteLengthOffLoop(text: string): Promise<number> {
   let size = 0
   for (let index = 0; index < text.length; ) {
@@ -408,8 +396,8 @@ async function joinStrings(parts: string[]): Promise<string> {
   let groups = parts
   while (groups.length > 1) {
     const next: string[] = []
-    for (let index = 0; index < groups.length; index += 8) {
-      next.push(groups.slice(index, index + 8).join(''))
+    for (let index = 0; index < groups.length; index += 2) {
+      next.push(index + 1 < groups.length ? groups[index] + groups[index + 1] : groups[index])
       await yieldNow()
     }
     groups = next
@@ -461,8 +449,7 @@ async function sealEnvelopeOffLoop(
     ct,
     `","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`
   ])
-  await yieldNow()
-  const encoded = Buffer.from(json, 'utf8')
+  const encoded = await utf8Buffer(json)
   const marker = Buffer.from('ATKENC2\n')
   const output = new Uint8Array(marker.length + encoded.byteLength)
   output.set(marker, 0)
@@ -471,6 +458,138 @@ async function sealEnvelopeOffLoop(
     await yieldNow()
   }
   return output
+}
+
+function isBase64Byte(byte: number): boolean {
+  return (
+    (byte >= 0x41 && byte <= 0x5a) ||
+    (byte >= 0x61 && byte <= 0x7a) ||
+    (byte >= 0x30 && byte <= 0x39) ||
+    byte === 0x2b ||
+    byte === 0x2f
+  )
+}
+
+/** The fields JSON.parse would return, without parsing the ciphertext string into one value. */
+async function readFlatEnvelope(bytes: Uint8Array): Promise<{
+  iv: string
+  tag: string
+  kLocal: string
+  kEscrow?: string
+  ctStart: number
+  ctEnd: number
+} | null> {
+  let cursor = 0
+  const skipWs = async (): Promise<void> => {
+    let steps = 0
+    while (
+      cursor < bytes.length &&
+      (bytes[cursor] === 0x20 || bytes[cursor] === 0x09 || bytes[cursor] === 0x0a || bytes[cursor] === 0x0d)
+    ) {
+      cursor++
+      if (++steps === 8_192) {
+        steps = 0
+        await yieldNow()
+      }
+    }
+  }
+  const readString = (): string | null => {
+    if (bytes[cursor] !== 0x22) return null
+    const start = cursor
+    cursor++
+    while (cursor < bytes.length && bytes[cursor] !== 0x22) {
+      if (bytes[cursor] === 0x5c) cursor++
+      cursor++
+      if (cursor - start > 16_384) return null
+    }
+    if (bytes[cursor] !== 0x22) return null
+    cursor++
+    return JSON.parse(Buffer.from(bytes.subarray(start, cursor)).toString('utf8')) as string
+  }
+  await skipWs()
+  if (bytes[cursor++] !== 0x7b) return null
+  const seen = new Set<string>()
+  const fields: { iv?: string; tag?: string; kLocal?: string; kEscrow?: string; v?: number; ctStart?: number; ctEnd?: number } =
+    {}
+  for (;;) {
+    await skipWs()
+    if (bytes[cursor] === 0x7d) {
+      cursor++
+      await skipWs()
+      if (cursor !== bytes.length) return null
+      break
+    }
+    const key = readString()
+    if (!key || seen.has(key)) return null
+    seen.add(key)
+    await skipWs()
+    if (bytes[cursor++] !== 0x3a) return null
+    await skipWs()
+    if (key === 'v') {
+      if (bytes[cursor++] !== 0x32) return null
+      if (cursor < bytes.length && bytes[cursor] >= 0x30 && bytes[cursor] <= 0x39) return null
+      fields.v = 2
+    } else if (key === 'ct') {
+      if (bytes[cursor++] !== 0x22) return null
+      const start = cursor
+      let pad = 0
+      let steps = 0
+      while (cursor < bytes.length && bytes[cursor] !== 0x22) {
+        const byte = bytes[cursor]
+        if (byte === 0x3d) {
+          if (++pad > 2) return null
+        } else if (pad > 0 || !isBase64Byte(byte)) return null
+        cursor++
+        if (++steps === 8_192) {
+          steps = 0
+          await yieldNow()
+        }
+      }
+      if (bytes[cursor] !== 0x22) return null
+      fields.ctStart = start
+      fields.ctEnd = cursor
+      cursor++
+    } else {
+      const value = readString()
+      if (value === null) return null
+      if (key === 'iv') fields.iv = value
+      else if (key === 'tag') fields.tag = value
+      else if (key === 'kLocal') fields.kLocal = value
+      else if (key === 'kEscrow') fields.kEscrow = value
+      else return null
+    }
+    await skipWs()
+    if (bytes[cursor] === 0x2c) {
+      cursor++
+      continue
+    }
+    if (bytes[cursor] !== 0x7d) return null
+  }
+  if (
+    fields.v !== 2 ||
+    typeof fields.iv !== 'string' ||
+    typeof fields.tag !== 'string' ||
+    typeof fields.kLocal !== 'string' ||
+    fields.ctStart === undefined ||
+    fields.ctEnd === undefined
+  )
+    return null
+  const keys = [...seen].sort().join(',')
+  if (keys !== 'ct,iv,kLocal,tag,v' && keys !== 'ct,iv,kEscrow,kLocal,tag,v') return null
+  return { iv: fields.iv, tag: fields.tag, kLocal: fields.kLocal, kEscrow: fields.kEscrow, ctStart: fields.ctStart, ctEnd: fields.ctEnd }
+}
+
+async function base64FromAscii(bytes: Uint8Array, start: number, end: number): Promise<Buffer> {
+  const parts: Buffer[] = []
+  for (let index = start; index < end; ) {
+    let next = Math.min(end, index + 32_768)
+    if (next < end) next = index + Math.floor((next - index) / 4) * 4
+    if (next <= index) next = end
+    parts.push(Buffer.from(Buffer.from(bytes.subarray(index, next)).toString('utf8'), 'base64'))
+    index = next
+    await yieldNow()
+  }
+  return concatBuffers(parts)
 }
 
 /** Inline driver for the resource budget. Large codec, decode and envelope work yields; bytes match the sync worker. */
@@ -581,45 +700,19 @@ export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<
       )
         return failure('INVALID_REQUEST')
       try {
-        const envelopeParts: string[] = []
-        for (let index = 0; index < input.envelopeJson.byteLength; index += 8_192) {
-          envelopeParts.push(Buffer.from(input.envelopeJson.subarray(index, index + 8_192)).toString('utf8'))
-          await yieldNow()
-        }
-        const envelopeText = await joinStrings(envelopeParts)
-        const envelope = JSON.parse(envelopeText) as {
-          v?: unknown
-          iv?: unknown
-          tag?: unknown
-          ct?: unknown
-          kLocal?: unknown
-          kEscrow?: unknown
-        }
-        await yieldNow()
-        const keys = Object.keys(envelope).sort().join(',')
+        const envelope = await readFlatEnvelope(input.envelopeJson)
         if (
-          (keys !== 'ct,iv,kLocal,tag,v' && keys !== 'ct,iv,kEscrow,kLocal,tag,v') ||
-          envelope.v !== 2 ||
-          typeof envelope.iv !== 'string' ||
-          typeof envelope.tag !== 'string' ||
-          typeof envelope.ct !== 'string' ||
-          typeof envelope.kLocal !== 'string' ||
+          !envelope ||
           envelope.kLocal !== input.kLocal ||
           (envelope.kEscrow !== undefined && typeof envelope.kEscrow !== 'string') ||
           !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.iv) ||
-          !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.tag) ||
-          !(await base64ChunksAreValid(envelope.ct))
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.tag)
         )
           return failure('INVALID_REQUEST')
         const iv = Buffer.from(envelope.iv, 'base64')
         const tag = Buffer.from(envelope.tag, 'base64')
         if (iv.byteLength !== 12 || tag.byteLength !== 16) return failure('INVALID_REQUEST')
-        const cipherParts: Buffer[] = []
-        for (let index = 0; index < envelope.ct.length; index += 32768) {
-          cipherParts.push(Buffer.from(envelope.ct.slice(index, index + 32768), 'base64'))
-          await yieldNow()
-        }
-        const ciphertext = await concatBuffers(cipherParts)
+        const ciphertext = await base64FromAscii(input.envelopeJson, envelope.ctStart, envelope.ctEnd)
         const decipher = createDecipheriv('aes-256-gcm', input.contentKey, iv)
         decipher.setAuthTag(tag)
         const plainParts: Buffer[] = []

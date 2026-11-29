@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { setImmediate } from 'node:timers'
+import { utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -61,7 +61,7 @@ import {
   type DraftJournalHooks
 } from './features/meetings/live-journal-lifecycle'
 import {
-  buildDraftTranscriptDocument,
+  buildDraftTranscriptDocumentOffLoop,
   promoteDraftTranscript,
   recoveredDraftIndexFields
 } from './features/meetings/draft-transcript-document'
@@ -454,7 +454,7 @@ export async function decodeSavedMeetingAsync(
       return { ok: false, reason: error instanceof Error ? error.message : String(error) }
     }
   }
-  return tryDecodeSaved(buf, allowKeychainRecovery, filePath)
+  return envelopeKeyKind(buf) === 'plain' && buf.length > 8_192 ? { ok: true, text: await utf8TextOffLoop(buf) } : tryDecodeSaved(buf, allowKeychainRecovery, filePath)
 }
 
 /** Read a saved transcript/note (sync), transparently decrypting if it was written encrypted. */
@@ -475,34 +475,9 @@ export function isEncryptedFile(path: string): boolean {
     return false
   }
 }
-
 /** Atomic write; encrypts at rest when `encrypt` is true. Cleans up temp on failure.
  *  Exported for the brain store (src/main/brain/) so derived knowledge files share the exact same
  *  at-rest encryption semantics as the transcripts they're built from. */
-async function utf8Buffer(content: string): Promise<Buffer> {
-  if (content.length <= 8_192) return Buffer.from(content, 'utf8')
-  const parts: Buffer[] = []
-  for (let index = 0; index < content.length; ) {
-    let end = Math.min(content.length, index + 8_192)
-    if (end < content.length) {
-      const tail = content.charCodeAt(end - 1)
-      if (tail >= 0xd800 && tail <= 0xdbff) end--
-      if (end <= index) end = Math.min(content.length, index + 8_192)
-    }
-    parts.push(Buffer.from(content.slice(index, end), 'utf8'))
-    index = end
-    await new Promise<void>((resolve) => setImmediate(resolve))
-  }
-  const data = Buffer.allocUnsafe(parts.reduce((sum, part) => sum + part.length, 0))
-  let offset = 0
-  for (const part of parts) {
-    part.copy(data, offset)
-    offset += part.length
-    await new Promise<void>((resolve) => setImmediate(resolve))
-  }
-  return data
-}
-
 export async function writeSaved(
   file: string,
   content: string,
@@ -805,7 +780,7 @@ export async function saveDraftTranscript(
       const title = cleanTitle(m.title) || `${m.mode} meeting`
       refuseReservedSpeechProse(title, m.mode)
       const transcript = await renderMeetingTranscriptAsync(m.lines)
-      const document = buildDraftTranscriptDocument(m, started, title, transcript)
+      const document = await buildDraftTranscriptDocumentOffLoop(m, started, title, transcript)
       await writeSaved(file, document, settings.encryptTranscripts, admission.guard)
       return { status: 'saved' }
     })

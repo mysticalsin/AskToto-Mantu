@@ -216,17 +216,18 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
 
 async function joinOffLoop(parts: readonly string[], separator: string): Promise<string> {
   if (parts.length === 0) return ''
-  const groups: string[] = []
-  for (let index = 0; index < parts.length; index += 8) {
-    groups.push(parts.slice(index, index + 8).join(separator))
-    await yieldNow()
+  let pending = [...parts]
+  while (pending.length > 1) {
+    const next: string[] = []
+    for (let index = 0; index < pending.length; index += 2) {
+      const joined =
+        index + 1 < pending.length ? pending[index] + separator + pending[index + 1] : pending[index]
+      next.push(joined)
+      await yieldNow()
+    }
+    pending = next
   }
-  let out = groups[0] ?? ''
-  for (let index = 1; index < groups.length; index++) {
-    out += separator + groups[index]
-    if (index % 4 === 0) await yieldNow()
-  }
-  return out
+  return pending[0] ?? ''
 }
 
 function safeJson(value: unknown): string {
@@ -316,10 +317,22 @@ export async function encodeSpeechTranscriptOffLoop(
       if (index % 64 === 63) await yieldNow()
     }
     if (total > limits.maxPayloadBytes) refuse()
-    const payload = prefix + (await joinOffLoop(serialized, ',')) + suffix
-    return (
-      `${SPEECH_TRANSCRIPT_BEGIN}\n${transcript}\n${SPEECH_TRANSCRIPT_END}\n\n` +
-      `${PRIVATE_BEGIN}\n${payload}\n${PRIVATE_END}`
+    const payload = await joinOffLoop([prefix, await joinOffLoop(serialized, ','), suffix], '')
+    return await joinOffLoop(
+      [
+        SPEECH_TRANSCRIPT_BEGIN,
+        '\n',
+        transcript,
+        '\n',
+        SPEECH_TRANSCRIPT_END,
+        '\n\n',
+        PRIVATE_BEGIN,
+        '\n',
+        payload,
+        '\n',
+        PRIVATE_END
+      ],
+      ''
     )
   } catch {
     return refuse()
@@ -742,15 +755,32 @@ export function meetingSpeechTailOffset(text: string): number {
 }
 
 /** The owned sibling heading directly precedes its frame; spoken headings live inside that frame. */
-export function meetingSpeechPrefix(text: string): string | null {
-  const located = frame(text)
-  if (!located.ok) refuse()
+function speechPrefix(located: {
+  ok: true
+  normalized: string
+  begin?: Span
+  end?: Span
+  transcriptBegin?: Span
+}): string | null {
   if (!located.begin) return null
   if (!located.transcriptBegin || !located.end) refuse()
   const before = located.normalized.slice(0, located.transcriptBegin.start)
   const sibling = /(?:^|\n)## Full transcript\n+$/.exec(before)
   if (!sibling) refuse()
   return before.slice(0, sibling.index + (before[sibling.index] === '\n' ? 1 : 0))
+}
+
+export function meetingSpeechPrefix(text: string): string | null {
+  const located = frame(text)
+  if (!located.ok) refuse()
+  return speechPrefix(located)
+}
+
+/** Same prefix as meetingSpeechPrefix. A long private frame is scanned in bounded slices. */
+export async function meetingSpeechPrefixOffLoop(text: string): Promise<string | null> {
+  const located = text.length > LOOP_CHUNK ? await frameOffLoop(text) : frame(text)
+  if (!located.ok) refuse()
+  return speechPrefix(located)
 }
 
 export function rewriteMeetingSpeechRecap(text: string, recap: string): string | null {

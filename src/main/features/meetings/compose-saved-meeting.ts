@@ -4,6 +4,7 @@ import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/ente
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
 import { parseRecapMarkdown } from '../../transcripts-recap'
+import { joinTextOffLoop } from '../../infra/storage/utf8-off-loop'
 import { buildMeetingSaveDocument } from './meeting-save-document'
 import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
@@ -43,17 +44,39 @@ export async function composeSavedMeeting(
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
-  const document = buildMeetingSaveDocument({
-    meeting: m,
-    title,
-    mode: cleanTitle(m.mode),
-    started,
-    durationMin: durMin,
-    participants,
-    tags,
-    summaryOnly,
-    transcript,
-    speechRoute: speechRouteFor(started)
-  })
+  const speechRoute = speechRouteFor(started)
+  const document =
+    transcript.length <= 8_192
+      ? buildMeetingSaveDocument({
+          meeting: m,
+          title,
+          mode: cleanTitle(m.mode),
+          started,
+          durationMin: durMin,
+          participants,
+          tags,
+          summaryOnly,
+          transcript,
+          speechRoute
+        })
+      : await joinTextOffLoop(
+          (() => {
+            const placeholder = '\u0000'
+            const shell = buildMeetingSaveDocument({
+              meeting: m,
+              title,
+              mode: cleanTitle(m.mode),
+              started,
+              durationMin: durMin,
+              participants,
+              tags,
+              summaryOnly,
+              transcript: placeholder,
+              speechRoute
+            })
+            const at = shell.indexOf(placeholder)
+            return [shell.slice(0, at), transcript, shell.slice(at + placeholder.length)]
+          })()
+        )
   return { started, title, durMin, document }
 }

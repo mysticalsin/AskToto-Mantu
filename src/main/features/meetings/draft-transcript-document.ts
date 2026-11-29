@@ -3,6 +3,7 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
+import { joinTextOffLoop } from '../../infra/storage/utf8-off-loop'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
 
 const IN_PROGRESS_SUFFIX = ' (in progress — autosaved draft)'
@@ -51,6 +52,21 @@ export function buildDraftTranscriptDocument(
     'save replaces it when the meeting ends.\n\n' +
     `## Transcript so far\n\n${transcript || '_No speech captured yet._'}\n`
   return frontmatter + body
+}
+
+/** Same bytes as buildDraftTranscriptDocument. A long transcript is joined in bounded slices. */
+export async function buildDraftTranscriptDocumentOffLoop(
+  m: SaveMeeting,
+  started: number,
+  title: string,
+  transcript: string,
+  speechRoute: SpeechRoute | undefined = speechRouteFor(started)
+): Promise<string> {
+  if (transcript.length <= 8_192) return buildDraftTranscriptDocument(m, started, title, transcript, speechRoute)
+  const placeholder = '\u0000'
+  const shell = buildDraftTranscriptDocument(m, started, title, placeholder, speechRoute)
+  const at = shell.indexOf(placeholder)
+  return joinTextOffLoop([shell.slice(0, at), transcript, shell.slice(at + placeholder.length)])
 }
 
 export function promoteDraftTranscript(text: string): string {

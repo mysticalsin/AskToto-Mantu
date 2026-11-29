@@ -133,6 +133,39 @@ async function workload(): Promise<SaveMeeting> {
   return { ...accepted, lines: parsed }
 }
 
+async function sameLines(actual: TranscriptLine[], expected: TranscriptLine[]): Promise<void> {
+  expect(actual).toHaveLength(expected.length)
+  for (let index = 0; index < actual.length; index++) {
+    expect(actual[index]).toEqual(expected[index])
+    if (index % 24 === 23) await yieldImmediate()
+  }
+}
+
+async function measuredBytes(text: string, start = 0, end = text.length): Promise<number> {
+  let size = 0
+  for (let index = start; index < end; ) {
+    let piece = Math.min(end, index + 8_192)
+    if (piece < end) {
+      const tail = text.charCodeAt(piece - 1)
+      if (tail >= 0xd800 && tail <= 0xdbff) piece--
+      if (piece <= index) piece = Math.min(end, index + 8_192)
+    }
+    size += Buffer.byteLength(text.slice(index, piece))
+    index = piece
+    await yieldImmediate()
+  }
+  return size
+}
+
+async function markerAt(text: string, marker: string, from = 0): Promise<number> {
+  for (let index = from; index < text.length; index += 8_192) {
+    const found = text.slice(index, Math.min(text.length, index + 8_192 + marker.length)).indexOf(marker)
+    if (found >= 0) return index + found
+    await yieldImmediate()
+  }
+  return -1
+}
+
 afterEach(async () => {
   configureMeetingSpeechPersistence(undefined)
   await service?.dispose()
@@ -219,7 +252,8 @@ describe('actual declared speech persistence resource measurements', () => {
       const recalled = await recallRead(basename(file))
       const recallMs = performance.now() - recallStart
       expect(recalled.ok).toBe(true)
-      expect(recalled.lines).toEqual(input.lines)
+      expect(recalled.lines).toBeTruthy()
+      if (recalled.lines) await sameLines(recalled.lines, input.lines)
       expect(recalled.speechProvenance).toBe('valid')
       const draftStart = performance.now()
       await saveDraftTranscript(settings, input)
@@ -239,9 +273,12 @@ describe('actual declared speech persistence resource measurements', () => {
       const draftDecoded = await decodeStoredMeetingSpeechAsync(draftDocument)
       const draftDecodeMs = performance.now() - draftDecodeStart
       expect(draftDecoded.ok && draftDecoded.status).toBe('valid')
-      if (draftDecoded.ok && draftDecoded.status === 'valid') expect(draftDecoded.lines).toEqual(input.lines)
+      if (draftDecoded.ok && draftDecoded.status === 'valid') await sameLines(draftDecoded.lines, input.lines)
       await yieldImmediate()
       const after = process.memoryUsage()
+      const payloadMarker = '<!-- metis-speech-provenance:v1 -->\n'
+      const payloadStart = await markerAt(encoded, payloadMarker)
+      const payloadEnd = await markerAt(encoded, '\n<!-- /metis-speech-provenance -->', payloadStart + payloadMarker.length)
       const metrics = {
         host: process.platform,
         encrypted,
@@ -251,11 +288,9 @@ describe('actual declared speech persistence resource measurements', () => {
           process.env.METIS_SPEECH_ACTUAL_WORKER === '1'
             ? 'worker-thread-shared-process'
             : 'inline-test-driver-cumulative',
-        privatePayloadBytes: Buffer.byteLength(
-          encoded.split('<!-- metis-speech-provenance:v1 -->\n')[1].split('\n<!-- /metis-speech-provenance -->')[0]
-        ),
-        encodedTranscriptBytes: Buffer.byteLength(encoded),
-        documentBytes: Buffer.byteLength(internalDocument),
+        privatePayloadBytes: await measuredBytes(encoded, payloadStart + payloadMarker.length, payloadEnd),
+        encodedTranscriptBytes: await measuredBytes(encoded),
+        documentBytes: await measuredBytes(internalDocument),
         storedBytes: raw.length,
         fixtureMs,
         codecMs,
@@ -265,7 +300,7 @@ describe('actual declared speech persistence resource measurements', () => {
         draftSaveMs,
         draftReadMs,
         draftDecodeMs,
-        draftDocumentBytes: Buffer.byteLength(draftDocument),
+        draftDocumentBytes: await measuredBytes(draftDocument),
         draftStoredBytes: draftRaw.length,
         rssBefore: before.rss,
         rssAfter: after.rss,
