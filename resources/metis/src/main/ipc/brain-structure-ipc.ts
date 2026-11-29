@@ -124,9 +124,9 @@ export function registerBrainStructureIpc(deps: BrainStructureIpcDeps): void {
     }
     if (!request.path) return { ...EMPTY, error: 'invalid' }
     const root = foundationRoot(deps.settings())
-    if (!root) return { ...EMPTY, error: 'unavailable' }
+    if (!root) return { ...EMPTY, error: 'unavailable', line: COMPANY_UNAVAILABLE }
     const page = await diskPage(root, request.path)
-    if (!page) return { ...EMPTY, error: 'invalid' }
+    if (!page) return { ...EMPTY, error: 'invalid', line: COMPANY_SHARE_FAILED }
     if (page.transcript || page.confidential) {
       return { ok: false, error: 'refused', line: COMPANY_SHARE_REFUSED, items: [], progress: '' }
     }
