@@ -2,6 +2,7 @@ import { clipboard, nativeImage, shell, type IpcMain } from 'electron'
 import { currentPartitionId, onMemoryPartitionChange } from '../../memory-partition/memory-access'
 import { closeArtifactPreviewWindow, openArtifactPreviewWindow } from '../../windows/artifact-preview-window'
 import { registerArtifactsIpc } from '../../ipc/artifacts-ipc'
+import { withoutVerbatimPrefix } from '../../lifecycle/profile-path'
 import { saveNoteWithEffects } from '../../note-save'
 import { createAnswerNoteSaver } from './answer-note'
 import { nodeArtifactFs } from './artifact-fs'
@@ -27,8 +28,8 @@ export function composeArtifacts(deps: ComposeArtifactsDeps): { registry: Artifa
   const service = createArtifactService({
     registry,
     fs: nodeArtifactFs,
-    openPath: (path) => shell.openPath(path),
-    showItemInFolder: (path) => shell.showItemInFolder(path),
+    openPath: (path) => shell.openPath(withoutVerbatimPrefix(path)),
+    showItemInFolder: (path) => shell.showItemInFolder(withoutVerbatimPrefix(path)),
     now: Date.now
   })
   const answerNotes = createAnswerNoteSaver({ registry, saveNote: saveNoteWithEffects })

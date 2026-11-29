@@ -10,6 +10,10 @@ import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { isErasureFencedName } from '../../memory-partition/erasure-fence'
+import { chromiumProfilePath } from '../../lifecycle/profile-path'
+
+/** Windows IO path. Short, relative, and device paths are unchanged. */
+const meetingsIoPath = (folder: string): string => chromiumProfilePath(folder)
 
 // detectOneDrive() does a handful of sync fs calls (existsSync/readdirSync) and its answer can't change
 // mid-process (the OneDrive sync root doesn't move while Métis is running) — resolveMeetingsFolder
@@ -96,17 +100,18 @@ function copyForwardLegacyMeetingsOnce(folder: string): void {
 /** The folder transcripts are written to (explicit setting, else OneDrive, else Documents). */
 export function resolveMeetingsFolder(settings: Settings): string {
   if (settings.meetingsFolder) {
-    copyForwardLegacyMeetingsOnce(settings.meetingsFolder)
-    return settings.meetingsFolder
+    const folder = meetingsIoPath(settings.meetingsFolder)
+    copyForwardLegacyMeetingsOnce(folder)
+    return folder
   }
   // `ASKTOTO_USERDATA` is the packaged-app physical-QA hook. Keep its implicit meeting store under
   // that temporary profile too: otherwise the normal OneDrive fallback would make an apparently
   // isolated test read and write the operator's real meeting data. No copy-forward here either — an
   // isolated QA profile must never pull in the operator's real legacy meetings.
   const qaUserData = process.env.ASKTOTO_USERDATA?.trim()
-  if (qaUserData) return join(qaUserData, 'Métis Meetings')
+  if (qaUserData) return meetingsIoPath(join(qaUserData, 'Métis Meetings'))
   const base = detectOneDrive() || app.getPath('documents')
-  const folder = join(base, 'Métis Meetings')
+  const folder = meetingsIoPath(join(base, 'Métis Meetings'))
   copyForwardLegacyMeetingsOnce(folder)
   return folder
 }
