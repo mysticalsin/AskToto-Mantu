@@ -7,7 +7,7 @@ import { createScreenOcr } from './engine'
 import type { FramePrint } from './frame-fingerprint'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
-import { createScreenTextMemory, groundScreenAsk } from './screen-ask'
+import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk } from './screen-ask'
 import type { ScreenReading } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
 import { winOcrHelperPresent } from './win-ocr'
@@ -153,12 +153,16 @@ export const ocrCapture = {
    * Called once per answer/vision ask. A vision ask is grounded in on-device text (the ring when the frame
    * matches and the text is under 3 s old), then the JPEG is dropped. A later question reuses that text.
    */
-  followUp: async (req: CaptureFollowUpRequest, opts: { redact: boolean; blocked: boolean }): Promise<boolean> => {
+  followUp: async (
+    req: CaptureFollowUpRequest,
+    opts: { redact: boolean; blocked: boolean }
+  ): Promise<boolean | undefined> => {
+    const asked = askedForScreen(req)
     if (opts.blocked) {
       releaseFrame()
       screenTextMemory.forget()
       activeScreenRing()?.clear()
-      return false
+      return followUpVerdict(false, asked)
     }
     if (req.mode === 'vision' && req.image) {
       const ok = await groundScreenAsk(req, {
@@ -167,9 +171,9 @@ export const ocrCapture = {
       })
       if (ok) screenTextMemory.remember(req.screenContext)
       releaseFrame()
-      return ok
+      return followUpVerdict(ok, asked)
     }
-    return screenTextMemory.apply(req, opts.redact)
+    return followUpVerdict(screenTextMemory.apply(req, opts.redact), asked)
   },
   forget: (): void => {
     releaseFrame()
