@@ -11,7 +11,6 @@ import {
 
 export type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 
-/** Trusted main-owned budgets. A duration is not a bound on event density; there is no default. */
 const PRIVATE_BEGIN = '<!-- metis-speech-provenance:v1 -->'
 const PRIVATE_END = '<!-- /metis-speech-provenance -->'
 export const SPEECH_TRANSCRIPT_BEGIN = '<!-- metis-speech-transcript:v1 -->'
@@ -213,13 +212,17 @@ async function jsonClockArray(clocks: readonly string[]): Promise<string> {
 }
 
 async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLimits): Promise<TranscriptLine[]> {
+  noteTurn('canon')
   const state = beginCanonical(input, limits)
   const rows = input as unknown[]
   for (let index = 0; index < rows.length; index++) {
     acceptCanonicalLine(state, rows[index], limits)
     rows[index] = undefined
-    if (process.platform !== 'win32' || (index & 3) === 3)
-      await (process.platform === 'win32' ? new Promise<void>((resolve) => setImmediate(resolve)) : yieldNow())
+    if (process.platform === 'win32' && (index & 3) === 3) {
+      noteTurn('canon')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      noteTurn('canon')
+    } else if (process.platform !== 'win32') await yieldNow()
   }
   return state.out
 }
@@ -228,7 +231,6 @@ function safeJson(value: unknown): string {
   return JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 }
 
-/** Prevent user prose from introducing owned delimiters; structured text remains exact in the frame. */
 export function escapeSpeechMarkers(text: string): string {
   if (includesRemembered(text, '<!--') === false) return text
   return text.replace(/<!--\s*\/?metis-speech-/g, (marker) => '&lt;' + marker.slice(1))
@@ -297,6 +299,7 @@ export async function encodeSpeechTranscriptOffLoop(
       }
     }
     const formatted = await formatTranscriptWithClocksOffLoop(lines, clocks)
+    noteTurn('escape')
     const transcript = await stripCarriageReturns(escapeSpeechMarkers(formatted))
     const serialized: string[] = []
     for (let index = 0; index < lines.length; index++) {
@@ -306,6 +309,7 @@ export async function encodeSpeechTranscriptOffLoop(
     const clocksJson = clocks.length > 64 ? await jsonClockArray(clocks) : safeJson(clocks)
     const head = '{"version":1,"clocks":'
     const mid = ',"lines":['
+    noteTurn('hash')
     const suffix = `],"transcriptSha256":"${await hashOffLoop(transcript)}"}`
     let total = bytes(head) + bytes(mid) + bytes(suffix) + (await utf8Bytes(clocksJson))
     for (let index = 0; index < serialized.length; index++) {
@@ -327,8 +331,6 @@ export async function encodeSpeechTranscriptOffLoop(
       '\n',
       PRIVATE_END
     ])
-    // The caller keeps `encoded`. Intermediate ropes would stay pinned until a later collection.
-    // Length is enough. `!==` on two equal long ropes scans every byte in one turn.
     if (payload.length !== encoded.length) forgetText(payload)
     if (transcript.length !== encoded.length && transcript.length !== payload.length) forgetText(transcript)
     if (formatted.length !== transcript.length && formatted.length !== encoded.length) forgetText(formatted)
@@ -433,7 +435,6 @@ async function countReservedMarkers(text: string): Promise<number> {
   return count
 }
 
-/** Same spans as frame(). A multi-megabyte private line is never copied just to see that it is not a marker. */
 async function frameOffLoop(
   text: string
 ): Promise<

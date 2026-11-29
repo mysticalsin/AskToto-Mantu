@@ -239,9 +239,12 @@ export async function cloneOffLoop(input: unknown): Promise<unknown> {
     const out: unknown[] = []
     for (let index = 0; index < input.length; index++) {
       out.push(structuredClone(input[index]))
-      // Sixteen clones of a speech line are one Windows turn. Four stay under the budget.
       if (process.platform === 'win32') {
-        if ((index & 3) === 3) await new Promise<void>((resolve) => setImmediate(resolve))
+        if ((index & 3) === 3) {
+          noteTurn('clone')
+          await new Promise<void>((resolve) => setImmediate(resolve))
+          noteTurn('clone')
+        }
       } else await yieldNow()
     }
     return out

@@ -7,30 +7,39 @@ const CHUNK = 8_192
 const TURN_BUDGET_MS = 1.5
 const spun: Promise<void> = Promise.resolve()
 let sliceAt = 0
+let labelAt = 0
 let spins = 0
 let turnLabel = ''
-export function noteTurn(label: string): void {
-  turnLabel = label
+function rememberStall(spent: number): void {
+  const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
+  if (!stalls || spent < 12 || spent > 80) return
+  const row = { ms: Math.round(spent * 10) / 10, at: turnLabel }
+  if (stalls.length < 4) return void stalls.push(row)
+  let slot = 0
+  for (let index = 1; index < stalls.length; index++) if (stalls[index].ms < stalls[slot].ms) slot = index
+  if (row.ms > stalls[slot].ms) stalls[slot] = row
 }
-
+export function noteTurn(label: string): void {
+  const now = performance.now()
+  if (labelAt !== 0) rememberStall(now - labelAt)
+  turnLabel = label
+  labelAt = now
+}
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
   if (sliceAt === 0) sliceAt = now
-  // Windows can run a whole remembered-piece pass before performance.now() moves 1.5ms.
   const due = process.platform === 'win32' && ++spins >= 16
   if (!due && now - sliceAt < TURN_BUDGET_MS) return spun
   spins = 0
-  const spent = now - sliceAt
+  if (labelAt !== 0) rememberStall(now - labelAt)
   sliceAt = 0
-  const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
-  if (stalls && spent >= 12 && spent <= 200 && (stalls.length === 0 || spent > stalls[0].ms))
-    stalls[0] = { ms: Math.round(spent * 10) / 10, at: turnLabel }
-  return new Promise((resolve) => {
+  labelAt = 0
+  return new Promise((resolve) =>
     setImmediate(() => {
-      sliceAt = performance.now()
+      sliceAt = labelAt = performance.now()
       resolve()
     })
-  })
+  )
 }
 
 function yieldNow(): Promise<void> {
@@ -46,9 +55,6 @@ interface Remembered {
   marked?: readonly number[]
 }
 
-// Strings cannot be WeakMap keys, and Map hashes a rope, which flattens every byte in one turn.
-// Reference equality does not. Only ropes above one chunk are stored, so short slices cannot evict them.
-// globalThis: vitest loads this module twice, and a per-instance list made every lookup miss.
 interface PieceEntry {
   text: string
   rem: Remembered
@@ -114,12 +120,10 @@ export function flatPieces(text: string): readonly string[] | undefined {
   return recall(text)?.pieces
 }
 
-/** Drop a rope the caller is about to release, so a later collection does not keep tracing it. */
 export function forgetText(text: string): void {
   dropEntry(text)
 }
 
-/** Drop every pinned rope. Callers that still hold a string must not read it with the piece helpers. */
 export function forgetAllText(): void {
   piecesOf.length = 0
   lastText = undefined
@@ -130,7 +134,6 @@ export function hasPieces(text: string): boolean {
   return flatPieces(text) !== undefined
 }
 
-/** Remember pieces that concatenate to `text`. Nested remembered ropes are expanded. */
 export function rememberPieces(text: string, parts: readonly string[]): void {
   const flat: string[] = []
   for (const part of parts) {
@@ -182,7 +185,6 @@ function subpieces(text: string, start: number, end: number): string[] | undefin
   return out
 }
 
-/** Copy of [start, end) taken from flat pieces. Undefined when `text` is not a remembered rope. */
 export function pieceSpan(text: string, start: number, end = text.length): string | undefined {
   const parts = subpieces(text, start, end)
   if (!parts) return undefined
@@ -302,7 +304,6 @@ function hinted(needle: string): boolean {
   return needle.includes('<!--') || needle.includes('metis-speech-') || needle.includes('\r')
 }
 
-/** Chars of `needle` that sit on `left` when the match crosses into `right`. Zero when it does not. */
 function spanWidth(left: string, right: string, needle: string): number {
   const max = Math.min(needle.length - 1, left.length)
   for (let width = 1; width <= max; width++) {
@@ -585,7 +586,6 @@ function scanPieceValue(chars: PieceWindow, text: string, start: number): number
   return index + match[0].length
 }
 
-/** Same object as parsing the payload string. Undefined when `text` has no remembered pieces. */
 export async function parsePiecesPayload(
   text: string,
   start: number,
