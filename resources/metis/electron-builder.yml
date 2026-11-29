@@ -130,6 +130,9 @@ extraResources:
     to: ocr-core
     filter:
       - "**/*.node"
+  # Read-only meeting-window walker (macOS JXA, Windows UI Automation) for live speaker names.
+  - from: resources/speaker-names
+    to: speaker-names
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed

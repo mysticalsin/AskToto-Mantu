@@ -14,7 +14,8 @@ interface FeedPayload {
 }
 
 interface SpeakerLabel {
-  name?: string
+  name: string
+  displayName?: string
   echo?: boolean
 }
 
@@ -30,6 +31,7 @@ export interface AsrFeedIpcDependencies {
   captureLiveSpeakerKey(startedAt: unknown): string | null
   labelThemAudio(samples: Float32Array, key: string | null, owner: 'live'): Promise<SpeakerLabel | null>
   observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void>
+  speakerNameForTranscript(label: { name: string; displayName?: string }): string
 }
 
 /** Register parakeet, Apple Speech, and the Whisper speaker-embed tap. */
@@ -45,7 +47,8 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
     getSettings,
     captureLiveSpeakerKey,
     labelThemAudio,
-    observeOperatorAudio
+    observeOperatorAudio,
+    speakerNameForTranscript
   } = deps
 
   ipcMain.handle(IPC.parakeetFeed, async (e, payload: unknown) => {
@@ -67,7 +70,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
     }
     const [text, label] = await Promise.all([decode, labelTask])
     if (label?.echo) return { text: '', echo: true }
-    if (text && label) return { text, name: label.name }
+    if (text && label) return { text, name: speakerNameForTranscript(label) }
     return { text }
   })
 
@@ -89,7 +92,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
     }
     const [text, label] = await Promise.all([decode, labelTask])
     if (label?.echo) return { text: '', echo: true }
-    if (text && label) return { text, name: label.name }
+    if (text && label) return { text, name: speakerNameForTranscript(label) }
     return { text }
   })
 
@@ -104,7 +107,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live').catch(() => null)
       if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
+      if (label) return { name: speakerNameForTranscript(label) }
     } else if (p.speaker === 'you') {
       void Promise.resolve(observeOperatorAudio(p.samples, speakerKey)).catch(() => undefined)
     }

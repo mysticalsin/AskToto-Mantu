@@ -224,6 +224,8 @@ import { configureSidecarRegistry, createSidecarRegistry } from './infra/process
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { speakerNameForTranscript } from './speaker-id'
+import { rememberLocalSpeakerNames } from './features/speaker-attribution/meeting-ui-session'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -544,15 +546,13 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
+/** A missing key returns before profile or native work. A failure leaves the transcript unnamed. */
 async function labelThemAudio(
-  samples: Float32Array,
-  key: string | null,
-  owner: 'live' | 'import'
+  samples: Float32Array, key: string | null, owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
   try {
+    if (owner === 'live') rememberLocalSpeakerNames([getSettings().profile.name])
     const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
     return speakerIdProcessingEnabled() ? label : null
   } catch (error) {
@@ -6967,7 +6967,7 @@ function registerIpc(): void {
     getSettings,
     captureLiveSpeakerKey,
     labelThemAudio,
-    observeOperatorAudio
+    observeOperatorAudio, speakerNameForTranscript
   })
 
   // M2-0412: every on-device readiness decision consults the fleet policy's `localModel` entry.

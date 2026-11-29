@@ -51,6 +51,10 @@ import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
 import {
+  noteLiveSpeakerWindow,
+  releaseMeetingSpeakerReader
+} from './features/speaker-attribution/meeting-ui-session'
+import {
   clearTeamsRosterBindings,
   keyedRosterSession,
   labelVoiceCluster,
@@ -103,6 +107,12 @@ export interface SpeakerLabel {
    *  isEchoBleed) — `name`/`source` are meaningless in this case; the caller should suppress or relabel
    *  the line rather than attribute the operator's own words to "the other person". */
   echo?: boolean
+}
+
+/** The live transcript shows a trimmed display label. The cluster key stays `name`. */
+export function speakerNameForTranscript(label: { name: string; displayName?: string }): string {
+  const shown = typeof label.displayName === 'string' ? label.displayName.trim() : ''
+  return shown.length > 0 ? shown : label.name
 }
 
 /**
@@ -459,6 +469,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const clearSessionState = (session: SpeakerSessionState): void => {
     clearTeamsRosterBindings(session.id)
+    if (session.id === LIVE_ROSTER_SESSION) releaseMeetingSpeakerReader()
     session.operatorBuffer = []
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
@@ -487,6 +498,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (resetAfterGap && session.lastWindowAt && t - session.lastWindowAt > SESSION_GAP_MS) {
       session.clusterer.reset()
       clearTeamsRosterBindings(session.id)
+      if (session.id === LIVE_ROSTER_SESSION) releaseMeetingSpeakerReader()
     }
     session.lastWindowAt = t
     if (isEchoBleed(embedding, operatorCentroid(session))) {
@@ -502,7 +514,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
     pushCapped(buf, embedding)
     const stable = assigned.label
-    const display = labelVoiceCluster(session.id, stable)
+    if (owner === 'live') noteLiveSpeakerWindow(stable, t)
+    const labelSession = owner === 'live' ? LIVE_ROSTER_SESSION : session.id
+    const display = labelVoiceCluster(labelSession, stable)
     return {
       name: stable,
       ...(display !== stable ? { displayName: display } : {}),

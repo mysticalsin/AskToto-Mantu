@@ -3,10 +3,11 @@
  *
  * Assumed teams-join-2 hooks: after an accepted join, call `start` with the same
  * request id, presence base URL and user token. Call `stop` when Listen stops.
- * Assumed spk-names hook: when a window read is the active speaker for a diarized
- * cluster, call `attributeWindowSpeaker` with the speech window. Two agreeing
- * reads from distinct speech windows bind the roster display name. The cluster key
- * stays "Speaker n". `labelVoiceCluster` returns the display label.
+ * Roster and meeting-window reads both call `attributeWindowSpeaker`. A meeting-window
+ * read passes `source: 'meeting-ui'`. Two agreeing reads from distinct speech windows
+ * bind the display name. While the Teams bot roster is present, that name has to be
+ * one of those candidates. The cluster key stays "Speaker n". `labelVoiceCluster`
+ * returns the display label.
  */
 import { audit as reportRoster } from './roster-audit'
 import { startTeamsRosterPoll } from '../../infra/scheduler/teams-roster-poll'
@@ -25,6 +26,7 @@ export {
   LIVE_ROSTER_SESSION,
   noteRosterCorrection,
   remapRosterBindings,
+  replaceRosterCandidates,
   resetTeamsRosterSession,
   teamsRosterCandidates
 } from './roster-bindings'

@@ -33,6 +33,7 @@ export {
 export type { GrantIssueResult } from './grant-store'
 export {
   createOsPermissionSeam,
+  meetingUiDarwinGranted,
   type OsPermissionProbes,
   type OsPermissionSeam,
   type OsPermissionVerdict

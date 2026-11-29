@@ -98,6 +98,7 @@ try {
 }
 if (ocrPresent) await copyTree(ocrRelative, join('ocr-core', ocrName))
 else if (platform === 'darwin' && arch === 'arm64') fail(`required core resource is missing: ${ocrRelative}`)
+await copyTree('resources/speaker-names', 'speaker-names')
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')

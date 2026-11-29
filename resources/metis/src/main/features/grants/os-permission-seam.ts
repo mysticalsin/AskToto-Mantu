@@ -71,3 +71,21 @@ export function createOsPermissionSeam(probes: OsPermissionProbes): OsPermission
     }
   }
 }
+
+/** Meeting-window read. Same probes as the seam: read-only, and unknown is not granted. */
+const MEETING_UI_AUTOMATION_TARGET = 'com.apple.systemevents'
+
+export async function meetingUiDarwinGranted(probes: OsPermissionProbes): Promise<boolean> {
+  if (probes.platform !== 'darwin') return true
+  try {
+    if (probes.accessibilityTrusted?.() !== true) return false
+  } catch {
+    return false
+  }
+  try {
+    const status = (await probes.automationStatus?.(MEETING_UI_AUTOMATION_TARGET)) ?? 'unknown'
+    return status === 'granted'
+  } catch {
+    return false
+  }
+}
