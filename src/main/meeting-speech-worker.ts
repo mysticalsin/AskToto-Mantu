@@ -421,8 +421,7 @@ async function concatBuffers(parts: Buffer[]): Promise<Buffer> {
 
 async function base64Buffer(bytes: Buffer): Promise<Buffer> {
   const parts: Buffer[] = []
-  // A multiple of 3 keeps every chunk except the tail free of base64 padding, so the
-  // concatenated ASCII is the same encoding as one shot.
+  // Chunks except the tail are multiples of 3 bytes, so concatenated base64 matches one shot.
   const stride = 3 * 8_192
   for (let index = 0; index < bytes.length; index += stride) {
     const end = Math.min(bytes.length, index + stride)
@@ -431,6 +430,8 @@ async function base64Buffer(bytes: Buffer): Promise<Buffer> {
   }
   return concatBuffers(parts)
 }
+
+
 
 async function sealEnvelopeOffLoop(
   content: string,
@@ -441,30 +442,31 @@ async function sealEnvelopeOffLoop(
 ): Promise<Uint8Array> {
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const parts: Buffer[] = []
+  const pieces = flatPieces(content) ?? [content]
   let pending = ''
-  for (const block of [...(flatPieces(content) ?? [content]), '']) {
-    if (block) pending += block
-    if (block && pending.length < 32_768) continue
-    if (pending) parts.push(cipher.update(pending, 'utf8'))
+  for (let index = 0; index < pieces.length; index++) {
+    pending += pieces[index]
+    if (pending.length < 32_768 && index !== pieces.length - 1) continue
+    const started = performance.now()
+    parts.push(cipher.update(pending, 'utf8'))
+    if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5) console.log('seal-turn', (performance.now() - started).toFixed(1), pending.length)
     pending = ''
-    if (block) await yieldNow()
+    await yieldNow()
   }
+  const finalStarted = performance.now()
   parts.push(cipher.final())
+  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - finalStarted > 5) console.log('seal-final', (performance.now() - finalStarted).toFixed(1))
   const ciphertext = await concatBuffers(parts)
   const ct = await base64Buffer(ciphertext)
   const ivText = Buffer.from(iv).toString('base64')
   const tagText = cipher.getAuthTag().toString('base64')
-  const prefix = Buffer.from(
-    `{"v":2,"iv":${JSON.stringify(ivText)},"tag":${JSON.stringify(tagText)},"ct":"`,
-    'utf8'
-  )
-  const suffix = Buffer.from(
-    `","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`,
-    'utf8'
-  )
+  const prefix = Buffer.from(`{"v":2,"iv":${JSON.stringify(ivText)},"tag":${JSON.stringify(tagText)},"ct":"`, 'utf8')
+  const suffix = Buffer.from(`","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`, 'utf8')
   const encoded = await concatBuffers([prefix, ct, suffix])
   const marker = Buffer.from('ATKENC2\n')
+  const allocStarted = performance.now()
   const output = new Uint8Array(marker.length + encoded.byteLength)
+  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - allocStarted > 5) console.log('seal-alloc', (performance.now() - allocStarted).toFixed(1), output.byteLength)
   output.set(marker, 0)
   for (let index = 0; index < encoded.byteLength; index += 8_192) {
     output.set(encoded.subarray(index, index + 8_192), marker.length + index)
@@ -483,7 +485,6 @@ function isBase64Byte(byte: number): boolean {
   )
 }
 
-/** The fields JSON.parse would return, without parsing the ciphertext string into one value. */
 async function readFlatEnvelope(bytes: Uint8Array): Promise<{
   iv: string
   tag: string
@@ -605,7 +606,6 @@ async function base64FromAscii(bytes: Uint8Array, start: number, end: number): P
   return concatBuffers(parts)
 }
 
-/** Inline driver for the resource budget. Large codec, decode and envelope work yields; bytes match the sync worker. */
 export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<MeetingSpeechReply | null> {
   if (!largeSpeechRequest(raw)) return processMeetingSpeechRequest(raw)
   const request = raw as MeetingSpeechRequest

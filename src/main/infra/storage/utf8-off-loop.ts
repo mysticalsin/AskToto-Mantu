@@ -374,8 +374,17 @@ export function includesRemembered(text: string, needle: string): boolean | unde
 }
 
 export function includesText(text: string, needle: string): boolean {
+  const started = performance.now()
   const known = includesRemembered(text, needle)
-  return known === undefined ? text.includes(needle) : known
+  if (known !== undefined) {
+    if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5)
+      console.log('includes-known', (performance.now() - started).toFixed(1), text.length)
+    return known
+  }
+  const found = text.includes(needle)
+  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5)
+    console.log('includes-flat', (performance.now() - started).toFixed(1), text.length)
+  return found
 }
 
 export function findInPieces(text: string, needle: string, from = 0): number | undefined {
