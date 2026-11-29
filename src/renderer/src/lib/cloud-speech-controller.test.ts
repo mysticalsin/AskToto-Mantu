@@ -1482,7 +1482,9 @@ describe('cloud speech capture controller', () => {
       port.emit({ type: 'flush-ack', requestId: command.requestId, finalSequence: 1, finalSampleOffset: 7 })
     }
 
+    const startedAt = Date.now()
     const result = await instance.stop()
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
     expect(result).toMatchObject({ ok: false, code: 'ORDER' })
     expect(onFailure).toHaveBeenCalledTimes(1)
     expect(frame).toHaveBeenCalledTimes(1)
@@ -1503,7 +1505,9 @@ describe('cloud speech capture controller', () => {
       port.emit({ type: 'flush-ack', requestId: command.requestId, finalSequence: 1, finalSampleOffset: 7 })
     }
 
+    const startedAt = Date.now()
     const result = await instance.stop()
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
     expect(result).toMatchObject({ ok: false, code: 'ORDER' })
     expect(onFailure).toHaveBeenCalledTimes(1)
     expect(frame).toHaveBeenCalledTimes(1)
