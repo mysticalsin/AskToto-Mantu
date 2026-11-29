@@ -154,7 +154,7 @@ describe('MQA-027 — tenant id shape / sign-in gate cannot brick the install', 
       JSON.stringify({ azure: { clientId: 'client-id', tenantId: TENANT_GUID, allowedDomain: 'mantu.com' } }),
       'utf8'
     )
-    expect(authStatus().configured).toBe(true)
+    expect(authStatus().configured).toBe(false)
   })
 
   it('folds case on the sign-in tenant gate so an uppercase-pasted GUID is not a lockout', () => {
@@ -669,8 +669,8 @@ describe('speech auth lease (auth module authority)', () => {
     writeFileSync(join(ud, 'managed-config.json'), JSON.stringify(user), 'utf8')
     const auth = await prepareAuth(async () => new TextEncoder().encode(JSON.stringify(admin)))
 
-    // The resolver selects a complete admin Azure block before validating it; it does not fall
-    // through to per-user config. With no Settings config or enforcement, this is a dev install.
+    // An unusable admin azure block is absent, and per-user azure is not a source. With no
+    // Settings config this stays a dev install.
     const lease = await auth.refreshSpeechAuthLease()
     expect(lease).not.toBeNull()
     expect(auth.isSpeechAuthLeaseCurrent(lease)).toBe(true)
