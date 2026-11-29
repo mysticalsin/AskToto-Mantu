@@ -19,6 +19,7 @@ import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
+import { signInWallRequired } from '@shared/sso-onboarding'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -32,7 +33,6 @@ import { coldCallSummarySelected } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 
 // Execute the application's actual boundary callbacks without importing App (which boots many hooks).
-// Only React refs/setters and IPC storage are supplied by the host; ordering/ownership logic is real.
 const rendererSources = (
   [
     ['./App', ts.ScriptKind.TSX],
@@ -123,6 +123,7 @@ function evaluate<T>(expression: string, context: vm.Context): T {
     }
   }
   if (!('settings' in context)) context.settings = undefined
+  context.signInWallRequired ??= signInWallRequired
   context.setOperatorGateNotice ??= () => undefined
   const code = ts.transpileModule(`globalThis.result = (${expression});`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
@@ -2222,7 +2223,6 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     input: 'What did they just say?',
     DEMO: null,
     DEFAULT_ASK_CAVEMAN: false,
-    ssoDismissed: false,
     auth: { status: { signedIn: true, configured: false, enforced: false } },
     ASK_MEMORY_IDLE_MS: 60_000,
     lastTurnAtRef: ref(0),

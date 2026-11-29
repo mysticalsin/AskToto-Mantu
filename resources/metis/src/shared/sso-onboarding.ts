@@ -1,10 +1,10 @@
-/** Exclusive SSO onboarding: wall, close, skip, and which window is main. */
+/** Exclusive SSO onboarding: the sign-in wall, and which window is main. */
 
 export const SIGN_IN_TO_ENABLE = 'Sign in to enable'
 
 export type MicrosoftAuth = 'signedOut' | 'skipped' | 'signedIn'
 
-/** After Skip, account surfaces explain the gap and do not start a Microsoft connection. */
+/** A stored skip is not a Microsoft session. Account surfaces name the gap and do not connect. */
 export interface SkippedAccountSurface {
   label: typeof SIGN_IN_TO_ENABLE
   offerConnect: false
@@ -23,112 +23,14 @@ export interface SignInWallFacts {
   enforced?: boolean
   signedIn?: boolean
   microsoftAuth?: MicrosoftAuth
-  /** Close left the wall for this launch. It does not sign the person in. */
+  /** Ignored. A dismiss flag must not drop the wall. */
   dismissed?: boolean
 }
 
-/** The exclusive sign-in wall stays up only for a signed-out seat that has not dismissed or skipped it. */
+/** The wall stays up for a signed-out seat whenever sign-in is configured or enforced. */
 export function signInWallRequired(input: SignInWallFacts): boolean {
-  if (input.dismissed || input.signedIn) return false
-  if (input.microsoftAuth === 'skipped' || input.microsoftAuth === 'signedIn') return false
+  if (input.signedIn === true) return false
   return Boolean(input.configured || input.enforced)
-}
-
-/** Close always leaves the wall. It does not record a skip and it does not clear only the reset confirm. */
-export function signInCloseAction(): { leaveWall: true; microsoftAuth: 'signedOut' } {
-  return { leaveWall: true, microsoftAuth: 'signedOut' }
-}
-
-export function signInSkipAction(
-  name: string
-):
-  | { ok: true; leaveWall: true; microsoftAuth: 'skipped'; name: string }
-  | { ok: false; leaveWall: false; error: string } {
-  const trimmed = name.trim()
-  if (!trimmed) return { ok: false, leaveWall: false, error: 'Name is required.' }
-  return { ok: true, leaveWall: true, microsoftAuth: 'skipped', name: trimmed }
-}
-
-/**
- * Settings write for a seat already stored as skipped. The display name is stored on profile.name.
- * Other profile fields stay. This does not finish onboarding and does not open Microsoft.
- */
-export function skippedAuthSettingsPatch<T extends { name: string }>(
-  profile: T,
-  name: string
-):
-  | { ok: true; patch: { microsoftAuth: 'skipped'; profile: T } }
-  | { ok: false; error: string } {
-  const action = signInSkipAction(name)
-  if (!action.ok) return { ok: false, error: action.error }
-  return {
-    ok: true,
-    patch: {
-      microsoftAuth: 'skipped',
-      profile: { ...profile, name: action.name }
-    }
-  }
-}
-
-/** Ready's finish write. Nothing else may ride along while the seat is still signed out. */
-export const SKIPPED_ONBOARDING_COMPLETION_KEYS = [
-  'onboardingDone',
-  'onboardingDoneAt',
-  'recordingConsent',
-  'mode'
-] as const
-
-/**
- * After Skip, requireAuth() is still false because there is no Microsoft session.
- * The Ready screen may persist only its own finish keys. A skipped seat is not signed in,
- * and this patch cannot change microsoftAuth, the profile, or any other setting.
- */
-export function skippedSeatOnboardingCompletionPatch(
-  microsoftAuth: string | undefined,
-  patch: unknown
-):
-  | {
-      ok: true
-      patch: {
-        onboardingDone: true
-        onboardingDoneAt?: number
-        recordingConsent?: boolean
-        mode?: string
-      }
-    }
-  | { ok: false } {
-  if (microsoftAuth !== 'skipped') return { ok: false }
-  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return { ok: false }
-  const record = patch as Record<string, unknown>
-  const keys = Object.keys(record)
-  if (
-    keys.length === 0 ||
-    keys.some((key) => !(SKIPPED_ONBOARDING_COMPLETION_KEYS as readonly string[]).includes(key))
-  ) {
-    return { ok: false }
-  }
-  if (record.onboardingDone !== true) return { ok: false }
-  const next: {
-    onboardingDone: true
-    onboardingDoneAt?: number
-    recordingConsent?: boolean
-    mode?: string
-  } = { onboardingDone: true }
-  if ('onboardingDoneAt' in record) {
-    const at = record.onboardingDoneAt
-    if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return { ok: false }
-    next.onboardingDoneAt = at
-  }
-  if ('recordingConsent' in record) {
-    if (typeof record.recordingConsent !== 'boolean') return { ok: false }
-    next.recordingConsent = record.recordingConsent
-  }
-  if ('mode' in record) {
-    const mode = record.mode
-    if (typeof mode !== 'string' || mode.trim().length === 0 || mode.length > 60) return { ok: false }
-    next.mode = mode
-  }
-  return { ok: true, patch: next }
 }
 
 /**
@@ -191,7 +93,9 @@ export function bindExclusiveMainWindow(input: ExclusiveMainWindowFacts): Exclus
     isExclusiveOnboardingRendererUrl(input.senderUrl) &&
     input.hostWindowId !== null
   const already =
-    exclusive && input.registeredWindowId === input.hostWindowId && input.registeredContentsId === input.senderContentsId
+    exclusive &&
+    input.registeredWindowId === input.hostWindowId &&
+    input.registeredContentsId === input.senderContentsId
   if (!exclusive || already) return 'keep'
   return 'adopt'
 }
