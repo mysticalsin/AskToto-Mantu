@@ -5,6 +5,7 @@ import {
   isListenSessionLive,
   listenPhaseReducer,
   projectListenPublicState,
+  projectListenView,
   telemetryPatch,
   type ListenPhaseAction,
   type ListenSessionState
@@ -385,6 +386,28 @@ describe('listen phase reducer', () => {
       epoch: 3,
       admitted: true
     })
+  })
+
+  it('publishes a worker crash on the view and clears that flag on the next start', () => {
+    const crashed = listenPhaseReducer(session({ phase: 'capturing', admitted: true, ready: true, epoch: 2 }), {
+      type: 'WORKER_CRASH',
+      error: 'decode worker crashed'
+    })
+    const patched = listenPhaseReducer(crashed, {
+      type: 'PATCH_TELEMETRY',
+      patch: { loading: false, error: 'decode worker crashed' }
+    })
+    const staleView = { phase: 'capturing' as const, listening: true, crashed: false, error: null }
+    expect(projectListenView(staleView, patched).crashed).toBe(true)
+    const restarted = listenPhaseReducer(patched, {
+      type: 'START_REQUEST',
+      epoch: 5,
+      startedAt: 50,
+      startToken: token,
+      error: null,
+      recognizerStatus: null
+    })
+    expect(projectListenView({ ...staleView, crashed: true }, restarted).crashed).toBe(false)
   })
 
   it('builds a telemetry patch only for fields the view actually changed', () => {
