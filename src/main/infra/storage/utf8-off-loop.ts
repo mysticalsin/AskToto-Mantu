@@ -6,15 +6,21 @@ const CHUNK = 8_192
 /** A run of setImmediate stays in the check phase, so timers and I/O see it as one stall. */
 const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
+let resumedAt = 0
 
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
+  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && resumedAt !== 0 && now - resumedAt >= 6)
+    console.log('sync-turn', (now - resumedAt).toFixed(2), new Error().stack?.split('\n').slice(2, 4).join(' << '))
+  const resume = (): void => {
+    resumedAt = performance.now()
+  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(resolve, 0))
+    return new Promise((resolve) => setTimeout(() => { resume(); resolve() }, 0))
   }
-  return new Promise((resolve) => setImmediate(resolve))
+  return new Promise((resolve) => setImmediate(() => { resume(); resolve() }))
 }
 
 function yieldNow(): Promise<void> {
@@ -233,10 +239,10 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
           const end = textEnd(piece, index)
           flat.push(piece.slice(index, end))
           index = end
-          if (flat.length % 8 === 0) await yieldNow()
+          if (flat.length % 2 === 0) await yieldNow()
         }
       }
-      if (flat.length % 8 === 0) await yieldNow()
+      if (flat.length % 2 === 0) await yieldNow()
     }
   }
   let level = flat
@@ -244,7 +250,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
       next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
-      if (next.length % 16 === 0) await yieldNow()
+      if (next.length % 4 === 0) await yieldNow()
     }
     level = next
     await yieldNow()
@@ -269,7 +275,7 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
       marked.add(index - 1)
       marked.add(index)
     }
-    if (index % 8 === 7) await yieldNow()
+    if (index % 2 === 1) await yieldNow()
   }
   if (size !== text.length) return text
   const hash = digest.digest('hex')
