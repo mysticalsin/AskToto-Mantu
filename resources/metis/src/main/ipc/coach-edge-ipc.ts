@@ -49,7 +49,7 @@ const acceptedHeight = (payload: unknown): number | undefined => {
 }
 
 export function registerCoachEdgeIpc(deps: {
-  ipcMain: Pick<IpcMain, 'handle'>
+  ipcMain: Pick<IpcMain, 'handle'> & { removeHandler?: (channel: string) => void }
   authorizeSender: AuthorizeSender
   /** Where the person asked Métis to show; without it the coach keeps its old display (primary, then where it is). */
   display?: {
@@ -149,6 +149,7 @@ export function registerCoachEdgeIpc(deps: {
   // "Show Métis on" changed, or the chosen display came or went: the edge handle follows to that display's right edge.
   deps.display?.onChange(() => place(lastOpen))
 
+  deps.ipcMain.removeHandler?.(COACH_EDGE_IPC)
   deps.ipcMain.handle(COACH_EDGE_IPC, (event: IpcMainInvokeEvent, op: unknown, payload: unknown) => {
     if (op === 'state') {
       deps.authorizeSender(event as unknown as SenderEventLike, {

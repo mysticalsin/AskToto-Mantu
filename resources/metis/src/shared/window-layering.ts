@@ -13,6 +13,8 @@
  * With the user's setting OFF the window is capturable on purpose. Hidden worker windows are never composited.
  */
 
+import { assertDistinctScreenSaverLevels } from './right-edge-ownership'
+
 export type NativeWindowId =
   | 'overlay'
   | 'intelligence'
@@ -41,6 +43,11 @@ export interface NativeWindowPolicy {
    */
   contentProtection: 'follows-setting' | 'always' | 'none-never-shown'
   alwaysOnTop: AlwaysOnTopLevel
+  /**
+   * Z-order inside `alwaysOnTop`. Higher draws above. Null when the window is not always on top.
+   * Screen-saver windows must not share a number: two windows at the same level are a tie (T1131-024).
+   */
+  relativeLevel: number | null
   /** With the setting ON can this window show in Métis's own captures or in a screen share or recording? */
   appearsInCaptureWhenProtected: false
   /** With the setting OFF (the user's explicit choice) it can. Never composited windows cannot at all. */
@@ -54,6 +61,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: 'screen-saver',
+    relativeLevel: 0,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -63,6 +71,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: null,
+    relativeLevel: null,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -72,6 +81,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: 'floating',
+    relativeLevel: 0,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -82,6 +92,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'always',
     alwaysOnTop: 'screen-saver',
+    relativeLevel: 1,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: false
   },
@@ -92,6 +103,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: null,
+    relativeLevel: null,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -102,16 +114,18 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: null,
+    relativeLevel: null,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
   {
-    // G97: the connector confirm window. Above the overlay (same level, opened later), hidden from capture by the setting.
+    // G97: connector confirm sits above the coach (relativeLevel 3) and follows the capture setting.
     id: 'connector-confirm',
     site: { module: 'windows/connector-confirm-window', variable: 'win' },
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: 'screen-saver',
+    relativeLevel: 3,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -121,6 +135,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'follows-setting',
     alwaysOnTop: 'screen-saver',
+    relativeLevel: 2,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -132,6 +147,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: true,
     contentProtection: 'always',
     alwaysOnTop: 'screen-saver',
+    relativeLevel: 4,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: false
   },
@@ -141,6 +157,7 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: false,
     contentProtection: 'none-never-shown',
     alwaysOnTop: null,
+    relativeLevel: null,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: false
   },
@@ -150,10 +167,13 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     composited: false,
     contentProtection: 'none-never-shown',
     alwaysOnTop: null,
+    relativeLevel: null,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: false
   }
 ] as const
+
+assertDistinctScreenSaverLevels(NATIVE_WINDOW_MATRIX)
 
 export type UiSurfaceId =
   | 'overlay-bar'
@@ -175,8 +195,9 @@ export type UiSurfaceId =
  * Which native window draws each UI surface. Everything the user sees on the bar, the sidecar, the panels, the
  * confirm card, the task cards, the voice pill and screen marks is drawn inside the one overlay window, so it
  * inherits that window's protection and level. Screen marks are the exception: they are drawn in the
- * separate click-through annotation window (G43). A future window must be added to NATIVE_WINDOW_MATRIX first, or the
- * creation-site contract test fails.
+ * separate click-through annotation window (G43). The coach is the display's right-edge window and the sidecar
+ * stays on the overlay; they do not share a screen-saver relativeLevel (T1108-013). A future window must be added
+ * to NATIVE_WINDOW_MATRIX first, or the creation-site contract test fails.
  */
 export const UI_SURFACE_HOST: Readonly<Record<UiSurfaceId, NativeWindowId>> = {
   'overlay-bar': 'overlay',

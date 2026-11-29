@@ -271,6 +271,7 @@ import {
 } from './island/overlay-surface'
 import { createOverlayRevealLog, type OverlayTransitionCause } from './island/overlay-reveal-log'
 import { OVERLAY_REST_BACKGROUND, SETTINGS_WINDOW_MIN, settingsContentHeight } from '@shared/settings-bounds'
+import { windowPolicy } from '@shared/window-layering'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { createRightEdgeSession } from './island/right-edge-session'
@@ -627,6 +628,7 @@ import { isJournalCorruptionBlocked } from './brain/corrections'
 import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { homeHandlesActivate, openHome, syncHomeAfterSettings } from './features/home'
+import { syncCoachContentProtection } from './windows/coach-capture'
 import {
   writeIndex as writeBrainIndex,
   writeGraph as writeBrainGraph,
@@ -2998,11 +3000,9 @@ function currentOverlayAppWindow(transparent = overlayWindowTransparent): Return
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
   try {
-    w.setAlwaysOnTop(true, 'screen-saver')
+    w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
     pinWindowOnAllWorkspaces(w)
-  } catch {
-    /* headless / already destroyed */
-  }
+  } catch { /* headless / already destroyed */ }
 }
 
 function createWindow(targetDisplay?: Electron.Display): void {
@@ -4108,7 +4108,7 @@ function restoreBarWidth(): void {
   applyOverlayChrome({ type: 'reveal' })
   applyHideClickThrough()
   try {
-    win.setAlwaysOnTop(true, 'screen-saver')
+    win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
   } catch {
     /* headless */
   }
@@ -5505,7 +5505,7 @@ function registerIpc(): void {
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-      syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
+      syncHomeAfterSettings(); syncCoachContentProtection() // G51: Home and the live coach
       registerShortcuts()
       rebuildTrayMenu()
     }
@@ -5941,7 +5941,7 @@ function registerIpc(): void {
     }
     win?.setContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-    syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
+    syncHomeAfterSettings(); syncCoachContentProtection() // G51: Home and the live coach
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
