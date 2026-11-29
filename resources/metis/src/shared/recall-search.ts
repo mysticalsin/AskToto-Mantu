@@ -6,10 +6,13 @@ export const RECALL_SEARCH_MAX_CHARS = 200
 export const RECALL_SEARCH_MAX_TERMS = 16
 export const RECALL_SEARCH_RESULT_CAP = 25
 
-/** recall:search's answer: the best matches, and how many meetings matched in all. */
+/** recall:search's answer: the best matches, and how many meetings matched in all.
+ *  `authRequired` means the search was refused because the caller is signed out. That is not a confirmed
+ *  empty library: a caller must not settle "no past meeting" from it. */
 export interface RecallSearchResult {
   hits: RecallHit[]
   total: number
+  authRequired?: boolean
 }
 
 /** The note under capped search results, or null when every match is shown. */

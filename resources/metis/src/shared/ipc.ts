@@ -198,8 +198,7 @@ export const IPC = {
   importJobRemove: 'import-audio:job:remove',
   importAudioProgress: 'import-audio:progress',
   importAssetsProgress: 'import-assets:progress',
-  // Private channels used only by the sandboxed hidden decoder window. They are never bridged to the
-  // interactive overlay preload.
+  // Private channels for the sandboxed hidden decoder. Never bridged to the overlay preload.
   importDecoderChunk: 'import-decoder:chunk',
   importDecoderComplete: 'import-decoder:complete',
   importDecoderFailed: 'import-decoder:failed',
@@ -213,6 +212,7 @@ export const IPC = {
   openBrainForClaude: 'brain:open-for-claude',
   recallList: 'recall:list',
   recallSearch: 'recall:search',
+  memoryPartitionChanged: 'memory:partition-changed',
   historySettled: 'history:settled',
   historyTransition: 'history:transition',
   recallOpen: 'recall:open',

@@ -468,6 +468,7 @@ const api = {
   openBrainForClaude: (): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke(IPC.openBrainForClaude),
   recallList: (trace?: HistoryTrace): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, trace),
   recallSearch: (q: string): Promise<RecallSearchResult> => ipcRenderer.invoke(IPC.recallSearch, q),
+  onMemoryPartitionChanged: (cb: () => void): Unsub => sub(IPC.memoryPartitionChanged, cb),
   recallOpen: (file: string): Promise<string> => ipcRenderer.invoke(IPC.recallOpen, file),
   recallRead: (file: string): Promise<RecallReadResult> => ipcRenderer.invoke(IPC.recallRead, file),
   // An explicit recallRead/recallOpen downloading one cloud-only meeting: hydrating, then done or failed.

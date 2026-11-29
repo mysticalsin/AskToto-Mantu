@@ -17,6 +17,7 @@ import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import type { FileClass } from './infra/storage/gateway'
 import { getSettings } from './store'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import { coachPastFromRecall, isUnreadableRecallRow } from '@shared/coach-recall'
 import {
   RECALL_SEARCH_MAX_CHARS,
   RECALL_SEARCH_MAX_TERMS,
@@ -332,6 +333,9 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
   for (const r of read) {
     if (!r) continue
     const { sum, text } = r
+    // A locked, not-downloaded, or unavailable row has an empty body and a status title
+    // ("Locked — acme"). The title bonus would publish that label as if it were recall text.
+    if (isUnreadableRecallRow(sum)) continue
     // Strip the frontmatter block before scoring/snippeting so boilerplate keys (type, source,
     // status, etc.) don't manufacture hits or snippets for terms that never appear in the actual
     // recap/transcript body (mirrors the delimiter the frontmatter() helper already uses).
@@ -353,7 +357,10 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
       .slice(start, start + 200)
       .replace(/\s+/g, ' ')
       .trim()
-    hits.push({ ...sum, snippet, score })
+    const hit = { ...sum, snippet, score }
+    // A title-only hit whose label is a stub is not a prior, even if the row was not flagged.
+    if (!snippet && coachPastFromRecall({ hits: [hit] }) === null) continue
+    hits.push(hit)
   }
   return { hits: hits.sort((a, b) => b.score - a.score).slice(0, RECALL_SEARCH_RESULT_CAP), total: hits.length }
 }

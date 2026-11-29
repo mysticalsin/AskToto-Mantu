@@ -192,7 +192,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     ipcMain,
     authorizeSender,
     display: displayTarget,
-    sessionGeneration: authSessionGeneration
+    sessionGeneration: authSessionGeneration,
+    signedIn: () => authStatus().signedIn
   })
   // The timer has to run before anyone asks, so the production brief is built now.
   if (!deps.brief) {

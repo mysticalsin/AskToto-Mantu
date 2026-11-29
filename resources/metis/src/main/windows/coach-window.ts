@@ -49,3 +49,8 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
   else void coachWin.loadFile(opts.file)
   return coachWin
 }
+
+/** Destroy the coach window. Electron still emits `closed`. A missing window is a no-op. */
+export function destroyCoachWindow(win: BrowserWindow | null): void {
+  if (win && !win.isDestroyed()) win.destroy()
+}

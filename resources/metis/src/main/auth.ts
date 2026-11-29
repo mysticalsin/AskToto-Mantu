@@ -315,6 +315,9 @@ let session: Session | null = null
 let loaded = false
 let loadedForUserData: string | null = null
 let speechAuthSessionEpoch = 0
+/** Profile replacement only. Sign-out, expiry and quit advance `speechAuthSessionEpoch` and leave this alone. */
+let profileBoundaryEpoch = 0
+export const authProfileBoundary = (): number => profileBoundaryEpoch
 let speechAuthLeaseController: SpeechAuthLeaseController
 let suspendedSpeechAuthProfilePath: string | null = null
 
@@ -342,6 +345,7 @@ export function observeSpeechAuthSettings(
 }
 
 export function resetSpeechAuthProfile(): void {
+  profileBoundaryEpoch += 1
   invalidateSpeechAuthLease()
   suspendedSpeechAuthProfilePath = app.getPath('userData')
   session = null
@@ -358,6 +362,7 @@ export function resetSpeechAuthProfile(): void {
 /** Call after the profile archive/path switch has completed. This releases the pre-archive reload
  * suspension so the next boundary can read only the new profile's session file. */
 export function completeSpeechAuthProfileReset(): void {
+  profileBoundaryEpoch += 1
   suspendedSpeechAuthProfilePath = null
   session = null
   loaded = false
@@ -381,13 +386,8 @@ let sessionClearedHandler: (() => void) | null = null
 
 /**
  * Register main's teardown for "the session is gone" (index.ts's revokePrivilegedSurface). auth.ts must
- * not import window/engine modules, so the teardown is injected rather than reached for.
- *
- * It hangs off clearSession() rather than the sign-out IPC handler because the handler is only one of
- * the ways a session ends: the max-age eviction in loadSession/authStatus and the background
- * re-validation sweep (expiry, or an admin revoking the seat) clear it with no user action and no IPC
- * call at all. Anything privileged that outlives a single call — the background screen pre-analysis
- * engine, the Intelligence dashboard window — must die on every one of those, not just the remembered one.
+ * not import window modules, so the teardown is injected. It hangs off clearSession(), which also covers
+ * max-age eviction and the re-validation sweep, not only the sign-out IPC handler.
  */
 export function setSessionClearedHandler(fn: () => void): void {
   sessionClearedHandler = fn
