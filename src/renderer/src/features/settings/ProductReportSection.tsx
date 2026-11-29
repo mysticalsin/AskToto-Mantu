@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { Bug } from 'lucide-react'
 import appPackage from '../../../../../package.json'
-import { canSendReport, operatorReportIntakeUrl, sendProductReport, type ProductReportKind } from '@shared/product-report'
+import {
+  canSendReport,
+  operatorReportIntakeUrl,
+  sendProductReport,
+  type ProductReportKind
+} from '@shared/product-report'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import { primaryBtnStyle } from './ProductConnections'
@@ -51,7 +56,11 @@ export function ProductReportSection({ operatorUrl }: { operatorUrl?: string }):
 
   return (
     <div className="text-left">
-      <Section title="Report a problem or idea" desc="A bug includes a short diagnostic. A feature request does not." icon={Bug}>
+      <Section
+        title="Report a problem or idea"
+        desc="A bug includes a short diagnostic. A feature request does not."
+        icon={Bug}
+      >
         <div className="flex flex-col gap-2">
           <div className="flex gap-2">
             <label className="flex items-center gap-1.5 text-[12px] text-[color:var(--cl-foreground)]">
@@ -90,7 +99,12 @@ export function ProductReportSection({ operatorUrl }: { operatorUrl?: string }):
             className={'w-full ' + ctl}
             aria-label="Optional note"
           />
-          <button type="button" onClick={() => void send()} disabled={!ready || sending} className={primaryBtnStyle + ' w-fit'}>
+          <button
+            type="button"
+            onClick={() => void send()}
+            disabled={!ready || sending}
+            className={primaryBtnStyle + ' w-fit'}
+          >
             {sending ? 'Sending…' : 'Send'}
           </button>
           {status ? (

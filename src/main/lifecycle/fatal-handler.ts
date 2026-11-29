@@ -1,3 +1,6 @@
+import { app } from 'electron'
+import { resolveOperatorBaseUrl } from '@shared/operator'
+import { getSettings } from '../store'
 import type { QuitTrace } from './quit-trace'
 import { crashDialogButtons, decideCrashRestart, deliverCrashReport } from './crash-fallback'
 
@@ -16,7 +19,7 @@ type FatalDialogOptions = {
 export function createFatalHandler(deps: {
   quitTrace: QuitTrace
   platform: string
-  crashesInWindow?: number | (() => number)
+  crashesInWindow?: number | (() => number | Promise<number>)
   appVersion?: string | (() => string)
   operatorUrl?: string | null | (() => string | null | undefined)
   isOrphanScreenSourcesRejection(error: unknown, platform: string): boolean
@@ -29,7 +32,7 @@ export function createFatalHandler(deps: {
 
   async function showFatalDialog(traceDuringQuit: boolean): Promise<void> {
     try {
-      const crashes = typeof deps.crashesInWindow === 'function' ? deps.crashesInWindow() : (deps.crashesInWindow ?? 1)
+      const crashes = crashCountSync(deps.crashesInWindow)
       const decision = decideCrashRestart({ crashesInWindow: crashes })
       const choice = crashDialogButtons(decision)
       const dialogOpts: FatalDialogOptions = {
@@ -63,8 +66,8 @@ export function createFatalHandler(deps: {
     const detail = error instanceof Error ? error.stack || error.message : String(error)
     deps.persistCrash(kind, detail, error instanceof Error ? error.message : String(error))
     const errorName = error instanceof Error ? error.name : 'Error'
-    const configured = typeof deps.operatorUrl === 'function' ? deps.operatorUrl() : deps.operatorUrl
-    const version = typeof deps.appVersion === 'function' ? deps.appVersion() : deps.appVersion
+    const configured = readOperatorUrl(deps.operatorUrl)
+    const version = readAppVersion(deps.appVersion)
     void deliverCrashReport({
       version: version || 'app',
       os: deps.platform,
@@ -84,4 +87,35 @@ export function createFatalHandler(deps: {
   }
 
   return { onFatal }
+}
+
+function crashCountSync(given: number | (() => number | Promise<number>) | undefined): number {
+  if (typeof given === 'function') {
+    try {
+      const value = given()
+      return typeof value === 'number' ? value : 1
+    } catch {
+      return 1
+    }
+  }
+  if (typeof given === 'number') return given
+  return 1
+}
+
+function readAppVersion(given: string | (() => string) | undefined): string {
+  if (typeof given === 'function') return given()
+  if (typeof given === 'string') return given
+  return typeof app?.getVersion === 'function' ? app.getVersion() : 'app'
+}
+
+function readOperatorUrl(
+  given: string | null | (() => string | null | undefined) | undefined
+): string | null | undefined {
+  if (typeof given === 'function') return given()
+  if (given !== undefined) return given
+  try {
+    return resolveOperatorBaseUrl(getSettings())
+  } catch {
+    return undefined
+  }
 }

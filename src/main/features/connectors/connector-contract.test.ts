@@ -129,10 +129,13 @@ describe('connector catalog <-> handler contract', () => {
         }
         if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
         if (payload.method === 'tools/list') {
-          return new Response(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'get_file_contents' }] } }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' }
-          })
+          return new Response(
+            JSON.stringify({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'get_file_contents' }] } }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' }
+            }
+          )
         }
         return new Response('{}', { status: 500 })
       }) as typeof fetch

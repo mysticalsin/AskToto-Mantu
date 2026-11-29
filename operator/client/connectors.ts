@@ -141,7 +141,11 @@ async function runTest(): Promise<void> {
       host.appendChild(result)
     }
   }
-  var res = await api('/v1/admin/integrations/test', { kind: kind, credential: fields.credential, config: fields.config })
+  var res = await api('/v1/admin/integrations/test', {
+    kind: kind,
+    credential: fields.credential,
+    config: fields.config
+  })
   if (generation !== testGeneration) return
   setSaveEnabled(!!res && res.health === 'connected')
   if (result) result.textContent = resultText(res)

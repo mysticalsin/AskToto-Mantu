@@ -27,8 +27,7 @@ const exec = promisify(execFile)
 const IS_WIN = process.platform === 'win32'
 /** `where` on Windows (validated Windows directory + System32, so a planted SystemRoot or a cwd
  *  `where.exe` cannot be hijacked — consistent with cli.ts), `which` on macOS/Linux. */
-const locateCmd = (): string =>
-  IS_WIN ? windowsUnderRoot(['System32', 'where.exe']) : 'which'
+const locateCmd = (): string => (IS_WIN ? windowsUnderRoot(['System32', 'where.exe']) : 'which')
 
 /** The python.org per-user Windows installer never places python.exe directly in
  *  %LOCALAPPDATA%\Programs\Python — only in a version-numbered subfolder underneath it (e.g.

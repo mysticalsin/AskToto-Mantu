@@ -118,9 +118,7 @@ describe('windowsUnderRoot', () => {
   })
 
   it('refuses a planted root when the loader has no answer', () => {
-    expect(windowsUnderRoot(['System32', 'tar.exe'], planted, home, [])).toBe(
-      'C:\\Windows\\System32\\tar.exe'
-    )
+    expect(windowsUnderRoot(['System32', 'tar.exe'], planted, home, [])).toBe('C:\\Windows\\System32\\tar.exe')
   })
 
   it('returns the directory itself when no segments are asked for', () => {
