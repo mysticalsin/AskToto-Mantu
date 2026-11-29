@@ -94,7 +94,7 @@ describe('cloud-stt egress contract', () => {
 
   it('names every cloud-stt connection host in the egress host table', () => {
     const hosts = connectionHosts()
-    expect(hosts).toEqual(['gateway.ai.cloudflare.com', 'stt-rt.soniox.com'])
+    expect(hosts).toEqual(['gateway.ai.cloudflare.com'])
     for (const host of hosts) {
       const row = tableRow(doc, host)
       expect(row, host).toEqual(expect.stringMatching(/Direct, not via Operator/))
@@ -102,7 +102,7 @@ describe('cloud-stt egress contract', () => {
       expect(row, host).toEqual(expect.stringMatching(/On-device engine/))
     }
     expect(tableRow(doc, 'gateway.ai.cloudflare.com')).toEqual(expect.stringMatching(/Nova-3 direct token/))
-    expect(tableRow(doc, 'stt-rt.soniox.com')).toEqual(expect.stringMatching(/Speech engine Soniox/))
+    expect(tableRow(doc, 'stt-rt.soniox.com')).toBeUndefined()
     expect(doc).toContain('Transcript source')
     expect(doc).toContain('direct-token')
     expect(doc).toContain('16 kHz linear PCM')
@@ -115,8 +115,17 @@ describe('cloud-stt egress contract', () => {
 
   it('still refuses a direct socket that an admin allowlist omits', () => {
     const session = readModuleSource(HERE, './live-session').text
-    expect(session).toMatch(/this\.assertEgressAllowed\(url\)/)
-    expect(session).toMatch(/this\.assertEgressAllowed\(creds\.wsUrl\)/)
+    const adapter = readModuleSource(HERE, './adapter').text
+    expect(adapter).toContain('wss://gateway.ai.cloudflare.com/')
+    expect(session).toMatch(/creds\.provider !== 'cloudflare-nova3'/)
+    expect(session).toMatch(/buildNova3GatewayWsUrl\(/)
+    const checked = session.indexOf('this.assertEgressAllowed(url)')
+    const opened = session.indexOf('new this.Ws(url')
+    expect(checked).toBeGreaterThan(-1)
+    expect(opened).toBeGreaterThan(checked)
+    expect(session.match(/new this\.Ws\(/g)).toEqual(['new this.Ws('])
+    expect(session).not.toContain('creds.wsUrl')
     expect(session).toMatch(/hostAllowed\(host, this\.opts\.egressAllowlist \?\? null\)/)
+    expect(session).toMatch(/throw new CloudSttEgressError\(\)/)
   })
 })
