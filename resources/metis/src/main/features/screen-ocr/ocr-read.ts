@@ -82,8 +82,29 @@ export interface OcrReadDeps {
   fallback: (image: string, mode: OcrMode) => Promise<OcrReadResult | null>
 }
 
+export interface OcrServeReport {
+  engine: 'rust' | 'system' | 'unset'
+  reason: 'rust' | 'load' | 'gate' | 'unloaded' | 'fallback'
+}
+
+/** Which engine produced this read. A loaded addon that did not produce the text is a fallback. */
+export function reportServedEngine(reading: OcrReadResult | null, status: OcrEngineStatus): OcrServeReport {
+  if (reading?.engine === 'system' && status.engine === 'rust') {
+    return { engine: 'system', reason: 'fallback' }
+  }
+  if (reading?.engine === 'rust' || reading?.engine === 'system') {
+    return { engine: reading.engine, reason: status.reason }
+  }
+  if (status.engine === 'rust' || status.engine === 'system') {
+    return { engine: status.engine, reason: status.reason }
+  }
+  return { engine: 'unset', reason: status.reason }
+}
+
 export interface OcrReader {
   ocrRead(image: string, mode: OcrMode): Promise<OcrReadResult | null>
+  /** Load the addon, if the gate allows, and record which engine is active. Does not read an image. */
+  probe(): OcrEngineStatus
   status(): OcrEngineStatus
 }
 
@@ -160,6 +181,15 @@ export function createOcrRead(deps: OcrReadDeps): OcrReader {
     }
   }
 
+  const probe = (): OcrEngineStatus => {
+    if (!deps.enabled) {
+      status = { engine: 'system', reason: 'gate' }
+      return status
+    }
+    status = ensure() ? { engine: 'rust', reason: 'rust' } : { engine: 'system', reason: 'load' }
+    return status
+  }
+
   return {
     ocrRead(image, mode) {
       const run = chain.then(() => readOnce(image, mode))
@@ -169,6 +199,7 @@ export function createOcrRead(deps: OcrReadDeps): OcrReader {
       )
       return run
     },
+    probe,
     status: () => status
   }
 }
