@@ -660,8 +660,9 @@ export class CloudSttLiveSession {
       }
     }
     this.finishGracefulClose({ timedOut: true })
-    this.signalClosed()
-    this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
+    try {
+      this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
+    } finally { this.signalClosed() }
   }
 
   private finishGracefulClose(result: CloudSttLiveStopResult): void {

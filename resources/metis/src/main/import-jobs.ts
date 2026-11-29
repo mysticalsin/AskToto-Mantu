@@ -189,16 +189,6 @@ export class ImportJobManager {
   private loaded = false
   private readonly maxConcurrent: number
 
-  private get durableJobs(): Map<string, ImportJob> { return this.retention.durableJobs }
-  private get heldJobIds(): string[] { return this.retention.heldJobIds }
-  private set heldJobIds(value: string[]) { this.retention.heldJobIds = value }
-  private get policyHeldJobIds(): string[] { return this.retention.policyHeldJobIds }
-  private set policyHeldJobIds(value: string[]) { this.retention.policyHeldJobIds = value }
-  private get inventoryOverflow(): boolean { return this.retention.inventoryOverflow }
-  private set inventoryOverflow(value: boolean) { this.retention.inventoryOverflow = value }
-  private get policyHoldOverflow(): boolean { return this.retention.policyHoldOverflow }
-  private set policyHoldOverflow(value: boolean) { this.retention.policyHoldOverflow = value }
-
   constructor(private readonly deps: ImportJobManagerDeps) {
     const n = deps.concurrency ?? MAX_CONCURRENT_DECODES
     this.maxConcurrent = Number.isFinite(n) && n > 0 ? Math.min(1, Math.floor(n)) : 1
@@ -305,36 +295,28 @@ export class ImportJobManager {
     this.stopSpeakerAttempt(jobId)
     job.state = 'cancelled'
     job.error = undefined
-    await this.persist(job)
-    await this.removeCheckpoint(job.jobId)
-    await this.deps.onCancel?.(jobId)
-    this.takePcm(jobId)
-    await this.releaseDecodeSlot(jobId)
-    if (!this.decodeSlotIds.has(jobId) && !this.retainedPcmConsumerIds.has(jobId)) {
-      this.retireAttempt(jobId, attempt)
+    let persisted = false
+    try {
+      await this.persist(job)
+      persisted = true
+    } finally {
+      if (this.jobs.get(jobId) === job && job.state === 'cancelled') {
+        if (!persisted) this.deps.onChange?.(copy(job))
+        await this.removeCheckpoint(job.jobId)
+        await this.deps.onCancel?.(jobId)
+        await this.releaseTerminal(jobId, attempt, opts.pump === false ? 'no' : 'always')
+      }
     }
-    if (this.activeJobIds.has(jobId)) {
-      this.activeJobIds.delete(jobId)
-      this.maybeIdle()
-    }
-    // cancelAll() passes pump:false so draining one job can't promote the next queued job into
-    // 'decoding' before the loop has cancelled it too; it pumps once itself after everything is terminal.
-    if (opts.pump !== false) await this.pump()
   }
 
-  /** Drops a terminal job. A failed store delete stays in memory so the card can be dismissed again. */
+  /** Drops a terminal job, including one that exists only as a held checkpoint. */
   async remove(jobId: string): Promise<void> {
     const job = this.jobs.get(jobId)
-    if (!job && this.heldJobIds.includes(jobId)) {
-      await this.deps.store.remove(jobId)
-      this.heldJobIds = this.heldJobIds.filter((id) => id !== jobId)
-      this.policyHeldJobIds = this.policyHeldJobIds.filter((id) => id !== jobId)
-      return
-    }
-    if (!job) throw new Error('Import job not found.')
-    if (!terminal(job.state)) throw new Error('Only a finished, failed, or cancelled import can be dismissed.')
+    if (job && !terminal(job.state)) throw new Error('Only a finished, failed, or cancelled import can be dismissed.')
+    if (!job && !this.retention.heldJobIds.includes(jobId)) throw new Error('Import job not found.')
     await this.deps.store.remove(jobId)
     this.jobs.delete(jobId)
+    this.retention.forget(jobId)
   }
 
   /** Sign-out: cancel every job with pumping suppressed, then pump once after all are terminal. */
@@ -536,6 +518,8 @@ export class ImportJobManager {
       let readyToFinalize = false
       try {
         readyToFinalize = await this.consumeVadPcm(job, attempt)
+      } catch (error) {
+        if (!terminal(job.state)) await this.fail(job, message(error))
       } finally {
         // consumeVadPcm's stack (and its whole-recording PCM) has unwound before another decoder may
         // allocate. Cancellation/failure requests that arrived mid-ASR intentionally waited here.
@@ -673,13 +657,10 @@ export class ImportJobManager {
       this.activeJobIds.add(jobId)
       const attempt = this.createAttempt(job)
       job.state = 'decoding'
-      await this.persist(job)
-      if (await this.stopIfPolicyHeld(job)) continue
-      if (!this.attemptAccepts(attempt)) continue
       try {
-        // A high-tier policy can release optional model memory before the decoder begins. Treat a
-        // rejected policy step like any other pre-decode failure so the durable job gets an error and
-        // its decoder slot is reclaimed instead of remaining indefinitely in "decoding".
+        await this.persist(job)
+        if (await this.stopIfPolicyHeld(job)) continue
+        if (!this.attemptAccepts(attempt)) continue
         await this.deps.onDecodeAdmission?.(copy(job), memory)
       } catch (error) {
         if (this.isCurrentDecodeAttempt(job, attempt)) await this.fail(job, message(error))
@@ -708,17 +689,30 @@ export class ImportJobManager {
     this.stopSpeakerAttempt(job.jobId)
     job.state = 'failed'
     job.error = error || 'Import failed.'
-    await this.persist(job)
-    this.takePcm(job.jobId)
-    await this.releaseDecodeSlot(job.jobId)
-    if (!this.decodeSlotIds.has(job.jobId) && !this.retainedPcmConsumerIds.has(job.jobId)) {
-      this.retireAttempt(job.jobId, attempt)
+    let persisted = false
+    try {
+      await this.persist(job)
+      persisted = true
+    } finally {
+      if (this.jobs.get(job.jobId) === job) {
+        if (!persisted && job.state === 'failed') this.deps.onChange?.(copy(job))
+        await this.releaseTerminal(job.jobId, attempt, 'active')
+      }
     }
-    if (this.activeJobIds.has(job.jobId)) {
-      this.activeJobIds.delete(job.jobId)
-      await this.pump()
-      this.maybeIdle()
-    }
+  }
+
+  /** Hands back the decode slot even when the terminal checkpoint could not be written. */
+  private async releaseTerminal(
+    jobId: string,
+    attempt: SpeakerAttemptState | undefined,
+    pump: 'active' | 'always' | 'no'
+  ): Promise<void> {
+    this.takePcm(jobId)
+    await this.releaseDecodeSlot(jobId)
+    if (!this.decodeSlotIds.has(jobId) && !this.retainedPcmConsumerIds.has(jobId)) this.retireAttempt(jobId, attempt)
+    const active = this.activeJobIds.delete(jobId)
+    if (pump === 'always' || (pump === 'active' && active)) await this.pump()
+    if (active) this.maybeIdle()
   }
 
   /** Whisper / Intelligence idle: no admitted recording and no leftover ASR/recap work. */

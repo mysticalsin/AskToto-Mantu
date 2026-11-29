@@ -791,16 +791,18 @@ import {
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
+  pushCloudSttPcm,
   startCloudSttLive,
   stopCloudSttLive,
-  pushCloudSttPcm,
   updateCloudSttLiveLanguage
 } from './cloud-stt/live-session'
-import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from './cloud-stt/session-replacement'
+import { createCloudSttIpcLifecycle } from './cloud-stt/ipc-lifecycle'
+import { cloudSttRequestBelongsToOwner } from './cloud-stt/session-replacement'
 import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
-import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
+import { scheduleOnboardingExitWakeup } from './infra/scheduler/onboarding-exit-wakeup'
+import { createCompletedOnboardingExitFallback } from './onboarding-exit-fallback'
 
 import {
   resetLanguageFollow as resetImportLanguageFollow,
@@ -1149,7 +1151,7 @@ let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let openFeedbackReporter = (): void => {}
 let audioSelfTest = false // the arm is a setup self-test (a tone, nothing recorded), not a meeting
-const speechCaptureGrants = new SpeechCaptureGrantRegistry()
+const speechCaptureGrants = new SpeechCaptureGrantRegistry(onAudioArmedChanged)
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
   isAuthenticated: requireAuth,
@@ -1229,6 +1231,13 @@ function setCloudSttIpcOwner(owner: CloudSttIpcOwner | null): void {
   rebuildTrayMenu()
 }
 
+const cloudSttIpc = createCloudSttIpcLifecycle<CloudSttIpcOwner>({
+  getOwner: () => cloudSttIpcOwner,
+  setOwner: setCloudSttIpcOwner,
+  startLive: startCloudSttLive,
+  stopLive: stopCloudSttLive
+})
+
 /** Only the renderer that opened the current live-STT session may receive its tail callbacks. */
 function isCurrentCloudSttOwner(owner: CloudSttIpcOwner, sender: { id: number; isDestroyed: () => boolean }): boolean {
   return cloudSttIpcOwner === owner && isCurrentCloudSttSender(win, owner.webContentsId, sender)
@@ -1245,8 +1254,7 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   }
   if (!shouldClearCloudSttIpcOwner(cloudSttIpcOwner?.webContentsId, owner)) return
   cloudSttIpcGeneration += 1
-  setCloudSttIpcOwner(null)
-  void stopCloudSttLive()
+  cloudSttIpc.invalidate()
 }
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
@@ -1285,13 +1293,16 @@ function bindMeetingPhaseSideEffects(): void {
   })
 }
 
+function onAudioArmedChanged(): void {
+  if (!audioSelfTest) {
+    speechPackCaptureRevision += 1
+    queueMicrotask(() => speechPackDesktop?.refresh())
+  }
+  queueMicrotask(() => rebuildTrayMenu())
+}
+
 function setAudioArmed(on: boolean): void {
-  const audioArmed = speechCaptureGrants.isArmed()
   speechCaptureGrants.setArmed(on)
-  if (audioArmed === on) return
-  // A setup self-test is not a meeting: it must not pause a download or change the capture identity.
-  if (!audioSelfTest) { speechPackCaptureRevision += 1; speechPackDesktop?.refresh() }
-  rebuildTrayMenu()
 }
 
 function presenterState(): PresenterState {
@@ -2560,7 +2571,6 @@ let bootWorkGate: BootWork | null = null
 /** Consumed by the next transparent window created when Act 6 finishes. Never persisted. */
 let postOnboardingDestination: 'answer' | 'settings' = 'answer'
 const ONBOARDING_EXIT_FALLBACK_MS = 5_000
-let completedOnboardingExitFallback: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> } | null = null
 
 function leaveExclusiveOsFullscreen(w: BrowserWindow): void {
   try {
@@ -2938,48 +2948,32 @@ function exitExclusiveOnboardingStage(): void {
   applyOverlaySurfaceChrome()
 }
 
-/** Cancel only the fallback owned by this exact onboarding window. */
-function clearCompletedOnboardingExitFallback(overlay?: BrowserWindow): void {
-  const fallback = completedOnboardingExitFallback
-  if (!fallback || (overlay && fallback.overlay !== overlay)) return
-  clearTimeout(fallback.timer)
-  completedOnboardingExitFallback = null
-}
-
 /**
  * `settings:set` replies before the renderer can send onboarding:exit. If that renderer wedges after
  * its durable save, finish the already-authorized opaque-to-transparent handoff from main instead of
- * leaving a completed setup screen frozen forever. Never run this recovery around live audio or STT.
+ * leaving a completed setup screen frozen forever. Live capture defers the recovery until it stops.
  */
-function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
-  clearCompletedOnboardingExitFallback()
-  let fallback!: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> }
-  const timer = setTimeout(() => {
-    if (completedOnboardingExitFallback !== fallback) return
-    completedOnboardingExitFallback = null
-    const listeningActive = isMeetingListening()
-    const audioArmed = speechCaptureGrants.isArmed()
-    if (
-      !shouldRecoverCompletedOnboardingExit({
-        sameOverlay: win === overlay,
-        overlayDestroyed: overlay.isDestroyed(),
-        onboardingLive: onboardingExclusiveLive(),
-        overlayTransparent: overlayWindowTransparent,
-        listeningActive,
-        audioArmed,
-        cloudSttActive: cloudSttIpcOwner !== null
-      })
-    )
-      return
-    postOnboardingDestination = 'answer'
-    mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
-    auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
-    exitExclusiveOnboardingStage()
-  }, ONBOARDING_EXIT_FALLBACK_MS)
-  fallback = { overlay, timer }
-  completedOnboardingExitFallback = fallback
-  timer.unref?.()
-}
+const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboardingExitFallback } =
+  createCompletedOnboardingExitFallback<BrowserWindow, ReturnType<typeof setTimeout>>({
+    schedule: scheduleOnboardingExitWakeup,
+    cancel: clearTimeout,
+    delayMs: ONBOARDING_EXIT_FALLBACK_MS,
+    readState: (overlay) => ({
+      sameOverlay: win === overlay,
+      overlayDestroyed: overlay.isDestroyed(),
+      onboardingLive: onboardingExclusiveLive(),
+      overlayTransparent: overlayWindowTransparent,
+      listeningActive: isMeetingListening(),
+      audioArmed: speechCaptureGrants.isArmed(),
+      cloudSttActive: cloudSttIpcOwner !== null
+    }),
+    recover: () => {
+      postOnboardingDestination = 'answer'
+      mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
+      auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
+      exitExclusiveOnboardingStage()
+    }
+  })
 
 /** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
 function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
@@ -6975,81 +6969,76 @@ function registerIpc(): void {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Not signed in', code: 'AUTH' }
     const p = (payload ?? {}) as {
-      provider?: string
       asrLanguage?: string
       pinnedLang?: string | null
-      profileName?: string
       meetingId?: string
       captureId?: string
     }
-    const settings = getSettings()
-    const profile = resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {})
-    // Provider authority is settings/profile only: the renderer cannot redirect live audio via `payload.provider`.
-    // M2-0412: the fleet policy's `stt` entry narrows this at session start only; live sessions are never rewritten.
-    const provider = resolveCloudSttStartProvider(getActiveModelPolicy(settings), profile, settings.cloudSttProvider)
     // An opaque capture id scopes delayed force-stops to its session; keep the bound modest (renderer IPC input).
     const captureId =
       typeof p.captureId === 'string' && p.captureId.length > 0 && p.captureId.length <= 128 ? p.captureId : undefined
-    const owner: CloudSttIpcOwner = { webContentsId: e.sender.id, generation: ++cloudSttIpcGeneration, captureId }
-    setCloudSttIpcOwner(owner)
-    // A fresh start is an explicit replacement, not a graceful end of the prior capture.
-    const result = await replaceCloudSttSessionIfCurrent({
-      stop: () => stopCloudSttLive(),
-      isCurrent: () => isCurrentCloudSttOwner(owner, e.sender),
+    let startedProvider: ReturnType<typeof resolveCloudSttStartProvider> | undefined
+    const result = await cloudSttIpc.start({
+      createOwner: () => ({ webContentsId: e.sender.id, generation: ++cloudSttIpcGeneration, captureId }),
+      isCurrent: (owner) => isCurrentCloudSttOwner(owner, e.sender),
       stale: () => ({ ok: false as const, error: 'Cloud speech session was replaced.', code: 'STALE' }),
-      start: () =>
-        startCloudSttLive(
-          {
-            provider,
-            asrLanguage: p.asrLanguage ?? settings.asrLanguage,
-            pinnedLang: p.pinnedLang,
-            profile: { name: settings.profile?.name, role: settings.profile?.role },
-            meetingId: p.meetingId,
-            captureId,
-            managedProfile: legacyDirectTokenGated(settings),
-            cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-            cloudflareBaseUrl: settings.cloudflareBaseUrl,
-            cloudflareAccountId: settings.cloudflareAccountId,
-            gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
-            egressAllowlist: getEgressAllowlist()
-          },
-          {
-            onFinal: (line) => {
-              if (!isCurrentCloudSttOwner(owner, e.sender)) return
-              e.sender.send(IPC.cloudSttFinal, line)
-            },
-            onInterim: (channel, text) => {
-              if (!isCurrentCloudSttOwner(owner, e.sender)) return
-              e.sender.send(IPC.cloudSttInterim, { channel, text })
-            },
-            onError: (message, info) => {
-              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttError, { message, ...info })
-            },
-            onTrackRecovered: (channel) => {
-              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
-            }
-          }
+      // Read after any graceful flush, so a waiting start does not open with a revoked owner or stale settings.
+      liveOpts: () => {
+        const settings = getSettings()
+        const profile = resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {})
+        // Provider authority is settings/profile only: the renderer cannot redirect live audio.
+        // M2-0412: the fleet policy's `stt` entry narrows this at session start only.
+        // Live sessions are never rewritten.
+        const provider = resolveCloudSttStartProvider(
+          getActiveModelPolicy(settings),
+          profile,
+          settings.cloudSttProvider
         )
+        startedProvider = provider
+        return {
+          provider,
+          asrLanguage: p.asrLanguage ?? settings.asrLanguage,
+          pinnedLang: p.pinnedLang,
+          profile: { name: settings.profile?.name, role: settings.profile?.role },
+          meetingId: p.meetingId,
+          captureId,
+          managedProfile: legacyDirectTokenGated(settings),
+          cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+          cloudflareBaseUrl: settings.cloudflareBaseUrl,
+          cloudflareAccountId: settings.cloudflareAccountId,
+          gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
+          egressAllowlist: getEgressAllowlist()
+        }
+      },
+      handlers: (isCurrent) => ({
+        onFinal: (line) => {
+          if (!isCurrent()) return
+          e.sender.send(IPC.cloudSttFinal, line)
+        },
+        onInterim: (channel, text) => {
+          if (!isCurrent()) return
+          e.sender.send(IPC.cloudSttInterim, { channel, text })
+        },
+        onError: (message, info) => {
+          if (isCurrent()) e.sender.send(IPC.cloudSttError, { message, ...info })
+        },
+        onTrackRecovered: (channel) => {
+          if (isCurrent()) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
+        }
+      })
     })
-    if (!result.ok && cloudSttIpcOwner === owner) {
-      setCloudSttIpcOwner(null)
-    }
-    return cloudSttStartAcknowledgement(result, provider)
+    return cloudSttStartAcknowledgement(result, startedProvider)
   })
   ipcMain.handle(IPC.cloudSttStop, async (e, payload: unknown) => {
     assertMainWindow(e)
+    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
+    if (cloudSttIpc.cancelWaitingStart(e.sender.id, p.captureId)) return { timedOut: false }
     const owner = cloudSttIpcOwner
     if (!owner || !isCurrentCloudSttOwner(owner, e.sender)) return { timedOut: false }
-    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
     // A stale renderer continuation must never stop a newer cloud session in the same window. Legacy
     // unscoped stops remain accepted only for a legacy owner that was started without an identity.
     if (!cloudSttRequestBelongsToOwner(owner.captureId, p.captureId)) return { timedOut: false }
-    const force = p.force === true
-    const result = await stopCloudSttLive({ graceful: !force, timeoutMs: 5_000 })
-    if (cloudSttIpcOwner === owner) {
-      setCloudSttIpcOwner(null)
-    }
-    return result
+    return cloudSttIpc.stop(owner, p.force === true)
   })
   ipcMain.handle(IPC.cloudSttPush, (e, payload: unknown) => {
     assertMainWindow(e)
@@ -7104,10 +7093,10 @@ function registerIpc(): void {
     logProvisioningFailure: (error) => mainLog.warn('[localModels:ensure] provisioning failed:', error),
     auditAsrTransfer: () => auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })
   })
-  ipcMain.handle(IPC.asrModelRemove, (e) => {
+  ipcMain.handle(IPC.asrModelRemove, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false }
-    removeHighTierAsrModel()
+    await removeHighTierAsrModel()
     auditLog('asr.model.removed', {})
     return { ok: true }
   })

@@ -19,7 +19,7 @@ export interface ConversationMemoryRefs {
   /** The Ask turn waiting for its answer, keyed by run id. */
   pendingUser: MutableRefObject<{ id: string; q: string } | null>
   /** G49: the conversation mode (one persisted thread each) and the composer the thread is bound to. */
-  persist: { mode: string; input: string; setInput: (text: string) => void }
+  persist: { mode: string; input: string; setInput: (text: string) => void; owner?: string | null }
 }
 
 export interface ConversationMemory {
@@ -53,8 +53,16 @@ export function useConversationMemory(
     history,
     lastTurnAt,
     memoryEnabled: askFollowUpMemory === true,
-    persistEnabled: askSaveConversations === true
+    persistEnabled: askSaveConversations === true,
+    owner: persist.owner
   })
+  useEffect(() => {
+    if (persist.owner === undefined) return
+    history.current = []
+    copilotHistory.current = []
+    lastTurnAt.current = 0
+    pendingUser.current = null
+  }, [persist.owner])
   const suggestAnswer = suggest.answer
   // The latest card and dismiss handler, read when a report arrives; the subscription itself is made once.
   const latest = useRef(suggest)

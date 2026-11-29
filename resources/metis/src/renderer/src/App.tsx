@@ -102,7 +102,7 @@ import { useRevokedMeetingSave } from './lib/revoked-meeting-save'
 import { initialSettingsTabFromLaunch, initialViewFromLaunch, type OpenTab } from './lib/app-launch'
 import { afterMeetingCoachEnabled } from './lib/after-meeting-coach'
 import { coldCallSummarySelected, reviewModeFor, useMeetingRunMode } from './lib/mode-summary-gate'
-import { useRecoveredDraftCount } from './lib/recovered-draft-count'
+import { rendererOwnerKey, useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO } from './lib/app-demo'
 import {
   bookMeetingsAsk,
@@ -423,10 +423,8 @@ export function App(): JSX.Element {
   const MAX_SAVE_RETRIES = 5
   const [updateReady, setUpdateReady] = useState<UpdateReadyState>({ open: false })
   const [newMeetingToast, setNewMeetingToast] = useState(false)
-  const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(
-    auth.status?.signedIn,
-    settings?.profile?.name
-  )
+  const ownerKey = rendererOwnerKey(auth.status, settings)
+  const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(ownerKey)
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
 
 
@@ -842,7 +840,7 @@ export function App(): JSX.Element {
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
     setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
-    setFocusSignal, openSettings, setOperatorGateNotice
+    setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
   })
   const { factCheck, answerNow, whatNext, spotlightRef, onQuickAction } = useQuickActions({
     ask, suggest, listen, settings, input, setInput, setView, setCollapsed, setCaptureError,

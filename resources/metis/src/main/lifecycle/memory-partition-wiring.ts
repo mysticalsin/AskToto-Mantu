@@ -2,6 +2,7 @@ import { app, webContents } from 'electron'
 import { IPC } from '@shared/ipc'
 import { authSessionGeneration, authStatus, requireAuth, sessionTenant } from '../auth'
 import { ownerRecordStore } from '../credential-account-switch'
+import { purgeDecryptedTemps } from '../decrypted-temps'
 import { clearHistoryReadCache } from '../history-read'
 import { resetDustConversation } from '../llm/dust'
 import { auditLog } from '../logger'
@@ -28,6 +29,7 @@ export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['
       resetDustConversation()
       clearHistoryReadCache()
       publishMemoryPartitionChanged()
+      void purgeDecryptedTemps()
     }
   })
   void partitions.activate() // a restored session resolves its partition before the first read
