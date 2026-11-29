@@ -571,8 +571,8 @@ export function App(): JSX.Element {
   }, [settings?.overlayOpacity])
 
   // Keep live transcript access separate from the listening/mode lifecycle so speech never resets its timer.
-  const autosaveLinesRef = useRef(listen.lines)
-  autosaveLinesRef.current = listen.lines
+  const autosaveLinesRef = useRef(listen.getLines())
+  autosaveLinesRef.current = listen.getLines()
   useEffect(() => {
     if (!listen.listening) return
     return startDraftAutosave({
@@ -599,7 +599,7 @@ export function App(): JSX.Element {
     const startedAt = meetingStartRef.current
     const id = String(startedAt)
     if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return
-    const lines = [...listen.lines]
+    const lines = [...listen.getLines()]
     const action = recapPersistAction(a, liveRecapTargetRef.current, id)
     // Same redundancy + in-flight guards as the auto-save effect — without them a double-click (or a
     // Save tapped while autosave is mid-IPC) writes the meeting twice under two paths.
@@ -651,7 +651,7 @@ export function App(): JSX.Element {
     setSaveError(null)
     setSaveAttempts(0)
     setSaveGaveUp(false)
-  }, [ask.answer, listen.lines, meetingRunMode])
+  }, [ask.answer, listen.lines, listen.getLines, meetingRunMode])
 
   // auto-save the meeting to the OneDrive folder once the review notes finish.
   // Depend on primitives, not the answer object, so stream deltas don't re-trigger the effect.
@@ -714,7 +714,7 @@ export function App(): JSX.Element {
     if (savedRef.current === id || meetingSaveGateRef.current.isActive(id) || claimedSavesRef.current.has(id)) return
 
     const startedAt = meetingStartRef.current
-    const lines = [...listen.lines]
+    const lines = [...listen.getLines()]
     const title = defaultMeetingTitle(lines, meetingRunMode())
 
     const doSave = async (): Promise<string | null> => {
@@ -1083,7 +1083,7 @@ export function App(): JSX.Element {
     if (action === 'none') return
     const tx = listen.text()
     if (action === 'save') {
-      if (tx.trim()) void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')
+      if (tx.trim()) void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')
       return
     }
     if (!tx.trim()) {
@@ -1102,12 +1102,12 @@ export function App(): JSX.Element {
       ask.clear()
       // No recap: save now through the live saver so a keyless Done keeps the meeting. Idempotent via
       // savedRef; the leave-path saver cannot delete what Disregard throws away.
-      void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
+      void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')?.then(markSaved)
       return
     }
     // M2-0430: save when the drain completes, before the recap, so History does not wait on a model.
     // The same live saver pins savedPath; the later recap write updates that file.
-    void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
+    void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')?.then(markSaved)
     setRecapSkipped(false)
     // Prefer mode:'summary' (base tier, local-eligible) when Métis Local should win; 'recap' is think tier, out of
     // local scope. Import already picks summary when local.
@@ -1143,7 +1143,7 @@ export function App(): JSX.Element {
   }, [
     listen.listening, listen.crashed,
     listen.text,
-    listen.lines,
+    listen.lines, listen.getLines,
     ask.run,
     ask.clear,
     settings?.providerReady,
@@ -1302,7 +1302,7 @@ export function App(): JSX.Element {
         if (started > 0) await window.toto.preserveDraftTranscript(started).catch(() => ({ ok: false }))
       }
       if (discardedMeetingRef.current === ownerId) return
-      const lines = retiring ? retiring.readLines() : [...listen.lines]
+      const lines = retiring ? retiring.readLines() : [...listen.getLines()]
       if (!lines.length) {
         const pendingPath = savingPromiseRef.current ? await savingPromiseRef.current : null
         if (!pendingPath) await preserveDraft()
@@ -1355,7 +1355,7 @@ export function App(): JSX.Element {
         setRecapSaveError(result.outcome.value.error || 'Could not save the generated summary.')
       }
     },
-    [listen.lines, savedPath, saveMeetingNow]
+    [listen.lines, listen.getLines, savedPath, saveMeetingNow]
   )
   const persistAndRetireLiveMeeting = useCallback(
     async (snapshot: AnswerState | null, maxAttempts?: number, retiring?: RetiringMeeting): Promise<void> => {

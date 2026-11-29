@@ -1079,7 +1079,7 @@ export const BaseSettingsSchema = z.object({
   // backfill/reconciliation loop; team files are namespaced in the ingest index so they never collide with
   // the user's own meetings (or another member's file of the same name).
   teamTranscriptFolders: z.array(z.string()).default([]),
-  autoSaveTranscripts: z.boolean().default(false),
+  autoSaveTranscripts: z.boolean().default(true),
   launchAtLogin: z.boolean().default(false),
   onboardingDone: z.boolean().default(false),
   /** A stored skipped value loads as signedOut. The enum value stays so an old profile still parses. */
@@ -1571,7 +1571,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showLiveTranscript: false,
   meetingsFolder: '',
   teamTranscriptFolders: [],
-  autoSaveTranscripts: false,
+  autoSaveTranscripts: true,
   launchAtLogin: false,
   onboardingDone: false,
   microsoftAuth: 'signedOut',
