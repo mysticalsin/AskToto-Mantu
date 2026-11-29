@@ -7,8 +7,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { cpus, totalmem } from 'node:os'
-import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
+import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
+import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 
 const SAMPLE_RATE = 16_000
@@ -174,18 +175,21 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         return String(rec.getResult(stream)?.text ?? '').trim()
       }
       const level = rmsOf(samples)
-      const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
-      withTail.set(samples)
+      // Gate before the tail pad. A pad of zeros would look like a quiet bed and skip a loud one.
+      // A quiet bed returns the same buffer, so clean windows stay byte-identical into the decoder.
+      const prepared = applyAsrNoiseFront(samples)
+      const withTail = new Float32Array(prepared.length + TAIL_PAD_SAMPLES)
+      withTail.set(prepared)
       let text = await decode(withTail)
       if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
         // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
-        const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
-        padded.set(samples)
+        const padded = new Float32Array(prepared.length + RETRY_PAD_SAMPLES)
+        padded.set(prepared)
         text = await decode(padded)
       }
       if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
         for (const seconds of HEAD_TRIMS_SEC) {
-          const trimmed = samples.subarray(Math.round(SAMPLE_RATE * seconds))
+          const trimmed = prepared.subarray(Math.round(SAMPLE_RATE * seconds))
           const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
           padded.set(trimmed)
           text = await decode(padded)
