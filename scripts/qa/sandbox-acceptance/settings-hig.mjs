@@ -35,9 +35,9 @@ export const HIG_SEED_SETTINGS = Object.freeze({
   customBaseUrl: 'https://qa-endpoint.example.invalid/v1'
 })
 
-/** A plain, reversible preference in Settings > Privacy (default off) that nothing else reads at launch. */
+/** A plain, reversible preference on Settings > Account (default off) that nothing else reads at launch. */
 export const TOGGLE = Object.freeze({
-  tabId: 'privacy',
+  tabId: 'profile',
   label: 'Carry context into follow-up questions',
   key: 'askFollowUpMemory'
 })
@@ -286,7 +286,7 @@ export async function toggleAppliesWithoutSave(session, ctx) {
   } catch {
     return {
       status: 'NOT_SUPPORTED',
-      reason: `this build has no "${TOGGLE.label}" switch in Settings > Privacy`,
+      reason: `this build has no "${TOGGLE.label}" switch in Settings > Account`,
       evidence: { tab: TOGGLE.tabId }
     }
   }

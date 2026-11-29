@@ -30,13 +30,16 @@ export function OverlayChromePicker({
   placement,
   locked,
   onChange,
-  copy = OVERLAY_LAYOUT_COPY
+  copy = OVERLAY_LAYOUT_COPY,
+  captions = true
 }: {
   value: unknown
   placement: OverlayPlacement
   locked: boolean
   onChange: (id: OverlayLayout) => void
   copy?: Record<OverlayLayout, { title: string; desc: string }>
+  /** Onboarding keeps the card captions. Settings passes false. */
+  captions?: boolean
 }): JSX.Element {
   const layouts = allowedOverlayLayouts(placement)
   const parsedLayout = parseOverlayLayout(value)
@@ -82,14 +85,16 @@ export function OverlayChromePicker({
               {copy[id].title}
               {id === 'hide' ? <span className="overlay-chrome-card__default">Default</span> : null}
             </span>
-            <span className="overlay-chrome-card__desc">{copy[id].desc}</span>
+            {captions ? <span className="overlay-chrome-card__desc">{copy[id].desc}</span> : null}
           </button>
         )
       })}
       </div>
-      <p aria-live="polite" className="mt-2 mb-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        {placement === 'right-edge' ? 'Bar is available only at Top center.' : 'Choose how Métis rests at the top center.'}
-      </p>
+      {captions ? (
+        <p aria-live="polite" className="mt-2 mb-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          {placement === 'right-edge' ? 'Bar is available only at Top center.' : 'Choose how Métis rests at the top center.'}
+        </p>
+      ) : null}
     </div>
   )
 }
