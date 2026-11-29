@@ -58,7 +58,7 @@ describe('native windows follow the layering and capture matrix (R038)', () => {
       // A literal level, or the one named constant the capture HUD takes its level from.
       const level = [
         ...src.matchAll(
-          new RegExp(`\\b${v}\\??\\.setAlwaysOnTop\\(true, (?:'(\\w[\\w-]*)'|(HUD_ALWAYS_ON_TOP_LEVEL))\\)`, 'g')
+          new RegExp(`\\b${v}\\??\\.setAlwaysOnTop\\(\\s*true,\\s*(?:'(\\w[\\w-]*)'|(HUD_ALWAYS_ON_TOP_LEVEL))`, 'g')
         )
       ].map((m) => (m[2] ? HUD_ALWAYS_ON_TOP_LEVEL : m[1]))
       const hasAlwaysOnTopOption = /alwaysOnTop:\s*true/.test(options)
@@ -79,15 +79,23 @@ describe('native windows follow the layering and capture matrix (R038)', () => {
 
   it('the overlay takes the screen-saver level and the one content-protection decision', () => {
     const index = sources.get('index') as string
-    expect(index).toMatch(/w\.setAlwaysOnTop\(true, 'screen-saver'\)/)
-    expect(index).toMatch(/win\.setAlwaysOnTop\(true, 'screen-saver'\)/)
+    expect(index).toMatch(/w\.setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('overlay'\)\.relativeLevel/)
+    expect(index).toMatch(/win\.setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('overlay'\)\.relativeLevel/)
     expect(index).toMatch(/win\.setContentProtection\(contentProtectionOn\(\)\)/)
   })
 
   it('the annotation window is protected unconditionally and takes the matrix level', () => {
     const src = sources.get('windows/annotation-window') as string
     expect(src).toMatch(/win\.setContentProtection\(true\)/)
-    expect(src).toMatch(/win\.setAlwaysOnTop\(true, 'screen-saver'\)/)
+    expect(src).toMatch(/win\.setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('annotation'\)\.relativeLevel/)
+  })
+
+  it('every always-on-top window passes the matrix relativeLevel (T1131-024)', () => {
+    for (const row of NATIVE_WINDOW_MATRIX.filter((item) => item.alwaysOnTop !== null)) {
+      const src = sources.get(row.site.module) as string
+      expect(src, row.id).toMatch(new RegExp(`windowPolicy\\('${row.id}'\\)\\.relativeLevel`))
+      expect(row.relativeLevel, row.id).toEqual(expect.any(Number))
+    }
   })
 
   it('the Intelligence dashboard and the permission helper take the same setting, not a literal', () => {
@@ -102,7 +110,9 @@ describe('native windows follow the layering and capture matrix (R038)', () => {
   it('the dictation capture HUD is protected unconditionally and takes the screen-saver level', () => {
     const src = sources.get('windows/dictation-hud-window') as string
     expect(src).toMatch(/created\.setContentProtection\(true\)/)
-    expect(src).toMatch(/created\.setAlwaysOnTop\(true, HUD_ALWAYS_ON_TOP_LEVEL\)/)
+    expect(src).toMatch(
+      /created\.setAlwaysOnTop\(\s*true,\s*HUD_ALWAYS_ON_TOP_LEVEL,\s*windowPolicy\('dictation-hud'\)\.relativeLevel/
+    )
     expect(HUD_ALWAYS_ON_TOP_LEVEL).toBe('screen-saver')
     const row = NATIVE_WINDOW_MATRIX.find((w) => w.id === 'dictation-hud')
     expect(row).toMatchObject({ composited: true, contentProtection: 'always', alwaysOnTop: HUD_ALWAYS_ON_TOP_LEVEL })
