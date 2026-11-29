@@ -8,6 +8,7 @@ const root = join(__dirname, '..')
 const read = (rel: string, kind = 'tsx'): string => readFileSync(join(root, `${rel}.${kind}`), 'utf8')
 
 const demo = read('components/OnboardingDemoScene')
+const footerLib = read('lib/onboarding-demo-footer', 'ts')
 const experience = read('components/OnboardingExperience')
 const picker = read('components/OverlayPlacementPicker')
 const settings = read('features/settings/SettingsRoot')
@@ -25,9 +26,10 @@ describe('HAM-MET-001 OB-FOOT shared footer', () => {
   it('OB-FOOT-1 every part offers Previous, Replay the step, and Next', () => {
     expect(demo).not.toContain('beat === 0 ?')
     expect(demo).not.toContain('OB-FOOT later beats')
-    expect(strip).toContain('Previous')
-    expect(strip).toContain('Replay the step')
-    expect(strip).toMatch(/>\s*Next\s*</)
+    expect(strip).toContain('<OnboardingDemoFooter')
+    expect(footerLib).toContain("'Previous'")
+    expect(footerLib).toContain("'Replay the step'")
+    expect(footerLib).toContain("'Next'")
   })
 
   it('OB-FOOT-2 the strip has no Pause demo, Set me up, or second control group', () => {

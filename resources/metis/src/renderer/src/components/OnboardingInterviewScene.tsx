@@ -28,15 +28,20 @@ export function useInterviewAvailability(): { available: boolean; view: Intervie
   const [view, setView] = useState<InterviewView | null>(null)
   useEffect(() => {
     let live = true
-    void window.toto.onboardingInterview
-      ?.load()
+    const stop = (): void => {
+      live = false
+    }
+    const load = window.toto?.onboardingInterview?.load
+    // A stand-in bridge can be truthy and still have no load. Calling it throws in this effect and
+    // React unmounts the tour, which is what blanked the step in the browser smoke.
+    if (typeof load !== 'function') return stop
+    void Promise.resolve()
+      .then(() => load())
       .then((result) => {
         if (live && result.ok) setView(result.view)
       })
       .catch(() => undefined)
-    return () => {
-      live = false
-    }
+    return stop
   }, [])
   return { available: view !== null, view }
 }
