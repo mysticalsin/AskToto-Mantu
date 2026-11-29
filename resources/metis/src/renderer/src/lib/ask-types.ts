@@ -27,11 +27,9 @@ export interface AnswerState {
   // AND still carry the trust chip (previously the chip only showed when label was the literal string
   // 'Viewed screen', which overwrote — and so could never coexist with — the user's actual question).
   usedScreen?: boolean
-  // True when this answer ASKED for the screen fast path and main reported it had no screen context left
-  // to inject (MQA-180: the description expired, focus moved, or Private View went on between the ask and
-  // the send — routine on a Retry / "Go deeper" replay, which re-sends the intent flag minutes later).
-  // The badge above is already cleared by then; this is what lets the UI say WHY, instead of degrading
-  // silently — the same contract the live capture path holds for a failed capture.
+  // True only when this answer ASKED to see the screen and main reported nothing was attached (MQA-180).
+  // A typed or spoken question never asks, so a false verdict on it is not a miss (MF-102): the
+  // re-capture banner must not appear on a question that never captured.
   screenMissed?: boolean
   outputIntent?: 'direct' | 'ambient'
   // True only for AMBIENT auto-suggestions (req.mode === 'suggest'). Marks the card as auto-answer.
@@ -85,4 +83,18 @@ export interface AskRequest {
   // Screen fast-path: answer using main's pre-analyzed, on-device screen context instead of a fresh capture.
   // A boolean intent only — main injects the actual description from its own cache (see screen-preprocess.ts).
   wantsScreenContext?: boolean
+}
+
+/**
+ * Stream-meta screen flags. A miss is only a miss when this ask asked to see the screen
+ * (vision, or wantsScreenContext), the same question as askedForScreen in the main process.
+ * Anything other than a real boolean (absent, null, blank) is no verdict: the optimistic flag stands.
+ */
+export function screenFlagsFromMeta(
+  usedScreen: boolean | undefined,
+  req: { mode?: string; wantsScreenContext?: boolean } | null | undefined
+): { usedScreen: boolean; screenMissed: boolean } | undefined {
+  if (typeof usedScreen !== 'boolean') return undefined
+  const asked = req?.mode === 'vision' || req?.wantsScreenContext === true
+  return { usedScreen, screenMissed: asked && !usedScreen }
 }

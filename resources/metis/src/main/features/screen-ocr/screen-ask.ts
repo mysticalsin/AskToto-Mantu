@@ -136,3 +136,17 @@ export function createScreenTextMemory(opts: { now?: () => number; ttlMs?: numbe
     }
   }
 }
+
+/** True when this ask itself asked to see the screen (vision, or wantsScreenContext). A typed question does not. */
+export function askedForScreen(req: { mode?: string; wantsScreenContext?: boolean }): boolean {
+  return req.mode === 'vision' || req.wantsScreenContext === true
+}
+
+/**
+ * What follow-up may report to `ambient || followUp`. `false` is a miss (the ask asked, nothing attached).
+ * Nothing attached to a question that did not ask is `undefined`: no verdict, not a capture failure.
+ */
+export function followUpVerdict(attached: boolean, asked: boolean): boolean | undefined {
+  if (attached) return true
+  return asked ? false : undefined
+}
