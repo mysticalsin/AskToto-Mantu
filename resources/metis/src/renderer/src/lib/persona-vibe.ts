@@ -1,7 +1,7 @@
 /**
  * Act 4 (Vibe) — onboarding mode picker. One entry per built-in mode
- * (`BUILTIN_MODE_LABELS` / `CONVERSATION_MODES`). Each "changes" line is grounded
- * in `DEFAULT_MODE_PROMPTS` (persona-vibe.test.ts).
+ * (`BUILTIN_MODE_LABELS` / `CONVERSATION_MODES`). A card shows the label and the
+ * short vibe. Mode behaviour stays in `DEFAULT_MODE_PROMPTS` (persona-vibe.test.ts).
  *
  * OnboardingPersonaId still names the four retired ids. The frozen persona card's
  * icon map is a record of that union, and that file cannot change.
@@ -20,39 +20,33 @@ export interface PersonaVibe {
   id: OnboardingPersonaId
   label: string
   vibe: string
-  changes: string
 }
 
 export const ONBOARDING_PERSONAS: readonly PersonaVibe[] = [
   {
     id: 'general',
     label: 'General',
-    vibe: 'The sharp generalist',
-    changes: 'Every meeting, every topic: answers first, no padding.'
+    vibe: 'The sharp generalist'
   },
   {
     id: 'meeting',
     label: 'Meeting',
-    vibe: 'Keep the room honest',
-    changes: 'Tracks decisions, owners, and the number that forces a call.'
+    vibe: 'Keep the room honest'
   },
   {
     id: 'sales',
     label: 'Sales',
-    vibe: 'Closer instincts',
-    changes: 'Names the objection as it lands and pushes every call toward a concrete next step.'
+    vibe: 'Closer instincts'
   },
   {
     id: 'cold-call',
     label: 'Cold call',
-    vibe: 'Open, then earn the next',
-    changes: 'Earn the next 10 seconds, handle the objection, ask for a booked meeting.'
+    vibe: 'Open, then earn the next'
   },
   {
     id: 'interview',
     label: 'Interview',
-    vibe: 'Your side of the table',
-    changes: 'Writes the spoken answer in the first sentence, first person.'
+    vibe: 'Your side of the table'
   }
 ] as const
 
