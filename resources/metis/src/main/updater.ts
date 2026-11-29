@@ -25,6 +25,7 @@ import { isNewerVersion } from './update/version-compare'
 // %APPDATA%/asktoto/logs/main.log. That redirect is a module-load side effect, so a module that reaches
 // the electron-log singleton without loading logger.ts silently writes into the real user's log.
 import { mainLog as log } from './logger'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { IPC, type UpdateCheckResult } from '@shared/ipc'
 import { showQuietNotification } from './quiet-output'
 import { readTrustedAdminManaged } from './win-security'
@@ -274,6 +275,9 @@ let lifecycle: UpdateLifecycleState = { phase: 'idle' }
 const stateListeners = new Set<(state: UpdateLifecycleState) => void>()
 let offeredVersion: string | undefined
 let stopIdlePoll: (() => void) | null = null
+/** The 6h recheck. will-quit clears it, and so does stopUpdaterForQuit, because app.exit() skips will-quit. */
+let updaterRecheck: ReturnType<typeof setInterval> | null = null
+let releaseUpdaterQuit: (() => void) | null = null
 let activeDownload: Promise<unknown> | null = null
 let explicitDownloadRequested = false
 /** Counts staged downloads so a hash read that finishes after a newer download began is not applied to it. */
@@ -281,9 +285,21 @@ let verifyRun = 0
 let updaterRef: { downloadUpdate(): Promise<unknown>; autoInstallOnAppQuit: boolean } | null = null
 
 /** Test-only: module state outlives a single test, so suites reset it between cases. */
-export function resetUpdateLifecycleForTests(): void {
+/** Stop the idle poll and the 6h recheck. will-quit and app.exit share this one path. */
+export function stopUpdaterForQuit(): void {
   stopIdlePoll?.()
   stopIdlePoll = null
+  if (updaterRecheck) {
+    clearInterval(updaterRecheck)
+    updaterRecheck = null
+  }
+  const release = releaseUpdaterQuit
+  releaseUpdaterQuit = null
+  release?.()
+}
+
+export function resetUpdateLifecycleForTests(): void {
+  stopUpdaterForQuit()
   lifecycle = { phase: 'idle' }
   stateListeners.clear()
   offeredVersion = undefined
@@ -715,10 +731,7 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     autoUpdater.on('update-downloaded', (i: DownloadedEvent) => {
       void onUpdateDownloaded(i, autoUpdater, getWin)
     })
-    app.on('will-quit', () => {
-      stopIdlePoll?.()
-      stopIdlePoll = null
-    })
+    stopUpdaterForQuit()
     // Stream download progress to the renderer so the update UI can show a "Downloading… X%" state rather
     // than a silent wait before the ready toast appears.
     autoUpdater.on('download-progress', (p: { percent?: number }) => {
@@ -752,7 +765,9 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     // Cleared on will-quit: an update check resolving over the network mid-teardown is exactly the
     // shutdown-race that can SIGTRAP a killed/driven process (see backgroundTimers in index.ts).
     const recheck = setInterval(check, 6 * 60 * 60 * 1000)
-    app.on('will-quit', () => clearInterval(recheck))
+    updaterRecheck = recheck
+    // One will-quit subscriber stops the idle poll and this interval.
+    releaseUpdaterQuit = subscribeWillQuit(app, stopUpdaterForQuit)
   } catch (e) {
     log.warn('[updater] init failed', e)
   }
