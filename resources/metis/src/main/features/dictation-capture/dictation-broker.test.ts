@@ -66,7 +66,7 @@ describe('dictation broker session', () => {
   })
 
   it('streams microphone audio, publishes a partial, and commits the final line', async () => {
-    let options: RelaySpeechSessionOptions | null = null
+    const captured = { options: null as RelaySpeechSessionOptions | null }
     const pushFrame = vi.fn(() => ({ ok: true as const }))
     const finish = vi.fn(async () => ({ complete: true, tracks: [], reason: 'normal' as const }))
     const cancel = vi.fn(async () => undefined)
@@ -85,7 +85,7 @@ describe('dictation broker session', () => {
           capability: async () => readyCapability()
         }) as unknown as SpeechBrokerClient,
       createSession: async (next) => {
-        options = next
+        captured.options = next
         return { ok: true, value: session }
       },
       now: () => 1_700_000_000_000
@@ -93,6 +93,7 @@ describe('dictation broker session', () => {
     const opened = await broker.open()
     expect(opened.ok).toBe(true)
     if (!opened.ok) return
+    const options = captured.options
     expect(options?.createRequest.tracks).toEqual(['microphone'])
     expect(options?.expectedSelection).toEqual({
       routeId: 'deepgram-via-gateway',

@@ -623,10 +623,9 @@ async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
     throw new Error('An ASR runtime is not configured for this package.')
   }
   const selected = selectedAsrEngine()
-  const initiallyReady =
-    profile.profile === 'lean' || app.isPackaged
-      ? await importAsrAssetsReadyForProfile(profile)
-      : await selectedLiveEngineReady(selected, profile.profile)
+  const initiallyReady = app.isPackaged
+    ? await importAsrAssetsReadyForProfile(profile)
+    : await selectedLiveEngineReady(selected, profile.profile)
   if (app.isPackaged && !initiallyReady) throw new Error(ASR_PACKAGED_ASSETS_MISSING)
   if (initiallyReady) {
     publish({ status: 'ready', progress: 1, label: 'Transcription files ready' }, onProgress)

@@ -319,7 +319,7 @@ describe('render-process-gone reload budget wiring', () => {
     expect(lockedDialog.mock.calls[0][4].openMeetingsFolder).toBeUndefined()
 
     // Authorized session: the button opens the resolved meetings folder through the same opener as History.
-    const openUserPath = vi.fn(async () => '')
+    const openUserPath = vi.fn(async (_resolved: string, _open: (path: string) => Promise<string>) => '')
     const unlockedDialog = vi.fn().mockResolvedValue(undefined)
     const { globals: unlockedGlobals } = baseGlobals({
       reloadBudget: { onRenderProcessGone: () => 'halt' },

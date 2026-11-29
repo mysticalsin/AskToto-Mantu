@@ -71,17 +71,29 @@ export const ONBOARDING_PERSONAS: readonly PersonaVibe[] = [
   }
 ] as const
 
-/** First-run picks on "How should Métis show up?". The other built-ins stay in Settings. */
-export const ONBOARDING_MODE_CHOICES = ['general', 'meeting', 'sales', 'interview'] as const
-
 /**
- * The four first-run modes, in catalog order. A saved mode outside that set is included
- * so Replay still shows the choice that is already on.
+ * First-run picks on "How should Métis show up?", in the same order as the bar.
+ * Every built-in is offered here. Settings does not hide the rest.
  */
+export const ONBOARDING_MODE_CHOICES = [
+  'general',
+  'meeting',
+  'sales',
+  'cold-call',
+  'interview',
+  'recruiting',
+  'negotiation',
+  'presentation',
+  'support'
+] as const satisfies readonly OnboardingPersonaId[]
+
+/** All nine built-ins, bar order. A saved id outside that set does not add a card. */
 export function onboardingModeChoices(current?: string | null): readonly PersonaVibe[] {
-  const shown = new Set<string>(ONBOARDING_MODE_CHOICES)
-  if (current) shown.add(current)
-  return ONBOARDING_PERSONAS.filter((persona) => shown.has(persona.id))
+  void current
+  return ONBOARDING_MODE_CHOICES.flatMap((id) => {
+    const persona = ONBOARDING_PERSONAS.find((item) => item.id === id)
+    return persona ? [persona] : []
+  })
 }
 
 export function personaVibe(id: OnboardingPersonaId): PersonaVibe {

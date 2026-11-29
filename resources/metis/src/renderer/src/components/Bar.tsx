@@ -781,7 +781,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 everyone on the call. The label now states what it actually does. */}
           <IconTool
             title={shareHideTitle}
-            onClick={props.screenShareHideSupported === false ? undefined : props.onToggleStealth}
+            onClick={props.screenShareHideSupported === false ? () => undefined : props.onToggleStealth}
             onBlocked={
               props.screenShareHideSupported === false || props.stealthLocked
                 ? () => setBlockedNote(shareHideTitle)

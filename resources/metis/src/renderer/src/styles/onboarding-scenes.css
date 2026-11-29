@@ -172,14 +172,14 @@
 }
 .onboard-persona-row {
   display: flex;
-  max-width: 640px;
+  max-width: 720px;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
 }
 .onboard-persona--choice {
   width: auto;
-  padding: 8px 14px;
+  padding: 6px 10px;
 }
 .onboard-persona {
   position: relative;

@@ -38,7 +38,8 @@ export function isOnboardingBoot(
   // is still on the window. The flag only covers the gap before settings exist, or while the tour is open.
   if (settings?.onboardingDone === true) return false
   if (exclusiveOnboardingFlag(search)) return true
-  return settings == null || settings.onboardingDone !== true
+  // Settings still missing, or the tour is not finished. onboardingDone is boolean, so this is the rest.
+  return settings == null || settings.onboardingDone === false
 }
 
 /**

@@ -19,6 +19,7 @@ export type DictationCaptureFailure =
   | 'device_lost'
   | 'device_busy'
   | 'broker_unconfigured'
+  | 'recognition_unavailable'
 
 /** What a sealed capture produced when it has no text to insert. */
 export type DictationCaptureEmpty = 'no_speech' | 'recognition_unavailable'

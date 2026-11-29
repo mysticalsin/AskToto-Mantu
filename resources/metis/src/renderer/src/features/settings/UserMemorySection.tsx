@@ -74,8 +74,12 @@ export function UserMemorySection({ canAsk = true }: { canAsk?: boolean }): JSX.
   )
 
   const gate = userMemoryGate(list, canAsk)
-  if (gate) {
-    return <p className="m-0 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">{gate}</p>
+  if (gate || list == null) {
+    return (
+      <p className="m-0 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+        {gate ?? 'Checking whether anything is remembered.'}
+      </p>
+    )
   }
   return (
     <div className="mt-2 flex flex-col gap-3">

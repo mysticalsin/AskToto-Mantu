@@ -7,7 +7,7 @@ class FakeChild extends EventEmitter implements LinuxPathChild {
   killed = false
   on(event: 'exit', listener: (code: number | null) => void): this
   on(event: 'error', listener: (err: Error) => void): this
-  on(event: string, listener: (...args: never[]) => void): this {
+  on(event: string, listener: (...args: any[]) => void): this {
     return super.on(event, listener)
   }
   kill(): void {

@@ -18,10 +18,10 @@ function fake(options: { meetingStartMs: number | null; enabled?: boolean }) {
     next,
     onDue,
     now: () => clock.now,
-    setIntervalFn: ((handler: () => void) => {
+    setIntervalFn: (handler: () => void) => {
       tick = handler
       return { unref() {} } as unknown as ReturnType<typeof setInterval>
-    }) as never,
+    },
     clearIntervalFn: cleared
   })
   /** Advances the fake clock by one tick period and lets the async tick finish. */
@@ -61,7 +61,7 @@ describe('pre-call brief schedule', () => {
 
   it('does not remember a meeting the reminder skipped, so a later yes still fires once', async () => {
     const clock = { now: START }
-    let tick: (() => void) | null = null
+    const ticks: Array<() => void> = []
     const onDue = vi.fn()
     let allow = false
     startCoachBriefSchedule({
@@ -70,19 +70,19 @@ describe('pre-call brief schedule', () => {
       remind: () => allow,
       onDue,
       now: () => clock.now,
-      setIntervalFn: ((handler: () => void) => {
-        tick = handler
+      setIntervalFn: (handler: () => void) => {
+        ticks.push(handler)
         return { unref() {} } as unknown as ReturnType<typeof setInterval>
-      }) as never,
+      },
       clearIntervalFn: () => undefined
     })
     clock.now += COACH_BRIEF_TICK_MS
-    tick?.()
+    ticks[0]?.()
     for (let n = 0; n < 5; n++) await Promise.resolve()
     expect(onDue).not.toHaveBeenCalled()
     allow = true
     clock.now += COACH_BRIEF_TICK_MS
-    tick?.()
+    ticks[0]?.()
     for (let n = 0; n < 5; n++) await Promise.resolve()
     expect(onDue).toHaveBeenCalledTimes(1)
     expect(onDue).toHaveBeenCalledWith('meet-1')

@@ -6633,7 +6633,8 @@ function registerIpc(): void {
   const MCP_KIND_LABELS: Record<McpConnectionKind, string> = {
     bidstack: 'Polo Pre-Sales',
     clickup: 'ClickUp',
-    plane: 'Plane'
+    plane: 'Plane',
+    odoo: 'Odoo'
   }
   function mcpLabelFor(connectionId: string): string {
     const existing = getSettings().mcpConnections.find((c) => c.id === connectionId)

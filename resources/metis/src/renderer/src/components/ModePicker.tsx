@@ -10,19 +10,26 @@ import {
   PhoneCall,
   Sparkles
 } from 'lucide-react'
-import type { CustomMode } from '@shared/ipc'
+import { BUILTIN_MODE_LABELS, type CustomMode } from '@shared/ipc'
+import { ONBOARDING_MODE_CHOICES } from '../lib/persona-vibe'
 
-const MODES: { id: string; label: string; icon: typeof Users }[] = [
-  { id: 'general', label: 'General', icon: MessageSquare },
-  { id: 'meeting', label: 'Meeting', icon: Users },
-  { id: 'sales', label: 'Sales', icon: TrendingUp },
-  { id: 'cold-call', label: 'Cold Calling', icon: PhoneCall },
-  { id: 'interview', label: 'Interview', icon: GraduationCap },
-  { id: 'recruiting', label: 'Recruiting', icon: UserSearch },
-  { id: 'negotiation', label: 'Negotiation', icon: Handshake },
-  { id: 'presentation', label: 'Presentation', icon: Presentation },
-  { id: 'support', label: 'Support', icon: Headset }
-]
+const MODE_ICONS = {
+  general: MessageSquare,
+  meeting: Users,
+  sales: TrendingUp,
+  'cold-call': PhoneCall,
+  interview: GraduationCap,
+  recruiting: UserSearch,
+  negotiation: Handshake,
+  presentation: Presentation,
+  support: Headset
+} as const
+
+const MODES: { id: string; label: string; icon: typeof Users }[] = ONBOARDING_MODE_CHOICES.map((id) => ({
+  id,
+  label: BUILTIN_MODE_LABELS[id],
+  icon: MODE_ICONS[id]
+}))
 
 export function ModePicker({
   mode,

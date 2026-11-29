@@ -194,7 +194,17 @@ function sceneProblems(scene: string): string[] {
     const slot = document.querySelector('.onboard-tour-slot')
     if (slot && slot.scrollHeight > slot.clientHeight + 1) problems.push(`${scene}: tour scrolls`)
     const labels = [...document.querySelectorAll('.onboard-persona-label')].map((el) => (el.textContent || '').trim())
-    const expected = ['General', 'Meeting', 'Sales', 'Interview']
+    const expected = [
+      'General',
+      'Meeting',
+      'Sales',
+      'Cold Calling',
+      'Interview',
+      'Recruiting',
+      'Negotiation',
+      'Presentation',
+      'Support'
+    ]
     if (labels.join(',') !== expected.join(',')) problems.push(`${scene}: choices ${labels.join(',')}`)
     const cont = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === 'Continue')
     if (cont) {
