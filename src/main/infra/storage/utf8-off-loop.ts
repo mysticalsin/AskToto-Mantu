@@ -72,6 +72,13 @@ export function forgetText(text: string): void {
   }
 }
 
+/** Drop every pinned rope. Callers that still hold a string must not read it with the piece helpers. */
+export function forgetAllText(): void {
+  piecesOf.clear()
+  lastText = undefined
+  lastRem = undefined
+}
+
 export function hasPieces(text: string): boolean {
   return flatPieces(text) !== undefined
 }
@@ -610,26 +617,25 @@ function byteEnd(bytes: Uint8Array, start: number): number {
 }
 
 async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
-  const parts: Buffer[] = []
+  // One buffer, filled from flat pieces. A temporary Buffer per piece was a major collection.
+  let size = 0
+  for (let index = 0; index < pieces.length; index++) {
+    size += Buffer.byteLength(pieces[index])
+    if (index % 32 === 31) await yieldNow()
+  }
+  const data = Buffer.allocUnsafe(size)
+  let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
-    if (piece.length <= CHUNK) parts.push(Buffer.from(piece, 'utf8'))
-    else {
+    if (piece.length > CHUNK) {
       for (let cursor = 0; cursor < piece.length; ) {
         const end = textEnd(piece, cursor)
-        parts.push(Buffer.from(piece.slice(cursor, end), 'utf8'))
+        offset += data.write(piece.slice(cursor, end), offset, 'utf8')
         cursor = end
         await yieldNow()
       }
-    }
-    if (index % 8 === 7) await yieldNow()
-  }
-  const data = Buffer.allocUnsafe(parts.reduce((sum, part) => sum + part.length, 0))
-  let offset = 0
-  for (let index = 0; index < parts.length; index++) {
-    parts[index].copy(data, offset)
-    offset += parts[index].length
-    if (index % 8 === 7) await yieldNow()
+    } else if (piece.length > 0) offset += data.write(piece, offset, 'utf8')
+    if (index % 16 === 15) await yieldNow()
   }
   return data
 }

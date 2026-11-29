@@ -122,7 +122,6 @@ function yieldNow(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
-/** One turn stays inside this many characters. A surrogate pair is never split, so UTF-8 lengths still add up. */
 const LOOP_CHUNK = 8_192
 
 function textSliceEnd(text: string, start: number): number {
@@ -215,8 +214,10 @@ async function jsonClockArray(clocks: readonly string[]): Promise<string> {
 
 async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLimits): Promise<TranscriptLine[]> {
   const state = beginCanonical(input, limits)
-  for (const raw of input as unknown[]) {
-    acceptCanonicalLine(state, raw, limits)
+  const rows = input as unknown[]
+  for (let index = 0; index < rows.length; index++) {
+    acceptCanonicalLine(state, rows[index], limits)
+    rows[index] = undefined
     await yieldNow()
   }
   return state.out
@@ -683,7 +684,6 @@ async function clocksAreDisplayTimes(clocks: unknown[]): Promise<boolean> {
   return true
 }
 
-/** Same outcome as decodeMeetingSpeech. The private line array is parsed one record at a time. */
 export async function decodeMeetingSpeechOffLoop(
   text: string,
   limits?: SpeechProvenanceLimits

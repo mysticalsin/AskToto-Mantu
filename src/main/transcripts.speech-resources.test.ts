@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { monitorEventLoopDelay, performance } from 'node:perf_hooks'
+import { PerformanceObserver, monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 import { setImmediate as yieldImmediate } from 'node:timers/promises'
 import { app } from 'electron'
@@ -26,7 +26,7 @@ import {
 } from './infra/process/meeting-speech-host'
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
-import { byteLengthRange, findInPieces, forgetText, includesText } from './infra/storage/utf8-off-loop'
+import { byteLengthRange, findInPieces, forgetAllText, includesText } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -172,6 +172,7 @@ async function markerAt(text: string, marker: string, from = 0): Promise<number>
 }
 
 afterEach(async () => {
+  forgetAllText()
   configureMeetingSpeechPersistence(undefined)
   await service?.dispose()
   service = undefined
@@ -210,6 +211,7 @@ describe('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
     const delay = monitorEventLoopDelay({ resolution: 1 })
+    let gcObserver: PerformanceObserver | undefined
     try {
       vi.mocked(app.getPath).mockReturnValue(folder)
       settings = { meetingsFolder: folder, encryptTranscripts: encrypted } as Settings
@@ -274,14 +276,28 @@ describe('actual declared speech persistence resource measurements', () => {
       delay.enable()
       const before = process.memoryUsage()
       const phaseMax: string[] = []
+      const gcHits: string[] = []
+      gcObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          const kind = (entry as { detail?: { kind?: number } }).detail?.kind
+          if (entry.duration >= 8) gcHits.push(`${kind}:${entry.duration.toFixed(1)}`)
+        }
+      })
+      gcObserver.observe({ entryTypes: ['gc'] })
       const mark = (name: string): void => phaseMax.push(`${name}=${(delay.max / 1e6).toFixed(1)}`)
       const fixtureStart = performance.now()
       const input = await workload()
       mark('fixture')
       const fixtureMs = performance.now() - fixtureStart
       expect(input.lines).toHaveLength(manifest.records)
-      expect(input.lines.reduce((count, line) => count + (line.speech?.words?.length ?? 0), 0)).toBe(manifest.words)
-      const textBytes = input.lines.reduce((count, line) => count + Buffer.byteLength(line.text), 0)
+      let wordCount = 0
+      let textBytes = 0
+      for (let index = 0; index < input.lines.length; index++) {
+        wordCount += input.lines[index].speech?.words?.length ?? 0
+        textBytes += Buffer.byteLength(input.lines[index].text)
+        if (index % 128 === 127) await yieldImmediate()
+      }
+      expect(wordCount).toBe(manifest.words)
       expect(textBytes).toBe(manifest.textBytes)
       const codecStart = performance.now()
       let encoded = await renderMeetingTranscriptAsync(input.lines)
@@ -294,13 +310,13 @@ describe('actual declared speech persistence resource measurements', () => {
       let raw = await readFile(file)
       mark('read')
       const decryptStart = performance.now()
-      const decodedDocument = await decodeSavedMeetingAsync(raw, false, file)
+      let decodedDocument = await decodeSavedMeetingAsync(raw, false, file)
       mark('decode')
       expect(decodedDocument.ok).toBe(true)
       let internalDocument = decodedDocument.ok ? decodedDocument.text : ''
-      const redecoded = await decodeSavedMeetingAsync(raw, false, file)
+      let redecoded = await decodeSavedMeetingAsync(raw, false, file)
       mark('redecode')
-      const redecodedText = redecoded.ok ? redecoded.text : ''
+      let redecodedText = redecoded.ok ? redecoded.text : ''
       let publicReopen = await publicMeetingTextAsync(redecodedText)
       mark('project')
       expect(includesText(publicReopen, '## Full transcript')).toBe(true)
@@ -313,6 +329,7 @@ describe('actual declared speech persistence resource measurements', () => {
       expect(recalled.lines).toBeTruthy()
       if (recalled.lines) await sameLines(recalled.lines, input.lines)
       expect(recalled.speechProvenance).toBe('valid')
+      recalled.lines = []
       const payloadMarker = '<!-- metis-speech-provenance:v1 -->\n'
       const payloadStart = await markerAt(encoded, payloadMarker)
       const payloadEnd = await markerAt(encoded, '\n<!-- /metis-speech-provenance -->', payloadStart + payloadMarker.length)
@@ -320,11 +337,14 @@ describe('actual declared speech persistence resource measurements', () => {
       const encodedTranscriptBytes = await measuredBytes(encoded)
       const documentBytes = await measuredBytes(internalDocument)
       const storedBytes = raw.length
-      for (const held of [encoded, internalDocument, publicReopen, redecodedText]) forgetText(held)
       encoded = ''
       internalDocument = ''
       publicReopen = ''
+      redecodedText = ''
+      decodedDocument = { ok: false, reason: '' }
+      redecoded = { ok: false, reason: '' }
       raw = Buffer.alloc(0)
+      forgetAllText()
       const draftStart = performance.now()
       await saveDraftTranscript(settings, input)
       mark('draft-save')
@@ -397,7 +417,7 @@ describe('actual declared speech persistence resource measurements', () => {
       mark('bytes')
       // G07 budget. The measured max on the baseline run is about 1.5s; this fails until the
       // codec, draft save, decode and recall leave the event loop. Codec bytes must stay identical.
-      console.log('event-loop phases', phaseMax.join(' '))
+      console.log('event-loop phases', phaseMax.join(' '), 'gc', gcHits.join(' ') || 'none', 'heap', process.memoryUsage().heapUsed)
       expect(metrics.eventLoopMaxMs).toBeLessThanOrEqual(15)
       expect(
         Object.values(metrics)
@@ -410,6 +430,7 @@ describe('actual declared speech persistence resource measurements', () => {
         writeFileSync(report, JSON.stringify({ schema: 2, workloadOnly: true, measurements }) + '\n', { mode: 0o600 })
       console.log('Declared speech workload measurements', JSON.stringify(metrics))
     } finally {
+      gcObserver?.disconnect()
       delete process.env.METIS_LOOP_DEBUG
       delay.disable()
       await rm(folder, { recursive: true, force: true })
