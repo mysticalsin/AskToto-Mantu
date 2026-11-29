@@ -228,6 +228,7 @@ export type AuditEvent =
   | 'teams.notice.posted'
   // Teams call roster handed to the desktop: a count only, never a display name.
   | 'teams.presence.roster'
+  | 'teams.presence.leave_requested'
   | 'auth.refresh_failed'
   | 'auth.session_unreadable'
   | 'auth.denied'
@@ -612,6 +613,11 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
   } catch {
     /* never let auditing break the app */
   }
+}
+
+/** A presence leave was sent. No thread, link, token, or meeting text. */
+export function auditTeamsPresenceLeave(): void {
+  auditLog('teams.presence.leave_requested', {})
 }
 
 /** How many roster names were handed to one desktop. The count is the only field. */
