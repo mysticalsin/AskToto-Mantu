@@ -24,7 +24,12 @@ import {
   resolveModel,
   type ProviderId
 } from '@shared/providers'
-import { applyRemovedProviderFallback, isRemovedProvider, syncRemovedProviderNotice } from '@shared/provider-key-detect'
+import {
+  REMOVED_PROVIDER_NOTICE,
+  applyRemovedProviderFallback,
+  isRemovedProvider,
+  syncRemovedProviderNotice
+} from '@shared/provider-key-detect'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
 import {
@@ -474,6 +479,7 @@ function safeMtime(p: string): number {
 interface SettingsCache {
   value: Settings
   readable: boolean
+  notice: string | null
   userPath: string
   userMtime: number
   managedMtime: number
@@ -608,6 +614,7 @@ export function getSettings(): Settings {
     _settingsCache.managedMtime === m.managedMtime &&
     _settingsCache.adminMtime === m.adminMtime
   ) {
+    syncRemovedProviderNotice(_settingsCache.notice)
     publishSettingsSnapshot(_settingsCache.value, _settingsCache.readable)
     return _settingsCache.value
   }
@@ -615,6 +622,7 @@ export function getSettings(): Settings {
   // Layering: DEFAULT < managed (org policy, live) < user overrides.
   const managed = validatedManaged()
   applyOverlayMigrations(managed)
+  const managedNotice = applyRemovedProviderFallback(managed, DEFAULT_SETTINGS.provider)
   const base = { ...DEFAULT_SETTINGS, ...managed }
   // null = settings.json is there but could not be read right now (see readUserRaw). Serve DEFAULT+managed
   // so the app still starts and every IPC handler still answers, but never memoise that snapshot below:
@@ -625,27 +633,16 @@ export function getSettings(): Settings {
   // Removed providers, including together and fireworks, fall back to the default on read.
   // The saved key file stays on disk and is never sent. Settings shows the one-line notice.
   const userNotice = applyRemovedProviderFallback(raw, DEFAULT_SETTINGS.provider)
-  const managedNotice = applyRemovedProviderFallback(managed, DEFAULT_SETTINGS.provider)
-  syncRemovedProviderNotice(userNotice || managedNotice)
-  // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
-  // DeepSeek's 'deepseek-chat'/'deepseek-reasoner', discontinued 2026-07-24). A persisted per-provider
-  // model override beats every registry default in resolveModelTier, so without this a user who once
-  // picked a now-dead id keeps sending it forever and every request 400s — a failure no amount of
-  // re-entering their (perfectly valid) API key can fix, and one that reads to the user as "the key
-  // stopped working". Applied on READ so it heals existing profiles without waiting for a settings save.
+  // Heal persisted per-provider model overrides that name retired provider model IDs
+  // (see providers.ts RETIRED_MODEL_IDS) on READ without waiting for a settings save.
+  // Otherwise a retired ID beats registry defaults in resolveModelTier and 400s every request.
   for (const field of ['providerModels', 'providerModelsThinking', 'providerModelsDeep'] as const) {
     const persisted = raw[field]
     if (!persisted || typeof persisted !== 'object') continue
     const migrated = migrateRetiredModelMap(persisted as Record<string, string>)
     if (migrated !== persisted) raw[field] = migrated
   }
-  // NOTE: no contentProtection→privateView migration here. An earlier build briefly repointed the bar's
-  // eye button at the new privateView flag, which would have made a pre-split contentProtection=false
-  // ("window visible") silently mean something else — a migration guarded that. The eye now controls
-  // contentProtection again (its original meaning), so old values are correct as-is and NO remap is
-  // needed. The migration was also actively harmful: its `!('privateView' in raw)` guard re-fired on
-  // every legitimate contentProtection=false write (privateView is rarely in the sparse user layer),
-  // deleting the change and snapping the window back to hidden — the "visible toggle is broken" bug.
+  // No contentProtection->privateView remap: the eye button controls contentProtection directly again.
   // Migration: bidstackEndpointUrl/bidstackConnected/bidstackTools → mcpConnections[{id:'bidstack',...}].
   // Guarded on mcpConnections being ABSENT/EMPTY, never on the legacy keys' presence — re-deriving from
   // stale legacy keys on every read would silently clobber a user who deliberately disconnected BidStack
@@ -716,6 +713,9 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
+  const notice =
+    value.provider === DEFAULT_SETTINGS.provider && (userNotice || managedNotice) ? REMOVED_PROVIDER_NOTICE : null
+  syncRemovedProviderNotice(notice)
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -727,7 +727,7 @@ export function getSettings(): Settings {
   )
 
   // Only memoise a result derived from a settings.json we could actually read — see `stored` above.
-  if (stored !== null) _settingsCache = { value, readable, ...m }
+  if (stored !== null) _settingsCache = { value, readable, notice, ...m }
   publishSettingsSnapshot(value, readable)
   return value
 }
