@@ -207,7 +207,6 @@ export function App(): JSX.Element {
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
-  const [commandMicPanelOpen, setCommandMicPanelOpen] = useState(false)
   useEffect(() => window.toto.onMetisCommandState(setCommandState), [])
   // The live, user-rebindable Capture accelerator — Bar/Answer's tooltip must reflect an override or a
   // clear, not the shipped default, so this resolves it the same way Settings' Shortcuts panel does
@@ -1830,7 +1829,6 @@ export function App(): JSX.Element {
     dispatchAutoHide,
     reset,
     toggleListen,
-    setCommandMicPanelOpen,
     capture,
     factCheck,
     whatNext,
@@ -2344,8 +2342,6 @@ export function App(): JSX.Element {
       openRightEdgeReader={openRightEdgeReader}
       readerDetailErrors={readerDetailErrors}
       rightEdgeCopy={rightEdgeCopy}
-      setCommandMicPanelOpen={setCommandMicPanelOpen}
-      commandMicPanelOpen={commandMicPanelOpen}
       rightEdgeReaderKind={rightEdgeReaderKind}
       readerTone={readerTone}
       leaveRightEdgeReader={leaveRightEdgeReader}

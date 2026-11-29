@@ -507,9 +507,10 @@ describe('Settings overlay controls', () => {
     expect(orbBlock).not.toMatch(/\u2014/)
   })
 
-  it('keeps the separate Metis command shortcut visible and configurable', () => {
-    expect(source).toContain("'metis-command': 'Summon Métis command'")
-    expect(source).toContain("'metis-command': 'General'")
+  it('does not offer a separate Metis command shortcut, and Ask stays a Settings row', () => {
+    expect(source).not.toContain("'metis-command'")
+    expect(source).not.toContain('Summon Métis command')
+    expect(source).toContain("ask: 'Ask (global)'")
   })
 })
 

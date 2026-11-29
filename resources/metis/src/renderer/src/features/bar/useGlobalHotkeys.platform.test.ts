@@ -60,7 +60,6 @@ function input(): HotkeyInput {
     dispatchAutoHide: vi.fn(),
     reset: vi.fn(),
     toggleListen: vi.fn(),
-    setCommandMicPanelOpen: vi.fn(),
     capture: vi.fn(),
     factCheck: vi.fn(),
     whatNext: vi.fn(),

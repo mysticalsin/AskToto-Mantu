@@ -5,7 +5,7 @@
 `src/main/listening-state-ipc.ts`, `src/main/meeting-start-*.ts`, `src/main/capture-permissions/`, `src/main/cloud-stt/`,
 `src/main/parakeet*.ts`, `src/main/whisper-asr-host.ts`, `src/main/apple-speech.ts`, `src/main/speaker-*.ts`,
 `src/main/voice/`, `src/shared/voice/`, `src/main/features/{dictation,translation,suggestions,session-context}/`,
-renderer `CloudSpeechConsent*.tsx`, `CommandListeningPill.tsx`, `CommandSpeechPanel.tsx`; `docs/asr/QUALITY.md`
+renderer `CloudSpeechConsent*.tsx`, `CommandListeningPill.tsx`; `docs/asr/QUALITY.md`
 · **UI rules**: `resources/metis/DESIGN.md` (Chrome, Island Y, Copy)
 
 ## Purpose

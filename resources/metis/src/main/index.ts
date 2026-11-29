@@ -671,7 +671,7 @@ import { initLogging, mainLog, auditLog, auditLogPath } from './logger'
 import { CommandConfirmation } from './command-confirmation'
 import { createCommandConfirmRuntime } from './voice/command-confirm-runtime'
 import { registerCommandConfirmIpc } from './ipc/command-confirm-ipc'
-import { shortcutClaimKey } from './shortcut-claim-key'
+import { bindAskAlias, shortcutClaimKey } from './ask-shortcut-alias'
 import { ensureMetisCommandRuntime, getMetisCommandRuntime } from './metis-command-register'
 import { smokeReopenAction } from './smoke-reopen-action'
 import { dropRemovedConnectorStores } from './lifecycle/removed-store-drop'
@@ -4984,7 +4984,6 @@ const shortcutActions: Record<string, () => void> = {
   hide: () => toggleVisible('hotkey'),
   reset: () => sendHotkey('reset'),
   'toggle-listen': () => sendHotkey('toggle-listen'),
-  'metis-command': () => sendHotkey('metis-command'),
   capture: () => sendHotkey('capture'),
   factcheck: () => sendHotkey('factcheck'),
   whatnext: () => sendHotkey('whatnext'),
@@ -5134,6 +5133,7 @@ function registerShortcuts(): void {
       shortcutFailures.push({ action, accel })
     }
   }
+  bindAskAlias(globalShortcut, claimedBy, shortcutFailures, () => sendHotkey('ask'), mainLog)
   // D10-5: tell the overlay, so a dead hotkey is a toast and not a surprise found later in Settings. Boot may
   // register before the overlay exists; the toast hook pulls IPC.shortcutFailures on mount for that case.
   if (win && !win.isDestroyed()) win.webContents.send(IPC.shortcutFailuresChanged, shortcutFailures)
