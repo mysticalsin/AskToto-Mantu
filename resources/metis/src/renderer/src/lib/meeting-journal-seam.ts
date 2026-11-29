@@ -1,5 +1,23 @@
 import type { TranscriptLine } from '@shared/transcript-line'
 
+/** Live transcript buffer. The saved document keeps the journal once that buffer is full and the journal is longer. */
+export const LIVE_TRANSCRIPT_CAP = 150
+
+/**
+ * Lines for the meeting file. Display copies win on `t` so a later name sticks.
+ * An empty or shorter journal leaves the live buffer unchanged.
+ */
+export function assembleSavedLines(
+  display: readonly TranscriptLine[],
+  journal: readonly TranscriptLine[]
+): TranscriptLine[] {
+  const visible = display.filter((line) => line.provisional !== true)
+  const kept = journal.filter((line) => line.provisional !== true)
+  if (kept.length <= visible.length) return visible.slice()
+  const byT = new Map(visible.map((line) => [line.t, line]))
+  return kept.map((line) => byT.get(line.t) ?? line)
+}
+
 /**
  * The renderer's write seam toward main, called once from `commitLine` for each committed line.
  *
