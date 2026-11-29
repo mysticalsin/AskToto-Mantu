@@ -20,9 +20,6 @@ const DISPATCH_CLAUSE = "github.event_name == 'workflow_dispatch'"
 /** Files that first reached main before this rule and stay dispatch-only. baseline-gates forbids pull_request (M2-0263). */
 const FROZEN_LEGACY = new Set([
   'freeze-repro.yml',
-  'm2-0016-prd-lock.yml',
-  'm2-0018-traceability.yml',
-  'm2-0025-triage.yml',
   'promote-candidate.yml',
   'resource-census.yml',
   'windows-signing-identity-preflight.yml',

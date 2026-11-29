@@ -57,6 +57,10 @@ concurrency:
   group: windows-qa-${{ github.ref }}-${{ inputs.suite }}-${{ inputs.candidate_run }}
   cancel-in-progress: false
 
+env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   hk-w:
     name: HK-W (Windows)

@@ -40,12 +40,10 @@ describe('Settings Bar rest orb cards', () => {
     expect(orb).toMatch(/if \(preview\)/)
     expect(orb).toMatch(/data-orb-engine="jarvis-particles"/)
     expect(orb).toMatch(/createJarvisOrb/)
-    expect(settings).toMatch(/<OverlayOrbPicker/)
-    expect(settings).toMatch(/overlayOrbStyle: id/)
-    expect(settings).toMatch(/Applies when Overlay chrome is Bar/)
-    expect(settings).toMatch(
-      /overlayShowsBarRestPicker\(\s*resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout\s*\)/
-    )
+    expect(settings).not.toMatch(/<OverlayOrbPicker/)
+    expect(settings).toMatch(/<OverlayChromePicker/)
+    expect(settings).toMatch(/captions=\{false\}/)
+    expect(settings).toMatch(/Overlay shape/)
     expect(css).toMatch(/\.overlay-chrome-grid--two/)
     expect(css).toMatch(/\.overlay-orb-diagram--jakub/)
     expect(css).toMatch(/\.overlay-orb-diagram,\r?\n\.overlay-orb-diagram--jakub,[\s\S]*?height:\s*72px/)

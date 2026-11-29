@@ -34,6 +34,10 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   gates:
     name: ${{ matrix.label }} (${{ matrix.os }})
