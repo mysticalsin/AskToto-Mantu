@@ -352,6 +352,12 @@ export async function atomicSavedWriteStream(
 
 /** One write of a multi-megabyte buffer blocks the event loop for longer than one slice. */
 async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<void> {
+  // A short note stays one writeFile. Receipt and replacement tests admit the rename
+  // against that call. A whole meeting is larger than one turn, so it returns between slices.
+  if (data.length <= 64 * 1024) {
+    await handle.writeFile(data)
+    return
+  }
   const slice = 64 * 1024
   let offset = 0
   while (offset < data.length) {
