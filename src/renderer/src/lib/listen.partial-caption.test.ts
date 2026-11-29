@@ -410,3 +410,22 @@ describe('whisper restart error ownership', () => {
     expect(api.text()).toBe(`THEM (Alice): ${laterText}`)
   })
 })
+
+describe('window boundary on the live commit path', () => {
+  it('drops the repeated word and keeps the later window time', async () => {
+    engineResponsePromises = [
+      Promise.resolve({ text: 'Please confirm the budget is three', name: 'Alice' }),
+      Promise.resolve({ text: 'three point five million euros by friday', name: 'Alice' })
+    ]
+    const onQuestion = vi.fn()
+    await startSession('parakeet', onQuestion)
+    await emitCaption('parakeet', '', false)
+    await emitCaption('parakeet', '', false)
+    const api = render(onQuestion, 'parakeet')
+    expect(api.lines.map((line) => line.text)).toEqual([
+      'Please confirm the budget is three.',
+      'point five million euros by Friday.'
+    ])
+    expect(api.lines[1]?.t).toBeGreaterThanOrEqual(api.lines[0]?.t ?? 0)
+  })
+})
