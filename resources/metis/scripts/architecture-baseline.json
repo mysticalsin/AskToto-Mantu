@@ -25,7 +25,6 @@
     "src/main/application-discovery.ts": 1,
     "src/main/application-intents.ts": 1,
     "src/main/features/components/speech-pack/packaged-verifier-harness.ts": 1,
-    "src/main/features/connectors/odoo-jsonrpc-authenticate.ts": 1,
     "src/main/features/meetings/meeting-public-projection.ts": 1,
     "src/main/operator-test-keypair.ts": 1,
     "src/main/speech-pack-boot-order.ts": 1,

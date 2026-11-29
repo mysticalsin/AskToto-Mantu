@@ -41,6 +41,7 @@ import { createRecallDeleteAllPreloadApi } from './recall-delete-all'
 import { createConversationPreloadApi } from './conversation'
 import { createHomeOpenPreloadApi } from './home-open'
 import { createCustomMcpPreloadApi } from './custom-mcp'
+import { createOdooMcpPreloadApi } from './odoo-mcp'
 import { createSpeechRoutePreloadApi } from './speech-route'
 import { createCallTypePreloadApi } from './call-type'
 import { createBrainGovernancePreloadApi } from './brain-governance'
@@ -108,6 +109,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
       (globalThis as typeof globalThis & { document?: Parameters<typeof createConversationPreloadApi>[1] }).document
     ),
     ...createCustomMcpPreloadApi(ipc),
+    ...createOdooMcpPreloadApi(ipc),
     ...createSpeechRoutePreloadApi(ipc),
     ...createMeetingMarksPreloadApi(ipc),
     ...createCallTypePreloadApi(ipc),

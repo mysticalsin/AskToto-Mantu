@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CircleCheck,
   Cpu,
+  Database,
   ExternalLink,
   FileText,
   FolderOpen,
@@ -39,6 +40,7 @@ import { CustomMcpSection } from './CustomMcpSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
 import { AiConnectCard } from '../../components/AiConnectCard'
 import { DustConnectionRow } from './connections/DustConnectionRow'
+import { OdooConnectionCard } from './connections/OdooConnectionCard'
 
 function dustSignOutUnavailable(): Promise<void> {
   return Promise.reject(new Error('Dust sign-out is unavailable.'))
@@ -542,6 +544,16 @@ export function IntelligenceTab({
           </div>
           <div data-connection-row="clickup">
             <ClickupCard settings={settings} patch={patch} />
+          </div>
+          <div data-connection-row="odoo" className="flex items-start gap-2.5">
+            <Database
+              size={16}
+              className="mt-3 shrink-0 text-[color:var(--cl-primary)]"
+              aria-hidden
+            />
+            <div className="min-w-0 flex-1">
+              <OdooConnectionCard />
+            </div>
           </div>
         </div>
       </Section>

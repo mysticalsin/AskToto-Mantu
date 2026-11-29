@@ -142,6 +142,7 @@ export const TABS: SettingsTab[] = [
       'knowledge graph',
       'plane',
       'clickup',
+      'odoo',
       'task management',
       'book next steps',
       'action items',

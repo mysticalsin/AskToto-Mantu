@@ -46,7 +46,9 @@ import type { LiveMeetingJournal } from '../features/meetings/live-meeting-journ
 import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting-speech-persistence-wiring'
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
-import { bootstrapConnectorAccounts } from '../features/connectors'
+import { bootstrapConnectorAccounts, connectorCatalog, connectorConfirmBroker } from '../features/connectors'
+import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../mcp/mcpSecrets'
+import { bootstrapOdooMcp, odooConfirmFromBroker } from '../mcp/odoo-mcp-bootstrap'
 import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
@@ -130,6 +132,21 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     requireAuth: () => requireAuth(),
     ownerSession,
     userDataPath: () => app.getPath('userData')
+  })
+  bootstrapOdooMcp({
+    ipcMain,
+    assertMainWindow,
+    requireAuth: () => requireAuth(),
+    secrets: {
+      get: (id) => {
+        const value = getMcpApiKey(id)
+        return value ? value : null
+      },
+      set: (id, value) => setMcpApiKey(id, value),
+      clear: (id) => clearMcpApiKey(id)
+    },
+    confirm: odooConfirmFromBroker(connectorConfirmBroker(), () => connectorCatalog.current().revision),
+    audit: (event, detail) => auditLog(event, detail)
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
