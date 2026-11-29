@@ -8,6 +8,7 @@ import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../featu
 import { basename, dirname, join } from 'node:path'
 import { realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
+import { hashBytes } from '../infra/storage/win-slabs'
 import type { Settings } from '@shared/ipc'
 import type { BrainIndex } from '@shared/brain'
 import { fnv1a } from '@shared/hash'
@@ -232,7 +233,7 @@ export async function readSourceText(file: string): Promise<SourceText> {
       return {
         status: 'ok',
         text: await publicMeetingTextAsync(decoded.text),
-        observation: { ...observation, sourceDigest: createHash('sha256').update(read.bytes).digest('hex') }
+        observation: { ...observation, sourceDigest: hashBytes(read.bytes) }
       }
     } catch {
       return { status: 'unreadable', error: new Error('Meeting text could not be projected safely.'), observation }
@@ -296,7 +297,7 @@ export async function readSourceDigest(s: Settings, sourceKey: string, expectedR
     (await canonicalSourceRootId(root)) !== expectedRootId
   )
     return null
-  return createHash('sha256').update(read.bytes).digest('hex')
+  return hashBytes(read.bytes)
 }
 
 /** Dispatch-time proof over one bounded file descriptor per source (see stable-read.ts), after resolving only an
@@ -354,7 +355,7 @@ export async function areBrainContextSourcesCurrent(
     if (createHash('sha256').update(read.canonicalRoot, 'utf8').digest('hex') !== ref.sourceRootId) return false
     totalBytes += read.bytes.length
     if (totalBytes > MAX_BRAIN_CONTEXT_SOURCE_BYTES) return false
-    if (createHash('sha256').update(read.bytes).digest('hex') !== ref.sourceDigest) return false
+    if (hashBytes(read.bytes) !== ref.sourceDigest) return false
   }
   return true
 }

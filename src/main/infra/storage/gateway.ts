@@ -44,6 +44,9 @@ import {
   type StreamOptions
 } from './gateway-stream'
 import { isLocalWrite } from './local-writes'
+import { allocUnsafeOffLoop } from './alloc-off-loop'
+import { yieldForTurn } from './utf8-off-loop'
+import { slabBuffer } from './win-slabs'
 
 export type {
   StorageOpenedRead,
@@ -247,7 +250,17 @@ async function readFileBounded(path: string, maxBytes: number): Promise<Buffer> 
       }
       chunks.push(buffer.subarray(0, bytesRead))
     }
-    return Buffer.concat(chunks, total)
+    // One multi-megabyte buffer is committed on first touch on Windows. Keep the 64KB reads.
+    if (process.platform === 'win32' && total >= 1_048_576) return slabBuffer(chunks)
+    const out = total < 1_048_576 ? Buffer.allocUnsafe(total) : await allocUnsafeOffLoop(total)
+    let offset = 0
+    for (let index = 0; index < chunks.length; index++) {
+      const chunk = chunks[index]
+      chunk.copy(out, offset)
+      offset += chunk.length
+      if (index + 1 < chunks.length) await yieldForTurn()
+    }
+    return out
   } finally {
     await handle.close()
   }

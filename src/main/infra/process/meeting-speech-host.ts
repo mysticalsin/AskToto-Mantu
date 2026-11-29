@@ -1,6 +1,9 @@
 import { Worker } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
 import { join } from 'node:path'
+import { estimatedBytes } from './meeting-speech-admission'
+import { materializeSpeechValue, prepareSpeechTransfer, speechBytesCrossThread } from './line-bytes'
+import { byteLengthRange, noteTurn } from '../storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { IncrementalMeetingIdentitySchema, type CanonicalIncrementalRecord } from '@shared/incremental-meeting'
@@ -138,47 +141,6 @@ function validPolicy(value: MeetingSpeechPolicy | undefined): value is MeetingSp
   )
 }
 
-/** Estimate JSON-compatible input size without constructing a second full JSON string on main. */
-function estimatedBytes(root: unknown, limit: number, limits: SpeechProvenanceLimits): number {
-  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }]
-  const seen = new Set<object>()
-  const derivedNodeLimit = Math.min(Number.MAX_SAFE_INTEGER, 64 + limits.maxRecords * 64 + limits.maxWords * 16)
-  let size = 0
-  let nodes = 0
-  while (stack.length) {
-    const { value, depth } = stack.pop()!
-    if (++nodes > derivedNodeLimit || depth > 16) return limit + 1
-    if (typeof value === 'string') size += Buffer.byteLength(value, 'utf8') + 2
-    else if (typeof value === 'number') size += Number.isFinite(value) ? String(value).length : limit + 1
-    else if (typeof value === 'boolean') size += value ? 4 : 5
-    else if (value === null) size += 4
-    else if (value === undefined) continue
-    else if (value instanceof Uint8Array) size += value.byteLength
-    else if (Array.isArray(value)) {
-      if (seen.has(value)) return limit + 1
-      seen.add(value)
-      // Reject before expanding a hostile array onto the traversal stack. The array is already
-      // caller-owned; duplicating a huge element list here would itself block the main thread.
-      if (value.length > derivedNodeLimit - nodes - stack.length || size + 2 + value.length > limit) return limit + 1
-      size += 2 + value.length
-      for (const item of value) stack.push({ value: item, depth: depth + 1 })
-    } else if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-      if (seen.has(value)) return limit + 1
-      seen.add(value)
-      size += 2
-      for (const key in value) {
-        if (!Object.hasOwn(value, key)) continue
-        size += Buffer.byteLength(key, 'utf8') + 3
-        if (size > limit) return limit + 1
-        if (nodes + stack.length >= derivedNodeLimit) return limit + 1
-        stack.push({ value: (value as Record<string, unknown>)[key], depth: depth + 1 })
-      }
-    } else return limit + 1
-    if (size > limit) return size
-  }
-  return size
-}
-
 /** Where the bundled worker entry lives next to the main bundle. */
 export function defaultMeetingSpeechWorkerEntry(): string {
   return join(__dirname, 'meeting-speech-worker.js')
@@ -212,17 +174,26 @@ function exactOwnedUint8Length(value: unknown): number | null {
   }
 }
 
-function validValue(
+async function withinOutputBytes(text: string, maxOutputBytes: number): Promise<boolean> {
+  // Buffer.byteLength flattens a multi-megabyte rope in one turn. Pieces are already flat.
+  const known = await byteLengthRange(text, 0, text.length)
+  if (known !== undefined) return known <= maxOutputBytes
+  // `length` does not flatten. Four bytes per code unit covers UTF-8, so a long rope is not read.
+  if (text.length > 8_192) return text.length * 4 <= maxOutputBytes
+  return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
+}
+
+async function validValue(
   operation: MeetingSpeechOperation,
   value: unknown,
   maxOutputBytes: number,
   maxWords: number,
   maxRecordBytes: number
-): boolean {
+): Promise<boolean> {
   if (operation === 'render' || operation === 'project' || operation === 'decrypt-v2')
-    return typeof value === 'string' && Buffer.byteLength(value, 'utf8') <= maxOutputBytes
+    return typeof value === 'string' && (await withinOutputBytes(value, maxOutputBytes))
   if (operation === 'rewrite')
-    return value === null || (typeof value === 'string' && Buffer.byteLength(value, 'utf8') <= maxOutputBytes)
+    return value === null || (typeof value === 'string' && (await withinOutputBytes(value, maxOutputBytes)))
   if (operation === 'encrypt-v2')
     return value instanceof Uint8Array && value.byteLength >= 8 && value.byteLength <= maxOutputBytes
   if (operation === 'rewrap-v2')
@@ -280,7 +251,7 @@ function validValue(
     Object.keys(decoded).sort().join(',') === 'clocks,lines,ok,publicMarkdown,status' &&
     Array.isArray(decoded.lines) &&
     Array.isArray(decoded.clocks) &&
-    Buffer.byteLength(decoded.publicMarkdown, 'utf8') <= maxOutputBytes
+    (await withinOutputBytes(decoded.publicMarkdown, maxOutputBytes))
   )
 }
 
@@ -294,6 +265,8 @@ export function createMeetingSpeechPersistenceService(
   let child: WorkerState | null = null
   let active: Pending | null = null
   let queued: Pending | null = null
+  let admitting = false
+  let admissionTicket = 0
   const workerFactory = options.workerFactory ?? defaultWorker
   const entryPath = options.entryPath ?? defaultMeetingSpeechWorkerEntry()
 
@@ -336,7 +309,10 @@ export function createMeetingSpeechPersistenceService(
     }
     child = state
     state.port.on('message', (message) => {
-      if (child !== state || !active || !isMeetingSpeechReply(message)) return
+      void onWorkerMessage(state, message)
+    })
+    async function onWorkerMessage(workerState: WorkerState, message: unknown): Promise<void> {
+      if (child !== workerState || !active || !isMeetingSpeechReply(message)) return
       const reply = message as MeetingSpeechReply
       if (reply.id !== active.request.id || reply.generation !== active.request.generation) return
       const completed = active
@@ -347,6 +323,17 @@ export function createMeetingSpeechPersistenceService(
         reportTiming('worker-round-trip', performance.now() - completed.dispatchedAt)
       }
       if (reply.workerDurationMs !== undefined) reportTiming('worker-execution', reply.workerDurationMs)
+      let delivered: unknown = reply.result.ok ? reply.result.value : undefined
+      if (reply.result.ok) {
+        try {
+          delivered = await materializeSpeechValue(completed.request.operation, reply.result.value)
+        } catch {
+          noteTurn('')
+          settle(completed, failure('WORKER_FAILED'))
+          dispatchQueued()
+          return
+        }
+      }
       const wipeCanonicalOutput = (): void => {
         if (
           reply.result.ok &&
@@ -364,20 +351,20 @@ export function createMeetingSpeechPersistenceService(
       } else if (!reply.result.ok) {
         settle(completed, failure(reply.result.code === 'RESOURCE_LIMIT' ? 'RESOURCE_LIMIT' : 'WORKER_FAILED'))
       } else if (
-        !validValue(
+        !(await validValue(
           completed.request.operation,
-          reply.result.value,
+          delivered,
           completed.request.policy.maxOutputBytes,
           completed.request.policy.limits.maxWords,
           completed.request.policy.limits.maxRecordBytes
-        )
+        ))
       ) {
         wipeCanonicalOutput()
         settle(completed, failure('WORKER_FAILED'))
-        stopAfterFailure(state)
-      } else settle(completed, undefined, reply.result.value)
+        stopAfterFailure(workerState)
+      } else settle(completed, undefined, delivered)
       dispatchQueued()
-    })
+    }
     state.port.on('error', () => stopAfterFailure(state))
     state.port.on('exit', () => {
       if (child === state) child = null
@@ -475,9 +462,12 @@ export function createMeetingSpeechPersistenceService(
       void state.port.terminate().catch(() => undefined)
     }, request.request.policy.operationDeadlineMs)
     try {
+      noteTurn('pm')
       if (request.transfers?.length) state.port.postMessage(request.request, request.transfers)
       else state.port.postMessage(request.request)
+      noteTurn('')
     } catch {
+      noteTurn('')
       stopAfterFailure(state)
     }
   }
@@ -511,9 +501,76 @@ export function createMeetingSpeechPersistenceService(
       wipeInput()
       return Promise.reject(failure('CANCELLED'))
     }
-    if (queued) {
+    if (queued || admitting) {
       wipeInput()
       return Promise.reject(failure('QUEUE_FULL'))
+    }
+    if (speechBytesCrossThread(operation, input)) {
+      const ticket = ++admissionTicket
+      admitting = true
+      const generationAtAdmission = generation
+      return (async (): Promise<T> => {
+        let prepared: Awaited<ReturnType<typeof prepareSpeechTransfer>> | undefined
+        let submittedAt = 0
+        let snapshotMs = 0
+        const fail = (error: Error): Promise<never> => {
+          if (prepared) {
+            for (const buffer of prepared.transfers) {
+              try {
+                if (buffer.byteLength) new Uint8Array(buffer).fill(0)
+              } catch {
+                // A transferred slab is already detached.
+              }
+            }
+          }
+          return Promise.reject(error)
+        }
+        try {
+          submittedAt = performance.now()
+          const snapshotStartedAt = performance.now()
+          prepared = await prepareSpeechTransfer(operation, input, policy.limits, policy.maxInputBytes)
+          snapshotMs = performance.now() - snapshotStartedAt
+          // The same pass counts the admitted bytes and copies them into transferable slabs.
+          reportTiming('admission-preflight', snapshotMs)
+          if (prepared.bytes + 4096 > policy.maxInputBytes) return fail(failure('RESOURCE_LIMIT'))
+          if (disposed || generation !== generationAtAdmission || !isOwnerCurrent()) return fail(failure('CANCELLED'))
+          if (queued) return fail(failure('QUEUE_FULL'))
+        } catch {
+          noteTurn('')
+          return fail(failure('RESOURCE_LIMIT'))
+        } finally {
+          if (admissionTicket === ticket) admitting = false
+        }
+        if (!prepared) return Promise.reject(failure('RESOURCE_LIMIT'))
+        const admitted: MeetingSpeechRequest = {
+          protocol: 1,
+          id: ++nextId,
+          generation,
+          operation,
+          policy,
+          input: prepared.input
+        }
+        const transfers = prepared.transfers
+        return await new Promise<T>((resolve, reject) => {
+          const pending: Pending = {
+            request: admitted,
+            transfers,
+            resolve: resolve as (value: unknown) => void,
+            reject,
+            timer: undefined,
+            settled: false,
+            submittedAt,
+            snapshotMs,
+            dispatchedAt: undefined,
+            queueWaitMs: 0
+          }
+          if (active) queued = pending
+          else {
+            queued = pending
+            dispatchQueued()
+          }
+        })
+      })()
     }
     const admissionStartedAt = performance.now()
     let inputBytes: number

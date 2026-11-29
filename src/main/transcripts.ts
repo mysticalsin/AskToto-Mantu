@@ -11,6 +11,8 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
+import { encryptUtf8Envelope, forgetText, includesText, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
+import { decryptSlabRange, readSlabEnvelope, slabParts } from './infra/storage/win-slabs'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -60,7 +62,7 @@ import {
   type DraftJournalHooks
 } from './features/meetings/live-journal-lifecycle'
 import {
-  buildDraftTranscriptDocument,
+  buildDraftTranscriptDocumentOffLoop,
   promoteDraftTranscript,
   recoveredDraftIndexFields
 } from './features/meetings/draft-transcript-document'
@@ -73,7 +75,6 @@ import {
 } from './features/meetings/transcript-document-format'
 import {
   decryptMeetingEnvelopeAsync,
-  encryptMeetingEnvelopeAsync,
   getMeetingSpeechReadLimitBytes,
   isMeetingSpeechPersistenceConfigured,
   reportMeetingSpeechTiming,
@@ -260,7 +261,11 @@ function encryptEnvelopeV2(content: string): Buffer {
 }
 
 /** Meeting-framed documents offload bulk AES and envelope serialization after native key wrapping in main. */
-async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer> {
+async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer | readonly Buffer[]> {
+  return encryptSpeechPlaintext(await utf8Buffer(content))
+}
+
+async function encryptSpeechPlaintext(plain: Buffer | readonly Buffer[]): Promise<Buffer | readonly Buffer[]> {
   const contentKey = generateContentKey()
   const iv = randomBytes(12)
   let kLocalField: string
@@ -282,10 +287,9 @@ async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer> {
         }
       }
     } finally {
-      // Timing only. Under the resource harness safeStorage is replaced, so that timing is not native OS-key evidence.
       reportMeetingSpeechTiming('native-key-wrap', performance.now() - wrapStartedAt)
     }
-    return await encryptMeetingEnvelopeAsync(content, contentKey, iv, kLocalField, kEscrow)
+    return await encryptUtf8Envelope(plain, contentKey, iv, kLocalField, kEscrow)
   } finally {
     contentKey.fill(0)
     iv.fill(0)
@@ -342,20 +346,22 @@ function decryptEnvelopeV2(buf: Buffer, allowKeychainRecovery = false, filePath?
 
 /** Main unwraps only the small local key field; the child parses/base64-decodes/decrypts the bulk envelope. */
 async function decryptEnvelopeV2Async(buf: Buffer, allowKeychainRecovery = false, filePath?: string): Promise<string> {
-  const kLocal = readEnvelopeLocalKey(buf.subarray(MARKER_LEN))
+  const parts = slabParts(buf)
+  const env = parts ? await readSlabEnvelope(parts) : undefined
+  const kLocal = env ? env.kLocal : readEnvelopeLocalKey(buf.subarray(MARKER_LEN))
   const unwrapped = unwrapContentKeyOrThrow(kLocal, allowKeychainRecovery)
   const contentKey = unwrapped.key
   const recoveredLocalKey =
     unwrapped.keychainRecovery && filePath && useFileBackend() ? wrapContentKeyWithFileBackend(contentKey) : undefined
   try {
-    const text = await decryptMeetingEnvelopeAsync(buf.subarray(MARKER_LEN), contentKey, kLocal)
-    if (recoveredLocalKey && filePath) {
+    const text = parts && env
+      ? await utf8TextOffLoop(await decryptSlabRange(parts, env.ctStart, env.ctEnd, contentKey, env.iv, env.tag))
+      : await decryptMeetingEnvelopeAsync(buf.subarray(MARKER_LEN), contentKey, kLocal)
+    if (!parts && recoveredLocalKey && filePath) {
       try {
         const rewritten = await rewrapMeetingEnvelopeAsync(buf.subarray(MARKER_LEN), recoveredLocalKey)
         await writeSaved(filePath, Buffer.concat([ENC_MARKER_V2, rewritten]).toString('utf8'), false)
-      } catch {
-        // Self-heal is best effort; the user already received the decrypted contents.
-      }
+      } catch { /* self-heal is best effort */ }
     }
     return text
   } finally {
@@ -453,7 +459,7 @@ export async function decodeSavedMeetingAsync(
       return { ok: false, reason: error instanceof Error ? error.message : String(error) }
     }
   }
-  return tryDecodeSaved(buf, allowKeychainRecovery, filePath)
+  return envelopeKeyKind(buf) === 'plain' && buf.length > 8_192 ? { ok: true, text: await utf8TextOffLoop(buf) } : tryDecodeSaved(buf, allowKeychainRecovery, filePath)
 }
 
 /** Read a saved transcript/note (sync), transparently decrypting if it was written encrypted. */
@@ -474,25 +480,22 @@ export function isEncryptedFile(path: string): boolean {
     return false
   }
 }
-
-/** Atomic write; encrypts at rest when `encrypt` is true. Cleans up temp on failure.
- *  Exported for the brain store (src/main/brain/) so derived knowledge files share the exact same
- *  at-rest encryption semantics as the transcripts they're built from. */
+/** Atomic write; encrypts at rest when `encrypt` is true. Cleans up the temp file on failure. */
 export async function writeSaved(
   file: string,
-  content: string,
+  content: string | Buffer | readonly Buffer[],
   encrypt: boolean,
   beforeReplace?: () => void
 ): Promise<void> {
-  let data: Buffer = Buffer.from(content, 'utf8')
-  if (encrypt) {
-    // encryptEnvelopeV2 always produces an ATKENC2-marked encrypted envelope — safeStorage path
-    // when the keychain is available, AES-GCM file-backend path otherwise. Any error propagates
-    // to the caller (fail-closed): plaintext is never silently written when encryption is on.
-    data = content.includes('<!-- metis-speech-provenance:v1 -->')
-      ? await encryptSpeechEnvelopeV2(content)
-      : encryptEnvelopeV2(content)
-  }
+  const binary = typeof content === 'string' ? undefined : content
+  const speech = typeof content === 'string' && includesText(content, '<!-- metis-speech-provenance:v1 -->')
+  const data = !encrypt
+    ? binary ?? (await utf8Buffer(content as string))
+    : binary
+      ? await encryptSpeechPlaintext(binary)
+      : speech
+        ? await encryptSpeechEnvelopeV2(content as string)
+        : encryptEnvelopeV2(content as string)
   await atomicSavedWrite(file, data, beforeReplace)
 }
 
@@ -662,41 +665,31 @@ export function meetingDurationMin(m: { startedAt: number; durationMs?: number; 
 
 /** Write a meeting as Dust-readable markdown + frontmatter. Returns the file path. */
 export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeReplace?: () => void): Promise<string> {
-  const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
+  const composed = await composeSavedMeeting(settings, m)
   const folder = ensureMeetingsFolder(settings)
-
+  const encrypt = settings.encryptTranscripts
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
-  const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
-  let file = join(folder, `${stamp(started)}-${namePart}.md`)
-  for (let n = 2; existsSync(file); n++) {
-    file = join(folder, `${stamp(started)}-${namePart}-${n}.md`)
-  }
-  await writeSaved(file, document, settings.encryptTranscripts, beforeReplace)
-
-  if (!settings.encryptTranscripts) {
-    appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
-  }
+  const namePart = encrypt ? opaqueNamePart() : slug(composed.title)
+  let file = join(folder, `${stamp(composed.started)}-${namePart}.md`)
+  for (let n = 2; existsSync(file); n++) file = join(folder, `${stamp(composed.started)}-${namePart}-${n}.md`)
+  let document = composed.document
+  composed.document = ''
+  if (encrypt) {
+    const plain = await utf8Buffer(document)
+    forgetText(document)
+    document = ''
+    await writeSaved(file, plain, true, beforeReplace)
+  } else await writeSaved(file, document, false, beforeReplace)
+  if (!encrypt)
+    appendIndexRow(folder, indexDateString(composed.started), composed.title, m.mode, composed.durMin, file.slice(folder.length + 1))
   return file
 }
 
 /**
- * 90-Second Debrief (innovation #6): append the user's post-meeting gut-read — what was NOT said
- * aloud, hallway remarks, instinct — to the saved meeting as its own section. This is the off-record
- * layer: the transcript records what was spoken; the debrief records what the user sensed. It lives in
- * the same file so it inherits encryption, retention, deletion, and brain ingest (the extraction reads
- * the full markdown, so debrief observations feed signals/missed_signals on the next ingest).
- *
- * Idempotent: a second save REPLACES the debrief section rather than stacking copies. `file` must be a
- * bare basename inside the meetings folder (callers pass basename; we re-basename for defense).
- *
- * The section boundary is TWO layers deep, since either alone can be defeated by adversarial-looking-
- * but-perfectly-normal user text (e.g. a debrief that itself starts with "## "):
- *   1. The debrief body is sanitized on write (escapeHeadingLines) so it can never contain a real
- *      "## "-shaped line in the first place.
- *   2. The section is terminated by an explicit `DEBRIEF_END_MARKER` HTML comment, so the replace logic
- *      finds the exact end of the PREVIOUS debrief instead of scanning for the next "## " (which would
- *      match text inside the debrief body on an older, pre-marker file). Files written before this
- *      marker existed fall back to the old "next heading" search.
+ * Append the post-meeting debrief into the same file so it inherits encryption, retention, and deletion.
+ * A second save replaces the previous section. The body cannot contain a real heading, and the section
+ * ends at an explicit marker so a later "## " inside the body is not the boundary. `file` is a basename
+ * inside the meetings folder.
  */
 export { DEBRIEF_HEADING }
 export async function appendDebrief(
@@ -779,9 +772,16 @@ export async function saveDraftTranscript(
     return await serializeDraftWrite(file, async () => {
       const title = cleanTitle(m.title) || `${m.mode} meeting`
       refuseReservedSpeechProse(title, m.mode)
-      const transcript = await renderMeetingTranscriptAsync(m.lines)
-      const document = buildDraftTranscriptDocument(m, started, title, transcript)
-      await writeSaved(file, document, settings.encryptTranscripts, admission.guard)
+      let transcript = await renderMeetingTranscriptAsync(m.lines)
+      let document = await buildDraftTranscriptDocumentOffLoop(m, started, title, transcript)
+      if (settings.encryptTranscripts) {
+        const plain = await utf8Buffer(document)
+        forgetText(document)
+        forgetText(transcript)
+        document = ''
+        transcript = ''
+        await writeSaved(file, plain, true, admission.guard)
+      } else await writeSaved(file, document, false, admission.guard)
       return { status: 'saved' }
     })
   } catch {

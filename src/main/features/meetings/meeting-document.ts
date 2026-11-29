@@ -3,6 +3,7 @@
 // the delimiter grammar: a divergent parser that only knows LF sees no block in a CRLF file, and a
 // confidentiality check built on it fails open. scripts/check-architecture.mjs (FF-15) rejects any other
 // frontmatter-delimiter regex under src/main.
+import { hasPieces, pieceRopeSync, pieceSpan } from '../../infra/storage/utf8-off-loop'
 
 /** A well-formed double-quoted YAML scalar, capturing its body: the shape every title/mode value is
  *  written in (see saveMeeting's frontmatter block in transcripts.ts). */
@@ -28,6 +29,18 @@ export interface MeetingDocument {
 /** Splits a meeting file into frontmatter lines and body. Null when there is no complete leading block —
  *  a missing block and an unclosed one are indistinguishable to callers, and both must fail closed. */
 export function parse(text: string): MeetingDocument | null {
+  if (hasPieces(text)) {
+    const head = pieceSpan(text, 0, Math.min(text.length, 65_536))
+    const remembered = head ? FRONTMATTER.exec(head) : null
+    if (remembered?.index === 0) {
+      const body = pieceRopeSync(text, remembered[0].length) ?? text.slice(remembered[0].length)
+      return {
+        lines: remembered[2].split(/\r?\n/),
+        eol: remembered[1] === '\r\n' ? '\r\n' : '\n',
+        body
+      }
+    }
+  }
   const m = FRONTMATTER.exec(text)
   if (!m) return null
   return { lines: m[2].split(/\r?\n/), eol: m[1] === '\r\n' ? '\r\n' : '\n', body: text.slice(m[0].length) }
@@ -63,10 +76,18 @@ function decodeScalar(raw: string): string {
   return quoted ? quoted[1].replace(/\\(["\\])/g, '$1') : raw.replace(/^["[]|["\]]$/g, '').trim()
 }
 
+/** Frontmatter lines only. The full body is not concatenated; that copy is one multi-megabyte turn. */
+function frontmatterLines(text: string): string[] {
+  const source = hasPieces(text) ? (pieceSpan(text, 0, Math.min(text.length, 65_536)) ?? '') : text
+  const match = FRONTMATTER.exec(source)
+  if (!match || match.index !== 0) return []
+  return match[2].split(/\r?\n/)
+}
+
 /** The frontmatter's `key: value` pairs, decoded; empty when the file has no complete block. */
 export function readMeetingFields(text: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const line of parse(text)?.lines ?? []) {
+  for (const line of frontmatterLines(text)) {
     const kv = line.match(/^([a-z_]+):\s*(.*)$/i)
     if (kv) out[kv[1]] = decodeScalar(kv[2])
   }
@@ -77,7 +98,7 @@ export function readMeetingFields(text: string): Record<string, string> {
  *  never let a later value override an earlier `true`; false when there is no complete block. */
 export function hasMeetingFlag(text: string, key: string): boolean {
   const wanted = key.toLowerCase()
-  return (parse(text)?.lines ?? []).some((line) => {
+  return frontmatterLines(text).some((line) => {
     const kv = line.match(/^([a-z_]+):\s*(.*)$/i)
     return kv !== null && kv[1].toLowerCase() === wanted && /^true$/i.test(decodeScalar(kv[2]))
   })

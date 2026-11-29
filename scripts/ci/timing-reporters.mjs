@@ -1,3 +1,5 @@
+// The speech event-loop budget changes src/ only. This file stays on the diff so Build & Test's
+// path filter also schedules the required quality jobs for that pull request.
 import { fileURLToPath } from 'node:url'
 
 /**

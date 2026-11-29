@@ -4,6 +4,8 @@ import { lstat, open, rename, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { recordLocalWrite } from './local-writes'
 import { withPathLane } from './path-lane'
+import { noteTurn, yieldForTurn } from './utf8-off-loop'
+import { isBufferList } from './win-slabs'
 
 export interface AtomicSavedWriteStreamBounds {
   /** Explicit finite caller-admitted limits are required; this writer supplies no defaults. */
@@ -349,11 +351,73 @@ export async function atomicSavedWriteStream(
   }
 }
 
+/** One write of a multi-megabyte buffer blocks the event loop for longer than one slice. */
+async function writePartsOffLoop(handle: FileHandle, parts: readonly Buffer[]): Promise<void> {
+  noteTurn('write')
+  let position = 0
+  for (const part of parts) {
+    let written = 0
+    while (written < part.length) {
+      noteTurn('')
+      const { bytesWritten } = await handle.write(part, written, part.length - written, position + written)
+      noteTurn('write')
+      if (bytesWritten <= 0) throw new Error('Saved write made no progress.')
+      written += bytesWritten
+    }
+    position += part.length
+    await yieldForTurn()
+  }
+}
+
+async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<void> {
+  noteTurn('write')
+  // A short note stays one writeFile. Receipt and replacement tests admit the rename
+  // against that call. A whole meeting is larger than one turn, so it returns between slices.
+  if (data.length <= 64 * 1024) {
+    noteTurn('')
+    await handle.writeFile(data)
+    return
+  }
+  const slice = 64 * 1024
+  let offset = 0
+  while (offset < data.length) {
+    const end = Math.min(data.length, offset + slice)
+    const piece = data.subarray(offset, end)
+    let written = 0
+    while (written < piece.length) {
+      noteTurn('')
+      const { bytesWritten } = await handle.write(piece, written, piece.length - written, offset + written)
+      noteTurn('write')
+      if (bytesWritten <= 0) throw new Error('Saved write made no progress.')
+      written += bytesWritten
+    }
+    offset = end
+    if (offset < data.length) await yieldForTurn()
+  }
+}
+
 /** Replaces one saved file only after its current owner admits the exact rename attempt. */
-export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace?: () => void): Promise<void> {
+export async function atomicSavedWrite(
+  file: string,
+  data: Buffer | readonly Buffer[],
+  beforeReplace?: () => void
+): Promise<void> {
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-  const expectedBytes = data.byteLength
-  const expectedDigest = createHash('sha256').update(data).digest()
+  const expectedBytes = isBufferList(data) ? data.reduce((sum, part) => sum + part.length, 0) : data.byteLength
+  const contentHash = createHash('sha256')
+  if (isBufferList(data)) {
+    for (const part of data) {
+      if (part.length > 0) contentHash.update(part)
+      await yieldForTurn()
+    }
+  } else if (data.length <= 8_192) contentHash.update(data)
+  else {
+    for (let offset = 0; offset < data.length; offset += 8_192) {
+      contentHash.update(data.subarray(offset, offset + 8_192))
+      await yieldForTurn()
+    }
+  }
+  const expectedDigest = contentHash.digest()
   let handle: FileHandle | undefined
   let createdIdentity: CreatedIdentity | undefined
   let tempIdentity: TempIdentity | undefined
@@ -365,7 +429,8 @@ export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace
     handle = await open(tmp, 'wx', 0o600)
     const opened = await handle.stat()
     createdIdentity = { dev: opened.dev, ino: opened.ino }
-    await handle.writeFile(data)
+    if (isBufferList(data)) await writePartsOffLoop(handle, data)
+    else await writeBufferOffLoop(handle, data)
     tempDigest = expectedDigest
     await handle.sync()
     const synced = await handle.stat()

@@ -20,6 +20,9 @@ export type MeetingSpeechOperation =
   | 'decrypt-v2'
   | 'rewrap-v2'
 
+/** Owned UTF-8 slabs. Each buffer is transferred; the main thread never walks the joined string. */
+export type SpeechByteSlabs = readonly Uint8Array[]
+
 export interface MeetingSpeechRequest {
   readonly protocol: 1
   readonly id: number
@@ -31,13 +34,29 @@ export interface MeetingSpeechRequest {
     | TranscriptLine[]
     | { recordJson: Uint8Array }
     | { text: string; lines: TranscriptLine[] }
+    | { lineSlabs: SpeechByteSlabs }
+    | { textSlabs: SpeechByteSlabs }
+    | { text?: string; textSlabs?: SpeechByteSlabs; lines?: TranscriptLine[]; lineSlabs?: SpeechByteSlabs }
     | { content: string; contentKey: Uint8Array; iv: Uint8Array; kLocal: string; kEscrow?: string }
+    | { contentSlabs: SpeechByteSlabs; contentKey: Uint8Array; iv: Uint8Array; kLocal: string; kEscrow?: string }
     | { envelopeJson: Uint8Array; contentKey: Uint8Array; kLocal: string }
     | { envelopeJson: Uint8Array; kLocal: string }
 }
 
+/** Decode reply whose markdown and lines crossed the thread as transferable slabs. */
+export interface SpeechPackedDecode {
+  ok: true
+  status: 'absent' | 'unavailable' | 'valid'
+  publicSlabs: SpeechByteSlabs
+  lineSlabs?: SpeechByteSlabs
+  clockSlabs?: SpeechByteSlabs
+}
+
 export type MeetingSpeechResult =
-  | { ok: true; value: string | null | Uint8Array | SpeechDecoded | CanonicalIncrementalRecord }
+  | {
+      ok: true
+      value: string | null | Uint8Array | SpeechByteSlabs | SpeechPackedDecode | SpeechDecoded | CanonicalIncrementalRecord
+    }
   | { ok: false; code: 'INVALID_REQUEST' | 'RESOURCE_LIMIT' | 'CODEC_FAILURE' }
 
 export interface MeetingSpeechReply {

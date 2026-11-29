@@ -1,6 +1,7 @@
 import { parentPort } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
 import { createCipheriv, createDecipheriv } from 'node:crypto'
+import { yieldForTurn } from './infra/storage/utf8-off-loop'
 import type {
   MeetingSpeechReply,
   MeetingSpeechRequest,
@@ -8,12 +9,19 @@ import type {
 } from './infra/process/meeting-speech-protocol'
 import {
   decodeMeetingSpeech,
+  decodeMeetingSpeechOffLoop,
   encodeSpeechTranscript,
+  encodeSpeechTranscriptOffLoop,
   projectMeetingSpeech,
+  projectMeetingSpeechOffLoop,
   rewriteSpeechTranscript
 } from './features/meetings/speech-provenance'
+import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
+import { byteLengthRemembered, flatPieces, joinTextOffLoop, noteTurn } from './infra/storage/utf8-off-loop'
+import { allocUnsafeOffLoop } from './infra/storage/alloc-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
+import { inflateSpeechInput, packSpeechValue, speechTransferList, withInflatedInputOffLoop } from './infra/process/line-bytes'
 
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -152,16 +160,24 @@ export function processMeetingSpeechRequest(raw: unknown): MeetingSpeechReply | 
     !policyValid(request.policy as MeetingSpeechRequest['policy'])
   )
     return null
-  const { id, generation, operation, policy, input } = request as MeetingSpeechRequest
+  const { id, generation, operation, policy } = request as MeetingSpeechRequest
+  const provided = (request as MeetingSpeechRequest).input
   const failure = (code: 'INVALID_REQUEST' | 'RESOURCE_LIMIT' | 'CODEC_FAILURE'): MeetingSpeechReply => ({
     protocol: 1,
     id,
     generation,
     result: { ok: false, code }
   })
-  if (requestInputByteLength(operation, input, policy.limits, policy.maxInputBytes) > policy.maxInputBytes)
+  if (requestInputByteLength(operation, provided, policy.limits, policy.maxInputBytes) > policy.maxInputBytes)
     return failure('RESOURCE_LIMIT')
+  let input = provided
   try {
+    input = inflateSpeechInput(operation, provided) as MeetingSpeechRequest['input']
+    if (
+      input !== provided &&
+      requestInputByteLength(operation, input, policy.limits, policy.maxInputBytes) > policy.maxInputBytes
+    )
+      return failure('RESOURCE_LIMIT')
     let value: Extract<MeetingSpeechResult, { ok: true }>['value']
     if (operation === 'render') {
       if (!Array.isArray(input)) return failure('INVALID_REQUEST')
@@ -332,6 +348,413 @@ export function processMeetingSpeechRequest(raw: unknown): MeetingSpeechReply | 
     return failure('CODEC_FAILURE')
   }
 }
+function yieldNow(): Promise<void> {
+  return yieldForTurn()
+}
+async function byteLengthOffLoop(text: string): Promise<number> {
+  const known = await byteLengthRemembered(text)
+  if (known !== undefined) return known
+  let size = 0
+  for (let index = 0; index < text.length; ) {
+    let end = Math.min(text.length, index + 8_192)
+    if (end < text.length) {
+      const tail = text.charCodeAt(end - 1)
+      if (tail >= 0xd800 && tail <= 0xdbff) end--
+      if (end <= index) end = Math.min(text.length, index + 8_192)
+    }
+    size += Buffer.byteLength(text.slice(index, end), 'utf8')
+    index = end
+    await yieldNow()
+  }
+  return size
+}
+
+function largeSpeechRequest(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false
+  const request = raw as { operation?: unknown; input?: unknown }
+  if (request.operation === 'render') return Array.isArray(request.input) && request.input.length > 24
+  if (request.operation === 'decode' || request.operation === 'project')
+    return typeof request.input === 'string' && request.input.length > 8_192
+  if (!request.input || typeof request.input !== 'object') return false
+  const input = request.input as { content?: unknown; envelopeJson?: unknown }
+  if (request.operation === 'encrypt-v2') return typeof input.content === 'string' && input.content.length > 32_768
+  if (request.operation === 'decrypt-v2')
+    return input.envelopeJson instanceof Uint8Array && input.envelopeJson.byteLength > 100_000
+  return false
+}
+
+async function countedSliceBytes(
+  operation: MeetingSpeechRequest['operation'],
+  lines: unknown[],
+  limits: MeetingSpeechRequest['policy']['limits'],
+  byteLimit: number
+): Promise<number> {
+  let size = 2 + lines.length
+  for (let index = 0; index < lines.length; index += 8) {
+    const slice = lines.slice(index, index + 8)
+    const part = requestInputByteLength(operation, slice, limits, byteLimit)
+    if (!Number.isFinite(part)) return part
+    size += part - (2 + slice.length)
+    if (size > byteLimit) return size
+    await yieldNow()
+  }
+  return size
+}
+async function concatBuffers(parts: Buffer[]): Promise<Buffer> {
+  let length = 0
+  for (const part of parts) length += part.length
+  const out = length < 1_048_576 ? Buffer.allocUnsafe(length) : await allocUnsafeOffLoop(length)
+  let offset = 0
+  for (const part of parts) {
+    for (let index = 0; index < part.length; index += 8_192) {
+      const end = Math.min(part.length, index + 8_192)
+      part.copy(out, offset, index, end)
+      offset += end - index
+      await yieldNow()
+    }
+  }
+  return out
+}
+
+async function base64Buffer(bytes: Buffer): Promise<Buffer> {
+  const parts: Buffer[] = []
+  // Chunks except the tail are multiples of 3 bytes, so concatenated base64 matches one shot.
+  const stride = 3 * 8_192
+  for (let index = 0; index < bytes.length; index += stride) {
+    const end = Math.min(bytes.length, index + stride)
+    parts.push(Buffer.from(bytes.subarray(index, end).toString('base64'), 'utf8'))
+    await yieldNow()
+  }
+  return concatBuffers(parts)
+}
+
+
+
+async function sealEnvelopeOffLoop(
+  content: string,
+  contentKey: Uint8Array,
+  iv: Uint8Array,
+  kLocal: string,
+  kEscrow?: string
+): Promise<Uint8Array> {
+  const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
+  const parts: Buffer[] = []
+  const pieces = flatPieces(content) ?? [content]
+  let pending = ''
+  for (let index = 0; index < pieces.length; index++) {
+    pending += pieces[index]
+    if (pending.length < 32_768 && index !== pieces.length - 1) continue
+    parts.push(cipher.update(pending, 'utf8'))
+    pending = ''
+    await yieldNow()
+  }
+  parts.push(cipher.final())
+  const ciphertext = await concatBuffers(parts)
+  const ct = await base64Buffer(ciphertext)
+  const ivText = Buffer.from(iv).toString('base64')
+  const tagText = cipher.getAuthTag().toString('base64')
+  const prefix = Buffer.from(`{"v":2,"iv":${JSON.stringify(ivText)},"tag":${JSON.stringify(tagText)},"ct":"`, 'utf8')
+  const suffix = Buffer.from(`","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`, 'utf8')
+  const encoded = await concatBuffers([prefix, ct, suffix])
+  const marker = Buffer.from('ATKENC2\n')
+  const output = new Uint8Array(marker.length + encoded.byteLength)
+  output.set(marker, 0)
+  for (let index = 0; index < encoded.byteLength; index += 8_192) {
+    output.set(encoded.subarray(index, index + 8_192), marker.length + index)
+    await yieldNow()
+  }
+  return output
+}
+
+function isBase64Byte(byte: number): boolean {
+  return (
+    (byte >= 0x41 && byte <= 0x5a) ||
+    (byte >= 0x61 && byte <= 0x7a) ||
+    (byte >= 0x30 && byte <= 0x39) ||
+    byte === 0x2b ||
+    byte === 0x2f
+  )
+}
+
+async function readFlatEnvelope(bytes: Uint8Array): Promise<{
+  iv: string
+  tag: string
+  kLocal: string
+  kEscrow?: string
+  ctStart: number
+  ctEnd: number
+} | null> {
+  noteTurn('read')
+  let cursor = 0
+  const skipWs = async (): Promise<void> => {
+    let steps = 0
+    while (
+      cursor < bytes.length &&
+      (bytes[cursor] === 0x20 || bytes[cursor] === 0x09 || bytes[cursor] === 0x0a || bytes[cursor] === 0x0d)
+    ) {
+      cursor++
+      if (++steps === 8_192) {
+        steps = 0
+        await yieldNow()
+      }
+    }
+  }
+  const readString = (): string | null => {
+    if (bytes[cursor] !== 0x22) return null
+    const start = cursor
+    cursor++
+    while (cursor < bytes.length && bytes[cursor] !== 0x22) {
+      if (bytes[cursor] === 0x5c) cursor++
+      cursor++
+      if (cursor - start > 16_384) return null
+    }
+    if (bytes[cursor] !== 0x22) return null
+    cursor++
+    return JSON.parse(Buffer.from(bytes.subarray(start, cursor)).toString('utf8')) as string
+  }
+  await skipWs()
+  if (bytes[cursor++] !== 0x7b) return null
+  const seen = new Set<string>()
+  const fields: { iv?: string; tag?: string; kLocal?: string; kEscrow?: string; v?: number; ctStart?: number; ctEnd?: number } =
+    {}
+  for (;;) {
+    await skipWs()
+    if (bytes[cursor] === 0x7d) {
+      cursor++
+      await skipWs()
+      if (cursor !== bytes.length) return null
+      break
+    }
+    const key = readString()
+    if (!key || seen.has(key)) return null
+    seen.add(key)
+    await skipWs()
+    if (bytes[cursor++] !== 0x3a) return null
+    await skipWs()
+    if (key === 'v') {
+      if (bytes[cursor++] !== 0x32) return null
+      if (cursor < bytes.length && bytes[cursor] >= 0x30 && bytes[cursor] <= 0x39) return null
+      fields.v = 2
+    } else if (key === 'ct') {
+      if (bytes[cursor++] !== 0x22) return null
+      const start = cursor
+      let pad = 0
+      let steps = 0
+      while (cursor < bytes.length && bytes[cursor] !== 0x22) {
+        const byte = bytes[cursor]
+        if (byte === 0x3d) {
+          if (++pad > 2) return null
+        } else if (pad > 0 || !isBase64Byte(byte)) return null
+        cursor++
+        if (++steps === 8_192) {
+          steps = 0
+          await yieldNow()
+        }
+      }
+      if (bytes[cursor] !== 0x22) return null
+      fields.ctStart = start
+      fields.ctEnd = cursor
+      cursor++
+    } else {
+      const value = readString()
+      if (value === null) return null
+      if (key === 'iv') fields.iv = value
+      else if (key === 'tag') fields.tag = value
+      else if (key === 'kLocal') fields.kLocal = value
+      else if (key === 'kEscrow') fields.kEscrow = value
+      else return null
+    }
+    await skipWs()
+    if (bytes[cursor] === 0x2c) {
+      cursor++
+      continue
+    }
+    if (bytes[cursor] !== 0x7d) return null
+  }
+  if (
+    fields.v !== 2 ||
+    typeof fields.iv !== 'string' ||
+    typeof fields.tag !== 'string' ||
+    typeof fields.kLocal !== 'string' ||
+    fields.ctStart === undefined ||
+    fields.ctEnd === undefined
+  )
+    return null
+  const keys = [...seen].sort().join(',')
+  if (keys !== 'ct,iv,kLocal,tag,v' && keys !== 'ct,iv,kEscrow,kLocal,tag,v') return null
+  return { iv: fields.iv, tag: fields.tag, kLocal: fields.kLocal, kEscrow: fields.kEscrow, ctStart: fields.ctStart, ctEnd: fields.ctEnd }
+}
+
+async function base64FromAscii(bytes: Uint8Array, start: number, end: number): Promise<Buffer> {
+  const parts: Buffer[] = []
+  for (let index = start; index < end; ) {
+    let next = Math.min(end, index + 32_768)
+    if (next < end) next = index + Math.floor((next - index) / 4) * 4
+    if (next <= index) next = end
+    parts.push(Buffer.from(Buffer.from(bytes.subarray(index, next)).toString('utf8'), 'base64'))
+    index = next
+    await yieldNow()
+  }
+  return concatBuffers(parts)
+}
+
+export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<MeetingSpeechReply | null> {
+  noteTurn('')
+  try {
+    raw = await withInflatedInputOffLoop(raw)
+  } catch {
+    return processMeetingSpeechRequest(raw)
+  }
+  noteTurn('worker')
+  if (!largeSpeechRequest(raw)) return processMeetingSpeechRequest(raw)
+  const request = raw as MeetingSpeechRequest
+  if (
+    request.protocol !== 1 ||
+    !Number.isSafeInteger(request.id) ||
+    !Number.isSafeInteger(request.generation) ||
+    !policyValid(request.policy)
+  )
+    return processMeetingSpeechRequest(raw)
+  const failure = (code: 'INVALID_REQUEST' | 'RESOURCE_LIMIT' | 'CODEC_FAILURE'): MeetingSpeechReply => ({
+    protocol: 1,
+    id: request.id,
+    generation: request.generation,
+    result: { ok: false, code }
+  })
+  try {
+    if (request.operation === 'render' && Array.isArray(request.input)) {
+      const inputBytes = await countedSliceBytes(
+        'render',
+        request.input,
+        request.policy.limits,
+        request.policy.maxInputBytes
+      )
+      if (inputBytes > request.policy.maxInputBytes) return failure('RESOURCE_LIMIT')
+      const speech = request.input.some(
+        (line) => Boolean(line && typeof line === 'object' && 'speech' in line && line.speech)
+      )
+      const value = speech
+        ? await encodeSpeechTranscriptOffLoop(request.input as TranscriptLine[], request.policy.limits)
+        : formatTranscript(request.input as TranscriptLine[])
+      if ((await byteLengthOffLoop(value)) > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
+      return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }
+    }
+    if (request.operation === 'project' && typeof request.input === 'string') {
+      if ((await byteLengthOffLoop(request.input)) > request.policy.maxInputBytes) return failure('RESOURCE_LIMIT')
+      const projected = await projectMeetingSpeechOffLoop(request.input)
+      if (!projected.ok) return failure('CODEC_FAILURE')
+      if ((await byteLengthOffLoop(projected.publicMarkdown)) > request.policy.maxOutputBytes)
+        return failure('RESOURCE_LIMIT')
+      return {
+        protocol: 1,
+        id: request.id,
+        generation: request.generation,
+        result: { ok: true, value: projected.publicMarkdown }
+      }
+    }
+    if (request.operation === 'decode' && typeof request.input === 'string') {
+      if ((await byteLengthOffLoop(request.input)) + 2 > request.policy.maxInputBytes) return failure('RESOURCE_LIMIT')
+      const value = await decodeMeetingSpeechOffLoop(request.input, request.policy.limits)
+      const lines = value.ok && value.status === 'valid' ? value.lines : []
+      const outputBytes = lines.length
+        ? await countedSliceBytes('decode', lines, request.policy.limits, request.policy.maxOutputBytes)
+        : requestInputByteLength('decode', value, request.policy.limits, request.policy.maxOutputBytes)
+      if (outputBytes > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
+      return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }
+    }
+    if (request.operation === 'encrypt-v2') {
+      const input = request.input as {
+        content?: unknown
+        contentKey?: unknown
+        iv?: unknown
+        kLocal?: unknown
+        kEscrow?: unknown
+      }
+      if (
+        !input ||
+        typeof input !== 'object' ||
+        (Object.keys(input).sort().join(',') !== 'content,contentKey,iv,kLocal' &&
+          Object.keys(input).sort().join(',') !== 'content,contentKey,iv,kEscrow,kLocal') ||
+        typeof input.content !== 'string' ||
+        !(input.contentKey instanceof Uint8Array) ||
+        input.contentKey.byteLength !== 32 ||
+        !(input.iv instanceof Uint8Array) ||
+        input.iv.byteLength !== 12 ||
+        typeof input.kLocal !== 'string' ||
+        (input.kEscrow !== undefined && typeof input.kEscrow !== 'string')
+      )
+        return failure('INVALID_REQUEST')
+      try {
+        const value = await sealEnvelopeOffLoop(
+          input.content,
+          input.contentKey,
+          input.iv,
+          input.kLocal,
+          typeof input.kEscrow === 'string' ? input.kEscrow : undefined
+        )
+        if (value.byteLength > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
+        return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }
+      } finally {
+        input.contentKey.fill(0)
+        input.iv.fill(0)
+      }
+    }
+    if (request.operation === 'decrypt-v2') {
+      const input = request.input as { envelopeJson?: unknown; contentKey?: unknown; kLocal?: unknown }
+      if (
+        !input ||
+        typeof input !== 'object' ||
+        Object.keys(input).sort().join(',') !== 'contentKey,envelopeJson,kLocal' ||
+        !(input.envelopeJson instanceof Uint8Array) ||
+        !(input.contentKey instanceof Uint8Array) ||
+        input.contentKey.byteLength !== 32 ||
+        typeof input.kLocal !== 'string'
+      )
+        return failure('INVALID_REQUEST')
+      try {
+        const envelope = await readFlatEnvelope(input.envelopeJson)
+        if (
+          !envelope ||
+          envelope.kLocal !== input.kLocal ||
+          (envelope.kEscrow !== undefined && typeof envelope.kEscrow !== 'string') ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.iv) ||
+          !/^[A-Za-z0-9+/]+={0,2}$/.test(envelope.tag)
+        )
+          return failure('INVALID_REQUEST')
+        const iv = Buffer.from(envelope.iv, 'base64')
+        const tag = Buffer.from(envelope.tag, 'base64')
+        if (iv.byteLength !== 12 || tag.byteLength !== 16) return failure('INVALID_REQUEST')
+        const ciphertext = await base64FromAscii(input.envelopeJson, envelope.ctStart, envelope.ctEnd)
+        const decipher = createDecipheriv('aes-256-gcm', input.contentKey, iv)
+        decipher.setAuthTag(tag)
+        const plainParts: Buffer[] = []
+        for (let index = 0; index < ciphertext.length; index += 32_768) {
+          plainParts.push(decipher.update(ciphertext.subarray(index, index + 32_768)))
+          await yieldNow()
+        }
+        plainParts.push(decipher.final())
+        const plain = await concatBuffers(plainParts)
+        const plainPartsText: string[] = []
+        for (let index = 0; index < plain.length; ) {
+          let end = Math.min(plain.length, index + 8_192)
+          while (end < plain.length && (plain[end] & 0xc0) === 0x80) end--
+          if (end <= index) end = Math.min(plain.length, index + 8_192)
+          plainPartsText.push(Buffer.from(plain.subarray(index, end)).toString('utf8'))
+          index = end
+          await yieldNow()
+        }
+        const value = await joinTextOffLoop(plainPartsText)
+        if ((await byteLengthOffLoop(value)) > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
+        return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }
+      } finally {
+        input.contentKey.fill(0)
+      }
+    }
+    return processMeetingSpeechRequest(raw)
+  } catch {
+    return failure('CODEC_FAILURE')
+  }
+}
 
 const workerPort = parentPort
 if (workerPort) {
@@ -359,17 +782,12 @@ if (workerPort) {
       }
     }
     if (reply) {
-      const measured = { ...reply, workerDurationMs: Math.max(0, performance.now() - startedAt) }
-      const value = reply.result.ok ? reply.result.value : undefined
-      if (value instanceof Uint8Array) workerPort.postMessage(measured, [value.buffer as ArrayBuffer])
-      else if (
-        operation === 'canonical-record' &&
-        value &&
-        typeof value === 'object' &&
-        'canonicalBytes' in value &&
-        value.canonicalBytes instanceof Uint8Array
-      )
-        workerPort.postMessage(measured, [value.canonicalBytes.buffer as ArrayBuffer])
+      const value = reply.result.ok ? packSpeechValue(String(operation ?? ''), reply.result.value) : undefined
+      const measured = reply.result.ok
+        ? { ...reply, result: { ok: true as const, value: value as typeof reply.result.value }, workerDurationMs: Math.max(0, performance.now() - startedAt) }
+        : { ...reply, workerDurationMs: Math.max(0, performance.now() - startedAt) }
+      const transfers = reply.result.ok ? speechTransferList(value) : []
+      if (transfers.length) workerPort.postMessage(measured, transfers)
       else workerPort.postMessage(measured)
     }
   })
