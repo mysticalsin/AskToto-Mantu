@@ -211,7 +211,7 @@ import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
-import { diagnosticsIdentity, ocrCapture, screenOcr, type OcrCopy } from './features/screen-ocr/host'
+import { diagnosticsIdentity, ocrCapture, ocrCheckEngine, screenOcr, type OcrCopy } from './features/screen-ocr/host'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
@@ -4725,7 +4725,7 @@ function askVisionForScreenCheck(
   _backend: 'local' | 'api',
   image: string
 ): Promise<{ text: string; label: string }> {
-  return screenCheckFromOcr(image, (frame) => screenOcr.read?.(frame) ?? Promise.resolve(null))
+  return screenCheckFromOcr(image, (frame) => screenOcr.read?.(frame) ?? Promise.resolve(null), ocrCheckEngine)
 }
 
 // --- Background screen preprocessing (M13) ---------------------------------------------------------------

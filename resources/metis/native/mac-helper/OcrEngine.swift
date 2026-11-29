@@ -27,7 +27,9 @@ private struct OcrServeReply: Codable {
 }
 
 private func applyBackgroundQos() {
-    pthread_set_qos_class_self_np(QOS_CLASS_BACKGROUND, 0)
+    // Background QoS deadlocks the fast recognizer before the serve loop reads a request.
+    // Utility stays below the audio thread and still lets that recognizer finish.
+    pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0)
     setpriority(PRIO_PROCESS, 0, 19)
 }
 

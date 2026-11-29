@@ -22,6 +22,11 @@ export { screenTerms } from './screen-terms'
 
 const frames = (): ReturnType<typeof ocrFrames> => ocrFrames()
 
+/** Settings self-check label. The system engine is named only after a read that did not use Rust. */
+export function ocrCheckEngine(): string {
+  return frames().lastEngine() === 'system' ? 'On-device OCR (system fallback)' : 'On-device OCR'
+}
+
 /** The process-wide OCR engine. Reads go to the frame helper, which owns the one platform OCR process. */
 export const screenOcr = createScreenOcr({
   platform: process.platform,
