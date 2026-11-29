@@ -16,7 +16,7 @@ const rendererSrc = resolve(__dirname, '../..')
 const modulePath = (path: string): string => JSON.stringify(resolve(rendererSrc, path).replace(/\\/g, '/'))
 
 const HARNESS = `
-import { createElement, useEffect, useState } from 'react'
+import { createElement, StrictMode, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ConfirmSheet } from ${modulePath('ui/ConfirmSheet.tsx')}
@@ -103,7 +103,10 @@ function Host() {
 }
 
 const root = createRoot(document.getElementById('root'))
-const rerender = () => flushSync(() => root.render(createElement(Host)))
+const rerender = () => {
+  const host = createElement(Host)
+  flushSync(() => root.render(config.strict ? createElement(StrictMode, null, host) : host))
+}
 rerender()
 window.__hig = {
   inspect: () => ({ calls: calls.map((c) => c.name), callArgs: calls, patches, settings, unhandled: window.__unhandled ?? [] }),
@@ -138,6 +141,7 @@ async function bundleHarness(): Promise<string> {
             : null
       }
     ],
+    mode: 'development',
     build: {
       write: false,
       minify: false,
@@ -559,6 +563,18 @@ describe('Settings HIG behaviour (C25)', () => {
     await expect.poll(async () => (await inspect()).calls).toContain('appLogout')
     expect((await inspect()).calls).not.toContain('signOut')
     await expect.poll(async () => (await inspect()).calls.filter((c) => c === 'authStatus').length).toBeGreaterThan(1)
+  })
+
+  it('shows the Microsoft setup fields after a development remount when sign-in is not configured', async () => {
+    await mount({
+      section: 'meetings',
+      settings: SETTINGS,
+      strict: true,
+      authStatus: { configured: false, signedIn: false, enforced: false, email: '', domain: '' }
+    })
+    await page.getByLabel('Application (client) ID').waitFor()
+    await page.getByLabel('Directory (tenant) ID').waitFor()
+    await page.getByLabel('Allowed email domain').waitFor()
   })
 
   it('a failed Save IDs ends its busy state and says why instead of sticking (Q10, D6-7)', async () => {
