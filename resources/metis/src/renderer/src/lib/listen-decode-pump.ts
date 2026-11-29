@@ -1,4 +1,5 @@
 // Factory split out of useListen. Calls read the live host so async work sees the current session.
+import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { mayDispatchCompanionAsrHost } from './asr-companion-host'
 import { detectLanguages } from '@shared/lang-id'
@@ -264,8 +265,16 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       // is retried once; if it still fails only that window is lost and the session stays on Parakeet (the
       // weaker Whisper path is never entered mid-session). An empty string is genuine silence (phantom-filtered
       // in commitLine), never a failure.
+      const language = resolveFrenchLanguageHint({
+        session: asrLanguageRef?.current,
+        detected: pinnedLangRef?.current,
+        osLocale: typeof navigator === 'undefined' ? '' : navigator.language
+      })
       void feedParakeetWindow(
-        () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt, job.partial),
+        () =>
+          language
+            ? window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt, job.partial, language)
+            : window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt, job.partial),
         PARAKEET_FEED_TIMEOUT_MS
       )
         .then((out) => {

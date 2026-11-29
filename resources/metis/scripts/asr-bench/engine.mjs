@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import esbuild from 'esbuild'
+import { benchFrenchHint } from './french-hint.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '../..')
@@ -45,6 +46,6 @@ export async function createEngine(modelDir) {
   await host.warmup(modelDir)
   return {
     model: modelDir,
-    transcribe: (samples) => host.transcribePcm(samples, modelDir)
+    transcribe: (samples, clip) => host.transcribePcm(samples, modelDir, benchFrenchHint(clip && clip.id))
   }
 }
