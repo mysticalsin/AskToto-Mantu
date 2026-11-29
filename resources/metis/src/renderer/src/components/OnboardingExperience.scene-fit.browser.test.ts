@@ -7,7 +7,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 /**
  * 1280x720 onboarding layout. Continue and both coach choices stay inside the viewport and
- * receive the hit. Scene cards keep an opaque fill so the kinetic tiles cannot sit on them.
+ * receive the hit. Scene hosts stay clear over the kinetic bed. Cards keep an opaque fill.
  */
 describe('onboarding scene fit at 1280x720', () => {
   let server: ViteDevServer
@@ -158,6 +158,17 @@ function sceneProblems(scene: string): string[] {
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
     if (hit !== button && !(hit && button.contains(hit))) problems.push(`${scene}: ${label} covered`)
   }
+  const hosts = [...document.querySelectorAll('[data-setup-scene], .onboard-tour-slot > *')]
+  for (const el of hosts) {
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 8 || rect.height < 8) continue
+    if (el.hasAttribute('data-setup-scene')) {
+      if (rect.left < pad - 1 || rect.right > viewW - pad + 1) {
+        problems.push(`${scene}: ${el.className} escapes scene padding`)
+      }
+    }
+    if (alphaOf(el) > 0.02) problems.push(`${scene}: scene host alpha ${alphaOf(el)}`)
+  }
   const opaque = [
     ...document.querySelectorAll(
       [
@@ -167,7 +178,7 @@ function sceneProblems(scene: string): string[] {
         '.onboard-interview-card',
         '.onboard-interview-chip',
         '[data-testid="coach-edge-preview"]',
-        '[data-setup-scene]',
+        '[data-setup-scene] .glass-strong',
         '.onboard-coach-choice'
       ].join(',')
     )
