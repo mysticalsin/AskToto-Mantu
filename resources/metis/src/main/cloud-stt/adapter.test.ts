@@ -2,18 +2,16 @@ import { describe, expect, it } from 'vitest'
 import {
   allowLocalSttFallback,
   buildNova3GatewayWsUrl,
-  buildSonioxStartConfig,
   CLOUDFLARE_NOVA3_MODEL,
   normalizeCloudSttTokens,
   normalizeNova3ResultsMessage,
-  normalizeSonioxMessage,
   planCloudSttSession,
   resolveNova3LanguageQuery,
-  resolveSonioxLanguageConfig,
   CloudSttError,
   CLOUD_STT_UNCONFIGURED,
   CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED
 } from './adapter'
+import type { CloudSttProviderId } from '../../shared/cloud-stt-provider'
 import { resolveEnterpriseLiveProfile } from '../../shared/enterprise-live-profile'
 
 describe('planCloudSttSession', () => {
@@ -41,24 +39,16 @@ describe('planCloudSttSession', () => {
       expect(r.modelId).toBe(CLOUDFLARE_NOVA3_MODEL)
       expect(r.asrLanguage).toBe('auto')
       expect(r.novaLanguage).toEqual({ language: 'multi', detect_language: true })
-      expect(r.sonioxLanguage.language_hints).toEqual(['fr', 'en', 'es', 'pt', 'it'])
     }
   })
 
-  it('accepts Soniox under CLOUD_ONLY without inventing a CF model id', () => {
-    const r = planCloudSttSession({ provider: 'soniox', profile: cloudOnly, asrLanguage: 'French' })
-    expect(r.ok).toBe(true)
-    if (r.ok) {
-      expect(r).toMatchObject({
-        ok: true,
-        provider: 'soniox',
-        cloudOnly: true,
-        asrLanguage: 'French',
-        novaLanguage: { language: 'fr-CA', detect_language: false },
-        sonioxLanguage: { language_hints: ['fr'], autoDetect: false }
-      })
-      expect(r.modelId).toBeUndefined()
-    }
+  it('refuses a retired provider instead of starting it', () => {
+    const r = planCloudSttSession({
+      provider: 'soniox' as CloudSttProviderId,
+      profile: cloudOnly,
+      asrLanguage: 'French'
+    })
+    expect(r).toEqual({ ok: false, error: CLOUD_STT_UNCONFIGURED, code: 'UNCONFIGURED' })
   })
 })
 
@@ -88,60 +78,6 @@ describe('normalizeCloudSttTokens', () => {
     expect(out.finals[0]).toMatchObject({ text: 'Hello world', cluster: '1' })
     expect(out.finals[1]).toMatchObject({ text: 'Hi', cluster: '2' })
     expect(out.finals[0].id).toMatch(/^[a-f0-9]{64}$/)
-  })
-})
-
-describe('normalizeSonioxMessage', () => {
-  const scope = { tenantId: 't', meetingId: 'm', captureId: 'c', epoch: 'e1' }
-
-  it('preserves multiple speakers in one message', () => {
-    const out = normalizeSonioxMessage(
-      {
-        tokens: [
-          { text: 'Hello.', start_ms: 0, end_ms: 100, is_final: true, speaker: '1' },
-          { text: ' Bonjour.', start_ms: 101, end_ms: 200, is_final: true, speaker: '2' },
-          { text: ' Not final', is_final: false }
-        ]
-      },
-      { scope, messageSequence: 1 }
-    )
-    expect(out.finals).toHaveLength(2)
-    expect(out.finals[1].cluster).toBe('2')
-    expect(out.interimText).toBe(' Not final')
-  })
-
-  it('skips translation tokens rather than inventing timestamps', () => {
-    const out = normalizeSonioxMessage(
-      { tokens: [{ text: 'Hello', translation_status: 'translation', is_final: true }] },
-      { scope, messageSequence: 1 }
-    )
-    expect(out.finals).toHaveLength(0)
-  })
-
-  it('fails when final tokens lack source timestamps', () => {
-    expect(() =>
-      normalizeSonioxMessage(
-        { tokens: [{ text: 'Hello', is_final: true, speaker: '1' }] },
-        { scope, messageSequence: 1 }
-      )
-    ).toThrow(CloudSttError)
-  })
-
-  it('surfaces upstream errors without rethrowing provider content', () => {
-    expect(() =>
-      normalizeSonioxMessage(
-        { error_code: 503, error_message: 'SECRET OR CONTENT', tokens: [] },
-        { scope, messageSequence: 1 }
-      )
-    ).toThrow(/STT_UPSTREAM_ERROR/)
-  })
-
-  it('applies streamOffsetMs on the meeting audio clock', () => {
-    const out = normalizeSonioxMessage(
-      { tokens: [{ text: 'Olà', is_final: true, speaker: '1', start_ms: 10, end_ms: 20 }] },
-      { scope, messageSequence: 1, streamOffsetMs: 1000 }
-    )
-    expect(out.finals[0].startMs).toBe(1010)
   })
 })
 
@@ -301,15 +237,12 @@ describe('normalizeNova3ResultsMessage', () => {
   })
 })
 
-describe('resolveNova3LanguageQuery / resolveSonioxLanguageConfig', () => {
+describe('resolveNova3LanguageQuery', () => {
   it('auto → multi + detect_language (never English-only hardcode)', () => {
     expect(resolveNova3LanguageQuery('auto')).toEqual({ language: 'multi', detect_language: true })
     expect(resolveNova3LanguageQuery(undefined)).toEqual({ language: 'multi', detect_language: true })
     expect(resolveNova3LanguageQuery('')).toEqual({ language: 'multi', detect_language: true })
-    const s = resolveSonioxLanguageConfig('auto')
-    expect(s.autoDetect).toBe(true)
-    expect(s.language_hints).toEqual(['fr', 'en', 'es', 'pt', 'it'])
-    expect(s.language_hints).not.toEqual(['en'])
+    expect(resolveNova3LanguageQuery('auto').language).not.toBe('en')
   })
 
   it('French / fr → fr-CA (Québec preference); explicit Settings win', () => {
@@ -317,7 +250,6 @@ describe('resolveNova3LanguageQuery / resolveSonioxLanguageConfig', () => {
     expect(resolveNova3LanguageQuery('fr')).toEqual({ language: 'fr-CA', detect_language: false })
     expect(resolveNova3LanguageQuery('fr-CA')).toEqual({ language: 'fr-CA', detect_language: false })
     expect(resolveNova3LanguageQuery('fr-FR')).toEqual({ language: 'fr-FR', detect_language: false })
-    expect(resolveSonioxLanguageConfig('French')).toEqual({ language_hints: ['fr'], autoDetect: false })
   })
 
   it('maps other Settings display names without inventing en', () => {
@@ -375,33 +307,3 @@ describe('buildNova3GatewayWsUrl', () => {
   })
 })
 
-describe('buildSonioxStartConfig', () => {
-  it('auto → core multilingual hints + speaker diarization on', () => {
-    const c = buildSonioxStartConfig({ asrLanguage: 'auto' })
-    expect(c.language_hints).toEqual(['fr', 'en', 'es', 'pt', 'it'])
-    expect(c.enable_speaker_diarization).toBe(true)
-    expect(c.autoDetect).toBe(true)
-  })
-
-  it('sticky pin on auto narrows hints; explicit French ignores pin', () => {
-    expect(buildSonioxStartConfig({ asrLanguage: 'auto', pinnedLang: 'Spanish' })).toEqual({
-      language_hints: ['es'],
-      enable_speaker_diarization: true,
-      autoDetect: false
-    })
-    expect(buildSonioxStartConfig({ asrLanguage: 'French', pinnedLang: 'Spanish' }).language_hints).toEqual([
-      'fr'
-    ])
-  })
-
-  it('maps EN/ES/PT/IT explicit Settings', () => {
-    for (const [name, code] of [
-      ['English', 'en'],
-      ['Spanish', 'es'],
-      ['Portuguese', 'pt'],
-      ['Italian', 'it']
-    ] as const) {
-      expect(buildSonioxStartConfig({ asrLanguage: name }).language_hints).toEqual([code])
-    }
-  })
-})

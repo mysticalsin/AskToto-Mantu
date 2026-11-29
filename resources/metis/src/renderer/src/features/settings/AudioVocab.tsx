@@ -149,4 +149,3 @@ export function VocabSuggestions({
     </div>
   )
 }
-/** Seat Soniox API key for cloud STT (optional; Nova is the default transcript source). */

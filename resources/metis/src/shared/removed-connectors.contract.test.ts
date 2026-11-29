@@ -171,7 +171,8 @@ describe('removed connectors stay gone', () => {
       expect(plan.applied).toEqual([
         'drop-suggestions-enabled',
         'drop-meeting-participant',
-        'teams-notice-default-on'
+        'teams-notice-default-on',
+        'drop-retired-soniox-provider'
       ])
       expect(plan.to).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
       expect(plan.changesData).toBe(true)

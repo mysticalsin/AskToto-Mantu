@@ -42,7 +42,6 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Operator fleet dashboard | `operatorUrl` (IT or user; empty = the shipped Operator; IT can clear it by setting `METIS_OPERATOR_URL` to the empty string, and then nothing is sent) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Reporting is metadata only, never meeting content (the speech relay below is a separate path and does carry audio) | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
 | Operator speech relay (meeting audio) | `operatorUrl` (same host as the row above), WebSocket `wss://<operatorUrl>/v1/speech/sessions/{id}/tracks/{track}` | A cloud-speech meeting whose transport is `broker-v1`: the default (`cloudflare-nova3`) on a fresh lean install, after the cloud speech consent. One stream per track (microphone, system) for the length of the meeting | Choose an on-device speech engine in Settings › Audio. On the Operator side, speech is served only while its speech route is configured and ready |
 | Nova-3 direct token | `gateway.ai.cloudflare.com` | Direct, not via Operator. Meeting audio | On-device engine |
-| Speech engine Soniox | `stt-rt.soniox.com` | Direct, not via Operator. Meeting audio | On-device engine |
 | Custom MCP servers (user-registered) | The `https` hosts the owner registers in Settings (each address is the owner's choice; the app refuses cloud-metadata addresses, and private ranges unless policy allows them) | Adding or refreshing a server, and running one of its tools. Anything that changes something on the server waits for the owner's confirmation first | Remove the server; the admin custom-MCP policy; `egressAllowlist` (the host must be listed when a policy is set) |
 | Custom MCP research tools for Ask | The same hosts as the custom MCP row above | Each Ask the owner types outside a live meeting, for read tools turned on with Use for Ask (at most 3 in parallel). Sends the typed question with secrets removed (at most 1000 characters). Never meeting content: asks built from the transcript, suggestions, screen text, fact-check, explain, coaching and ambient turns do not research | Turn off Use for Ask on the tool; remove the server; `customMcp.killSwitch: true` |
 | Coach connections (custom MCP read tools switched on for the coach) | The same hosts as the custom MCP row above | During a recorded call the person accepted, with the coach on and that connection's coach switch on, at most one question per 15 s. Sends the company name and up to three short topic tags, with secrets removed. Never transcript lines, screen text, attendee names or addresses | The connection's Coach switch in Settings, Connections; the coach switch; `customMcp.killSwitch` |
@@ -87,22 +86,18 @@ What the Operator does with it (read from `operator/src/speech/`, labelled OBSER
 
 ### Direct live speech sockets
 
-The desktop opens `gateway.ai.cloudflare.com` and `stt-rt.soniox.com` itself
-(`src/main/cloud-stt/live-session.ts`). Each is Direct, not via Operator. They are not the Operator
+The desktop opens `gateway.ai.cloudflare.com` itself
+(`src/main/cloud-stt/live-session.ts`). It is Direct, not via Operator. It is not the Operator
 speech relay. The broker WebSocket gap above is unchanged.
 
-They open when Listen is on cloud speech and the transport is not `broker-v1` (a cloud-only profile).
-When the transport is `broker-v1`, these sockets stay closed and the relay row carries the audio.
+It opens when Listen is on cloud speech and the transport is not `broker-v1` (a cloud-only profile).
+When the transport is `broker-v1`, this socket stays closed and the relay row carries the audio.
 
 Nova-3 direct token: Transcript source is Cloudflare Nova-3 (an unset cloud-only source resolves to
 it) and the transport is `direct-token`. What leaves is meeting audio as 16 kHz linear PCM, and the
 seated Cloudflare token on the socket header. `broker-v1` does not open `gateway.ai.cloudflare.com`.
 
-Speech engine Soniox: Transcript source is Soniox. There is no Operator route for Soniox. What leaves
-is the same meeting audio, 16 kHz linear PCM, and the seated Soniox key in the session start.
-`broker-v1` does not open `stt-rt.soniox.com` either.
-
-Either socket stays closed when Listen uses an On-device engine. A cloud-only profile has no
+The socket stays closed when Listen uses an On-device engine. A cloud-only profile has no
 on-device engine: switch Transcript source, or remove the seated credential.
 
 A row here does not add a host to `egressAllowlist`. When an admin allowlist is set, the direct

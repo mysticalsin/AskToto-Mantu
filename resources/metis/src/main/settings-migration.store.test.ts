@@ -27,7 +27,9 @@ vi.mock('electron')
 
 const ENC_V2 = Buffer.from('ATKENC2\n')
 const NOTE = 'synthetic-private-note-for-encryption-check'
-// A file with none of the retired keys is stamp-only, so backup and rewrite tests inject a step that changes data.
+// The shipped chain rewrites a file when it stores a retired key, an unchosen Teams notice false, or an
+// exact cloudSttProvider of soniox. Every other file is stamp-only, so backup and rewrite tests inject a
+// step that changes data.
 const DATA = {
   plan: {
     migrations: [
@@ -67,7 +69,9 @@ describe('settings file migration through the real store', () => {
     vi.restoreAllMocks()
   })
 
-  it('migrates an encrypted legacy profile: backup first, stamp, unknown keys kept, still encrypted, same Settings', async () => {
+  it(
+    'migrates an encrypted legacy profile: backup first, stamp, unknown keys kept, still encrypted, same Settings',
+    async () => {
     const original = writeEncrypted({ temperature: 0.37, contextDocs: [NOTE], retiredLegacyKey: { keep: 'me' } })
     const before = getSettings()
 
@@ -97,7 +101,9 @@ describe('settings file migration through the real store', () => {
     expect(readEncrypted(`${settingsFile()}.pre-v0.bak`).contextDocs).toEqual([NOTE])
   })
 
-  it('keeps managed-policy locks working: the lock still wins on read and no managed value is copied into the user file', async () => {
+  it(
+    'keeps managed-policy locks working: the lock still wins on read and no managed value is copied into the user file',
+    async () => {
     writeFileSync(
       join(userData, 'managed-config.json'),
       JSON.stringify({ temperature: 0.11, lockedKeys: ['temperature'] })
@@ -117,7 +123,9 @@ describe('settings file migration through the real store', () => {
     expect(getSettings().temperature).toBe(0.11)
   })
 
-  it('a corrupt profile loads safe defaults, refuses writes, and the original is never deleted or rewritten', async () => {
+  it(
+    'a corrupt profile loads safe defaults, refuses writes, and the original is never deleted or rewritten',
+    async () => {
     const corrupt = Buffer.concat([ENC_V2, Buffer.from('not-a-valid-ciphertext-at-all-0123456789')])
     writeFileSync(settingsFile(), corrupt)
 
@@ -130,7 +138,9 @@ describe('settings file migration through the real store', () => {
     expect(existsSync(`${settingsFile()}.pre-v0.bak`)).toBe(false)
   })
 
-  it('a future-version profile loads safe defaults, refuses writes, and the original is never deleted or rewritten', async () => {
+  it(
+    'a future-version profile loads safe defaults, refuses writes, and the original is never deleted or rewritten',
+    async () => {
     const future = writeEncrypted({ [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION + 1, temperature: 0.91 })
 
     expect(getSettings().temperature).toBe(DEFAULT_SETTINGS.temperature)
@@ -144,7 +154,10 @@ describe('settings file migration through the real store', () => {
     expect(readFileSync(settingsFile()).equals(future)).toBe(true)
   })
 
-  it('rolls back cleanly: an older reader of the migrated file sees the same settings, and the backup restores the exact bytes', async () => {
+  it(
+    'rolls back cleanly: an older reader of the migrated file sees the same settings, and the backup ' +
+      'restores the exact bytes',
+    async () => {
     const original = writeEncrypted({ temperature: 0.37, retiredLegacyKey: 1 })
     const oldReaderBefore = SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...readEncrypted(settingsFile()) })
 
@@ -160,7 +173,9 @@ describe('settings file migration through the real store', () => {
     expect(readFileSync(settingsFile()).equals(original)).toBe(true)
   })
 
-  it('a stamp-only upgrade rewrites nothing at boot; the next ordinary save writes the version and keeps unknown keys', async () => {
+  it(
+    'a stamp-only upgrade rewrites nothing at boot; the next ordinary save writes the version and keeps unknown keys',
+    async () => {
     const original = writeEncrypted({ temperature: 0.37, retiredLegacyKey: { keep: 'me' } })
     expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
     expect(readFileSync(settingsFile()).equals(original)).toBe(true)
@@ -422,11 +437,363 @@ describe('settings file migration through the real store', () => {
     expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
   })
 
+  it('a version 2 file with an exact soniox provider is rewritten on boot and keeps every other key', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 2,
+      cloudSttProvider: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\?\SWD#MMDEVAPI#microphone`,
+      retiredLegacyKey: { keep: true }
+    })
+    const result = await migrateSettingsFileOnBoot()
+    expect(result).toMatchObject({ status: 'migrated', from: 2, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(String.raw`\\?\SWD#MMDEVAPI#microphone`)
+    expect(persisted.retiredLegacyKey).toEqual({ keep: true })
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(Object.hasOwn(persisted, 'tapControl')).toBe(false)
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(getSettings().asrEngine).toBe('parakeet')
+  })
+
+  it('one boot drops suggestions and an exact soniox provider from the same version 2 file', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 2,
+      suggestionsEnabled: 'yes',
+      cloudSttProvider: 'soniox',
+      providerHint: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\?\SWD#MMDEVAPI#microphone`,
+      inputDeviceLabel: 'Microphone (Realtek)',
+      retiredLegacyKey: { keep: true }
+    })
+    const result = await migrateSettingsFileOnBoot()
+    expect(result).toMatchObject({ status: 'migrated', from: 2, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.suggestionsEnabled).toBeUndefined()
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.providerHint).toBe('soniox')
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(String.raw`\\?\SWD#MMDEVAPI#microphone`)
+    expect(persisted.inputDeviceLabel).toBe('Microphone (Realtek)')
+    expect(persisted.retiredLegacyKey).toEqual({ keep: true })
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(readFileSync(`${settingsFile()}.pre-v2.bak`).equals(original)).toBe(true)
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(Object.hasOwn(getSettings(), 'suggestionsEnabled')).toBe(false)
+  })
+
+  it('a version 2 file that never selected soniox is not rewritten at boot', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 2,
+      cloudSttProvider: 'cloudflare-nova3',
+      temperature: 0.41,
+      asrEngine: 'parakeet'
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    expect(getSettings().cloudSttProvider).toBe('cloudflare-nova3')
+    expect(getSettings().temperature).toBe(0.41)
+    setSettings({ temperature: 0.42 })
+    const saved = readEncrypted(settingsFile())
+    expect(saved.cloudSttProvider).toBe('cloudflare-nova3')
+    expect(saved.temperature).toBe(0.42)
+    expect(saved.asrEngine).toBe('parakeet')
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
+  })
+
+  it('a save over a version 2 soniox file drops that provider and keeps every other key', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 2,
+      cloudSttProvider: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\?\SWD#MMDEVAPI#microphone`,
+      retiredLegacyKey: { keep: true }
+    })
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().temperature).toBe(0.41)
+    setSettings({ overlayOpacity: 0.4 })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(String.raw`\\?\SWD#MMDEVAPI#microphone`)
+    expect(persisted.retiredLegacyKey).toEqual({ keep: true })
+    expect(persisted.overlayOpacity).toBe(0.4)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(2)
+    expect(Object.hasOwn(persisted, 'tapControl')).toBe(false)
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readEncrypted(settingsFile()).cloudSttProvider).toBe('unconfigured')
+    setSettings({ temperature: 0.43 })
+    const stamped = readEncrypted(settingsFile())
+    expect(stamped.cloudSttProvider).toBe('unconfigured')
+    expect(stamped.temperature).toBe(0.43)
+    expect(stamped.asrEngine).toBe('parakeet')
+    expect(stamped.micDeviceId).toBe(String.raw`\\?\SWD#MMDEVAPI#microphone`)
+    expect(stamped.retiredLegacyKey).toEqual({ keep: true })
+    expect(stamped.overlayOpacity).toBe(0.4)
+    expect(stamped[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
+  })
+
+  it('drops a current-file soniox provider on load and does not save it back', () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION,
+      cloudSttProvider: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\?\SWD#MMDEVAPI#microphone`,
+      retiredLegacyKey: { keep: true }
+    })
+    const loaded = getSettings()
+    expect(loaded.cloudSttProvider).toBe('unconfigured')
+    expect(loaded.temperature).toBe(0.41)
+    expect(loaded.asrEngine).toBe('parakeet')
+    setSettings({ temperature: 0.42, cloudSttProvider: 'soniox' })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.temperature).toBe(0.42)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(String.raw`\\?\SWD#MMDEVAPI#microphone`)
+    expect(persisted.retiredLegacyKey).toEqual({ keep: true })
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().temperature).toBe(0.42)
+  })
+
+  it('a head version 3 file with an exact soniox provider is rewritten on boot and keeps every other key', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      cloudSttProvider: 'soniox',
+      suggestionsEnabled: true,
+      providerHint: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\?\SWD#MMDEVAPI#microphone`,
+      inputDeviceLabel: 'Built-in Microphone',
+      retiredLegacyKey: { keep: true }
+    })
+    const result = await migrateSettingsFileOnBoot()
+    expect(result).toMatchObject({ status: 'migrated', from: 3, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.suggestionsEnabled).toBe(true)
+    expect(persisted.providerHint).toBe('soniox')
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(String.raw`\\?\SWD#MMDEVAPI#microphone`)
+    expect(persisted.inputDeviceLabel).toBe('Built-in Microphone')
+    expect(persisted.retiredLegacyKey).toEqual({ keep: true })
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(readFileSync(`${settingsFile()}.pre-v3.bak`).equals(original)).toBe(true)
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
+  })
+
+  it('a head version 3 file that never selected soniox is not rewritten at boot', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      cloudSttProvider: 'cloudflare-nova3',
+      suggestionsEnabled: false,
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: 'Built-in Microphone'
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    expect(getSettings().cloudSttProvider).toBe('cloudflare-nova3')
+    setSettings({ temperature: 0.42 })
+    const saved = readEncrypted(settingsFile())
+    expect(saved.cloudSttProvider).toBe('cloudflare-nova3')
+    expect(saved.suggestionsEnabled).toBe(false)
+    expect(saved.micDeviceId).toBe('Built-in Microphone')
+    expect(saved.asrEngine).toBe('parakeet')
+    expect(saved.temperature).toBe(0.42)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+  })
+
+  it('a head version 3 file with an empty provider is not rewritten at boot', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      cloudSttProvider: '',
+      temperature: 0.41,
+      micDeviceId: String.raw`\\?\SWD#MMDEVAPI#microphone`
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+  })
+
+  it('a save over a head version 3 soniox file withholds the stamp until the next save', async () => {
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      cloudSttProvider: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\.\usb#vid_046d`,
+      inputDeviceLabel: 'Microphone (Realtek)'
+    })
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    setSettings({ overlayOpacity: 0.4 })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(persisted.inputDeviceLabel).toBe('Microphone (Realtek)')
+    expect(persisted.overlayOpacity).toBe(0.4)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(3)
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    setSettings({ temperature: 0.43 })
+    const stamped = readEncrypted(settingsFile())
+    expect(stamped.cloudSttProvider).toBe('unconfigured')
+    expect(stamped.temperature).toBe(0.43)
+    expect(stamped.micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(stamped.inputDeviceLabel).toBe('Microphone (Realtek)')
+    expect(stamped.overlayOpacity).toBe(0.4)
+    expect(stamped[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
+  })
+
+  it('a malformed version is left untouched even when the provider is the retired id', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: '3',
+      cloudSttProvider: 'soniox',
+      temperature: 0.41,
+      micDeviceId: 'Built-in Microphone'
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'failed', reason: 'INVALID_VERSION' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+  })
+
   it('does nothing on a fresh profile, and the first save creates it with the version stamp', async () => {
     mkdirSync(userData, { recursive: true })
     expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'missing' })
     expect(existsSync(settingsFile())).toBe(false)
     setSettings({ temperature: 0.5 })
     expect(readEncrypted(settingsFile())[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+  })
+
+  it('port-edge: legacy boot rewrites an exact provider and keeps both device ids', async () => {
+    const windowsMic = String.raw`\\?\SWD#MMDEVAPI#microphone`
+    const original = writeEncrypted({
+      cloudSttProvider: 'soniox',
+      tapControl: { enabled: true },
+      suggestionsEnabled: true,
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: windowsMic,
+      inputDeviceLabel: 'Built-in Microphone',
+      retiredLegacyKey: { cloudSttProvider: 'soniox', keep: true }
+    })
+
+    const result = await migrateSettingsFileOnBoot()
+
+    expect(result).toMatchObject({ status: 'migrated', from: 0, to: CURRENT_SETTINGS_SCHEMA_VERSION })
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('unconfigured')
+    expect(persisted.tapControl).toBeUndefined()
+    expect(persisted.suggestionsEnabled).toBeUndefined()
+    expect(persisted.temperature).toBe(0.41)
+    expect(persisted.asrEngine).toBe('parakeet')
+    expect(persisted.micDeviceId).toBe(windowsMic)
+    expect(persisted.inputDeviceLabel).toBe('Built-in Microphone')
+    expect(persisted.retiredLegacyKey).toEqual({ cloudSttProvider: 'soniox', keep: true })
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(readFileSync(`${settingsFile()}.pre-v0.bak`).equals(original)).toBe(true)
+    expect(readdirSync(userData).filter((name) => name.endsWith('.tmp'))).toEqual([])
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().asrEngine).toBe('parakeet')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(getSettings().micDeviceId).toBe(windowsMic)
+  })
+
+  it('port-edge: a version 3 near-miss is not rewritten', async () => {
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: 3,
+      cloudSttProvider: 'Soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: String.raw`\\.\usb#vid_046d`,
+      inputDeviceLabel: 'Microphone (Realtek)'
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    expect(readEncrypted(settingsFile()).cloudSttProvider).toBe('Soniox')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(getSettings().asrEngine).toBe('parakeet')
+    expect(getSettings().micDeviceId).toBe(String.raw`\\.\usb#vid_046d`)
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+  })
+
+  it('port-edge: a current file is not rewritten and the load still coerces the retired provider', async () => {
+    const windowsMic = String.raw`\\?\SWD#MMDEVAPI#microphone`
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION,
+      cloudSttProvider: 'soniox',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: windowsMic,
+      inputDeviceLabel: 'Built-in Microphone'
+    })
+    expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(getSettings().asrEngine).toBe('parakeet')
+    expect(getSettings().micDeviceId).toBe(windowsMic)
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    const persisted = readEncrypted(settingsFile())
+    expect(persisted.cloudSttProvider).toBe('soniox')
+    expect(persisted.inputDeviceLabel).toBe('Built-in Microphone')
+    expect(persisted.micDeviceId).toBe(windowsMic)
+    expect(persisted[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(getSettings()).not.toHaveProperty('inputDeviceLabel')
+  })
+
+  it('port-edge: managed soniox is unconfigured on read and is not copied into the user file', async () => {
+    const windowsMic = String.raw`\\?\SWD#MMDEVAPI#microphone`
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ cloudSttProvider: 'soniox' }))
+    const original = writeEncrypted({
+      [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION,
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: windowsMic
+    })
+
+    expect(getSettings().cloudSttProvider).toBe('unconfigured')
+    expect(getSettings().temperature).toBe(0.41)
+    expect(getSettings().asrEngine).toBe('parakeet')
+    expect(getSettings().micDeviceId).toBe(windowsMic)
+    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    expect(readEncrypted(settingsFile()).cloudSttProvider).toBeUndefined()
+
+    writeEncrypted({
+      [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION,
+      cloudSttProvider: 'cloudflare-nova3',
+      temperature: 0.41,
+      asrEngine: 'parakeet',
+      micDeviceId: windowsMic
+    })
+    resetSettingsCacheForTests()
+    expect(getSettings().cloudSttProvider).toBe('cloudflare-nova3')
+    expect(getSettings().micDeviceId).toBe(windowsMic)
+    setSettings({ overlayOpacity: 0.4 })
+    const saved = readEncrypted(settingsFile())
+    expect(saved.cloudSttProvider).toBe('cloudflare-nova3')
+    expect(saved.temperature).toBe(0.41)
+    expect(saved.asrEngine).toBe('parakeet')
+    expect(saved.micDeviceId).toBe(windowsMic)
+    expect(saved.overlayOpacity).toBe(0.4)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
+    expect(JSON.stringify(saved)).not.toContain('soniox')
   })
 })

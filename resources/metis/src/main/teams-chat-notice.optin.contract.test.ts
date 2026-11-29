@@ -125,14 +125,15 @@ describe('Teams chat notice is on by default', () => {
 })
 
 describe('teams notice migration', () => {
-  it('is version 5 and drops an unmarked stored false so the default turns it on', () => {
+  it('drops an unmarked stored false on the way to the current version so the default turns it on', () => {
     const windowsMic = String.raw`\\.\usb#vid_046d`
     const macMic = '/Users/me/Meetings/mic-id'
     const unmarked = { temperature: 0.2, teamsChatNotice: false, micDeviceId: windowsMic, keep: { mac: macMic } }
     const frozen = Object.freeze({ ...unmarked })
     const plan = migrated(frozen)
-    expect(plan.to).toBe(5)
-    expect(plan.applied.at(-1)).toBe('teams-notice-default-on')
+    expect(plan.to).toBe(6)
+    expect(plan.applied).toContain('teams-notice-default-on')
+    expect(plan.applied.at(-1)).toBe('drop-retired-soniox-provider')
     expect(plan.changesData).toBe(true)
     expect(plan.raw).not.toHaveProperty('teamsChatNotice')
     expect(plan.raw).not.toHaveProperty(MARKER)
@@ -141,12 +142,17 @@ describe('teams notice migration', () => {
     expect(plan.raw.micDeviceId).toBe(windowsMic)
     expect(plan.raw.keep).toEqual({ mac: macMic })
     expect(frozen).toEqual(unmarked)
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(5)
-    expect(SETTINGS_MIGRATIONS.at(-1)).toMatchObject({
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(6)
+    expect(SETTINGS_MIGRATIONS.find((step) => step.id === 'teams-notice-default-on')).toMatchObject({
       id: 'teams-notice-default-on',
       from: 4,
       to: 5,
       removes: ['teamsChatNotice']
+    })
+    expect(SETTINGS_MIGRATIONS.at(-1)).toMatchObject({
+      id: 'drop-retired-soniox-provider',
+      from: 5,
+      to: 6
     })
 
     const alreadyOn = migrated({ teamsChatNotice: true, micDeviceId: macMic })
@@ -179,7 +185,8 @@ describe('teams notice migration', () => {
       'drop-desk-tap-control',
       'drop-suggestions-enabled',
       'drop-meeting-participant',
-      'teams-notice-default-on'
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider'
     ])
     expect(fromZero.raw).not.toHaveProperty('teamsChatNotice')
     expect(fromZero.raw.temperature).toBe(0.2)
@@ -204,7 +211,7 @@ describe('teams notice migration', () => {
       { [SETTINGS_VERSION_KEY]: 4, teamsChatNotice: false, [MARKER]: true, overlayOpacity: 0.4 }
     )
     expect(stamped).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 5,
+      [SETTINGS_VERSION_KEY]: 6,
       teamsChatNotice: false,
       [MARKER]: true,
       overlayOpacity: 0.4
@@ -215,7 +222,7 @@ describe('teams notice migration', () => {
     expect(absent.raw.teamsChatNotice).toBeUndefined()
     expect(absent.raw.teamsChatNoticeExtra).toBe(false)
     expect(stampSettingsVersion({ temperature: 0.2 }, { temperature: 0.3 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 5,
+      [SETTINGS_VERSION_KEY]: 6,
       temperature: 0.3
     })
 
@@ -238,11 +245,18 @@ describe('teams notice migration', () => {
       status: 'invalid',
       reason: 'BAD_VERSION'
     })
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 6, teamsChatNotice: false })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 7, teamsChatNotice: false })).toEqual({
       status: 'future',
-      version: 6
+      version: 7
     })
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 5, teamsChatNotice: false })).toEqual({ status: 'current' })
+    const passedNotice = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 5, teamsChatNotice: false })
+    expect(passedNotice.status).toBe('migrate')
+    if (passedNotice.status === 'migrate') {
+      expect(passedNotice.changesData).toBe(false)
+      expect(passedNotice.applied).toEqual(['drop-retired-soniox-provider'])
+      expect(passedNotice.raw.teamsChatNotice).toBe(false)
+    }
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 6, teamsChatNotice: false })).toEqual({ status: 'current' })
   })
 })
 
@@ -280,7 +294,7 @@ describe('teams notice migration through the store', () => {
     const saved = readEncrypted()
     expect(saved.teamsChatNotice).toBeUndefined()
     expect(saved[MARKER]).toBeUndefined()
-    expect(saved[SETTINGS_VERSION_KEY]).toBe(5)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(6)
     resetSettingsCacheForTests()
     expect(getSettings().teamsChatNotice).toBe(true)
   })
@@ -292,7 +306,7 @@ describe('teams notice migration through the store', () => {
     expect(off.teamsChatNoticeSetByUser).toBe(true)
     resetSettingsCacheForTests()
     expect(getSettings().teamsChatNotice).toBe(false)
-    expect(readEncrypted()).toMatchObject({ teamsChatNotice: false, [MARKER]: true, [SETTINGS_VERSION_KEY]: 5 })
+    expect(readEncrypted()).toMatchObject({ teamsChatNotice: false, [MARKER]: true, [SETTINGS_VERSION_KEY]: 6 })
     expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
     resetSettingsCacheForTests()
     expect(getSettings().teamsChatNotice).toBe(false)
@@ -308,12 +322,12 @@ describe('teams notice migration through the store', () => {
       micDeviceId: windowsMic
     })
     const result = await migrateSettingsFileOnBoot()
-    expect(result).toMatchObject({ status: 'migrated', from: 4, to: 5 })
+    expect(result).toMatchObject({ status: 'migrated', from: 4, to: 6 })
     expect(readFileSync(`${settingsFile()}.pre-v4.bak`).equals(original)).toBe(true)
     expect(readEncrypted()).toMatchObject({
       temperature: 0.2,
       micDeviceId: windowsMic,
-      [SETTINGS_VERSION_KEY]: 5
+      [SETTINGS_VERSION_KEY]: 6
     })
     expect(readEncrypted()).not.toHaveProperty('teamsChatNotice')
     expect(readEncrypted()).not.toHaveProperty(MARKER)
@@ -343,7 +357,7 @@ describe('teams notice migration through the store', () => {
       [MARKER]: true,
       temperature: 0.21,
       micDeviceId: macMic,
-      [SETTINGS_VERSION_KEY]: 5
+      [SETTINGS_VERSION_KEY]: 6
     })
     resetSettingsCacheForTests()
     expect(getSettings().teamsChatNotice).toBe(false)
@@ -358,7 +372,7 @@ describe('teams notice migration through the store', () => {
 
     const result = await migrateSettingsFileOnBoot()
 
-    expect(result).toMatchObject({ status: 'migrated', from: 4, to: 5 })
+    expect(result).toMatchObject({ status: 'migrated', from: 4, to: 6 })
     expect(readFileSync(managedPath, 'utf8')).toBe(managed)
     expect(readFileSync(`${settingsFile()}.pre-v4.bak`).equals(original)).toBe(true)
     expect(readEncrypted()).not.toHaveProperty('teamsChatNotice')
@@ -383,7 +397,7 @@ describe('teams notice migration through the store', () => {
     setSettings({ temperature: 0.3 })
     const saved = readEncrypted()
     expect(saved.teamsChatNotice).toBeUndefined()
-    expect(saved[SETTINGS_VERSION_KEY]).toBe(5)
+    expect(saved[SETTINGS_VERSION_KEY]).toBe(6)
     expect(saved.temperature).toBe(0.3)
     resetSettingsCacheForTests()
     expect(getSettings().teamsChatNotice).toBe(false)
@@ -421,7 +435,7 @@ describe('teams notice migration through the store', () => {
       temperature: 0.25,
       micDeviceId: windowsMic
     })
-    expect(await migrateSettingsFileOnBoot()).toMatchObject({ status: 'migrated', from: 4, to: 5 })
+    expect(await migrateSettingsFileOnBoot()).toMatchObject({ status: 'migrated', from: 4, to: 6 })
     expect(readFileSync(managedPath, 'utf8')).toBe(managedOff)
     expect(readFileSync(`${settingsFile()}.pre-v4.bak`).equals(original)).toBe(true)
     expect(readEncrypted()).not.toHaveProperty('teamsChatNotice')
@@ -473,7 +487,7 @@ describe('teams notice migration through the store', () => {
     expect(readEncrypted()).toMatchObject({
       teamsChatNotice: true,
       [MARKER]: true,
-      [SETTINGS_VERSION_KEY]: 5
+      [SETTINGS_VERSION_KEY]: 6
     })
     expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'current' })
     resetSettingsCacheForTests()
@@ -491,7 +505,7 @@ describe('teams notice migration through the store', () => {
     expect(mid[SETTINGS_VERSION_KEY]).toBe(4)
     expect(mid.temperature).toBe(0.22)
     expect(mid.micDeviceId).toBe(macMic)
-    expect(await migrateSettingsFileOnBoot()).toMatchObject({ status: 'migrated', from: 4, to: 5 })
+    expect(await migrateSettingsFileOnBoot()).toMatchObject({ status: 'migrated', from: 4, to: 6 })
     expect(readEncrypted()).not.toHaveProperty('teamsChatNotice')
     expect(readEncrypted().temperature).toBe(0.22)
     expect(readEncrypted().micDeviceId).toBe(macMic)
@@ -525,7 +539,7 @@ describe('teams notice migration through the store', () => {
       })
     )
     writeFileSync(settingsFile(), plain)
-    expect(await migrateSettingsFileOnBoot()).toMatchObject({ status: 'migrated', from: 4, to: 5 })
+    expect(await migrateSettingsFileOnBoot()).toMatchObject({ status: 'migrated', from: 4, to: 6 })
     const backup = readFileSync(`${settingsFile()}.pre-v4.bak`)
     expect(backup.subarray(0, ENC_V2.length).equals(ENC_V2)).toBe(true)
     expect(backup.equals(plain)).toBe(false)

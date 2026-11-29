@@ -152,7 +152,7 @@ export const IPC = {
   // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
   // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
   appleSpeechFeed: 'apple-speech:feed',
-  // Cloud STT live WebSocket (Nova-3 / Soniox) — main holds credentials; renderer streams PCM.
+  // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',
   cloudSttPush: 'cloud-stt:push',
@@ -161,8 +161,6 @@ export const IPC = {
   cloudSttError: 'cloud-stt:error',
   cloudSttTrackRecovered: 'cloud-stt:track-recovered',
   cloudSttInterim: 'cloud-stt:interim',
-  cloudSttSetSonioxKey: 'cloud-stt:set-soniox-key',
-  cloudSttClearSonioxKey: 'cloud-stt:clear-soniox-key',
   // Speaker Intelligence — Whisper's speaker-embedding tap. echo:true means operator loopback bleed.
   speakerEmbed: 'speaker:embed',
   askStart: 'ask:start',

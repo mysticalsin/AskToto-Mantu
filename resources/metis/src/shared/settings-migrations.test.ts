@@ -38,7 +38,8 @@ describe('planSettingsMigration', () => {
     expect(plan.to).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
     expect(plan.raw).toEqual({ ...raw, [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION })
     expect(plan.unknownKeys).toEqual(['someFutureOrRetiredKey'])
-    expect(plan.changesData).toBe(false) // retired keys are absent, so the chain only stamps the version
+    // Retired keys are absent and the provider was not selected, so the chain only stamps the version.
+    expect(plan.changesData).toBe(false)
     expect(plan.applied).toEqual(SETTINGS_MIGRATIONS.map((m) => m.id))
   })
 
@@ -117,14 +118,15 @@ describe('planSettingsMigration', () => {
     })
   })
 
-  it('drops retired keys in order, and a quiet version 2 file only stamps', () => {
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(5)
+  it('drops retired keys in order, and a version 2 file changes only for a retired key or exact provider', () => {
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(6)
     expect(SETTINGS_MIGRATIONS.map((step) => [step.id, step.from, step.to, [...(step.removes ?? [])]])).toEqual([
       ['stamp-schema-version', 0, 1, []],
       ['drop-desk-tap-control', 1, 2, ['tapControl']],
       ['drop-suggestions-enabled', 2, 3, ['suggestionsEnabled']],
       ['drop-meeting-participant', 3, 4, [participantOptIn, participantDelivery]],
-      ['teams-notice-default-on', 4, 5, ['teamsChatNotice']]
+      ['teams-notice-default-on', 4, 5, ['teamsChatNotice']],
+      ['drop-retired-soniox-provider', 5, 6, []]
     ])
     const both = {
       temperature: 0.2,
@@ -132,6 +134,7 @@ describe('planSettingsMigration', () => {
       suggestionsEnabled: false,
       [participantOptIn]: true,
       [participantDelivery]: 'both',
+      cloudSttProvider: 'soniox',
       someFutureOrRetiredKey: 1
     }
     const plan = planSettingsMigration(both)
@@ -142,12 +145,14 @@ describe('planSettingsMigration', () => {
       'drop-desk-tap-control',
       'drop-suggestions-enabled',
       'drop-meeting-participant',
-      'teams-notice-default-on'
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider'
     ])
     expect(plan.changesData).toBe(true)
-    expect(plan.to).toBe(5)
+    expect(plan.to).toBe(6)
     expect(plan.raw.temperature).toBe(0.2)
     expect(plan.raw.someFutureOrRetiredKey).toBe(1)
+    expect(plan.raw.cloudSttProvider).toBe('unconfigured')
     expect(plan.raw).not.toHaveProperty('tapControl')
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
     expect(plan.raw).not.toHaveProperty(participantOptIn)
@@ -156,6 +161,7 @@ describe('planSettingsMigration', () => {
     expect(both.suggestionsEnabled).toBe(false)
     expect(both[participantOptIn]).toBe(true)
     expect(both[participantDelivery]).toBe('both')
+    expect(both.cloudSttProvider).toBe('soniox')
 
     const quiet = { [SETTINGS_VERSION_KEY]: 2, temperature: 0.2, someFutureOrRetiredKey: 1 }
     const quietPlan = planSettingsMigration(quiet)
@@ -165,12 +171,14 @@ describe('planSettingsMigration', () => {
     expect(quietPlan.applied).toEqual([
       'drop-suggestions-enabled',
       'drop-meeting-participant',
-      'teams-notice-default-on'
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider'
     ])
     expect(quietPlan.raw.temperature).toBe(0.2)
     expect(quietPlan.raw).not.toHaveProperty(participantOptIn)
+    expect(quietPlan.raw).not.toHaveProperty('cloudSttProvider')
     expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 5,
+      [SETTINGS_VERSION_KEY]: 6,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -185,11 +193,13 @@ describe('planSettingsMigration', () => {
     expect(dropping.applied).toEqual([
       'drop-suggestions-enabled',
       'drop-meeting-participant',
-      'teams-notice-default-on'
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider'
     ])
     expect(dropping.raw.temperature).toBe(0.2)
     expect(dropping.raw).not.toHaveProperty('suggestionsEnabled')
     expect(dropping.raw).not.toHaveProperty(participantDelivery)
+    expect(dropping.raw).not.toHaveProperty('cloudSttProvider')
     expect(held.suggestionsEnabled).toBe('yes')
 
     const versionOne = {
@@ -205,7 +215,8 @@ describe('planSettingsMigration', () => {
       'drop-desk-tap-control',
       'drop-suggestions-enabled',
       'drop-meeting-participant',
-      'teams-notice-default-on'
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider'
     ])
     expect(fromVersionOne.changesData).toBe(true)
     expect(fromVersionOne.raw.temperature).toBe(0.2)
@@ -215,6 +226,73 @@ describe('planSettingsMigration', () => {
     expect(fromVersionOne.raw).not.toHaveProperty(participantOptIn)
     expect(versionOne.suggestionsEnabled).toBeNull()
     expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: '2', suggestionsEnabled: true }).status).toBe('invalid')
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: '3', cloudSttProvider: 'soniox' }).status).toBe('invalid')
+  })
+
+  it('port-edge: an exact provider changes and a nested or empty value stays', () => {
+    const windowsMic = String.raw`\\?\SWD#MMDEVAPI#microphone`
+    const raw = {
+      [SETTINGS_VERSION_KEY]: 3,
+      cloudSttProvider: 'soniox',
+      retiredLegacyKey: { cloudSttProvider: 'soniox', keep: true },
+      micDeviceId: windowsMic,
+      inputDeviceLabel: 'Built-in Microphone'
+    }
+    const nested = Object.freeze({ cloudSttProvider: 'soniox', keep: true })
+    const frozen = Object.freeze({ ...raw, retiredLegacyKey: nested })
+    const plan = planSettingsMigration(frozen)
+    expect(plan.status).toBe('migrate')
+    if (plan.status !== 'migrate') return
+    expect(plan.changesData).toBe(true)
+    expect(plan.to).toBe(6)
+    expect(plan.applied).toEqual([
+      'drop-meeting-participant',
+      'teams-notice-default-on',
+      'drop-retired-soniox-provider'
+    ])
+    expect(plan.raw.cloudSttProvider).toBe('unconfigured')
+    expect(plan.raw.retiredLegacyKey).toEqual({ cloudSttProvider: 'soniox', keep: true })
+    expect(plan.raw.micDeviceId).toBe(windowsMic)
+    expect(plan.raw.inputDeviceLabel).toBe('Built-in Microphone')
+    expect(frozen.cloudSttProvider).toBe('soniox')
+    expect(nested).toEqual({ cloudSttProvider: 'soniox', keep: true })
+
+    const blank = { [SETTINGS_VERSION_KEY]: 3, cloudSttProvider: undefined, temperature: 0.2 }
+    const blankPlan = planSettingsMigration(blank)
+    expect(blankPlan.status).toBe('migrate')
+    if (blankPlan.status !== 'migrate') return
+    expect(blankPlan.changesData).toBe(false)
+    expect(blankPlan.raw.temperature).toBe(0.2)
+    expect(blankPlan.raw.cloudSttProvider).toBeUndefined()
+    expect(blank.cloudSttProvider).toBeUndefined()
+    const versionFour = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 4, cloudSttProvider: 'soniox' })
+    expect(versionFour.status).toBe('migrate')
+    if (versionFour.status === 'migrate') {
+      expect(versionFour.to).toBe(6)
+      expect(versionFour.changesData).toBe(true)
+      expect(versionFour.applied).toEqual(['teams-notice-default-on', 'drop-retired-soniox-provider'])
+      expect(versionFour.raw.cloudSttProvider).toBe('unconfigured')
+    }
+    const versionFive = planSettingsMigration({
+      [SETTINGS_VERSION_KEY]: 5,
+      cloudSttProvider: 'soniox',
+      teamsChatNotice: false,
+      teamsChatNoticeSetByUser: true,
+      temperature: 0.2
+    })
+    expect(versionFive.status).toBe('migrate')
+    if (versionFive.status === 'migrate') {
+      expect(versionFive.to).toBe(6)
+      expect(versionFive.changesData).toBe(true)
+      expect(versionFive.applied).toEqual(['drop-retired-soniox-provider'])
+      expect(versionFive.raw.cloudSttProvider).toBe('unconfigured')
+      expect(versionFive.raw.teamsChatNotice).toBe(false)
+      expect(versionFive.raw.teamsChatNoticeSetByUser).toBe(true)
+      expect(versionFive.raw.temperature).toBe(0.2)
+    }
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 6, cloudSttProvider: 'soniox' })).toEqual({
+      status: 'current'
+    })
   })
 
   it('drops meeting participant keys after suggestions and leaves a current file alone', () => {
@@ -235,8 +313,12 @@ describe('planSettingsMigration', () => {
       expect(plan.status, String(optInValue)).toBe('migrate')
       if (plan.status !== 'migrate') continue
       expect(plan.from).toBe(3)
-      expect(plan.to).toBe(5)
-      expect(plan.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
+      expect(plan.to).toBe(6)
+      expect(plan.applied).toEqual([
+        'drop-meeting-participant',
+        'teams-notice-default-on',
+        'drop-retired-soniox-provider'
+      ])
       expect(plan.changesData).toBe(true)
       expect(plan.raw.temperature).toBe(0.2)
       expect(plan.raw.micDeviceId).toBe(windowsMic)
@@ -258,7 +340,11 @@ describe('planSettingsMigration', () => {
     expect(macPlan.status).toBe('migrate')
     if (macPlan.status === 'migrate') {
       expect(macPlan.changesData).toBe(true)
-      expect(macPlan.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
+      expect(macPlan.applied).toEqual([
+        'drop-meeting-participant',
+        'teams-notice-default-on',
+        'drop-retired-soniox-provider'
+      ])
       expect(macPlan.raw.micDeviceId).toBe(macMic)
       expect(macPlan.raw).not.toHaveProperty(participantDelivery)
       expect(macPlan.raw).not.toHaveProperty(participantOptIn)
@@ -270,12 +356,16 @@ describe('planSettingsMigration', () => {
     expect(quietThreePlan.status).toBe('migrate')
     if (quietThreePlan.status === 'migrate') {
       expect(quietThreePlan.changesData).toBe(false)
-      expect(quietThreePlan.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
+      expect(quietThreePlan.applied).toEqual([
+        'drop-meeting-participant',
+        'teams-notice-default-on',
+        'drop-retired-soniox-provider'
+      ])
       expect(quietThreePlan.raw.temperature).toBe(0.2)
       expect(quietThreePlan.raw.someFutureOrRetiredKey).toBe(1)
     }
     expect(stampSettingsVersion(quietThree, { ...quietThree, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 5,
+      [SETTINGS_VERSION_KEY]: 6,
       temperature: 0.2,
       overlayOpacity: 0.4
     })
@@ -289,7 +379,11 @@ describe('planSettingsMigration', () => {
     const mixed = planSettingsMigration(alreadyThree)
     expect(mixed.status).toBe('migrate')
     if (mixed.status === 'migrate') {
-      expect(mixed.applied).toEqual(['drop-meeting-participant', 'teams-notice-default-on'])
+      expect(mixed.applied).toEqual([
+        'drop-meeting-participant',
+        'teams-notice-default-on',
+        'drop-retired-soniox-provider'
+      ])
       expect(mixed.changesData).toBe(true)
       expect(mixed.raw.suggestionsEnabled).toBe(true)
       expect(mixed.raw).not.toHaveProperty(participantOptIn)
@@ -312,7 +406,8 @@ describe('planSettingsMigration', () => {
       expect(fromTwo.applied).toEqual([
         'drop-suggestions-enabled',
         'drop-meeting-participant',
-        'teams-notice-default-on'
+        'teams-notice-default-on',
+        'drop-retired-soniox-provider'
       ])
       expect(fromTwo.changesData).toBe(true)
       expect(fromTwo.raw.encryptTranscripts).toBe(false)
@@ -335,25 +430,32 @@ describe('planSettingsMigration', () => {
     const currentPlan = planSettingsMigration(current)
     expect(currentPlan.status).toBe('migrate')
     if (currentPlan.status === 'migrate') {
-      expect(currentPlan.applied).toEqual(['teams-notice-default-on'])
+      expect(currentPlan.applied).toEqual(['teams-notice-default-on', 'drop-retired-soniox-provider'])
       expect(currentPlan.changesData).toBe(false)
       expect(currentPlan.raw[participantOptIn]).toBe(true)
       expect(currentPlan.raw[participantDelivery]).toBe('email')
       expect(currentPlan.raw).not.toHaveProperty('teamsChatNotice')
       expect(current[participantOptIn]).toBe(true)
     }
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 5, [participantOptIn]: true })).toEqual({
+    const passedParticipant = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 5, [participantOptIn]: true })
+    expect(passedParticipant.status).toBe('migrate')
+    if (passedParticipant.status === 'migrate') {
+      expect(passedParticipant.changesData).toBe(false)
+      expect(passedParticipant.applied).toEqual(['drop-retired-soniox-provider'])
+      expect(passedParticipant.raw[participantOptIn]).toBe(true)
+    }
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 6, [participantOptIn]: true })).toEqual({
       status: 'current'
     })
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 6, [participantOptIn]: true })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 7, [participantOptIn]: true })).toEqual({
       status: 'future',
-      version: 6
+      version: 7
     })
     const empty = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 3 })
     expect(empty.status).toBe('migrate')
     if (empty.status === 'migrate') {
       expect(empty.changesData).toBe(false)
-      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 5 })
+      expect(empty.raw).toEqual({ [SETTINGS_VERSION_KEY]: 6 })
     }
   })
 
@@ -379,7 +481,7 @@ describe('planSettingsMigration', () => {
     expect(dropped.status).toBe('migrate')
     if (dropped.status !== 'migrate') return
     expect(dropped.changesData).toBe(true)
-    expect(dropped.applied).toEqual(['teams-notice-default-on'])
+    expect(dropped.applied).toEqual(['teams-notice-default-on', 'drop-retired-soniox-provider'])
     expect(dropped.raw).not.toHaveProperty('teamsChatNotice')
     expect(dropped.raw.temperature).toBe(0.2)
     expect(dropped.raw.micDeviceId).toBe(windowsMic)

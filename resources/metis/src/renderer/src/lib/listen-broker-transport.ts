@@ -1,6 +1,6 @@
 // Factory split out of useListen. Calls read the live host so async work sees the current session.
 import { effectiveCloudSttProvider } from '@shared/cloud-stt-provider'
-import { resolveNova3LanguageQuery, resolveSonioxLanguageConfig } from '@shared/cloud-stt-language'
+import { resolveNova3LanguageQuery } from '@shared/cloud-stt-language'
 import type { Track } from '@shared/contracts/speech'
 import {
   cloudSpeechTranscriptSegment,
@@ -41,7 +41,6 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const cloudSttSonioxLangRef = getHost().cloudSttSonioxLangRef
   const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudSttProviderRef = getHost().cloudSttProviderRef
@@ -230,10 +229,9 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
         // the whole lifetime of a Parakeet session.
         requestedQualityRef.current = quality
         asrLanguageRef.current = language
-        // CLOUD_ONLY / enterprise Nova-3+Soniox: pin language from Settings (auto→multi+detect; French→fr-CA).
-        // URL builders / session authorize must read these refs — never omit language (Deepgram defaults to en).
+        // CLOUD_ONLY / enterprise Nova-3: pin language from Settings (auto→multi+detect; French→fr-CA).
+        // URL builders / session authorize must read this ref — never omit language (Deepgram defaults to en).
         cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
-        cloudSttSonioxLangRef.current = resolveSonioxLanguageConfig(language)
         if (workerIdleTimer.current) {
           clearTimeout(workerIdleTimer.current)
           workerIdleTimer.current = null
