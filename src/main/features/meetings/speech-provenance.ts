@@ -215,19 +215,15 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
 }
 
 async function joinOffLoop(parts: readonly string[], separator: string): Promise<string> {
+  // Append each piece. A balanced join of two multi-megabyte halves copies both in one turn.
   if (parts.length === 0) return ''
-  let pending = [...parts]
-  while (pending.length > 1) {
-    const next: string[] = []
-    for (let index = 0; index < pending.length; index += 2) {
-      const joined =
-        index + 1 < pending.length ? pending[index] + separator + pending[index + 1] : pending[index]
-      next.push(joined)
-      await yieldNow()
-    }
-    pending = next
+  let out = ''
+  for (let index = 0; index < parts.length; index++) {
+    const piece = index === 0 || separator === '' ? parts[index] : separator + parts[index]
+    out += piece
+    if (piece.length > 4_096 || index % 24 === 23) await yieldNow()
   }
-  return pending[0] ?? ''
+  return out
 }
 
 function safeJson(value: unknown): string {

@@ -204,7 +204,7 @@ describe('inline speech worker fixture protocol', () => {
 describe('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
-    const delay = monitorEventLoopDelay({ resolution: 10 })
+    const delay = monitorEventLoopDelay({ resolution: 1 })
     try {
       vi.mocked(app.getPath).mockReturnValue(folder)
       settings = { meetingsFolder: folder, encryptTranscripts: encrypted } as Settings

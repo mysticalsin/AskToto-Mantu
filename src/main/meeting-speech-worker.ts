@@ -391,16 +391,12 @@ async function countedSliceBytes(
 }
 
 async function joinStrings(parts: string[]): Promise<string> {
-  let groups = parts
-  while (groups.length > 1) {
-    const next: string[] = []
-    for (let index = 0; index < groups.length; index += 2) {
-      next.push(index + 1 < groups.length ? groups[index] + groups[index + 1] : groups[index])
-      await yieldNow()
-    }
-    groups = next
+  let out = ''
+  for (let index = 0; index < parts.length; index++) {
+    out += parts[index]
+    if (parts[index].length > 4_096 || index % 24 === 23) await yieldNow()
   }
-  return groups[0] ?? ''
+  return out
 }
 
 async function concatBuffers(parts: Buffer[]): Promise<Buffer> {
