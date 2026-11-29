@@ -216,6 +216,8 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
     const label = actualFunction('labelThemAudio', {
       speakerIdProcessingEnabled,
       getSpeakerId: () => speakerId,
+      getSettings: () => ({ profile: { name: '' } }),
+      rememberLocalSpeakerNames: () => {},
       warnSpeakerFailure,
       liveSpeakerReceipts,
       importSpeakerOwners,

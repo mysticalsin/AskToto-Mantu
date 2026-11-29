@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { cosineSimilarity } from './speaker-cluster'
 import { createSpeakerId, type SpeakerId } from './speaker-id'
 
-vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
+vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' }, powerMonitor: { on() {} } }))
 vi.mock('./logger', () => ({
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   auditLog: vi.fn()

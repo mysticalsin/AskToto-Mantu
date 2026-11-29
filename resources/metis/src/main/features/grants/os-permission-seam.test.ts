@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { DesktopActionRequest } from '@shared/desktop-actions'
-import { createOsPermissionSeam, OS_REQUIREMENTS } from './os-permission-seam'
+import { createOsPermissionSeam, meetingUiDarwinGranted, OS_REQUIREMENTS } from './os-permission-seam'
 
 const NOTE: DesktopActionRequest = { id: 'desktop.create_note', args: { title: 'Synthetic title' } }
 const OPEN_X: DesktopActionRequest = { id: 'desktop.open_x', args: {} }
@@ -80,5 +80,48 @@ describe('OS permission seam (G10 probes)', () => {
       expect(p.automationStatus).not.toHaveBeenCalled()
       expect(p.accessibilityTrusted).not.toHaveBeenCalled()
     }
+  })
+})
+
+describe('meeting window read permission', () => {
+  it('treats Windows and Linux as not required and does not probe', async () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      const p = probes({ automation: 'denied', accessibility: false })
+      expect(await meetingUiDarwinGranted({ platform, ...p })).toBe(true)
+      expect(p.automationStatus).not.toHaveBeenCalled()
+      expect(p.accessibilityTrusted).not.toHaveBeenCalled()
+    }
+  })
+
+  it('requires Accessibility and System Events, and unknown is not granted', async () => {
+    const granted = probes()
+    expect(await meetingUiDarwinGranted({ platform: 'darwin', ...granted })).toBe(true)
+    expect(granted.automationStatus).toHaveBeenCalledWith('com.apple.systemevents')
+
+    const noAx = probes({ accessibility: false })
+    expect(await meetingUiDarwinGranted({ platform: 'darwin', ...noAx })).toBe(false)
+    expect(noAx.automationStatus).not.toHaveBeenCalled()
+
+    expect(await meetingUiDarwinGranted({ platform: 'darwin', ...probes({ automation: 'denied' }) })).toBe(false)
+    expect(await meetingUiDarwinGranted({ platform: 'darwin', ...probes({ automation: 'unknown' }) })).toBe(false)
+    expect(await meetingUiDarwinGranted({ platform: 'darwin' })).toBe(false)
+    expect(
+      await meetingUiDarwinGranted({
+        platform: 'darwin',
+        accessibilityTrusted: () => {
+          throw new Error('probe failed')
+        },
+        automationStatus: async () => 'granted'
+      })
+    ).toBe(false)
+    expect(
+      await meetingUiDarwinGranted({
+        platform: 'darwin',
+        accessibilityTrusted: () => true,
+        automationStatus: async () => {
+          throw new Error('helper crashed')
+        }
+      })
+    ).toBe(false)
   })
 })

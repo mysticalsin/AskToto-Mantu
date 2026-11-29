@@ -2,6 +2,13 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { readModuleSource } from '../../test-helpers/module-source'
+import { speakerNameForTranscript } from '../speaker-id'
+
+vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' }, powerMonitor: { on() {} } }))
+vi.mock('../logger', () => ({
+  mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+  auditLog: vi.fn()
+}))
 
 type Feed = (event: IpcMainInvokeEvent, payload: unknown) => Promise<unknown>
 
@@ -38,6 +45,7 @@ async function loadFeeds(overrides: Record<string, unknown> = {}) {
     captureLiveSpeakerKey: vi.fn(() => 'live:1'),
     labelThemAudio: vi.fn(async () => ({ name: 'Speaker 1' })),
     observeOperatorAudio: vi.fn(async () => undefined),
+    speakerNameForTranscript,
     ...overrides
   }
   registerAsrFeedIpc(deps)
@@ -74,6 +82,15 @@ describe('asr feed handlers', () => {
     await expect(pending).resolves.toEqual({ text: 'hello', name: 'Speaker 1' })
     expect(deps.labelThemAudio).toHaveBeenCalledOnce()
     expect(deps.parakeetTranscribe).toHaveBeenCalledOnce()
+  })
+
+  it('returns a trimmed display label from the live feed', async () => {
+    const { feed } = await loadFeeds({
+      labelThemAudio: vi.fn(async () => ({ name: 'Speaker 1', displayName: '  Mina Cho  ' }))
+    })
+    await expect(
+      feed(IPC.speakerEmbed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    ).resolves.toEqual({ name: 'Mina Cho' })
   })
 
   it('still returns an empty speaker name on a final window', async () => {

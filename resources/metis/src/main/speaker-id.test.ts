@@ -5,7 +5,10 @@ import { join } from 'node:path'
 
 // Mutable so the parakeet suite below can flip to the packaged layout (resourcesPath) without a second
 // mock registration — vi.mock is hoisted per file, one electron stub has to serve both suites.
-const electron = vi.hoisted(() => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
+const electron = vi.hoisted(() => ({
+  app: { isPackaged: false, getPath: () => '/tmp' },
+  powerMonitor: { on() {} }
+}))
 vi.mock('electron', () => electron)
 vi.mock('./logger', () => ({
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -13,7 +16,7 @@ vi.mock('./logger', () => ({
 }))
 
 import { createSpeakerId, isEchoBleed } from './speaker-id'
-import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { sourceIndexOf, sourceSliceBetween } from '../../scripts/lib/source-layout'
 import { readModuleSource } from '../test-helpers/module-source'
 
 /** Fake extractor: derives the "embedding" from the first sample value — window [v, ...] becomes a
@@ -564,7 +567,7 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // Echo must surface as echo:true so the renderer can drop the already-committed Whisper THEM line
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
-    expect(body).toMatch(/if \(label\) return \{ name: label\.name \}/)
+    expect(body).toMatch(/if \(label\) return \{ name: speakerNameForTranscript\(label\) \}/)
     expect(body).toMatch(/p\.partial === true/)
     expect(body).not.toMatch(/await observeOperatorAudio/)
     expect(body).toMatch(/observeOperatorAudio\(p\.samples, speakerKey\)/)
@@ -592,6 +595,35 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
   it('builds the speaker native host as a dedicated electron-vite entry', () => {
     const vite = readFileSync(join(__dirname, '..', '..', 'electron.vite.config.ts'), 'utf8')
     expect(vite).toMatch(/'speaker-embedding-host': resolve\(__dirname, 'src\/main\/speaker-embedding-host\.ts'\)/)
+  })
+
+  it('sends the display label from the three live feeds and leaves an echo unnamed', () => {
+    for (const marker of [
+      'ipcMain.handle(IPC.parakeetFeed',
+      'ipcMain.handle(IPC.appleSpeechFeed',
+      'ipcMain.handle(IPC.speakerEmbed'
+    ]) {
+      const start = sourceIndexOf(feedSrc, marker)
+      expect(start, marker).toBeGreaterThan(-1)
+      const next = sourceIndexOf(feedSrc, 'ipcMain.handle(', start + marker.length)
+      const body = feedSrc.slice(start, next > start ? next : undefined)
+      const echoAt = sourceIndexOf(body, 'echo: true')
+      const nameAt = sourceIndexOf(body, 'name: speakerNameForTranscript(label)')
+      expect(echoAt, marker).toBeGreaterThan(-1)
+      expect(nameAt, marker).toBeGreaterThan(echoAt)
+      expect(sourceIndexOf(body.slice(0, echoAt), 'speakerNameForTranscript'), marker).toBe(-1)
+    }
+  })
+
+  it('remembers the signed-in profile only while labelling a live window', () => {
+    const body = sourceSliceBetween(indexSrc, 'async function labelThemAudio', 'async function observeOperatorAudio')
+    const guard = sourceIndexOf(body, "owner === 'live'")
+    const call = sourceIndexOf(body, 'rememberLocalSpeakerNames([getSettings().profile.name])')
+    const label = sourceIndexOf(body, 'labelSessionWindow')
+    expect(guard).toBeGreaterThan(-1)
+    expect(call).toBeGreaterThan(guard)
+    expect(label).toBeGreaterThan(call)
+    expect(sourceIndexOf(body, "owner === 'import'")).toBe(-1)
   })
 
   it('the preload bridges it with the same {samples, speaker} payload shape as parakeetFeed', () => {

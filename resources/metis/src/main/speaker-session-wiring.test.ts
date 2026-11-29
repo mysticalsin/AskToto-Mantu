@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 
-vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
+vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' }, powerMonitor: { on() {} } }))
 vi.mock('./logger', () => ({
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   auditLog: vi.fn()
@@ -25,7 +25,8 @@ import { InputSessionLifecycleController } from './lifecycle/input-session-lifec
 import { TranscriptSaveReceiptStore } from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
+import { rememberLocalSpeakerNames } from './features/speaker-attribution/meeting-ui-session'
+import { createSpeakerId, speakerNameForTranscript, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { applyOverlayChrome } from './features/overlay-state/overlay-state'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
@@ -36,8 +37,7 @@ function ipcSource(name: string): ts.SourceFile {
   const text = readModuleSource(__dirname, `./ipc/${name}`).text
   return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
 }
-const meetingPhaseIpcSource = ipcSource('meeting-phase-ipc')
-const asrFeedIpcSource = ipcSource('asr-feed-ipc')
+const meetingPhaseIpcSource = ipcSource('meeting-phase-ipc'); const asrFeedIpcSource = ipcSource('asr-feed-ipc')
 
 function runSource(sourceText: string, globals: Record<string, unknown>): any {
   const compiled = ts.transpileModule(sourceText, {
@@ -312,8 +312,8 @@ function sessionApi(options: {
     '};'
   ].join('\n')
   context = runSourceContext(source, {
-    createSpeakerId: () => options.id,
-    getSettings: () => ({ speakerId: { enabled: options.enabled?.() ?? true } }),
+    createSpeakerId: () => options.id, rememberLocalSpeakerNames,
+    getSettings: () => ({ speakerId: { enabled: options.enabled?.() ?? true }, profile: { name: '' } }),
     LiveMeetingStartedAtSchema,
     Date: class extends Date {
       static now(): number {
@@ -500,7 +500,7 @@ function feedHandler(
     parakeetTranscribe: transcribe,
     appleSpeechTranscribe: transcribe,
     appleSpeechLocale: () => 'en-US',
-    getSettings: () => ({ asrLanguage: 'auto' }),
+    getSettings: () => ({ asrLanguage: 'auto' }), speakerNameForTranscript,
     captureLiveSpeakerKey: api.captureLiveSpeakerKey,
     labelThemAudio: api.labelThemAudio,
     observeOperatorAudio: api.observeOperatorAudio
