@@ -46,6 +46,7 @@ function harness(
     refresh: vi.fn(async (): Promise<BriefResult> => ({ kind: 'empty' })),
     inProgress: vi.fn(async (_meetingKey: string) => options.inProgress ?? false)
   }
+  const session = { signedIn: options.signedIn ?? true, allowed: options.allowed ?? true }
   const analyze = vi.fn<(request: CoachAnalyzeRequest, signal: AbortSignal) => unknown>(
     options.analyze ?? (async () => OK)
   )
@@ -61,9 +62,9 @@ function harness(
   registerLiveCoachIpc({
     ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
     authorizeSender,
-    requireAuth: () => options.signedIn ?? true,
+    requireAuth: () => session.signedIn,
     analyze: analyze as never,
-    coachingAllowed: () => options.allowed ?? true,
+    coachingAllowed: () => session.allowed,
     coachingOff: () => options.off ?? false,
     modelReady,
     consent,
@@ -82,8 +83,21 @@ function harness(
     briefInProgress: (raw: unknown) => handlers.get(LIVE_COACH_IPC.briefInProgress)!({ sender: { id: 1 } }, raw),
     consentGet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentGet)!({ sender: { id: 1 } }, raw),
     consentSet: (raw: unknown) => handlers.get(LIVE_COACH_IPC.consentSet)!({ sender: { id: 1 } }, raw),
-    call: (raw: unknown = REQUEST, senderId = 1) =>
-      handlers.get(LIVE_COACH_IPC.analyze)!({ sender: { id: senderId } }, raw),
+    session,
+    call: (
+      raw: unknown = REQUEST,
+      sender:
+        | number
+        | {
+            id: number
+            once?(event: string, fn: () => void): void
+            removeListener?(event: string, fn: () => void): void
+            isDestroyed?(): boolean
+          } = 1
+    ) =>
+      handlers.get(LIVE_COACH_IPC.analyze)!({
+        sender: typeof sender === 'number' ? { id: sender } : sender
+      }, raw),
     orgStatus: (senderId = 1) => handlers.get(LIVE_COACH_IPC.orgStatus)!({ sender: { id: senderId } })
   }
 }
@@ -285,6 +299,214 @@ describe('live coach IPC', () => {
     await Promise.resolve()
     expect(signals).toHaveLength(2)
     expect(signals[0].aborted).toBe(false)
+  })
+
+  it('returns unavailable when sign-out happens during the consent read, and does not analyze', async () => {
+    let release: (state: ConsentState) => void = () => {}
+    const h = harness()
+    h.consent.get.mockImplementation(
+      () =>
+        new Promise<ConsentState>((resolve) => {
+          release = resolve
+        })
+    )
+    const pending = h.call()
+    await Promise.resolve()
+    expect(h.analyze).not.toHaveBeenCalled()
+    h.session.signedIn = false
+    release('accepted')
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('returns unavailable when coaching is switched off during the consent read, and does not analyze', async () => {
+    let release: (state: ConsentState) => void = () => {}
+    const h = harness()
+    h.consent.get.mockImplementation(
+      () =>
+        new Promise<ConsentState>((resolve) => {
+          release = resolve
+        })
+    )
+    const pending = h.call()
+    await Promise.resolve()
+    h.session.allowed = false
+    release('accepted')
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('aborts a destroyed sender and removes its in-flight check', async () => {
+    const calls: AbortController[] = []
+    const realAbort = AbortController.prototype.abort
+    AbortController.prototype.abort = function (this: AbortController, reason?: unknown): void {
+      calls.push(this)
+      realAbort.call(this, reason)
+    }
+    const resolvers: Array<(value: CoachAnalyzeResult) => void> = []
+    const signals: AbortSignal[] = []
+    const listeners: Array<() => void> = []
+    const sender = {
+      id: 4,
+      once(_event: string, fn: () => void) {
+        listeners.push(fn)
+      }
+    }
+    try {
+      const h = harness({
+        analyze: ((_req: unknown, signal: AbortSignal) => {
+          signals.push(signal)
+          return new Promise<CoachAnalyzeResult>((resolve) => {
+            resolvers.push(resolve)
+          })
+        }) as never
+      })
+      const first = h.call(REQUEST, sender)
+      await Promise.resolve()
+      expect(listeners).toHaveLength(1)
+      expect(signals).toHaveLength(1)
+      listeners[0]!()
+      expect(signals[0]!.aborted).toBe(true)
+      expect(calls).toHaveLength(1)
+      const second = h.call(REQUEST, { id: 4, once() {} })
+      await Promise.resolve()
+      expect(signals).toHaveLength(2)
+      expect(calls).toHaveLength(1)
+      expect(signals[1]!.aborted).toBe(false)
+      for (const resolve of resolvers) resolve(OK)
+      await expect(first).resolves.toEqual({ kind: 'unavailable' })
+      await expect(second).resolves.toEqual(OK)
+    } finally {
+      AbortController.prototype.abort = realAbort
+    }
+  })
+
+  it('does not read consent when the sender is already destroyed', async () => {
+    const sender = {
+      id: 15,
+      isDestroyed: () => true,
+      once() {}
+    }
+    const h = harness()
+    await expect(h.call(REQUEST, sender)).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.consent.get).not.toHaveBeenCalled()
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('does not analyze when the sender is destroyed during the consent read', async () => {
+    let release: (state: ConsentState) => void = () => {}
+    const listeners: Array<() => void> = []
+    const sender = {
+      id: 8,
+      once(_event: string, fn: () => void) {
+        listeners.push(fn)
+      }
+    }
+    const h = harness()
+    h.consent.get.mockImplementation(
+      () =>
+        new Promise<ConsentState>((resolve) => {
+          release = resolve
+        })
+    )
+    const pending = h.call(REQUEST, sender)
+    await Promise.resolve()
+    expect(listeners).toHaveLength(1)
+    listeners[0]!()
+    release('accepted')
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('returns unavailable when sign-out happens during analyze, and does not return the model result', async () => {
+    let release: (value: CoachAnalyzeResult) => void = () => {}
+    const h = harness({
+      analyze: () =>
+        new Promise<CoachAnalyzeResult>((resolve) => {
+          release = resolve
+        })
+    })
+    const pending = h.call()
+    await Promise.resolve()
+    expect(h.analyze).toHaveBeenCalledTimes(1)
+    h.session.signedIn = false
+    release(OK)
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+  })
+
+  it('returns unavailable when coaching is switched off during analyze', async () => {
+    let release: (value: CoachAnalyzeResult) => void = () => {}
+    const h = harness({
+      analyze: () =>
+        new Promise<CoachAnalyzeResult>((resolve) => {
+          release = resolve
+        })
+    })
+    const pending = h.call()
+    await Promise.resolve()
+    h.session.allowed = false
+    release(OK)
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+  })
+
+  it('returns unavailable when analyze rejects after the sender is destroyed', async () => {
+    let rejectAnalyze: (error: Error) => void = () => {}
+    const listeners: Array<() => void> = []
+    const sender = {
+      id: 6,
+      once(_event: string, fn: () => void) {
+        listeners.push(fn)
+      }
+    }
+    const h = harness({
+      analyze: () =>
+        new Promise<CoachAnalyzeResult>((_resolve, reject) => {
+          rejectAnalyze = reject
+        })
+    })
+    const pending = h.call(REQUEST, sender)
+    await Promise.resolve()
+    expect(listeners).toHaveLength(1)
+    listeners[0]!()
+    rejectAnalyze(new Error('aborted'))
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+  })
+
+  it('returns unavailable when the sender is destroyed during consent even if the event already happened', async () => {
+    let release: (state: ConsentState) => void = () => {}
+    const sender = {
+      id: 12,
+      destroyed: false,
+      isDestroyed() {
+        return this.destroyed
+      },
+      once() {}
+    }
+    const h = harness()
+    h.consent.get.mockImplementation(
+      () =>
+        new Promise<ConsentState>((resolve) => {
+          release = resolve
+        })
+    )
+    const pending = h.call(REQUEST, sender)
+    await Promise.resolve()
+    sender.destroyed = true
+    release('accepted')
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+    expect(h.analyze).not.toHaveBeenCalled()
+  })
+
+  it('still returns the analysis when dropping the destroy listener throws', async () => {
+    const sender = {
+      id: 11,
+      once() {},
+      removeListener() {
+        throw new Error('gone')
+      }
+    }
+    const h = harness()
+    await expect(h.call(REQUEST, sender)).resolves.toEqual(OK)
   })
 })
 
