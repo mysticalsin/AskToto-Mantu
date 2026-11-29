@@ -26,11 +26,12 @@ const api = {
       limit: options.limit,
       ...(options.includeArchived === undefined ? {} : { includeArchived: options.includeArchived })
     }),
-  history: (conversationId: string, options: { limit: number; before?: string }): Promise<unknown> =>
+  history: (conversationId: string, options: { limit: number; before?: string; after?: string }): Promise<unknown> =>
     invoke('home:history', {
       conversationId,
       limit: options.limit,
-      ...(options.before === undefined ? {} : { before: options.before })
+      ...(options.before === undefined ? {} : { before: options.before }),
+      ...(options.after === undefined ? {} : { after: options.after })
     }),
   onChanged(listener: () => void): () => void {
     const handler = (): void => listener()

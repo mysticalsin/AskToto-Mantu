@@ -35,6 +35,7 @@ export function OverlayChromePicker({
   const parsedLayout = parseOverlayLayout(value)
   const selected = resolveOverlayPresentation({ layout: parsedLayout, placement }).layout
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const edgeNote = placement === 'right-edge' ? 'Bar is available only at Top center.' : null
 
   const moveSelection = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void => {
     let nextIndex: number | null = null
@@ -89,9 +90,10 @@ export function OverlayChromePicker({
       </div>
       <p
         aria-live="polite"
-        className="mb-0 mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)] empty:hidden"
+        hidden={edgeNote === null}
+        className="mb-0 mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]"
       >
-        {placement === 'right-edge' ? 'Bar is available only at Top center.' : null}
+        {edgeNote}
       </p>
     </div>
   )
