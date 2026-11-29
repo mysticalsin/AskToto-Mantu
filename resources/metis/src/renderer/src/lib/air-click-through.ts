@@ -1,4 +1,5 @@
 import { useEffect, type RefObject } from 'react'
+import { bindAskKeyWindow } from './ask-key-window'
 import { isWindows } from './keys'
 
 /**
@@ -96,8 +97,13 @@ export function bindAirClickThrough(
 
 export function useAirClickThrough(rootRef: RefObject<HTMLElement | null>): void {
   useEffect(() => {
+    const stopTyping = bindAskKeyWindow(document, window.toto?.focusOverlayForTyping)
     const report = window.toto?.setOverlayAirClickThrough
-    if (typeof report !== 'function') return
-    return bindAirClickThrough(document, (air) => report(air), () => rootRef.current, isWindows, window)
+    if (typeof report !== 'function') return stopTyping
+    const stopAir = bindAirClickThrough(document, (air) => report(air), () => rootRef.current, isWindows, window)
+    return () => {
+      stopTyping()
+      stopAir()
+    }
   }, [rootRef])
 }
