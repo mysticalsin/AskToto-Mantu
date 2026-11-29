@@ -63,7 +63,7 @@ export interface AskTurn {
   send(channel: string, payload: unknown): boolean
 }
 
-/** What the main-owned spoken-replies observer sees after a stream event reaches its renderer. */
+/** What a main-owned ask observer sees after a stream event reaches its renderer. */
 export type AskTurnObservation =
   | { readonly type: 'begin'; readonly id: string; readonly mode: string }
   | { readonly type: 'event'; readonly id: string; readonly channel: string; readonly payload: unknown }
@@ -140,7 +140,7 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
     try {
       deps.observe?.(event)
     } catch {
-      // A playback observer must never change ask delivery.
+      // An ask observer must never change ask delivery.
     }
   }
   const publish = (id: string, channel: string, payload: unknown): void => {

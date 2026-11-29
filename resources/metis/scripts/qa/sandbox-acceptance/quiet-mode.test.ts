@@ -16,7 +16,6 @@ const policyOf = (action: string) => Object.fromEntries(QUIET_CHANNELS.map((chan
 const HELD = {
   toast: 'defer',
   sound: 'drop',
-  spokenReply: 'drop',
   proactiveSuggestion: 'defer',
   autoAnswerCard: 'defer'
 }

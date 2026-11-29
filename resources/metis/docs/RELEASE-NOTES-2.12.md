@@ -61,8 +61,8 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-14 Settings, settings registry and config migrations | Available |  |
 | CAP-15 Hold-to-talk gestures and voice turn | Preview (off) | Off by default in release builds. Turn it on with Use voice actions in Settings. |
 | CAP-16 Voice actions: intent, catalog, confirmation, readback | Preview (off) | Off by default in release builds. Turn it on with Use voice actions in Settings. |
-| CAP-17 "Hey Métis" wake word | Not in 2.12 | Off by default. The wake-word accuracy and CPU gate has not passed. |
-| CAP-18 Spoken replies and continuous conversation | Preview (off) | Off by default in release builds. Spoken replies are off until chosen, and continuous conversation is a separate opt-in. |
+| CAP-17 Wake word removed | Not in 2.12 | Removed. The app has no wake-word listener. |
+| CAP-18 Continuous conversation | Preview (off) | Off by default in release builds. Continuous conversation is a separate opt-in. |
 | CAP-19 Interactive voice robustness and model routing | Available | Model routing applies to every question. Device-loss recovery inside a voice turn ships with voice actions, which are a preview. |
 | CAP-20 Dictation sessions and target-bound insertion | Pending qualification | Off by default in release builds. Unblock: run an installed Windows build and insert dictated text into other apps with Accessibility granted. |
 | CAP-21 Dictation quality, cleanup, drafting, dictionary, recovery | Preview (off) | Off by default in release builds until its hardware checks pass. |
@@ -106,8 +106,6 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-14 Installed Settings scenario: shortcut, no microphone request, setting kept after relaunch
 - Not run: CAP-15 Physical key chord check
 - Not run: CAP-16 Real Notes and Photo Booth actions
-- Not run: CAP-17 Wake-word accuracy and CPU on reference hardware
-- Not run: CAP-18 Barge-in on real speakers and headphones
 - Not run: CAP-19 Bluetooth device loss
 - Not run: CAP-20 Insertion into other apps with Accessibility granted
 - Not run: CAP-20 Installed Windows run

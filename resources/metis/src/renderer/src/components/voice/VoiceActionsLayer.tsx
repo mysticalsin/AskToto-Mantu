@@ -140,7 +140,7 @@ export function VoiceActionsLayer({
     return () => window.clearTimeout(t)
   }, [leaving])
 
-  // G30: with no voice-action turn on screen, the same place shows dictation, a conversation or a spoken reply.
+  // G30: with no voice-action turn on screen, the same place shows dictation or a conversation.
   if (!shown) return provided === undefined ? <ActivityPill placement={placement} /> : null
   return (
     <div className={`voice-layer voice-layer--${placement}`} data-voice-placement={placement}>

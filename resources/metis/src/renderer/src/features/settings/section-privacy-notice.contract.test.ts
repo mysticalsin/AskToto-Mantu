@@ -29,7 +29,6 @@ const SECTION_MODULES = [
   './ProductConnections',
   './SensitiveDataSection',
   './SettingsRoot',
-  './SpokenRepliesSection',
   './SupportBundleSection',
   './VoiceActionsSection'
 ] as const

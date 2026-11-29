@@ -264,14 +264,14 @@ describe('what the page recorded', () => {
 
 const okDefault = {
   storedEnabled: null,
-  wakeWord: false,
+  wakeWord: null,
   snapshot: { enabled: true },
   switchChecked: true,
   getUserMediaCalls: 0,
   leaseOrTurnAudits: 0
 }
 
-describe('judgeDefaultOn (QA build: voice actions default ON, wake word off, no microphone yet)', () => {
+describe('judgeDefaultOn (QA build: voice actions default ON, no wake-word setting, no microphone yet)', () => {
   it('passes for the QA default', () => {
     expect(judgeDefaultOn(okDefault)).toEqual([])
     expect(judgeDefaultOn({ ...okDefault, storedEnabled: true })).toEqual([])
@@ -279,6 +279,7 @@ describe('judgeDefaultOn (QA build: voice actions default ON, wake word off, no 
   it.each([
     ['an effective off', { snapshot: { enabled: false } }, /effective setting/],
     ['a stored off', { storedEnabled: false }, /stored setting/],
+    ['a stored wakeWord', { wakeWord: false }, /wakeWord/],
     ['wake word on', { wakeWord: true }, /wakeWord/],
     ['a missing switch', { switchChecked: null }, /not found/],
     ['an unchecked switch', { switchChecked: false }, /not checked/],

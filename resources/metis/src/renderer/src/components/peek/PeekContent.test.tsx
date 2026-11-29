@@ -32,7 +32,6 @@ function stateBridge<T>(initial: T | null) {
 const QUIET: QuietPolicy = {
   toast: 'defer',
   sound: 'allow',
-  spokenReply: 'allow',
   proactiveSuggestion: 'allow',
   autoAnswerCard: 'allow',
   coachCue: 'allow'

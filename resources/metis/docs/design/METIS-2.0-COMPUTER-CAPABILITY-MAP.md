@@ -4,7 +4,7 @@
 
 ## Product brief
 
-Build Métis as a fast, cross-platform command companion for macOS and Windows. A person can summon it by a separate keybind, explicit push-to-talk, and later an opt-in local “Hey Métis” wake phrase. It understands requests such as “open Chrome,” “show my notes,” or “close that window,” resolves only locally known targets, shows a concise proposed plan, and performs no external action until the person visibly confirms it.
+Build Métis as a fast, cross-platform command companion for macOS and Windows. A person can summon it by a separate keybind or explicit push-to-talk. It understands requests such as “open Chrome,” “show my notes,” or “close that window,” resolves only locally known targets, shows a concise proposed plan, and performs no external action until the person visibly confirms it.
 
 The interaction should feel immediate and calm: a compact top pill at Top Center and a fixed, left-opening sidecar at Right Edge. It must not re-use meeting audio, change the window size while streaming, upload ambient audio, or turn model text into unrestricted shell, AppleScript, PowerShell, browser debugging, or accessibility automation.
 

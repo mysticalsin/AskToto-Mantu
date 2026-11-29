@@ -30,7 +30,6 @@ describe('G68 quiet output policy', () => {
     expect(evaluateQuietPolicy(input({ screenShare: { available: true, state: 'not-sharing' } }))).toEqual({
       toast: 'allow',
       sound: 'allow',
-      spokenReply: 'allow',
       proactiveSuggestion: 'allow',
       autoAnswerCard: 'allow',
       coachCue: 'allow'
@@ -41,7 +40,6 @@ describe('G68 quiet output policy', () => {
     const expected = {
       toast: 'defer',
       sound: 'drop',
-      spokenReply: 'drop',
       proactiveSuggestion: 'defer',
       autoAnswerCard: 'defer'
     }
@@ -69,7 +67,6 @@ describe('G68 quiet output policy', () => {
     expect(evaluateQuietPolicy({ ...busy, quietMode: 'always' })).toEqual({
       toast: 'defer',
       sound: 'drop',
-      spokenReply: 'drop',
       proactiveSuggestion: 'defer',
       autoAnswerCard: 'defer',
       coachCue: 'defer'
@@ -135,7 +132,6 @@ describe('G68 quiet output policy', () => {
       proactiveSuggestion: 'allow',
       autoAnswerCard: 'allow',
       sound: 'drop',
-      spokenReply: 'drop'
     })
     expect(
       evaluateQuietPolicy(input({ screenShare: clear, focus: { voice: 'inactive', text: 'active' } }))
@@ -144,7 +140,6 @@ describe('G68 quiet output policy', () => {
       proactiveSuggestion: 'defer',
       autoAnswerCard: 'defer',
       sound: 'allow',
-      spokenReply: 'allow'
     })
   })
 
@@ -157,7 +152,7 @@ describe('G68 quiet output policy', () => {
   it('never suppresses a direct owner request', () => {
     const deliver = vi.fn()
     const gate = createQuietOutputGate({ now: () => 100, onReleased: vi.fn() })
-    expect(gate.offer('spokenReply', input({ quietMode: 'always' }), true, deliver)).toBe('allow')
+    expect(gate.offer('sound', input({ quietMode: 'always' }), true, deliver)).toBe('allow')
     expect(deliver).toHaveBeenCalledOnce()
   })
 

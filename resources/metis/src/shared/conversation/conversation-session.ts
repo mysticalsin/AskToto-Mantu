@@ -201,7 +201,7 @@ export const ConversationSnapshotSchema = z
     idleExpiresAt: z.number().finite().nullable(),
     /** When the hard maximum ends the session. Fixed at start. */
     maxExpiresAt: z.number().finite().nullable(),
-    /** The reply generation: bumps on every new input, so a spoken reply of an older generation is stale. */
+    /** The reply generation: bumps on every new input, so an older window cannot finish this turn. */
     replyGeneration: z.number().int().nonnegative().safe(),
     /** The limits in force and their provenance, so the indicator can label them. */
     limits: z

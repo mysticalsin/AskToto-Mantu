@@ -12,7 +12,6 @@ vi.mock('react', async (original) =>
 const ALLOW: QuietPolicy = {
   toast: 'allow',
   sound: 'allow',
-  spokenReply: 'allow',
   proactiveSuggestion: 'allow',
   autoAnswerCard: 'allow',
   coachCue: 'allow'
@@ -185,7 +184,7 @@ describe('overlay toast actions expose a focus ring', () => {
 
   it('gives both Dismiss buttons a focus ring when restart and quiet are showing', async () => {
     await showRestart(false)
-    onReleased!(batch(['toast', 'spokenReply']))
+    onReleased!(batch(['toast']))
     await mounted.settle()
     const buttons = dismissButtons(mounted)
     expect(buttons).toHaveLength(2)

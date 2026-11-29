@@ -8,7 +8,7 @@
  *            before the adapter runs, an uncertain outcome reported and never replayed. The gate is the
  *            confirmation policy minus "the owner window is focused", replaced by "this turn has not been
  *            revoked". The turn claim is single use, so one hold yields at most one run.
- *   confirm  create, send, type and delete actions (and everything from a wake word or the panel) become a
+ *   confirm  create, send, type and delete actions (and everything from an untrusted source or the panel) become a
  *            pending proposal in CommandControl and the result says so (`needs_confirmation`). Approving it is
  *            the existing `confirmMetisCommand` path with its nonce, TTL and args hash. This module never
  *            confirms anything itself.

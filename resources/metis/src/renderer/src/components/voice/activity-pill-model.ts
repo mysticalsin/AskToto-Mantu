@@ -1,11 +1,10 @@
 /**
- * activity-pill-model.ts — the top-edge activity pill (G30): dictation, a continuous conversation and a spoken reply.
+ * activity-pill-model.ts — the top-edge activity pill (G30): dictation and a continuous conversation.
  *
  * Pure: main's snapshots in, one view out. It sits in the same place and shape as the V05 voice pill and only shows
- * when no voice-action turn is on screen (that turn always wins). Priority is dictation, then conversation, then a
- * spoken reply: what the person is doing right now beats what Métis is doing. Copy is sentence case and never
- * carries speech, a transcript or a reply; the only dynamic text is a countdown and main's own fixed-copy messages.
- * Inputs are structural so the G28 conversation snapshot and the G27 spoken-replies state fit without adapters.
+ * when no voice-action turn is on screen (that turn always wins). Dictation wins over a conversation: what the
+ * person is doing right now beats what Métis is doing. Copy is sentence case and never carries speech, a transcript
+ * or a reply; the only dynamic text is a countdown and main's own fixed-copy messages.
  */
 
 export interface DictationStatusInput {
@@ -28,13 +27,9 @@ export interface ConversationStatusInput {
   readonly revision?: number
 }
 
-export interface SpokenReplyStatusInput {
-  readonly playback: 'idle' | 'reply' | 'preview'
-}
-
 export type ActivityGlyph = 'listening' | 'working' | 'speaking' | 'done' | 'info'
-export type ActivitySource = 'dictation' | 'conversation' | 'spoken-reply'
-export type ActivityAction = 'stop-conversation' | 'stop-reply'
+export type ActivitySource = 'dictation' | 'conversation'
+export type ActivityAction = 'stop-conversation'
 
 /** What each source builds; `activityPillView` adds the occurrence. */
 type PillContent = Omit<ActivityPillView, 'occurrence'>
@@ -63,12 +58,11 @@ export const CONVERSATION_ENDING_SOON_MS = 60_000
 export interface ActivityInputs {
   dictation?: DictationStatusInput | null
   conversation?: ConversationStatusInput | null
-  spokenReply?: SpokenReplyStatusInput | null
   now: number
 }
 
 export function activityPillView(inputs: ActivityInputs): ActivityPillView | null {
-  const view = dictationView(inputs.dictation) ?? conversationView(inputs.conversation, inputs.now) ?? replyView(inputs)
+  const view = dictationView(inputs.dictation) ?? conversationView(inputs.conversation, inputs.now)
   return view && { ...view, occurrence: occurrenceId(view, inputs) }
 }
 
@@ -170,19 +164,4 @@ export function reconcileDismissal(dismissed: PillDismissal, view: ActivityPillV
 
 export function isPillDismissed(dismissed: PillDismissal, view: ActivityPillView): boolean {
   return dismissed === view.occurrence
-}
-
-function replyView(inputs: ActivityInputs): PillContent | null {
-  // A reply inside a live conversation is already shown as "Answering…" by the conversation row.
-  if (inputs.conversation?.active) return null
-  if (inputs.spokenReply?.playback !== 'reply') return null
-  return {
-    source: 'spoken-reply',
-    key: 'spoken-reply:reply',
-    glyph: 'speaking',
-    title: 'Reading the answer aloud',
-    detail: null,
-    action: { kind: 'stop-reply', label: 'Stop' },
-    holdMs: null
-  }
 }
