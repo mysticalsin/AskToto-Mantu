@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
+import { ensureLevel, mixAtSnr, pinkNoise } from '../../scripts/asr-bench/audio.mjs'
 import { attachParakeetHost, PARAKEET_BLANK_PENALTY, type ParakeetHostPort } from './parakeet-asr-host'
 
 class FakePort extends EventEmitter implements ParakeetHostPort {
@@ -361,5 +362,64 @@ describe('parakeet-asr-host native boundary', () => {
     expect(config.blankPenalty).toBe(PARAKEET_BLANK_PENALTY)
     expect(PARAKEET_BLANK_PENALTY).toBe(0.5)
     expect(config.maxActivePaths).toBeUndefined()
+  })
+
+  it('gates a loud pink bed before decode and leaves a steady tone untouched', async () => {
+    const sr = 16_000
+    const n = sr * 2
+    const clean = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const t = i / sr
+      const gap = t % 0.4 < 0.12
+      const env = gap ? 0 : 0.55 + 0.45 * Math.sin(2 * Math.PI * 3 * t)
+      clean[i] =
+        env *
+        (0.5 * Math.sin(2 * Math.PI * 170 * t) +
+          0.28 * Math.sin(2 * Math.PI * 340 * t) +
+          0.14 * Math.sin(2 * Math.PI * 510 * t))
+    }
+    const speech = ensureLevel(clean)
+    const mixed = mixAtSnr(speech, pinkNoise(speech.length, 5), 0)
+    const tone = new Float32Array(sr * 2)
+    for (let i = 0; i < tone.length; i++) tone[i] = 0.2 * Math.sin((2 * Math.PI * 220 * i) / sr)
+    const corr = (a: Float32Array, b: Float32Array): number => {
+      let dot = 0
+      let aa = 0
+      let bb = 0
+      const len = Math.min(a.length, b.length)
+      for (let i = 0; i < len; i++) {
+        dot += a[i] * b[i]
+        aa += a[i] * a[i]
+        bb += b[i] * b[i]
+      }
+      return dot / Math.sqrt(aa * bb)
+    }
+    const decodeOf = async (pcm: Float32Array): Promise<Float32Array> => {
+      const port = new FakePort()
+      const seen: Float32Array[] = []
+      class Recognizer {
+        createStream() {
+          return {
+            acceptWaveform: ({ samples }: { samples: Float32Array }) => {
+              seen.push(Float32Array.from(samples))
+            }
+          }
+        }
+        async decodeAsync() {}
+        getResult() {
+          return { text: 'ok' }
+        }
+      }
+      attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+      const owned = Float32Array.from(pcm)
+      port.emit('message', { data: { type: 'transcribe', id: 'bed', files, pcm: owned.buffer } })
+      await waitForCount(port, 1)
+      expect(port.sent[0]).toEqual({ type: 'result', id: 'bed', text: 'ok' })
+      return seen[0].subarray(0, owned.length)
+    }
+    const toneSeen = await decodeOf(tone)
+    expect(Array.from(toneSeen)).toEqual(Array.from(tone))
+    const pinkSeen = await decodeOf(mixed)
+    expect(corr(pinkSeen, speech)).toBeGreaterThan(corr(mixed, speech) + 0.05)
   })
 })
