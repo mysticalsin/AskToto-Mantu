@@ -1283,7 +1283,7 @@ export function OnboardingExperience({
 
           {scene === 'personalize' && (
             <div key="personalize" className="scene-enter onboard-act4 flex flex-col items-center">
-              <OnboardingOperatorName name={operatorName} onName={setOperatorName} />
+              <OnboardingOperatorName name={operatorName} onName={setOperatorName} showDefinition />
               <div className="onboard-act4-heading flex flex-col items-center gap-2">
                 <p className="onboard-act4-kicker">Last one</p>
                 <h2 className="onboard-act4-title">How should Métis show up?</h2>
