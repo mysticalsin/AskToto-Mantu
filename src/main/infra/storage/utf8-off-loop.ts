@@ -7,14 +7,9 @@ const CHUNK = 8_192
 const TURN_BUDGET_MS = 8
 let turnStartedAt = 0
 
-let lastYieldAt = 0
-
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
-  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && lastYieldAt !== 0 && now - lastYieldAt >= 8)
-    console.log('slow-gap', (now - lastYieldAt).toFixed(2), new Error().stack?.split('\n').slice(2, 6).join(' << '))
-  lastYieldAt = now
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
     return new Promise((resolve) => setTimeout(resolve, 0))
@@ -77,24 +72,12 @@ function retain(text: string, rem: Remembered): void {
 }
 
 function recall(text: string): Remembered | undefined {
-  if (lastText !== undefined && text.length > CHUNK && lastText.length === text.length) {
-    const lastStart = performance.now()
-    const lastSame = text === lastText
-    const lastMs = performance.now() - lastStart
-    if (lastMs >= 5 && process.env.METIS_SPEECH_BUDGET_CHILD === '1') console.log('slow-last', lastMs.toFixed(2), text.length, lastSame)
-    if (lastSame) return lastRem
-  } else if (text === lastText) return lastRem
+  if (text === lastText) return lastRem
   let rem: Remembered | undefined
   for (let index = piecesOf.length - 1; index >= 0; index--) {
     const candidate = piecesOf[index].text
     if (candidate.length !== text.length) continue
-    const eqStart = candidate.length > CHUNK ? performance.now() : 0
-    const same = candidate === text
-    if (eqStart !== 0 && process.env.METIS_SPEECH_BUDGET_CHILD === '1') {
-      const eqMs = performance.now() - eqStart
-      if (eqMs >= 5) console.log('slow-eq', eqMs.toFixed(2), candidate.length, same)
-    }
-    if (same) {
+    if (candidate === text) {
       rem = piecesOf[index].rem
       break
     }
@@ -253,14 +236,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
   while (level.length > 1) {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
-      if (index + 1 >= level.length) next.push(level[index])
-      else {
-        const plusStart = performance.now()
-        next.push(level[index] + level[index + 1])
-        const plusMs = performance.now() - plusStart
-        if (plusMs >= 5 && process.env.METIS_SPEECH_BUDGET_CHILD === '1')
-          console.log('slow-plus', plusMs.toFixed(2), level[index].length, level[index + 1].length)
-      }
+      next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
       if (next.length % 16 === 0) await yieldNow()
     }
     level = next

@@ -229,8 +229,8 @@ export async function cloneOffLoop(input: unknown): Promise<unknown> {
   if (typeof input === 'string') return cloneString(input)
   if (Array.isArray(input)) {
     const out: unknown[] = []
-    for (let index = 0; index < input.length; index += 8) {
-      for (const item of structuredClone(input.slice(index, index + 8))) out.push(item)
+    for (let index = 0; index < input.length; index += 2) {
+      for (const item of structuredClone(input.slice(index, index + 2))) out.push(item)
       await yieldNow()
     }
     return out
