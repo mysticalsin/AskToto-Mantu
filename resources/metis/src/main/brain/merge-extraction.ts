@@ -196,7 +196,7 @@ export async function mergeExtraction(
   // extraction fields don't exist on any pre-MI-4 test fixture either).
   preparedText?: string
 ): Promise<void> {
-  const fp = dismissFingerprinter(s)
+  const fp = await dismissFingerprinter(s)
   const mergeProv = <T>(
     current: ProvenantField<T> | undefined,
     incoming: ProvenantIncoming<T>,

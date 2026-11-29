@@ -25,10 +25,13 @@ import {
 } from '@shared/live-coach/sources'
 import type { McpConnection } from '@shared/mcp-connections'
 import { redactSecrets } from '@shared/redact'
-import type { CustomMcpService } from '../custom-mcp/custom-mcp-service'
-import { customToolEffectClass, researchQueryArg } from '../custom-mcp/effect-class'
-import type { Registration } from '../custom-mcp/registry'
-import { sanitizeToolOutput } from '../custom-mcp/untrusted-output'
+import {
+  customToolEffectClass,
+  researchQueryArg,
+  sanitizeToolOutput,
+  type CustomMcpService,
+  type Registration
+} from '../custom-mcp'
 
 export interface CoachSourcesSettings {
   liveCoach: boolean

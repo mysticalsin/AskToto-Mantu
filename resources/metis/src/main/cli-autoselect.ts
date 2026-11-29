@@ -23,9 +23,9 @@ export interface AutoSelectState {
 }
 
 export interface OfferedStore {
-  has(id: CliProviderId): boolean
-  add(id: CliProviderId): void
-  delete(id: CliProviderId): void
+  has(id: CliProviderId): Promise<boolean>
+  add(id: CliProviderId): Promise<void>
+  delete(id: CliProviderId): Promise<void>
 }
 
 export interface AutoSelectDeps {
@@ -59,15 +59,15 @@ export async function autoSelectCli(deps: AutoSelectDeps): Promise<AutoSelectRes
   }
   for (const id of CLI_AUTO_ORDER) {
     const v = verdicts[id]
-    if (v === 'signed-out' || v === 'missing') deps.offered.delete(id)
+    if (v === 'signed-out' || v === 'missing') await deps.offered.delete(id)
   }
 
   const s = deps.read()
   const cliConnected = { ...s.cliConnected }
   let newlyConnected = false
   for (const id of CLI_AUTO_ORDER) {
-    if (!isUsableVerdict(verdicts[id]) || deps.offered.has(id)) continue
-    deps.offered.add(id)
+    if (!isUsableVerdict(verdicts[id]) || (await deps.offered.has(id))) continue
+    await deps.offered.add(id)
     if (!cliConnected[id]) {
       cliConnected[id] = true
       newlyConnected = true

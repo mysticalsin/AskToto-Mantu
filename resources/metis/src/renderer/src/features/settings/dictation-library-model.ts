@@ -38,7 +38,7 @@ export const LIBRARY_COPY = {
 export type WordInput = { ok: true; preferred: string } | { ok: false; message: string }
 
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 
 /** What the person typed into the add box, checked the way main will check it. */
 export function validateWordInput(raw: string): WordInput {
