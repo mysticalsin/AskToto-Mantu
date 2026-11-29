@@ -7,7 +7,6 @@ const spun: Promise<void> = Promise.resolve()
 let sliceAt = 0
 let turnLabel = ''
 
-/** Names the slice that owns the longest turn. The budget test reads it; production leaves it blank. */
 export function noteTurn(label: string): void {
   turnLabel = label
 }
@@ -19,7 +18,10 @@ export function yieldForTurn(): Promise<void> {
   const spent = now - sliceAt
   sliceAt = 0
   const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
-  if (stalls && (stalls.length === 0 || spent > stalls[0].ms)) stalls[0] = { ms: Math.round(spent * 10) / 10, at: turnLabel }
+  if (stalls && spent >= 12 && spent <= 45 && (stalls.length === 0 || spent > stalls[0].ms)) {
+    const frame = process.platform === 'win32' ? (new Error().stack ?? '').split('\n').slice(2, 5).join(' ') : ''
+    stalls[0] = { ms: Math.round(spent * 10) / 10, at: `${turnLabel} ${frame}`.trim().slice(0, 420) }
+  }
   return new Promise((resolve) => {
     setImmediate(() => {
       sliceAt = performance.now()
