@@ -1,6 +1,6 @@
 import fc from 'fast-check'
-import { describe, it } from 'vitest'
-import { sanitizeToolOutput, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
+import { describe, expect, it } from 'vitest'
+import { sanitizeToolOutput, TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
 
 /** Fixed so a CI failure reprints the same counterexample. Logged once per property. */
 const SEED = 20261129
@@ -39,5 +39,41 @@ describe('sanitizeToolOutput properties (P2)', () => {
       }),
       { numRuns: 1000, seed: SEED }
     )
+  })
+
+  it('never splits a valid surrogate pair across parts or at the prefix boundary (P2, I8)', () => {
+    console.log(`fast-check sanitizeToolOutput-surrogates seed=${SEED} numRuns=500`)
+    const hasLoneSurrogate = (text: string): boolean => {
+      for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i)
+        if (code >= 0xd800 && code <= 0xdbff) {
+          const next = text.charCodeAt(i + 1)
+          if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+          i++
+        } else if (code >= 0xdc00 && code <= 0xdfff) {
+          return true
+        }
+      }
+      return false
+    }
+    const astral = fc.integer({ min: 0x1f300, max: 0x1f64f }).map((cp) => String.fromCodePoint(cp))
+    fc.assert(
+      fc.property(
+        fc.array(fc.fullUnicodeString({ maxLength: 32 }), { maxLength: 6 }),
+        astral,
+        (rawParts, emoji) => {
+          const out = sanitizeToolOutput(rawParts)
+          const totalChars = out.parts.reduce((sum, part) => sum + part.length, 0)
+          if (totalChars > TOOL_OUTPUT_TOTAL_MAX) return false
+          if (LEFT.test(out.text)) return false
+          if (rawParts.every((p) => !hasLoneSurrogate(p)) && hasLoneSurrogate(out.text)) return false
+          const straddling = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + emoji
+          return !hasLoneSurrogate(sanitizeToolOutput([straddling]).text)
+        }
+      ),
+      { numRuns: 500, seed: SEED }
+    )
+    const boundary = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + '\u{1F600}'
+    expect(hasLoneSurrogate(sanitizeToolOutput([boundary]).text)).toBe(false)
   })
 })

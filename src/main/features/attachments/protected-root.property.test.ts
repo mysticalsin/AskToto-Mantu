@@ -34,6 +34,13 @@ describe('createProtectedRootCheck properties (P5)', () => {
         const win = createProtectedRootCheck(winRoot, 'win32')
         if (!win(`C:/prot/${name}/${child}`)) return false
         if (!win(`c:\\PROT\\${name}\\${child}`)) return false
+        if (!win(`\\\\?\\C:\\prot\\${name}\\${child}`)) return false
+        if (!win(`//?/C:/prot/${name}/${child}`)) return false
+        if (!win(`\\\\.\\C:\\prot\\${name}\\${child}`)) return false
+        if (win(`\\\\?\\C:\\prot\\${name}-dev\\${child}`)) return false
+        const unc = createProtectedRootCheck(`\\\\srv\\share\\${name}`, 'win32')
+        if (!unc(`\\\\?\\UNC\\srv\\share\\${name}\\${child}`)) return false
+        if (unc(`\\\\?\\UNC\\srv\\share\\${name}-dev\\${child}`)) return false
         return !win(`C:\\prot\\${name}-dev\\${child}`)
       }),
       { numRuns: 1000, seed: SEED }

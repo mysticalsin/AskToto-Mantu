@@ -1510,6 +1510,40 @@ describe('cloud speech capture controller', () => {
     instance.dispose()
   })
 
+  it('settles stop immediately when flush is invalidated or cancelled', async () => {
+    const onFailure = vi.fn()
+    const { instance } = controller({ onFailure })
+    await instance.start()
+    const port = new FakePort()
+    instance.attachTrack('microphone', port as unknown as MessagePort, 0)
+    port.onPost = (message) => {
+      const command = message as { type: string; requestId?: string }
+      if (command.type !== 'seal-and-flush' || !command.requestId) return
+      port.emit(pcmFrame(1, 0, 7))
+      port.emit(pcmFrame(2, 7, 9))
+    }
+
+    const startedAt = performance.now()
+    const result = await instance.stop()
+    const elapsedMs = performance.now() - startedAt
+    expect(result).toMatchObject({ ok: false, code: 'ORDER' })
+    expect(elapsedMs).toBeLessThan(500)
+    instance.dispose()
+
+    const cancelCase = controller()
+    await cancelCase.instance.start()
+    const stalledPort = new FakePort()
+    cancelCase.instance.attachTrack('microphone', stalledPort as unknown as MessagePort, 0)
+    const cancelStartedAt = performance.now()
+    const stopping = cancelCase.instance.stop()
+    await cancelCase.instance.cancel()
+    const cancelledResult = await stopping
+    const cancelElapsedMs = performance.now() - cancelStartedAt
+    expect(cancelledResult).toMatchObject({ ok: false, code: 'CLOSED' })
+    expect(cancelElapsedMs).toBeLessThan(500)
+    cancelCase.instance.dispose()
+  })
+
   it('keeps a nonzero track origin out of an empty track finish checkpoint', async () => {
     const { instance, finish } = controller()
     finish.mockResolvedValue(failure('CLOSED'))
