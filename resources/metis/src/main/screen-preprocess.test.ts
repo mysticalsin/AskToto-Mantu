@@ -1,7 +1,7 @@
 import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { createScreenPreprocess, fnv1a, type ScreenPreprocessDeps } from './screen-preprocess'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
-import { NO_SCREEN_TEXT_MESSAGE } from './vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './features/screen-ocr/empty-screen'
 
 /** Controllable harness: fake clock, foreground watcher, settings, and a fetch the test inspects. */
 function makeHarness(init?: {

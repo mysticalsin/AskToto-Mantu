@@ -177,6 +177,7 @@ describe('parseUseBody', () => {
   })
 
   it.each([
+    ['valid vision frame', { mimeType: 'image/png', data: SCREENSHOT_PNG }, 'vision'],
     ['missing opt-in', { mimeType: 'image/png', data: SCREENSHOT_PNG }, undefined],
     ['wrong mode', { mimeType: 'image/png', data: SCREENSHOT_PNG }, 'answer'],
     ['malformed base64', { mimeType: 'image/png', data: 'not base64!' }, 'vision'],
@@ -188,17 +189,16 @@ describe('parseUseBody', () => {
     ['invalid file', { mimeType: 'image/png', data: btoa('a text file is not a screenshot') }, 'vision'],
     ['oversize file', { mimeType: 'image/png', data: 'A'.repeat(5_500_004) }, 'vision']
   ])('rejects %s without returning the image content in an error', (_name, image, mode) => {
-    const result = parseUseBody(
-      JSON.stringify({
-        provider: 'openai',
-        model: 'gpt-4o-mini',
-        mode,
-        image,
-        messages: [{ role: 'user', content: 'Read this screen.' }]
-      })
-    )
+    const ask = {
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      messages: [{ role: 'user', content: 'Read this screen.' }]
+    }
+    const result = parseUseBody(JSON.stringify({ ...ask, mode, image }))
     expect(result).toMatchObject({ ok: false, status: 400 })
     expect(JSON.stringify(result)).not.toContain(SCREENSHOT_PNG)
+    const padded = parseUseBody(JSON.stringify({ ...ask, mode: ' VISION ' }))
+    expect(padded.ok).toBe(false)
   })
 })
 

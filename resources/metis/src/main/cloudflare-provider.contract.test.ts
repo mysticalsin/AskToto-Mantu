@@ -289,7 +289,7 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
   it('pickFailover refuses a bring-your-own-endpoint provider that has none', () => {
     // Cloudflare ships a default model, so the key + model checks alone would let the failover walk hand
     // it to streamOpenAI with no baseURL — where the SDK default base URL is OpenAI's own backend.
-    const eligible = sliceFrom('const eligible = ', "req.mode !== 'vision'")
+    const eligible = sliceFrom('const eligible = ', 'const budgetBlocked')
     // A funded provider may bypass its BYOK endpoint only while there is NO user key. A user key must
     // never be sent to an SDK default endpoint merely because that provider is also funded.
     expect(eligible).toMatch(
@@ -309,7 +309,8 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     expect(ready).not.toMatch(/operatorVisionModel|PROVIDERS\[p\]\.vision/)
     expect(indexSource).not.toMatch(/OPERATOR_VISION_MODEL|operatorVisionModel/)
     expect(Object.values(PROVIDERS).filter((def) => def.vision).map((def) => def.id)).toEqual([])
-    expect(indexSource).toMatch(/const providerVisionOk = \(_p: ProviderId\): boolean => false/)
+    expect(indexSource).not.toMatch(/providerVisionOk/)
+    expect(indexSource).toMatch(/settleScreenAsk\(req\)/)
     expect(sliceFrom('function publicSettings()', 'const screenAnswerReady =')).toMatch(
       /const funded = operatorFundedProviders\(\)/
     )

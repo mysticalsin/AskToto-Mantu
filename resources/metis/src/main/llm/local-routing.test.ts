@@ -89,7 +89,6 @@ import {
   localAnswerFloorEligibleFor,
   localBaseReady,
   setLocalModelGate,
-  localVisionPrivacyRequired,
   resolveRoutingMode,
   localPrimaryEligibleFor,
   pickPrimaryProvider,
@@ -106,7 +105,7 @@ type LocalLlmSettings = {
   localLlm: {
     enabled: boolean
     modelId: string
-    useFor: { suggest: boolean; summary: boolean; vision: boolean }
+    useFor: { suggest: boolean; summary: boolean }
     fallback: boolean
   }
 }
@@ -115,7 +114,7 @@ const readySettings = (overrides: Partial<LocalLlmSettings['localLlm']> = {}): L
   localLlm: {
     enabled: true,
     modelId: 'qwen3.5-0.8b',
-    useFor: { suggest: true, summary: true, vision: true },
+    useFor: { suggest: true, summary: true },
     fallback: true,
     ...overrides
   }
@@ -149,14 +148,14 @@ beforeEach(() => {
 
 // ─── localEligibleFor — mode-scope matrix ───────────────────────────────────────────────────────────
 describe('localEligibleFor', () => {
-  it.each(['suggest', 'summary', 'vision'] as const)(
+  it.each(['suggest', 'summary'] as const)(
     'IS eligible for in-scope mode "%s" at base tier when enabled + ready',
     (mode) => {
       expect(localEligibleFor({ mode }, readySettings(), 'base', null)).toBe(true)
     }
   )
 
-  it.each(['answer', 'recap'] as const)(
+  it.each(['answer', 'recap', 'vision'] as const)(
     'is NEVER eligible for out-of-scope mode "%s", even at base tier and fully ready',
     (mode) => {
       expect(localEligibleFor({ mode }, readySettings(), 'base', null)).toBe(false)
@@ -168,13 +167,7 @@ describe('localEligibleFor', () => {
     (tier) => {
       expect(localEligibleFor({ mode: 'suggest' }, readySettings(), tier as ModelTier, null)).toBe(false)
       expect(localEligibleFor({ mode: 'summary' }, readySettings(), tier as ModelTier, null)).toBe(false)
-    }
-  )
-
-  it.each(['think', 'deep'] as const)(
-    'keeps an opted-in screenshot local even when its prompt escalates to %s',
-    (tier) => {
-      expect(localEligibleFor({ mode: 'vision' }, readySettings(), tier as ModelTier, null)).toBe(true)
+      expect(localEligibleFor({ mode: 'vision' }, readySettings(), tier as ModelTier, null)).toBe(false)
     }
   )
 
@@ -186,10 +179,10 @@ describe('localEligibleFor', () => {
   })
 
   it('respects the per-task useFor toggle independently per mode', () => {
-    const s = readySettings({ useFor: { suggest: false, summary: true, vision: true } })
+    const s = readySettings({ useFor: { suggest: false, summary: true } })
     expect(localEligibleFor({ mode: 'suggest' }, s, 'base', null)).toBe(false)
     expect(localEligibleFor({ mode: 'summary' }, s, 'base', null)).toBe(true)
-    expect(localEligibleFor({ mode: 'vision' }, s, 'base', null)).toBe(true)
+    expect(localEligibleFor({ mode: 'vision' }, s, 'base', null)).toBe(false)
   })
 
   it('localLlm.enabled=false -> never eligible regardless of mode/tier/readiness', () => {
@@ -237,9 +230,9 @@ describe('localEligibleFor', () => {
 describe('localFallbackEligibleFor', () => {
   // The whole point of fallback: useFor toggles all OFF (the new non-preempting default) must still
   // allow local as the LAST resort for in-scope modes — useFor means "local FIRST", fallback "local LAST".
-  const fallbackOnly = () => readySettings({ useFor: { suggest: false, summary: false, vision: false } })
+  const fallbackOnly = () => readySettings({ useFor: { suggest: false, summary: false } })
 
-  it.each(['suggest', 'summary', 'vision'] as const)(
+  it.each(['suggest', 'summary'] as const)(
     'eligible for in-scope mode "%s" at base tier even with every useFor toggle off',
     (mode) => {
       expect(localEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(false) // sanity: not local-FIRST
@@ -247,7 +240,7 @@ describe('localFallbackEligibleFor', () => {
     }
   )
 
-  it.each(['answer', 'recap'] as const)(
+  it.each(['answer', 'recap', 'vision'] as const)(
     'NEVER eligible for out-of-scope mode "%s" — cloud being down does not expand local\'s v1 scope',
     (mode) => {
       expect(localFallbackEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(false)
@@ -259,12 +252,9 @@ describe('localFallbackEligibleFor', () => {
     (tier) => {
       expect(localFallbackEligibleFor({ mode: 'suggest' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
       expect(localFallbackEligibleFor({ mode: 'summary' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
+      expect(localFallbackEligibleFor({ mode: 'vision' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
     }
   )
-
-  it('vision keeps its tier exemption, same as localEligibleFor', () => {
-    expect(localFallbackEligibleFor({ mode: 'vision' }, fallbackOnly(), 'deep', null)).toBe(true)
-  })
 
   it('fallback=false kills it regardless of everything else being ready', () => {
     expect(
@@ -276,7 +266,7 @@ describe('localFallbackEligibleFor', () => {
     expect(
       localFallbackEligibleFor(
         { mode: 'suggest' },
-        readySettings({ enabled: false, useFor: { suggest: false, summary: false, vision: false } }),
+        readySettings({ enabled: false, useFor: { suggest: false, summary: false } }),
         'base',
         null
       )
@@ -309,7 +299,7 @@ describe('localFallbackEligibleFor', () => {
 // MQA-122 (docs/qa/BUG-LEDGER.md): answer mode had no on-device backup and dead-ended when the sole
 // provider ran out. This gate is what lets the on-device model answer as the absolute last resort.
 describe('localAnswerFloorEligibleFor', () => {
-  const fallbackOnly = () => readySettings({ useFor: { suggest: false, summary: false, vision: false } })
+  const fallbackOnly = () => readySettings({ useFor: { suggest: false, summary: false } })
 
   it('answers even out-of-scope modes (answer/recap) as the last resort — the whole point of the floor', () => {
     // localFallbackEligibleFor deliberately refuses answer/recap; the FLOOR accepts them, because here the
@@ -334,21 +324,6 @@ describe('localAnswerFloorEligibleFor', () => {
     expect(localAnswerFloorEligibleFor({ mode: 'answer' }, fallbackOnly(), ['anthropic'])).toBe(false)
     fsState.binaryExists = false
     expect(localAnswerFloorEligibleFor({ mode: 'answer' }, fallbackOnly(), null)).toBe(false)
-  })
-})
-
-describe('localVisionPrivacyRequired', () => {
-  it('treats the enabled screenshot toggle as a no-cloud policy, independent of runtime readiness', () => {
-    expect(localVisionPrivacyRequired({ mode: 'vision' }, readySettings())).toBe(true)
-    fsState.binaryExists = false
-    localModelsMock.isDownloaded.mockReturnValue(false)
-    expect(localVisionPrivacyRequired({ mode: 'vision' }, readySettings())).toBe(true)
-  })
-
-  it('does not claim non-vision requests or an explicitly disabled screenshot toggle', () => {
-    expect(localVisionPrivacyRequired({ mode: 'summary' }, readySettings())).toBe(false)
-    const disabled = readySettings({ useFor: { suggest: true, summary: true, vision: false } })
-    expect(localVisionPrivacyRequired({ mode: 'vision' }, disabled)).toBe(false)
   })
 })
 
@@ -404,37 +379,30 @@ describe('localBaseReady (feeds index.ts localReady, local*Ready, and the vision
   // `localReady && (useFor.<task> || routingMode==='local')`. Under 'auto' that is still exactly
   // localReady && useFor.<task>.
   it('per-task *Ready flags = localBaseReady && the matching useFor toggle, independently', () => {
-    const s = readySettings({ useFor: { suggest: true, summary: false, vision: true } })
+    const s = readySettings({ useFor: { suggest: true, summary: false } })
     const localReady = localBaseReady(s, null)
     expect(localReady).toBe(true)
     expect(localReady && s.localLlm.useFor.suggest).toBe(true)
     expect(localReady && s.localLlm.useFor.summary).toBe(false)
-    expect(localReady && s.localLlm.useFor.vision).toBe(true)
+    expect('vision' in s.localLlm.useFor).toBe(false)
   })
 
   it('routingMode local treats every in-scope task as Ready without per-mode useFor toggles', () => {
-    const s = routedSettings('local', { useFor: { suggest: false, summary: false, vision: false } })
+    const s = routedSettings('local', { useFor: { suggest: false, summary: false } })
     const localReady = localBaseReady(s, null)
     expect(localReady).toBe(true)
     expect(localReady && (s.localLlm.useFor.suggest || resolveRoutingMode(s) === 'local')).toBe(true)
     expect(localReady && (s.localLlm.useFor.summary || resolveRoutingMode(s) === 'local')).toBe(true)
-    expect(localReady && (s.localLlm.useFor.vision || resolveRoutingMode(s) === 'local')).toBe(true)
   })
 
-  it('visionReady/visionAvailable OR: a local-only setup (no cloud vision provider configured at all) still resolves vision-ready', () => {
-    const s = readySettings()
-    const localVisionReady = localBaseReady(s, null) && s.localLlm.useFor.vision
-    const cloudSideReady = false // no cloud provider configured / vision-capable
-    expect(cloudSideReady || localVisionReady).toBe(true)
+  it('a local model does not make a screen ask a local task', () => {
+    expect(localEligibleFor({ mode: 'vision' }, readySettings(), 'base', null)).toBe(false)
+    expect(localFallbackEligibleFor({ mode: 'vision' }, readySettings(), 'base', null)).toBe(false)
   })
 })
 
 // ─── pickPrimaryProvider — first-attempt precedence ────────────────────────────────────────────────────
 describe('pickPrimaryProvider', () => {
-  it('a local-screenshot privacy requirement outranks provider overrides, CLI priority and cloud', () => {
-    expect(pickPrimaryProvider('dust', false, 'claude-cli', 'anthropic', true)).toBe('local')
-  })
-
   it('providerOverride always wins, even when local is eligible', () => {
     expect(pickPrimaryProvider('dust', true, 'claude-cli', 'anthropic')).toBe('dust')
   })
@@ -479,23 +447,23 @@ describe('localPrimaryEligibleFor', () => {
 
   it("'api' never lets local win the primary pick, even fully ready and in-scope", () => {
     const s = routedSettings('api')
-    for (const mode of ['suggest', 'summary', 'vision'] as const) {
+    for (const mode of ['suggest', 'summary'] as const) {
       expect(localEligibleFor({ mode }, s, 'base', null)).toBe(true) // sanity: local IS otherwise eligible
       expect(localPrimaryEligibleFor({ mode }, s, 'base', null)).toBe(false)
     }
   })
 
   it("'local' bypasses the per-mode useFor toggle for every in-scope mode at once", () => {
-    const s = routedSettings('local', { useFor: { suggest: false, summary: false, vision: false } })
-    for (const mode of ['suggest', 'summary', 'vision'] as const) {
+    const s = routedSettings('local', { useFor: { suggest: false, summary: false } })
+    for (const mode of ['suggest', 'summary'] as const) {
       expect(localEligibleFor({ mode }, s, 'base', null)).toBe(false) // sanity: useFor is off
       expect(localPrimaryEligibleFor({ mode }, s, 'base', null)).toBe(true)
     }
   })
 
-  it("'local' still refuses an out-of-scope mode (answer/recap) as the primary pick — cloud goes first", () => {
+  it("'local' still refuses an out-of-scope mode (answer/recap/vision) as the primary pick", () => {
     const s = routedSettings('local')
-    for (const mode of ['answer', 'recap'] as const) {
+    for (const mode of ['answer', 'recap', 'vision'] as const) {
       expect(localPrimaryEligibleFor({ mode }, s, 'base', null)).toBe(false)
     }
   })
@@ -505,8 +473,7 @@ describe('localPrimaryEligibleFor', () => {
     for (const tier of ['think', 'deep'] as const) {
       expect(localPrimaryEligibleFor({ mode: 'suggest' }, s, tier, null)).toBe(false)
     }
-    // vision keeps its tier exemption, same as localEligibleFor/localFallbackEligibleFor.
-    expect(localPrimaryEligibleFor({ mode: 'vision' }, s, 'deep', null)).toBe(true)
+    expect(localPrimaryEligibleFor({ mode: 'vision' }, s, 'deep', null)).toBe(false)
   })
 
   it("'local' still fails closed on readiness and the org allowlist — a preference is not a bypass of reality", () => {
@@ -724,7 +691,7 @@ describe('streamLocal', () => {
       localLlm: {
         ...DEFAULT_SETTINGS.localLlm,
         enabled: true,
-        useFor: { suggest: false, summary: choice === 'summary toggle', vision: false }
+        useFor: { suggest: false, summary: choice === 'summary toggle' }
       }
     }
     const lines = [{ name: 'Speaker 1', speaker: 'unknown' as const, t: 0, text: fullTranscript(80_001) }]
@@ -784,22 +751,26 @@ describe('streamLocal', () => {
     streamLocal(baseOpts('suggest', { model: 'qwen3.5-0.8b' }))
     await flush()
     expect(localModelsMock.modelPaths).toHaveBeenCalledWith('qwen3.5-0.8b')
-    expect(localRuntimeMock.start).toHaveBeenCalledWith({
-      gguf: '/models/qwen3.5-0.8b/model.gguf',
-      mmproj: '/models/qwen3.5-0.8b/mmproj.gguf',
-      vision: false
-    })
+    expect(localRuntimeMock.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gguf: '/models/qwen3.5-0.8b/model.gguf',
+        mmproj: '/models/qwen3.5-0.8b/mmproj.gguf'
+      })
+    )
+    expect(localRuntimeMock.start.mock.calls.at(-1)?.[0]).not.toHaveProperty('vision')
   })
 
   it('F2: still calls start() (idempotently) even when the runtime is already running — the running/switch decision is delegated to start() itself, not short-circuited here', async () => {
     localRuntimeMock.getState.mockReturnValue('running')
     streamLocal(baseOpts('suggest'))
     await flush()
-    expect(localRuntimeMock.start).toHaveBeenCalledWith({
-      gguf: '/models/qwen3.5-0.8b/model.gguf',
-      mmproj: '/models/qwen3.5-0.8b/mmproj.gguf',
-      vision: false
-    })
+    expect(localRuntimeMock.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gguf: '/models/qwen3.5-0.8b/model.gguf',
+        mmproj: '/models/qwen3.5-0.8b/mmproj.gguf'
+      })
+    )
+    expect(localRuntimeMock.start.mock.calls.at(-1)?.[0]).not.toHaveProperty('vision')
     expect(openaiMock.streamOpenAI).toHaveBeenCalledOnce()
   })
 
@@ -956,7 +927,7 @@ describe('streamLocal', () => {
 describe('localPrewarmEligible under the QA host-floor gate', () => {
   const warmable = {
     ...DEFAULT_SETTINGS,
-    localLlm: { ...DEFAULT_SETTINGS.localLlm, enabled: true, useFor: { suggest: true, summary: false, vision: false } }
+    localLlm: { ...DEFAULT_SETTINGS.localLlm, enabled: true, useFor: { suggest: true, summary: false } }
   }
   const QA_ENV = { ASKTOTO_USERDATA: '/qa-profile', METIS_QA_HOST_FLOOR_OVERRIDE: '1' }
   const DEFAULT_USER_DATA = '/Library/Application Support/Metis'
@@ -991,7 +962,7 @@ describe('localPrewarmEligible under the QA host-floor gate', () => {
     expect(localPrewarmEligible(warmable, ['anthropic'], true, 3.9)).toBe(false)
     const unwanted = {
       ...warmable,
-      localLlm: { ...warmable.localLlm, fallback: false, useFor: { suggest: false, summary: false, vision: false } }
+      localLlm: { ...warmable.localLlm, fallback: false, useFor: { suggest: false, summary: false } }
     }
     expect(localPrewarmEligible(unwanted, null, false, 3.9)).toBe(false)
     expect(localPrewarmEligible(unwanted, null, false, 8)).toBe(false)

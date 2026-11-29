@@ -8,7 +8,7 @@ import type { PackageRuntimeContract } from '../features/components/speech-pack/
 import { configurePackageRuntimeContractProvider } from '../features/components/speech-pack/package-runtime-state'
 
 // SPAWN_PROFILE is derived from the real profile so spawn args cannot drift.
-const SPAWN_PROFILE = { ...spawnProfileFor(LOCAL_MODELS[LOCAL_MODELS.length - 1], 16, 8), vision: false }
+const SPAWN_PROFILE = { ...spawnProfileFor(LOCAL_MODELS[LOCAL_MODELS.length - 1], 16, 8) }
 // Spawn and file existence are mocked; this unique fixture namespace needs no on-disk directory.
 const PACKAGED_RESOURCES = join(tmpdir(), `metis-runtime-concurrency-${randomUUID()}`)
 let originalResourcesPath: PropertyDescriptor | undefined

@@ -76,7 +76,7 @@ describe('import-memory pressure contract', () => {
       )
     )
     expect(earlyEnsure).toContain(
-      "ensureLocalRuntimeStarted(s.localLlm.modelId, false, speculativeLocalWorkAllowed)"
+      "ensureLocalRuntimeStarted(s.localLlm.modelId, speculativeLocalWorkAllowed)"
     )
     expect(screenPreprocess).not.toContain('ensureLocalRuntimeStarted(')
   })

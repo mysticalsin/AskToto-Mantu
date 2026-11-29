@@ -121,7 +121,7 @@ describe('T35: a deleted meeting is never written back by a job already running 
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: false, vision: true },
+        useFor: { suggest: true, summary: false },
         fallback: true
       }
     })

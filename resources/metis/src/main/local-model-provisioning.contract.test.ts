@@ -88,12 +88,10 @@ describe('MQA-186 — optional weights require an explicit request', () => {
 })
 
 describe('MQA-191 — main never offers reinstall as the remedy for weights the installer does not carry', () => {
-  it('the screenshot failure message points at a place that can actually answer', () => {
-    // scripts/check-packaged-runtime.mjs FAILS THE BUILD if a .gguf reappears under resources/local-llm,
-    // so "reinstall Métis" was guaranteed by CI to change nothing.
-    const vision = sliceBetween(src, 'Métis Local could not process this screenshot', "'")
-    expect(vision).not.toMatch(/reinstall/i)
-    expect(vision).toMatch(/Local AI/)
+  it('a screen the on-device reader cannot parse is not handed to the local model', () => {
+    expect(src).not.toContain('could not process this screenshot')
+    expect(src).toMatch(/settleScreenAsk\(req\) === 'empty'/)
+    expect(src).not.toMatch(/reinstall/i)
   })
 
   it('no user-facing string in main blames a missing bundled model', () => {

@@ -17,8 +17,8 @@ describe('screen OCR wiring in index', () => {
     expect(index).toContain("req.mode === 'vision' && req.image")
     expect(index).toContain('ocrCapture.textOnlyAsk(req, s.redactSensitive)')
     expect(index).toContain('.then(ocrCapture.remember)')
-    expect(index).not.toContain('!providerVisionOk(primary)')
-    expect(index).toContain('const providerVisionOk = (_p: ProviderId): boolean => false')
+    expect(index).not.toContain('providerVisionOk')
+    expect(index).toContain('settleScreenAsk(req)')
   })
 
   it('builds the diagnostics identity from the OCR host seam, which includes screenOcr.availability()', () => {

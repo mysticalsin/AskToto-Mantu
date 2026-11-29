@@ -11,16 +11,20 @@ const ambientSource = readModuleSource(join(__dirname, 'features', 'context-gran
 )
 
 describe('local processing privacy boundary', () => {
-  it('forces an opted-in vision request onto local before provider overrides or cloud routing', () => {
-    const start = source.indexOf('const localVisionRequired =')
-    expect(start).toBeGreaterThan(-1)
-    const body = source.slice(start, start + 800)
-    expect(body).toMatch(/localVisionPrivacyRequired\(req, s\)/)
-    expect(body).toMatch(/pickPrimaryProvider\([\s\S]*localVisionRequired[\s\S]*\)/)
+  it('drops screen pixels before routing and does not force a screenshot onto local', () => {
+    const grounded = source.indexOf('settleScreenAsk(req)')
+    const routed = source.indexOf('pickPrimaryProvider(')
+    expect(grounded).toBeGreaterThan(-1)
+    expect(routed).toBeGreaterThan(grounded)
+    expect(source).not.toMatch(/localVisionPrivacyRequired/)
+    expect(source).not.toMatch(/localVisionRequired/)
   })
 
-  it('reports a local screenshot readiness failure without claiming that cloud will handle it', () => {
-    expect(source).toMatch(/localVisionRequired[\s\S]*Nothing was sent to a cloud provider/)
+  it('does not tell a person to switch to a vision model when the screen is blank', () => {
+    expect(source).toMatch(/settleScreenAsk\(req\) === 'empty'/)
+    expect(source).toMatch(/askTurns\.fail\(req\.id, NO_SCREEN_TEXT_MESSAGE\)/)
+    expect(source).not.toMatch(/Nothing was sent to a cloud provider/)
+    expect(source).not.toMatch(/can't read screenshots/)
   })
 
   it('never sends a failed local request to a cloud failover provider', () => {
