@@ -4,8 +4,8 @@
  *
  * It is frameless, transparent, always on top, click-through, never focusable and never in the Dock or taskbar. It is
  * shown only with showInactive() so the app the person is typing into keeps the keyboard, and it is excluded from
- * screen capture (Métis's own screenshots must not contain it, whatever the Private View setting says). Hidden, it
- * stays loaded so the microphone can open the moment the key goes down.
+ * screen capture (Métis's own screenshots must not contain it, whatever the Private View setting says). While idle
+ * or hidden it is not kept loaded. METIS_PERF_IDLE_HUD_OFF=1 restores the warm hidden window.
  *
  * Its page loads only the bundled HUD and talks to main over two channels through a minimal preload. The microphone
  * permission lives in a session of its own that grants audio to this window alone, and only while a dictation turn
@@ -25,6 +25,7 @@ import { clampToDisplays } from '@shared/display-target'
 import { windowPolicy } from '@shared/window-layering'
 import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
+import { hudBackgroundThrottleAllowed, hudKeepsWarmRenderer } from '../lifecycle/idle-chromium'
 
 export interface DictationHudWindowOptions {
   platform?: NodeJS.Platform
@@ -40,8 +41,29 @@ export interface DictationHudWindowOptions {
 }
 
 export interface DictationHudWindow extends HudPort {
-  /** Create the window if it does not exist yet (hidden), so the first dictation does not wait for it to load. */
+  /** Warm the hidden window only when METIS_PERF_IDLE_HUD_OFF is exactly `1`. Otherwise the first show creates it. */
   prepare(): void
+}
+
+const LIVE_HUD_COMMANDS = new Set(['arm', 'open', 'seal', 'cancel', 'view'])
+
+/**
+ * Commands waiting for a page that has not loaded. A disarm before load drops an arm that never
+ * reached the page, so a key the person already released does not open the microphone.
+ * An open that is already queued still gets the disarm after it.
+ */
+export function commandsWaitingForHud(
+  pending: readonly DictationHudCommand[],
+  command: DictationHudCommand
+): DictationHudCommand[] {
+  if (command.type !== 'disarm') {
+    const next = [...pending, command]
+    return next.length > 16 ? next.slice(next.length - 16) : next
+  }
+  const kept = pending.filter((item) => item.type !== 'arm')
+  if (!kept.some((item) => item.type === 'open')) return kept
+  const next = [...kept, command]
+  return next.length > 16 ? next.slice(next.length - 16) : next
 }
 
 const PARTITION = 'dictation-hud'
@@ -100,7 +122,15 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     placeWindowOn(current, placedRect(), platform)
   }
 
-  const create = (): void => {
+  const setThrottle = (current: BrowserWindow, live: boolean): void => {
+    try {
+      current.webContents.setBackgroundThrottling?.(hudBackgroundThrottleAllowed(live))
+    } catch {
+      /* headless */
+    }
+  }
+
+  const create = (live: boolean): void => {
     if (disposed || (win && !win.isDestroyed())) return
     loaded = false
     const ses = session.fromPartition(PARTITION)
@@ -179,32 +209,63 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
         stopWatchingScreen = null
       }
     }
+    setThrottle(created, live)
     if (opts.devUrl) void created.loadURL(opts.devUrl)
     else void created.loadFile(opts.file)
   }
 
   return {
-    prepare: create,
+    prepare() {
+      if (hudKeepsWarmRenderer()) create(false)
+    },
     ready: () => Boolean(win && !win.isDestroyed() && loaded),
     send(command) {
-      create()
+      const alive = Boolean(win && !win.isDestroyed())
+      const live = LIVE_HUD_COMMANDS.has(command.type)
+      if (!alive && !live && !hudKeepsWarmRenderer()) {
+        if (command.type === 'cues') {
+          pending.push(command)
+          if (pending.length > 16) pending.splice(0, pending.length - 16)
+        }
+        return
+      }
+      create(live)
+      if (win && !win.isDestroyed()) setThrottle(win, live || win.isVisible())
+      if (!loaded) {
+        const next = commandsWaitingForHud(pending, command)
+        pending.splice(0, pending.length, ...next)
+        return
+      }
       pending.push(command)
-      // A page that never loads must not hoard commands: only the newest few matter.
+      // A loaded page that falls behind must not hoard commands: only the newest few matter.
       if (pending.length > 16) pending.splice(0, pending.length - 16)
       flush()
     },
     show() {
-      create()
+      create(true)
       const current = win
       if (!current || current.isDestroyed()) return
       place(current)
+      setThrottle(current, true)
       current.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
       current.showInactive()
+      setThrottle(current, true)
       // A hidden HWND still uses the primary DPI, so the pre-show size is wrong on another scale.
       if (platform === 'win32' && !current.isDestroyed()) place(current)
     },
     hide() {
-      if (win && !win.isDestroyed() && win.isVisible()) win.hide()
+      if (!win || win.isDestroyed()) return
+      if (hudKeepsWarmRenderer()) {
+        setThrottle(win, false)
+        if (win.isVisible()) win.hide()
+        return
+      }
+      const current = win
+      win = null
+      loaded = false
+      pending.length = 0
+      stopWatchingScreen?.()
+      current.destroy()
     },
     onEvent(listener) {
       listeners.add(listener)
