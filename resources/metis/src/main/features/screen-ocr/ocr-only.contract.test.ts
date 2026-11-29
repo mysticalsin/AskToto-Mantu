@@ -27,6 +27,16 @@ describe('on-device OCR is the only screen reader', () => {
     expect(follow).toContain('screenTextMemory.apply')
   })
 
+  it('a typed ask that attaches no screen text is not reported as a screen miss', () => {
+    const host = readModuleSource(__dirname, './host').text
+    const follow = host.slice(host.indexOf('followUp:'), host.indexOf('\n  forget:'))
+    const returns = follow.match(/return .+/g) ?? []
+    expect(returns.length).toBeGreaterThan(0)
+    expect(returns.every((line) => line.includes('followUpVerdict'))).toBe(true)
+    expect(follow).not.toContain('return false')
+    expect(follow).toContain('askedForScreen')
+  })
+
   it('sends at most a 1280 px copy and the helper takes a fast 960 pass first', () => {
     const host = readModuleSource(__dirname, './host').text
     const frameHost = readModuleSource(__dirname, '../../ocr-frame-host').text
