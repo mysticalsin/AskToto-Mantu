@@ -306,6 +306,20 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       }
       process.env.METIS_LOOP_DEBUG = '1'
       const collect = (globalThis as { gc?: () => void }).gc
+      const fixtureStart = performance.now()
+      const input = await workload()
+      const fixtureMs = performance.now() - fixtureStart
+      expect(input.lines).toHaveLength(manifest.records)
+      let wordCount = 0
+      let textBytes = 0
+      for (let index = 0; index < input.lines.length; index++) {
+        wordCount += input.lines[index].speech?.words?.length ?? 0
+        textBytes += Buffer.byteLength(input.lines[index].text)
+        if (index % 128 === 127) await yieldImmediate()
+      }
+      expect(wordCount).toBe(manifest.words)
+      expect(textBytes).toBe(manifest.textBytes)
+      // Tenure the fixture before the histogram. A later scavenge must not copy these lines.
       collect?.()
       collect?.()
       delay.enable()
@@ -320,20 +334,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       })
       gcObserver.observe({ entryTypes: ['gc'] })
       const mark = (name: string): void => phaseMax.push(`${name}=${(delay.max / 1e6).toFixed(1)}`)
-      const fixtureStart = performance.now()
-      const input = await workload()
       mark('fixture')
-      const fixtureMs = performance.now() - fixtureStart
-      expect(input.lines).toHaveLength(manifest.records)
-      let wordCount = 0
-      let textBytes = 0
-      for (let index = 0; index < input.lines.length; index++) {
-        wordCount += input.lines[index].speech?.words?.length ?? 0
-        textBytes += Buffer.byteLength(input.lines[index].text)
-        if (index % 128 === 127) await yieldImmediate()
-      }
-      expect(wordCount).toBe(manifest.words)
-      expect(textBytes).toBe(manifest.textBytes)
       const codecStart = performance.now()
       let encoded = await renderMeetingTranscriptAsync(input.lines)
       mark('render')
