@@ -21,7 +21,7 @@ import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from '
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
 import { getActiveMode } from './lib/active-mode'
-import type { AnswerState, AskRequest } from './lib/ask-types'
+import { screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
 import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
 export { useQuietRelease } from './lib/quiet-release'
 export { applyCoachSignOut } from './coach/apply-sign-out'
@@ -359,7 +359,7 @@ export function useAsk(): {
               instant: m.instant,
               // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
               // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
-              ...(m.usedScreen === undefined ? {} : { usedScreen: m.usedScreen, screenMissed: !m.usedScreen })
+              ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})
             }
           : a
       )
