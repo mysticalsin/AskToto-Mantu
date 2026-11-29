@@ -279,11 +279,21 @@ function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
         if (wall > maxWallMs) maxWallMs = wall
         let gc = 0
         for (const entry of gcEntries) {
-          const overlapStart = Math.max(entry.startTime, gap.start)
-          const overlapEnd = Math.min(entry.startTime + entry.duration, gap.end)
-          if (overlapEnd > overlapStart) gc += overlapEnd - overlapStart
+          const forwardStart = Math.max(entry.startTime, gap.start)
+          const forwardEnd = Math.min(entry.startTime + entry.duration, gap.end)
+          let covered = forwardEnd > forwardStart ? forwardEnd - forwardStart : 0
+          // The entry can be stamped at the end of a pause that already filled this gap.
+          // When the pause and the gap are the same length and already touch, measure
+          // the window that ends at startTime as well.
+          if (covered > 0 && Math.abs(wall - entry.duration) <= 3) {
+            const backStart = Math.max(entry.startTime - entry.duration, gap.start)
+            const backEnd = Math.min(entry.startTime, gap.end)
+            if (backEnd > backStart) covered = Math.max(covered, backEnd - backStart)
+          }
+          if (covered > 0) gc += Math.min(covered, entry.duration)
         }
-        const application = Math.max(0, wall - gc)
+        if (gc > wall) gc = wall
+        const application = wall - gc
         if (application > maxApplicationMs) maxApplicationMs = application
       }
       result = { maxApplicationMs, maxGcMs, maxWallMs }
