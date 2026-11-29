@@ -6,6 +6,7 @@ import { createActivationDrop, currentWindowRole, gateMainOnlyApis } from '../sh
 import { IDLE_ORB_OFF_ENV, idleOrbCadenceOff } from '../shared/perf-idle-orb'
 import { createStartDenialTracker, type MeetingStartDenial } from './meeting-start-denial'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
+import { OVERLAY_ASK_TYPING } from '../shared/overlay-ask-typing'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
@@ -634,6 +635,8 @@ const api = {
   setOverlayPinned: (on: boolean): Promise<void> => ipcRenderer.invoke(IPC.overlayPin, on === true),
   windowMoveBy: (dx: number, dy: number, end?: boolean) => ipcRenderer.invoke(IPC.windowMoveBy, { dx, dy, end }),
   setOverlayAirClickThrough: (air: boolean) => ipcRenderer.invoke(IPC.windowAirClickThrough, air === true),
+  // A click or the Ask hotkey. Main shows and focuses the overlay. No text crosses this call.
+  focusOverlayForTyping: (): Promise<void> => ipcRenderer.invoke(OVERLAY_ASK_TYPING),
   minimize: (narrow: boolean): Promise<void> => ipcRenderer.invoke(IPC.windowMinimize, narrow),
   // Auto-hide: pin the overlay to the top-center of its current display (grows downward from the top
   // edge). Fire-and-forget; never shows/focuses the window, so the foreground app keeps focus.
