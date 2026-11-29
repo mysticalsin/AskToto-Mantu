@@ -53,7 +53,3 @@ export function geoFromRequest(request: Request): CfGeo {
 
 /** Client body fields that must never become stored geo. */
 export const CLIENT_GEO_KEYS = ['lat', 'lon', 'latitude', 'longitude', 'country', 'city', 'ip', 'clientIp'] as const
-
-export function emptyGeo(): CfGeo {
-  return { country: null, city: null, region: null, lat: null, lon: null }
-}
