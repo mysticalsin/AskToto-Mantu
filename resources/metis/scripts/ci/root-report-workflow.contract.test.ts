@@ -100,7 +100,7 @@ describe('root Vitest report handoff workflow', () => {
   it('chains teams-presence after meeting-bot in npm test', () => {
     expect(project.scripts.test).toBe(
       'node scripts/lock-mode-skills.mjs --check && vitest run && npm run test:proxy && npm run test:operator' +
-        ' && npm run test:meeting-bot && npm run test:teams-presence'
+        ' && npm run test:meeting-bot && npm run test:teams-presence && npm run test:teams-app'
     )
   })
 
