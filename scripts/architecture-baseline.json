@@ -22,14 +22,7 @@
     "src/renderer/src/lib/bar-toolbar-layout.ts": 1,
     "src/renderer/src/lib/onboarding-starfield-engine.ts": 1,
     "src/renderer/src/lib/onboarding-starfield-spec.ts": 1,
-    "src/renderer/src/lib/right-edge/contrast.ts": 1,
-    "src/renderer/src/lib/scramble.ts": 1,
-    "src/shared/contracts/knowledge/identity.ts": 1,
-    "src/shared/contracts/knowledge/index.ts": 1,
-    "src/shared/contracts/knowledge/issue.ts": 1,
-    "src/shared/contracts/knowledge/mutation.ts": 1,
-    "src/shared/contracts/knowledge/provenance.ts": 1,
-    "src/shared/contracts/knowledge/record.ts": 1
+    "src/renderer/src/lib/right-edge/contrast.ts": 1
   },
   "FF-04": {
     "src/main/auth.ts": 974,

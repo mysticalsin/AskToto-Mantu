@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 const root = resolve(__dirname, '..')
 
 /**
- * Dead-code sweep 3. Whole modules that no entry point reaches: scripts/check-architecture.mjs FF-03
+ * Dead-code sweep 4. Whole modules that no entry point reaches: scripts/check-architecture.mjs FF-03
  * listed every one in scripts/architecture-baseline.json, and a search of the repository for each module
  * path and basename found only their own tests, the two baselines and prose. Comment mentions do not count.
  */
@@ -29,7 +29,7 @@ const keptFiles = [
   'src/renderer/src/lib/onboarding-demo.ts'
 ]
 
-describe('dead-code sweep 3 removed surface', () => {
+describe('dead-code sweep 4 removed surface', () => {
   it('drops the modules no entry point reaches', () => {
     expect(removedFiles.filter((rel) => existsSync(join(root, rel)))).toEqual([])
   })
