@@ -372,12 +372,12 @@ describe('whisper-import runaway-decode-loop guard (finalizeDecodedText)', () =>
 
   it('collapses a pathological intra-window repeat before it can reach the saved transcript', () => {
     const looped = Array(111).fill('the area of').join(' ')
-    expect(finalizeDecodedText(looped)).toBe('the area of the area of')
+    expect(finalizeDecodedText(looped)).toBe('The area of the area of.')
   })
 
-  it('leaves normal prose completely untouched', () => {
+  it('does not collapse normal prose, and closes the sentence', () => {
     const prose = 'we should close the budget review by Friday and confirm the rollout plan'
-    expect(finalizeDecodedText(prose)).toBe(prose)
+    expect(finalizeDecodedText(prose)).toBe('We should close the budget review by Friday and confirm the rollout plan.')
   })
 
   it('still advances the language follow machine on the (collapsed) text', () => {
