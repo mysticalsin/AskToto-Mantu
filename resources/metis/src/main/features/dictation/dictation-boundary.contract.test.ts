@@ -8,6 +8,7 @@ const MEMORY_MODULES = [
   './dictation-memory-registry',
   './dictation-journal',
   './dictation-dictionary',
+  './dictation-dictionary-changed',
   './dictation-owned-span',
   './dictation-term-diff'
 ]

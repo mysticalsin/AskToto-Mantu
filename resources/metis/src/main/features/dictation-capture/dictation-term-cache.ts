@@ -11,10 +11,14 @@ export interface DictationTermCache<T> {
   terms(): readonly T[]
 }
 
-export function createDictationTermCache<T>(load: () => Promise<readonly T[]>): DictationTermCache<T> {
+export function createDictationTermCache<T>(
+  load: () => Promise<readonly T[]>,
+  subscribe?: (listener: () => void) => () => void
+): DictationTermCache<T> {
   let terms: readonly T[] = []
   let flight: Promise<readonly T[]> | null = null
   let generation = 0
+  let again = false
 
   const warm = (): Promise<readonly T[]> => {
     if (flight) return flight
@@ -40,8 +44,8 @@ export function createDictationTermCache<T>(load: () => Promise<readonly T[]>): 
       void pending.then(
         (list) => {
           if (ticket !== generation) return
-          terms = list
-          finish(list)
+          if (!again) terms = list
+          finish(terms)
         },
         () => finish(terms)
       )
@@ -49,9 +53,20 @@ export function createDictationTermCache<T>(load: () => Promise<readonly T[]>): 
     flight = run
     void run.finally(() => {
       if (flight === run) flight = null
+      if (!again) return
+      again = false
+      void warm()
     })
     return run
   }
+
+  subscribe?.(() => {
+    if (flight) {
+      again = true
+      return
+    }
+    void warm()
+  })
 
   return { warm, terms: () => terms }
 }
