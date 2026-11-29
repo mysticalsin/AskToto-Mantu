@@ -264,6 +264,10 @@ Persistent UI stays at the **top edge** (bar, island, pill, confirm card, peek).
 - **Contrast.** Every mark has a dark halo outside its accent stroke so it reads on white documents and dark apps alike. Fill is at most `--color-accent-soft`; the target under a box stays legible.
 - **Motion.** Enter 180 ms (fade + scale 0.94 → 1, `--ease-spring`). One focus pulse on the current step's mark (a single 600 ms ring), then still — no looping animation, no idle CPU. Exit 140 ms fade. A stale mark disappears at once (it never animates onto a different screenshot). `prefers-reduced-motion`: no scale, no pulse, opacity only.
 - **Coach card.** In the sidecar with the task cards: "Step 2 of 6", the instruction Métis wrote, one status sentence, and only the controls that work now (I did it / Pause or Resume / Stop). Paused and stopped states say why in one sentence. The 15-step budget is visible only when it matters ("Step 15 of 15 — the last one Métis can guide").
+- **Coach showcase.** While the right-edge dock is open and Listen is off, one example clip sits under the header.
+  Heading "Clip 2 of 5", the line to say, and the chip. Previous and Next move one clip and stop at the ends.
+  The line says "Example clip. Not from a live call." Listen hides it. Not a placement, layout, mode, or a
+  Settings option, and it does not add a Coaching section. Onboarding keeps its own coach scene.
 
 ## History
 

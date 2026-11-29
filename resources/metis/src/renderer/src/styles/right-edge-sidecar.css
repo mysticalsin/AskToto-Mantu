@@ -525,6 +525,8 @@
   color: var(--color-danger);
 }
 .right-edge-sidecar__status-notice {
+  /* Shrink stays 0 so overflow:hidden cannot zero the flex minimum and squash this notice. */
+  flex: 0 0 auto;
   margin: -4px 14px 6px;
   overflow: hidden;
   border: 1px solid var(--color-rim-light);

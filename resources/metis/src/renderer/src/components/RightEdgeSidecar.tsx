@@ -21,6 +21,7 @@ import { ElapsedClock } from './Bar'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
+import { CoachShowcase } from './CoachShowcase'
 
 /** Starter prompts in the empty dock: they fill the composer, never send on their own. */
 export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
@@ -471,6 +472,8 @@ export function RightEdgeSidecar({
               ) : null}
             </span>
           </header>
+
+          {!listening ? <CoachShowcase surface="right-edge" /> : null}
 
           {liveNotice ? (
             <p className="right-edge-sidecar__status-notice" role="status" aria-label={liveNotice} title={liveNotice}>
