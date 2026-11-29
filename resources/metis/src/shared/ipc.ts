@@ -1082,11 +1082,11 @@ export const BaseSettingsSchema = z.object({
   autoSaveTranscripts: z.boolean().default(false),
   launchAtLogin: z.boolean().default(false),
   onboardingDone: z.boolean().default(false),
-  /** Exclusive sign-in: signedOut until Microsoft succeeds, skipped only for a seat already stored that way, signedIn after SSO. */
-  microsoftAuth: z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut'),
-  // When onboarding finished (ms). Anchors the 10-minute "Add your API key" nudge so it expires on a
-  // wall clock instead of nagging forever, and survives relaunch (a per-session timer would reset it). 0
-  // = never finished (or a legacy profile that predates this field; the app backfills it once on load).
+  /** A stored skipped value loads as signedOut. The enum value stays so an old profile still parses. */
+  microsoftAuth: z.preprocess(
+    (v) => (v === 'skipped' ? 'signedOut' : v),
+    z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut')),
+  // Epoch ms when onboarding finished. 0 means never. Anchors the API-key nudge across relaunch.
   onboardingDoneAt: z.number().default(0),
   recordingConsent: z.boolean().default(false),
   playListenChime: z.boolean().default(true),

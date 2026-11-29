@@ -95,7 +95,6 @@ export interface AppGateProps {
   settings: PublicSettings | null
   windowDrag: WindowDrag
   setRoot: (el: HTMLElement | null) => void
-  ssoDismissed: boolean
   auth: {
     status: AuthStatus | null
     bootError: string | null
@@ -104,7 +103,6 @@ export interface AppGateProps {
   }
   view: RendererView
   settingsBody: ReactNode
-  setSsoDismissed: (dismissed: boolean) => void
   openSettings: (tab?: OpenTab, notice?: string) => void
   saveKey: (provider: ProviderId, key: string) => Promise<void>
   recoverEncryptedProfile: () => Promise<ProfileRecoveryResult>
@@ -123,11 +121,9 @@ export function renderAppGate(props: AppGateProps): JSX.Element | null {
     settings,
     windowDrag,
     setRoot,
-    ssoDismissed,
     auth,
     view,
     settingsBody,
-    setSsoDismissed,
     openSettings,
     saveKey,
     recoverEncryptedProfile,
@@ -169,17 +165,14 @@ export function renderAppGate(props: AppGateProps): JSX.Element | null {
   // (managed-config/env requireAuth, sticky-configured — see AuthStatus.enforced) and the user
   // isn't signed in. First-run does not take this return: the lady paints first, and Next is
   // what reaches Sign-to-Metis inside the tour, before a later scene can save. There is no Skip
-  // on that wall. A finished tour still hits this gate so a signed-out seat cannot use the app.
+  // and no Close on that wall. A finished tour still hits this gate so a signed-out seat cannot use the app.
   const signInRequired =
-    !ssoDismissed &&
-    settings?.microsoftAuth !== 'skipped' &&
     !!auth.status &&
     signInWallRequired({
       configured: auth.status.configured,
       enforced: auth.status.enforced,
       signedIn: auth.status.signedIn,
-      microsoftAuth: settings?.microsoftAuth,
-      dismissed: ssoDismissed
+      microsoftAuth: settings?.microsoftAuth
     })
   const signInGate = (status: NonNullable<typeof auth.status>): JSX.Element => {
     // MQA-066: keep the Settings escape reachable when an organization has enforcement enabled but has
@@ -197,7 +190,6 @@ export function renderAppGate(props: AppGateProps): JSX.Element | null {
           <SignInWall
             status={status}
             onSignIn={auth.signIn}
-            onDismiss={() => setSsoDismissed(true)}
             onOpenSettings={() =>
               openSettings('meetings', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
             }
