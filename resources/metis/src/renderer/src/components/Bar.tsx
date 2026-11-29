@@ -30,7 +30,7 @@ import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
 import { overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
-import { END_MEETING_LABEL, HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
+import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
 
 /** Single source of truth for toolbar icon stroke — prevents per-icon drift. */
 const ICON_STROKE = 1.85
@@ -561,15 +561,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         />
 
         {props.busy ? (
+          // Cancels the in-flight answer. It does not end the meeting.
+          // Listening or idle, this click is onStop and the name stays Stop.
+          // A person can dismiss a bad answer and keep the meeting.
           <button
             type="button"
             title="Stop"
             aria-label="Stop"
-            // Cancels the in-flight answer. It does not end the meeting.
-            // Ending stays on the rec-dot and the square, both named END_MEETING_LABEL.
-            // Listening or idle, this click is onStop and the name stays Stop.
-            // A person can dismiss a bad answer and keep the meeting.
-            // The square remains beside the timer while this X is showing.
             onClick={props.onStop}
             className="no-drag focus-ring grid h-[38px] w-[46px] place-items-center rounded-[10px] border border-[var(--color-danger)]/30 bg-[var(--color-danger-soft)] text-[color:var(--color-danger)] hover:bg-[var(--color-danger)]/20"
           >
@@ -710,15 +708,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             )}
           </IconTool>
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
-          <IconTool
-            title={props.listening ? END_MEETING_LABEL : 'Start listening'}
-            onClick={props.onToggleListen}
-            active={props.listening}
-            danger
-            cyanIdle
-            meetingStart={!props.listening}
-          >
-            {props.listening ? (
+          {props.listening ? (
+            <span
+              data-bar-recording
+              role="img"
+              aria-label={props.paused ? 'Recording paused' : 'Recording'}
+              className="no-drag grid place-items-center rounded-[10px] p-1"
+            >
               <span
                 className={[
                   'h-[12px] w-[12px] rounded-full rec-dot',
@@ -727,10 +723,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                     : 'bg-[var(--color-danger)] shadow-[0_0_8px_var(--color-danger)]'
                 ].join(' ')}
               />
-            ) : (
+            </span>
+          ) : (
+            <IconTool title="Start listening" onClick={props.onToggleListen} cyanIdle meetingStart>
               <AudioLines size={19} strokeWidth={ICON_STROKE} />
-            )}
-          </IconTool>
+            </IconTool>
+          )}
         </div>
 
         {/* Right reserved slots. Listening is already a meeting: no "+ New meeting" here
@@ -745,7 +743,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 pausedAt={props.pausedAt ?? null}
               />
               {/* Pause suspends capture. The mic and system audio stay warm, and nothing is saved. */}
-              {/* The rec-dot and the square end the meeting. This button does not. */}
+              {/* Stop meeting, below, ends the meeting. This button and the dot do not. */}
               <button
                 type="button"
                 title={props.paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL}
@@ -759,11 +757,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                   <Pause size={16} strokeWidth={ICON_STROKE} />
                 )}
               </button>
-              <MarkMomentButton startedAt={props.startedAt} />{/* The square ends the meeting, same as the rec-dot. */}
+              <MarkMomentButton startedAt={props.startedAt} />
               <button
                 type="button"
-                title={END_MEETING_LABEL}
-                aria-label={END_MEETING_LABEL}
+                title="Stop meeting"
+                aria-label="Stop meeting"
                 onClick={props.onToggleListen}
                 className="no-drag focus-ring grid place-items-center rounded-[10px] p-1 text-[color:var(--color-danger)] transition-colors duration-[var(--duration-hover)] hover:brightness-125"
               >
