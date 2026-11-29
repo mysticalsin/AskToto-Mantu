@@ -168,23 +168,36 @@ export function pieceRopeSync(text: string, start: number, end = text.length): s
 }
 
 export async function pieceRope(text: string, start: number, end = text.length): Promise<string | undefined> {
-  const rem = recall(text)
-  if (!rem) return undefined
-  if (end <= start) return ''
+  const started = performance.now()
+  const parts = subpieces(text, start, end)
+  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5)
+    console.log('subpieces', (performance.now() - started).toFixed(1), end - start, parts?.length ?? -1)
+  if (!parts) return undefined
+  return joinTextOffLoop(parts)
+}
+
+/** Remembered range, or an 8KB slice walk when the rope was evicted. One slice of a long rope flattens it. */
+export async function pieceRopeOrSlice(text: string, start: number, end = text.length): Promise<string> {
+  const rope = await pieceRope(text, start, end)
+  if (rope !== undefined) return rope
+  const started = performance.now()
   const parts: string[] = []
-  let index = start <= 0 ? 0 : locate(rem, Math.min(start, rem.offsets[rem.offsets.length - 1]))
-  for (; index < rem.pieces.length; index++) {
-    const offset = rem.offsets[index]
-    if (offset >= end) break
-    const piece = rem.pieces[index]
-    const next = offset + piece.length
-    if (next > start) {
-      const from = Math.max(0, start - offset)
-      const to = Math.min(piece.length, end - offset)
-      parts.push(from === 0 && to === piece.length ? piece : piece.slice(from, to))
+  let slowest = 0
+  for (let index = start; index < end; ) {
+    let pieceEnd = Math.min(end, index + CHUNK)
+    if (pieceEnd < end && pieceEnd > index) {
+      const tail = text.charCodeAt(pieceEnd - 1)
+      if (tail >= 0xd800 && tail <= 0xdbff) pieceEnd--
     }
-    if (index % 32 === 31) await yieldNow()
+    if (pieceEnd <= index) pieceEnd = Math.min(end, index + CHUNK)
+    const cut = performance.now()
+    parts.push(text.slice(index, pieceEnd))
+    slowest = Math.max(slowest, performance.now() - cut)
+    index = pieceEnd
+    if (parts.length % 4 === 0) await yieldNow()
   }
+  if (process.env.METIS_LOOP_DEBUG === '1')
+    console.log('rope-miss', (performance.now() - started).toFixed(1), slowest.toFixed(1), end - start, parts.length)
   return joinTextOffLoop(parts)
 }
 
@@ -192,15 +205,20 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
   // Append each flat piece and yield often. One turn must not walk thousands of records.
   let out = ''
   const flat: string[] = []
+  let slowest = 0
   for (const part of parts) {
     if (part.length === 0) continue
+    const recalled = performance.now()
     const nested = flatPieces(part)
+    slowest = Math.max(slowest, performance.now() - recalled)
     const pieces = nested ?? [part]
     for (const piece of pieces) {
       if (piece.length === 0) continue
+      const appended = performance.now()
       flat.push(piece)
       out += piece
-      if (flat.length % 2 === 0) await yieldNow()
+      slowest = Math.max(slowest, performance.now() - appended)
+      if (flat.length % 8 === 0) await yieldNow()
     }
     // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
     if (nested) {
@@ -212,6 +230,8 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     }
   }
   await storePieces(out, flat)
+  if (process.env.METIS_LOOP_DEBUG === '1' && slowest > 5)
+    console.log('join-max', slowest.toFixed(1), out.length, flat.length, parts.length)
   return out
 }
 
@@ -221,7 +241,9 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
   const marked = new Set<number>()
   let size = 0
   let widest = 0
+  let slowest = 0
   for (let index = 0; index < flat.length; index++) {
+    const started = performance.now()
     const piece = flat[index]
     if (piece.length > widest) widest = piece.length
     offsets[index] = size
@@ -231,23 +253,38 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
       marked.add(index - 1)
       marked.add(index)
     }
+    slowest = Math.max(slowest, performance.now() - started)
     if (index % 32 === 31) await yieldNow()
   }
+  if (process.env.METIS_LOOP_DEBUG === '1' && slowest > 5) console.log('store-max', slowest.toFixed(1), flat.length, widest)
   if (size !== text.length) {
     if (process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-bail', flat.length, size, text.length)
     return
   }
   if (process.env.METIS_LOOP_DEBUG === '1' && text.length > 1_000_000)
     console.log('pieces-ok', flat.length, text.length, widest)
+  const setStarted = performance.now()
   piecesOf.set(text, {
     pieces: flat,
     offsets,
     marked: marked.size > 128 ? undefined : [...marked].sort((a, b) => a - b),
   })
+  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - setStarted > 5)
+    console.log('map-set', (performance.now() - setStarted).toFixed(1), text.length, flat.length)
   while (piecesOf.size > MAX_REMEMBERED) {
-    const oldest = piecesOf.keys().next().value
-    if (oldest === undefined) break
-    piecesOf.delete(oldest)
+    // A multi-megabyte rope is the live document. Evicting it makes the next slice flatten every byte.
+    let oldest: string | undefined
+    let fallback: string | undefined
+    for (const key of piecesOf.keys()) {
+      fallback ??= key
+      if (key.length <= 1_000_000) {
+        oldest = key
+        break
+      }
+    }
+    const victim = oldest ?? (piecesOf.size > MAX_REMEMBERED + 4 ? fallback : undefined)
+    if (victim === undefined) break
+    piecesOf.delete(victim)
   }
   lastText = undefined
   lastRem = undefined

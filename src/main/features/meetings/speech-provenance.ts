@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { byteLengthRange, countSpeechMarkers, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRope, pieceSpan, rememberPieces, sameRemembered, traceLoop } from '../../infra/storage/utf8-off-loop'
+import { byteLengthRange, countSpeechMarkers, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, rememberPieces, sameRemembered, traceLoop } from '../../infra/storage/utf8-off-loop'
 import { setImmediate } from 'node:timers'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
@@ -521,7 +521,7 @@ export async function projectMeetingSpeechOffLoop(text: string): Promise<SpeechP
     ? [[0, tb.start], [tb.end + 1, te.start - 1], [te.end, located.begin.start], [privateEnd, located.normalized.length]]
     : [[0, located.begin.start], [privateEnd, located.normalized.length]]
   const chunks: string[] = []
-  for (const [from, to] of ranges) chunks.push((await pieceRope(located.normalized, from, to)) ?? located.normalized.slice(from, to))
+  for (const [from, to] of ranges) chunks.push(await pieceRopeOrSlice(located.normalized, from, to))
   let publicMarkdown = ''
   for (const chunk of chunks) publicMarkdown += chunk
   rememberPieces(publicMarkdown, chunks)
@@ -718,7 +718,7 @@ export async function decodeMeetingSpeechOffLoop(
       return unavailable
     const lines = await traceLoop('decode-canon', () => canonicalLinesOffLoop(payload.lines, limits))
     if (!lines.some((line) => line.speech)) return unavailable
-    const transcript = (await pieceRope(located.normalized, located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)) ?? located.normalized.slice(located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
+    const transcript = await pieceRopeOrSlice(located.normalized, located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
     const canonical = await traceLoop('decode-escape', async () =>
       stripCarriageReturns(escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[])))
     )
