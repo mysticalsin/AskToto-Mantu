@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { readModuleSource } from '../../test-helpers/module-source'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   isOnboardingBoot,
   exclusiveOnboardingFlag,
