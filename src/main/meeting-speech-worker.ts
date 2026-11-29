@@ -21,6 +21,8 @@ import { formatTranscript } from './features/meetings/transcript-format'
 import { byteLengthRemembered, flatPieces, joinTextOffLoop, noteTurn } from './infra/storage/utf8-off-loop'
 import { allocUnsafeOffLoop } from './infra/storage/alloc-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
+import { inflateSpeechInput, packSpeechValue, speechTransferList, withInflatedInputOffLoop } from './infra/process/line-bytes'
+
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
   input: unknown,
@@ -158,16 +160,24 @@ export function processMeetingSpeechRequest(raw: unknown): MeetingSpeechReply | 
     !policyValid(request.policy as MeetingSpeechRequest['policy'])
   )
     return null
-  const { id, generation, operation, policy, input } = request as MeetingSpeechRequest
+  const { id, generation, operation, policy } = request as MeetingSpeechRequest
+  const provided = (request as MeetingSpeechRequest).input
   const failure = (code: 'INVALID_REQUEST' | 'RESOURCE_LIMIT' | 'CODEC_FAILURE'): MeetingSpeechReply => ({
     protocol: 1,
     id,
     generation,
     result: { ok: false, code }
   })
-  if (requestInputByteLength(operation, input, policy.limits, policy.maxInputBytes) > policy.maxInputBytes)
+  if (requestInputByteLength(operation, provided, policy.limits, policy.maxInputBytes) > policy.maxInputBytes)
     return failure('RESOURCE_LIMIT')
+  let input = provided
   try {
+    input = inflateSpeechInput(operation, provided) as MeetingSpeechRequest['input']
+    if (
+      input !== provided &&
+      requestInputByteLength(operation, input, policy.limits, policy.maxInputBytes) > policy.maxInputBytes
+    )
+      return failure('RESOURCE_LIMIT')
     let value: Extract<MeetingSpeechResult, { ok: true }>['value']
     if (operation === 'render') {
       if (!Array.isArray(input)) return failure('INVALID_REQUEST')
@@ -589,6 +599,12 @@ async function base64FromAscii(bytes: Uint8Array, start: number, end: number): P
 }
 
 export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<MeetingSpeechReply | null> {
+  noteTurn('')
+  try {
+    raw = await withInflatedInputOffLoop(raw)
+  } catch {
+    return processMeetingSpeechRequest(raw)
+  }
   noteTurn('worker')
   if (!largeSpeechRequest(raw)) return processMeetingSpeechRequest(raw)
   const request = raw as MeetingSpeechRequest
@@ -766,17 +782,12 @@ if (workerPort) {
       }
     }
     if (reply) {
-      const measured = { ...reply, workerDurationMs: Math.max(0, performance.now() - startedAt) }
-      const value = reply.result.ok ? reply.result.value : undefined
-      if (value instanceof Uint8Array) workerPort.postMessage(measured, [value.buffer as ArrayBuffer])
-      else if (
-        operation === 'canonical-record' &&
-        value &&
-        typeof value === 'object' &&
-        'canonicalBytes' in value &&
-        value.canonicalBytes instanceof Uint8Array
-      )
-        workerPort.postMessage(measured, [value.canonicalBytes.buffer as ArrayBuffer])
+      const value = reply.result.ok ? packSpeechValue(String(operation ?? ''), reply.result.value) : undefined
+      const measured = reply.result.ok
+        ? { ...reply, result: { ok: true as const, value: value as typeof reply.result.value }, workerDurationMs: Math.max(0, performance.now() - startedAt) }
+        : { ...reply, workerDurationMs: Math.max(0, performance.now() - startedAt) }
+      const transfers = reply.result.ok ? speechTransferList(value) : []
+      if (transfers.length) workerPort.postMessage(measured, transfers)
       else workerPort.postMessage(measured)
     }
   })

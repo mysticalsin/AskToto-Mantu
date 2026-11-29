@@ -29,6 +29,7 @@ import {
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
 import { warmLineOffLoop } from './infra/process/line-off-loop'
+import { warmSpeechBytes } from './infra/process/line-bytes'
 import { allocUnsafeOffLoop, warmAllocOffLoop } from './infra/storage/alloc-off-loop'
 import { slabBuffer } from './infra/storage/win-slabs'
 import { byteLengthRange, findInPieces, forgetAllText, includesText, openTurn } from './infra/storage/utf8-off-loop'
@@ -477,6 +478,7 @@ if (budgetChild) describe('actual declared speech persistence resource measureme
       collect?.()
       await warmAllocOffLoop()
       await warmLineOffLoop()
+      await warmSpeechBytes()
       // First Buffer.toString and the first 32KB cipher update. Do not pre-commit a
       // multi-megabyte slab pool here: that made the Windows max worse (71ms).
       Buffer.from(Buffer.allocUnsafe(8192)).toString('utf8')

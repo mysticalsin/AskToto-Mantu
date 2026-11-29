@@ -8,6 +8,7 @@ import {
   projectMeetingSpeech,
   type SpeechProvenanceLimits
 } from './speech-provenance'
+import { inflateSpeechInput, materializeSpeechValue, packSpeechValue, prepareSpeechTransfer } from '../../infra/process/line-bytes'
 
 const limits: SpeechProvenanceLimits = {
   maxRecords: 10,
@@ -213,5 +214,40 @@ describe('bounded meeting speech codec', () => {
     expect(decoded.ok && decoded.status).toBe('valid')
     if (decoded.ok && decoded.status === 'valid') expect(decoded.lines).toEqual([dense])
     expect(() => encodeSpeechTranscript([dense], { ...denseLimits, maxWords: 255 })).toThrow()
+  })
+
+  it('keeps the codec envelope when lines cross a thread as transferable slabs', async () => {
+    const wide = {
+      maxRecords: 40,
+      maxWords: 80,
+      maxFieldBytes: 20_000,
+      maxRecordBytes: 80_000,
+      maxPayloadBytes: 2_000_000
+    }
+    const lines = Array.from({ length: 30 }, (_, index) => {
+      const text = index === 0 ? `${'café <tag> '.repeat(400)}` : `Line ${index} <tag> café`
+      return {
+        ...line,
+        text,
+        t: line.t + index * 5_000,
+        speech: {
+          ...line.speech!,
+          sequence: index + 1,
+          segment: {
+            ...line.speech!.segment,
+            text,
+            index: index + 1,
+            startMs: index * 5_000,
+            endMs: index * 5_000 + 1_000
+          }
+        }
+      }
+    })
+    const encoded = encodeSpeechTranscript(lines, wide)
+    const prepared = await prepareSpeechTransfer('render', lines, wide, wide.maxPayloadBytes)
+    const inflated = inflateSpeechInput('render', prepared.input) as TranscriptLine[]
+    expect(encodeSpeechTranscript(inflated, wide)).toBe(encoded)
+    const decoded = decodeMeetingSpeech(encoded, wide)
+    expect(await materializeSpeechValue('decode', packSpeechValue('decode', decoded))).toEqual(decoded)
   })
 })
