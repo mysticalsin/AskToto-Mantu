@@ -97,10 +97,12 @@ describe('cross-platform quality matrix and post-root Linux architecture gates',
 })
 
 describe('root Vitest report handoff workflow', () => {
-  it('keeps npm test as the sole mode-lock, root, proxy, Operator and meeting-bot pipeline', () => {
+  it('keeps npm test as the mode-lock, root, proxy and meeting-bot pipeline, with Operator only in the Operator job', () => {
     expect(project.scripts.test).toBe(
-      'node scripts/lock-mode-skills.mjs --check && vitest run && npm run test:proxy && npm run test:operator && npm run test:meeting-bot'
+      'node scripts/lock-mode-skills.mjs --check && vitest run && npm run test:proxy && npm run test:meeting-bot'
     )
+    expect(project.scripts['test:all']).toBe('npm test && npm run test:operator')
+    expect(project.scripts.test).not.toContain('test:operator')
   })
 
   it('uses the same fresh report path at runner-aware step scope for this matrix attempt', () => {
