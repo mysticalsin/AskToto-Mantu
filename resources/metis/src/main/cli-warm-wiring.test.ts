@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   connected: true,
   auth: true,
   gen: 1,
   parked: [] as Array<{ provider: string }>,
+  boom: false,
   access: { status: 'ok', partitionId: 'p1', relRoot: '.brain', legacy: false } as Record<string, unknown>,
   partitionListener: null as null | (() => void),
   authListener: null as null | (() => void),
@@ -22,7 +23,10 @@ vi.mock('electron', () => ({
 }))
 vi.mock('./store', () => ({ getSettings: () => ({ cliConnected: { 'claude-cli': h.connected } }) }))
 vi.mock('./auth', () => ({
-  requireAuth: () => h.auth,
+  requireAuth: () => {
+    if (h.boom) throw new Error('auth down')
+    return h.auth
+  },
   authSessionGeneration: () => h.gen,
   subscribeSpeechAuthLeaseInvalidation: (l: () => void) => {
     h.authListener = l
@@ -39,12 +43,18 @@ vi.mock('./memory-partition/memory-access', () => ({
 }))
 
 import { cliWarmHooks } from './cli-lean'
-import { realWarmGate, warmCli } from './cli-warm-wiring'
+import { demandWarmCli, realWarmGate, warmCli } from './cli-warm-wiring'
 
 beforeEach(() => {
   h.connected = true
   h.auth = true
   h.parked = []
+  h.boom = false
+  vi.unstubAllEnvs()
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('warm claude-cli gate', () => {
@@ -73,15 +83,48 @@ describe('warm claude-cli gate', () => {
     expect(realWarmGate.generation()).not.toBe(c)
   })
 
-  it('boot warm-up starts the fast-model child and watches sign-out, owner change and quit', () => {
+  it('boot warm-up does not spawn; a signed-in demand does, and sign-out still stops the child', () => {
     const prewarm = vi.spyOn(warmCli, 'prewarm').mockImplementation(() => undefined)
     const stop = vi.spyOn(warmCli, 'stop').mockImplementation(() => undefined)
     cliWarmHooks.onPrewarm?.()
+    expect(prewarm).not.toHaveBeenCalled()
+    demandWarmCli()
+    expect(prewarm).toHaveBeenCalledTimes(1)
     expect(prewarm).toHaveBeenCalledWith('haiku')
+    demandWarmCli()
+    expect(prewarm).toHaveBeenCalledTimes(2)
     h.authListener?.()
     h.partitionListener?.()
     h.quitListener?.()
     expect(stop).toHaveBeenCalledTimes(3)
     expect(h.quitListener).toEqual(expect.any(Function))
+  })
+
+  it('does not demand a child when signed out, disconnected, parked, or the auth read throws', () => {
+    const prewarm = vi.spyOn(warmCli, 'prewarm').mockImplementation(() => undefined)
+    const stop = vi.spyOn(warmCli, 'stop').mockImplementation(() => undefined)
+    h.auth = false
+    demandWarmCli()
+    h.auth = true
+    h.connected = false
+    demandWarmCli()
+    h.connected = true
+    h.parked = [{ provider: 'claude-cli' }]
+    demandWarmCli()
+    h.parked = []
+    h.boom = true
+    demandWarmCli()
+    expect(prewarm).not.toHaveBeenCalled()
+    expect(stop).toHaveBeenCalledTimes(4)
+  })
+
+  it('restores boot spawn only for the exact kill switch METIS_PERF_LAZY_WARM_OFF=1', () => {
+    const prewarm = vi.spyOn(warmCli, 'prewarm').mockImplementation(() => undefined)
+    vi.stubEnv('METIS_PERF_LAZY_WARM_OFF', 'true')
+    cliWarmHooks.onPrewarm?.()
+    expect(prewarm).not.toHaveBeenCalled()
+    vi.stubEnv('METIS_PERF_LAZY_WARM_OFF', '1')
+    cliWarmHooks.onPrewarm?.()
+    expect(prewarm).toHaveBeenCalledWith('haiku')
   })
 })
