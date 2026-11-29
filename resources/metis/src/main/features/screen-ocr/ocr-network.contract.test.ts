@@ -59,7 +59,8 @@ describe('OCR never leaves the device', () => {
       './vision-fallback',
       './win-ocr',
       './mac-ocr-session',
-      './engine'
+      './engine',
+      './constant-reader'
     ]
     const chunks = modules.map((specifier) => readModuleSource(__dirname, specifier).text)
     chunks.push(...rustSources())
