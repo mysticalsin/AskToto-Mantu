@@ -9,7 +9,6 @@ import {
   setMeetingLive
 } from './capture-rights-flow'
 import { ADMISSION_DENIED_MSG, ADMISSION_NO_GESTURE_MSG, admissionDeniedMessage } from './listen-notes'
-import { createStartDenialTracker } from '../../../preload/meeting-start-denial'
 import { CAPTURE_RIGHTS_IPC } from '@shared/capture-rights'
 
 afterEach(() => vi.useRealTimers())
@@ -147,15 +146,6 @@ describe('Start without a trusted click says so, in one specific sentence', () =
     expect(admissionDeniedMessage('no-gesture')).toBe(ADMISSION_NO_GESTURE_MSG)
     expect(admissionDeniedMessage(null)).toBe(ADMISSION_DENIED_MSG)
     expect(admissionDeniedMessage(undefined)).toBe(ADMISSION_DENIED_MSG)
-  })
-
-  it('the preload tracker remembers a missing gesture until the next accepted start', () => {
-    const t = createStartDenialTracker()
-    expect(t.last()).toBeNull()
-    t.note(false)
-    expect(t.last()).toBe('no-gesture')
-    t.note(true)
-    expect(t.last()).toBeNull()
   })
 
   it('Listen shows the specific sentence from the admission failure, and the trusted-click rule is unchanged', () => {

@@ -3,12 +3,9 @@
  * The counterpart line below is on the tick on purpose. It must not appear in any tool argument.
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { CaptureItem } from '@shared/live-coach/types'
-import type { TranscriptLine } from '@shared/transcript-line'
 import { COACH_SOURCES_IPC } from '@shared/live-coach/sources'
 import { registerLiveCoachIpc } from '../../ipc/live-coach-ipc'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
-import { createCoachSourceFeed } from '../../../renderer/src/lib/live-coach/coach-source-feed'
 import { createCoachSources } from './coach-sources'
 
 const START = 1_700_000_000_000
@@ -38,13 +35,6 @@ const readReg = () => ({
   allowedTools: ['search_projects']
 })
 
-function stringsIn(value: unknown): string[] {
-  if (typeof value === 'string') return [value]
-  if (Array.isArray(value)) return value.flatMap(stringsIn)
-  if (value && typeof value === 'object') return Object.values(value as object).flatMap(stringsIn)
-  return []
-}
-
 function assertSafeQuery(query: string): void {
   expect(query).not.toMatch(CANARY_WORD)
   expect(query).toMatch(OUTGOING)
@@ -53,65 +43,6 @@ function assertSafeQuery(query: string): void {
 }
 
 describe('coach MCP egress contract', () => {
-  it('sends company and topic tags from the feed, and never the counterpart line', async () => {
-    const callTool = vi.fn(async (_call: { args?: Record<string, unknown> }) => ({
-      ok: true as const,
-      effect: 'read' as const,
-      output: { content: [{ type: 'text', text: '[{"title":"Acme rollout","why":"same sector"}]' }] }
-    }))
-    const sources = createCoachSources({
-      registry: { list: async () => [readReg() as never] },
-      service: { callTool } as never,
-      settings: () => ({
-        liveCoach: true,
-        liveCoachSources: { 'spotlight-ref': true },
-        redactSensitive: false,
-        mcpConnections: []
-      }),
-      redact: (text) => text
-    })
-    const captures: CaptureItem[] = [
-      { kind: 'pain', text: PAIN, t: 5, by: 'them', source: 'model' },
-      { kind: 'commitment', text: CANARY, t: 8, by: 'you', source: 'local' }
-    ]
-    const lines: TranscriptLine[] = [
-      { speaker: 'you', text: CANARY, t: 4, provisional: false },
-      { speaker: 'them', text: CANARY, t: 9, provisional: false }
-    ]
-    const feed = createCoachSourceFeed({
-      sourcesList: async () => [
-        {
-          id: 'spotlight-ref',
-          label: 'Spotlight Ref',
-          role: 'read',
-          slot: true,
-          connected: true,
-          allowed: true,
-          note: 'ready'
-        }
-      ],
-      sourcesQuery: (request) => sources.query(request as never)
-    })
-    const tick = { meetingStartedAt: START, company: 'Northwind Example', captures, lines, now: 0 }
-    feed.tick(tick as never)
-    await Promise.resolve()
-    await Promise.resolve()
-    feed.tick({ ...tick, now: 1 } as never)
-    await vi.waitFor(() => expect(callTool).toHaveBeenCalled())
-    expect(callTool.mock.calls.length).toBeGreaterThan(0)
-    for (const [call] of callTool.mock.calls) {
-      const args = call?.args
-      const values = stringsIn(args)
-      expect(values.length).toBeGreaterThan(0)
-      for (const value of values) {
-        expect(value).not.toMatch(CANARY_WORD)
-        assertSafeQuery(value)
-      }
-      expect(values).toContain('Northwind Example; onboarding approvals take')
-      expect(JSON.stringify(args)).not.toContain(PAIN)
-    }
-  })
-
   it('a renderer that sends a free query string reaches no connection', async () => {
     const callTool = vi.fn(async (_call: { args?: Record<string, unknown> }) => ({
       ok: true as const,

@@ -9,3 +9,6 @@ export type { StdioChild, StdioSpawn, StdioTransportOptions } from './stdio-tran
 export { buildStdioEnv, StdioEnvError } from './stdio-env'
 export { buildSpawn, killTree, normalizeExecPath, samePinnedPath, WinSpawnError } from './win-spawn'
 export { renderToolOutput, sanitizeToolOutput } from './untrusted-output'
+export { customToolEffectClass } from './effect-class'
+export type { CustomMcpService } from './custom-mcp-service'
+export type { Registration } from './registry'

@@ -4,7 +4,7 @@
  * provider id, the reset time and the plain limit text (not secret), lives in userData, and is dropped once the reset
  * has passed or the park is lifted. Only the CLI logins are kept; API-key verdicts stay in memory.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { isCliProviderId } from '@shared/ask-routing'
 import type { ProviderId } from '@shared/providers'
@@ -18,6 +18,13 @@ interface StoredLimit {
 
 const MAX_FILE_BYTES = 16 * 1024
 
+let pendingWrites: Promise<void> = Promise.resolve()
+
+/** Resolves when every queued limit write has finished. Tests read the file after this. */
+export function cliLimitsSettled(): Promise<void> {
+  return pendingWrites
+}
+
 /** The limits worth keeping, read from the live record. */
 export function currentCliLimits(now = Date.now()): StoredLimit[] {
   return unhealthyProviders(now)
@@ -25,9 +32,9 @@ export function currentCliLimits(now = Date.now()): StoredLimit[] {
     .map((u) => ({ provider: u.provider, until: u.until, error: u.error }))
 }
 
-export function readCliLimits(file: string, now = Date.now()): StoredLimit[] {
+export async function readCliLimits(file: string, now = Date.now()): Promise<StoredLimit[]> {
   try {
-    const raw = readFileSync(file, 'utf8')
+    const raw = await readFile(file, 'utf8')
     if (raw.length > MAX_FILE_BYTES) return []
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -47,23 +54,32 @@ export function readCliLimits(file: string, now = Date.now()): StoredLimit[] {
 }
 
 function writeCliLimits(file: string, rows: StoredLimit[]): void {
-  try {
-    mkdirSync(dirname(file), { recursive: true })
-    const tmp = `${file}.tmp`
-    writeFileSync(tmp, JSON.stringify(rows), { mode: 0o600 })
-    renameSync(tmp, file)
-  } catch {
-    /* a missed write only means the limit is re-learned on the next ask */
-  }
+  const snapshot = rows.map((row) => ({ ...row }))
+  pendingWrites = pendingWrites.then(async () => {
+    try {
+      await mkdir(dirname(file), { recursive: true })
+      const tmp = `${file}.tmp`
+      await writeFile(tmp, JSON.stringify(snapshot), { mode: 0o600 })
+      await rename(tmp, file)
+    } catch {
+      /* a missed write only means the limit is re-learned on the next ask */
+    }
+  })
 }
 
 let attached: (() => void) | null = null
 
 /** Load the saved limits into the live record, then keep the file in step with it. Safe to call once at start. */
-export function restoreCliLimits(file: string, now = Date.now()): void {
+export async function restoreCliLimits(file: string, now = Date.now()): Promise<void> {
   attached?.()
-  for (const row of readCliLimits(file, now)) {
-    recordExhausted(row.provider, 'usage-cap', { resetAt: row.until, message: row.error || 'Usage limit reached.' }, now)
+  attached = null
+  for (const row of await readCliLimits(file, now)) {
+    recordExhausted(
+      row.provider,
+      'usage-cap',
+      { resetAt: row.until, message: row.error || 'Usage limit reached.' },
+      now
+    )
   }
   attached = onProviderHealthChange(() => writeCliLimits(file, currentCliLimits()))
 }

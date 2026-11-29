@@ -16,12 +16,14 @@ const fingerprintWith = (salt: () => string | null, blocked: () => boolean): Dis
     { blocked }
   )
 
-/** The fingerprint function for reads and merges: the erasure suppression list's salt, read lazily. */
-export function dismissFingerprinter(s: Settings): DismissFp {
+/** The fingerprint function for reads and merges: the erasure suppression list's salt, read lazily.
+ *  Whether the list is unreadable is settled once here, so later `blocked()` checks stay synchronous. */
+export async function dismissFingerprinter(s: Settings): Promise<DismissFp> {
+  const unreadable = await suppressionListUnreadable(s)
   let salt: string | null | undefined
   return fingerprintWith(
     () => (salt === undefined ? (salt = suppressionSalt(s)) : salt),
-    () => suppressionListUnreadable(s)
+    () => unreadable
   )
 }
 
