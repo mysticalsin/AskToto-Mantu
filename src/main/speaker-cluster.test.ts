@@ -162,6 +162,31 @@ describe('MQA-238 - mergePass repairs online over-splitting at session end', () 
     expect(mapping.get(brief)).not.toBe(mapping.get(dominant))
   })
 
+  it('keeps a borderline window on the current speaker instead of opening a new one', () => {
+    const c = createSpeakerClusterer({ threshold: 0.5, stickMargin: 0.08 })
+    expect(c.assign(Float32Array.from([1, 0])).label).toBe('Speaker 1')
+    const borderline = c.assign(Float32Array.from([0.45, 0.893]))
+    expect(borderline.isNew).toBe(false)
+    expect(borderline.label).toBe('Speaker 1')
+    expect(c.size()).toBe(1)
+  })
+
+  it('still opens a speaker for a clearly different voice when stickiness is on', () => {
+    const c = createSpeakerClusterer({ threshold: 0.5, stickMargin: 0.08 })
+    c.assign(Float32Array.from([1, 0]))
+    expect(c.assign(Float32Array.from([0, 1]))).toMatchObject({ label: 'Speaker 2', isNew: true })
+  })
+
+  it('does not flip the label when two known voices are nearly tied', () => {
+    const c = createSpeakerClusterer({ threshold: 0.5, stickMargin: 0.08 })
+    c.assign(Float32Array.from([1, 0]))
+    c.assign(Float32Array.from([0, 1]))
+    const tied = Float32Array.from([0.74, 0.7])
+    expect(c.assign(tied).label).toBe('Speaker 2')
+    expect(c.assign(tied).label).toBe('Speaker 2')
+    expect(c.size()).toBe(2)
+  })
+
   it('never merges two genuinely distinct, well-populated voices', () => {
     const c = createSpeakerClusterer({ threshold: 0.995 })
     const A = base('A')

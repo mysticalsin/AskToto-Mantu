@@ -594,25 +594,19 @@ describe('Dust instant validate proves a live connection', () => {
 })
 
 describe('Settings placement-aware overlay controls', () => {
-  it('places position first and resolves Bar rest from the normalized placement', () => {
-    expect(source).toMatch(/overlayShowsBarRestPicker/)
-    expect(source).toMatch(
-      /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
-    )
+  it('places position first and offers only the two or three overlay shapes', () => {
     expect(source).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
-    expect(source).toMatch(/OverlayOrbPicker/)
-    expect(source).toMatch(/overlayOrbStyle: id/)
-    expect(source).toMatch(/Applies when Overlay chrome is Bar/)
+    expect(source).toMatch(/captions=\{false\}/)
+    expect(source).not.toMatch(/<OverlayOrbPicker/)
+    expect(source).not.toMatch(/overlayOrbStyle:/)
+    expect(source).not.toMatch(/Bar rest/)
+    expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)
     const appearance = source.slice(source.indexOf('title="Appearance"'), source.indexOf('title="Language"'))
     expect(appearance.indexOf('<OverlayPlacementPicker')).toBeLessThan(appearance.indexOf('<OverlayChromePicker'))
-    expect(appearance).toMatch(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
-    const barRestStart = appearance.search(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
-    const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)
-    const gated = appearance.slice(barRestStart, appearance.indexOf(') : null}', orbStart))
-    expect(gated).toMatch(/<OverlayOrbPicker/)
-    expect(gated).toMatch(/Bar rest/)
-    const orbBlock = source.slice(source.indexOf('<OverlayOrbPicker'), source.indexOf('<OverlayOrbPicker') + 400)
-    expect(orbBlock).not.toMatch(/\u2014/)
+    expect(appearance).toMatch(/Overlay shape/)
+    expect(appearance).not.toMatch(/Keep Métis at the top center/)
+    expect(appearance).not.toMatch(/How Métis sits on the desktop/)
+    expect(appearance).not.toMatch(/\u2014/)
   })
 
   it('keeps the separate Metis command shortcut visible and configurable', () => {
