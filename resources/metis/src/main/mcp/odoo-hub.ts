@@ -180,17 +180,15 @@ function writeDetails(
   args: OdooObjectArgs,
   credential: string
 ): { label: string; value: string }[] | null {
-  const details = [
-    escapedDetail('Operation', summary, credential),
-    escapedDetail('Model', args.model, credential)
-  ]
+  const details = [escapedDetail('Operation', summary, credential), escapedDetail('Model', args.model, credential)]
   if (args.ids) details.push(escapedDetail('Ids', args.ids.join(', '), credential))
   if (args.values) {
-    const entries = Object.entries(args.values)
-    if (details.length + entries.length > DETAIL_ROW_MAX) return null
-    const fields = entries.map(([key, value]) => escapedDetail(key, scalarDetail(value, credential), credential))
+    const fields = Object.entries(args.values).map(([key, value]) =>
+      escapedDetail(key, scalarDetail(value, credential), credential)
+    )
     const joined = shownDetail(fields.map((field) => `${field.label}=${field.value}`).join(', '), credential)
     if (joined.length <= DETAIL_VALUE_MAX) details.push({ label: 'Values', value: joined })
+    else if (details.length + fields.length > DETAIL_ROW_MAX) return null
     else details.push(...fields)
   }
   return cardFits(details) ? details : null
