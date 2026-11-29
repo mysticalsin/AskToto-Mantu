@@ -24,6 +24,8 @@ function yieldNow(): Promise<void> {
 interface Remembered {
   pieces: readonly string[]
   offsets: number[]
+  /** SHA-256 of the pieces. Same bytes share one rope so a later copy is not compared in full. */
+  hash?: string
   /** Indexes of pieces that can contain a speech marker. Absent when that scan was not done. */
   marked?: readonly number[]
 }
@@ -47,7 +49,7 @@ let lastText: string | undefined
 let lastRem: Remembered | undefined
 
 function dropEntry(text: string): void {
-  const index = piecesOf.findIndex((entry) => entry.text === text)
+  const index = piecesOf.findIndex((entry) => entry.text.length === text.length && entry.text === text)
   if (index >= 0) piecesOf.splice(index, 1)
   if (lastText === text) {
     lastText = undefined
@@ -229,14 +231,6 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       }
       if (flat.length % 8 === 0) await yieldNow()
     }
-    // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
-    if (nested) {
-      dropEntry(part)
-      if (lastText === part) {
-        lastText = undefined
-        lastRem = undefined
-      }
-    }
   }
   let level = flat
   while (level.length > 1) {
@@ -249,19 +243,20 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     await yieldNow()
   }
   const out = level[0] ?? ''
-  await storePieces(out, flat)
-  return out
+  return storePieces(out, flat)
 }
 
-async function storePieces(text: string, flat: string[]): Promise<void> {
-  if (flat.length <= 1 || text.length <= CHUNK) return
+async function storePieces(text: string, flat: string[]): Promise<string> {
+  if (flat.length <= 1 || text.length <= CHUNK) return text
   const offsets = new Array<number>(flat.length)
   const marked = new Set<number>()
+  const digest = createHash('sha256')
   let size = 0
   for (let index = 0; index < flat.length; index++) {
     const piece = flat[index]
     offsets[index] = size
     size += piece.length
+    digest.update(piece)
     if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
     if (index > 0 && markerBoundary(flat[index - 1], piece)) {
       marked.add(index - 1)
@@ -269,12 +264,24 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
     }
     if (index % 8 === 7) await yieldNow()
   }
-  if (size !== text.length) return
+  if (size !== text.length) return text
+  const hash = digest.digest('hex')
+  // Two copies of one meeting compare in a single turn. Reuse the first rope instead.
+  for (let index = piecesOf.length - 1; index >= 0; index--) {
+    const entry = piecesOf[index]
+    if (entry.rem.hash === hash && entry.text.length === text.length) {
+      lastText = entry.text
+      lastRem = entry.rem
+      return entry.text
+    }
+  }
   retain(text, {
     pieces: flat,
     offsets,
+    hash,
     marked: marked.size > 128 ? undefined : [...marked].sort((a, b) => a - b),
   })
+  return text
 }
 
 function hinted(needle: string): boolean {

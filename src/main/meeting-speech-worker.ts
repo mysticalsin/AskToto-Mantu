@@ -18,7 +18,7 @@ import {
 } from './features/meetings/speech-provenance'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
-import { byteLengthRemembered, flatPieces, rememberPieces } from './infra/storage/utf8-off-loop'
+import { byteLengthRemembered, flatPieces, joinTextOffLoop } from './infra/storage/utf8-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -389,16 +389,6 @@ async function countedSliceBytes(
   }
   return size
 }
-async function joinStrings(parts: string[]): Promise<string> {
-  let out = ''
-  for (let index = 0; index < parts.length; index++) {
-    out += parts[index]
-    if (parts[index].length > 4_096 || index % 24 === 23) await yieldNow()
-  }
-  rememberPieces(out, parts)
-  return out
-}
-
 async function concatBuffers(parts: Buffer[]): Promise<Buffer> {
   let length = 0
   for (const part of parts) length += part.length
@@ -734,7 +724,7 @@ export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<
           index = end
           await yieldNow()
         }
-        const value = await joinStrings(plainPartsText)
+        const value = await joinTextOffLoop(plainPartsText)
         if ((await byteLengthOffLoop(value)) > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
         return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }
       } finally {

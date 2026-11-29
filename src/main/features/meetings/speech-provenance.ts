@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { byteLengthRange, countSpeechMarkers, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, rememberPieces, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
+import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
 import {
@@ -311,20 +311,24 @@ export async function encodeSpeechTranscriptOffLoop(
     }
     if (total > limits.maxPayloadBytes) refuse()
     const payload = await joinTextOffLoop([head, clocksJson, mid, ...serialized, suffix])
-    return await joinTextOffLoop(
-      [
-        SPEECH_TRANSCRIPT_BEGIN,
-        '\n',
-        transcript,
-        '\n',
-        SPEECH_TRANSCRIPT_END,
-        '\n\n',
-        PRIVATE_BEGIN,
-        '\n',
-        payload,
-        '\n',
-        PRIVATE_END
+    const encoded = await joinTextOffLoop([
+      SPEECH_TRANSCRIPT_BEGIN,
+      '\n',
+      transcript,
+      '\n',
+      SPEECH_TRANSCRIPT_END,
+      '\n\n',
+      PRIVATE_BEGIN,
+      '\n',
+      payload,
+      '\n',
+      PRIVATE_END
     ])
+    // The caller keeps `encoded`. Intermediate ropes would stay pinned until a later collection.
+    if (payload !== encoded) forgetText(payload)
+    if (transcript !== encoded && transcript !== payload) forgetText(transcript)
+    if (formatted !== transcript && formatted !== encoded) forgetText(formatted)
+    return encoded
   } catch {
     return refuse()
   }
@@ -516,10 +520,7 @@ export async function projectMeetingSpeechOffLoop(text: string): Promise<SpeechP
     : [[0, located.begin.start], [privateEnd, located.normalized.length]]
   const chunks: string[] = []
   for (const [from, to] of ranges) chunks.push(await pieceRopeOrSlice(located.normalized, from, to))
-  let publicMarkdown = ''
-  for (const chunk of chunks) publicMarkdown += chunk
-  rememberPieces(publicMarkdown, chunks)
-  return { ok: true, publicMarkdown }
+  return { ok: true, publicMarkdown: await joinTextOffLoop(chunks) }
 }
 
 export function decodeMeetingSpeech(text: string, limits?: SpeechProvenanceLimits): SpeechDecoded {
