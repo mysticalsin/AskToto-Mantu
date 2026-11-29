@@ -20,7 +20,6 @@ const SECRET_MESSAGE = 'SENTINEL-message-text'
 const ALLOW: QuietPolicy = {
   toast: 'allow',
   sound: 'allow',
-  spokenReply: 'allow',
   proactiveSuggestion: 'allow',
   autoAnswerCard: 'allow',
   coachCue: 'allow'

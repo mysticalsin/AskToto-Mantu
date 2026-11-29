@@ -1,6 +1,6 @@
 /**
  * Settings › Speech › Voice actions in a real Chromium DOM (V06): instant apply with no Save button, the Preview
- * badge, the managed lock, the "Hey Métis" row that says why it is off, the permission row that asks only on Continue,
+ * badge, the managed lock, the permission row that asks only on Continue,
  * and the chord recorder's keyboard flow (a lone modifier is a valid chord, Escape cancels, Tab is not trapped, a
  * refusal is explained inline). window.toto is stubbed; the section is the real component.
  */
@@ -342,8 +342,8 @@ describe('Settings › Speech › Voice actions (V06)', () => {
     expect((await inspect()).patches).toEqual([])
   })
 
-  it('"Hey Métis" is not listed while its gate is closed, even if the profile says on', async () => {
-    await mount({ settings: { voiceActions: { enabled: true, wakeWord: true } } })
+  it('does not offer a listen-for-name row', async () => {
+    await mount({ settings: { voiceActions: { enabled: true } } })
     await page.getByRole('switch', { name: 'Use voice actions' }).waitFor()
     expect(await page.getByRole('switch', { name: 'Listen for “Hey Métis”' }).count()).toBe(0)
     expect(await page.locator('section').textContent()).not.toContain('Not available yet.')

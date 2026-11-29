@@ -55,7 +55,6 @@ describe('existing-rules JEV decider', () => {
     const quiet = {
       toast: 'allow',
       sound: 'allow',
-      spokenReply: 'allow',
       proactiveSuggestion: 'allow',
       autoAnswerCard: 'drop',
       coachCue: 'allow'

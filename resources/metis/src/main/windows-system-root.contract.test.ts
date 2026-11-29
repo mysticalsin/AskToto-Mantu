@@ -21,8 +21,7 @@ const CALL_SITES = [
   './cli',
   './desktop-adapters',
   './graphify',
-  './managed-node',
-  './features/spoken-replies/tts-adapter'
+  './managed-node'
 ] as const
 
 describe('system tool paths do not read raw SystemRoot, windir, ComSpec, or SHELL', () => {
@@ -39,7 +38,6 @@ describe('system tool paths do not read raw SystemRoot, windir, ComSpec, or SHEL
     const desktop = readModuleSource(__dirname, './desktop-adapters').text
     const graph = readModuleSource(__dirname, './graphify').text
     const node = readModuleSource(__dirname, './managed-node').text
-    const tts = readModuleSource(__dirname, './features/spoken-replies/tts-adapter').text
     const helper = readModuleSource(__dirname, './windows-system-root').text
     expect(win).toContain("system32Path('icacls.exe')")
     expect(win).toContain(String.raw`system32Path('WindowsPowerShell\\v1.0\\powershell.exe')`)
@@ -51,7 +49,6 @@ describe('system tool paths do not read raw SystemRoot, windir, ComSpec, or SHEL
     expect(desktop).toContain("system32Path('notepad.exe')")
     expect(graph).toContain("system32Path('where.exe')")
     expect(node).toContain("system32Path('tar.exe')")
-    expect(tts).toContain('system32Path(')
     expect(helper).toContain('resolveWindowsSystemRootForHost')
     expect(helper).toContain('userInfo')
     expect(stripComments(helper)).not.toMatch(/\bhomedir\s*\(/)

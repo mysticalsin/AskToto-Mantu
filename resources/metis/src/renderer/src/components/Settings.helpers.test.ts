@@ -143,9 +143,6 @@ describe('searchSettingsTabs — settings search must find real section titles, 
       'Voice actions',
       'hold to talk',
       'talk shortcut',
-      'Hey Métis',
-      'hey metis',
-      'wake word',
       'dictation'
     ]) {
       expect(
