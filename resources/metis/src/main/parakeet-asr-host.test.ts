@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { ensureLevel, mixAtSnr, pinkNoise } from '../../scripts/asr-bench/audio.mjs'
+import { readModuleSource } from '../test-helpers/module-source'
 import { attachParakeetHost, PARAKEET_BLANK_PENALTY, type ParakeetHostPort } from './parakeet-asr-host'
 
 class FakePort extends EventEmitter implements ParakeetHostPort {
@@ -421,5 +422,165 @@ describe('parakeet-asr-host native boundary', () => {
     expect(Array.from(toneSeen)).toEqual(Array.from(tone))
     const pinkSeen = await decodeOf(mixed)
     expect(corr(pinkSeen, speech)).toBeGreaterThan(corr(mixed, speech) + 0.05)
+  })
+
+  it('keeps greedy search when the token table cannot encode a hotword', async () => {
+    const port = new FakePort()
+    const configs: Array<Record<string, unknown>> = []
+    class Recognizer {
+      constructor(config: Record<string, unknown>) {
+        configs.push(config)
+      }
+      createStream() {
+        return { acceptWaveform: () => {}, setOption: () => {} }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: 'hello' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    port.emit('message', { data: { type: 'transcribe', id: 'g', files, pcm: Float32Array.from([0.2]).buffer } })
+    await waitForCount(port, 1)
+    expect(configs).toHaveLength(1)
+    expect(configs[0].decodingMethod).toBe('greedy_search')
+    expect(configs[0]).not.toHaveProperty('hotwordsFile')
+    expect(configs[0].modelConfig).not.toHaveProperty('modelingUnit')
+    expect(configs[0].modelConfig).not.toHaveProperty('bpeVocab')
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'g', text: 'hello' })
+  })
+
+  it('stays on greedy search when hotwords could be encoded and still repairs the post-pass', async () => {
+    const port = new FakePort()
+    const configs: Array<Record<string, unknown>> = []
+    const options: Array<[string, string]> = []
+    class Recognizer {
+      constructor(config: Record<string, unknown>) {
+        configs.push(config)
+      }
+      createStream() {
+        return {
+          acceptWaveform: () => {},
+          setOption: (key: string, value: string) => options.push([key, value])
+        }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: 'Meeting with Mantue today.' }
+      }
+    }
+    attachParakeetHost(port, {
+      loadSherpa: () => ({ OfflineRecognizer: Recognizer }),
+      logError: vi.fn()
+    })
+    const pcm = new Float32Array(1600).fill(0.1).buffer
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'hw', files, pcm, vocabulary: ['Mantu'], language: 'fr-CA' }
+    })
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'hw2', files, pcm: pcm.slice(0), vocabulary: [], language: 'fr' }
+    })
+    await waitForCount(port, 2)
+    expect(configs).toHaveLength(1)
+    expect(configs[0].decodingMethod).toBe('greedy_search')
+    expect(configs[0].blankPenalty).toBe(PARAKEET_BLANK_PENALTY)
+    expect(configs[0]).not.toHaveProperty('hotwordsFile')
+    expect(configs[0]).not.toHaveProperty('hotwordsScore')
+    expect(configs[0]).not.toHaveProperty('maxActivePaths')
+    expect(configs[0].modelConfig).not.toHaveProperty('modelingUnit')
+    expect(configs[0].modelConfig).not.toHaveProperty('bpeVocab')
+    expect(options).toEqual([])
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'hw', text: 'Meeting with Mantu today.' })
+    expect(port.sent[1]).toMatchObject({ type: 'result', id: 'hw2' })
+  })
+
+  it('drops a bad language tag and does not write a hotword file', async () => {
+    const port = new FakePort()
+    const configs: Array<Record<string, unknown>> = []
+    const options: string[] = []
+    class Recognizer {
+      constructor(config: Record<string, unknown>) {
+        configs.push(config)
+      }
+      createStream() {
+        return {
+          acceptWaveform: () => {},
+          setOption: (key: string) => options.push(key)
+        }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: 'Mantue' }
+      }
+    }
+    attachParakeetHost(port, {
+      loadSherpa: () => ({ OfflineRecognizer: Recognizer }),
+      logError: vi.fn()
+    })
+    port.emit('message', {
+      data: {
+        type: 'transcribe',
+        id: 'bad',
+        files,
+        pcm: new Float32Array(1600).fill(0.1).buffer,
+        vocabulary: ['Mantu'],
+        language: 'fr\nfr'
+      }
+    })
+    await waitForCount(port, 1)
+    expect(configs[0].decodingMethod).toBe('greedy_search')
+    expect(configs[0]).not.toHaveProperty('hotwordsFile')
+    expect(options).toEqual([])
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'bad', text: 'Mantu' })
+  })
+
+  it('does not call setOption for a French request and still returns the transcript', async () => {
+    const port = new FakePort()
+    let calls = 0
+    class Recognizer {
+      createStream() {
+        return {
+          acceptWaveform: () => {},
+          setOption: () => {
+            calls += 1
+            throw new Error('unknown option')
+          }
+        }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: 'bonjour' }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+    port.emit('message', {
+      data: {
+        type: 'transcribe',
+        id: 'opt',
+        files,
+        pcm: Float32Array.from([0.2]).buffer,
+        language: 'fr'
+      }
+    })
+    await waitForCount(port, 1)
+    expect(calls).toBe(0)
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'opt', text: 'bonjour' })
+  })
+
+  it('does not log vocabulary terms or open a network connection from the host', () => {
+    const { text } = readModuleSource(__dirname, './parakeet-asr-host')
+    const hotwords = readModuleSource(__dirname, './parakeet-hotwords').text
+    expect(text).toContain('decodingMethod,')
+    expect(text).toContain('parakeetDecodeConfig')
+    expect(text).toContain('blankPenalty: PARAKEET_BLANK_PENALTY')
+    expect(text).not.toContain('setOption')
+    expect(text).not.toMatch(/hotwordsFile|modelingUnit|bpeVocab:/)
+    expect(hotwords).toContain("decodingMethod: 'greedy_search'")
+    expect(hotwords).not.toContain('modified_beam_search')
+    expect(hotwords).not.toContain('hotwordsFile')
+    expect(text).not.toMatch(/console\.(log|info|debug|warn)\(/)
+    expect(hotwords).not.toMatch(/console\.(log|info|debug|warn)\(/)
+    expect(text).not.toMatch(/\bfetch\(|net\.request|http\.request/)
+    expect(hotwords).not.toMatch(/\bfetch\(|net\.request|http\.request/)
   })
 })

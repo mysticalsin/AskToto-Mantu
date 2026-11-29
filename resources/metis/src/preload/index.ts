@@ -333,10 +333,12 @@ const api = {
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number, partial?: boolean
+    startedAt?: number, partial?: boolean, language?: string
   ): Promise<string | { text: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
     ipcRenderer
-      .invoke(IPC.parakeetFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) })
+      .invoke(IPC.parakeetFeed, {
+        samples, speaker, startedAt, ...(partial ? { partial: true } : {}), ...(language ? { language } : {})
+      })
       .then(retainFeedSpeakerLabel),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)

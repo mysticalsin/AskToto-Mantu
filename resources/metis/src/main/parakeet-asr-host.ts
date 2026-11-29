@@ -11,6 +11,7 @@ import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { parakeetDecodeConfig } from './parakeet-hotwords'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -49,15 +50,17 @@ interface ModelFiles {
   tokens: string
 }
 
+/** `language` is accepted and ignored: this offline recognizer does not change its transcript for a language tag. */
 type HostRequest =
   | { type: 'probe'; id: string }
-  | { type: 'warmup'; id: string; files: ModelFiles }
+  | { type: 'warmup'; id: string; files: ModelFiles; vocabulary?: string[]; language?: string }
   | {
       type: 'transcribe'
       id: string
       files: ModelFiles
       pcm: ArrayBuffer
       vocabulary?: string[]
+      language?: string
     }
 
 export interface ParakeetHostPort {
@@ -116,7 +119,13 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     return sherpa
   }
 
-  function getRecognizer(files: ModelFiles): any {
+  function requestVocabulary(request: Partial<HostRequest>): string[] {
+    const raw = (request as Partial<{ vocabulary?: unknown }>).vocabulary
+    if (!Array.isArray(raw)) return []
+    return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+  }
+
+  function getRecognizer(files: ModelFiles, decodingMethod: 'greedy_search'): any {
     const key = JSON.stringify(files)
     if (recognizer) {
       if (recognizerKey !== key) throw new Error('Parakeet model files changed while the helper was active.')
@@ -133,7 +142,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         modelType: 'nemo_transducer',
         debug: 0
       },
-      decodingMethod: 'greedy_search',
+      decodingMethod,
       blankPenalty: PARAKEET_BLANK_PENALTY
     })
     recognizerKey = key
@@ -152,8 +161,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       if ((request.type !== 'warmup' && request.type !== 'transcribe') || !validFiles(request.files)) {
         throw new Error('Invalid Parakeet request.')
       }
+      const vocabulary = requestVocabulary(request)
+      const bias = await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)
       if (request.type === 'warmup') {
-        getRecognizer(request.files)
+        getRecognizer(request.files, bias.decodingMethod)
         port.postMessage({ type: 'result', id: request.id })
         return
       }
@@ -167,7 +178,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
       // Always decode. Dropping non-speech windows here ate short dictation and command words.
-      const rec = getRecognizer(request.files)
+      const rec = getRecognizer(request.files, bias.decodingMethod)
       const decode = async (input: Float32Array): Promise<string> => {
         const stream = rec.createStream()
         stream.acceptWaveform({ samples: input, sampleRate: SAMPLE_RATE })
@@ -196,10 +207,6 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
           if (text !== '') break
         }
       }
-      const rawVocab = (request as Partial<{ vocabulary?: unknown }>).vocabulary
-      const vocabulary = Array.isArray(rawVocab)
-        ? rawVocab.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        : []
       if (isFaintAudioHallucination(text, level, vocabulary)) text = ''
       if (text !== '' && vocabulary.length > 0) {
         text = applyTermCorrector(getTermCorrector(vocabulary), text)
