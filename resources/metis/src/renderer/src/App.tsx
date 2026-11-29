@@ -207,7 +207,6 @@ export function App(): JSX.Element {
   latestSettingsRef.current = settings
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
   const [commandMicPanelOpen, setCommandMicPanelOpen] = useState(false)
-  const [ssoDismissed, setSsoDismissed] = useState(false)
   useEffect(() => window.toto.onMetisCommandState(setCommandState), [])
   // The live, user-rebindable Capture accelerator — Bar/Answer's tooltip must reflect an override or a
   // clear, not the shipped default, so this resolves it the same way Settings' Shortcuts panel does
@@ -1817,7 +1816,6 @@ export function App(): JSX.Element {
     flushLiveMeeting,
     settings,
     auth,
-    ssoDismissed,
     minimized,
     unminimize,
     guardReviewNav,
@@ -2164,11 +2162,9 @@ export function App(): JSX.Element {
     settings,
     windowDrag,
     setRoot,
-    ssoDismissed,
     auth,
     view,
     settingsBody,
-    setSsoDismissed,
     openSettings,
     saveKey,
     recoverEncryptedProfile,

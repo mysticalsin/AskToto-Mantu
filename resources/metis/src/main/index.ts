@@ -115,12 +115,7 @@ import {
   RendererCrashContextSchema,
   type RendererCrashContext
 } from '@shared/ipc'
-import {
-  bindExclusiveMainWindow,
-  profileNameFromSettings,
-  SIGN_IN_TO_ENABLE,
-  skippedSeatOnboardingCompletionPatch
-} from '@shared/sso-onboarding'
+import { bindExclusiveMainWindow, profileNameFromSettings, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
   getSettings,
   leaseSettingsMtimes,
@@ -5656,32 +5651,17 @@ function registerIpc(): void {
   ipcMain.handle(IPC.settingsSet, async (e, patch) => {
     assertMainWindow(e)
     assertBrokerSpeechSettingsPatch(patch)
-    // Trust boundary is main, not the renderer's SignInWall — block the mutation for an unauthenticated
-    // caller (DevTools/compromised renderer) when auth is enforced. Return the current (unchanged)
-    // settings so the shape matches the normal success return exactly; nothing is persisted.
+    // Trust boundary is main, not the renderer's SignInWall. Block the mutation for an unauthenticated
+    // caller when auth is enforced. Return the current settings unchanged; nothing is persisted.
     //
-    // Two narrow exceptions, both decided in main. Neither one signs the seat in.
-    //
-    // A seat already stored as microsoftAuth=skipped has no Microsoft session, so requireAuth()
-    // stays false. Dropping the Ready finish write leaves onboardingDone false and the renderer reports
-    // that setup was not saved. Only those finish keys are copied. microsoftAuth, profile, and every
-    // other field stay refused. The ship Sign-to-Metis screen has no Skip control that creates this state.
-    //
-    // MQA-066: the other exception is the one that makes the wall escapable. When enforcement
-    // is on but nothing supplies a tenant, the wall's own message tells the user to enter the Entra IDs in
-    // Settings → Calendar — and this line is what made typing them there silently not persist, leaving
-    // the machine unusable with no in-app recovery. ssoBootstrapAllowed() re-checks every gate (no session,
-    // enforcement on, NOTHING resolving a config, and never once sticky-configured), and the patch is
+    // MQA-066: the one exception is bootstrap while signed out. When enforcement is on but nothing
+    // supplies a tenant, the wall tells the user to enter the Entra IDs in Settings, Calendar. This is
+    // what makes those three fields persist. ssoBootstrapAllowed() re-checks every gate (no session,
+    // enforcement on, nothing resolving a config, and never once sticky-configured), and the patch is
     // narrowed here to exactly the three self-serve azure fields, so no other privileged setting rides
     // along. env / machine-wide managed-config still outrank these in readConfig(), so an org deployment
-    // cannot be loosened through this — it can only fill a vacuum.
+    // cannot be loosened through this. It can only fill a vacuum.
     if (!requireAuth()) {
-      const completion = skippedSeatOnboardingCompletionPatch(getSettings().microsoftAuth, patch)
-      if (completion.ok) {
-        setSettings(completion.patch)
-        auditLog('settings.changed', { keys: Object.keys(completion.patch), reason: 'skipped_onboarding_completion' })
-        return publicSettings()
-      }
       if (!ssoBootstrapAllowed()) return publicSettings()
       const bootstrap: Partial<Record<'azureClientId' | 'azureTenantId' | 'azureAllowedDomain', string>> = {}
       for (const k of ['azureClientId', 'azureTenantId', 'azureAllowedDomain'] as const) {

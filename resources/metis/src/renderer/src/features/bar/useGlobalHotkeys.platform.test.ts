@@ -46,7 +46,6 @@ function input(): HotkeyInput {
     flushLiveMeeting: vi.fn(async () => {}),
     settings: { onboardingDone: true, microsoftAuth: 'skipped' },
     auth: { status: { configured: false, enforced: false, signedIn: true } },
-    ssoDismissed: false,
     minimized: false,
     unminimize: vi.fn(),
     guardReviewNav: (proceed: () => void) => proceed(),

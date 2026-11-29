@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { HotkeyAction, PublicSettings } from '@shared/ipc'
+import { signInWallRequired } from '@shared/sso-onboarding'
 import type { AnswerState } from '../../state'
 import type { RendererView } from '@shared/renderer-view'
 import type { PastMeeting } from '../../lib/past-meeting'
@@ -23,7 +24,6 @@ export interface GlobalHotkeyInput {
   flushLiveMeeting: () => Promise<void>
   settings: PublicSettings | null
   auth: { status: { configured?: boolean; enforced?: boolean; signedIn?: boolean } | null }
-  ssoDismissed: boolean
   minimized: boolean
   unminimize: () => void
   guardReviewNav: (proceed: () => void, startsMeeting?: boolean) => void
@@ -76,7 +76,6 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     flushLiveMeeting,
     settings,
     auth,
-    ssoDismissed,
     minimized,
     unminimize,
     guardReviewNav,
@@ -135,9 +134,13 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     const authNotReady = auth.status == null
     const signInGate =
       DEMO == null &&
-      !ssoDismissed &&
-      settings?.microsoftAuth !== 'skipped' &&
-      (authNotReady || (!!(auth.status?.configured || auth.status?.enforced) && !auth.status?.signedIn))
+      (authNotReady ||
+        signInWallRequired({
+          configured: auth.status?.configured,
+          enforced: auth.status?.enforced,
+          signedIn: auth.status?.signedIn,
+          microsoftAuth: settings?.microsoftAuth
+        }))
     // MQA-066: 'settings' joins 'hide' as an action allowed through the sign-in gate. It is the one action
     // with no capture / LLM / recording side effect — the class this gate was written to block — and it is
     // the only route to the Entra IDs the wall itself tells the user to enter when enforcement is on but
