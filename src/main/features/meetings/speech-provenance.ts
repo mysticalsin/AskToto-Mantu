@@ -275,7 +275,6 @@ function encodeTranscript(
   return `${SPEECH_TRANSCRIPT_BEGIN}\n${transcript}\n${SPEECH_TRANSCRIPT_END}\n\n${PRIVATE_BEGIN}\n${payload}\n${PRIVATE_END}`
 }
 
-/** Same bytes as encodeSpeechTranscript. Long meetings yield between records so the event loop stays responsive. */
 export async function encodeSpeechTranscriptOffLoop(
   input: TranscriptLine[],
   limits: SpeechProvenanceLimits,
@@ -304,16 +303,17 @@ export async function encodeSpeechTranscriptOffLoop(
       await yieldNow()
     }
     const clocksJson = clocks.length > 64 ? await jsonClockArray(clocks) : safeJson(clocks)
-    const prefix = `{"version":1,"clocks":${clocksJson},"lines":[`
+    const head = '{"version":1,"clocks":'
+    const mid = ',"lines":['
     const suffix = `],"transcriptSha256":"${await hashOffLoop(transcript)}"}`
-    let total = bytes(prefix) + bytes(suffix)
+    let total = bytes(head) + bytes(mid) + bytes(suffix) + (await utf8Bytes(clocksJson))
     for (let index = 0; index < serialized.length; index++) {
       total += bytes(serialized[index])
       if (index % 64 === 63) await yieldNow()
     }
     if (total > limits.maxPayloadBytes) refuse()
     const payload = await traceLoop('encode-payload', async () =>
-      joinTextOffLoop([prefix, await joinTextOffLoop(serialized), suffix])
+      joinTextOffLoop([head, clocksJson, mid, await joinTextOffLoop(serialized), suffix])
     )
     return await joinTextOffLoop(
       [

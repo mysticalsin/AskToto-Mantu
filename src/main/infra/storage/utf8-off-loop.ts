@@ -419,7 +419,7 @@ export async function parsePiecesPayload(
       index = skip(keyEnd)
       if (chars.at(index) !== ':') return undefined
       index = skip(index + 1)
-      if (key === 'lines' && chars.at(index) === '[') {
+      if ((key === 'lines' || key === 'clocks') && chars.at(index) === '[') {
         index = skip(index + 1)
         const lines: unknown[] = []
         if (chars.at(index) !== ']') {
@@ -436,7 +436,7 @@ export async function parsePiecesPayload(
             return undefined
           }
         }
-        result.lines = lines
+        result[key] = lines
         index = index + 1
       } else {
         const valueEnd = scanPieceValue(chars, text, index)

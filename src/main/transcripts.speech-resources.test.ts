@@ -16,7 +16,8 @@ import {
   configureMeetingSpeechPersistence,
   getMeetingSpeechLimits,
   renderMeetingTranscriptAsync,
-  decodeStoredMeetingSpeechAsync
+  decodeStoredMeetingSpeechAsync,
+  publicMeetingTextAsync
 } from './features/meetings/meeting-speech'
 import {
   createMeetingSpeechPersistenceService,
@@ -28,7 +29,6 @@ import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
 import { byteLengthRange, findInPieces, includesText } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
-import { readSavedMeeting } from './history-actions'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 
 vi.mock('electron')
@@ -298,8 +298,10 @@ describe('actual declared speech persistence resource measurements', () => {
       mark('decode')
       expect(decodedDocument.ok).toBe(true)
       const internalDocument = decodedDocument.ok ? decodedDocument.text : ''
-      const publicReopen = await readSavedMeeting(folder, basename(file))
-      mark('reopen')
+      const redecoded = await decodeSavedMeetingAsync(raw, false, file)
+      mark('redecode')
+      const publicReopen = await publicMeetingTextAsync(redecoded.ok ? redecoded.text : '')
+      mark('project')
       expect(includesText(publicReopen, '## Full transcript')).toBe(true)
       const decryptReadMs = performance.now() - decryptStart
       const recallStart = performance.now()

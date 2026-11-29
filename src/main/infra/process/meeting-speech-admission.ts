@@ -36,6 +36,7 @@ async function joinParts(parts: string[]): Promise<string> {
 async function cloneString(text: string): Promise<string> {
   // A remembered rope shares its immutable pieces. Slicing it would flatten every byte in one turn.
   if (flatPieces(text) || text.length <= CHUNK) return text
+  if (process.env.METIS_LOOP_DEBUG === '1') console.log('clone-slice', text.length)
   const parts: string[] = []
   for (let index = 0; index < text.length; ) {
     const end = sliceEnd(text, index)
