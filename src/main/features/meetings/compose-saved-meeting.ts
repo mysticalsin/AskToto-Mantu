@@ -42,7 +42,7 @@ export async function composeSavedMeeting(
 
   // Enterprise-live SUMMARY_ONLY: omit fresh Full transcript section. Never rewrite/delete older files.
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
-  const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
+  const transcript = summaryOnly ? '' : await traceLoop('compose-render', () => renderMeetingTranscriptAsync(m.lines))
 
   const speechRoute = speechRouteFor(started)
   const document =

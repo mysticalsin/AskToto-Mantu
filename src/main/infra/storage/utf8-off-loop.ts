@@ -10,7 +10,7 @@ function yieldNow(): Promise<void> {
 
 export async function traceLoop<T>(label: string, body: () => Promise<T>): Promise<T> {
   if (process.env.METIS_LOOP_DEBUG !== '1') return body()
-  const delay = monitorEventLoopDelay({ resolution: 10 })
+  const delay = monitorEventLoopDelay({ resolution: 1 })
   delay.enable()
   try {
     return await body()

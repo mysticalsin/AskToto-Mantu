@@ -490,10 +490,10 @@ export async function writeSaved(
     // when the keychain is available, AES-GCM file-backend path otherwise. Any error propagates
     // to the caller (fail-closed): plaintext is never silently written when encryption is on.
     data = content.includes('<!-- metis-speech-provenance:v1 -->')
-      ? await encryptSpeechEnvelopeV2(content)
+      ? await traceLoop('encrypt', () => encryptSpeechEnvelopeV2(content))
       : encryptEnvelopeV2(content)
   }
-  await atomicSavedWrite(file, data, beforeReplace)
+  await traceLoop('atomic', () => atomicSavedWrite(file, data, beforeReplace))
 }
 
 // Decrypted temp copies are tracked and deleted on quit so an encrypted transcript never leaves a

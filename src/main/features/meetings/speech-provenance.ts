@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { traceLoop } from '../../infra/storage/utf8-off-loop'
 import { setImmediate } from 'node:timers'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
@@ -297,8 +298,10 @@ export async function encodeSpeechTranscriptOffLoop(
         if (index % 64 === 63) await yieldNow()
       }
     }
-    const formatted = await formatTranscriptWithClocksOffLoop(lines, clocks)
-    const transcript = await stripCarriageReturns(escapeSpeechMarkers(formatted))
+    const formatted = await traceLoop('encode-format', () => formatTranscriptWithClocksOffLoop(lines, clocks))
+    const transcript = await traceLoop('encode-escape', async () =>
+      stripCarriageReturns(escapeSpeechMarkers(formatted))
+    )
     const serialized: string[] = []
     for (let index = 0; index < lines.length; index++) {
       serialized.push(safeJson(lines[index]))
@@ -313,7 +316,9 @@ export async function encodeSpeechTranscriptOffLoop(
       if (index % 64 === 63) await yieldNow()
     }
     if (total > limits.maxPayloadBytes) refuse()
-    const payload = await joinOffLoop([prefix, await joinOffLoop(serialized, ','), suffix], '')
+    const payload = await traceLoop('encode-payload', () =>
+      joinOffLoop([prefix, await joinOffLoop(serialized, ','), suffix], '')
+    )
     return await joinOffLoop(
       [
         SPEECH_TRANSCRIPT_BEGIN,
@@ -709,8 +714,8 @@ export async function decodeMeetingSpeechOffLoop(
     const lines = await canonicalLinesOffLoop(payload.lines, limits)
     if (!lines.some((line) => line.speech)) return unavailable
     const transcript = located.normalized.slice(located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
-    const canonical = await stripCarriageReturns(
-      escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[]))
+    const canonical = await traceLoop('decode-escape', async () =>
+      stripCarriageReturns(escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[])))
     )
     if (!(await sameText(canonical, transcript)) || (await hashOffLoop(transcript)) !== payload.transcriptSha256)
       return unavailable
