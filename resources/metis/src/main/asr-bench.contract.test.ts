@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { judgeAccent } from '../../scripts/asr-bench/accent-ceilings'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const corpus = join(root, 'test-fixtures/asr-bench')
@@ -74,6 +75,12 @@ describe('asr bench gate', () => {
       const wer = (category: string) => microWer(report.clips.filter((clip) => ids(category).includes(clip.id)))
       expect(wer('clean-en')).toBeLessThanOrEqual(Number(thresholds.cleanEnglishWer))
       expect(wer('clean-fr')).toBeLessThanOrEqual(Number(thresholds.cleanFrenchWer))
+      for (const id of ['fr-ca-fast', 'en-in-clean']) {
+        const row = report.clips.find((clip) => clip.id === id)
+        expect(row, id).toBeTruthy()
+        const verdict = judgeAccent(id, Number(row?.errors), Number(row?.refWords))
+        expect(verdict.verdict, verdict.reason).toBe('pass')
+      }
       expect(readFileSync(join(out, 'asr-bench-report.md'), 'utf8')).toMatch(/A\/A was not run|A\/A spread/)
     } finally {
       rmSync(out, { recursive: true, force: true })
