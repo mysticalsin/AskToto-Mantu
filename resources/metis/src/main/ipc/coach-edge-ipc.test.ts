@@ -60,7 +60,10 @@ vi.mock('../windows/coach-window', () => ({
     win.protection = opts.contentProtection
     created.push(win)
     return win
-  })
+  }),
+  destroyCoachWindow: (win: { isDestroyed: () => boolean; destroy: () => void } | null) => {
+    if (win && !win.isDestroyed()) win.destroy()
+  }
 }))
 vi.mock('../store', () => ({ getSettings: () => settings }))
 vi.mock('../dev-env', () => ({ devEnv: () => undefined, devToolsEnabled: () => false }))
@@ -412,5 +415,69 @@ describe('coach edge window first show and display changes (F11)', () => {
     local(overlayEvent, 'state', live)
     expect(created).toHaveLength(before + 1)
     expect(created.at(-1)!.destroyed).toBe(false)
+  })
+
+  it('stays closed when the generation moves again without a sign-in', () => {
+    let generation = 2
+    let signedIn = true
+    let local!: Handler
+    registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (local = fn)) } as never,
+      authorizeSender: vi.fn() as never,
+      sessionGeneration: () => generation,
+      signedIn: () => signedIn
+    })
+    local(overlayEvent, 'state', live)
+    const before = created.length
+    expect(before).toBeGreaterThan(0)
+    generation = 3
+    coachEdgeIpc.revokeCoachSurface()
+    expect(created.at(-1)!.destroyed).toBe(true)
+    generation = 4
+    signedIn = false
+    local(overlayEvent, 'state', live)
+    expect(created).toHaveLength(before)
+  })
+
+  it('refuses open, shut, hit and act on a live window once signed out again', () => {
+    let generation = 2
+    let signedIn = true
+    let local!: Handler
+    registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (local = fn)) } as never,
+      authorizeSender: vi.fn() as never,
+      sessionGeneration: () => generation,
+      signedIn: () => signedIn
+    })
+    local(overlayEvent, 'state', live)
+    generation = 3
+    coachEdgeIpc.revokeCoachSurface()
+    generation = 4
+    signedIn = true
+    local(overlayEvent, 'state', live)
+    const win = created.at(-1)!
+    expect(win.destroyed).toBe(false)
+    const eventsBefore = win.events.length
+    const ignoreBefore = win.ignore.length
+    signedIn = false
+    const edge = { sender: win.webContents }
+    local(edge, 'open', 400)
+    local(edge, 'shut', null)
+    local(edge, 'hit', true)
+    local(edge, 'act', 'hide-it')
+    expect(win.events).toHaveLength(eventsBefore)
+    expect(win.ignore).toHaveLength(ignoreBefore)
+    expect(overlayEvent.sender.send).not.toHaveBeenCalled()
+    signedIn = true
+    generation = 5
+    local(edge, 'open', 400)
+    expect(win.events.length).toBeGreaterThan(eventsBefore)
+    expect(created.filter((item) => !item.destroyed)).toHaveLength(1)
+  })
+
+  it('passes the live profile into the coach registration', () => {
+    const wiring = readModuleSource(__dirname, '../lifecycle/live-coach-wiring').text
+    expect(wiring).toContain('signedIn: () => authStatus().signedIn')
+    expect(wiring).not.toContain('signedIn: () => requireAuth()')
   })
 })
