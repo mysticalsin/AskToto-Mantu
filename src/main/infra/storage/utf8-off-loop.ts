@@ -7,23 +7,22 @@ const CHUNK = 8_192
 const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
 
-let chunkAt = 0
-
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
-  const note = (globalThis as { __metisChunk?: (spent: number) => void }).__metisChunk
-  if (chunkAt !== 0 && note) note(now - chunkAt)
-  chunkAt = 0
-  const arm = (resolve: () => void): void => {
-    chunkAt = performance.now()
-    resolve()
-  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(arm, 0, resolve))
+    return new Promise((resolve) => setTimeout(resolve, 0))
   }
-  return new Promise((resolve) => setImmediate(arm, resolve))
+  return new Promise((resolve) => setImmediate(resolve))
+}
+
+function noteSlow(label: string, started: number): void {
+  const spent = performance.now() - started
+  if (spent < 5) return
+  const sink = (globalThis as { __metisSlow?: string[] }).__metisSlow
+  if (!sink || sink.length >= 8) return
+  sink.push(`${label} ${spent.toFixed(1)}`)
 }
 
 function yieldNow(): Promise<void> {
@@ -88,7 +87,9 @@ function recall(text: string): Remembered | undefined {
   for (let index = piecesOf.length - 1; index >= 0; index--) {
     const candidate = piecesOf[index].text
     if (candidate.length !== text.length) continue
+    const eqStarted = performance.now()
     if (candidate === text) {
+      noteSlow(`eq:${text.length}`, eqStarted)
       rem = piecesOf[index].rem
       break
     }
@@ -229,15 +230,19 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
   const flat: string[] = []
   for (const part of parts) {
     if (part.length === 0) continue
+    const piecesStarted = performance.now()
     const nested = flatPieces(part)
+    noteSlow(`flatPieces:${part.length}`, piecesStarted)
     const pieces = nested ?? [part]
     for (const piece of pieces) {
       if (piece.length === 0) continue
       if (piece.length <= CHUNK) flat.push(piece)
       else {
         for (let index = 0; index < piece.length; ) {
+          const sliceStarted = performance.now()
           const end = textEnd(piece, index)
           flat.push(piece.slice(index, end))
+          noteSlow(`slice:${piece.length}`, sliceStarted)
           index = end
           if (flat.length % 8 === 0) await yieldNow()
         }
@@ -249,7 +254,9 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
   while (level.length > 1) {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
+      const addStarted = performance.now()
       next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
+      noteSlow(`add:${level[index].length}`, addStarted)
       if (next.length % 16 === 0) await yieldNow()
     }
     level = next

@@ -335,20 +335,8 @@ describe.skipIf(budgetChild)('speech budget process', () => {
 
 describe.skipIf(!budgetChild)('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
-    const chunkSites: { ms: number; at: string }[] = []
-    ;(globalThis as { __metisChunk?: (spent: number) => void }).__metisChunk = (spent) => {
-      if (spent < 8 || spent > 80) return
-      const at = (new Error().stack ?? '')
-        .split('\n')
-        .slice(2, 5)
-        .map((line) => line.trim())
-        .join(' ')
-      chunkSites.push({ ms: Math.round(spent * 10) / 10, at })
-      if (chunkSites.length > 24) {
-        chunkSites.sort((a, b) => b.ms - a.ms)
-        chunkSites.length = 8
-      }
-    }
+    const slowTurns: string[] = []
+    ;(globalThis as { __metisSlow?: string[] }).__metisSlow = slowTurns
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
     const delay = monitorEventLoopDelay({ resolution: 1 })
     let stopTurns: (() => Promise<ApplicationTurns>) | undefined
@@ -557,7 +545,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
         eventLoopWallMaxMs: applicationTurns.maxWallMs,
         eventLoopGcMaxMs: applicationTurns.maxGcMs,
         eventLoopP99Ms: delay.percentile(99) / 1e6,
-        chunkSites: chunkSites.sort((a, b) => b.ms - a.ms).slice(0, 6)
+        slowTurns: slowTurns.slice(0, 8)
       }
       // G07 budget. Application turns must stay within 15ms. The histogram also counts
       // stop-the-world GC, which a scavenge of this fixture exceeds on a loaded runner.
@@ -574,7 +562,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       if (report)
         writeFileSync(report, JSON.stringify({ schema: 2, workloadOnly: true, measurements }) + '\n', { mode: 0o600 })
     } finally {
-      delete (globalThis as { __metisChunk?: (spent: number) => void }).__metisChunk
+      delete (globalThis as { __metisSlow?: string[] }).__metisSlow
       await stopTurns?.()
       delay.disable()
       await rm(folder, { recursive: true, force: true })
