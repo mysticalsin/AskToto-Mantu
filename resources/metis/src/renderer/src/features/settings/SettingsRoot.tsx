@@ -391,7 +391,7 @@ export function Settings({
                       This is how the overlay bar will look.
                     </span>
                   </div>
-                  <div className="mt-3 px-1">
+                  <div className="settings-appearance-body mt-3 px-1">
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                       How Métis rests
                     </p>

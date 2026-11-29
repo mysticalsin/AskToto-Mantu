@@ -8,6 +8,13 @@ import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
 const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
 
+/** A duration plain scalar. Anything that is not a finite number is `0`, so a break
+ *  in the value cannot open another YAML line. */
+function yamlDuration(value: number): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '0'
+  return String(value)
+}
+
 /** Full local-clock offset, so floor(value/1000) is h*3600+m*60+s. No spaces: the reader rejects them. */
 function fullOffsetMs(t: number): number {
   const date = new Date(t)
@@ -15,7 +22,10 @@ function fullOffsetMs(t: number): number {
 }
 
 function offsetFrontmatter(lines: readonly { t: number }[]): string[] {
+  if (lines.length === 0) return []
   const offsets = lines.map((line) => fullOffsetMs(line.t))
+  // A non-finite timestamp becomes NaN in the array and would be stored in the meeting file.
+  if (offsets.some((ms) => !Number.isSafeInteger(ms))) return []
   return offsets.some((ms) => ms % 1000 !== 0) ? [`offset_ms: [${offsets.join(',')}]`] : []
 }
 
@@ -61,6 +71,8 @@ export function buildMeetingSaveDocument(input: {
   marks?: readonly MeetingMark[]
 }): string {
   const { meeting: m, title, mode, started, durationMin, participants, tags, summaryOnly, transcript } = input
+  const minutes = yamlDuration(durationMin)
+  const measuredMs = measuredDurationMs(m.durationMs)
   const savedMode = classifyMeetingMode({ mode, title }).mode
   const frontmatter = [
     '---',
@@ -71,8 +83,8 @@ export function buildMeetingSaveDocument(input: {
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
     `participants: [${participants.join(', ')}]`,
-    `duration_min: ${durationMin}`,
-    ...(measuredDurationMs(m.durationMs) !== undefined ? [`duration_ms: ${measuredDurationMs(m.durationMs)}`] : []),
+    `duration_min: ${minutes}`,
+    ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
     ...offsetFrontmatter(summaryOnly ? [] : m.lines),
     `lines: ${summaryOnly ? 0 : m.lines.length}`,
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
@@ -87,7 +99,7 @@ export function buildMeetingSaveDocument(input: {
   const recap = m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap
   return (
     frontmatter +
-    `# ${title}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${durationMin} min · Métis_\n\n` +
+    `# ${title}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${minutes} min · Métis_\n\n` +
     (recap ? `## Notes & follow-ups\n\n${recap}\n\n` : '') +
     marksSection(input.marks ?? [], summaryOnly) +
     (summaryOnly
