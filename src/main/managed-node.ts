@@ -166,8 +166,7 @@ export function promoteManagedNodeExtract(tmpDir: string, destRoot: string): voi
 /** OS `tar` / Windows `tar.exe` — never a user-installed Node, Git, or npm. */
 export function extractManagedNodeArchiveArgs(archivePath: string, dest: string): { command: string; args: string[] } {
   if (archivePath.endsWith('.zip')) {
-    const tar =
-      process.platform === 'win32' ? windowsUnderRoot(['System32', 'tar.exe']) : 'tar'
+    const tar = process.platform === 'win32' ? windowsUnderRoot(['System32', 'tar.exe']) : 'tar'
     return { command: tar, args: ['-xf', archivePath, '-C', dest] }
   }
   return { command: 'tar', args: ['-xzf', archivePath, '-C', dest, '--strip-components=1'] }

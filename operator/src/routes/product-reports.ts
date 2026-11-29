@@ -2,7 +2,11 @@
  * Desktop bug and feature reports. Stores only the fields an admin should read.
  * Payloads that carry meeting content or credentials are refused.
  */
-import { buildProductReport, type ProductReportDiagnostic, type ProductReportKind } from '../../../src/shared/product-report'
+import {
+  buildProductReport,
+  type ProductReportDiagnostic,
+  type ProductReportKind
+} from '../../../src/shared/product-report'
 import { json } from '../http'
 import type { OperatorStore } from '../store'
 

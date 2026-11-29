@@ -15,7 +15,8 @@ export function crashDialogButtons(decision: 'restart' | 'fallback'): {
       buttons: ['Continue'],
       defaultId: 0,
       cancelId: 0,
-      detail: 'A crash report was saved to your Métis data folder. Métis will stay open and will not relaunch again this minute.'
+      detail:
+        'A crash report was saved to your Métis data folder. Métis will stay open and will not relaunch again this minute.'
     }
   }
   return {
@@ -52,7 +53,7 @@ export function buildCrashPayload(input: {
     os: input.os,
     errorName: input.errorName,
     stack: input.stack,
-    delivered: input.intakeOk === true,
+    delivered: input.intakeOk === true
   }
 }
 

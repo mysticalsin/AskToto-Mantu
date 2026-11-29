@@ -1,4 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  startTransition
+} from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
 import { OnboardingV2 } from './components/OnboardingExperience'
@@ -3889,7 +3900,9 @@ export function App(): JSX.Element {
     return (
       <div ref={setRoot} {...windowDrag} className="flex w-full flex-col gap-2 p-1.5">
         <Panel>
-          <Suspense fallback={<AgentStatus kind="loading" size="hero" />}><LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} /></Suspense>
+          <Suspense fallback={<AgentStatus kind="loading" size="hero" />}>
+            <LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} />
+          </Suspense>
         </Panel>
       </div>
     )
@@ -3912,13 +3925,15 @@ export function App(): JSX.Element {
     }
     return (
       <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <Suspense fallback={<AgentStatus kind="loading" size="hero" />}><SignInWall
-          status={status}
-          onSignIn={auth.signIn}
-          onOpenSettings={() =>
-            openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
-          }
-        /></Suspense>
+        <Suspense fallback={<AgentStatus kind="loading" size="hero" />}>
+          <SignInWall
+            status={status}
+            onSignIn={auth.signIn}
+            onOpenSettings={() =>
+              openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
+            }
+          />
+        </Suspense>
       </div>
     )
   }

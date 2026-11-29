@@ -37,7 +37,12 @@ import {
 const graph = {
   nodes: [
     { id: 'bnp_note', label: 'BNP Paribas RFP', file_type: 'document', source_file: '/notes/2026-06-01_bnp.md' },
-    { id: 'owens_note', label: 'Owens-Corning extension', file_type: 'document', source_file: '/notes/2026-06-02_owens.md' },
+    {
+      id: 'owens_note',
+      label: 'Owens-Corning extension',
+      file_type: 'document',
+      source_file: '/notes/2026-06-02_owens.md'
+    },
     { id: 'tony', label: 'Metis Maintainers', file_type: 'concept', source_file: '/notes/2026-06-01_bnp.md' },
     { id: 'cyber', label: 'Mantu cybersecurity team', file_type: 'concept', source_file: '/notes/2026-06-02_owens.md' },
     { id: 'lonely', label: 'Unrelated topic', file_type: 'concept', source_file: '/notes/2026-06-09_other.md' }
@@ -182,7 +187,6 @@ describe('pickBackend — an explicit engine pick never falls through to another
     expect(await pickBackend()).toEqual({ backend: 'claude', apiKey: 'sk-ant' })
   })
 })
-
 
 // MQA-170 — "purge the CLEARTEXT graph" has to clear everything Metis's runner wrote under
 // userData/graph, not just the two filenames the app itself names. resources/graphify_runner.py chdirs
