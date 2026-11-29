@@ -21,6 +21,7 @@ import {
 } from './listen-notes'
 import { cloudTrackListeners } from './listen-cloud-track'
 import { onCloudTrack } from './listen-queue-policy'
+import { releaseAdmittedQueue } from './listen-admitted-queue'
 import { loadParakeet, whisperFallbackGate } from './listen-engine-fallback'
 import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
@@ -232,6 +233,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         stopDrainRef.current = null
       }
       queue.current = []
+      releaseAdmittedQueue(queue)
       clearProvisional() // drop the in-flight "…" and forget its ref
       const kept = linesRef.current.filter((line) => line.provisional !== true)
       if (kept.length !== linesRef.current.length) {

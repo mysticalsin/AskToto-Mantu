@@ -37,6 +37,16 @@ import {
   trimQueue
 } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
+import {
+  admittedOverflow,
+  drainAdmittedOverflow,
+  noteAdmittedWindow,
+  offerParkedWindow,
+  publishAdmittedPlaceholder,
+  refillAdmittedLive,
+  syncAdmittedEpoch,
+  waitingBeyondInFlight
+} from './listen-admitted-queue'
 // ASR quality (1B.2a) — ~3.2 min of audio; drop oldest under backpressure if the model is slow/failed to
 // load. Bumped from 24 (a small headroom increase, still bounded memory: ≤6s * 16kHz mono Float32Arrays,
 // worst case ~12 MB total) since trimQueue below can now spend a LITTLE more room protecting the newest
@@ -197,9 +207,19 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       })
   }
 
+  const showNewestWaiting = (): boolean => {
+    const admitted = syncAdmittedEpoch(queue, sessionEpochRef.current)
+    if (!waitingBeyondInFlight(queue, queue.current.length) || !admitted.newest) return false
+    publishAdmittedPlaceholder(getHost().linesRef, getHost().setLines, getHost().provisionalRef, admitted.newest)
+    return true
+  }
+
   const pump = (): void => {
     if (engineRef.current === 'cloud') {
       // Live cloud WS: drain capture queue into main-side Nova/Soniox PCM stream (no local decode).
+      // Parked admitted windows are the tail of the same capture order, so they join before the walk.
+      syncAdmittedEpoch(queue, sessionEpochRef.current)
+      if (readyNow()) drainAdmittedOverflow(queue.current, admittedOverflow(queue))
       if (!readyNow() || queue.current.length === 0) return
       const held = themDegradedRef ? cloudHold(themDegradedRef) : new Set<string>()
       let job: LiveAudioWindow | undefined
@@ -230,16 +250,17 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     }
 
     if (themDegradedRef) dropHeldCloudAudio(queue.current, themDegradedRef)
+    syncAdmittedEpoch(queue, sessionEpochRef.current)
+    refillAdmittedLive(queue.current, admittedOverflow(queue), MAX_QUEUE)
     if (!readyNow() || busy.current || queue.current.length === 0) return
     const job = nextJob(queue.current) as LiveAudioWindow
     if (!job) return
     busy.current = true
     // Epoch at dequeue stops a late decode from writing into the next meeting (MQA-157).
     const jobEpoch = sessionEpochRef.current
-    // ASR quality (1B.2b) — show the "…" placeholder for this speaker the instant decode actually BEGINS
-    // (not merely queued), so its timing matches when real speech was captured rather than however long
-    // it sat behind a backlog.
-    beginProvisional(job.speaker)
+    // The in-flight window keeps the decode-start placeholder. Newer admitted windows already waiting
+    // keep the line on the newest admission instead, so a slow decode cannot hide the latest speech.
+    if (!showNewestWaiting()) beginProvisional(job.speaker)
     if (engineRef.current === 'parakeet') {
       // Parakeet runs in the MAIN process (native addon): hand the window over IPC, get text back. Each window
       // is retried once; if it still fails only that window is lost and the session stays on Parakeet (the
@@ -448,23 +469,40 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         }
       }
       const speakerHeld = themDegradedRef ? cloudHold(themDegradedRef).has(sp) : false
-      offerWindow(
+      const admitted = syncAdmittedEpoch(queue, sessionEpochRef.current)
+      noteAdmittedWindow(admitted, sp, Date.now(), audio)
+      const parked = admittedOverflow<LiveAudioWindow>(queue)
+      offerParkedWindow(
         queue.current,
+        parked,
         { audio, speaker: sp, partial, startedAt },
-        (engineRef.current === 'cloud' && !readyNow()) || speakerHeld
+        (engineRef.current === 'cloud' && !readyNow()) || speakerHeld,
+        MAX_QUEUE,
+        offerWindow
       )
+      if (
+        busy.current &&
+        waitingBeyondInFlight(queue, queue.current.length) &&
+        admitted.newest
+      ) {
+        publishAdmittedPlaceholder(getHost().linesRef, getHost().setLines, getHost().provisionalRef, admitted.newest)
+      }
       if (queue.current.length > MAX_QUEUE) {
         const before = queue.current.length
         // bound memory; drop oldest, but never the newest window of either speaker — see trimQueue.
         queue.current = trimQueue(queue.current, MAX_QUEUE)
         const dropped = before - queue.current.length
-        // Backpressure: transcription is falling behind capture, so audio windows are being lost (corrupts
-        // the recap). Logged rather than silently swallowed so it's diagnosable instead of an invisible gap.
-        console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
-        // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
-        // clobber a more specific note already showing (offline, device-lost, them-silent).
-        const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
-        setState((s) => (s.error == null ? { ...s, error: note } : s))
+        // Parking an admitted window is not a drop. The gap note is only true once trim actually
+        // shortens the live queue (silence and below-gate audio still take this path).
+        if (dropped > 0) {
+          // Backpressure: transcription is falling behind capture, so audio windows are being lost (corrupts
+          // the recap). Logged rather than silently swallowed so it's diagnosable instead of an invisible gap.
+          console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
+          // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
+          // clobber a more specific note already showing (offline, device-lost, them-silent).
+          const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
+          setState((s) => (s.error == null ? { ...s, error: note } : s))
+        }
       }
       pump()
     }
