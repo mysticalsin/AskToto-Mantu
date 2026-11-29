@@ -443,15 +443,15 @@ async function sealEnvelopeOffLoop(
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const parts: Buffer[] = []
   const pieces = flatPieces(content) ?? [content]
-  for (const piece of pieces) {
-    for (let offset = 0; offset < piece.length; ) {
-      const end = Math.min(piece.length, offset + 32_768)
-      const started = performance.now()
-      parts.push(cipher.update(piece.slice(offset, end), 'utf8'))
-      if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5) console.log('seal-turn', (performance.now() - started).toFixed(1), end - offset)
-      offset = end
-      await yieldNow()
-    }
+  let pending = ''
+  for (let index = 0; index < pieces.length; index++) {
+    pending += pieces[index]
+    if (pending.length < 32_768 && index !== pieces.length - 1) continue
+    const started = performance.now()
+    parts.push(cipher.update(pending, 'utf8'))
+    if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5) console.log('seal-turn', (performance.now() - started).toFixed(1), pending.length)
+    pending = ''
+    await yieldNow()
   }
   const finalStarted = performance.now()
   parts.push(cipher.final())
