@@ -14,6 +14,7 @@ import {
   Timer
 } from 'lucide-react'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
+import { HISTORY_LABEL } from '@shared/meeting-labels'
 import type { BrainStructureView } from '@shared/brain-structure'
 import {
   brainLineAfterAction,
@@ -426,7 +427,7 @@ export function IntelligenceTab({
             disabled={!onOpenHistory}
             className="no-drag cl-focus mt-1 flex items-center justify-center gap-1.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50"
           >
-            Open full history
+            {HISTORY_LABEL}
           </button>
         </div>
       </Section>

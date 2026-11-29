@@ -156,7 +156,7 @@ describe('right-edge dock', () => {
     expect(markup).toContain('aria-label="Mantu Intelligence"')
     expect(markup).toContain('aria-label="Find similar past deals"')
     expect(markup).toContain('aria-label="Open settings"')
-    expect(markup).toContain('aria-label="Open History"')
+    expect(markup).toContain('aria-label="History"')
     expect(markup).toContain('History')
   })
 
@@ -240,9 +240,9 @@ describe('right-edge dock', () => {
     expect(live).toContain('>1:05</span>')
     expect(live).toContain('data-right-edge-status="Listening"')
     expect(live).toContain('aria-label="Pause meeting"')
-    expect(live).toContain('aria-label="Stop meeting"')
+    expect(live).toContain('aria-label="End meeting &amp; get summary"')
     expect(live).toContain('aria-label="Show transcript"')
-    expect(live).not.toContain('aria-label="Open History"')
+    expect(live).not.toContain('aria-label="History"')
 
     const paused = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -487,7 +487,7 @@ describe('right-edge dock', () => {
     expect(sidecar).toContain('aria-label={label}')
     expect(sidecar).toContain('liveNotice?: string | null')
     expect(sidecar).toContain('{liveNotice ?')
-    expect(sidecar).toContain('aria-label="Open History"')
+    expect(sidecar).toContain('aria-label={HISTORY_LABEL}')
     expect(sidecar.indexOf('right-edge-sidecar__body')).toBeLessThan(sidecar.indexOf('right-edge-sidecar__actions'))
     expect(sidecar.indexOf('right-edge-sidecar__actions')).toBeLessThan(sidecar.indexOf('right-edge-sidecar__composer'))
     expect(css).toMatch(/\.right-edge-sidecar__drawer \{[\s\S]*?border-radius:\s*16px/)

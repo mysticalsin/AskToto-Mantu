@@ -438,7 +438,7 @@ export function createOnboardingFlows(ctx) {
       'Open settings',
       'Mantu Intelligence',
       'Start listening',
-      'Open History'
+      'History'
     ]
     const actualActions = new Set(layout?.actions.map((action) => action.label))
     const actionTopSpread = layout
@@ -554,7 +554,7 @@ export function createOnboardingFlows(ctx) {
       'Mantu Intelligence',
       'Find similar past deals',
       'Open settings',
-      'Open History'
+      'History'
     ]) {
       await ctx.win.getByRole('button', { name: label }).waitFor({ state: 'visible', timeout: 8_000 })
     }

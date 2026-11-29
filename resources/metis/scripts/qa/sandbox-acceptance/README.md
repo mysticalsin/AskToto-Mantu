@@ -90,7 +90,7 @@ the preload requires). No QA-only hook is needed in app source.
 | Step | Evidence (never a placeholder) |
 |---|---|
 | `launch-and-renderer-ready` | child pid; `app.renderer.ready` and `qa.capture.file_source` records in the profile's `audit.log`; CDP page exposing `window.toto` |
-| `meeting-live` | "Stop and end meeting" control visible after the Start click |
+| `meeting-live` | "End meeting & get summary" control visible after the Start click |
 | `transcript-observed` | an `.autosave-draft-*.md` appears in the sandbox meetings folder (the renderer writes it every 60 s once it holds transcript lines). NOT_SUPPORTED with the reason for `--audio tone` |
 | `stop-and-save` | a new saved meeting `.md` (not README/index/draft/note) in the sandbox meetings folder, its size, seconds to save |
 | `review-opens-meeting` | `recallList()` lists it and `recallRead()` decodes it (line count only; `recallOpen` is not used because it hands the file to the OS) |
