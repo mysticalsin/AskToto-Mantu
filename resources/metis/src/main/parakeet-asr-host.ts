@@ -27,6 +27,8 @@ const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
  */
 const HEAD_TRIM_MIN_SAMPLES = Math.round(SAMPLE_RATE * 2.5)
 const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
+/** Blank-step bias from the synthetic bench. Greedy stays; beam and edge overlap measured worse. */
+export const PARAKEET_BLANK_PENALTY = 0.5
 
 /** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
 export function parakeetThreadCount(cpuCount: number = cpus().length): number {
@@ -130,7 +132,8 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         modelType: 'nemo_transducer',
         debug: 0
       },
-      decodingMethod: 'greedy_search'
+      decodingMethod: 'greedy_search',
+      blankPenalty: PARAKEET_BLANK_PENALTY
     })
     recognizerKey = key
     return recognizer
