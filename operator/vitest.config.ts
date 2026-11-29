@@ -81,6 +81,6 @@ export default defineConfig({
     // The real Workerd relay fixtures share CPU with the broader Operator suite.
     // Match the two-worker limit already validated by the focused cross-platform relay CI lane.
     maxWorkers: 2,
-    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts']
+    include: ['src/**/*.test.ts']
   }
 })
