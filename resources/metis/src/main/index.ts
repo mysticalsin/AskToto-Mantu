@@ -784,7 +784,7 @@ import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-
 import {
   parakeetModelReady,
   ensureParakeetModel,
-  parakeetTranscribe,
+  parakeetTranscribe, importParakeetLanguage,
   parakeetRelease,
   peekParakeetHostFault,
   killParakeetHostForQuit
@@ -2195,7 +2195,7 @@ function initializeImportJobs(): void {
       const engine = getSettings().asrEngine
       if (engine === 'parakeet') {
         await ensureParakeetModel()
-        return parakeetTranscribe(samples)
+        return parakeetTranscribe(samples, importParakeetLanguage(opts?.language))
       }
       // 'whisper' and 'apple' both route to the bundled Whisper transcriber for imports. Apple's
       // SFSpeechRecognizer sidecar (apple-speech.ts) is a per-call, lazily-spawned, macOS-only process

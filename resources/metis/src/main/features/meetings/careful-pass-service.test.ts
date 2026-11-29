@@ -717,6 +717,22 @@ describe('careful pass service', () => {
     expect(h.purged).toEqual([])
   })
 
+  it('passes the saved meeting language into every redecode window', async () => {
+    const seen: Array<string | null | undefined> = []
+    const h = harness()
+    h.deps.meetingLanguage = async () => 'French'
+    h.deps.transcribe = async (_samples, language) => {
+      seen.push(language)
+      h.state.decodes += 1
+      return `improved ${h.state.decodes}`
+    }
+    const service = createCarefulPassService(h.deps)
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((language) => language === 'French')).toBe(true)
+  })
+
   it('keeps the audio when the meeting write throws', async () => {
     const h = harness()
     h.deps.writeLines = async () => {

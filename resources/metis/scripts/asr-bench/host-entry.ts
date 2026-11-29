@@ -5,6 +5,7 @@
  */
 import { EventEmitter } from 'node:events'
 import { join } from 'node:path'
+import { resolveFrenchLanguageHint } from '../../src/shared/asr-decode-bias'
 import { applyTermCorrector, BUILTIN_TERMS, compileTermCorrector } from '../../src/shared/asr-term-corrector'
 import { collapseRepeatedPhrase, isNonSpeechLine } from '../../src/shared/transcript-filter'
 import { isSilentChunk } from '../../src/main/silence-gate'
@@ -81,16 +82,18 @@ function clean(text: string): string {
 }
 
 export async function warmup(modelDir: string): Promise<void> {
-  await host().request({ type: 'warmup', files: modelFiles(modelDir) })
+  await host().request({ type: 'warmup', files: modelFiles(modelDir), vocabulary: [...BUILTIN_TERMS] })
 }
 
 export async function transcribePcm(
   samples: Float32Array,
-  modelDir: string
+  modelDir: string,
+  language?: string
 ): Promise<{ text: string; windows: number }> {
   if (!(samples instanceof Float32Array)) throw new Error('ASR bench audio must be Float32 PCM.')
   const files = modelFiles(modelDir)
   const vocabulary = [...BUILTIN_TERMS]
+  const hint = resolveFrenchLanguageHint({ session: language, detected: language })
   let windows = 0
   const result = await runCarefulPass({
     pcm: samples,
@@ -105,7 +108,8 @@ export async function transcribePcm(
         type: 'transcribe',
         files,
         pcm: audio.buffer,
-        vocabulary
+        vocabulary,
+        ...(hint ? { language: hint } : {})
       })
       return clean(text)
     },

@@ -43,8 +43,11 @@ describe('standalone dictation capture is independent of meetings, Listen, the c
     expect(code('./capture-host')).not.toMatch(/getUserMedia|AudioContext/)
   })
 
-  it('standalone wiring asks the recognizer for the dictation lane', () => {
-    expect(code('./standalone-wiring')).toMatch(/priority:\s*'dictation'/)
+  it('standalone wiring asks the recognizer for the dictation lane and a French hint', () => {
+    const text = code('./standalone-wiring')
+    expect(text).toMatch(/priority:\s*'dictation'/)
+    expect(text).toMatch(/resolveFrenchLanguageHint/)
+    expect(text).not.toMatch(/console\.|mainLog\.info|mainLog\.debug/)
   })
 
   it('pre-decode stays off disk, off the network and out of Electron', () => {

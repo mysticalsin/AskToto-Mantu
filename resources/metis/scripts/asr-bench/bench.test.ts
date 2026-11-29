@@ -11,7 +11,8 @@ import { characterErrorRate, normalizeTranscript, wordConfusions, wordErrorRate 
 import { createSpeakerClusterer } from '../../src/main/speaker-cluster'
 import { aaSpread, assertReportHasNoHome, buildReport, percentile, renderMarkdown, scoreClip } from './report.mjs'
 import { clusterLabels, diarizationErrorRate, fixtureDiarization } from './diarize.mjs'
-import { decodeOpus, formatSpread, loadManifest, runBench, withTimeout } from './run.mjs'
+import { benchFrenchHint } from './french-hint.mjs'
+import { decodeOpus, formatSpread, loadManifest, runBench, selectClips, withTimeout } from './run.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SAMPLE_COUNT = 16_000
@@ -268,6 +269,24 @@ describe('asr bench scoring', () => {
     const clips = readFileSync(join(here, 'clips.mjs'), 'utf8')
     expect(clips).not.toMatch(/gmail|outlook|linkedin|@mantu\.com/i)
     expect(source).not.toMatch(/fetch\(|http:|https:/)
+    expect(benchFrenchHint('fr-fr-jargon')).toBe('fr')
+    expect(benchFrenchHint('en-us-jargon')).toBeUndefined()
+    expect(benchFrenchHint('mixed-en-fr')).toBeUndefined()
+    expect(benchFrenchHint(undefined)).toBeUndefined()
+    expect(benchFrenchHint('fr-' + 'x'.repeat(80))).toBeUndefined()
+    const subset = [
+      { id: 'fr-fr-jargon', category: 'jargon', smoke: false },
+      { id: 'en-us-jargon', category: 'jargon', smoke: false },
+      { id: 'clean-fr-1', category: 'clean-fr', smoke: true },
+      { id: 'mixed-en-fr', category: 'code-switch', smoke: true }
+    ]
+    expect(selectClips(subset, { matches: ['jargon', 'clean-fr'] }).map((clip) => clip.id)).toEqual([
+      'fr-fr-jargon',
+      'en-us-jargon',
+      'clean-fr-1'
+    ])
+    expect(selectClips(subset, { smokeOnly: true }).map((clip) => clip.id)).toEqual(['clean-fr-1', 'mixed-en-fr'])
+    expect(selectClips(subset, {}).map((clip) => clip.id)).toHaveLength(4)
   })
 })
 

@@ -407,6 +407,28 @@ describe('decode pump partial windows and echo captions', () => {
     expect(host.commitLine).not.toHaveBeenCalled()
     expect(host.parakeetFailures.current).toBeGreaterThan(0)
   })
+
+  it('passes French on a live window and keeps an English pin or a junk detection unhinted', async () => {
+    const host = livePumpHost('parakeet')
+    host.asrLanguageRef = { current: 'fr-CA' }
+    host.pinnedLangRef = { current: null }
+    const audio = Float32Array.from([0.2, 0.2, 0.2])
+    const parakeetFeed = vi.fn(async () => 'bonjour')
+    ;(globalThis as { window?: unknown }).window = { toto: { parakeetFeed } }
+    const decode = createListenDecodePump(() => host)
+    host.queue.current.push({ audio, speaker: 'them', partial: false, startedAt: 44 })
+    decode.pump()
+    await vi.waitFor(() => expect(host.busy.current).toBe(false))
+    expect(parakeetFeed).toHaveBeenCalledWith(audio, 'them', 44, false, 'fr')
+
+    parakeetFeed.mockClear()
+    host.asrLanguageRef.current = 'en'
+    host.pinnedLangRef.current = 'fr\nno'
+    host.queue.current.push({ audio, speaker: 'you', partial: true, startedAt: 45 })
+    decode.pump()
+    await vi.waitFor(() => expect(parakeetFeed).toHaveBeenCalled())
+    expect(parakeetFeed).toHaveBeenCalledWith(audio, 'you', 45, true)
+  })
 })
 
 describe('stop controller pause and broker flush', () => {

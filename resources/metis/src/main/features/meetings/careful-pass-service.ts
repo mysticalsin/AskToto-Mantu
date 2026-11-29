@@ -38,7 +38,9 @@ export interface CarefulPassServiceDeps {
   readMeeting(file: string): Promise<{ ok: true; lines: TranscriptLine[] } | { ok: false }>
   writeLines(file: string, lines: TranscriptLine[]): Promise<boolean>
   /** One window of 16 kHz mono PCM in, text out (empty for no speech). Throws on a failed decode. */
-  transcribe(samples: Float32Array): Promise<string>
+  transcribe(samples: Float32Array, meetingLanguage?: string | null): Promise<string>
+  /** Saved meeting language for this redecode. A throw means the language is unknown. */
+  meetingLanguage?(file: string): Promise<string | null>
   /** Drops non-speech captions and repetition loops and applies the vocabulary corrector. Empty means "no text". */
   clean(text: string): string
   modelReady(): Promise<boolean>
@@ -122,6 +124,15 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
     let failedWindows = 0
     let decoded = 0
     job.controller = new AbortController()
+    let meetingLanguage: string | null = null
+    if (deps.meetingLanguage) {
+      try {
+        const value = await deps.meetingLanguage(job.file)
+        meetingLanguage = typeof value === 'string' && value.trim() ? value.trim() : null
+      } catch {
+        meetingLanguage = null
+      }
+    }
     for (const channel of ['them', 'you'] as const) {
       for await (const slab of deps.spool.read(job.startedAt, channel, SLAB_SAMPLES)) {
         const result = await runCarefulPass({
@@ -129,7 +140,7 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
           sampleRate: SAMPLE_RATE,
           startMs: slab.startMs,
           transcribe: async (samples) => {
-            const text = deps.clean(await deps.transcribe(samples))
+            const text = deps.clean(await deps.transcribe(samples, meetingLanguage))
             // The window's place in its slab (it is a view onto the slab's own buffer) is the progress.
             const at = (samples.byteOffset >> 2) + samples.length
             job.percent = Math.min(99, Math.floor(((finished + at) / total) * 100))

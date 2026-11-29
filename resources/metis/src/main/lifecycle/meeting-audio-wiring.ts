@@ -1,4 +1,4 @@
-import type { IpcMain } from 'electron'
+import { app, type IpcMain } from 'electron'
 import { meetingAudioBase } from '../features/meetings/meeting-audio-root'
 import { removeMeetingAudioOnQuit } from '../features/meetings/meeting-audio-quit'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
@@ -32,6 +32,7 @@ import {
 import { startMeetingAudioSweep } from '../infra/scheduler/meeting-audio-sweep'
 import { registerMeetingAudioIpc } from '../ipc/meeting-audio-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
+import { carefulFrenchRequest, majorityTranscriptLanguage } from '../french-decode-hint'
 import { parakeetModelReady, parakeetTranscribe } from '../parakeet'
 import type { SettingsObservation } from '../settings-observation'
 
@@ -45,6 +46,24 @@ export interface MeetingAudioWiringDeps {
   currentOwnerKey(): string | null
   audit(record: MeetingAudioAudit): void
   onWillQuit(listener: () => void): void
+}
+
+function sessionLanguage(readSettings: MeetingAudioWiringDeps['readSettings']): string | null {
+  try {
+    const published = readSettings()
+    const value = published?.readable ? published.settings.asrLanguage : null
+    return typeof value === 'string' ? value : null
+  } catch {
+    return null
+  }
+}
+
+function hostLocale(): string | null {
+  try {
+    return app.getLocale()
+  } catch {
+    return null
+  }
 }
 
 const DEFAULT_KEYS: SpoolKeyCustody = {
@@ -92,7 +111,21 @@ export function bootstrapMeetingAudio(
       const folder = meetingsFolder()
       return folder ? writeCrashedMeetingFile(folder, file, lines) : false
     },
-    transcribe: parakeetTranscribe,
+    meetingLanguage: async (file) => {
+      const folder = meetingsFolder()
+      if (!folder) return null
+      const meeting = await readCrashedMeetingFile(folder, file)
+      return meeting.ok ? majorityTranscriptLanguage(meeting.lines) : null
+    },
+    transcribe: (samples, meetingLanguage) =>
+      parakeetTranscribe(
+        samples,
+        carefulFrenchRequest({
+          meetingLanguage,
+          session: sessionLanguage(deps.readSettings),
+          osLocale: hostLocale()
+        })
+      ),
     clean: (text) =>
       !text || isNonSpeechLine(text) ? '' : applyTermCorrector(corrector, collapseRepeatedPhrase(text)),
     modelReady: () => parakeetModelReady(),

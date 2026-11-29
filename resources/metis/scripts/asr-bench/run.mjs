@@ -58,6 +58,22 @@ export function loadManifest(dir) {
   return manifest
 }
 
+/**
+ * Keep every clip, or only those whose category or id prefix is requested.
+ * @param {Array<{ id?: string, category?: string, smoke?: boolean }>} clips
+ * @param {{ smokeOnly?: boolean, matches?: string[] }} [options]
+ */
+export function selectClips(clips, options = {}) {
+  const smokeOnly = options.smokeOnly === true
+  const rawMatches = Array.isArray(options.matches) ? options.matches : []
+  const wanted = rawMatches.filter((item) => typeof item === 'string' && item.length > 0 && item.length <= 64)
+  return clips.filter((clip) => {
+    if (smokeOnly && clip.smoke !== true) return false
+    if (wanted.length === 0) return true
+    return wanted.some((item) => clip.category === item || String(clip.id).startsWith(item))
+  })
+}
+
 export function decodeOpus(file) {
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -159,11 +175,11 @@ export async function runBench({
       embedded.set(clip.id, vector)
     }
     const started = performance.now()
-    const first = await withTimeout(Promise.resolve(transcribe(clip.pcm)), timeoutMs, clip.id)
+    const first = await withTimeout(Promise.resolve(transcribe(clip.pcm, clip)), timeoutMs, clip.id)
     const text = typeof first === 'string' ? first : String(first?.text ?? '')
     rows.push(rowFrom(clip, text, performance.now() - started, clip.pcm))
     if (aa) {
-      const again = await withTimeout(Promise.resolve(transcribe(clip.pcm)), timeoutMs, `${clip.id} repeat`)
+      const again = await withTimeout(Promise.resolve(transcribe(clip.pcm, clip)), timeoutMs, `${clip.id} repeat`)
       const againText = typeof again === 'string' ? again : String(again?.text ?? '')
       second.push(rowFrom(clip, againText, 0, clip.pcm))
     }
@@ -197,8 +213,12 @@ async function main() {
   const outDir = argValue('--out') || process.cwd()
   const smokeOnly = process.argv.includes('--smoke')
   const aa = !process.argv.includes('--no-aa')
+  const matches = []
+  for (let i = 0; i < process.argv.length; i += 1) {
+    if (process.argv[i] === '--match' && typeof process.argv[i + 1] === 'string') matches.push(process.argv[i + 1])
+  }
   const manifest = loadManifest(corpus)
-  const selected = manifest.clips.filter((clip) => (smokeOnly ? clip.smoke === true : true))
+  const selected = selectClips(manifest.clips, { smokeOnly, matches })
   if (selected.length === 0) throw new Error('No clips matched this run.')
   const clips = []
   for (const clip of selected) {
@@ -209,7 +229,7 @@ async function main() {
   const engine = await createEngine(modelDir)
   const { report, spread } = await runBench({
     clips,
-    transcribe: (pcm) => engine.transcribe(pcm),
+    transcribe: (pcm, clip) => engine.transcribe(pcm, clip),
     aa,
     model: modelLabel(modelDir),
     home: homedir()
