@@ -6,11 +6,23 @@ import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
 import { evictOldest } from './bounded-map'
-import { journalCommittedLine, labelCommittedLine, retractCommittedLine } from './meeting-journal-seam'
+import {
+  assembleSavedLines,
+  journalCommittedLine,
+  labelCommittedLine,
+  LIVE_TRANSCRIPT_CAP,
+  retractCommittedLine
+} from './meeting-journal-seam'
 import type { CloudSpeechEvent } from '@shared/cloud-speech'
 import { cloudFinalLineFields } from './cloud-speech-listen'
 import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
 import { classifyTurn } from './listen-question'
+
+/** Next line identity. A repeated millisecond stays unique and strictly after `last`. */
+export function nextLineTimestamp(now: number, last: number): number {
+  if (Number.isFinite(now) && now > last) return now
+  return last + 1
+}
 /** Escapes regex metacharacters so a user-typed correction word can't corrupt the pattern. */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -40,6 +52,11 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   }
   const entityCasingRef: { current: ReturnType<typeof compileEntityCasingCandidates> } = { current: [] }
   const compiledCasingForRef: { current: string[] | undefined } = { current: undefined }
+  let durable: TranscriptLine[] = []
+  const rememberFinal = (line: TranscriptLine, replacedT: number | undefined): void => {
+    const kept = replacedT !== undefined ? durable.filter((item) => item.t !== replacedT) : durable
+    durable = [...kept, line]
+  }
   const syncVocabulary = (
     corrections: { from: string; to: string }[] | undefined,
     entityNames: string[] | undefined
@@ -64,6 +81,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // comment): transcriptToText and save both filter it out. A worker crash clears every provisional line,
   // so a decode that never returns cannot count as content on Stop, New chat, Escape, or quit.
   const beginProvisional = (sp: Speaker): void => {
+    // The placeholder may share Date.now() with a final. A later final bumps only when that t is still kept.
     const t = Date.now()
     provisionalRef.current = { t, speaker: sp }
     const line: TranscriptLine = { speaker: sp, text: '…', t, provisional: true }
@@ -94,17 +112,28 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
   // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
   const attachSpeakerName = (t: number, name: string): void => {
-    const idx = linesRef.current.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
-    if (idx < 0) return
-    const next = linesRef.current.slice()
-    next[idx] = { ...next[idx], name }
+    const patch = (list: TranscriptLine[]): TranscriptLine[] | null => {
+      const idx = list.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
+      if (idx < 0) return null
+      const next = list.slice()
+      next[idx] = { ...next[idx], name }
+      return next
+    }
+    const named = patch(durable)
+    if (named) {
+      durable = named
+      const labeled = named.find((line) => line.t === t)
+      if (labeled) labelCommittedLine(sessionStartedAtRef.current, labeled)
+    }
+    const next = patch(linesRef.current)
+    if (!next) return
     linesRef.current = next
-    labelCommittedLine(sessionStartedAtRef.current, next[idx])
     setLines(next)
   }
   // Operator echo through loopback: drop the line here and in main's ledger.
   const dropCommittedLine = (t: number): void => {
     retractCommittedLine(sessionStartedAtRef.current, t)
+    durable = durable.filter((line) => line.t !== t)
     const next = linesRef.current.filter((line) => line.t !== t)
     linesRef.current = next
     setLines(next)
@@ -162,10 +191,13 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
         ? options.providerLanguage
         : (detectLanguage(corrected).lang ?? undefined)
       const existingSegmentAt = options?.segmentId ? cloudSegmentLinesRef.current.get(options.segmentId) : undefined
+      // Two finals that both stay cannot share t. A placeholder or partial may still use Date.now().
+      const newestFinal = durable.reduce((max, line) => (line.t > max ? line.t : max), Number.NEGATIVE_INFINITY)
+      const freshT = provisional ? Date.now() : nextLineTimestamp(Date.now(), newestFinal)
       const line: TranscriptLine = {
         speaker: speaker || 'you',
         text: corrected,
-        t: existingSegmentAt ?? Date.now(),
+        t: existingSegmentAt ?? freshT,
         ...(name ? { name } : {}),
         ...(lang ? { lang } : {}),
         ...cloudFinalLineFields(options?.speech, corrected),
@@ -179,8 +211,10 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
         return !(l.provisional && l.speaker === line.speaker)
       })
       const next = [...withoutStale, line]
-      linesRef.current = next.slice(-150)
-      setLines(next.slice(-150))
+      if (!provisional) rememberFinal(line, existingSegmentAt)
+      const display = next.slice(-LIVE_TRANSCRIPT_CAP)
+      linesRef.current = display
+      setLines(display)
       if (options?.segmentId) {
         cloudSegmentLinesRef.current.set(options.segmentId, line.t)
         evictOldest(cloudSegmentLinesRef.current, 512)
@@ -203,15 +237,21 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     }
 
   const clear = (): void => {
-    setLines([])
+    durable = []
+    const empty: TranscriptLine[] = []
+    linesRef.current = empty
+    setLines(empty)
     provisionalRef.current = null // wiping the transcript also drops any still-showing placeholder
     themRunRef.current = '' // wiping the transcript also drops any in-progress 'them' question turn
   }
 
-  const text = (): string => {
-    return transcriptToText(linesRef.current)
+  const text = (): string => transcriptToText(durable)
+  const linesForSave = (): TranscriptLine[] => assembleSavedLines(linesRef.current, durable)
+  const getLines = (): TranscriptLine[] => {
+    const saved = linesForSave()
+    const provisionals = linesRef.current.filter((line) => line.provisional === true)
+    return provisionals.length ? [...saved, ...provisionals] : saved
   }
-const getLines = (): TranscriptLine[] => linesRef.current
   const resetSessionState = (): void => {
     themRunRef.current = ''
     repeatRunRef.current = { key: '', speaker: '', count: 0 }
@@ -229,6 +269,7 @@ const getLines = (): TranscriptLine[] => linesRef.current
     clear,
     text,
     getLines,
+    linesForSave,
     resetSessionState
   }
 }

@@ -37,7 +37,7 @@ import {
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
 import { handoffCoachEdge } from './lifecycle/coach-edge-handoff'
@@ -749,6 +749,7 @@ import { applyAmbientScreenContext, composeContextGrants, createManifestCollecto
 import type { ContextGrants } from './features/context-grants'
 import { recoverOrphanDrafts } from './features/meetings/draft-recovery'
 import { writeMeetingOnce } from './features/meetings/save-identity'
+import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint } from './transcript-save-receipts'
 import { bindOverlayShownState } from './lifecycle/overlay-visibility'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
 import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
@@ -8143,10 +8144,8 @@ function registerIpc(): void {
     m.lines = stripProvisionalLines(m.lines)
     // Fingerprint the exact durable payload before legacy timestamp normalization. A repeated payload
     // with startedAt=0 must resume the same receipt and reuse its first normalized identity.
-    const payloadFingerprint = createHash('sha256')
-      .update(JSON.stringify(m) ?? '')
-      .digest('hex')
     const saveAuthGeneration = authSessionGeneration()
+    const payloadFingerprint = transcriptSaveFingerprint(m)
     const liveStartedAt = LiveMeetingStartedAtSchema.safeParse(m.startedAt)
     const saveOwner = liveStartedAt.success
       ? { startedAt: liveStartedAt.data, authGeneration: saveAuthGeneration }
@@ -8167,6 +8166,9 @@ function registerIpc(): void {
         }
         assertSaveAdmission()
         if (receipt.completed.has('complete') && receipt.durablePath !== undefined) return receipt.durablePath
+        if (!receipt.settings) receipt.settings = getSettings()
+        const saveSettings = receipt.settings
+        if (!transcriptAutoSaveAllowsWrite(saveSettings)) throw new Error('Transcript auto-save is off.')
         if (!takeHotPath('save-transcript')) throw new Error('Could not save the transcript.')
         if (receipt.normalizedStartedAt === undefined) {
           // Use the same validity rule as saveMeeting, once per payload receipt. This keeps final save and
@@ -8175,8 +8177,6 @@ function registerIpc(): void {
             m.startedAt && Number.isFinite(m.startedAt) && Math.abs(m.startedAt) <= 8.64e15 ? m.startedAt : Date.now()
         }
         m.startedAt = receipt.normalizedStartedAt
-        if (!receipt.settings) receipt.settings = getSettings()
-        const saveSettings = receipt.settings
         // Persist the saved receipt before effects; retries retain its exact file and stage history.
         receipt.durablePath ??= await writeMeetingOnce(receipt, saveSettings, m, transcriptSaveReceipts, saveOwner)
         await transcriptSaveReceipts.journalIdle()
