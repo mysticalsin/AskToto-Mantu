@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { resolveOperatorBaseUrl } from '@shared/operator'
 import { getSettings } from '../store'
 import type { QuitTrace } from './quit-trace'
-import { countCrashLogs, crashDialogButtons, decideCrashRestart, deliverCrashReport } from './crash-fallback'
+import { crashDialogButtons, decideCrashRestart, deliverCrashReport } from './crash-fallback'
 
 type FatalKind = 'uncaughtException' | 'unhandledRejection'
 type FatalDialogOptions = {
@@ -32,7 +32,7 @@ export function createFatalHandler(deps: {
 
   async function showFatalDialog(traceDuringQuit: boolean): Promise<void> {
     try {
-      const crashes = await crashCount(deps.crashesInWindow)
+      const crashes = crashCountSync(deps.crashesInWindow)
       const decision = decideCrashRestart({ crashesInWindow: crashes })
       const choice = crashDialogButtons(decision)
       const dialogOpts: FatalDialogOptions = {
@@ -89,11 +89,17 @@ export function createFatalHandler(deps: {
   return { onFatal }
 }
 
-async function crashCount(given: number | (() => number | Promise<number>) | undefined): Promise<number> {
-  if (typeof given === 'function') return given()
+function crashCountSync(given: number | (() => number | Promise<number>) | undefined): number {
+  if (typeof given === 'function') {
+    try {
+      const value = given()
+      return typeof value === 'number' ? value : 1
+    } catch {
+      return 1
+    }
+  }
   if (typeof given === 'number') return given
-  if (typeof app?.getPath !== 'function') return 1
-  return countCrashLogs(app.getPath('userData'))
+  return 1
 }
 
 function readAppVersion(given: string | (() => string) | undefined): string {
