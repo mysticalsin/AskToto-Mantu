@@ -1,7 +1,7 @@
 /**
  * The Métis Coach edge window. The overlay publishes the coach's view; only a coach that is switched on has a window
  * at all. The edge window may open or shut itself and send back the fixed set of taps, nothing else. Bounds come from
- * the display's right edge, and screen-capture protection follows the same setting as every other window.
+ * the display's right edge. The coach window stays out of screen capture unless the dev hatch is set.
  */
 import { BrowserWindow, screen, type IpcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'node:path'
@@ -39,8 +39,8 @@ export function revokeCoachSurface(): void {
   tearDown?.()
 }
 
-/** Same decision as the overlay's: the dev-only escape hatch aside, the person's Hide-from-capture setting. */
-const coachCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
+/** On unless the dev hatch is set, so a QA screenshot can include the coach window. */
+const coachCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP')
 
 /** A usable open height, or undefined so the window falls back to the default card. */
 const acceptedHeight = (payload: unknown): number | undefined => {
@@ -163,7 +163,7 @@ export function registerCoachEdgeIpc(deps: {
       latest = payload
       const win = ensure()
       if (!win) return
-      // Every publish re-asserts capture protection, so the edge window follows the setting within a render.
+      // Every publish re-asserts capture protection. It stays on unless the dev hatch is set.
       win.setContentProtection(coachCpOn())
       if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, payload)
       return

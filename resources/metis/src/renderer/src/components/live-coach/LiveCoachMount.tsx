@@ -14,9 +14,6 @@ export interface LiveCoachMountProps {
   /** Stop was initiated: `listening` stays true while the last audio drains, the coach hides at once. */
   stopping: boolean
   minimized: boolean
-  contentProtection: boolean
-  /** The "Hide it" button: turns content protection on. */
-  onOpenPrivacySettings(): void
   /** A brief the caller asks for. Without one the card asks main itself. */
   brief?: CoachBriefApi
 }
@@ -52,39 +49,24 @@ function statusRow(status: Exclude<CoachStatus, 'off'>, coach: LiveCoachApi): JS
   )
 }
 
-function privacyRow(contentProtection: boolean, onHide: () => void): JSX.Element {
-  if (contentProtection) {
-    return (
-      <div className="flex items-center gap-2 px-1 text-[12px] text-[color:var(--color-ink-2)]">
-        <Lock size={13} aria-hidden="true" className="shrink-0" />
-        <span>{LIVE_COACH_COPY.lock}</span>
-      </div>
-    )
-  }
+function privacyRow(): JSX.Element {
   return (
-    <div className="flex items-start justify-between gap-3 px-1 text-[12px] text-[color:var(--color-ink)]">
-      <div className="flex min-w-0 items-start gap-2">
-        <TriangleAlert size={13} aria-hidden="true" className="mt-px shrink-0" />
-        <span>{LIVE_COACH_COPY.unprotected.text}</span>
-      </div>
-      <button type="button" onClick={onHide} className={SMALL_BUTTON}>
-        {LIVE_COACH_COPY.unprotected.button}
-      </button>
+    <div className="flex items-center gap-2 px-1 text-[12px] text-[color:var(--color-ink-2)]">
+      <Lock size={13} aria-hidden="true" className="shrink-0" />
+      <span>{LIVE_COACH_COPY.lock}</span>
     </div>
   )
 }
 
 /**
- * The coach surface in the overlay column: state line with Pause, then the one cue card, the next question and the
- * follow-ups line, then the privacy line. It is part of the overlay window, so it follows content protection.
+ * State line with Pause, then the one cue card, then the lock line. The coach window stays out of screen
+ * capture, so this row does not follow the share setting.
  */
 export function LiveCoachMount({
   coach,
   listening,
   stopping,
   minimized,
-  contentProtection,
-  onOpenPrivacySettings,
   brief
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
@@ -115,7 +97,7 @@ export function LiveCoachMount({
         onNotUseful={coach.notUseful}
         {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
       />
-      {privacyRow(contentProtection, onOpenPrivacySettings)}
+      {privacyRow()}
     </section>
   )
 }

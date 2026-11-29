@@ -65,11 +65,38 @@ const NOT_IN_PROGRESS: BriefInProgressReply = { inProgress: false, plannedEndMs:
 const UNSET: ConsentReply = { state: 'unset' }
 const NOT_READY: CoachModelReadyReply = { ready: false }
 
+interface DestroyableContents {
+  once?(event: 'destroyed', listener: () => void): void
+  removeListener?(event: 'destroyed', listener: () => void): void
+  isDestroyed?(): boolean
+}
+
+function onSenderDestroyed(sender: DestroyableContents, listener: () => void): void {
+  sender.once?.('destroyed', listener)
+}
+
+function offSenderDestroyed(sender: DestroyableContents, listener: () => void): void {
+  try {
+    sender.removeListener?.('destroyed', listener)
+  } catch {
+    // The sender can already be gone when the handler finishes.
+  }
+}
+
+function senderDestroyed(sender: DestroyableContents): boolean {
+  try {
+    return sender.isDestroyed?.() === true
+  } catch {
+    return true
+  }
+}
+
 /**
  * The renderer's seam to the live coach model check and its consent. Order: owner sender, sign-in, the organisation's
- * switch, a strict payload, then the person's consent for that meeting. Every refusal answers `unavailable`, so the
- * coach falls back to nothing at all. One check runs per sender: a new request aborts the one before it. Meeting text
- * is never logged.
+ * switch, a strict payload, then the person's consent for that meeting. Sign-in and the organisation switch are read
+ * again after that consent read, and again when the check returns. A destroyed sender aborts its check and leaves the
+ * in-flight map. Every refusal answers `unavailable`, so the coach falls back to nothing at all. One check runs per
+ * sender: a new request aborts the one before it. Meeting text is never logged.
  */
 export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
   const inFlight = new Map<number, AbortController>()
@@ -80,20 +107,44 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
   }
   deps.ipcMain.handle(LIVE_COACH_IPC.analyze, async (event: IpcMainInvokeEvent, raw: unknown) => {
     const sender = owner(event, 'live-coach.analyze')
-    if (!deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
-    const parsed = CoachAnalyzeRequestSchema.safeParse(raw)
-    if (!parsed.success) return UNAVAILABLE
-    if (!coachMayRun(await deps.consent.get(meetingKeyOf(parsed.data.meetingStartedAt)))) return UNAVAILABLE
     const id = sender.sender.id
-    inFlight.get(id)?.abort()
-    const controller = new AbortController()
-    inFlight.set(id, controller)
+    const contents = sender.sender as DestroyableContents
+    let controller: AbortController | null = null
+    let gone = false
+    const dropInFlight = (): void => {
+      gone = true
+      const current = inFlight.get(id)
+      if (!current) return
+      current.abort()
+      inFlight.delete(id)
+    }
     try {
-      return await deps.analyze(parsed.data, controller.signal)
-    } catch {
-      return { kind: 'failed' } satisfies CoachAnalyzeResult
+      onSenderDestroyed(contents, dropInFlight)
+      if (senderDestroyed(contents)) dropInFlight()
+      if (gone || !deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
+      const parsed = CoachAnalyzeRequestSchema.safeParse(raw)
+      if (!parsed.success) return UNAVAILABLE
+      const consentState = await deps.consent.get(meetingKeyOf(parsed.data.meetingStartedAt))
+      if (gone || senderDestroyed(contents) || !deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
+      if (!coachMayRun(consentState)) return UNAVAILABLE
+      inFlight.get(id)?.abort()
+      controller = new AbortController()
+      inFlight.set(id, controller)
+      if (gone || senderDestroyed(contents)) {
+        dropInFlight()
+        return UNAVAILABLE
+      }
+      try {
+        const result = await deps.analyze(parsed.data, controller.signal)
+        if (gone || senderDestroyed(contents) || !deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
+        return result
+      } catch {
+        if (gone || senderDestroyed(contents) || !deps.requireAuth() || !deps.coachingAllowed()) return UNAVAILABLE
+        return { kind: 'failed' } satisfies CoachAnalyzeResult
+      }
     } finally {
-      if (inFlight.get(id) === controller) inFlight.delete(id)
+      offSenderDestroyed(contents, dropInFlight)
+      if (controller && inFlight.get(id) === controller) inFlight.delete(id)
     }
   })
   deps.ipcMain.handle(LIVE_COACH_IPC.orgStatus, async (event: IpcMainInvokeEvent): Promise<CoachOrgStatus> => {
