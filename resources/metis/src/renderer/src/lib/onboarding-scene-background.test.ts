@@ -37,7 +37,9 @@ describe('onboarding scene background', () => {
 
   it('mounts the bed once in the shared scene wrapper, not per scene', () => {
     expect(experience.match(/<KineticGrid \/>/g)).toHaveLength(1)
-    expect(experience).toMatch(/className="onboard-root[^"]*"[\s\S]{0,120}\{shouldMountKineticGrid\(scene\) && <KineticGrid \/>\}/)
+    expect(experience).toMatch(
+      /onboard-root[\s\S]{0,280}\{shouldMountKineticGrid\(scene\) && <KineticGrid \/>\}/
+    )
   })
 
   it('shows progress dots on every scene between the bookends except the optional license gate', () => {

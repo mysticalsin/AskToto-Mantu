@@ -863,8 +863,6 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     const gateStart = app.indexOf('onboardingBoot && DEMO == null')
     const block = app.slice(gateStart, app.indexOf('Post-onboarding only:', gateStart))
     expect(block).toMatch(/<OnboardingV2/)
-    // Scope the no-card rule to the branch that actually renders the experience. The gate also holds the
-    // auth-timeout retry, which is a genuine small card and must stay one.
     const render = block.slice(block.lastIndexOf('return (', block.indexOf('<OnboardingV2')))
     expect(render).not.toMatch(/<Panel>/)
     expect(block).toMatch(/onboard-stage/)
@@ -895,7 +893,8 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce/)
     expect(experience).toMatch(/className="onboard-cta no-drag focus-ring"/)
     expect(experience.match(/className="onboard-cta no-drag focus-ring"/g)?.length).toBeGreaterThanOrEqual(3)
-    expect(demo).toMatch(/onboard-cta/)
+    const footer = readModuleSource(__dirname, '../../renderer/src/components/OnboardingDemoFooter').text
+    expect(demo + footer).toMatch(/onboard-cta/)
     expect(demo).toMatch(/max-w-\[880px\]/)
     expect(demo).toMatch(/Mantu Intelligence/)
     expect(demo).toMatch(/demoRecapMarkdown/)
@@ -913,7 +912,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(demo).toMatch(/onPlayVideo\?\.\(\)/)
     expect(demo).toMatch(/setLocalMs\(next\.localMs\)/)
     expect(demo).toMatch(/Next/)
-    expect(demo).toMatch(/Replay the step/)
+    expect(readModuleSource(__dirname, '../../renderer/src/lib/onboarding-demo-footer').text).toMatch(/Replay the step/)
     expect(demo).not.toMatch(/Set me up/)
     expect(demo).toMatch(/This clip plays on its own/)
     expect(demo).not.toMatch(/anywhere on the stage/)

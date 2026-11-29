@@ -60,6 +60,79 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     await server?.close()
   }, 30_000)
 
+  async function welcomeStays(page: import('playwright').Page): Promise<void> {
+    await page.getByRole('button', { name: 'Next', exact: true }).waitFor({ state: 'visible' })
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByText("You're in the meeting.").waitFor({ state: 'visible' })
+  }
+
+  /** Other bridge methods answer. Only speechPackState and interview load are the case under test. */
+  function installPartialBridge(page: import('playwright').Page, failing: boolean): Promise<void> {
+    return page.addInitScript((shouldThrow: boolean) => {
+      const ready = { status: 'ready', ready: true, progress: 100, label: 'Ready' }
+      const nothing = () => {
+        const done = Promise.resolve(undefined)
+        return Object.assign(() => undefined, {
+          then: done.then.bind(done),
+          catch: done.catch.bind(done),
+          finally: done.finally.bind(done)
+        })
+      }
+      const base: Record<string, unknown> = {
+        asrAssetsEnsure: async () => ready,
+        asrAssetsStatus: async () => ready,
+        onImportAssetsProgress: () => () => undefined
+      }
+      if (shouldThrow) {
+        base.speechPackState = () => {
+          throw new Error('speech pack down')
+        }
+        base.onboardingInterview = {
+          load: () => {
+            throw new Error('interview down')
+          }
+        }
+      } else {
+        base.onboardingInterview = {}
+      }
+      ;(window as unknown as { toto: unknown }).toto = new Proxy(base, {
+        get(target, key) {
+          if (key === 'speechPackState' && !('speechPackState' in target)) return undefined
+          if (key in target) return target[key]
+          return nothing
+        }
+      })
+    }, failing)
+  }
+
+  it('keeps Welcome mounted when speechPackState and onboardingInterview.load are missing', async () => {
+    const page = await browser.newPage()
+    page.on('pageerror', (error) => {
+      console.log('PAGEERROR ' + error.message)
+    })
+    try {
+      await installPartialBridge(page, false)
+      await page.goto(url)
+      await welcomeStays(page)
+    } finally {
+      await page.close()
+    }
+  }, 30_000)
+
+  it('keeps Welcome mounted when speechPackState and onboardingInterview.load throw', async () => {
+    const page = await browser.newPage()
+    page.on('pageerror', (error) => {
+      console.log('PAGEERROR ' + error.message)
+    })
+    try {
+      await installPartialBridge(page, true)
+      await page.goto(url)
+      await welcomeStays(page)
+    } finally {
+      await page.close()
+    }
+  }, 30_000)
+
   it('removes the static Next when React mounts, so it cannot be clicked behind the real Next', async () => {
     const page = await browser.newPage()
     try {

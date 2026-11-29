@@ -22,6 +22,8 @@ import {
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const demo = readFileSync(join(__dirname, '../components/OnboardingDemoScene.tsx'), 'utf8')
+const footer = readModuleSource(__dirname, '../components/OnboardingDemoFooter').text
+const footerLib = readModuleSource(__dirname, './onboarding-demo-footer').text
 const engine = readFileSync(join(__dirname, './onboarding-starfield-engine.ts'), 'utf8')
 const css = readAppCss()
 
@@ -89,15 +91,15 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
     expect(problem).toMatch(/scene-enter/)
     expect(problem.search(/>\s*Continue\s*</)).toBeGreaterThan(problem.lastIndexOf('scene-enter'))
 
-    const nextBlock = demo.slice(
-      demo.indexOf('>Next<') > 0 ? demo.indexOf('>Next<') - 400 : demo.search(/>\s*Next\s*</) - 400
-    )
+    const footerAt = demo.indexOf('<OnboardingDemoFooter')
     expect(demo).toMatch(/scene-enter/)
-    expect(demo.search(/>\s*Next\s*</)).toBeGreaterThan(demo.lastIndexOf('scene-enter', demo.search(/>\s*Next\s*</)))
-    expect(demo).toMatch(/>\s*Replay the step\s*</)
+    expect(footerAt).toBeGreaterThan(demo.lastIndexOf('scene-enter'))
+    expect(footer).not.toMatch(/scene-enter/)
+    expect(footerLib).toContain("'Replay the step'")
+    expect(footerLib).toContain("'Next'")
     expect(demo).not.toMatch(/>\s*Set me up\s*</)
     expect(demo).toMatch(/demoNextLeavesTour\(beat\)/)
-    expect(nextBlock).not.toMatch(/\{hasNext && \(/)
+    expect(demo).not.toMatch(/\{hasNext && \(/)
   })
 
   it('hero video is hero-only; KineticGrid and the starfield bed stay after Next', () => {

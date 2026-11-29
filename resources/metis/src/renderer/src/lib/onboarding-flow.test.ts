@@ -8,6 +8,7 @@ import {
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
+  sceneBeforeReveal,
   screenAfterLadyNext
 } from './onboarding-flow'
 
@@ -25,6 +26,10 @@ describe('MQA-283 — Ready stays the terminal act; appearance now sits after th
   it('reveal continues into the one Coach screen, which continues into appearance', () => {
     expect(sceneAfterReveal()).toBe('coach')
     expect(sceneAfterCoach()).toBe('appearance')
+  })
+
+  it('the demo steps back to the problem scene', () => {
+    expect(sceneBeforeReveal()).toBe('problem')
   })
 
   it('appearance continues into setup', () => {
