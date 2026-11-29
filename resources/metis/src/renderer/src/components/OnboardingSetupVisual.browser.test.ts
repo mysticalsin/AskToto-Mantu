@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
@@ -102,6 +102,24 @@ describe('onboarding setup visual at 1280x720', () => {
       await page.close()
     }
   }, 120_000)
+
+  it('personalize step is one plate at 1280x720', async () => {
+    const names = ['Ada', '', '   ', 'A'.repeat(80), 'Ada <note>']
+    const problems: string[] = []
+    for (const name of names) {
+      const page = await openVisual(
+        browser,
+        `${url}?kind=plate&scene=personalize&name=${encodeURIComponent(name)}`
+      )
+      try {
+        const found = await page.evaluate(personalizeLayoutProblems, name)
+        problems.push(...found.map((item) => `name=${JSON.stringify(name)}: ${item}`))
+      } finally {
+        await page.close()
+      }
+    }
+    expect(problems).toEqual([])
+  }, 180_000)
 })
 
 async function launchChromium(): Promise<Browser> {
@@ -279,6 +297,79 @@ function audioProblems(): string[] {
   return problems
 }
 
+function personalizeLayoutProblems(expectedName: string): string[] {
+  const boxOf = (el: Element) => {
+    const rect = el.getBoundingClientRect()
+    return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left, height: rect.height }
+  }
+  const above = (upper: LayoutBox, lower: LayoutBox) =>
+    upper.bottom <= lower.top + 1 && upper.right > lower.left + 1 && upper.left < lower.right - 1
+  const overlaps = (a: LayoutBox, b: LayoutBox) =>
+    a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1
+  const problems: string[] = []
+  const slot = document.querySelector('.onboard-tour-slot')
+  if (!slot) return ['tour slot missing']
+  const gap = getComputedStyle(slot).rowGap
+  if (gap !== '24px') problems.push(`slot gap ${gap}`)
+  const plates = [...slot.children].filter((el) => {
+    const rect = el.getBoundingClientRect()
+    return rect.width >= 8 && rect.height >= 8
+  })
+  if (plates.length !== 1) problems.push(`plates ${plates.length}`)
+  const plate = plates[0]
+  if (plate) {
+    const match = /rgba?\(([^)]+)\)/.exec(getComputedStyle(plate).backgroundColor)
+    const parts = match ? match[1].split(',').map((part) => Number(part.trim())) : []
+    const alpha = parts.length < 4 || Number.isNaN(parts[3]) ? 1 : parts[3]
+    if (alpha < 0.98) problems.push(`plate alpha ${alpha}`)
+  }
+  const captions = [...slot.querySelectorAll('span')].filter((el) => (el.textContent || '').trim() === 'Your name')
+  if (captions.length !== 1) problems.push(`name captions ${captions.length}`)
+  const input = slot.querySelector('input')
+  if (!(input instanceof HTMLInputElement) || input.value !== expectedName) {
+    const seen = input instanceof HTMLInputElement ? JSON.stringify(input.value) : 'missing'
+    problems.push(`name value ${seen}`)
+  }
+  const caption = captions[0]
+  const heading = slot.querySelector('.onboard-act4-heading')
+  const card = slot.querySelector('.onboard-persona')
+  if (!heading || !card || !caption || !plate) {
+    problems.push('name, heading, or card missing')
+    return problems
+  }
+  if (!plate.contains(caption) || !plate.contains(heading) || !plate.contains(card)) {
+    problems.push('name, heading, and card are not on one plate')
+  }
+  const headingStyle = getComputedStyle(heading)
+  if (headingStyle.overflow !== 'hidden' && headingStyle.overflow !== 'clip') {
+    problems.push(`heading overflow ${headingStyle.overflow}`)
+  }
+  const light = getComputedStyle(heading, '::before')
+  const lightHeight = Number.parseFloat(light.height)
+  if (light.content === 'none' || !(lightHeight > 40)) problems.push('heading light missing')
+  const title = heading.querySelector('.onboard-act4-title')
+  if (title && (title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1)) {
+    problems.push('heading title clipped')
+  }
+  const captionBox = boxOf(caption)
+  const headingBox = boxOf(heading)
+  const cardBox = boxOf(card)
+  if (captionBox.height < 8 || headingBox.height < 8 || cardBox.height < 8) {
+    problems.push('name, heading, or card has no box')
+  }
+  if (!above(captionBox, headingBox)) problems.push('name caption is not fully above the heading')
+  if (!above(headingBox, cardBox)) problems.push('heading is not fully above the first card')
+  if (overlaps(captionBox, headingBox) || overlaps(captionBox, cardBox) || overlaps(headingBox, cardBox)) {
+    problems.push('name caption, heading, or first card overlap')
+  }
+  const act = slot.querySelector('.onboard-act4')
+  if (act && getComputedStyle(act).transform !== 'none') problems.push('act 4 is shifted over the name')
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) problems.push('reduced motion was not applied')
+  return problems
+}
+
+type LayoutBox = { top: number; right: number; bottom: number; left: number; height: number }
+
 function speechProblems(): string[] {
   const problems: string[] = []
   const full = 'Ready. Listening works on this computer, offline too.'
@@ -322,7 +413,7 @@ function visualPage(): string {
       const rootClass = 'onboard-root relative flex h-full w-full flex-col items-center ' +
         'overflow-hidden px-10 text-center'
       const slotClass = 'onboard-tour-slot onboard-scene-layer flex min-h-0 w-full flex-1 ' +
-        'flex-col items-center justify-center'
+        'flex-col items-center gap-6'
       const shell = (child) => h('div', { className: 'onboard-stage' },
         h('div', { className: rootClass }, h(KineticGrid), h('div', { className: slotClass }, child)))
       let child = null
@@ -394,12 +485,16 @@ function visualPage(): string {
       const { OnboardingPersonaCard } = await import('/src/components/OnboardingPersonaCard.tsx')
       const { ONBOARDING_PERSONAS } = await import('/src/lib/persona-vibe.ts')
       const persona = ONBOARDING_PERSONAS[0]
-      return [
-        h(OnboardingOperatorName, { name: 'Ada', onName: () => {} }),
-        h('div', { className: 'onboard-act4 flex flex-col items-center' },
-          h('h2', { className: 'onboard-act4-title' }, 'How should Metis show up?'),
-          h(OnboardingPersonaCard, { persona, selected: true, onPick: () => {} }))
-      ]
+      const name = params.get('name') ?? 'Ada'
+      return h('div', { className: 'scene-enter onboard-act4 flex flex-col items-center' },
+        h(OnboardingOperatorName, { name, onName: () => {} }),
+        h('div', { className: 'onboard-act4-heading flex flex-col items-center gap-2' },
+          h('p', { className: 'onboard-act4-kicker' }, 'Last one'),
+          h('h2', { className: 'onboard-act4-title' }, 'How should Métis show up?'),
+          h('p', { className: 'onboard-act4-lead' },
+            'One pick shapes how it listens and what it says next. Change it anytime in Settings.')),
+        h('div', { className: 'onboard-persona-row' },
+          h(OnboardingPersonaCard, { persona, selected: true, onPick: () => {} })))
     }
 
     async function audioChild(h) {
@@ -455,3 +550,59 @@ function visualPage(): string {
     }
   </script></body></html>`
 }
+
+describe('personalize step is one plate in source', () => {
+  const experienceExt = 'ts' + 'x'
+  const experience = readFileSync(new URL(`./OnboardingExperience.${experienceExt}`, import.meta.url), 'utf8')
+  const css = readFileSync(new URL('../styles/onboarding-scenes.css', import.meta.url), 'utf8')
+
+  it('nests the name field inside the act 4 plate, above the heading', () => {
+    const personalize = experience.slice(experience.indexOf("scene === 'personalize'"))
+    const block = personalize.slice(0, personalize.indexOf("scene === 'interview'"))
+    const openAt = block.indexOf('onboard-act4 ')
+    const nameAt = block.indexOf('<OnboardingOperatorName')
+    const headingAt = block.indexOf('onboard-act4-heading')
+    expect(openAt).toBeGreaterThan(-1)
+    expect(nameAt).toBeGreaterThan(openAt)
+    expect(headingAt).toBeGreaterThan(nameAt)
+    expect(block.split('<OnboardingOperatorName').length - 1).toBe(1)
+    const slotStart = experience.indexOf('onboard-tour-slot onboard-scene-layer')
+    const between = experience.slice(slotStart, experience.indexOf("scene === 'personalize'"))
+    expect(between).toContain("scene !== 'personalize'")
+    expect(between).toContain('<OnboardingOperatorName')
+  })
+
+  it('clips the act 4 heading light to the heading box', () => {
+    const headingRule = css.slice(css.indexOf('.onboard-act4-heading {'), css.indexOf('.onboard-act4-heading::before'))
+    expect(headingRule).toMatch(/overflow:\s*(hidden|clip)\s*;/)
+  })
+
+  it('keeps sign-in chrome, the coach slide, and the speech-pack fail-open', () => {
+    const controls = experience.match(/<OnboardingWindowControls \/>/g) ?? []
+    expect(controls).toHaveLength(2)
+    const coachAt = experience.indexOf("scene === 'coach'")
+    const coach = experience.slice(coachAt)
+    const sceneAt = coach.indexOf('<OnboardingCoachScene')
+    const slideAt = coach.indexOf('<OnboardingCoachShowcase />')
+    expect(sceneAt).toBeGreaterThan(-1)
+    expect(slideAt).toBeGreaterThan(sceneAt)
+    expect(experience).toContain("scene === 'coach' ? ' onboard-root--coach'")
+    expect(experience).toContain('onBack={() => setScene(sceneBeforeReveal())}')
+    expect(experience).toContain('speech pack bridge missing')
+    expect(experience).toContain('Promise.resolve().then')
+    const readAt = experience.indexOf('window.toto?.speechPackState')
+    const guardAt = experience.indexOf("typeof read !== 'function'")
+    expect(readAt).toBeGreaterThan(-1)
+    expect(guardAt).toBeGreaterThan(readAt)
+    expect(experience).not.toMatch(/window\.toto\s*\.speechPackState\s*\(/)
+    expect(experience).toContain('clearTimeout(timeout)')
+    const joined =
+      'className="onboard-root relative z-10 flex h-full w-full select-none flex-col ' +
+      'items-center overflow-hidden px-10 text-center"'
+    expect(experience).not.toContain(joined)
+    expect(css).toContain('.onboard-window-controls {')
+    expect(css).toContain('.onboard-mute.onboard-window-btn {')
+    const mute = css.slice(css.indexOf('.onboard-mute {'), css.indexOf('.onboard-mute:hover'))
+    expect(mute).toContain('right: 120px;')
+  })
+})
