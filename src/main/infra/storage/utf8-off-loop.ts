@@ -49,9 +49,7 @@ function yieldNow(): Promise<void> {
 interface Remembered {
   pieces: readonly string[]
   offsets: number[]
-  /** SHA-256 of the pieces. Same bytes share one rope so a later copy is not compared in full. */
   hash?: string
-  /** Indexes of pieces that can contain a speech marker. Absent when that scan was not done. */
   marked?: readonly number[]
 }
 
@@ -115,7 +113,6 @@ function recall(text: string): Remembered | undefined {
   return rem
 }
 
-/** Flat pieces that concatenate to `text`. Reading the rope itself flattens every byte in one turn. */
 export function flatPieces(text: string): readonly string[] | undefined {
   return recall(text)?.pieces
 }
@@ -208,7 +205,6 @@ export async function pieceRope(text: string, start: number, end = text.length):
   return joinTextOffLoop(parts)
 }
 
-/** Remembered range, or an 8KB slice walk when the rope was evicted. One slice of a long rope flattens it. */
 export async function pieceRopeOrSlice(text: string, start: number, end = text.length): Promise<string> {
   const rope = await pieceRope(text, start, end)
   if (rope !== undefined) return rope
@@ -248,18 +244,25 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       await yieldNow()
     }
   }
-  let level = flat
+  const chunks: string[] = []
+  let buf = ''
+  for (const piece of flat) {
+    if (buf.length >= 16_384) { chunks.push(buf); buf = ''; await yieldNow() }
+    buf += piece
+  }
+  if (buf) chunks.push(buf)
+  let level = chunks
   while (level.length > 1) {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
-      next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
-      if (level[index].length > 32_768 || next.length % 16 === 0) await yieldNow()
+      const left = level[index]
+      if (left.length > 16_384) noteTurn('a' + left.length)
+      next.push(index + 1 < level.length ? left + level[index + 1] : left)
+      if ((index & 15) === 15) await yieldNow()
     }
-    level = next
-    await yieldNow()
+    level = next; await yieldNow()
   }
-  const out = level[0] ?? ''
-  return storePieces(out, flat)
+  return storePieces(level[0] ?? '', flat)
 }
 
 async function storePieces(text: string, flat: string[]): Promise<string> {
@@ -475,7 +478,6 @@ export async function countSpeechMarkers(text: string): Promise<number | undefin
 const TRANSCRIPT_BEGIN = '<!-- metis-speech-transcript:v1 -->'
 const TRANSCRIPT_END = '<!-- /metis-speech-transcript -->'
 
-/** Drops the owned transcript markers when each marker and its adjacent newline is its own piece. */
 export function stripSpeechTranscriptMarkers(text: string): string | undefined {
   const pieces = flatPieces(text)
   if (!pieces) return undefined
@@ -502,7 +504,6 @@ export function stripSpeechTranscriptMarkers(text: string): string | undefined {
   return out
 }
 
-/** Char access over remembered pieces. Reads the flat piece directly, so a scan never copies the meeting. */
 class PieceWindow {
   private piece = 0
   private anchor = 0
@@ -701,7 +702,6 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer | rea
   return data
 }
 
-/** Same bytes as `Buffer.from(content, 'utf8')`. A long meeting returns between slices. */
 export async function utf8Buffer(content: string): Promise<Buffer | readonly Buffer[]> {
   const pieces = flatPieces(content)
   if (pieces) return bufferFromPieces(pieces)
@@ -725,7 +725,6 @@ export async function utf8Buffer(content: string): Promise<Buffer | readonly Buf
   return data
 }
 
-/** Same text as `Buffer.toString('utf8')`. A long meeting returns between slices. */
 export async function utf8TextOffLoop(bytes: Uint8Array | readonly Uint8Array[]): Promise<string> {
   noteTurn('text')
   if (isByteList(bytes)) return joinTextOffLoop(await textPieces(bytes))
