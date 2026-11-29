@@ -17,7 +17,9 @@ export function windowRoleFromUrl(href: string | undefined): WindowRole {
   try {
     return new URL(href).searchParams.get('exclusiveOnboarding') === '1' ? 'onboarding' : 'main'
   } catch {
-    return 'main'
+    // An unparseable location that still carries the exclusive stamp must not get the main bridge.
+    // Ordinary garbage, and a missing href above, stay main so unit tests and the IPC-01 contract hold.
+    return href.includes('exclusiveOnboarding=1') ? 'onboarding' : 'main'
   }
 }
 
