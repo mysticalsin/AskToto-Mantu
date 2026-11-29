@@ -454,10 +454,6 @@ function costForAsks(
   return any ? formatUsdEstimate(usd) : null
 }
 
-export function emptyCrmLanding(): CrmLanding {
-  return { landedToday: 0, failRatePct: null, retries: 0, deadLetters: 0 }
-}
-
 function startOfUtcDay(now: number): number {
   const d = new Date(now)
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
