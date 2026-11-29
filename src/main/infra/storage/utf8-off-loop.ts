@@ -19,10 +19,10 @@ export function yieldForTurn(): Promise<void> {
 
 function noteSlow(label: string, started: number): void {
   const spent = performance.now() - started
-  if (spent < 5) return
   const sink = (globalThis as { __metisSlow?: string[] }).__metisSlow
-  if (!sink || sink.length >= 8) return
-  sink.push(`${label} ${spent.toFixed(1)}`)
+  if (!sink || spent < 1) return
+  const prev = Number(sink[0]?.split(' ').at(-1) ?? 0)
+  if (spent > prev) sink[0] = `${label} ${spent.toFixed(1)}`
 }
 
 function yieldNow(): Promise<void> {
@@ -87,9 +87,7 @@ function recall(text: string): Remembered | undefined {
   for (let index = piecesOf.length - 1; index >= 0; index--) {
     const candidate = piecesOf[index].text
     if (candidate.length !== text.length) continue
-    const eqStarted = performance.now()
     if (candidate === text) {
-      noteSlow(`eq:${text.length}`, eqStarted)
       rem = piecesOf[index].rem
       break
     }
@@ -254,9 +252,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
   while (level.length > 1) {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
-      const addStarted = performance.now()
       next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
-      noteSlow(`add:${level[index].length}`, addStarted)
       if (next.length % 16 === 0) await yieldNow()
     }
     level = next
@@ -276,8 +272,10 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
     const piece = flat[index]
     offsets[index] = size
     size += piece.length
+    const markStarted = performance.now()
     digest.update(piece)
     if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
+    noteSlow(`mark:${piece.length}`, markStarted)
     if (index > 0 && markerBoundary(flat[index - 1], piece)) {
       marked.add(index - 1)
       marked.add(index)
@@ -686,10 +684,14 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
   // One buffer, filled from flat pieces. A temporary Buffer per piece was a major collection.
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
+    const lengthStarted = performance.now()
     size += Buffer.byteLength(pieces[index])
+    noteSlow(`bytes:${pieces[index].length}`, lengthStarted)
     if (index % 2 === 1) await yieldNow()
   }
+  const allocStarted = performance.now()
   const data = Buffer.allocUnsafe(size)
+  noteSlow(`alloc:${size}`, allocStarted)
   await yieldNow()
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
