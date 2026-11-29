@@ -51,6 +51,7 @@ import { localModelFactsFromMain, startComponentOffload } from './component-offl
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
+import { QUIT_FLUSH_CEILING_MS } from './lifecycle/app-quit-lifecycle'
 import type { QuitTrace } from './lifecycle/quit-trace'
 
 /** Backup states that still need the authority poll: it is waiting to start, transferring, or about to retry. */
@@ -428,10 +429,21 @@ export function startSpeechPackDesktop(options: {
           quit()
         }
       }
+      // allSettled waits for shutdown with no cap, so a hung pack used to preventDefault every later
+      // quit and the process never reached will-quit. The ceiling resumes quit on its own.
+      let resumed = false
+      let deadline: ReturnType<typeof setTimeout> | undefined
+      const resumeOnce = (): void => {
+        if (resumed) return
+        resumed = true
+        if (deadline) clearTimeout(deadline)
+        resume()
+      }
       void Promise.allSettled([
         desktop.shutdown(),
         meetingFlushPending ? waitForSpeechPackQuitFlush() : Promise.resolve()
-      ]).then(resume)
+      ]).then(resumeOnce)
+      deadline = setTimeout(resumeOnce, QUIT_FLUSH_CEILING_MS)
     }
   }
   return desktop

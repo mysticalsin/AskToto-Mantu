@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, IPC } from '@shared/ipc'
+import { QUIT_FLUSH_CEILING_MS } from './lifecycle/app-quit-lifecycle'
 import { createQuitTrace } from './lifecycle/quit-trace'
 import { PARAKEET_TDT_V3_INT8 } from './features/components/speech-pack/manifest'
 import { componentManifestIdentity } from './features/components/speech-pack/resolver'
@@ -583,6 +584,18 @@ describe('speech-pack desktop lifecycle', () => {
     const desktop = startSpeechPackDesktop({ ...options(), quitTrace })
 
     expect(desktop.shutdown()).toBe(serviceShutdown)
+  })
+
+  it('resumes quit at the flush ceiling when service shutdown never settles', async () => {
+    vi.useFakeTimers()
+    mocks.service.shutdown.mockImplementationOnce(() => new Promise<void>(() => undefined))
+    const desktop = startSpeechPackDesktop(options())
+    const quit = vi.fn()
+    desktop.beforeQuit({ preventDefault: vi.fn() }, quit, false)
+    await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
+    expect(quit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(quit).toHaveBeenCalledOnce()
   })
 
   it('preserves the existing meeting flush window even when model shutdown finishes immediately', async () => {

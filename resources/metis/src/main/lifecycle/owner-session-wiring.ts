@@ -25,6 +25,7 @@ import { listMeetings } from '../history-read'
 import { decryptSecret, encryptSecret } from '../secrets'
 import type { SpeechDesktopHooks } from '../speech-desktop-boundary'
 import type { RendererResetSource } from '../features/meetings/session-closure'
+import { subscribeWillQuit } from './will-quit-hub'
 import { bootstrapAssistants } from './assistants-wiring'
 import { bootstrapConversations } from './conversations-wiring'
 import { dustConversationState } from '../llm/dust-conversation-state'
@@ -100,7 +101,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     readWorkerEnabled: meetingSpeechWorkerEnabled,
     authGeneration: authSessionGeneration,
     audit: (event, record) => auditLog(event, record),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
   const ownerSession = createMainOwnerSessionAuthority(() => currentInputSessionContext().contextRevision)
   activeOwnerSession = ownerSession
@@ -119,7 +120,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     requireAuth: () => requireAuth(),
     ownerSession,
     userDataPath: () => app.getPath('userData'),
-    onWillQuit: (listener) => app.once('will-quit', listener),
+    onWillQuit: (listener) => subscribeWillQuit(listener),
     sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state),
     createConfirmWindow: openConnectorConfirmWindow
   })
@@ -193,7 +194,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (event, record) => auditLog(event, { ...record }),
     auditRecovery: (record) => auditLog('meeting.journal.recovery', { ...record }),
     currentOwnerKey: () => ownerSession.currentOwnerKey(),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
   // Temporary meeting audio (Settings > Privacy): encrypted spool while Listen runs, one careful pass after Stop, then deleted.
   bootstrapMeetingAudio({
@@ -205,7 +206,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     userDataPath: () => app.getPath('userData'),
     currentOwnerKey: () => ownerSession.currentOwnerKey(),
     audit: (record) => auditLog('meeting.audio', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
   // G26 dictation memory: the encrypted segment journal (single recovery) and the owned-span personal dictionary.
   const dictationMemory = bootstrapDictationMemory({
@@ -217,7 +218,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     readSettings: getPublishedSettingsObservation,
     qaIdentity: QA_IDENTITY_BUILD,
     audit: (record) => auditLog('dictation.memory', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
   ensureDefaultAsrVocabularyProvider()
   // G53: real files a turn produced, by artifactId; the registry is the seam producers (export, tools) register into.

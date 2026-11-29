@@ -40,6 +40,7 @@ import { pathToFileURL } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
+import { handoffCoachEdge } from './lifecycle/coach-edge-handoff'
 import {
   createRevealController,
   legacyRevealWindow,
@@ -578,7 +579,7 @@ import { ensureLocalModel, localModelDownloadState } from './llm/local-model-dow
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
-import { installExitPaths } from './lifecycle/exit-paths'
+import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
 import { createQuitTrace, observeClosedCleanup, observeQuitWindow } from './lifecycle/quit-trace'
 import { createFatalHandler } from './lifecycle/fatal-handler'
 import {
@@ -588,6 +589,7 @@ import {
   type CloudSttWindowOwner
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
+import { settleWithin } from './lifecycle/settle-within'
 import { registerQuitIpc } from './ipc/quit-ipc'
 import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-identity'
 import './qa-hooks'
@@ -768,7 +770,8 @@ import {
   setSessionClearedHandler,
   resetSpeechAuthProfile,
   completeSpeechAuthProfileReset,
-  ssoBootstrapAllowed
+  ssoBootstrapAllowed,
+  stopAuthRevalidationForQuit
 } from './auth'
 import { handoffAfterSignIn } from './auth-sign-in-handoff'
 import { calendarToday } from './calendar'
@@ -871,7 +874,8 @@ import {
   recapMarkdownToHtml,
   resolveMeetingsFolder,
   ensureMeetingsFolder,
-  sweepStaleTempFiles
+  sweepStaleTempFiles,
+  cleanupDecryptedTemps
 } from './transcripts'
 import {
   getPlatformPermissions,
@@ -1943,11 +1947,11 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
       : pathToFileURL(join(__dirname, '../renderer/decoder.html')).toString()
     decoderExpectedUrl = decoderUrl
     const ready = waitForDecoderReady()
-    // Observe the rejection immediately so a loadURL/loadFile failure below can't surface as an
-    // unhandled rejection before `await ready` runs; the real error still propagates at that await.
-    ready.catch(() => {})
-    if (viteDev) await active.loadURL(decoderUrl)
-    else await active.loadFile(join(__dirname, '../renderer/decoder.html'))
+    const load = viteDev
+      ? active.loadURL(decoderUrl)
+      : active.loadFile(join(__dirname, '../renderer/decoder.html'))
+    void load.catch(() => {})
+    await Promise.race([load, ready])
     if (active.isDestroyed() || decoderWin !== active) throw new Error('Import decoder closed before it started.')
     await ready
     active.webContents.send('import-decoder:source-start', { jobId: job.jobId, skipThrough })
@@ -2590,15 +2594,14 @@ function recreateOverlayWindow(): void {
     return
   }
 
-  // Keep `win` pointing at the retiring trusted renderer until its `closed` event. A few renderer
-  // invokes can already be in Electron's queue when the onboarding constructor swap starts; clearing
-  // the owner first turns those harmless, already-authorized reads into noisy IPC-denied errors. The
-  // existing `closed` listener clears `win` before this listener runs, so the replacement still starts
-  // only after the old renderer is gone and every new IPC must pass the normal sender check.
+  // Keep `win` until `closed`. destroy() can mark the window destroyed without that event.
   let recreated = false
+  let ceiling: ReturnType<typeof setTimeout> | null = null
   const finishRecreate = (): void => {
     if (recreated) return
     recreated = true
+    if (ceiling) clearTimeout(ceiling)
+    ceiling = null
     if (win === dying) win = null
     createWindow()
   }
@@ -2606,11 +2609,13 @@ function recreateOverlayWindow(): void {
   rememberRetiringOverlaySender(dying)
   lockOnboardingAudioInRenderer(dying)
   leaveExclusiveOsFullscreen(dying)
+  ceiling = setTimeout(() => {
+    if (dying.isDestroyed()) finishRecreate()
+  }, 2_000)
+  if (typeof ceiling.unref === 'function') ceiling.unref()
   try {
     dying.destroy()
   } catch {
-    // BrowserWindow.destroy can report an already-closing window. Do not leave the app with no
-    // recovery path; the guarded finisher is idempotent if `closed` arrives immediately afterward.
     finishRecreate()
   }
 }
@@ -4503,6 +4508,11 @@ function revealRightEdgeDockInPage(): void {
 }
 
 /** Keyboard/tray/relaunch reveal of top-center Hide/Island: the page paints it; main holds it until a pointer visits and leaves. */
+function handoffVisibleCoachEdge(): void {
+  if (!authStatus().signedIn || getSettings().liveCoach !== true) return
+  handoffCoachEdge(BrowserWindow.getAllWindows())
+}
+
 function revealTopCenterHoverInPage(): void {
   if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen() || !overlayUsesHover(liveOverlayLayout()))
     return
@@ -4517,6 +4527,7 @@ const revealController = createRevealController({
   legacyReveal,
   presenterState,
   cancelPendingRepark: cancelOverlayLeavePark,
+  handoffCoachEdge: handoffVisibleCoachEdge,
   restoreInteractiveLayout: () => {
     if (settingsSurfaceOpen()) leaveSettingsSurface()
     applyOverlayChrome({ type: 'clear-minimized' })
@@ -5044,6 +5055,11 @@ const { forceQuit: forceQuitMétis, exitAndRelaunch } = installExitPaths(app, {
     setBootPowerSaveBlock(false)
     endBootWatch(app.getPath('userData'))
   },
+  cleanupQuitResources: () =>
+    runQuitCleanups(
+      [cleanupDecryptedTemps, updater.stopUpdaterForQuit, stopAuthRevalidationForQuit],
+      (message, error) => mainLog.warn(message, error)
+    ),
   warn: (...args) => mainLog.warn(...args)
 })
 
@@ -8096,7 +8112,6 @@ function registerIpc(): void {
     askTiming.cancel(streams, id)
     askTurns.cancel(id)
   })
-
   // Explicit "New chat" from the renderer (History screen button / Cmd+Shift+R). The renderer clears its
   // own history refs; this clears the main-owned carriers: the Dust conversation, the follow-up-memory
   // idle clock and the last capture held for follow-ups.
@@ -8107,7 +8122,6 @@ function registerIpc(): void {
     lastPlainAskAt = 0
     ocrCapture.forget()
   })
-
   // --- Audio capture arming ---
   ipcMain.handle(IPC.armAudio, (e, on: boolean, purpose?: unknown) => {
     assertMainWindow(e)
@@ -8118,7 +8132,6 @@ function registerIpc(): void {
     if (!on) audioSelfTest = false
     return true
   })
-
   // --- Transcript, notes & feedback persistence ---
   ipcMain.handle(IPC.saveTranscript, async (e, raw) => {
     assertMainWindow(e)
@@ -8155,7 +8168,6 @@ function registerIpc(): void {
         assertSaveAdmission()
         if (receipt.completed.has('complete') && receipt.durablePath !== undefined) return receipt.durablePath
         if (!takeHotPath('save-transcript')) throw new Error('Could not save the transcript.')
-
         if (receipt.normalizedStartedAt === undefined) {
           // Use the same validity rule as saveMeeting, once per payload receipt. This keeps final save and
           // draft finalization on one identity, including retries of legacy zero timestamps.
@@ -8165,7 +8177,6 @@ function registerIpc(): void {
         m.startedAt = receipt.normalizedStartedAt
         if (!receipt.settings) receipt.settings = getSettings()
         const saveSettings = receipt.settings
-
         // Persist the saved receipt before effects; retries retain its exact file and stage history.
         receipt.durablePath ??= await writeMeetingOnce(receipt, saveSettings, m, transcriptSaveReceipts, saveOwner)
         await transcriptSaveReceipts.journalIdle()
@@ -8176,7 +8187,6 @@ function registerIpc(): void {
           completed.add(stage)
           await transcriptSaveReceipts.journalIdle()
         }
-
         if (!completed.has('summary-credit')) {
           assertSaveAdmission()
           recordMeetingSummarized(meetingDurationMin(m))
@@ -8284,9 +8294,7 @@ function registerIpc(): void {
       })
       .then((path) => ({ path }))
   })
-
   registerRecoveredDraftCountIpc({ ipcMain, assertMainWindow, requireAuth, counter: recoveredDraftCount })
-
   // --- Mantu Intelligence brain (see src/main/brain/) ---
   registerBrainIpc({
     ipcMain,
@@ -8297,7 +8305,6 @@ function registerIpc(): void {
     showMessageBox: showMessageBoxOnOverlay,
     barCollapsedMaxHeight: BAR_COLLAPSED_MAX_HEIGHT
   })
-
   registerDraftTranscriptIpc({
     ipcMain,
     assertMainWindow,
@@ -8309,14 +8316,12 @@ function registerIpc(): void {
     preserveDraftTranscript,
     discardDraftTranscript
   })
-
   ipcMain.handle(IPC.saveNote, async (e, raw) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
     // CAP-28: the same save-note path backs artifacts:saveAnswerNote (see note-save.ts).
     return { path: (await saveNoteWithEffects(SaveNoteSchema.parse(raw))).path }
   })
-
   // Answer feedback (good/bad) → audit log only. Metadata-only: the rating + answer kind, NEVER the
   // answer text or question (those would be content). Seeds the H-section acceptance-rate eval later.
   ipcMain.handle(IPC.answerFeedback, (e, raw: unknown) => {
@@ -8328,7 +8333,6 @@ function registerIpc(): void {
     const askId = boundedAnswerAskId(r?.askId) // the answer actually rated, not the latest ask
     void recordOperatorRating(getSettings(), rating, askId)
   })
-
   // --- Import audio jobs (main-owned so navigation and overlay closure cannot interrupt them) ---
   registerImportAudioIpc({
     ipcMain,
@@ -8338,7 +8342,6 @@ function registerIpc(): void {
     getImportJobs,
     importJobView
   })
-
   ipcMain.on(IPC.importDecoderReady, (e) => {
     if (!isDecoderSender(e)) {
       mainLog.warn('[import-decoder] rejected importDecoderReady from an unauthorized sender')
@@ -8397,7 +8400,6 @@ function registerIpc(): void {
       await closeImportDecoder(parsed.jobId)
     }
   })
-
   // --- Metrics, export, graph and folder pickers ---
   registerWorkspaceIpc({
     ipcMain,
@@ -8408,7 +8410,6 @@ function registerIpc(): void {
     openPath: (path) => shell.openPath(withoutVerbatimPrefix(path)),
     pathExists: existsSync
   })
-
   // Local, Dust-independent PDF export of a recap — works with zero external prerequisites (no Dust
   // tool config, no Graph scope). Renders a small self-contained HTML doc in a hidden throwaway window
   // and prints it via Electron's own printToPDF; no PDF npm dependency needed for this one job.
@@ -8432,12 +8433,24 @@ function registerIpc(): void {
     })
     let buffer: Buffer
     try {
-      await pdfWin.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(html))
-      buffer = await pdfWin.webContents.printToPDF({ printBackground: true })
+      await settleWithin(
+        pdfWin.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(html)),
+        20_000,
+        'Recap PDF did not load.'
+      )
+      buffer = await settleWithin(
+        pdfWin.webContents.printToPDF({ printBackground: true }),
+        20_000,
+        'Recap PDF did not render.'
+      )
     } catch {
       return { ok: false as const, error: 'Could not render the recap PDF.' }
     } finally {
-      pdfWin.destroy()
+      try {
+        if (!pdfWin.isDestroyed()) pdfWin.destroy()
+      } catch {
+        /* already gone */
+      }
     }
     // The shared export service owns the save dialog (anchored to `win`: Métis is an accessory app, so an
     // unanchored dialog can fail to surface), the destination preview, the conflict policy and the receipt.
@@ -8452,12 +8465,10 @@ function registerIpc(): void {
       ? { ok: false as const, cancelled: true as const }
       : { ok: false as const, error: result.error }
   })
-
   // --- Recall (meeting history): list/search/open ---
   const history = createHistoryTracer({ audit: auditLog })
   registerHistoryIpc({ ipcMain, assertMainWindow, requireAuth, history, openPath: (path) => shell.openPath(path) })
   registerHistoryTraceIpc(assertMainWindow, requireAuth, history)
-
   // --- Listening state (tray icon + Dust conversation reset + power-save block) ---
   registerInputCaptureIpc({
     ipcMain,
@@ -8547,7 +8558,6 @@ function registerIpc(): void {
       }
     }
   })
-
   // --- Window management ---
   registerOverlayAirIpc({ ipcMain, assertMainWindow,
     setPointerOverAir: (air) => ((overlayPointerOverAir = air), applyHideClickThrough()) })
@@ -8701,7 +8711,6 @@ function registerIpc(): void {
     return { truncated }
   })
 }
-
 // ─── asr-model:// custom protocol ────────────────────────────────────────────
 // The packaged renderer loads over file://, which cannot fetch from the network.
 // We register a privileged custom scheme so the Whisper worker and transformers.js
@@ -8713,7 +8722,6 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
   }
 ])
-
 const ctx = { app, dialog, ...startupDiagnostics(app) }
 if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: true }), argv: handleSmokeReopenProbe })) {
   // G85: unsupported OS or lost the single-instance lock; quit requested, nothing booted.
@@ -8799,7 +8807,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         if (observability) observability.timePhase(name, run)
         else run()
       }
-
       // Before the early onboarding window below: its renderer asks asr:bundled on mount.
       runStep('asrAssetsIpc', () => {
         const asrAssetsIpc = registerAsrAssetsIpc({
@@ -9026,7 +9033,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* best-effort — never block startup */
         }
       }
-
       // System-audio loopback: when the renderer calls getDisplayMedia for audio,
       // hand back the system audio loopback device (the "Them" channel) only.
       // Screenshot capture uses desktopCapturer directly, so no video track is ever returned here.
@@ -9043,7 +9049,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           readContext: () => speechCaptureGrants.getAcceptedListenContext()
         })
       )
-
       // Deny every web permission by default; only the main window may use media or write sanitized clipboard text.
       runStep('permissionHandlers', () => {
         const allowExistingPermission = (wc: Electron.WebContents | null, permission: string): boolean =>
@@ -9064,7 +9069,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           allowExistingPermission
         })
       })
-
       runStep('speechPackIpc', startSpeechPackForBoot)
       runStep('asrModelProtocol', () => {
         protocol.handle(
@@ -9077,7 +9081,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           })
         )
       })
-
       // runStep is defined above (ahead of the display-media/permission/asr-model registrations so they can
       // use it too). From here: stand up the tray + global shortcuts BEFORE the window. If createWindow() ever
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
@@ -9109,7 +9112,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
       trackTimer(setInterval(() => refreshAndPersistDust('interval'), 10 * 60 * 1000))
-
       // Catch the case where encryption was already on (managed-config or a previous run) with a stale
       // plaintext graph sitting on disk since before the first settingsGet poll from the renderer.
       runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
@@ -9275,7 +9277,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           clearBootWatchOnce('mqa-175')
         }
       }, 15_000)
-
       app.on('activate', () => {
         if (quitTrace.quitRequested) quitTrace.mark('APP_ACTIVATE_DURING_QUIT')
         if (homeHandlesActivate()) return // G51: with Home open, the Dock brings Home forward and leaves the overlay parked
@@ -9299,7 +9300,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       auditLog('app.crash', crashDetail('boot', { message: redactSecrets(e instanceof Error ? e.message : String(e)) }))
     })
 }
-
 const quitLifecycle = installAppQuitLifecycle(app, {
   speechPackDesktop: () => speechPackDesktop,
   beginInputShutdown: () => {

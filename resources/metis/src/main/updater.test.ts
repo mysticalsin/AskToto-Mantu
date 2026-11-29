@@ -23,6 +23,7 @@ import {
   configUpdateFeedUrl,
   initAutoUpdate,
   isNewerVersion,
+  stopUpdaterForQuit,
   latestReleaseIsOfferable,
   latestReleaseHasApprovedInstallers,
   parseLatestRelease,
@@ -596,6 +597,34 @@ describe('MQA-164 — a failed update download reaches the renderer', () => {
     // No user-started download: this is the boot / 6-hourly check failing on a flaky network.
     fake.emit('error', new Error('getaddrinfo ENOTFOUND github.com'))
     expect(send.mock.calls.some((c) => c[0] === IPC.updateError)).toBe(false)
+  })
+
+  it('stopUpdaterForQuit clears the 6h recheck that will-quit would clear', () => {
+    vi.mocked(app.on).mockClear()
+    initAutoUpdate(() => win)
+    const started = fake.checkForUpdates.mock.calls.length
+    expect(started).toBeGreaterThan(0)
+
+    stopUpdaterForQuit()
+    vi.advanceTimersByTime(6 * 60 * 60 * 1000)
+
+    expect(fake.checkForUpdates.mock.calls.length).toBe(started)
+  })
+
+  it('will-quit still clears the 6h recheck', () => {
+    vi.mocked(app.on).mockClear()
+    initAutoUpdate(() => win)
+    const started = fake.checkForUpdates.mock.calls.length
+    const listeners = vi
+      .mocked(app.on)
+      .mock.calls.filter((call) => String(call[0]) === 'will-quit')
+      .map((call) => call[1] as () => void)
+    expect(listeners.length).toBeGreaterThan(0)
+
+    for (const listener of listeners) listener()
+    vi.advanceTimersByTime(6 * 60 * 60 * 1000)
+
+    expect(fake.checkForUpdates.mock.calls.length).toBe(started)
   })
 
   // Dropping checkForUpdatesAndNotify (it leaked the unhandled rejection above) must not cost the OS
