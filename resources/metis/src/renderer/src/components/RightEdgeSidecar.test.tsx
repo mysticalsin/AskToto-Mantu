@@ -545,9 +545,7 @@ describe('right-edge dock', () => {
     expect(app).toMatch(
       /const onOverlayPointerLeave = useCallback\(\(\) => \{[\s\S]*?const previousLock = rightEdgeDismissalLockRef\.current[\s\S]*?reduceRightEdgeDismissalLock\(previousLock, \{ type: 'renderer-pointer-leave' \}\)[\s\S]*?previousLock === 'closing' && nextLock === 'closing'/
     )
-    expect(app).toMatch(
-      /else if \(a === 'metis-command'\) \{[\s\S]*?reduceRightEdgeDismissalLock\(rightEdgeDismissalLockRef\.current,\s*\{\s*type:\s*'metis-command'\s*\}/
-    )
+    expect(app.slice(app.indexOf("if (a === 'ask')")).slice(0, 800)).toContain("type: 'explicit-reveal'")
     expect(app).toMatch(/\{showWideMeetingChrome && \(\s*<QuickActions/)
     expect(app).toMatch(/\{showWideMeetingChrome && liveError/)
     expect(e2eSmoke).toContain('verifyRightEdgeReferenceLayout')
@@ -571,12 +569,14 @@ describe('right-edge dock', () => {
   })
 
   it('summons a parked right-edge dock immediately without switching to top-center Bar chrome', () => {
-    const commandHotkeyAt = app.indexOf("else if (a === 'metis-command')")
-    expect(commandHotkeyAt).toBeGreaterThan(-1)
-    const commandHotkey = app.slice(commandHotkeyAt, commandHotkeyAt + 360)
+    const askHotkeyAt = app.indexOf("if (a === 'ask')")
+    expect(askHotkeyAt).toBeGreaterThan(-1)
+    const askHotkey = app.slice(askHotkeyAt, askHotkeyAt + 800)
 
-    expect(commandHotkey).toContain("dispatchAutoHide({ type: 'reveal-now' })")
-    expect(commandHotkey).toContain('setCollapsed(false)')
+    expect(askHotkey).toContain("dispatchAutoHide({ type: 'reveal-now' })")
+    expect(askHotkey).toContain('setCollapsed(false)')
+    expect(askHotkey).toContain('setFocusSignal')
+    expect(askHotkey).not.toContain('metis-command')
     expect(app).toContain("overlaySpringClassName(overlaySpring, rightEdgePresentation ? 'right' : 'top')")
     expect(css).toMatch(/\.overlay-spring--edge-right/)
     expect(css).toMatch(/\.overlay-spring--in \.right-edge-sidecar__drawer/)

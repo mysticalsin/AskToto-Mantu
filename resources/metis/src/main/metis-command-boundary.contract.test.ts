@@ -125,14 +125,13 @@ describe('Cap2 command authority boundary', () => {
     expect(revokeOnCurrentClose).toBeGreaterThan(retiredGuard)
   })
 
-  it('keeps the Metis command hotkey separate from meeting Listen', () => {
-    expect(ipc).toContain("'metis-command'")
-    expect(main).toContain("'metis-command': () => sendHotkey('metis-command')")
-    expect(app).toContain("a === 'metis-command'")
+  it('keeps meeting Listen separate from Ask, which now owns the retired command chord', () => {
+    expect(main).toContain('bindAskAlias(')
+    expect(main).not.toContain("sendHotkey('metis-command')")
+    expect(app).not.toContain("a === 'metis-command'")
     expect(app).toMatch(/else if \(a === 'toggle-listen'\) toggleListen\(\)/)
-    expect(app).toMatch(
-      /else if \(a === 'metis-command'\) \{\s*(?:setCommandMicPanelOpen\(true\)\s*)?rightEdgeDismissalLockRef\.current = reduceRightEdgeDismissalLock\(rightEdgeDismissalLockRef\.current,\s*\{\s*type:\s*'metis-command'\s*\}\)\s*setRightEdgeDockDismissed\(false\)\s*dispatchAutoHide\(\{\s*type:\s*'reveal-now'\s*\}\)\s*setCollapsed\(false\)\s*\}/
-    )
+    expect(app).toMatch(/if \(a === 'ask'\) \{/)
+    expect(ipc).not.toMatch(/^\s*\|\s*'metis-command'/m)
   })
 
   it('keeps cloud STT transcript-only because renderer PCM has no hardware provenance', () => {

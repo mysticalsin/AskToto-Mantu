@@ -172,7 +172,8 @@ describe('removed connectors stay gone', () => {
         'drop-suggestions-enabled',
         'drop-meeting-participant',
         'teams-notice-default-on',
-        'drop-retired-soniox-provider'
+        'drop-retired-soniox-provider',
+        'drop-metis-command-shortcut'
       ])
       expect(plan.to).toBe(CURRENT_SETTINGS_SCHEMA_VERSION)
       expect(plan.changesData).toBe(true)
