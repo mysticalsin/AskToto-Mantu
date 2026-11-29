@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto'
 import {
+  FEEDBACK_BODY_MAX_BYTES,
   FEEDBACK_FILE_NAME,
   FEEDBACK_LOGS_MAX_BYTES,
   FEEDBACK_SCREENSHOT_MAX_BYTES,
@@ -87,7 +88,7 @@ function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-function previewFrom(payload: FeedbackReport, body: string): FeedbackPreview {
+function previewFrom(payload: FeedbackReport, body: string, limitNote: string | null): FeedbackPreview {
   const files =
     payload.diagnostics?.files.map((file) => ({
       name: file.name,
@@ -110,8 +111,83 @@ function previewFrom(payload: FeedbackReport, body: string): FeedbackPreview {
           base64: shot.base64
         }
       : null,
-    totalBytes: Buffer.byteLength(body, 'utf8')
+    totalBytes: Buffer.byteLength(body, 'utf8'),
+    limitNote
   }
+}
+
+interface FittableReport {
+  diagnostics: FeedbackReport['diagnostics']
+  screenshot: FeedbackReport['screenshot']
+}
+
+export interface FittedFeedbackBody<T extends FittableReport = FeedbackReport> {
+  payload: T
+  logsCut: boolean
+  screenshotDropped: boolean
+  limitNote: string | null
+}
+
+function fitNote(logsCut: boolean, screenshotDropped: boolean): string | null {
+  if (logsCut && screenshotDropped) {
+    return 'Older logs were cut and the screenshot was left out so the report can be sent.'
+  }
+  if (logsCut) return 'Older logs were cut so the report can be sent.'
+  if (screenshotDropped) return 'The screenshot was left out so the report can be sent.'
+  return null
+}
+
+/** Shrink a report until its JSON fits. Oldest log text goes first; the screenshot goes only after the logs. */
+export function fitFeedbackReportBody<T extends FittableReport>(
+  payload: T,
+  limit = FEEDBACK_BODY_MAX_BYTES
+): FittedFeedbackBody<T> {
+  const draft = JSON.parse(JSON.stringify(payload)) as T
+  let logsCut = false
+  let screenshotDropped = false
+  const size = (): number => Buffer.byteLength(JSON.stringify(draft), 'utf8')
+  let guard = 0
+  while (size() > limit && guard < 10_000) {
+    guard += 1
+    const before = size()
+    const files = draft.diagnostics?.files
+    if (files && files.length > 0) {
+      const oldest = files[files.length - 1]
+      const textBytes = Buffer.from(oldest.text, 'utf8')
+      const apply = (budget: number): void => {
+        const kept = tail(textBytes, budget)
+        oldest.text = kept.toString('utf8')
+        oldest.sha256 = sha256(kept)
+      }
+      // Escaped text costs more JSON bytes than its raw length, so keep the longest tail that fits.
+      let lo = 0
+      let hi = textBytes.length - 1
+      let best = 0
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1
+        apply(mid)
+        if (size() <= limit) {
+          best = mid
+          lo = mid + 1
+        } else {
+          hi = mid - 1
+        }
+      }
+      apply(best)
+      if (oldest.text.length === 0) {
+        files.pop()
+        if (files.length === 0) draft.diagnostics = null
+      }
+      logsCut = true
+    } else if (draft.screenshot) {
+      draft.screenshot = null
+      screenshotDropped = true
+    } else {
+      break
+    }
+    if (size() >= before) break
+  }
+  return { payload: draft, logsCut, screenshotDropped, limitNote: fitNote(logsCut, screenshotDropped) }
 }
 
 export function buildFeedbackReport(parts: FeedbackBuildInput, redact: FeedbackRedactor): FeedbackBuildResult {
@@ -172,8 +248,9 @@ export function buildFeedbackReport(parts: FeedbackBuildInput, redact: FeedbackR
     diagnostics,
     screenshot
   }
-  const parsed = FeedbackReportV1.safeParse(payload)
+  const fitted = fitFeedbackReportBody(payload)
+  const parsed = FeedbackReportV1.safeParse(fitted.payload)
   if (!parsed.success) return { ok: false, error: 'The report could not be built.' }
   const body = JSON.stringify(parsed.data)
-  return { ok: true, payload: parsed.data, preview: previewFrom(parsed.data, body), body }
+  return { ok: true, payload: parsed.data, preview: previewFrom(parsed.data, body, fitted.limitNote), body }
 }

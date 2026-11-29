@@ -60,6 +60,32 @@ describe('export reveal', () => {
     expect(s.openPath).toHaveBeenCalledWith('/exported/a.pdf')
     expect(s.assertMainWindow).toHaveBeenCalledTimes(2)
   })
+  it('reveals a feedback report receipt and still refuses an unknown kind', async () => {
+    const row = (exportId: string, kind: string, destination: string): string =>
+      JSON.stringify({
+        exportId,
+        kind,
+        destination,
+        bytes: 4,
+        sha256: 'c'.repeat(64),
+        writtenAt: '2026-10-23T12:00:00.000Z',
+        conflictResolution: 'none'
+      })
+    const lines = [
+      row('fb', 'feedback-report', '/exported/Metis-feedback'),
+      row('no', 'other-export', '/exported/no')
+    ]
+    await writeFile(join(dir, 'log.jsonl'), `${lines.join('\n')}\n`)
+    const s = setup()
+    const h = s.handlers.get(IPC.exportReveal)!
+    expect(await h(event, { exportId: 'fb', action: 'reveal' })).toEqual({ ok: true })
+    expect(s.showItemInFolder).toHaveBeenCalledWith('/exported/Metis-feedback')
+    expect(await h(event, { exportId: 'no', action: 'open' })).toEqual({
+      ok: false,
+      error: 'That export is not in the local receipt log.'
+    })
+    expect(s.openPath).not.toHaveBeenCalled()
+  })
   it('refuses unknown ids, bad payloads and signed-out callers', async () => {
     const s = setup()
     const h = s.handlers.get(IPC.exportReveal)!

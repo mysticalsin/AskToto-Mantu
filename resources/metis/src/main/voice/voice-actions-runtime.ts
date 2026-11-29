@@ -144,6 +144,8 @@ export interface VoiceActionsRuntime {
   snapshot(): VoiceStateSnapshot
   /** G30: the read-only dictation status the renderer's activity pill shows. */
   dictationStatus(): DictationStatus
+  /** True while a dictation turn is open, including before its lease exists. */
+  dictationActive(): boolean
   onHardStop(reason: InputSessionStopReason): void
   onMeetingReserved(): void
   onSpeechFinished(sessionId: string, result: CommandSpeechResult): void
@@ -484,6 +486,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     },
     snapshot: () => session.snapshot(),
     dictationStatus: () => dictation.status(),
+    dictationActive: () => dictation.active(),
     walkthrough: deps.turns?.walkthrough ?? null,
     onSignedIn() {
       chord.onSignedIn()

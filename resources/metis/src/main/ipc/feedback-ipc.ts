@@ -17,7 +17,6 @@ import {
   type FeedbackPreviewResult,
   type FeedbackSendResult
 } from '@shared/feedback-ipc'
-import type { ExportKind } from '@shared/export-types'
 import { collectDiagnosticsBundle } from '../features/export/diagnostics-bundle'
 import { redactDiagnosticsText } from '../features/export/diagnostics-redaction'
 import { crashMeta, crashOffer, writeCrashAck } from '../features/feedback/crash-offer'
@@ -55,6 +54,8 @@ export interface FeedbackIpcDependencies {
   osVersion: () => string
   priorShutdown: () => 'clean' | 'unclean' | 'unknown'
   earlyDeath: () => { consecutive: number } | null
+  /** True while Listen or dictation is in progress. A throw is treated as active. */
+  captureActive: () => boolean
   exporter: ExportService
   audit: (event: 'feedback.send' | 'feedback.save', data: Record<string, unknown>) => void
   transport: () => { url: string; secret: string } | null
@@ -242,7 +243,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       }
       const stamp = new Date(at).toISOString().slice(0, 16).replace(/[:T]/g, '-')
       const result = await deps.exporter.exportDirectory({
-        kind: 'feedback-report' as ExportKind,
+        kind: 'feedback-report',
         label: 'feedback report',
         entries,
         dialog: {
@@ -275,13 +276,16 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
   ipcMain.handle(FEEDBACK_IPC.crashOffer, async (e): Promise<FeedbackCrashOffer> => {
     assertMainWindow(e)
     if (!requireAuth()) return { offer: false }
+    if (captureIsActive(deps.captureActive)) return { offer: false }
     const offer = await crashOffer({
       userData: deps.userDataPath(),
       prevShutdown: deps.priorShutdown(),
       earlyDeath: deps.earlyDeath() !== null,
       nowMs: now()
     })
-    return offer ? { offer: true, kind: 'crash' } : { offer: false }
+    if (!offer) return { offer: false }
+    if (captureIsActive(deps.captureActive)) return { offer: false }
+    return { offer: true, kind: 'crash' }
   })
 
   ipcMain.handle(FEEDBACK_IPC.crashAck, async (e): Promise<{ ok: boolean }> => {
@@ -314,6 +318,14 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
 
   return {
     drain: () => drainQueued(now())
+  }
+}
+
+function captureIsActive(read: () => boolean): boolean {
+  try {
+    return read() === true
+  } catch {
+    return true
   }
 }
 
