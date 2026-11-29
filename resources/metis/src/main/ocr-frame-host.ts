@@ -5,6 +5,8 @@
 import { nativeImage, type NativeImage } from 'electron'
 import { constants, setPriority } from 'node:os'
 import { fingerprintBitmap, type FramePrint } from './features/screen-ocr/frame-fingerprint'
+import { loadOcrNative } from './features/screen-ocr/ocr-native'
+import { createOcrRead, RUST_READER_ENABLED, type OcrMode } from './features/screen-ocr/ocr-read'
 import { findPictureRegions, type NormalizedBox } from './features/screen-ocr/picture-regions'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
 import { extractScreenLines } from './mac-helper'
@@ -75,12 +77,52 @@ function jpeg(
   return { image: bytes.toString('base64'), width: out.width, height: out.height }
 }
 
-async function readLines(image: string): Promise<ScreenText | null> {
+async function legacyLines(image: string): Promise<ScreenText | null> {
   if (process.platform === 'darwin') return extractScreenLines(image)
   if (!win) return null
   const result = await win.readLines(image)
   if (!result) return null
   return { width: result.width, height: result.height, lines: result.lines }
+}
+
+const bridge = createOcrRead({
+  enabled: RUST_READER_ENABLED,
+  loadNative: loadOcrNative,
+  decode(image) {
+    const img = fromBase64(image)
+    if (!img) return null
+    const size = img.getSize()
+    if (size.width < 1 || size.height < 1) return null
+    const data = img.toBitmap()
+    if (data.length < size.width * size.height * 4) return null
+    return { data, width: size.width, height: size.height }
+  },
+  async fallback(image) {
+    const text = await legacyLines(image)
+    if (!text) return null
+    return {
+      width: text.width,
+      height: text.height,
+      lines: text.lines.map((line) => ({ ...line, confidence: 1 })),
+      engine: 'system',
+      cache: 'fallback'
+    }
+  }
+})
+
+async function readLines(image: string, mode: OcrMode): Promise<ScreenText | null> {
+  const reading = await bridge.ocrRead(image, mode)
+  if (!reading || reading.width < 1 || reading.height < 1) return null
+  return {
+    width: reading.width,
+    height: reading.height,
+    lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
+  }
+}
+
+function engineName(): 'rust' | 'system' | 'unset' {
+  const engine = bridge.status().engine
+  return engine === 'rust' || engine === 'system' ? engine : 'unset'
 }
 
 function picturesOf(img: NativeImage, text: ScreenText): NormalizedBox[] {
@@ -124,11 +166,13 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
       }
     }
     if (msg.type === 'read' && typeof msg.image === 'string') {
+      const mode = msg.mode === 'accurate' ? 'accurate' : 'fast'
       const img = fromBase64(msg.image)
-      const text = await readLines(msg.image)
-      if (!img || !text) return { id, type: 'result', text: null, pictures: [], flat: null }
+      const text = await readLines(msg.image, mode)
+      const engine = engineName()
+      if (!img || !text) return { id, type: 'result', text: null, pictures: [], flat: null, engine }
       const pictures = picturesOf(img, text)
-      return { id, type: 'result', text, pictures, flat: formatScreenText(text, pictures) }
+      return { id, type: 'result', text, pictures, flat: formatScreenText(text, pictures), engine }
     }
     return { id, type: 'error' }
   } catch {

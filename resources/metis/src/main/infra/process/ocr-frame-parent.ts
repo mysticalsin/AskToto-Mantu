@@ -62,6 +62,7 @@ interface FrameReply {
   text?: ScreenReading['text'] | null
   pictures?: NormalizedBox[]
   flat?: string | null
+  engine?: string
 }
 
 type FrameChild = {
@@ -75,6 +76,8 @@ export interface OcrFrameParent {
   encode(bitmap: Uint8Array, width: number, height: number, visionMaxEdge: number): Promise<EncodedFrame | null>
   readText(image: string): Promise<string | null>
   readLines(image: string): Promise<ScreenReading | null>
+  /** Content-free: which engine served the last read. */
+  lastEngine(): 'rust' | 'system' | 'unset'
   stop(): void
 }
 
@@ -110,7 +113,12 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   const fork = options.fork ?? defaultFork
   let child: FrameChild | null = null
   let nextId = 1
+  let engine: 'rust' | 'system' | 'unset' = 'unset'
   const pending = new Map<string, (reply: FrameReply | null) => void>()
+
+  const noteEngine = (reply: FrameReply | null): void => {
+    if (reply?.engine === 'rust' || reply?.engine === 'system') engine = reply.engine
+  }
 
   const failPending = (): void => {
     for (const done of pending.values()) done(null)
@@ -180,13 +188,18 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       }
     },
     async readText(image) {
-      const reply = await ask({ type: 'read', image })
+      const reply = await ask({ type: 'read', image, mode: 'accurate' })
+      noteEngine(reply)
       return typeof reply?.flat === 'string' ? reply.flat : null
     },
     async readLines(image) {
-      const reply = await ask({ type: 'read', image })
+      const reply = await ask({ type: 'read', image, mode: 'fast' })
+      noteEngine(reply)
       if (!reply?.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
       return { text: reply.text, pictures: reply.pictures ?? [] }
+    },
+    lastEngine() {
+      return engine
     },
     stop() {
       failPending()
