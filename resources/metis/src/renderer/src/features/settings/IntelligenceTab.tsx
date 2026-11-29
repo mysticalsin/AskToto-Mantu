@@ -44,10 +44,6 @@ function dustSignOutUnavailable(): Promise<void> {
   return Promise.reject(new Error('Dust sign-out is unavailable.'))
 }
 
-// Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
-// prior list instantly instead of flashing "Loading…" again, while the effect below still refreshes it.
-let lastMeetings: MeetingSummary[] | null = null
-
 /**
  * Mantu Intelligence tab — everything "what my meetings know" in one place: the Intelligence dashboard
  * (graphs), the knowledge-graph builder, and the recent meetings history with follow-up entry points.
@@ -179,7 +175,7 @@ export function IntelligenceTab({
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
   const initialLayout = layoutSnapshot()
-  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
+  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
   const [brainLine, setBrainLine] = useState(initialLayout.line)
   const [brainOk, setBrainOk] = useState(initialLayout.ok)
   const [brainItems, setBrainItems] = useState<string[]>([])
@@ -259,7 +255,6 @@ export function IntelligenceTab({
     void window.toto.recallList().then((list) => {
       if (alive) {
         setMeetings(list)
-        lastMeetings = list
       }
     })
     return () => {
@@ -640,7 +635,28 @@ export function GraphSection({
       refreshGen.current += 1
     }
   }, [settings.graphifyEnabled])
-
+  useEffect(() => {
+    if (!status?.building) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      const gen = ++refreshGen.current
+      const live = (): boolean => !cancelled && gen === refreshGen.current
+      void window.toto.graphifyStatus().then(
+        (next) => {
+          if (!live()) return
+          setStatus(next)
+          setStatusErr(false)
+        },
+        () => {
+          if (live()) setStatus((prev) => (prev?.building ? { ...prev } : prev))
+        }
+      )
+    }, 3_000)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [status])
   const rebuild = async (): Promise<void> => {
     setBusy(true)
     setRebuildErr(null)
@@ -651,8 +667,7 @@ export function GraphSection({
       setStatus(next)
       setStatusErr(false)
     } catch (e) {
-      // e.g. the SSO session expired between opening Settings and clicking Rebuild — without this catch,
-      // the rejection propagates past setBusy(false) and the button stays disabled/spinning forever.
+      // Without this catch a rejected rebuild leaves the button spinning.
       if (gen !== refreshGen.current) return
       setRebuildErr(e instanceof Error ? e.message : 'Could not rebuild the graph.')
     } finally {
