@@ -3,6 +3,7 @@ import {
   cacheBadge,
   cloudflareConnectHref,
   DEFAULT_OPERATOR_URL,
+  operatorAddressCleared,
   resolveOperatorBaseUrl,
   estimateCacheCost,
   formatUsdEstimate,
@@ -105,8 +106,8 @@ describe('estimateCacheCost', () => {
 })
 
 describe('cloudflareConnectHref', () => {
-  it('defaults to the live Operator connect path', () => {
-    expect(cloudflareConnectHref({}, {})).toBe(`${DEFAULT_OPERATOR_URL}/cloudflare/connect`)
+  it('does not build a connect path when no Operator URL is configured', () => {
+    expect(cloudflareConnectHref({}, {})).toBeNull()
   })
 
   it('uses Settings operatorUrl when https', () => {
@@ -117,6 +118,12 @@ describe('cloudflareConnectHref', () => {
 
   it('refuses http', () => {
     expect(cloudflareConnectHref({ operatorUrl: 'http://localhost:8787' }, {})).toBeNull()
+  })
+
+  it('treats a whitespace Settings URL as empty and uses the env https address', () => {
+    expect(
+      cloudflareConnectHref({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'https://env.example.test/' })
+    ).toBe('https://env.example.test/cloudflare/connect')
   })
 })
 
@@ -144,15 +151,15 @@ describe('resolveOperatorBaseUrl', () => {
 })
 
 describe('operatorUrlConfigured', () => {
-  it('falls back to DEFAULT_OPERATOR_URL so seats can heartbeat without Settings', () => {
+  it('is configured only when Settings or env supply an https address', () => {
     expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
-    expect(operatorUrlConfigured({})).toBe(true)
-    expect(operatorUrlConfigured({ operatorUrl: '' })).toBe(true)
-    expect(operatorUrlConfigured({ operatorUrl: '   ' })).toBe(true)
+    expect(operatorUrlConfigured({})).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '' })).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '   ' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'http://localhost' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'https://metis-operator.example.workers.dev' })).toBe(true)
     expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: 'https://op.example.workers.dev' })).toBe(true)
-    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '   ' })).toBe(true)
+    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '   ' })).toBe(false)
   })
 
   it('never sends Ask text, including persisted legacy opt-ins and managed explicit URLs', () => {
@@ -560,20 +567,28 @@ describe('transport split (O08)', () => {
   })
 })
 
-// Owner decision 2026-11-25: the shipped Operator stays the default. Only an explicitly EMPTY configured address
-// (METIS_OPERATOR_URL set to the empty string by IT) means "no Operator".
+// No Operator host is compiled in. An unset address and an explicitly empty METIS_OPERATOR_URL both mean none.
 describe('explicitly empty Operator address', () => {
-  it('keeps resolving the shipped Operator when nothing is configured', () => {
+  it('resolves nothing when nothing is configured', () => {
     expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
     expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe(DEFAULT_OPERATOR_URL)
     expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe(DEFAULT_OPERATOR_URL)
-    expect(operatorUrlConfigured({}, {})).toBe(true)
+    expect(operatorUrlConfigured({}, {})).toBe(false)
   })
 
   it('resolves to no Operator when the address is explicitly cleared to empty', () => {
     expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
     expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '' })).toBe(false)
     expect(cloudflareConnectHref({}, { METIS_OPERATOR_URL: '' })).toBeNull()
+  })
+
+  it('treats an omitted METIS_OPERATOR_URL as unset, and an empty string as an explicit clear', () => {
+    expect(operatorAddressCleared({}, {})).toBe(false)
+    expect(operatorAddressCleared({ operatorUrl: '' }, {})).toBe(false)
+    expect(operatorAddressCleared({}, { METIS_OPERATOR_URL: '   ' })).toBe(false)
+    expect(operatorAddressCleared({}, { METIS_OPERATOR_URL: '' })).toBe(true)
+    expect(operatorAddressCleared({ operatorUrl: '  ' }, { METIS_OPERATOR_URL: '' })).toBe(true)
+    expect(operatorAddressCleared({ operatorUrl: 'https://op.example.test' }, { METIS_OPERATOR_URL: '' })).toBe(false)
   })
 
   it('still lets an explicit Settings address win over a cleared environment value', () => {
