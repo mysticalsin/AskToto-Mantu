@@ -8,6 +8,7 @@ import * as meetingSession from './lib/meeting-session'
 import { InterventionGate } from './lib/intervention-gate'
 import { startShadowPregeneration, type ShadowPregenerationArgs } from './lib/use-intervention-wiring'
 import { readModuleSource } from '../../test-helpers/module-source'
+import { listenDeviceBlock } from './lib/listen-tool-hint'
 
 const appText = [
   readModuleSource(__dirname, './App').text,
@@ -256,6 +257,8 @@ function makeHarness() {
   }
   const lines = MEETING_A_LINES.map((line) => ({ ...line }))
   context = vm.createContext({
+    listenDeviceBlock,
+    audioDevices: null,
     Date: { now: () => 100_000 },
     React: {
       createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({

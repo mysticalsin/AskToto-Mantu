@@ -116,7 +116,10 @@ describe('disconnectDust() clears dustTokenMintedAt (finding 4)', () => {
 
 describe('extra providers are one paste field (finding 5)', () => {
   // The extra-model tile grid was removed. Those providers are the one API key field in AiSection.
-  const block = blockAfter('Paste a key. Métis detects the provider.', '{/* Featured API providers')
+  const block = blockAfter(
+    'Paste a key. Métis detects the provider.',
+    '{/* A pasted key already selects the detected providers.'
+  )
 
   it('detects the provider from one key field instead of a tile list', () => {
     expect(block).toMatch(/You do not pick from a list/)

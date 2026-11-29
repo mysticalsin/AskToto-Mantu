@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
 import sharp from 'sharp'
 import { createServer, type ViteDevServer } from 'vite'
@@ -12,7 +13,7 @@ import tailwindcss from '@tailwindcss/vite'
  * privacy line, the meeting-audio card split its status off the hint, and on-device speech
  * ellipsized. Proved at 1280x720, the size the onboarding fit suite already treats as the window.
  */
-const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
+const SHOTS = join(tmpdir(), 'onboarding-setup-visual', 'screenshots')
 const VIEW = { width: 1280, height: 720 }
 const PLATES = [
   'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'

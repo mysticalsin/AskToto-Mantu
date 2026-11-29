@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest'
 import { CoachQuietSlide } from './CoachQuietSlide'
 
 const here = __dirname
-const css = (name: string): string => readFileSync(resolve(here, `../../styles/${name}`), 'utf8')
 
 describe('two cards on the right edge', () => {
   it('draws no quiet card and does not take focus', () => {
@@ -14,7 +13,7 @@ describe('two cards on the right edge', () => {
   })
 
   it('puts the recap at the top right and the coach lower, easing in from the right', () => {
-    const edge = css('coach-edge.css')
+    const edge = readFileSync(resolve(here, '../../coach/coach-edge.css'), 'utf8')
     const top = edge.slice(edge.indexOf('.coach-edge__slot--top'), edge.indexOf('.coach-edge__slot--lower'))
     const lower = edge.slice(edge.indexOf('.coach-edge__slot--lower'), edge.indexOf('.coach-edge__slot .live-coach-surface'))
     expect(top).toContain('top: 12px')

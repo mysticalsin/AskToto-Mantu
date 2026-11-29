@@ -581,7 +581,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'skills-overrides',
       'run',
       'component-offload-receipts.json',
-      'speech-backup-state.json'
+      'speech-backup-state.json',
+      'models'
     ],
     evidence: [
       'src/main/speech-pack-bootstrap',
@@ -589,10 +590,26 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
       'src/main/llm/local-models',
+      'src/main/speaker-id',
       'src/main/managed-node',
       'src/main/cli-installer',
       'src/main/infra/process/registry'
     ]
+  },
+  {
+    id: 'cli-start-notes',
+    kind: 'app-component',
+    title: 'CLI start notes',
+    reads:
+      'Which CLI logins were already offered (provider ids only), and a usage-cap reset time. No meeting content.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you delete Métis app data.',
+    howToDelete: 'Delete Métis app data.',
+    userDataEntries: ['cli-autoselect.json', 'cli-limits.json'],
+    evidence: ['src/main/cli-autoselect-wiring', 'src/main/llm/cli-limit-store']
   }
 ]
 

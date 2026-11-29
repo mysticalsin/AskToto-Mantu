@@ -7260,7 +7260,7 @@ function registerIpc(): void {
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
       const spoken = spokenSpeakerName(label)
-      const name = personNameForMeeting(spoken, getSettings().profile, 'them')
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them') ?? spoken
       if (text && name) return { text, name }
     }
     if (operator) await operator
@@ -7296,7 +7296,7 @@ function registerIpc(): void {
       const label = await them
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
       const spoken = spokenSpeakerName(label)
-      const name = personNameForMeeting(spoken, getSettings().profile, 'them')
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them') ?? spoken
       if (text && name) return { text, name }
     }
     if (operator) await operator
@@ -7452,7 +7452,7 @@ function registerIpc(): void {
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
       const spoken = spokenSpeakerName(label)
-      const name = personNameForMeeting(spoken, getSettings().profile, 'them')
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them') ?? spoken
       if (name) return { name }
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
@@ -7741,7 +7741,7 @@ function registerIpc(): void {
           ocrCapture.forget()
           auditLog('capture.blocked', { reason: 'private_view', at: 'ask-ocr' })
           conversation.failAsk(req.id)
-          win?.webContents.send(IPC.streamError, { id: req.id, message: PRIVATE_VIEW_BLOCKED_MESSAGE })
+          turn.send(IPC.streamError, { id: req.id, message: PRIVATE_VIEW_BLOCKED_MESSAGE })
           return
         }
         const verdict = screenObservation.checkSend(frame)
@@ -7750,7 +7750,7 @@ function registerIpc(): void {
           ocrCapture.forget()
           auditLog('capture.dropped', { reason: 'stale_generation', at: 'ask-ocr' })
           conversation.failAsk(req.id)
-          win?.webContents.send(IPC.streamError, { id: req.id, message: verdict.message })
+          turn.send(IPC.streamError, { id: req.id, message: verdict.message })
           return
         }
         const grounded = await ocrCapture.groundAsk(req, s.redactSensitive)
@@ -7758,7 +7758,7 @@ function registerIpc(): void {
           req.image = undefined
           if (grounded === 'no-engine') ocrCapture.forget()
           conversation.failAsk(req.id)
-          win?.webContents.send(IPC.streamError, {
+          turn.send(IPC.streamError, {
             id: req.id,
             message: grounded === 'no-engine' ? SCREEN_READER_ABSENT : NO_SCREEN_TEXT_MESSAGE
           })
