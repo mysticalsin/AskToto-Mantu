@@ -124,6 +124,19 @@ describe('bootWindowOptions (M2-0516)', () => {
       expect(bootWindowOptions('shipped', shipped, value)).toEqual({ window: {}, webPreferences: {} })
     }
   })
+
+  it('adds the onboarding compositor kill switch argument only for the exact value 1', () => {
+    const shipped = { isPackaged: true, flag: undefined }
+    const arg = '--metis-perf-onboarding-compositor-off'
+    expect(bootWindowOptions('shipped', shipped, undefined, '1').webPreferences.additionalArguments).toEqual([arg])
+    expect(bootWindowOptions('shipped', shipped, '1', '1').webPreferences.additionalArguments).toEqual([
+      IDLE_ORB_OFF_ARG,
+      arg
+    ])
+    for (const value of [undefined, '', '0', 'true', 'yes', ' 1']) {
+      expect(bootWindowOptions('shipped', shipped, undefined, value)).toEqual({ window: {}, webPreferences: {} })
+    }
+  })
 })
 
 describe('bootWindowYield (M2-0516)', () => {

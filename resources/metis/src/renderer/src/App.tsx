@@ -29,6 +29,8 @@ import {
 } from './lib/lazy-views'
 import { useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
 import { installDecorativeMotionGate } from './lib/decorative-motion'
+import { isOnboardingBoot } from './lib/onboarding-boot'
+import { settleCompletedOnboardingCompositor } from './lib/idle-compositor'
 import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
@@ -118,7 +120,6 @@ function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
 }
 type View = RendererView
-
 
 // Character budget for the default meeting title below.
 const TITLE_BUDGET = 50
@@ -367,12 +368,9 @@ export function App(): JSX.Element {
     installOnboardingAudioLockHooks()
     if (settings?.onboardingDone) lockOnboardingAudio()
   }, [settings?.onboardingDone])
-  // FITO-185-I: remove no-JS exclusive poster bed after onboarding finishes so it cannot show
-  // through the transparent overlay.
   useEffect(() => {
-    if (!settings?.onboardingDone) return
-    document.getElementById('boot-bed')?.remove()
-  }, [settings?.onboardingDone])
+    settleCompletedOnboardingCompositor(document, settings?.onboardingDone === true, isOnboardingBoot(settings))
+  }, [settings?.onboardingDone, isOnboardingBoot(settings)])
   const nudgeExpired = useAddKeyNudgeExpired(settings?.onboardingDone, onboardingDoneAt, patch)
 
   const mode: ConversationMode = settings?.mode ?? 'general'

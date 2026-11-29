@@ -2,9 +2,9 @@
  * What follows the overlay window's shown state.
  *
  *   - The App Nap hold (M2-0518, overlay-suspension-hold.ts).
- *   - The visibility signal to the overlay's own renderer. The overlay runs with `backgroundThrottling: false`,
- *     so its page never reports hidden; without this signal the orb loops kept painting behind a hidden or
- *     minimized window.
+ *   - The visibility signal to the overlay's own renderer. A shown overlay keeps background throttling
+ *     off, so the page does not report hidden on its own. A hidden or minimized overlay allows it.
+ *     The signal still pauses the orbs when the window is hidden.
  *
  * Invariants:
  *   - The signal goes only to the bound window's own webContents, captured at bind time. It is never broadcast,
@@ -13,6 +13,7 @@
  *   - Sent on a change of state and on every renderer (re)load; nothing once the window or renderer is gone.
  */
 import { OVERLAY_VISIBILITY_IPC, type OverlayVisibility } from '../../shared/overlay-visibility-ipc'
+import { bindIdleChromiumSurface, type IdleChromiumWindow } from './idle-chromium'
 import {
   holdAppSuspensionWhileVisible,
   type SuspensionBlocker,
@@ -56,4 +57,5 @@ export function bindOverlayShownState(
 ): void {
   holdAppSuspensionWhileVisible(win, blocker)
   publishOverlayVisibility(win)
+  bindIdleChromiumSurface(win as unknown as IdleChromiumWindow)
 }
