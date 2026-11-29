@@ -5,6 +5,8 @@
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
+import { OVERLAY_ASK_TYPING } from '@shared/overlay-ask-typing'
+import { focusBoundOverlayForAsk } from '../windows/overlay-key-window'
 
 export { registerWindowControlsIpc } from './window-controls-ipc'
 
@@ -19,5 +21,10 @@ export function registerOverlayAirIpc(deps: OverlayAirIpcDependencies): void {
   deps.ipcMain.handle(IPC.windowAirClickThrough, (event, air: unknown) => {
     deps.assertMainWindow(event)
     deps.setPointerOverAir(air === true)
+  })
+  // No payload: a text field in the overlay needs the key window. Sender-checked.
+  deps.ipcMain.handle(OVERLAY_ASK_TYPING, (event) => {
+    deps.assertMainWindow(event)
+    focusBoundOverlayForAsk()
   })
 }
