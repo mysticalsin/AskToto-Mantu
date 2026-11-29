@@ -973,6 +973,55 @@ describe('store', () => {
       expect(getAllowedProviders()).toBeNull()
       expect(getLockedKeys()).toEqual([])
     })
+
+    it('rewrites a managed removed provider and fallback order to Cloudflare with the notice', () => {
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
+      const managedFile = join(userData, 'managed-config.json')
+      const managedRaw = JSON.stringify({ provider: 'nvidia', providerFallbackOrder: ['kimi', 'openai'] })
+      writeFileSync(managedFile, managedRaw, 'utf8')
+
+      const s = getSettings()
+
+      expect(s.provider).toBe('cloudflare')
+      expect(s.providerFallbackOrder).not.toContain('kimi')
+      expect(s.providerFallbackOrder).not.toContain('nvidia')
+      expect(currentRemovedProviderNotice()).toBe(REMOVED_PROVIDER_NOTICE)
+      expect(readFileSync(managedFile, 'utf8')).toBe(managedRaw)
+    })
+
+    it('falls back to Cloudflare when a locked managed provider is a removed id', () => {
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ provider: 'openai' }), 'utf8')
+      writeFileSync(
+        join(userData, 'managed-config.json'),
+        JSON.stringify({ provider: 'nvidia', lockedKeys: ['provider'] }),
+        'utf8'
+      )
+
+      const s = getSettings()
+
+      expect(s.provider).toBe('cloudflare')
+      expect(currentRemovedProviderNotice()).toBe(REMOVED_PROVIDER_NOTICE)
+    })
+
+    it('clears the Cloudflare notice when an unlocked user provider overrides a removed managed id', () => {
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ provider: 'openai' }), 'utf8')
+      writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ provider: 'nvidia' }), 'utf8')
+
+      const s = getSettings()
+
+      expect(s.provider).toBe('openai')
+      expect(currentRemovedProviderNotice()).toBeNull()
+    })
+
+    it('falls back and sets the notice when settings.json is unreadable and managed names a removed id', () => {
+      mkdirSync(join(userData, 'settings.json'))
+      writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ provider: 'nvidia' }), 'utf8')
+
+      const s = getSettings()
+
+      expect(s.provider).toBe('cloudflare')
+      expect(currentRemovedProviderNotice()).toBe(REMOVED_PROVIDER_NOTICE)
+    })
   })
 
   describe('Local AI is removed from the product', () => {
