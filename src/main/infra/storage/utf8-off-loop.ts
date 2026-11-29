@@ -318,37 +318,38 @@ export function stripSpeechTranscriptMarkers(text: string): string | undefined {
   return out
 }
 
-/** Char access over remembered pieces. The window stays small, so a long meeting is never flattened. */
+/** Char access over remembered pieces. Reads the flat piece directly, so a scan never copies the meeting. */
 class PieceWindow {
-  private buf = ''
-  private origin = 0
-  private nextPiece = 0
+  private piece = 0
+  private anchor = 0
   constructor(
     private rem: Remembered,
     readonly length: number
   ) {}
-  private ensure(index: number): void {
-    if (index < this.origin || (this.buf.length === 0 && index > 0)) {
-      this.nextPiece = locate(this.rem, Math.max(0, index))
-      this.origin = this.rem.offsets[this.nextPiece] ?? 0
-      this.buf = ''
+  private seek(index: number): void {
+    if (index < this.anchor) {
+      this.piece = locate(this.rem, Math.max(0, index))
+      this.anchor = this.rem.offsets[this.piece] ?? 0
     }
-    while (this.origin + this.buf.length <= index && this.nextPiece < this.rem.pieces.length) {
-      this.buf += this.rem.pieces[this.nextPiece++]
-      if (this.buf.length > 48_000 && index - this.origin > 24_000) {
-        const drop = index - this.origin - 2_048
-        this.buf = this.buf.slice(drop)
-        this.origin += drop
-      }
+    while (
+      this.piece < this.rem.pieces.length - 1 &&
+      this.anchor + this.rem.pieces[this.piece].length <= index
+    ) {
+      this.anchor += this.rem.pieces[this.piece].length
+      this.piece++
     }
   }
   at(index: number): string {
-    this.ensure(index)
-    return this.buf[index - this.origin] ?? ''
+    this.seek(index)
+    const text = this.rem.pieces[this.piece]
+    const local = index - this.anchor
+    return text && local >= 0 && local < text.length ? text[local] : ''
   }
   code(index: number): number {
-    const char = this.at(index)
-    return char ? char.charCodeAt(0) : 0
+    this.seek(index)
+    const text = this.rem.pieces[this.piece]
+    const local = index - this.anchor
+    return text && local >= 0 && local < text.length ? text.charCodeAt(local) : 0
   }
 }
 
