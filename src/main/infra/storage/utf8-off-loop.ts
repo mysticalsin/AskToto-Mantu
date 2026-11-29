@@ -103,16 +103,18 @@ function subpieces(text: string, start: number, end: number): string[] | undefin
   if (!rem) return undefined
   if (end <= start) return []
   const out: string[] = []
-  let offset = 0
-  for (const piece of rem.pieces) {
+  // Start at the piece that contains `start`. Walking from piece 0 on every line copies the whole meeting.
+  let index = start <= 0 ? 0 : locate(rem, Math.min(start, rem.offsets[rem.offsets.length - 1]))
+  for (; index < rem.pieces.length; index++) {
+    const offset = rem.offsets[index]
+    if (offset >= end) break
+    const piece = rem.pieces[index]
     const next = offset + piece.length
-    if (next > start && offset < end) {
+    if (next > start) {
       const from = Math.max(0, start - offset)
       const to = Math.min(piece.length, end - offset)
       out.push(from === 0 && to === piece.length ? piece : piece.slice(from, to))
     }
-    offset = next
-    if (offset >= end) break
   }
   return out
 }
