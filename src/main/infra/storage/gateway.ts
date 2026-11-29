@@ -31,7 +31,6 @@
  */
 import { constants } from 'node:fs'
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { setImmediate } from 'node:timers'
 import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { createAdmission, type Admission, type Lane } from './admission'
 import { createDatalessDetector, type ContentPresence, type DatalessDetector, type FileVersion } from './dataless'
@@ -45,6 +44,7 @@ import {
   type StreamOptions
 } from './gateway-stream'
 import { isLocalWrite } from './local-writes'
+import { yieldForTurn } from './utf8-off-loop'
 
 export type {
   StorageOpenedRead,
@@ -255,7 +255,7 @@ async function readFileBounded(path: string, maxBytes: number): Promise<Buffer> 
       const chunk = chunks[index]
       chunk.copy(out, offset)
       offset += chunk.length
-      if (index + 1 < chunks.length) await new Promise<void>((resolve) => setImmediate(resolve))
+      if (index + 1 < chunks.length) await yieldForTurn()
     }
     return out
   } finally {

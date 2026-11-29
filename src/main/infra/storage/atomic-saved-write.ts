@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { setImmediate } from 'node:timers'
 import { constants } from 'node:fs'
 import { lstat, open, rename, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { recordLocalWrite } from './local-writes'
 import { withPathLane } from './path-lane'
+import { yieldForTurn } from './utf8-off-loop'
 
 export interface AtomicSavedWriteStreamBounds {
   /** Explicit finite caller-admitted limits are required; this writer supplies no defaults. */
@@ -370,7 +370,7 @@ async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<voi
       written += bytesWritten
     }
     offset = end
-    if (offset < data.length) await new Promise<void>((resolve) => setImmediate(resolve))
+    if (offset < data.length) await yieldForTurn()
   }
 }
 
@@ -383,7 +383,7 @@ export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace
   else {
     for (let offset = 0; offset < data.length; offset += 8_192) {
       contentHash.update(data.subarray(offset, offset + 8_192))
-      await new Promise<void>((resolve) => setImmediate(resolve))
+      await yieldForTurn()
     }
   }
   const expectedDigest = contentHash.digest()

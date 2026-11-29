@@ -1,11 +1,24 @@
 import { createCipheriv, createHash } from 'node:crypto'
-import { setImmediate } from 'node:timers'
+import { setImmediate, setTimeout } from 'node:timers'
 
 /** Bytes decoded or encoded before the event loop gets another turn. */
 const CHUNK = 8_192
+/** A run of setImmediate stays in the check phase, so timers and I/O see it as one stall. */
+const TURN_BUDGET_MS = 4
+let turnStartedAt = 0
+
+/** Yields inside a short check-phase burst, then returns to timers and I/O. */
+export function yieldForTurn(): Promise<void> {
+  const now = performance.now()
+  if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
+    turnStartedAt = now
+    return new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  return new Promise((resolve) => setImmediate(resolve))
+}
 
 function yieldNow(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
+  return yieldForTurn()
 }
 
 interface Remembered {

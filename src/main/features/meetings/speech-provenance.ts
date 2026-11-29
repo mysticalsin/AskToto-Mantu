@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { byteLengthRange, countSpeechMarkers, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, rememberPieces, sameRemembered } from '../../infra/storage/utf8-off-loop'
-import { setImmediate } from 'node:timers'
+import { byteLengthRange, countSpeechMarkers, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, rememberPieces, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
 import {
@@ -119,7 +118,7 @@ function canonicalLines(input: unknown, limits: SpeechProvenanceLimits): Transcr
 }
 
 function yieldNow(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
+  return yieldForTurn()
 }
 
 const LOOP_CHUNK = 8_192

@@ -1,7 +1,7 @@
 import { parentPort } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
 import { createCipheriv, createDecipheriv } from 'node:crypto'
-import { setImmediate } from 'node:timers'
+import { yieldForTurn } from './infra/storage/utf8-off-loop'
 import type {
   MeetingSpeechReply,
   MeetingSpeechRequest,
@@ -338,7 +338,7 @@ export function processMeetingSpeechRequest(raw: unknown): MeetingSpeechReply | 
   }
 }
 function yieldNow(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
+  return yieldForTurn()
 }
 async function byteLengthOffLoop(text: string): Promise<number> {
   const known = await byteLengthRemembered(text)

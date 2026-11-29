@@ -1,13 +1,12 @@
-import { setImmediate } from 'node:timers'
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
-import { flatPieces } from '../storage/utf8-off-loop'
+import { flatPieces, yieldForTurn } from '../storage/utf8-off-loop'
 import type { MeetingSpeechOperation } from './meeting-speech-protocol'
 
 /** Characters measured, copied or joined before the event loop gets another turn. */
 const CHUNK = 8_192
 
 function yieldNow(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
+  return yieldForTurn()
 }
 
 function sliceEnd(text: string, start: number): number {
