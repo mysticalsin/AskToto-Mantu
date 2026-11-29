@@ -316,7 +316,7 @@ export async function encodeSpeechTranscriptOffLoop(
       if (index % 64 === 63) await yieldNow()
     }
     if (total > limits.maxPayloadBytes) refuse()
-    const payload = await traceLoop('encode-payload', () =>
+    const payload = await traceLoop('encode-payload', async () =>
       joinOffLoop([prefix, await joinOffLoop(serialized, ','), suffix], '')
     )
     return await joinOffLoop(
