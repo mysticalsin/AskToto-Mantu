@@ -136,6 +136,7 @@
     "scripts/check-architecture.test.ts": 114,
     "scripts/check-test-types.test.ts": 4,
     "scripts/ci-secret-scan.contract.test.ts": 1,
+    "scripts/ci/freeze-repro-workflow.contract.test.ts": 4,
     "scripts/ci/lint-ratchet.contract.test.ts": 21,
     "scripts/ci/packaged-smoke-workflow.contract.test.ts": 2,
     "scripts/ci/test-timings.test.ts": 9,

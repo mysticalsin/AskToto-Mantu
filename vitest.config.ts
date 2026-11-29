@@ -1,4 +1,4 @@
-import { defineConfig, mergeConfig } from 'vitest/config'
+import { configDefaults, defineConfig, mergeConfig } from 'vitest/config'
 import { homedir } from 'node:os'
 import { join, resolve } from 'path'
 import electronViteConfig from './electron.vite.config'
@@ -94,6 +94,10 @@ const vitestConfig = defineConfig({
       'scripts/**/*.{test,spec}.{ts,tsx}',
       'eval/**/*.{test,spec}.{ts,tsx}'
     ],
+    // configDefaults.exclude is Vitest's own list (node_modules, .git). Setting `exclude` replaces
+    // it, so the spread stays. The freeze-repro matrix is about 90s of sleeps; freeze-repro.yml runs
+    // it on Ubuntu when that directory changes. An explicit CLI path still runs it there.
+    exclude: [...configDefaults.exclude, 'scripts/qa/freeze-repro/run-matrix.contract.test.ts'],
     // MQA-007 — a run's verdict must not depend on what else the machine is doing.
     //
     // Vitest's 5s default is sized for pure in-memory unit tests. A large part of this suite is not
