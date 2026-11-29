@@ -20,6 +20,7 @@ import {
 } from '../features/live-coach/recording-session'
 import { registerCompanyIntelIpc } from '../ipc/company-intel-ipc'
 import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
+import { createProductionCoachContext } from '../features/live-coach/meeting-context-wiring'
 import { createIntelPipeline } from '../features/company-intel/pipeline'
 import { adminIntelContact } from '../features/company-intel/contact'
 import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
@@ -167,6 +168,22 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     coachingOff: deps.coachingOff,
     consent,
     brief,
+    context: createProductionCoachContext({
+      harnessCalendar: () => harness?.calendar() ?? null,
+      heldNews: () => {
+        const held = intel.held()
+        if (!held) return null
+        return {
+          company: held.company,
+          items: held.bullets.map((bullet) => ({
+            text: bullet.text,
+            source: bullet.sourceName,
+            sourceId: bullet.sourceId,
+            date: bullet.date
+          }))
+        }
+      }
+    }),
     ...(deps.customMcp
       ? {
           sources: createCoachSources({

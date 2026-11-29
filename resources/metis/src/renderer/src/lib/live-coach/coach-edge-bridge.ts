@@ -5,6 +5,7 @@ import {
   type CoachEdgeAction,
   type CoachEdgeView
 } from '@shared/coach-edge'
+import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { LiveCoachApi } from './use-live-coach'
 import type { CoachBriefApi } from './use-coach-brief'
 
@@ -15,6 +16,7 @@ export function coachEdgeView(input: {
   listening: boolean
   stopping: boolean
   contentProtection: boolean
+  context?: CoachMeetingContext | null
 }): CoachEdgeView {
   const { coach, brief } = input
   return {
@@ -28,7 +30,8 @@ export function coachEdgeView(input: {
     aiReady: coach.aiReady ?? null,
     harness: coach.harness === true,
     actionNotice: coachActionNotice(coach.actionNotice),
-    brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel }
+    brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel },
+    context: input.context ?? null
   }
 }
 

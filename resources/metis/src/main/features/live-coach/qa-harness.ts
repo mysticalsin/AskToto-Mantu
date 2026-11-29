@@ -10,7 +10,7 @@ import {
 } from '../../ipc/live-coach-qa-ipc'
 import type { AuthorizeSender } from '../../ipc/sender-auth'
 import { installScreenShareReader, type QuietPolicyInput } from '../../quiet-policy'
-import { acmeCalendar } from './qa-brain-seed'
+import { acmeCalendar, northwindCalendar } from './qa-brain-seed'
 
 const SHARE_READINGS: Record<'sharing' | 'none', QuietPolicyInput['screenShare']> = {
   sharing: { available: true, state: 'sharing' },
@@ -49,6 +49,7 @@ export function createQaHarness(): QaHarness {
   let lines: readonly QaLine[] = []
   let share: ShareSignal = 'unknown'
   let seededAtMs: number | null = null
+  let fixtureName: QaBrainFixture | null = null
   let seeder: ((fixture: QaBrainFixture) => Promise<boolean>) | undefined
   const harness: QaHarness = {
     feedTranscript(next) {
@@ -60,10 +61,16 @@ export function createQaHarness(): QaHarness {
     },
     async seedBrain(fixture) {
       const ok = (await seeder?.(fixture)) === true
-      if (ok) seededAtMs ??= Date.now()
+      if (ok) {
+        fixtureName ??= fixture
+        seededAtMs ??= Date.now()
+      }
       return ok
     },
-    calendar: () => (seededAtMs === null ? null : acmeCalendar(seededAtMs)),
+    calendar: () => {
+      if (seededAtMs === null || fixtureName === null) return null
+      return fixtureName === 'northwind-example' ? northwindCalendar(seededAtMs) : acmeCalendar(seededAtMs)
+    },
     callLive: () => lines.length > 0,
     state: () => ({ lines, share }),
     register: ({ seedBrain, ...deps }) => {
