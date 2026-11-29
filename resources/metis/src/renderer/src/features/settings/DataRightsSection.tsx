@@ -4,7 +4,7 @@
  * through the confirm card with the exact preview main returned; the receipt that follows names every place that
  * was erased and every one that could not be (a copy in the cloud, a record an organisation keeps).
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Download, ShieldAlert, Trash2 } from 'lucide-react'
 import type { ErasureReceipt } from '@shared/data-rights'
 import { Section } from '../../ui/Section'
@@ -25,6 +25,7 @@ export function DataRightsSection(): JSX.Element {
   const [busy, setBusy] = useState<'erase' | 'export' | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<ErasureReceipt | null>(null)
+  const flight = useRef(false)
 
   useEffect(() => {
     // A host without the bridge (a standalone render) simply shows no previous receipt.
@@ -37,6 +38,8 @@ export function DataRightsSection(): JSX.Element {
   }, [])
 
   const erase = async (): Promise<void> => {
+    if (flight.current) return
+    flight.current = true
     setBusy('erase')
     setMessage(null)
     try {
@@ -58,12 +61,17 @@ export function DataRightsSection(): JSX.Element {
       const done = await window.toto.dataRights.confirm(preview.proposalId, preview.previewHash)
       if (!done.ok) return setMessage(refusalText(done.reason))
       setReceipt(done.receipt)
+    } catch {
+      setMessage(refusalText('unavailable'))
     } finally {
+      flight.current = false
       setBusy(null)
     }
   }
 
   const exportData = async (): Promise<void> => {
+    if (flight.current) return
+    flight.current = true
     setBusy('export')
     setMessage(null)
     try {
@@ -74,7 +82,10 @@ export function DataRightsSection(): JSX.Element {
         `Exported ${result.records} item${result.records === 1 ? '' : 's'}.` +
           (result.skipped > 0 ? ` ${result.skipped} not downloaded to this device were skipped.` : '')
       )
+    } catch {
+      setMessage(refusalText('unavailable'))
     } finally {
+      flight.current = false
       setBusy(null)
     }
   }

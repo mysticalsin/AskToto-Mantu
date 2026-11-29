@@ -32,6 +32,8 @@ beforeEach(() => {
   toto.dataRights.preview.mockReset()
   toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'signed-out' })
   toto.dataRights.confirm.mockClear()
+  toto.dataRights.exportData.mockReset()
+  toto.dataRights.exportData.mockResolvedValue({ ok: false, reason: 'signed-out' })
   toto.signIn.mockClear()
   provideContext(ConfirmContext, async (input: ConfirmActionInput) => {
     asked.push(input)
@@ -70,6 +72,55 @@ describe('DataRightsSection export while signed out', () => {
     expect(mounted.text()).toContain('Sign in first.')
     expect(mounted.text()).not.toContain('Nothing was erased.')
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('DataRightsSection export when the dialog chain fails', () => {
+  it('shows a clear error and leaves Export, never an endless Exporting label', async () => {
+    toto.dataRights.exportData.mockRejectedValue(new Error('save dialog did not open'))
+    const mounted = pressExport()
+    await mounted.settle()
+    const status = mounted.one((element: El) => element.props.role === 'status', 'status')
+    expect(textOf(status)).toContain(refusalText('unavailable'))
+    expect(mounted.text()).not.toContain('Exporting')
+    const button = mounted.one((element: El) => {
+      const label = textOf(element)
+      return element.type === 'button' && label.includes('Export') && !label.includes('Erase')
+    }, 'Export button')
+    expect(button.props.disabled).toBe(false)
+  })
+})
+
+describe('DataRightsSection erase when the preview throws', () => {
+  it('shows a clear error and leaves Erase, never an endless Erasing label', async () => {
+    toto.dataRights.preview.mockRejectedValue(new Error('preview failed'))
+    const mounted = pressErase()
+    await mounted.settle()
+    const status = mounted.one((element: El) => element.props.role === 'status', 'status')
+    expect(textOf(status)).toContain(refusalText('unavailable'))
+    expect(mounted.text()).not.toContain('Erasing')
+  })
+})
+
+describe('DataRightsSection export does not start twice', () => {
+  it('a second click in the same turn does not open a second export', async () => {
+    let resolveExport: (value: { ok: true; cancelled: true; records: 0; skipped: 0 }) => void = () => undefined
+    toto.dataRights.exportData.mockReturnValue(
+      new Promise((resolve) => {
+        resolveExport = resolve
+      })
+    )
+    const mounted = pressExport()
+    const button = mounted.one((element: El) => {
+      const label = textOf(element)
+      return element.type === 'button' && label.includes('Export') && !label.includes('Erase')
+    }, 'Export button')
+    button.props.onClick()
+    expect(toto.dataRights.exportData).toHaveBeenCalledTimes(1)
+    resolveExport({ ok: true, cancelled: true, records: 0, skipped: 0 })
+    await mounted.settle()
+    expect(mounted.text()).toContain('Cancelled. Nothing was exported.')
+    expect(mounted.text()).not.toContain('Exporting')
   })
 })
 
