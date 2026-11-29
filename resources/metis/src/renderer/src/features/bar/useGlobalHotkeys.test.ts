@@ -58,7 +58,6 @@ function deps(over: Record<string, unknown> = {}): HotkeyInput {
     flushLiveMeeting: vi.fn(async () => {}),
     settings: { onboardingDone: true, microsoftAuth: 'skipped' },
     auth: { status: { configured: false, enforced: false, signedIn: true } },
-    ssoDismissed: false,
     minimized: false,
     unminimize: vi.fn(),
     guardReviewNav: (proceed: () => void) => proceed(),
@@ -175,7 +174,6 @@ describe('useGlobalHotkeys', () => {
     const signedOut = mount({
       settings: { onboardingDone: true, microsoftAuth: 'required' },
       auth: { status: { configured: true, enforced: true, signedIn: false } },
-      ssoDismissed: false,
       toggleListen: toggleAgain,
       openSettingsDefault
     })
@@ -186,6 +184,23 @@ describe('useGlobalHotkeys', () => {
     expect(toto.toggle).toHaveBeenCalledOnce()
     signedOut.handlersRef.current('settings')
     expect(openSettingsDefault).toHaveBeenCalledOnce()
+  })
+
+  it('blocks meeting hotkeys when a skipped seat is still signed out', () => {
+    const toggleListen = vi.fn()
+    const capture = vi.fn()
+    const hotkeys = mount({
+      settings: { onboardingDone: true, microsoftAuth: 'skipped' },
+      auth: { status: { configured: true, enforced: true, signedIn: false } },
+      toggleListen,
+      capture
+    })
+    hotkeys.handlersRef.current('toggle-listen')
+    hotkeys.handlersRef.current('capture')
+    expect(toggleListen).not.toHaveBeenCalled()
+    expect(capture).not.toHaveBeenCalled()
+    hotkeys.handlersRef.current('hide')
+    expect(toto.toggle).toHaveBeenCalledOnce()
   })
 
   it('ignores the settings shortcut when settings is already the view', () => {
