@@ -272,6 +272,30 @@ describe('asr feed handlers', () => {
     expect(deps.appleSpeechTranscribe).toHaveBeenCalledWith(expect.any(Float32Array), 'en-US')
   })
 
+  it('passes a French session or detection and drops a junk tag', async () => {
+    const french = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'French' })) })
+    await french.feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    expect(french.deps.parakeetTranscribe).toHaveBeenCalledWith(expect.any(Float32Array), { language: 'fr' })
+
+    const junk = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'en' })) })
+    await junk.feed(IPC.parakeetFeed)(event(), {
+      samples: speech(),
+      speaker: 'them',
+      startedAt: 1,
+      language: 'fr\nno'
+    })
+    expect(junk.deps.parakeetTranscribe).toHaveBeenCalledWith(expect.any(Float32Array), undefined)
+
+    const detected = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'en' })) })
+    await detected.feed(IPC.parakeetFeed)(event(), {
+      samples: speech(),
+      speaker: 'them',
+      startedAt: 1,
+      language: 'fr'
+    })
+    expect(detected.deps.parakeetTranscribe).toHaveBeenCalledWith(expect.any(Float32Array), { language: 'fr' })
+  })
+
   it('does not log, branch on platform, or dynamically import', () => {
     const { text } = readModuleSource(__dirname, './asr-feed-ipc')
     expect(text).not.toMatch(/console\.|mainLog|auditLog|fetch\(|import\(/)

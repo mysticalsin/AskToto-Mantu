@@ -13,14 +13,22 @@ class FakeChild extends EventEmitter {
 }
 
 // These utility-host tests exercise the unconfigured development runtime boundary.
-const electron = vi.hoisted(() => ({ app: { isPackaged: false }, utilityProcess: { fork: vi.fn() } }))
+const electron = vi.hoisted(() => ({
+  app: { isPackaged: false, getLocale: vi.fn(() => 'en-US') },
+  utilityProcess: { fork: vi.fn() }
+}))
 const paths = vi.hoisted(() => ({ model: '' }))
 
 vi.mock('electron', () => electron)
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 const onDevice = vi.hoisted(() => ({
   requireAuth: vi.fn(() => false),
-  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  getSettings: vi.fn(
+    (): { asrEntityBias: boolean; asrCorrections: { to?: string }[]; asrLanguage?: string } => ({
+      asrEntityBias: false,
+      asrCorrections: []
+    })
+  ),
   loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
 }))
 
@@ -107,6 +115,7 @@ beforeEach(async () => {
   onDevice.getSettings.mockReset().mockReturnValue({ asrEntityBias: false, asrCorrections: [] })
   onDevice.loadEntityDisplayNames.mockReset().mockResolvedValue({ names: [] })
   electron.app.isPackaged = false
+  electron.app.getLocale.mockReset().mockReturnValue('en-US')
   paths.model = mkdtempSync(join(tmpdir(), 'metis-parakeet-client-'))
   mkdirSync(paths.model, { recursive: true })
   for (const name of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) {
@@ -569,6 +578,64 @@ describe('Parakeet utilityProcess client', () => {
     } finally {
       clearAsrVocabularyProviders()
     }
+  })
+
+  it('warms the helper with the same on-device terms the next window will decode', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('warm-dict', { getTerms: async () => ['Contoso'] })
+    try {
+      const warming = api.ensureParakeetModel()
+      const sent = await waitForRequest(child, 'warmup')
+      expect(sent.vocabulary).toEqual(['Contoso'])
+      child.emit('message', { type: 'result', id: sent.id })
+      await expect(warming).resolves.toBeUndefined()
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('sends a closed French tag and omits an English or junk pin', async () => {
+    const french = api.parakeetTranscribe(speechChunk(16), { language: 'fr-CA' })
+    const sent = await waitForRequest(child, 'transcribe')
+    expect(sent.language).toBe('fr')
+    child.emit('message', { type: 'result', id: sent.id, text: 'bonjour' })
+    await expect(french).resolves.toBe('bonjour')
+
+    const english = api.parakeetTranscribe(speechChunk(16), { language: 'English' })
+    const unmarked = await waitForRequest(child, 'transcribe', 2)
+    expect(unmarked.language).toBeUndefined()
+    child.emit('message', { type: 'result', id: unmarked.id, text: 'hello' })
+    await expect(english).resolves.toBe('hello')
+
+    const junk = api.parakeetTranscribe(speechChunk(16), { language: 'fr\nfr' })
+    const dropped = await waitForRequest(child, 'transcribe', 3)
+    expect(dropped.language).toBeUndefined()
+    child.emit('message', { type: 'result', id: dropped.id, text: 'hello' })
+    await expect(junk).resolves.toBe('hello')
+  })
+
+  it('falls back to the session pin and the OS locale, and an English pin blocks the OS', async () => {
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [], asrLanguage: 'fr' })
+    const pinned = api.parakeetTranscribe(speechChunk(16))
+    const pinnedSent = await waitForRequest(child, 'transcribe')
+    expect(pinnedSent.language).toBe('fr')
+    child.emit('message', { type: 'result', id: pinnedSent.id, text: 'bonjour' })
+    await expect(pinned).resolves.toBe('bonjour')
+
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [], asrLanguage: 'en' })
+    electron.app.getLocale.mockReturnValue('fr-FR')
+    const blocked = api.parakeetTranscribe(speechChunk(16))
+    const blockedSent = await waitForRequest(child, 'transcribe', 2)
+    expect(blockedSent.language).toBeUndefined()
+    child.emit('message', { type: 'result', id: blockedSent.id, text: 'hello' })
+    await expect(blocked).resolves.toBe('hello')
+
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [], asrLanguage: 'auto' })
+    const fromOs = api.parakeetTranscribe(speechChunk(16))
+    const osSent = await waitForRequest(child, 'transcribe', 3)
+    expect(osSent.language).toBe('fr')
+    child.emit('message', { type: 'result', id: osSent.id, text: 'bonjour' })
+    await expect(fromOs).resolves.toBe('bonjour')
   })
 
   it('marks dictation on the helper message and does not leak that mark onto the next live window', async () => {
