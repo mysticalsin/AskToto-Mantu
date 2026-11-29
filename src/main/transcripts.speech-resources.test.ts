@@ -112,7 +112,7 @@ async function workload(): Promise<SaveMeeting> {
           words
         }
       })
-      if (lines.length % 32 === 0) await yieldImmediate()
+      if (lines.length % 8 === 0) await yieldImmediate()
     }
   }
   const parsed: TranscriptLine[] = []
@@ -120,7 +120,7 @@ async function workload(): Promise<SaveMeeting> {
     const line = TranscriptLineSchema.safeParse(lines[index])
     if (!line.success) throw new Error('Speech resource fixture did not match the transcript line schema.')
     parsed.push(line.data)
-    if (index % 8 === 7) await yieldImmediate()
+    if (index % 2 === 1) await yieldImmediate()
   }
   const accepted = SaveMeetingSchema.parse({
     title: 'Synthetic declared four hour workload',
@@ -205,7 +205,6 @@ describe('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
     const delay = monitorEventLoopDelay({ resolution: 10 })
-    delay.enable()
     try {
       vi.mocked(app.getPath).mockReturnValue(folder)
       settings = { meetingsFolder: folder, encryptTranscripts: encrypted } as Settings
@@ -226,6 +225,47 @@ describe('actual declared speech persistence resource measurements', () => {
       })
       configureMeetingSpeechPersistence(service)
       await yieldImmediate()
+      // Compile the codec and, when this case encrypts, the envelope path before the histogram
+      // starts. The budget is the workload's event-loop delay, not the first parse of those functions.
+      const warmLine = {
+        speaker: 'them' as const,
+        text: 'bonjour team',
+        t: startedAt,
+        lang: 'French',
+        speech: {
+          type: 'segment' as const,
+          captureId: '11111111-1111-4111-8111-111111111111',
+          captureGeneration: 2,
+          sequence: 1,
+          segment: {
+            stream: { generation: 2, track: 'system' as const, epoch: 1 },
+            engine: 'deepgram-nova3',
+            index: 1,
+            revision: 1,
+            final: true,
+            text: 'bonjour team',
+            startMs: 0,
+            endMs: 1_000
+          },
+          languages: ['fr', 'en'],
+          words: [{ text: 'bonjour', language: 'fr', startMs: 0, endMs: 500 }]
+        }
+      }
+      await renderMeetingTranscriptAsync([warmLine])
+      if (encrypted) {
+        await saveMeeting(
+          settings,
+          SaveMeetingSchema.parse({
+            title: 'Warm',
+            mode: 'general',
+            startedAt,
+            durationMs: 1_000,
+            lines: [warmLine],
+            recap: ''
+          })
+        )
+      }
+      delay.enable()
       const before = process.memoryUsage()
       const phaseMax: string[] = []
       const mark = (name: string): void => phaseMax.push(`${name}=${(delay.max / 1e6).toFixed(1)}`)

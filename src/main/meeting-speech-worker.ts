@@ -19,8 +19,6 @@ import {
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
-import { utf8Buffer } from './infra/storage/utf8-off-loop'
-
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
   input: unknown,
@@ -406,24 +404,32 @@ async function joinStrings(parts: string[]): Promise<string> {
 }
 
 async function concatBuffers(parts: Buffer[]): Promise<Buffer> {
-  const length = parts.reduce((sum, part) => sum + part.length, 0)
+  let length = 0
+  for (const part of parts) length += part.length
   const out = Buffer.allocUnsafe(length)
   let offset = 0
   for (const part of parts) {
-    part.copy(out, offset)
-    offset += part.length
-    await yieldNow()
+    for (let index = 0; index < part.length; index += 8_192) {
+      const end = Math.min(part.length, index + 8_192)
+      part.copy(out, offset, index, end)
+      offset += end - index
+      await yieldNow()
+    }
   }
   return out
 }
 
-async function base64OffLoop(bytes: Buffer): Promise<string> {
-  const parts: string[] = []
-  for (let index = 0; index < bytes.length; index += 32766) {
-    parts.push(bytes.subarray(index, index + 32766).toString('base64'))
+async function base64Buffer(bytes: Buffer): Promise<Buffer> {
+  const parts: Buffer[] = []
+  // A multiple of 3 keeps every chunk except the tail free of base64 padding, so the
+  // concatenated ASCII is the same encoding as one shot.
+  const stride = 3 * 8_192
+  for (let index = 0; index < bytes.length; index += stride) {
+    const end = Math.min(bytes.length, index + stride)
+    parts.push(Buffer.from(bytes.subarray(index, end).toString('base64'), 'utf8'))
     await yieldNow()
   }
-  return joinStrings(parts)
+  return concatBuffers(parts)
 }
 
 async function sealEnvelopeOffLoop(
@@ -441,15 +447,18 @@ async function sealEnvelopeOffLoop(
   }
   parts.push(cipher.final())
   const ciphertext = await concatBuffers(parts)
-  const ct = await base64OffLoop(ciphertext)
+  const ct = await base64Buffer(ciphertext)
   const ivText = Buffer.from(iv).toString('base64')
   const tagText = cipher.getAuthTag().toString('base64')
-  const json = await joinStrings([
+  const prefix = Buffer.from(
     `{"v":2,"iv":${JSON.stringify(ivText)},"tag":${JSON.stringify(tagText)},"ct":"`,
-    ct,
-    `","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`
-  ])
-  const encoded = await utf8Buffer(json)
+    'utf8'
+  )
+  const suffix = Buffer.from(
+    `","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`,
+    'utf8'
+  )
+  const encoded = await concatBuffers([prefix, ct, suffix])
   const marker = Buffer.from('ATKENC2\n')
   const output = new Uint8Array(marker.length + encoded.byteLength)
   output.set(marker, 0)
