@@ -538,3 +538,34 @@ describe('questions-only trigger boundaries (whisper)', () => {
     )
   })
 })
+
+describe('stale partial already behind its final', () => {
+  it('does not decode a partial when that speaker final is already queued', async () => {
+    let resolveStatus!: (value: { ready: boolean; addonError: null }) => void
+    const feeds: number[] = []
+    const toto = window.toto as {
+      parakeetStatus: () => Promise<{ ready: boolean; addonError: null }>
+      parakeetFeed: (audio: Float32Array) => Promise<{ text: string; name: string }>
+    }
+    toto.parakeetStatus = () => new Promise((resolve) => void (resolveStatus = resolve))
+    toto.parakeetFeed = async (audio: Float32Array) => {
+      feeds.push(audio.length)
+      return { text: `window-${audio.length}`, name: 'Alice' }
+    }
+    const api = render(vi.fn(), 'parakeet')
+    const started = api.start('system', 'fast', 'parakeet', 'English')
+    await started
+    await settlePromises()
+    const worklet = worklets.at(-1)
+    if (!worklet || !resolveStatus) throw new Error('capture did not wait for Parakeet')
+    const partial = new Float32Array([0.2, 0.1, 0.2, 0.1])
+    const finalAudio = new Float32Array([0.2, 0.1, 0.2, 0.1, 0.3, 0.2, 0.1, 0.4])
+    worklet.emit({ audio: partial, partial: true })
+    worklet.emit({ audio: finalAudio, partial: false })
+    await settlePromises()
+    expect(feeds).toEqual([])
+    resolveStatus({ ready: true, addonError: null })
+    await settlePromises()
+    expect(feeds).toEqual([finalAudio.length])
+  })
+})
