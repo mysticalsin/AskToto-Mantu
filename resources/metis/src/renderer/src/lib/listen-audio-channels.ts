@@ -47,6 +47,8 @@ export interface ListenAudioChannelsHost {
   onContextState(speaker: ListenSpeaker, channel: ListenAudioChannel): void
   whisperWorkletUrl(): string
   cloudWorkletUrl(): string
+  /** Direct cloud key path streams 100 ms frames. Broker capture stays on its own flag. */
+  usesCloudFrames?(): boolean
 }
 
 export interface ListenAudioChannels {
@@ -82,6 +84,44 @@ type AudioContextFactory = new (options?: AudioContextOptions) => AudioContext
  * Request 16 kHz, then the device rate. Windows throws NotSupportedError for the request on some
  * hands-free and communications endpoints. The worklet resamples whatever rate comes back.
  */
+const FRAME_SPOOL_SAMPLES = 32_000
+
+interface FrameSpool {
+  buf: Int16Array
+  at: number
+}
+
+function createFrameSpool(): FrameSpool {
+  return { buf: new Int16Array(FRAME_SPOOL_SAMPLES), at: 0 }
+}
+
+/** Same int16 packing as the on-device worklet spool, so a full chunk is 2 s at 16 kHz. */
+function appendFrameSpool(spool: FrameSpool, audio: Float32Array, emit: (pcm: Int16Array) => void): void {
+  for (let i = 0; i < audio.length; i++) {
+    const sample = audio[i]
+    const clamped = sample > 1 ? 1 : sample < -1 ? -1 : sample
+    spool.buf[spool.at++] = clamped * 32767
+    if (spool.at < FRAME_SPOOL_SAMPLES) continue
+    emit(spool.buf)
+    spool.buf = new Int16Array(FRAME_SPOOL_SAMPLES)
+    spool.at = 0
+  }
+}
+
+function flushFrameSpool(spool: FrameSpool, emit: (pcm: Int16Array) => void): void {
+  if (spool.at === 0) return
+  emit(spool.buf.subarray(0, spool.at).slice())
+  spool.at = 0
+}
+
+/** Matches the worklet EMIT_RMS floor: a silent cloud frame must not count as heard speech. */
+export function frameIsAudible(audio: Float32Array): boolean {
+  if (audio.length === 0) return false
+  let sum = 0
+  for (let i = 0; i < audio.length; i++) sum += audio[i] * audio[i]
+  return Math.sqrt(sum / audio.length) >= 0.005
+}
+
 export function openCaptureAudioContext(Factory: AudioContextFactory = AudioContext): AudioContext {
   try {
     return new Factory({ sampleRate: 16_000 })
@@ -232,6 +272,7 @@ export function createListenAudioChannels(
     }
     const channelStartedAt = deps.startedAt()
     const brokerCapture = deps.isBrokerCapture()
+    const frameCapture = brokerCapture || deps.usesCloudFrames?.() === true
     close(speaker, undefined, {}, false)
     let ctx: AudioContext | undefined
     let src: MediaStreamAudioSourceNode | undefined
@@ -250,14 +291,14 @@ export function createListenAudioChannels(
       pending.src = src
       const source = src
       if (brokerCapture) await ctx.suspend()
-      await context.audioWorklet.addModule(brokerCapture ? deps.cloudWorkletUrl() : deps.whisperWorkletUrl())
+      await context.audioWorklet.addModule(frameCapture ? deps.cloudWorkletUrl() : deps.whisperWorkletUrl())
       const spool = spoolReady === false ? false : await spoolReady // no extra tick on the cloud path
       deps = host()
       if (pending.cancelled || !pendingOpen[speaker]?.has(pending) || !deps.isAdmissionOpen(admissionEpoch)) {
         releasePending(speaker, pending)
         return false
       }
-      const processor = new AudioWorkletNode(context, brokerCapture ? 'cloud-capture-worklet' : 'whisper-worklet', {
+      const processor = new AudioWorkletNode(context, frameCapture ? 'cloud-capture-worklet' : 'whisper-worklet', {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         channelCount: 1,
@@ -280,6 +321,11 @@ export function createListenAudioChannels(
         limiter.release.value = 0.1
       }
 
+      const frameSpool = spool === true && frameCapture && !brokerCapture ? createFrameSpool() : null
+      const emitSpool = (pcm: Int16Array): void => {
+        if (channelStartedAt !== undefined) meetingAudioClient.push(channelStartedAt, speaker, pcm)
+      }
+
       if (!brokerCapture) {
         processor.port.onmessage = (event: MessageEvent): void => {
           if (admissionEpoch !== host().currentEpoch()) return
@@ -296,11 +342,14 @@ export function createListenAudioChannels(
             return
           }
           if (data.type === 'flush-ack' && typeof data.requestId === 'string') {
+            if (frameSpool) flushFrameSpool(frameSpool, emitSpool)
             host().onFlushAck(speaker, data.requestId)
             return
           }
           if (!data.audio || data.sampleRate !== 16000) return
-          if (speaker === 'them') {
+          if (frameSpool && data.type === 'pcm-frame') appendFrameSpool(frameSpool, data.audio, emitSpool)
+          const legacyWindow = data.type !== 'pcm-frame'
+          if (speaker === 'them' && (legacyWindow || frameIsAudible(data.audio))) {
             clearThemWatchdog()
             host().onThemWindow()
           }
