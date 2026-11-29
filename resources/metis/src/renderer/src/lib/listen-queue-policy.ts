@@ -57,8 +57,9 @@ export function nextJob<T extends { speaker: string; partial?: boolean }>(queue:
 
 /**
  * Append one window. While `coalesce` is set, fold a non-partial frame into the latest earlier
- * non-partial frame of the same speaker, anywhere in the queue. A merge that would pass `holdMax`
- * starts a new frame so each speaker's samples stay in capture order.
+ * non-partial frame of the same speaker. A same-speaker partial is a boundary: the search stops
+ * so a newer final stays behind it. A merge that would pass `holdMax` starts a new frame, and
+ * each speaker's samples stay in capture order.
  */
 export function offerWindow<T extends QueuedWindow>(
   queue: T[],
@@ -69,7 +70,8 @@ export function offerWindow<T extends QueuedWindow>(
   if (coalesce && job.partial !== true) {
     for (let index = queue.length - 1; index >= 0; index--) {
       const earlier = queue[index]
-      if (earlier.speaker !== job.speaker || earlier.partial === true) continue
+      if (earlier.speaker !== job.speaker) continue
+      if (earlier.partial === true) break
       if (earlier.audio.length + job.audio.length > holdMax) break
       const merged = new Float32Array(earlier.audio.length + job.audio.length)
       merged.set(earlier.audio, 0)
