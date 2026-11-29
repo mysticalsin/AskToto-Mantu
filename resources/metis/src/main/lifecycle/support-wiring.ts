@@ -37,6 +37,7 @@ export interface SupportIpcDependencies {
   audit: (event: 'diagnostics.export' | 'feedback.send' | 'feedback.save', data: Record<string, unknown>) => void
   overlay: FeedbackIpcDependencies['overlay']
   priorShutdown: () => 'clean' | 'unclean' | 'unknown'
+  captureActive: () => boolean
 }
 
 export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter: () => void } {
@@ -69,6 +70,7 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
     appInfo: exportDeps.appInfo,
     osVersion: readOsVersion,
     priorShutdown: deps.priorShutdown,
+    captureActive: deps.captureActive,
     earlyDeath: () => bootEarlyDeath,
     exporter: deps.exporter,
     audit: deps.audit,

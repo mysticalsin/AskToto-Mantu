@@ -6926,7 +6926,6 @@ function registerIpc(): void {
     downloadsPath: () => app.getPath('downloads'),
     backfillSpeakerNames
   })
-
   openFeedbackReporter = registerSupportIpc({
     ipcMain,
     assertMainWindow,
@@ -6935,7 +6934,8 @@ function registerIpc(): void {
     receiptLogPath: exportReceiptLogPath,
     audit: (event, data) => auditLog(event, data),
     overlay: () => win,
-    priorShutdown: () => observability?.priorShutdown ?? 'unknown'
+    priorShutdown: () => observability?.priorShutdown ?? 'unknown',
+    captureActive: () => captureActiveForWindowRestart() || voiceActions?.dictationActive() === true
   }).openReporter
 
   registerDiscardSavedTranscriptIpc({
