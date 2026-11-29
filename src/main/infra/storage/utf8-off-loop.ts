@@ -6,21 +6,15 @@ const CHUNK = 8_192
 /** A run of setImmediate stays in the check phase, so timers and I/O see it as one stall. */
 const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
-let resumedAt = 0
 
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
-  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && resumedAt !== 0 && now - resumedAt >= 6)
-    console.log('sync-turn', (now - resumedAt).toFixed(2), new Error().stack?.split('\n').slice(2, 4).join(' << '))
-  const resume = (): void => {
-    resumedAt = performance.now()
-  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(() => { resume(); resolve() }, 0))
+    return new Promise((resolve) => setTimeout(resolve, 0))
   }
-  return new Promise((resolve) => setImmediate(() => { resume(); resolve() }))
+  return new Promise((resolve) => setImmediate(resolve))
 }
 
 function yieldNow(): Promise<void> {
@@ -80,14 +74,7 @@ function retain(text: string, rem: Remembered): void {
 function recall(text: string): Remembered | undefined {
   // A miss must not replace the cached rope. The next lookup is often the meeting
   // itself, and a failed lookup of a short shell used to drop that fast path.
-  if (lastText !== undefined && text.length === lastText.length && text.length > CHUNK) {
-    const started = performance.now()
-    const hit = lastText === text
-    const elapsed = performance.now() - started
-    if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && elapsed >= 5)
-      console.log('slow-eq', elapsed.toFixed(2), hit, text.length)
-    if (hit) return lastRem
-  } else if (lastText === text) return lastRem
+  if (lastText === text) return lastRem
   let rem: Remembered | undefined
   for (let index = piecesOf.length - 1; index >= 0; index--) {
     const candidate = piecesOf[index].text
@@ -101,8 +88,12 @@ function recall(text: string): Remembered | undefined {
     if (rem) dropEntry(text)
     return undefined
   }
-  lastText = text
-  lastRem = rem
+  // A short shell must not evict the meeting rope. The next lookup would then
+  // compare two long copies and scan every byte in one turn.
+  if (lastText === undefined || text.length >= lastText.length) {
+    lastText = text
+    lastRem = rem
+  }
   return rem
 }
 
@@ -239,10 +230,10 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
           const end = textEnd(piece, index)
           flat.push(piece.slice(index, end))
           index = end
-          if (flat.length % 2 === 0) await yieldNow()
+          if (flat.length % 8 === 0) await yieldNow()
         }
       }
-      if (flat.length % 2 === 0) await yieldNow()
+      if (flat.length % 8 === 0) await yieldNow()
     }
   }
   let level = flat
@@ -250,7 +241,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     const next: string[] = []
     for (let index = 0; index < level.length; index += 2) {
       next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
-      if (next.length % 4 === 0) await yieldNow()
+      if (next.length % 16 === 0) await yieldNow()
     }
     level = next
     await yieldNow()
@@ -275,7 +266,7 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
       marked.add(index - 1)
       marked.add(index)
     }
-    if (index % 2 === 1) await yieldNow()
+    if (index % 8 === 7) await yieldNow()
   }
   if (size !== text.length) return text
   const hash = digest.digest('hex')
@@ -402,7 +393,7 @@ export async function byteLengthRange(text: string, start: number, end: number):
       size += Buffer.byteLength(from === 0 && to === piece.length ? piece : piece.slice(from, to), 'utf8')
     }
     if (origin >= end) break
-    if (index % 4 === 3) await yieldNow()
+    if (index % 32 === 31) await yieldNow()
   }
   return size
 }
@@ -680,11 +671,9 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     size += Buffer.byteLength(pieces[index])
-    await yieldNow()
+    if (index % 8 === 7) await yieldNow()
   }
-  await yieldNow()
   const data = Buffer.allocUnsafe(size)
-  await yieldNow()
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
