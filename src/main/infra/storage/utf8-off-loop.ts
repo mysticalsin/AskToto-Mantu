@@ -671,9 +671,10 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     size += Buffer.byteLength(pieces[index])
-    if (index % 8 === 7) await yieldNow()
+    if (index % 2 === 1) await yieldNow()
   }
   const data = Buffer.allocUnsafe(size)
+  await yieldNow()
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
@@ -685,8 +686,13 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
         await yieldNow()
       }
     } else if (piece.length > 0) {
-      offset += data.write(piece, offset, 'utf8')
-      await yieldNow()
+      // One 8KB write on a cold buffer is its own turn. Fill it in smaller steps.
+      const step = 2_048
+      for (let cursor = 0; cursor < piece.length; cursor += step) {
+        const end = Math.min(piece.length, cursor + step)
+        offset += data.write(piece.slice(cursor, end), offset, 'utf8')
+        await yieldNow()
+      }
     }
   }
   return data
