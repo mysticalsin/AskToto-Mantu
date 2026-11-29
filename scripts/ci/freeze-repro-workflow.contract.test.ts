@@ -10,11 +10,13 @@ describe('M2-0008 freeze repro workflow', () => {
   it('runs the matrix contract on path-filtered changes and keeps the installer jobs manual', () => {
     expect(workflow).toContain('workflow_dispatch:')
     expect(workflow).toContain("\n  pull_request:\n    paths:\n      - 'scripts/qa/freeze-repro/**'\n")
-    expect(workflow).toContain("\n  push:\n    branches: [main, master]\n    paths:\n")
+    expect(workflow).toContain('\n  push:\n    branches: [main, master]\n    paths:\n')
     expect(workflow).not.toMatch(/\n  release:/)
     expect(workflow).toContain('name: Freeze-repro contract')
     expect(workflow).toContain('npx vitest run --config scripts/qa/freeze-repro/vitest.config.ts')
-    expect(workflow.match(/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/g)).toHaveLength(2)
+    expect(
+      workflow.match(/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/g)
+    ).toHaveLength(2)
     expect(workflow).toContain('macos_artifact_sha256:')
     expect(workflow).toContain('windows_artifact_sha256:')
     expect(workflow.match(/required: true/g)?.length).toBeGreaterThanOrEqual(3)
@@ -72,7 +74,9 @@ describe('M2-0008 freeze repro workflow', () => {
     expect(workflow.match(/node scripts\/qa\/verify-sha256sums\.mjs/g)).toHaveLength(2)
     expect(workflow.indexOf('verify-sha256sums.mjs')).toBeLessThan(workflow.indexOf('hdiutil attach'))
     expect(workflow.lastIndexOf('verify-sha256sums.mjs')).toBeLessThan(workflow.indexOf('Start-Process'))
-    expect(workflow.match(/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/g)).toHaveLength(2)
+    expect(
+      workflow.match(/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/g)
+    ).toHaveLength(2)
     expect(workflow).not.toContain('secrets.')
   })
 
