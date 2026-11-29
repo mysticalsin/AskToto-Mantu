@@ -3,6 +3,7 @@ import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { timingReporterConfig } from '../scripts/ci/timing-reporters.mjs'
 
 // W0-HERMETIC — consistency only, not a closed hazard for the OneDrive/brain-index defect this ticket
 // fixes: this suite doesn't import src/main/transcripts.ts or src/main/brain/store.ts (see
@@ -84,6 +85,7 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     // Same default-exclude spread as the root config. staging-local boots wrangler for about three
     // minutes. operator/scripts/vitest.config.ts still includes it, and that is the one run.
-    exclude: [...configDefaults.exclude, 'scripts/staging-local.contract.test.ts']
+    exclude: [...configDefaults.exclude, 'scripts/staging-local.contract.test.ts'],
+    ...timingReporterConfig('operator')
   }
 })

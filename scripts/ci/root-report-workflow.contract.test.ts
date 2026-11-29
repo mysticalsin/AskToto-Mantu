@@ -145,6 +145,35 @@ describe('root Vitest report handoff workflow', () => {
   })
 })
 
+function expectTimingArtifact(timings: string): void {
+  const gate =
+    "!cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure')"
+  expect(timings).toContain(`        if: \${{ ${gate} }}\n`)
+  expect(timings).toContain(
+    '        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2\n'
+  )
+  expect(timings.match(/^ {8}uses:/gm)).toHaveLength(1)
+  expect(timings).toContain(
+    '          name: metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}\n'
+  )
+  expect(timings).toContain(
+    '          path: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}\n'
+  )
+  expect(timings).toContain('          if-no-files-found: error\n')
+  expect(timings).toContain('          retention-days: 14\n')
+  expect(timings).toContain('          overwrite: false\n')
+  expect(timings.match(/^ {10}[A-Za-z][A-Za-z0-9-]*:/gm)).toEqual([
+    '          name:',
+    '          path:',
+    '          if-no-files-found:',
+    '          retention-days:',
+    '          overwrite:'
+  ])
+  expect(timings).not.toMatch(
+    /^\s+(?:run|env|shell):|continue-on-error|secrets\.|GITHUB_OUTPUT|GITHUB_STEP_SUMMARY|base64/m
+  )
+}
+
 function expectFailureAuditConnection(source: string): string {
   const job = qualityJob(source)
   const pipeline = namedStep(job, 'Run complete test pipeline')
@@ -158,7 +187,11 @@ function expectFailureAuditConnection(source: string): string {
   expect(pipeline.match(/^ {10}.*\bnpm test\b/gm)).toHaveLength(1)
   expect(pipeline).not.toMatch(/continue-on-error|\|\||npx\s+vitest/)
   const retention = namedStep(job, 'Retain original root test report')
-  expect(job.replace(retention, '')).not.toMatch(/upload-artifact|GITHUB_OUTPUT|GITHUB_STEP_SUMMARY|base64/)
+  const timings = namedStep(job, 'Retain timing and bundle artifacts')
+  expectTimingArtifact(timings)
+  expect(job.replace(retention, '').replace(timings, '')).not.toMatch(
+    /upload-artifact|GITHUB_OUTPUT|GITHUB_STEP_SUMMARY|base64/
+  )
   expect(job.indexOf(pipeline)).toBeLessThan(job.indexOf(audit))
   return gate
 }
@@ -214,6 +247,24 @@ describe('original strict skip audit after pipeline failure', () => {
     const audit = namedStep(qualityJob(), 'Audit declared skips from root report')
     const changed = audit.replace(/^ {8}if: .+$/m, `        ${replacement}`)
     expect(() => expectFailureAuditConnection(workflow.replace(audit, changed))).toThrow()
+  })
+})
+
+describe('timing and bundle artifact retention', () => {
+  it('rejects an unpinned or widened timings upload', () => {
+    const job = qualityJob()
+    const timings = namedStep(job, 'Retain timing and bundle artifacts')
+    expectTimingArtifact(timings)
+    const unpinned = timings.replace(
+      'upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+      'upload-artifact@v4'
+    )
+    expect(() => expectFailureAuditConnection(workflow.replace(timings, unpinned))).toThrow()
+    const widened = timings.replace(
+      'path: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}',
+      'path: ${{ runner.temp }}/**'
+    )
+    expect(() => expectFailureAuditConnection(workflow.replace(timings, widened))).toThrow()
   })
 })
 

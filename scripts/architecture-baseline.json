@@ -139,6 +139,7 @@
     "scripts/ci/freeze-repro-workflow.contract.test.ts": 4,
     "scripts/ci/lint-ratchet.contract.test.ts": 21,
     "scripts/ci/packaged-smoke-workflow.contract.test.ts": 2,
+    "scripts/ci/test-timings.test.ts": 9,
     "scripts/docs/managed-config-docs.test.ts": 9,
     "scripts/ensure-intelligence-bundle.contract.test.ts": 2,
     "scripts/evals/local-recap-safety.test.ts": 3,
