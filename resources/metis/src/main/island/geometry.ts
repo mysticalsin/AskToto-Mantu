@@ -15,6 +15,7 @@
  */
 
 import type { OverlayLayout } from '@shared/overlay-chrome'
+import { windowsOnboardingBounds } from './windows-onboarding-bounds'
 import { overlayUsesHover } from '@shared/overlay-chrome'
 import type { OverlayPlacement } from '@shared/overlay-placement'
 import { SETTINGS_WINDOW_MIN, isFatHoverTrigger as sharedIsFatHoverTrigger } from '@shared/settings-bounds'
@@ -505,7 +506,10 @@ export function slideWithinMargin(anchorY: number, height: number, workArea: Rec
  * the display. After `onboardingDone`, hide/island also rest at `bounds.y` (the notch strip)
  * so the hardware island can hit them — never as an 880×816 card.
  */
-export function exclusiveOnboardingBounds(bounds: Rect, workArea: Rect): Rect {
+export { windowsOnboardingBounds }
+
+export function exclusiveOnboardingBounds(bounds: Rect, workArea: Rect, platform?: NodeJS.Platform): Rect {
+  if (platform === 'win32') return windowsOnboardingBounds(workArea)
   return {
     x: bounds.x,
     y: bounds.y,
@@ -751,8 +755,9 @@ export function firstPaintOverlayBounds(input: {
   placement?: OverlayPlacement
   /** Right-edge anchor fraction f (right-edge-geometry.ts). */
   anchor?: number
+  platform?: NodeJS.Platform
 }): Rect {
-  if (!input.onboardingDone) return exclusiveOnboardingBounds(input.bounds, input.workArea)
+  if (!input.onboardingDone) return exclusiveOnboardingBounds(input.bounds, input.workArea, input.platform)
   return parkAfterExclusiveOnboarding(input.layout, input.metrics, input.topMargin, input.placement, input.anchor)
 }
 

@@ -538,3 +538,53 @@ describe('teams notice migration through the store', () => {
     expect(getSettings().teamsChatNotice).toBe(true)
   })
 })
+
+// Owner 2026-11-26: a new profile posts the notice. An explicit false stays off.
+
+describe('Teams chat notice is on for a new profile', () => {
+  it('is on for a new profile and in the schema default', () => {
+    expect(DEFAULT_SETTINGS.teamsChatNotice).toBe(true)
+    expect(BaseSettingsSchema.shape.teamsChatNotice.parse(undefined)).toBe(true)
+  })
+
+  it('turns on only when the saved key is absent, and keeps an explicit false', () => {
+    const { teamsChatNotice: _absent, ...saved } = DEFAULT_SETTINGS
+    expect(SettingsSchema.parse(saved).teamsChatNotice).toBe(true)
+    expect(BaseSettingsSchema.parse(saved).teamsChatNotice).toBe(true)
+    const storedOff = { ...DEFAULT_SETTINGS, teamsChatNotice: false }
+    expect(SettingsSchema.parse(storedOff).teamsChatNotice).toBe(false)
+    expect(SettingsSchema.parse({ ...saved, teamsChatNotice: false }).teamsChatNotice).toBe(false)
+  })
+
+  it.each([false, undefined, null, 'true', 1] as unknown[])(
+    'posts nothing and asks for no token when the setting is %j',
+    async (value) => {
+      const deps: TeamsNoticeDeps = {
+        now: () => Date.now(),
+        getToken: vi.fn(async () => 'tok'),
+        fetch: vi.fn() as unknown as typeof fetch,
+        log: vi.fn()
+      }
+      expect(await tellTeamsMeetingChat(value as boolean, deps)).toBe('off')
+      expect(deps.getToken).not.toHaveBeenCalled()
+      expect(deps.fetch).not.toHaveBeenCalled()
+    }
+  )
+
+  it('Listen start passes the saved setting, never a literal', () => {
+    const index = read('index.ts')
+    const calls = index.match(/tellTeamsMeetingChat\([^)]*\)/g) ?? []
+    expect(calls).toEqual(['tellTeamsMeetingChat(s.teamsChatNotice)'])
+  })
+
+  it('Settings shows the exact line that is posted, says it is on by default, and the toggle records the choice', () => {
+    const tab = read('..', 'renderer', 'src', 'features', 'settings', 'CalendarTab.tsx')
+    expect(tab).toContain("from '@shared/teams-chat-notice'")
+    expect(tab).toContain('${TEAMS_NOTICE_TEXT}')
+    expect(tab).toContain('On by default.')
+    expect(tab).not.toContain('Off by default.')
+    expect(tab).toContain(`patch({ teamsChatNotice: v, ${MARKER}: true })`)
+    expect(TEAMS_NOTICE_TEXT).toBe('Métis is recording this call.')
+    expect(tab).not.toContain('take notes in this meeting')
+  })
+})

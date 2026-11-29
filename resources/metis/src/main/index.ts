@@ -324,18 +324,15 @@ function getSpeakerId(): SpeakerId {
   }
   return speakerIdInstance
 }
-
 type LiveSpeakerReceipt = {
   key: string
   closedAt?: number
   savedFile?: string
 }
-
 type ImportSpeakerOwner = {
   attemptId: number
   key: string
 }
-
 const LIVE_SPEAKER_RECEIPT_TTL_MS = 30 * 60_000
 let speechPackCaptureRevision = 0
 let liveSpeakerStartedAtHighWater = 0
@@ -345,7 +342,6 @@ const importSpeakerOwners = new Map<string, ImportSpeakerOwner>()
 function warnSpeakerFailure(message: string, error: unknown): void {
   mainLog.warn(`[speaker-id] ${message}`, error instanceof Error ? error.message : String(error))
 }
-
 function disposeSpeakerKey(key: string): void {
   try {
     speakerIdInstance?.disposeSession(key)
@@ -780,7 +776,7 @@ import {
 } from './auth'
 import { handoffAfterSignIn } from './auth-sign-in-handoff'
 import { calendarToday } from './calendar'
-import { createMeetingAlert } from './calendar/meeting-alert'
+import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
@@ -868,6 +864,7 @@ import { overlayAppWindow } from './windows/overlay-app-window'
 import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
 import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
+import { sameFileDocument } from './file-url'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -901,7 +898,7 @@ import {
 } from './recall'
 import * as updater from './updater'
 import { registerUpdateIpc } from './ipc/update-ipc'
-import { registerOverlayAirIpc } from './ipc/overlay-air-ipc'
+import { registerOverlayAirIpc, registerWindowControlsIpc } from './ipc/overlay-air-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
@@ -1258,9 +1255,11 @@ function isMeetingListening(): boolean {
   return inputSessionAuthority.hasMeetingReservation
 }
 
+const meetingAutoStart = bindMeetingAutoStartHost(isMeetingListening, () =>
+  inputSessionAuthority.activeLease !== null, sendHotkey, reveal)
 function setListeningActive(on: boolean): void {
   const listeningActive = isMeetingListening()
-  if (listeningActive === on) return
+  if ((meetingAutoStart.noteListening(on), listeningActive === on)) return
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
@@ -1749,7 +1748,8 @@ function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMa
 function isDecoderSender(event: Electron.IpcMainEvent): boolean {
   if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) return false
   const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) return false
+  if (!frame || frame.parent !== null || !decoderExpectedUrl || !sameFileDocument(frame.url, decoderExpectedUrl))
+    return false
   return true
 }
 
@@ -2784,7 +2784,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea)
+      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
     ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
@@ -2797,7 +2797,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
+    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
   } catch {
     return false
   }
@@ -2805,7 +2805,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 
 /** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
     w.setBounds(stage, false)
     if (!sameRect(w.getBounds(), stage)) {
@@ -2830,7 +2830,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
     if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
       if (sameRect(w.getBounds(), stage)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
@@ -2860,7 +2860,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
     return false
   }
   stopOverlayCursorWatch()
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   currentWidth = stage.width
   lastBarHeight = stage.height
   applyOverlayChrome({ type: 'exclusive-onboarding' })
@@ -3053,7 +3053,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     bounds: placementDisplay.bounds,
     workArea: placementDisplay.workArea,
     layout: parkLayoutForDisplay(layout, placementDisplay),
-    metrics: placementMetrics,
+    metrics: placementMetrics, platform: process.platform,
     topMargin: ISLAND_TOP_MARGIN,
     placement,
     anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
@@ -4389,7 +4389,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
 
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
-  if (!w) return
+  if (!w || (action === 'toggle-listen' && !isMeetingListening() && !meetingAutoStart.acceptToggle())) return
   const listeningActive = isMeetingListening()
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
@@ -4414,7 +4414,7 @@ function sendHotkey(action: HotkeyAction): void {
       if (isMeetingListening()) return
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
-      w.webContents.send(IPC.hotkey, action)
+      w.webContents.send(IPC.hotkey, action), meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
@@ -4438,7 +4438,7 @@ function sendHotkey(action: HotkeyAction): void {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
-  w.webContents.send(IPC.hotkey, action)
+  w.webContents.send(IPC.hotkey, (action === 'toggle-listen' && meetingAutoStart.noteDelivered(), action))
 }
 
 // Tie-breaker for persistCrash's filename: two crashes landing in the same millisecond (e.g. a renderer
@@ -5166,7 +5166,7 @@ const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof
 function startMeetingNotifier(): void {
   if (notifTimer) return
   const tick = createMeetingAlert({
-    now: Date.now,
+    now: Date.now, autoStartEnabled: meetingAutoStart.enabled, onEventStart: meetingAutoStart.onEventStart,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
     requireAuth,
     authGeneration: authSessionGeneration,
@@ -8535,9 +8535,8 @@ function registerIpc(): void {
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
     capture: meetingMicCaptureAuthority,
-    onCapturing: (startedAt) => {
-      inputSessionAuthority.markMeetingCapturing(startedAt)
-    }
+    onCapturing: (startedAt) => inputSessionAuthority.markMeetingCapturing(startedAt),
+    onStartRequested: meetingAutoStart.noteStartRequested
   })
   registerMeetingPhaseIpc({
     ipcMain,
@@ -8696,6 +8695,7 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
+  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win })
   ipcMain.handle(IPC.windowToggle, (e) => {
     assertMainWindow(e)
     toggleVisible()

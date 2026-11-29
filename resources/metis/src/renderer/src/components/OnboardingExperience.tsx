@@ -45,6 +45,7 @@ import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
 import { OnboardingDemoScene } from './OnboardingDemoScene'
 import { OnboardingAppearance } from './OnboardingAppearance'
 import { OnboardingPersonaCard } from './OnboardingPersonaCard'
+import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
 import { isWindows } from '../lib/keys'
@@ -224,7 +225,6 @@ function ActProgress({ scene }: { scene: Scene }): JSX.Element | null {
     </div>
   )
 }
-
 function TellTheRoomCard({
   consent,
   onConsent
@@ -250,7 +250,6 @@ function TellTheRoomCard({
     </div>
   )
 }
-
 /** AI row "Ready" mirrors providerReady and never gates Continue. */
 export function aiRowStatus(
   settings: (Pick<PublicSettings, 'providerReady' | 'provider'> & Partial<Pick<PublicSettings, 'cliConnected' | 'lastClickedCli'>>) | null | undefined
@@ -269,7 +268,6 @@ export function aiRowStatus(
   }
   return { state: 'action', detail: 'not configured yet' }
 }
-
 export function setupAsrBlocksContinue(
   rows: SetupRow[],
   asrStatus?: AsrAssetsStatus | null,
@@ -1032,6 +1030,7 @@ export function OnboardingExperience({
   ) {
     return (
       <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
+        <OnboardingWindowControls />
         <OnboardingSignInScene authStatus={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
       </div>
     )
@@ -1045,6 +1044,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
+        <OnboardingWindowControls />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"

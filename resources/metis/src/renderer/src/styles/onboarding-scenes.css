@@ -334,10 +334,22 @@ button.onboard-cta {
   pointer-events: auto !important;
   z-index: 6;
 }
-.onboard-mute {
+/* Minimize and Quit sit in the corner; the mute button sits left of them. */
+.onboard-window-controls {
   position: absolute;
   top: 16px;
   right: 16px;
+  z-index: 21;
+  display: flex;
+  gap: 8px;
+}
+.onboard-mute.onboard-window-btn {
+  position: static;
+}
+.onboard-mute {
+  position: absolute;
+  top: 16px;
+  right: 120px;
   z-index: 20;
   display: inline-flex;
   align-items: center;

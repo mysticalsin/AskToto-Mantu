@@ -110,6 +110,7 @@ export const TABS: SettingsTab[] = [
       "today's agenda",
       'calendar',
       'sign in',
+      'auto record',
       'meetings & transcripts',
       'folder',
       'retention',
