@@ -171,6 +171,14 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       out += piece
       if (flat.length % 8 === 0) await yieldNow()
     }
+    // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
+    if (nested) {
+      piecesOf.delete(part)
+      if (lastText === part) {
+        lastText = undefined
+        lastRem = undefined
+      }
+    }
   }
   await storePieces(out, flat)
   return out

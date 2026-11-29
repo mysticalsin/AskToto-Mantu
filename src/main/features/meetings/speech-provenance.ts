@@ -689,9 +689,9 @@ export async function decodeMeetingSpeechOffLoop(
   limits?: SpeechProvenanceLimits
 ): Promise<SpeechDecoded> {
   if (!includesText(text, 'metis-speech-')) return decodeMeetingSpeech(text, limits)
-  const projected = await projectMeetingSpeechOffLoop(text)
+  const projected = await traceLoop('decode-project', () => projectMeetingSpeechOffLoop(text))
   if (!projected.ok) return projected
-  const located = await frameOffLoop(text)
+  const located = await traceLoop('decode-frame', () => frameOffLoop(text))
   if (!located.ok) return located
   if (!located.begin) return { ...projected, status: 'absent' }
   const unavailable = { ...projected, status: 'unavailable' as const }
@@ -716,13 +716,13 @@ export async function decodeMeetingSpeechOffLoop(
       !/^[a-f0-9]{64}$/.test(payload.transcriptSha256)
     )
       return unavailable
-    const lines = await canonicalLinesOffLoop(payload.lines, limits)
+    const lines = await traceLoop('decode-canon', () => canonicalLinesOffLoop(payload.lines, limits))
     if (!lines.some((line) => line.speech)) return unavailable
     const transcript = (await pieceRope(located.normalized, located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)) ?? located.normalized.slice(located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
     const canonical = await traceLoop('decode-escape', async () =>
       stripCarriageReturns(escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[])))
     )
-    if (!(await sameText(canonical, transcript)) || (await hashOffLoop(transcript)) !== payload.transcriptSha256)
+    if (!(await traceLoop('decode-same', () => sameText(canonical, transcript))) || (await traceLoop('decode-hash', () => hashOffLoop(transcript))) !== payload.transcriptSha256)
       return unavailable
     return { ...projected, status: 'valid', lines, clocks: payload.clocks as string[] }
   } catch {

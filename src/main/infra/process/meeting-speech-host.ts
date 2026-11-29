@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
 import { join } from 'node:path'
 import { admissionYields, cloneOffLoop, estimatedBytes, estimatedBytesOffLoop } from './meeting-speech-admission'
+import { traceLoop } from '../storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { IncrementalMeetingIdentitySchema, type CanonicalIncrementalRecord } from '@shared/incremental-meeting'
@@ -487,7 +488,7 @@ export function createMeetingSpeechPersistenceService(
         let snapshotMs = 0
         try {
           const admissionStartedAt = performance.now()
-          const inputBytes = await estimatedBytesOffLoop(input, policy.maxInputBytes, policy.limits)
+          const inputBytes = await traceLoop('admit-bytes', () => estimatedBytesOffLoop(input, policy.maxInputBytes, policy.limits))
           reportTiming('admission-preflight', performance.now() - admissionStartedAt)
           if (inputBytes > policy.maxInputBytes) return Promise.reject(failure('RESOURCE_LIMIT'))
           if (disposed || generation !== generationAtAdmission || !isOwnerCurrent())
@@ -495,9 +496,9 @@ export function createMeetingSpeechPersistenceService(
           if (queued) return Promise.reject(failure('QUEUE_FULL'))
           submittedAt = performance.now()
           const snapshotStartedAt = performance.now()
-          const inputSnapshot = (await cloneOffLoop(input)) as MeetingSpeechRequest['input']
+          const inputSnapshot = (await traceLoop('admit-clone', () => cloneOffLoop(input))) as MeetingSpeechRequest['input']
           snapshotMs = performance.now() - snapshotStartedAt
-          const snapshotBytes = await estimatedBytesOffLoop(inputSnapshot, policy.maxInputBytes, policy.limits)
+          const snapshotBytes = await traceLoop('admit-snap', () => estimatedBytesOffLoop(inputSnapshot, policy.maxInputBytes, policy.limits))
           if (snapshotBytes > policy.maxInputBytes) return Promise.reject(failure('RESOURCE_LIMIT'))
           if (disposed || generation !== generationAtAdmission || !isOwnerCurrent())
             return Promise.reject(failure('CANCELLED'))

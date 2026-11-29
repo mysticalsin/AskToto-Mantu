@@ -54,6 +54,15 @@ class PieceByteCursor {
   ) {}
 }
 
+/** A long array is expanded a few records at a time. Pushing every record in one step blocks the loop. */
+class ArrayCursor {
+  constructor(
+    readonly items: readonly unknown[],
+    readonly index: number,
+    readonly itemDepth: number
+  ) {}
+}
+
 interface EstimateState {
   stack: Array<{ value: unknown; depth: number }>
   seen: Set<object>
@@ -131,7 +140,14 @@ function estimateSteps(state: EstimateState, maxSteps: number): void {
         return
       }
       state.size += 2 + value.length
-      for (const item of value) state.stack.push({ value: item, depth: depth + 1 })
+      state.stack.push({ value: new ArrayCursor(value, 0, depth + 1), depth })
+    } else if (value instanceof ArrayCursor) {
+      const end = Math.min(value.items.length, value.index + 32)
+      for (let index = value.index; index < end; index++) {
+        state.stack.push({ value: value.items[index], depth: value.itemDepth })
+      }
+      if (end < value.items.length) state.stack.push({ value: new ArrayCursor(value.items, end, value.itemDepth), depth })
+      state.nodes--
     } else if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
       if (state.seen.has(value)) {
         stopEstimate(state, state.limit + 1)
