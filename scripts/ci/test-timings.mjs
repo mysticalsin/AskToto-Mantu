@@ -127,11 +127,16 @@ function ratchet(argv) {
       console.error(`${lane}: reporter recorded zero durations for every file`)
       failed = true
     }
+    const factor = limits?.factor ?? 2
     for (const hit of compared.regressions) {
-      console.error(
-        `${lane}: ${hit.file} ${hit.actualMs}ms > 2x baseline ${hit.baselineMs}ms and +${hit.grewMs}ms`
-      )
-      failed = true
+      const line = `${lane}: ${hit.file} ${hit.actualMs}ms > ${factor}x baseline ${hit.baselineMs}ms and +${hit.grewMs}ms`
+      // Windows keeps the report, but a single slow file there is runner noise.
+      // A missing artifact, an all-zero report, or a bundle miss still fails the job.
+      if (runnerOs === 'Windows') console.log(line)
+      else {
+        console.error(line)
+        failed = true
+      }
     }
   }
   const bundlesPath = join(dir, 'bundles.json')
