@@ -43,6 +43,8 @@ defaults:
     shell: pwsh
 
 env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
   ACC_REPORT_DIR: acceptance-report
 
 jobs:
