@@ -3,6 +3,7 @@ import { setImmediate } from 'node:timers'
 import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, noteTurn, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
+import { safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
 import {
   formatTranscriptWithClocks,
   formatTranscriptWithClocksOffLoop,
@@ -89,14 +90,15 @@ function guardCanonicalShape(state: CanonState, raw: unknown, limits: SpeechProv
   if (state.words > limits.maxWords) refuse()
 }
 
-function finishCanonicalLine(state: CanonState, line: TranscriptLine, limits: SpeechProvenanceLimits): void {
+function claimCanonicalLine(state: CanonState, line: TranscriptLine): void {
   if (line.name !== undefined) line.name = sanitizeSpeakerName(line.name)
-  if (line.speech) {
-    const identity = [line.speech.captureId, line.speech.captureGeneration, line.speech.segment.stream.track, line.speech.segment.stream.epoch, line.speech.segment.index].join(':')
-    if (state.identities.has(identity)) refuse()
-    state.identities.add(identity)
-  }
-  const size = bytes(safeJson(line))
+  if (!line.speech) return
+  const identity = [line.speech.captureId, line.speech.captureGeneration, line.speech.segment.stream.track, line.speech.segment.stream.epoch, line.speech.segment.index].join(':')
+  if (state.identities.has(identity)) refuse()
+  state.identities.add(identity)
+}
+
+function finishCanonicalLine(state: CanonState, line: TranscriptLine, limits: SpeechProvenanceLimits, size: number): void {
   if (size > limits.maxRecordBytes || (state.encodedBytes += size) > limits.maxPayloadBytes) refuse()
   state.out.push(line)
 }
@@ -106,7 +108,8 @@ function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProv
   guardCanonicalShape(state, raw, limits)
   const parsed = TranscriptLineSchema.safeParse(raw)
   if (!parsed.success) refuse()
-  finishCanonicalLine(state, parsed.data, limits)
+  claimCanonicalLine(state, parsed.data)
+  finishCanonicalLine(state, parsed.data, limits, bytes(safeJson(parsed.data)))
 }
 
 function canonicalLines(input: unknown, limits: SpeechProvenanceLimits): TranscriptLine[] {
@@ -209,26 +212,32 @@ async function jsonClockArray(clocks: readonly string[]): Promise<string> {
   return joinTextOffLoop(parts)
 }
 
-async function phaseTurn<T>(label: string, run: () => T, yieldAfter: boolean): Promise<T> {
-  noteTurn(label)
-  const value = run()
-  noteTurn(label + 'y')
-  if (yieldAfter && process.platform === 'win32') await new Promise<void>((resolve) => setImmediate(resolve))
-  else if (yieldAfter) await yieldNow()
-  return value
-}
-
 async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLimits): Promise<TranscriptLine[]> {
   const state = beginCanonical(input, limits)
   const rows = input as unknown[]
-  const win = process.platform === 'win32'
+  const pending: TranscriptLine[] = []
+  const commit = async (): Promise<void> => {
+    const jsons = await safeJsonValuesOffLoop(pending)
+    for (let index = 0; index < pending.length; index++)
+      finishCanonicalLine(state, pending[index], limits, bytes(jsons[index]))
+    pending.length = 0
+  }
   for (let index = 0; index < rows.length; index++) {
     const raw = rows[index]
     rows[index] = undefined
-    await phaseTurn('p' + index, () => (preflight(raw, limits), guardCanonicalShape(state, raw, limits)), win)
-    const parsed = await phaseTurn('z' + index, () => TranscriptLineSchema.safeParse(raw), win)
+    noteTurn('p' + index)
+    preflight(raw, limits)
+    guardCanonicalShape(state, raw, limits)
+    noteTurn('z' + index)
+    const parsed = TranscriptLineSchema.safeParse(raw)
     if (!parsed.success) refuse()
-    await phaseTurn('j' + index, () => finishCanonicalLine(state, parsed.data, limits), true)
+    claimCanonicalLine(state, parsed.data)
+    pending.push(parsed.data)
+    if (pending.length === 4 || index === rows.length - 1) {
+      noteTurn('j' + index)
+      await commit()
+      noteTurn('jy')
+    } else await (process.platform === 'win32' ? new Promise<void>((resolve) => setImmediate(resolve)) : yieldNow())
   }
   return state.out
 }
@@ -308,9 +317,10 @@ export async function encodeSpeechTranscriptOffLoop(
     noteTurn('escape')
     const transcript = await stripCarriageReturns(escapeSpeechMarkers(formatted))
     const serialized: string[] = []
-    for (let index = 0; index < lines.length; index++) {
-      serialized.push(index === 0 ? safeJson(lines[index]) : ',' + safeJson(lines[index]))
-      if (process.platform === 'win32') await new Promise<void>((resolve) => setImmediate(resolve)); else await yieldNow()
+    for (let index = 0; index < lines.length; index += 4) {
+      const jsons = await safeJsonValuesOffLoop(lines.slice(index, index + 4))
+      for (let offset = 0; offset < jsons.length; offset++)
+        serialized.push(index + offset === 0 ? jsons[offset] : ',' + jsons[offset])
     }
     const clocksJson = clocks.length > 64 ? await jsonClockArray(clocks) : safeJson(clocks)
     const head = '{"version":1,"clocks":'
@@ -625,7 +635,6 @@ function scanJsonValue(text: string, start: number): number {
   if (!match) throw new Error('literal')
   return index + match[0].length
 }
-
 async function parseJsonArrayOffLoop(text: string, start: number): Promise<{ value: unknown[]; end: number }> {
   let index = skipWs(text, start)
   if (text[index] !== '[') throw new Error('array')
@@ -646,7 +655,6 @@ async function parseJsonArrayOffLoop(text: string, start: number): Promise<{ val
     throw new Error('array')
   }
 }
-
 async function parseSpeechPayloadOffLoop(payloadText: string, start = 0): Promise<Record<string, unknown>> {
   let index = skipWs(payloadText, start)
   if (payloadText[index] !== '{') throw new Error('object')
@@ -678,7 +686,6 @@ async function parseSpeechPayloadOffLoop(payloadText: string, start = 0): Promis
     throw new Error('object')
   }
 }
-
 async function clocksAreDisplayTimes(clocks: unknown[]): Promise<boolean> {
   for (let index = 0; index < clocks.length; index++) {
     const clock = clocks[index]
@@ -687,7 +694,6 @@ async function clocksAreDisplayTimes(clocks: unknown[]): Promise<boolean> {
   }
   return true
 }
-
 export async function decodeMeetingSpeechOffLoop(
   text: string,
   limits?: SpeechProvenanceLimits
@@ -733,7 +739,6 @@ export async function decodeMeetingSpeechOffLoop(
     return unavailable
   }
 }
-
 export function rewriteSpeechTranscript(
   text: string,
   lines: TranscriptLine[],
@@ -754,14 +759,12 @@ export function rewriteSpeechTranscript(
     located.normalized.slice(0, located.transcriptBegin.start) + rendered + located.normalized.slice(located.end.end)
   )
 }
-
 export function meetingSpeechTailOffset(text: string): number {
   const located = frame(text)
   if (!located.ok || (located.begin && !located.end)) refuse()
   // Callers use the original string; CRLF normalization changes offsets, so search the validated end.
   return located.end ? text.indexOf(PRIVATE_END) + PRIVATE_END.length : 0
 }
-
 function speechPrefix(located: {
   ok: true
   normalized: string
@@ -776,19 +779,16 @@ function speechPrefix(located: {
   if (!sibling) refuse()
   return before.slice(0, sibling.index + (before[sibling.index] === '\n' ? 1 : 0))
 }
-
 export function meetingSpeechPrefix(text: string): string | null {
   const located = frame(text)
   if (!located.ok) refuse()
   return speechPrefix(located)
 }
-
 export async function meetingSpeechPrefixOffLoop(text: string): Promise<string | null> {
   const located = text.length > LOOP_CHUNK ? await frameOffLoop(text) : frame(text)
   if (!located.ok) refuse()
   return speechPrefix(located)
 }
-
 export function rewriteMeetingSpeechRecap(text: string, recap: string): string | null {
   const prefix = meetingSpeechPrefix(text)
   if (prefix === null) return null

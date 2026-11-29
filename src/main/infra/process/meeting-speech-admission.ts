@@ -1,5 +1,6 @@
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { setImmediate } from 'node:timers'
+import { structuredCloneValuesOffLoop } from './line-off-loop'
 import { flatPieces, noteTurn, yieldForTurn } from '../storage/utf8-off-loop'
 import type { MeetingSpeechOperation } from './meeting-speech-protocol'
 
@@ -256,14 +257,11 @@ export async function cloneOffLoop(input: unknown): Promise<unknown> {
   noteTurn('clone')
   if (typeof input === 'string') return cloneString(input)
   if (Array.isArray(input)) {
+    if (input.length > 24) return structuredCloneValuesOffLoop(input)
     const out: unknown[] = []
-    for (let index = 0; index < input.length; index++) {
-      out.push(structuredClone(input[index]))
-      if (process.platform === 'win32') {
-        noteTurn('c' + index)
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        noteTurn('c' + index)
-      } else await yieldNow()
+    for (const item of input) {
+      out.push(structuredClone(item))
+      await yieldNow()
     }
     return out
   }
