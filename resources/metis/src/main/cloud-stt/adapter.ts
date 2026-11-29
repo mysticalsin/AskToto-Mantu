@@ -6,8 +6,7 @@
  * Provider credentials stay server-side (Operator/gateway); this module is the
  * client contract + message normalizers + URL/start builders. Live WS attach: live-session.ts.
  *
- * Approved providers (skill ref 05): Soniox (cost-first benchmark) and
- * Cloudflare Nova-3 `@cf/deepgram/nova-3` (consolidated-vendor comparator).
+ * Approved cloud provider: Cloudflare Nova-3 `@cf/deepgram/nova-3`.
  * No production default switch without approval + representative tests.
  */
 import { createHash } from 'node:crypto'
@@ -21,10 +20,7 @@ import {
 import {
   resolveNova3LanguageQuery,
   resolveNova3LanguageQueryPinned,
-  resolveSonioxLanguageConfig,
-  resolveSonioxLanguageConfigPinned,
-  type Nova3LanguageQuery,
-  type SonioxLanguageConfig
+  type Nova3LanguageQuery
 } from '../../shared/cloud-stt-language'
 import type { CloudSttProviderId } from '../../shared/cloud-stt-provider'
 
@@ -51,7 +47,7 @@ export type CloudSttSessionConfig = {
   profile?: EnterpriseLiveProfile
   /**
    * Settings.asrLanguage — 'auto' or a LANGUAGE_NAMES display name (e.g. 'French').
-   * Wired into Nova-3 / Soniox so CLOUD_ONLY Listen is not stuck on Deepgram's English default.
+   * Wired into Nova-3 so CLOUD_ONLY Listen is not stuck on Deepgram's English default.
    */
   asrLanguage?: string
 }
@@ -84,7 +80,7 @@ export type CloudSttNormalizeResult = {
 }
 
 export const CLOUD_STT_UNCONFIGURED =
-  'Cloud STT is not configured. Set an approved provider (Cloudflare Nova-3 or Soniox) for this managed profile.'
+  'Cloud STT is not configured. Set Cloudflare Nova-3 for this managed profile.'
 
 export class CloudSttError extends Error {
   readonly code: string
@@ -130,7 +126,6 @@ export function planCloudSttSession(
       modelId?: string
       asrLanguage: string
       novaLanguage: Nova3LanguageQuery
-      sonioxLanguage: SonioxLanguageConfig
     }
   | { ok: false; error: string; code: 'CLOUD_ONLY' | 'UNCONFIGURED' } {
   const profile = config.profile ?? resolveEnterpriseLiveProfile({})
@@ -139,19 +134,17 @@ export function planCloudSttSession(
     // Explicitly refuse any accidental local engine selection.
     assertCloudOnlyAllowsEngine(profile, 'parakeet')
   }
-  if (config.provider === 'unconfigured') {
+  if (config.provider !== 'cloudflare-nova3') {
     return { ok: false, error: CLOUD_STT_UNCONFIGURED, code: 'UNCONFIGURED' }
   }
   const novaLang = resolveNova3LanguageQuery(config.asrLanguage)
-  const sonioxLang = resolveSonioxLanguageConfig(config.asrLanguage)
   return {
     ok: true,
     provider: config.provider,
     cloudOnly,
     asrLanguage: (config.asrLanguage ?? 'auto').trim() || 'auto',
     novaLanguage: novaLang,
-    sonioxLanguage: sonioxLang,
-    ...(config.provider === 'cloudflare-nova3' ? { modelId: CLOUDFLARE_NOVA3_MODEL } : {})
+    modelId: CLOUDFLARE_NOVA3_MODEL
   }
 }
 
@@ -218,54 +211,8 @@ export function buildNova3GatewayWsUrl(opts: {
 }
 
 /**
- * Soniox realtime start-config builder (language hints + speaker diarization).
- * Credentials stay out of this payload — caller authenticates the WS separately.
- * enable_speaker_diarization defaults ON so multi-party remote audio is not a single "them" blob.
- * Sticky pin (pinnedLang) applies when Settings.asrLanguage is auto.
- */
-export type SonioxStartConfig = {
-  language_hints: string[]
-  enable_speaker_diarization: boolean
-  autoDetect: boolean
-}
-
-export function buildSonioxStartConfig(opts: {
-  asrLanguage?: string | null
-  /** Mid-meeting sticky pin (display name or BCP-47); ignored when Settings is explicit. */
-  pinnedLang?: string | null
-  enableSpeakerDiarization?: boolean
-}): SonioxStartConfig {
-  const lang = resolveSonioxLanguageConfigPinned(opts.asrLanguage, opts.pinnedLang)
-  return {
-    language_hints: lang.language_hints,
-    enable_speaker_diarization: opts.enableSpeakerDiarization !== false,
-    autoDetect: lang.autoDetect
-  }
-}
-
-/** Text frame Soniox requires on the socket before any PCM. The caller supplies the key; this does not log it. */
-export function sonioxStartMessage(
-  apiKey: string,
-  opts: {
-    asrLanguage?: string | null
-    pinnedLang?: string | null
-    enableSpeakerDiarization?: boolean
-  }
-): string {
-  const start = buildSonioxStartConfig(opts)
-  return JSON.stringify({
-    api_key: apiKey,
-    audio_format: 'pcm_s16le',
-    sample_rate: 16000,
-    num_channels: 1,
-    language_hints: start.language_hints,
-    enable_speaker_diarization: start.enable_speaker_diarization
-  })
-}
-
-/**
  * Minimal token normalizer — groups consecutive same-cluster finals.
- * Prefer provider-specific normalizers (Soniox / Nova-3) when the wire shape is known.
+ * Prefer the Nova-3 normalizer when the wire shape is known.
  */
 export function normalizeCloudSttTokens(
   tokens: CloudSttWord[],
@@ -311,82 +258,6 @@ export function normalizeCloudSttTokens(
   return { finals, interimText: partial.join(''), finished: false }
 }
 
-type SonioxToken = {
-  text?: unknown
-  is_final?: unknown
-  start_ms?: unknown
-  end_ms?: unknown
-  speaker?: unknown
-  language?: unknown
-  translation_status?: unknown
-}
-
-/**
- * Soniox streaming message normalizer (ported from enterprise-live reference-core).
- * Structured tokens only — not a WebSocket client. Translations never invent timestamps.
- */
-export function normalizeSonioxMessage(
-  message: { tokens?: unknown; finished?: unknown; error_code?: unknown; error_message?: unknown },
-  opts: { scope: CloudSttScope; messageSequence: string | number; streamOffsetMs?: number }
-): CloudSttNormalizeResult {
-  if (message?.error_code != null) {
-    throw new CloudSttError('STT_UPSTREAM_ERROR')
-  }
-  if (!Array.isArray(message?.tokens) || message.tokens.length > 10_000) {
-    throw new CloudSttError('INVALID_STT_MESSAGE')
-  }
-  const streamOffsetMs = opts.streamOffsetMs ?? 0
-  nonNegative(streamOffsetMs, 'INVALID_STREAM_OFFSET')
-  const finals: CloudSttFinalSegment[] = []
-  const partial: string[] = []
-  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null =
-    null
-  const flush = (): void => {
-    if (!group) return
-    if (group.text.trim()) {
-      finals.push({
-        id: segmentId(opts.scope, opts.messageSequence, finals.length),
-        text: group.text,
-        startMs: group.startMs,
-        endMs: group.endMs,
-        cluster: group.cluster,
-        language: group.language,
-        isFinal: true,
-        revision: 1
-      })
-    }
-    group = null
-  }
-  for (const raw of message.tokens as SonioxToken[]) {
-    if (!raw || typeof raw.text !== 'string' || typeof raw.is_final !== 'boolean') {
-      throw new CloudSttError('INVALID_STT_TOKEN')
-    }
-    if (raw.translation_status === 'translation') continue
-    if (raw.text === '<end>' || raw.text === '<fin>') {
-      flush()
-      continue
-    }
-    if (!raw.is_final) {
-      partial.push(raw.text)
-      continue
-    }
-    const start = nonNegative(raw.start_ms) + streamOffsetMs
-    const end = nonNegative(raw.end_ms) + streamOffsetMs
-    if (end < start) throw new CloudSttError('INVALID_STT_TIME')
-    const cluster = clusterId(raw.speaker)
-    const language = typeof raw.language === 'string' && raw.language ? raw.language : 'und'
-    if (!group || group.cluster !== cluster || group.language !== language) {
-      flush()
-      group = { cluster, language, startMs: start, endMs: end, text: raw.text }
-    } else {
-      group.text += raw.text
-      group.startMs = Math.min(group.startMs, start)
-      group.endMs = Math.max(group.endMs, end)
-    }
-  }
-  flush()
-  return { finals, interimText: partial.join(''), finished: message.finished === true }
-}
 
 type Nova3Word = {
   word?: unknown
@@ -502,10 +373,8 @@ export { resolveCloudSttProvider } from '../../shared/cloud-stt-provider'
 export type { CloudSttProviderId } from '../../shared/cloud-stt-provider'
 export {
   resolveNova3LanguageQuery,
-  resolveNova3LanguageQueryPinned,
-  resolveSonioxLanguageConfig,
-  resolveSonioxLanguageConfigPinned
+  resolveNova3LanguageQueryPinned
 } from '../../shared/cloud-stt-language'
-export type { Nova3LanguageQuery, SonioxLanguageConfig } from '../../shared/cloud-stt-language'
+export type { Nova3LanguageQuery } from '../../shared/cloud-stt-language'
 
 export { CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED }

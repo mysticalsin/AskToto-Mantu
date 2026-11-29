@@ -2,7 +2,7 @@
 import { afterFirstPaint } from './after-first-paint'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import type { EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
-import { resolveNova3LanguageQuery, resolveSonioxLanguageConfig } from '@shared/cloud-stt-language'
+import { resolveNova3LanguageQuery } from '@shared/cloud-stt-language'
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
 import {
   listenSpeechEngine,
@@ -33,7 +33,6 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const cloudSttSonioxLangRef = getHost().cloudSttSonioxLangRef
   const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const micProfileNameRef = getHost().micProfileNameRef
@@ -331,7 +330,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       return
     }
     if (engine === 'cloud') {
-      // Cloud STT: capture stays local; inference is live Nova-3 / Soniox WS in main.
+      // Cloud STT: capture stays local; inference is a live Nova-3 socket in main.
       // Do not boot Whisper/Parakeet/Apple. CLOUD_ONLY never falls back locally.
       if (workerRef.current) {
         workerRef.current.terminate()
@@ -353,8 +352,6 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         provider,
         'novaLang=',
         cloudSttNovaLangRef.current,
-        'sonioxLang=',
-        cloudSttSonioxLangRef.current,
         'pinnedLang=',
         pinnedLangRef.current
       )
@@ -605,7 +602,6 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       if (asrLanguageRef.current === language) return
       asrLanguageRef.current = language
       cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
-      cloudSttSonioxLangRef.current = resolveSonioxLanguageConfig(language)
       // A real language change abandons any in-progress Parakeet probe/pin from the previous setting —
       // mirrors whisper-import.ts's applyInitLanguage delta-reset (and whisper.worker.ts's own
       // resetLanguageFollow, triggered below by the 'init' message reaching an unchanged-quality warm

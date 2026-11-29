@@ -1,5 +1,5 @@
 /**
- * Resolve Nova-3 / Soniox live-WS credentials from existing Operator/gateway patterns.
+ * Resolve Nova-3 live-WS credentials from existing Operator/gateway patterns.
  * Secrets stay main-side (keystore / env). Never log token values.
  *
  * Gateway id follows Operator `verifyDefaultGatewayPrivacy`: when Settings / env leave the
@@ -15,7 +15,9 @@ import { CLOUD_STT_UNCONFIGURED } from './adapter'
 export const DEFAULT_CLOUD_STT_GATEWAY_ID = 'default'
 
 export const CLOUD_STT_CREDENTIALS_MISSING =
-  'Cloud speech is not set up. For Nova-3, add a Cloudflare account API token in Settings → AI, along with your account id or an account-scoped base URL (a gateway id is optional). Soniox is optional: add a key in Settings → Speech. Managed profiles do not fall back to on-device speech.'
+  'Cloud speech is not set up. For Nova-3, add a Cloudflare account API token in Settings → AI, ' +
+  'along with your account id or an account-scoped base URL (a gateway id is optional). ' +
+  'Managed profiles do not fall back to on-device speech.'
 
 /**
  * A managed profile gets Nova-3 from the licensed broker, never from a Cloudflare token seated on this device.
@@ -32,17 +34,10 @@ export type CloudSttResolvedCreds =
       accountId: string
       gatewayId: string
     }
-  | {
-      ok: true
-      provider: 'soniox'
-      apiKey: string
-      wsUrl: string
-    }
   | { ok: false; error: string; code: 'UNCONFIGURED' | 'CREDENTIALS' | 'MANAGED_DIRECT_TOKEN' }
 
 const ACCOUNT_RE = /\/accounts\/([a-f0-9]{32})\b/i
 const ACCOUNT_ID_RE = /^[a-f0-9]{32}$/i
-export const SONIOX_DEFAULT_WS_URL = 'wss://stt-rt.soniox.com/transcribe-websocket'
 
 /** Extract Cloudflare account id from an account-scoped Workers AI base URL. */
 export function parseCloudflareAccountId(baseUrl: string | null | undefined): string | null {
@@ -81,39 +76,21 @@ export function resolveCloudSttGatewayId(seated?: string | null, env: NodeJS.Pro
   return DEFAULT_CLOUD_STT_GATEWAY_ID
 }
 
-export function resolveSonioxApiKey(seated?: string | null, env: NodeJS.ProcessEnv = process.env): string | null {
-  const fromSeat = (seated || '').trim()
-  if (fromSeat) return fromSeat
-  const k = (env.SONIOX_API_KEY || '').trim()
-  return k || null
-}
-
 export function resolveCloudSttCredentials(input: {
   provider: CloudSttProviderId
   cloudflareToken?: string | null
   cloudflareBaseUrl?: string | null
   cloudflareAccountId?: string | null
   gatewayId?: string | null
-  sonioxApiKey?: string | null
-  sonioxWsUrl?: string | null
   /** Trusted enterprise profile flag (never a renderer value): true refuses the direct Cloudflare token. */
   managedProfile?: boolean
 }): CloudSttResolvedCreds {
-  if (input.provider === 'unconfigured') {
+  if (input.provider !== 'cloudflare-nova3') {
     return { ok: false, error: CLOUD_STT_UNCONFIGURED, code: 'UNCONFIGURED' }
   }
   if (directTokenBlockedForManagedProfile(input.provider, input.managedProfile === true)) {
     return { ok: false, error: CLOUD_STT_MANAGED_DIRECT_TOKEN_BLOCKED, code: 'MANAGED_DIRECT_TOKEN' }
   }
-  if (input.provider === 'soniox') {
-    const apiKey = (input.sonioxApiKey || '').trim()
-    if (!apiKey) {
-      return { ok: false, error: CLOUD_STT_CREDENTIALS_MISSING, code: 'CREDENTIALS' }
-    }
-    const wsUrl = (input.sonioxWsUrl || '').trim() || SONIOX_DEFAULT_WS_URL
-    return { ok: true, provider: 'soniox', apiKey, wsUrl }
-  }
-  // cloudflare-nova3
   const token = (input.cloudflareToken || '').trim()
   const accountId = resolveCloudflareAccountId({
     cloudflareBaseUrl: input.cloudflareBaseUrl,
@@ -143,6 +120,6 @@ export function legacyDirectSttIdentity(creds: Extract<CloudSttResolvedCreds, { 
   return sttResolvedIdentity({
     provider: creds.provider,
     transport: 'direct-token',
-    account: creds.provider === 'cloudflare-nova3' ? `cloudflare:${creds.accountId}` : 'soniox-key'
+    account: `cloudflare:${creds.accountId}`
   })
 }

@@ -18,7 +18,6 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'speaker identification',
   'transcript source',
   'nova',
-  'soniox',
   'cf ai gateway',
   'cloudflare account id',
   // Voice actions (V06)

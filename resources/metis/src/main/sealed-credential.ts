@@ -1,7 +1,7 @@
 /**
  * Opening a stored credential blob, with a typed refusal when it cannot be opened (Métis 2.12 G20).
  *
- * Provider keys, the Soniox key, the Dust refresh token and the MCP secrets all share one on-disk shape: a
+ * Provider keys, a retired speech-key file, the Dust refresh token and the MCP secrets all share one on-disk shape: a
  * format marker plus an AES-GCM envelope under the per-install file key, or an older blob that only the OS
  * keystore (Keychain, DPAPI, secret-service) can open. They used to repeat this branch, each swallowing a failure
  * as an empty string and one logging the raw error. This is the single copy. A failure returns `''` (the callers
