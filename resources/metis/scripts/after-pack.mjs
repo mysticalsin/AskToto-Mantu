@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import {
   constants as fsConstants,
   closeSync,
+  cpSync,
   existsSync,
   fstatSync,
   lstatSync,
@@ -318,6 +319,15 @@ export default async function afterPack(context) {
   // npm can retain optional native packages for multiple platforms in a reused checkout. Keep only
   // the reviewed target addon so a cross-build cannot silently ship an unused foreign executable.
   const unpackedModules = join(resourceDir, 'app.asar.unpacked', 'node_modules')
+  // electron-builder 26 omits this transitive optional platform package. The lean gate requires it.
+  const nativePkg = `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${arch}`
+  const nativeDest = join(unpackedModules, nativePkg)
+  const nativeSrc = join(REPO_ROOT, 'node_modules', nativePkg)
+  if (!existsSync(nativeDest) && existsSync(nativeSrc)) {
+    mkdirSync(unpackedModules, { recursive: true })
+    cpSync(nativeSrc, nativeDest, { recursive: true, dereference: true })
+    console.log(`  • afterPack: copied ${nativePkg} into the unpacked runtime`)
+  }
   const targetSherpas = packagedArches.map((a) => `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${a}`)
   if (existsSync(unpackedModules)) {
     for (const entry of readdirSync(unpackedModules, { withFileTypes: true })) {

@@ -16,6 +16,7 @@ import type { ProviderId } from '@shared/providers'
 import { composerAttachments } from './lib/composer-attachments'
 import { runPermissionRefresh, type PermissionRefreshEnv } from './lib/permission-refresh'
 import { signInUntilSessionVisible } from './lib/post-auth-load'
+import { applyPermissionPoll } from './lib/same-platform-permissions'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
@@ -768,8 +769,11 @@ export function usePermissions(): {
   refresh: () => Promise<void>
 } {
   const [permissions, setPermissions] = useState<PlatformPermissions | null>(null)
+  const generation = useRef(0)
   const refresh = useCallback(async () => {
-    setPermissions(await window.toto.getPermissions())
+    const ticket = ++generation.current
+    const next = await window.toto.getPermissions()
+    setPermissions((prev) => applyPermissionPoll(prev, next, ticket, generation.current))
   }, [])
   useEffect(() => {
     return startPermissionRefreshLoop(() => void refresh())

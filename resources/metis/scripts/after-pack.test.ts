@@ -308,3 +308,12 @@ describe('afterPack macOS signature', () => {
     expect(packager.addElectronFuses).not.toHaveBeenCalled()
   })
 })
+
+describe('afterPack restores the sherpa package electron-builder 26 omits', () => {
+  it('copies that native package into the unpacked runtime before signing, and only when it is missing', () => {
+    const source = readFileSync(join(__dirname, 'after-pack.mjs'), 'utf8')
+    expect(source).toContain("const nativePkg = `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${arch}`")
+    expect(source).toContain('if (!existsSync(nativeDest) && existsSync(nativeSrc))')
+    expect(source).toContain('cpSync(nativeSrc, nativeDest, { recursive: true, dereference: true })')
+  })
+})

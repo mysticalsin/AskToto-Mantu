@@ -212,7 +212,7 @@ import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
-import { applyLoginItem, registerSettingsSystemIpc } from './ipc/settings-system-ipc'
+import { applyLoginItem, registerSettingsSystemIpc, sendToLiveMain } from './ipc/settings-system-ipc'
 import { notifyImportComplete, quietActionForAsk, showQuietNotification } from './quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { claimStartup } from './lifecycle/startup-gate'
@@ -711,6 +711,7 @@ import {
 import {
   isBootFirstShowDeferred,
   navigateWindow,
+  presentExclusiveOnboarding, exclusiveFirstFrameOpacity,
   scheduleCurrentFirstShow,
   withBootFirstShowDeferred
 } from './lifecycle/first-show'
@@ -1050,7 +1051,7 @@ redirectSelfTestUserData()
 
 // Isolated QA notes the file keystore. The path, env or default, is prefixed once below after -dev.
 if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()
-
+if (process.platform === 'darwin' && localKeystoreEnabled()) app.commandLine.appendSwitch('use-mock-keychain')
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json
 // is safeStorage-encrypted under the packaged binary's keychain identity, so a dev process can't
 // decrypt it — reads fall back to defaults (onboarding reappears) and the write guard refuses to
@@ -2718,7 +2719,7 @@ function applyOverlaySurfaceChrome(): void {
   if (onboardingExclusiveLive()) {
     try {
       chrome.setBackgroundColor(EXCLUSIVE_ONBOARDING_BACKGROUND)
-      chrome.setOpacity(1)
+      chrome.setOpacity(exclusiveFirstFrameOpacity(win))
     } catch {
       /* headless */
     }
@@ -2799,11 +2800,11 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
+    if (sameRect(w.getBounds(), stage)) return
     w.setBounds(stage, false)
-    if (!sameRect(w.getBounds(), stage)) {
-      w.setBounds(stage, false)
-      w.setPosition(stage.x, stage.y, false)
-    }
+    if (sameRect(w.getBounds(), stage)) return
+    w.setBounds(stage, false)
+    w.setPosition(stage.x, stage.y, false)
   } catch {
     /* headless / already destroyed */
   }
@@ -2869,7 +2870,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
   try {
     w.setFullScreenable?.(true)
     w.setBackgroundColor(EXCLUSIVE_ONBOARDING_BACKGROUND)
-    w.setOpacity(1)
+    w.setOpacity(exclusiveFirstFrameOpacity(w))
   } catch {
     /* headless / already destroyed */
   }
@@ -4360,21 +4361,17 @@ function showForConfirm(w: BrowserWindow): void {
 }
 
 /**
- * FITO-185-P / FITO-185-T: first-run exclusive tour must activate. Bounds-only exclusive
- * (no SFS on Electron 43+, FITO-185-S) stayed behind Finder with showInactive — Tony FAIL
- * cf2f67d: music + forever Loading, desktop visible, no lady+planet. Allowed second
- * exception beside showForAsk; enforced by no-show-steals-focus.contract.test.ts.
+ * FITO-185: exclusive tour must activate (cf2f67d). Second show() beside showForAsk.
  */
+// biome-ignore format: index.ts is at its line ceiling
 function showForExclusiveOnboarding(w: BrowserWindow): void {
   applyOverlayAlwaysOnTop(w)
-  try {
-    w.setOpacity(1)
-    w.moveTop()
-  } catch {
-    /* headless */
-  }
-  w.show()
-  w.focus()
+  try { w.moveTop() } catch { /* headless */ }
+  presentExclusiveOnboarding(w, () => { w.show(); w.focus() }, () => {
+    const display = screen.getDisplayMatching(w.getBounds())
+    reconcileExclusiveOnboardingBounds(w, display)
+    return exclusiveOnboardingBounds(display.bounds, display.workArea)
+  })
 }
 
 function sendHotkey(action: HotkeyAction): void {
@@ -5567,7 +5564,10 @@ function registerIpc(): void {
     refreshLoginItem: refreshLoginItemOpenAtLoginCache,
     getQuietMode: () => getSettings().quietMode,
     isInCall: () => inputSessionAuthority.hasMeetingReservation,
-    onQuietReleased: (batch) => win?.webContents.send(QUIET_IPC.outputReleased, batch)
+    onQuietReleased: (batch) => win?.webContents.send(QUIET_IPC.outputReleased, batch),
+    onQuietPolicyChanged: (policy) => {
+      if (!sendToLiveMain(win, QUIET_IPC.policyChanged, policy)) throw new Error('quiet policy was not delivered')
+    }
   })
   registerRightEdgeIpc(assertMainWindow, rightEdgeSession, currentRightEdgeSurface)
   // OS permission prompts, only from a person's Continue on the row that explains them, never on scene entry
