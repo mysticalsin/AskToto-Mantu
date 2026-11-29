@@ -1,8 +1,4 @@
-import {
-  OVERLAY_PLACEMENTS,
-  parseOverlayPlacement,
-  type OverlayPlacement
-} from '@shared/overlay-placement'
+import { OVERLAY_PLACEMENTS, parseOverlayPlacement, type OverlayPlacement } from '@shared/overlay-placement'
 
 const OVERLAY_PLACEMENT_COPY: Record<OverlayPlacement, { title: string; desc: string }> = {
   'top-center': {
