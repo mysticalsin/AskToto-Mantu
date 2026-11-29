@@ -252,7 +252,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     return extractor
   }
 
-  const newSessionState = (clusterer: SpeakerClusterer = createSpeakerClusterer({ stickMargin: 0.08 })): SpeakerSessionState => ({
+  const newSessionState = (
+    clusterer: SpeakerClusterer = createSpeakerClusterer({ stickMargin: 0.08 })
+  ): SpeakerSessionState => ({
     clusterer,
     clusterEmbeddings: new Map(),
     operatorBuffer: [],

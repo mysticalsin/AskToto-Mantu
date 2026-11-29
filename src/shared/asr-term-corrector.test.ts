@@ -84,9 +84,7 @@ describe('asr term corrector — never changes ordinary words', () => {
     expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia', 'Sofía'])).toBe(
       'Jean-Luc y Sofía revisarán la propuesta.'
     )
-    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia'])).toBe(
-      'Jean-Luc y Sofía revisarán la propuesta.'
-    )
+    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia'])).toBe('Jean-Luc y Sofía revisarán la propuesta.')
     // All-caps acronyms still normalise stray ASR accents ("Látam" -> "LATAM").
     expect(fix('O projeto Látam da Contoso depende da aprovação.', ['Contoso'])).toBe(
       'O projeto LATAM da Contoso depende da aprovação.'

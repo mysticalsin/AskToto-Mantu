@@ -15,9 +15,9 @@ import {
   transcriptWordErrorRate
 } from './transcript-quality'
 
-const FIXTURES = JSON.parse(
-  readFileSync(join(__dirname, '../../scripts/qa/asr-fixtures/manifest.json'), 'utf8')
-) as { clips: Array<{ id: string; expected: string }> }
+const FIXTURES = JSON.parse(readFileSync(join(__dirname, '../../scripts/qa/asr-fixtures/manifest.json'), 'utf8')) as {
+  clips: Array<{ id: string; expected: string }>
+}
 
 function wer(reference: string, hypothesis: string): number {
   return transcriptWordErrorRate(reference, hypothesis)
@@ -42,11 +42,15 @@ describe('golden fixture text stays a perfect transcript', () => {
       { partial: '', boundary: '', other: '' },
       { partial: false, speaker: 'you', addTerminal: true }
     )
-    const twice = finishTranscriptLine(once, { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })
+    const twice = finishTranscriptLine(
+      once,
+      { partial: '', boundary: '', other: '' },
+      {
+        partial: false,
+        speaker: 'you',
+        addTerminal: true
+      }
+    )
     expect(once).toBe('Please confirm the budget is three point five million euros by Friday.')
     expect(twice).toBe(once)
     expect(wer(FIXTURES.clips[0].expected, once)).toBe(0)
@@ -89,9 +93,7 @@ describe('partial to final and window boundaries', () => {
   })
 
   it('keeps the final word order when the partial only reorders that opening', () => {
-    expect(mergePartialFinal('point three', 'three point five million euros')).toBe(
-      'three point five million euros'
-    )
+    expect(mergePartialFinal('point three', 'three point five million euros')).toBe('three point five million euros')
   })
 
   it('does not leave the overlapped word punctuation on the next window', () => {
@@ -110,40 +112,66 @@ describe('partial to final and window boundaries', () => {
       }
     )
     expect(partial).toBe('Please confirm the budget is three')
-    const short = finishTranscriptLine('send the revised plan tomorrow', { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })
+    const short = finishTranscriptLine(
+      'send the revised plan tomorrow',
+      { partial: '', boundary: '', other: '' },
+      {
+        partial: false,
+        speaker: 'you',
+        addTerminal: true
+      }
+    )
     expect(short).toBe('send the revised plan tomorrow')
   })
 
   it('empty, whitespace and punctuation-only input stay empty of invented words', () => {
-    expect(finishTranscriptLine('', { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })).toBe('')
-    expect(finishTranscriptLine('   ', { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })).toBe('')
-    expect(finishTranscriptLine('...', { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })).toBe('...')
+    expect(
+      finishTranscriptLine(
+        '',
+        { partial: '', boundary: '', other: '' },
+        {
+          partial: false,
+          speaker: 'you',
+          addTerminal: true
+        }
+      )
+    ).toBe('')
+    expect(
+      finishTranscriptLine(
+        '   ',
+        { partial: '', boundary: '', other: '' },
+        {
+          partial: false,
+          speaker: 'you',
+          addTerminal: true
+        }
+      )
+    ).toBe('')
+    expect(
+      finishTranscriptLine(
+        '...',
+        { partial: '', boundary: '', other: '' },
+        {
+          partial: false,
+          speaker: 'you',
+          addTerminal: true
+        }
+      )
+    ).toBe('...')
   })
 
   it('a long line stays synchronous and does not grow words', () => {
     const words = Array.from({ length: 400 }, (_, i) => `word${i}`).join(' ')
     const started = Date.now()
-    const out = finishTranscriptLine(words, { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })
+    const out = finishTranscriptLine(
+      words,
+      { partial: '', boundary: '', other: '' },
+      {
+        partial: false,
+        speaker: 'you',
+        addTerminal: true
+      }
+    )
     expect(Date.now() - started).toBeLessThan(500)
     expect(out.split(/\s+/).length).toBe(400)
     expect(out.endsWith('.')).toBe(true)
@@ -153,12 +181,8 @@ describe('partial to final and window boundaries', () => {
 
 describe('inverse text normalisation', () => {
   it('writes a spoken email and leaves a preposition alone', () => {
-    expect(inverseNormalize('please mail ada at contoso dot com today')).toBe(
-      'please mail ada@contoso.com today'
-    )
-    expect(inverseNormalize('look at this dot com campaign today')).toBe(
-      'look at this dot com campaign today'
-    )
+    expect(inverseNormalize('please mail ada at contoso dot com today')).toBe('please mail ada@contoso.com today')
+    expect(inverseNormalize('look at this dot com campaign today')).toBe('look at this dot com campaign today')
     expect(inverseNormalize('at dot com')).toBe('at dot com')
   })
 
@@ -174,36 +198,54 @@ describe('inverse text normalisation', () => {
   it('lowers WER against a written email and does not touch the number fixtures', () => {
     const reference = 'Please mail ada@contoso.com today.'
     const spoken = 'please mail ada at contoso dot com today'
-    const polished = finishTranscriptLine(spoken, { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })
+    const polished = finishTranscriptLine(
+      spoken,
+      { partial: '', boundary: '', other: '' },
+      {
+        partial: false,
+        speaker: 'you',
+        addTerminal: true
+      }
+    )
     expect(polished).toBe(reference)
     expect(wer(reference, polished)).toBeLessThan(wer(reference, spoken))
     for (const clip of FIXTURES.clips) {
       const raw = clip.expected.toLowerCase().replace(/\.$/, '')
-      const out = finishTranscriptLine(raw, { partial: '', boundary: '', other: '' }, {
-        partial: false,
-        speaker: 'you',
-        addTerminal: true
-      })
+      const out = finishTranscriptLine(
+        raw,
+        { partial: '', boundary: '', other: '' },
+        {
+          partial: false,
+          speaker: 'you',
+          addTerminal: true
+        }
+      )
       expect(wer(clip.expected, out), clip.id).toBeLessThanOrEqual(wer(clip.expected, raw))
     }
   })
 
   it('closes a spaced clock and a currency symbol without rewriting spoken amounts', () => {
-    const out = finishTranscriptLine('the call is at 10 : 30 and the fee is $ 20 even', {
-      partial: '',
-      boundary: '',
-      other: ''
-    }, { partial: false, speaker: 'you', addTerminal: true })
+    const out = finishTranscriptLine(
+      'the call is at 10 : 30 and the fee is $ 20 even',
+      {
+        partial: '',
+        boundary: '',
+        other: ''
+      },
+      { partial: false, speaker: 'you', addTerminal: true }
+    )
     expect(out).toBe('The call is at 10:30 and the fee is $20 even.')
-    expect(finishTranscriptLine(FIXTURES.clips[0].expected, { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })).toBe(FIXTURES.clips[0].expected)
+    expect(
+      finishTranscriptLine(
+        FIXTURES.clips[0].expected,
+        { partial: '', boundary: '', other: '' },
+        {
+          partial: false,
+          speaker: 'you',
+          addTerminal: true
+        }
+      )
+    ).toBe(FIXTURES.clips[0].expected)
   })
 })
 
@@ -351,25 +393,25 @@ describe('a them readback older than four seconds is kept', () => {
 
 describe('initialisms stay one token', () => {
   const finish = (text: string): string =>
-    finishTranscriptLine(text, { partial: '', boundary: '', other: '' }, {
-      partial: false,
-      speaker: 'you',
-      addTerminal: true
-    })
+    finishTranscriptLine(
+      text,
+      { partial: '', boundary: '', other: '' },
+      {
+        partial: false,
+        speaker: 'you',
+        addTerminal: true
+      }
+    )
 
   it('leaves U.S. and Ph.D. intact and still spaces a sentence boundary', () => {
     expect(finish('the U.S. team will join tomorrow morning')).toBe('The U.S. team will join tomorrow morning.')
-    expect(finish('the Ph.D. will present the findings tomorrow')).toBe(
-      'The Ph.D. will present the findings tomorrow.'
-    )
+    expect(finish('the Ph.D. will present the findings tomorrow')).toBe('The Ph.D. will present the findings tomorrow.')
     expect(finish('please confirm this is done.The budget is three')).toBe(
       'Please confirm this is done. The budget is three.'
     )
     expect(finish('OK.The budget is three million euros now')).toBe('OK. The budget is three million euros now.')
     expect(finish('the U.S. team meets')).toBe('the U.S. team meets')
-    expect(finish('U.S. team will join tomorrow morning please')).toBe(
-      'U.S. team will join tomorrow morning please.'
-    )
+    expect(finish('U.S. team will join tomorrow morning please')).toBe('U.S. team will join tomorrow morning please.')
     expect(finish('U.S.')).toBe('U.S.')
     expect(finish('Ph.D.')).toBe('Ph.D.')
   })
@@ -378,9 +420,7 @@ describe('initialisms stay one token', () => {
     expect(finish('she earned a Ph.D. before joining the U.S. team')).toBe(
       'She earned a Ph.D. before joining the U.S. team.'
     )
-    expect(finish('the I.B.M. office will open tomorrow morning')).toBe(
-      'The I.B.M. office will open tomorrow morning.'
-    )
+    expect(finish('the I.B.M. office will open tomorrow morning')).toBe('The I.B.M. office will open tomorrow morning.')
     const once = finish('the U.S. team will join tomorrow morning')
     expect(finish(once)).toBe(once)
     expect(wer(once, 'The U. S. team will join tomorrow morning.')).toBeGreaterThan(0)
@@ -389,50 +429,53 @@ describe('initialisms stay one token', () => {
 
 describe('the final wins over a longer partial', () => {
   it('keeps the short final when the provisional only adds a longer tail', () => {
-    const lines = [{
-      speaker: 'you',
-      text: 'Please confirm the budget is three million dollars today.',
-      provisional: true,
-      t: 1_000
-    }]
+    const lines = [
+      {
+        speaker: 'you',
+        text: 'Please confirm the budget is three million dollars today.',
+        provisional: true,
+        t: 1_000
+      }
+    ]
     expect(polishCommittedLine('please confirm the budget is three', lines, 'you', false)).toBe(
       'Please confirm the budget is three.'
     )
-    expect(mergePartialFinal(
-      'Please confirm the budget is three million dollars today.',
-      'please confirm the budget is three'
-    )).toBe('please confirm the budget is three')
+    expect(
+      mergePartialFinal(
+        'Please confirm the budget is three million dollars today.',
+        'please confirm the budget is three'
+      )
+    ).toBe('please confirm the budget is three')
   })
 
   it('keeps the final when the provisional uses a different word and no shared tail', () => {
-    const lines = [{
-      speaker: 'you',
-      text: 'Please confirm the budget is free point five million.',
-      provisional: true,
-      t: 1_000
-    }]
+    const lines = [
+      {
+        speaker: 'you',
+        text: 'Please confirm the budget is free point five million.',
+        provisional: true,
+        t: 1_000
+      }
+    ]
     expect(polishCommittedLine('please confirm the budget is three point five', lines, 'you', false)).toBe(
       'Please confirm the budget is three point five.'
     )
     expect(mergePartialFinal('alpha beta gamma delta epsilon zeta', 'one two three')).toBe('one two three')
-    expect(mergePartialFinal(
-      'Please confirm the budget is three',
+    expect(mergePartialFinal('Please confirm the budget is three', 'three more people will join the call today')).toBe(
       'three more people will join the call today'
-    )).toBe('three more people will join the call today')
+    )
     expect(mergePartialFinal('a longer partial with extra words today', '')).toBe(
       'a longer partial with extra words today'
     )
   })
 
   it('still restores an opening the final dropped', () => {
-    expect(mergePartialFinal(
-      'Please confirm the budget is',
-      'budget is three point five million euros by Friday.'
-    )).toBe('Please confirm the budget is three point five million euros by Friday.')
-    expect(mergePartialFinal(
-      'Please confirm the budget is three',
-      'three point five million euros by Friday.'
-    )).toBe('Please confirm the budget is three point five million euros by Friday.')
+    expect(
+      mergePartialFinal('Please confirm the budget is', 'budget is three point five million euros by Friday.')
+    ).toBe('Please confirm the budget is three point five million euros by Friday.')
+    expect(mergePartialFinal('Please confirm the budget is three', 'three point five million euros by Friday.')).toBe(
+      'Please confirm the budget is three point five million euros by Friday.'
+    )
   })
 })
 
@@ -500,9 +543,7 @@ describe('a spoken decimal is not an email', () => {
     expect(inverseNormalize('we arrive at three dot five million euros today')).toBe(
       'we arrive at three dot five million euros today'
     )
-    expect(inverseNormalize('we arrive at three dot com today please')).toBe(
-      'we arrive at three dot com today please'
-    )
+    expect(inverseNormalize('we arrive at three dot com today please')).toBe('we arrive at three dot com today please')
     const spoken = finishTranscriptLine(
       'we arrive at three dot five million euros today',
       { partial: '', boundary: '', other: '' },
@@ -522,9 +563,7 @@ describe('a spoken decimal is not an email', () => {
       'pay the fee at five dot com today please'
     )
     expect(inverseNormalize('mail ada at contoso dot xyz today')).toBe('mail ada at contoso dot xyz today')
-    expect(inverseNormalize('mail ada at three dot co dot uk today')).toBe(
-      'mail ada at three dot co dot uk today'
-    )
+    expect(inverseNormalize('mail ada at three dot co dot uk today')).toBe('mail ada at three dot co dot uk today')
     expect(inverseNormalize('mail ada at contoso dot com dot br today')).toBe(
       'mail ada at contoso dot com dot br today'
     )
@@ -545,8 +584,26 @@ describe('a spoken decimal is not an email', () => {
     expect(inverseNormalize('friday.smith at contoso dot co dot uk')).toBe('friday.smith@contoso.co.uk')
     expect(inverseNormalize('Ada at Contoso dot COM')).toBe('Ada@Contoso.com')
     const suffixes = [
-      'com', 'org', 'net', 'edu', 'gov', 'io', 'co', 'uk', 'fr', 'de', 'app', 'dev', 'ai', 'ca', 'eu',
-      'info', 'biz', 'me', 'tv', 'cloud'
+      'com',
+      'org',
+      'net',
+      'edu',
+      'gov',
+      'io',
+      'co',
+      'uk',
+      'fr',
+      'de',
+      'app',
+      'dev',
+      'ai',
+      'ca',
+      'eu',
+      'info',
+      'biz',
+      'me',
+      'tv',
+      'cloud'
     ]
     for (const suffix of suffixes) {
       expect(inverseNormalize(`ada at contoso dot ${suffix}`)).toBe(`ada@contoso.${suffix}`)

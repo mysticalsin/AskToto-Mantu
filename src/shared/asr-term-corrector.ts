@@ -172,10 +172,7 @@ export function applyTermCorrector(corrector: TermCorrector, text: string): stri
         }
         if (sliceFolded !== term.folded) {
           const relaxedMultiWord =
-            window.length >= 2 &&
-            distance === 1 &&
-            term.key.length >= 9 &&
-            window.some((t) => /^\p{Lu}/u.test(t.text))
+            window.length >= 2 && distance === 1 && term.key.length >= 9 && window.some((t) => /^\p{Lu}/u.test(t.text))
           if (!term.needsCapital || (!capitalOk(window) && !relaxedMultiWord)) continue
           if (term.key.length < 6 && size > 1) continue
         }

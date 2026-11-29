@@ -15,8 +15,28 @@ import { collapseRepeatedPhrase, isNonSpeechLine } from './transcript-filter'
 
 const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu
 const EMAIL_LOCAL_STOP = new Set([
-  'a', 'an', 'the', 'to', 'for', 'at', 'look', 'meet', 'see', 'and', 'or', 'we', 'i', 'you', 'they', 'this',
-  'that', 'it', 'on', 'in', 'of', 'is'
+  'a',
+  'an',
+  'the',
+  'to',
+  'for',
+  'at',
+  'look',
+  'meet',
+  'see',
+  'and',
+  'or',
+  'we',
+  'i',
+  'you',
+  'they',
+  'this',
+  'that',
+  'it',
+  'on',
+  'in',
+  'of',
+  'is'
 ])
 const WEEKDAY_OR_MONTH = new RegExp(
   '\\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|' +
@@ -26,18 +46,65 @@ const WEEKDAY_OR_MONTH = new RegExp(
 const QUESTION_START = /^(who|what|when|where|why|how|is|are|am|can|could|do|does|did|would|will|shall)\b/iu
 /** Reordered spans, and a one-word overlap, drop only these words. An in-order pair still drops. */
 const SPOKEN_NUMBER_WORD = new Set([
-  'three', 'seven', 'eight', 'point', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
-  'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty',
-  'ninety', 'hundred', 'thousand', 'million', 'billion'
+  'three',
+  'seven',
+  'eight',
+  'point',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+  'twenty',
+  'thirty',
+  'forty',
+  'fifty',
+  'sixty',
+  'seventy',
+  'eighty',
+  'ninety',
+  'hundred',
+  'thousand',
+  'million',
+  'billion'
 ])
 /** Also counts as a neighbor. These eight are not on the drop list. */
 const SPOKEN_NUMBER_NEIGHBOR = new Set([
   ...SPOKEN_NUMBER_WORD,
-  'zero', 'one', 'two', 'four', 'five', 'six', 'nine', 'ten'
+  'zero',
+  'one',
+  'two',
+  'four',
+  'five',
+  'six',
+  'nine',
+  'ten'
 ])
 const EMAIL_TLD = new Set([
-  'com', 'org', 'net', 'edu', 'gov', 'io', 'co', 'uk', 'fr', 'de', 'app', 'dev', 'ai', 'ca', 'eu', 'info',
-  'biz', 'me', 'tv', 'cloud'
+  'com',
+  'org',
+  'net',
+  'edu',
+  'gov',
+  'io',
+  'co',
+  'uk',
+  'fr',
+  'de',
+  'app',
+  'dev',
+  'ai',
+  'ca',
+  'eu',
+  'info',
+  'biz',
+  'me',
+  'tv',
+  'cloud'
 ])
 /** Same window as COMMIT_LAG_MS in careful-pass.ts. A them echo older than this is kept. */
 const ECHO_WINDOW_MS = 4_000
@@ -114,7 +181,7 @@ function oneWordNumberDrop(prev: string[], next: string[]): boolean {
   const word = next[0] ?? ''
   if (!SPOKEN_NUMBER_WORD.has(word)) return false
   if (next.length < 2) return true
-  const before = prev.length >= 2 ? prev[prev.length - 2] ?? '' : ''
+  const before = prev.length >= 2 ? (prev[prev.length - 2] ?? '') : ''
   const after = next[1] ?? ''
   return digitOrSpoken(before) || digitOrSpoken(after)
 }
@@ -149,7 +216,11 @@ function dropThemEcho(committedAt: number | undefined): boolean {
 }
 
 function joinParts(left: string, right: string): string {
-  return [left.trim(), right.trim()].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ').trim()
+  return [left.trim(), right.trim()]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
 }
 
 function isPrefix(short: string[], long: string[]): boolean {
@@ -172,17 +243,14 @@ function lcs(a: string[], b: string[]): number {
 
 /** Spoken "ada at contoso dot com", a tight clock, and a currency mark. Spoken number words stay words. */
 export function inverseNormalize(text: string): string {
-  const email = text.replace(
-    SPOKEN_EMAIL,
-    (full, local: string, host: string, tld: string, tld2?: string) => {
-      const last = (tld2 ?? tld).toLowerCase()
-      const hostNorm = host.toLowerCase()
-      if (!EMAIL_TLD.has(last) || SPOKEN_NUMBER_NEIGHBOR.has(hostNorm)) return full
-      if (EMAIL_LOCAL_STOP.has(local.toLowerCase()) || EMAIL_LOCAL_STOP.has(hostNorm)) return full
-      const domain = tld2 ? `${tld.toLowerCase()}.${tld2.toLowerCase()}` : last
-      return `${local}@${host}.${domain}`
-    }
-  )
+  const email = text.replace(SPOKEN_EMAIL, (full, local: string, host: string, tld: string, tld2?: string) => {
+    const last = (tld2 ?? tld).toLowerCase()
+    const hostNorm = host.toLowerCase()
+    if (!EMAIL_TLD.has(last) || SPOKEN_NUMBER_NEIGHBOR.has(hostNorm)) return full
+    if (EMAIL_LOCAL_STOP.has(local.toLowerCase()) || EMAIL_LOCAL_STOP.has(hostNorm)) return full
+    const domain = tld2 ? `${tld.toLowerCase()}.${tld2.toLowerCase()}` : last
+    return `${local}@${host}.${domain}`
+  })
   return email.replace(/(\d)\s*:\s*(\d)/g, '$1:$2').replace(/([€$£])\s+(?=\d)/g, '$1')
 }
 
@@ -190,10 +258,16 @@ export function stitchBoundary(previous: string, next: string): { text: string; 
   const prev = wordTokens(previous)
   const nxt = wordTokens(next)
   if (prev.length === 0 || nxt.length === 0) return { text: next.trim(), continuation: false }
-  const k = overlapCount(prev.map((tok) => tok.norm), nxt.map((tok) => tok.norm))
+  const k = overlapCount(
+    prev.map((tok) => tok.norm),
+    nxt.map((tok) => tok.norm)
+  )
   if (k === 0) return { text: next.trim(), continuation: false }
   if (k >= nxt.length) return { text: '', continuation: true }
-  const tail = next.slice(nxt[k - 1].end).replace(/^[\s,;:.!?…]+/u, '').trim()
+  const tail = next
+    .slice(nxt[k - 1].end)
+    .replace(/^[\s,;:.!?…]+/u, '')
+    .trim()
   return { text: tail, continuation: true }
 }
 
@@ -214,8 +288,12 @@ export function mergePartialFinal(partial: string, final: string): string {
 }
 
 export function isLoopbackBleed(mic: string, loopback: string): boolean {
-  const a = wordTokens(mic).map((tok) => tok.norm).slice(0, 64)
-  const b = wordTokens(loopback).map((tok) => tok.norm).slice(0, 64)
+  const a = wordTokens(mic)
+    .map((tok) => tok.norm)
+    .slice(0, 64)
+  const b = wordTokens(loopback)
+    .map((tok) => tok.norm)
+    .slice(0, 64)
   if (a.length < 4 || b.length < 4) return false
   const limit = Math.max(2, Math.floor(0.25 * Math.max(a.length, b.length)))
   if (Math.abs(a.length - b.length) > limit) return false
@@ -223,7 +301,10 @@ export function isLoopbackBleed(mic: string, loopback: string): boolean {
 }
 
 export function applyTranscriptSurface(text: string, opts: { continuation: boolean; addTerminal: boolean }): string {
-  let out = text.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[ \t]+/g, ' ').trim()
+  let out = text
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[ \t]+/g, ' ')
+    .trim()
   out = out.replace(/\s+([,.;:!?])/g, '$1')
   out = out.replace(/([,;:!?])(?=\p{L})/gu, '$1 ')
   out = out.replace(/\.(?=\p{Lu})/gu, (dot: string, offset: number, whole: string) =>
@@ -299,11 +380,15 @@ export function polishCommittedLine(
 export function polishSavedLine(text: string, corrector: TermCorrector): string {
   if (!text || isNonSpeechLine(text)) return ''
   const corrected = applyTermCorrector(corrector, collapseRepeatedPhrase(text))
-  return finishTranscriptLine(corrected, { partial: '', boundary: '', other: '' }, {
-    partial: false,
-    speaker: 'you',
-    addTerminal: true
-  })
+  return finishTranscriptLine(
+    corrected,
+    { partial: '', boundary: '', other: '' },
+    {
+      partial: false,
+      speaker: 'you',
+      addTerminal: true
+    }
+  )
 }
 
 /** Consecutive careful windows keep their times. Only a repeated or reordered tail is removed. */

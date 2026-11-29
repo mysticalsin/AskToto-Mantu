@@ -45,11 +45,9 @@ describe('mergeCarefulWindows', () => {
 
   it('keeps live text when the careful text is much shorter', () => {
     const live = line(10_000, 'En principe nous signons le contrat vendredi prochain avec le client')
-    const out = mergeCarefulWindows(
-      [live],
-      [{ startMs: 2_000, endMs: 9_500, text: 'En principe nous signons' }],
-      { speaker: 'them' }
-    )
+    const out = mergeCarefulWindows([live], [{ startMs: 2_000, endMs: 9_500, text: 'En principe nous signons' }], {
+      speaker: 'them'
+    })
     expect(out.lines).toEqual([live])
     expect(out.keptLive).toBe(1)
   })
