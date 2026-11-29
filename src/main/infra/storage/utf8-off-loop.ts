@@ -1,7 +1,7 @@
 import { createCipheriv, createHash } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { allocUnsafeOffLoop } from './alloc-off-loop'
-import { byteCount, encryptSlabs, fillStringSlabs, packBuffers, slabParts, textPieces } from './win-slabs'
+import { byteCount, encryptSlabs, fillStringSlabs, isByteList, isBufferList, packBuffers, slabParts, textPieces } from './win-slabs'
 
 const CHUNK = 8_192
 const TURN_BUDGET_MS = 1.5
@@ -728,7 +728,7 @@ export async function utf8Buffer(content: string): Promise<Buffer | readonly Buf
 /** Same text as `Buffer.toString('utf8')`. A long meeting returns between slices. */
 export async function utf8TextOffLoop(bytes: Uint8Array | readonly Uint8Array[]): Promise<string> {
   noteTurn('text')
-  if (Array.isArray(bytes)) return joinTextOffLoop(await textPieces(bytes))
+  if (isByteList(bytes)) return joinTextOffLoop(await textPieces(bytes))
   const slabs = slabParts(bytes)
   if (slabs) return joinTextOffLoop(await textPieces(slabs))
   if (bytes.length <= CHUNK) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
@@ -764,7 +764,7 @@ export async function encryptUtf8Envelope(
   kEscrow?: string
 ): Promise<Buffer | readonly Buffer[]> {
   noteTurn('encrypt')
-  if (Array.isArray(plain)) return encryptSlabs(plain, contentKey, iv, kLocal, kEscrow)
+  if (isBufferList(plain)) return encryptSlabs(plain, contentKey, iv, kLocal, kEscrow)
   if (process.platform === 'win32' && byteCount(plain) >= 1_048_576)
     return encryptSlabs([plain], contentKey, iv, kLocal, kEscrow)
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)

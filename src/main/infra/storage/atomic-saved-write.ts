@@ -5,6 +5,7 @@ import type { FileHandle } from 'node:fs/promises'
 import { recordLocalWrite } from './local-writes'
 import { withPathLane } from './path-lane'
 import { noteTurn, yieldForTurn } from './utf8-off-loop'
+import { isBufferList } from './win-slabs'
 
 export interface AtomicSavedWriteStreamBounds {
   /** Explicit finite caller-admitted limits are required; this writer supplies no defaults. */
@@ -397,9 +398,9 @@ export async function atomicSavedWrite(
   beforeReplace?: () => void
 ): Promise<void> {
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
-  const expectedBytes = Array.isArray(data) ? data.reduce((sum, part) => sum + part.length, 0) : data.byteLength
+  const expectedBytes = isBufferList(data) ? data.reduce((sum, part) => sum + part.length, 0) : data.byteLength
   const contentHash = createHash('sha256')
-  if (Array.isArray(data)) {
+  if (isBufferList(data)) {
     for (const part of data) {
       if (part.length > 0) contentHash.update(part)
       await yieldForTurn()
@@ -423,7 +424,7 @@ export async function atomicSavedWrite(
     handle = await open(tmp, 'wx', 0o600)
     const opened = await handle.stat()
     createdIdentity = { dev: opened.dev, ino: opened.ino }
-    if (Array.isArray(data)) await writePartsOffLoop(handle, data)
+    if (isBufferList(data)) await writePartsOffLoop(handle, data)
     else await writeBufferOffLoop(handle, data)
     tempDigest = expectedDigest
     await handle.sync()

@@ -18,8 +18,16 @@ export function slabParts(value: unknown): readonly Buffer[] | undefined {
   return Array.isArray(slabs) && slabs.every((part) => Buffer.isBuffer(part)) ? (slabs as Buffer[]) : undefined
 }
 
+export function isBufferList(value: Buffer | readonly Buffer[]): value is readonly Buffer[] {
+  return Array.isArray(value)
+}
+
+export function isByteList(value: Uint8Array | readonly Uint8Array[]): value is readonly Uint8Array[] {
+  return Array.isArray(value)
+}
+
 export function byteCount(data: Buffer | readonly Buffer[]): number {
-  if (!Array.isArray(data)) return data.length
+  if (!isBufferList(data)) return data.length
   let total = 0
   for (const part of data) total += part.length
   return total
@@ -113,7 +121,7 @@ function flushSlab(slabs: Buffer[], current: Buffer, used: number): { current: B
 /** UTF-8 of remembered pieces, in slabs small enough that Windows commits each one under the turn budget. */
 export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer[]> {
   const slabs: Buffer[] = []
-  let current = Buffer.allocUnsafe(SLAB)
+  let current: Buffer = Buffer.allocUnsafe(SLAB)
   let used = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
@@ -143,7 +151,7 @@ export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer
 
 export async function packBuffers(parts: readonly Buffer[]): Promise<Buffer[]> {
   const slabs: Buffer[] = []
-  let current = Buffer.allocUnsafe(SLAB)
+  let current: Buffer = Buffer.allocUnsafe(SLAB)
   let used = 0
   for (const part of parts) {
     let offset = 0
@@ -230,7 +238,7 @@ function takeUtf8(data: Buffer): { text: string; pending: Buffer } {
 
 export async function textPieces(parts: readonly Uint8Array[]): Promise<string[]> {
   const out: string[] = []
-  let pending = Buffer.alloc(0)
+  let pending: Buffer = Buffer.alloc(0)
   for (const part of parts) {
     if (part.length === 0 && pending.length === 0) continue
     const data = pending.length === 0 ? Buffer.from(part) : Buffer.concat([pending, part])
