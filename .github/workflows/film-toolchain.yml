@@ -28,6 +28,10 @@ defaults:
     shell: bash
     working-directory: film/toolchain
 
+env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   claims:
     name: Verify the launch-film claim gate
