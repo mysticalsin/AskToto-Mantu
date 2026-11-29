@@ -8,11 +8,11 @@ describe('persona-vibe', () => {
     expect(ONBOARDING_PERSONAS.map((p) => p.id).sort()).toEqual([...CONVERSATION_MODES].sort())
   })
 
-  it('every persona resolves to a real, non-empty label/vibe/changes line', () => {
+  it('every persona resolves to a real, non-empty label and vibe, with no changes line', () => {
     for (const p of ONBOARDING_PERSONAS) {
       expect(p.label.length).toBeGreaterThan(0)
       expect(p.vibe.length).toBeGreaterThan(0)
-      expect(p.changes.length).toBeGreaterThan(0)
+      expect(p).not.toHaveProperty('changes')
     }
   })
 
@@ -22,6 +22,28 @@ describe('persona-vibe', () => {
     expect(personaVibe('recruiting').label).toBe('Interview')
     expect(personaVibe('meeting').id).toBe('meeting')
     expect(personaVibe('not-a-mode').id).toBe('general')
+  })
+
+  it('keeps five cards, the Cold call label, and folds retired ids', () => {
+    expect(ONBOARDING_PERSONAS.map((p) => p.id)).toEqual([
+      'general',
+      'meeting',
+      'sales',
+      'cold-call',
+      'interview'
+    ])
+    expect(personaVibe('cold-call').label).toBe('Cold call')
+    expect(personaVibe('recruiting')).toMatchObject({ id: 'interview', label: 'Interview' })
+    expect(personaVibe('negotiation')).toMatchObject({ id: 'sales', label: 'Sales' })
+    expect(personaVibe('presentation')).toMatchObject({ id: 'meeting', label: 'Meeting' })
+    expect(personaVibe('support')).toMatchObject({ id: 'general', label: 'General' })
+    expect(personaVibe('  recruiting  ').label).toBe('Interview')
+    expect(personaVibe('')).toMatchObject({ id: 'general', vibe: 'The sharp generalist' })
+    expect(personaVibe('   ').id).toBe('general')
+    expect(personaVibe('not-a-mode')).not.toHaveProperty('changes')
+    for (const retired of ['recruiting', 'negotiation', 'presentation', 'support']) {
+      expect(ONBOARDING_PERSONAS.some((p) => p.id === retired)).toBe(false)
+    }
   })
 
   it('MQA-280: each changes line is backed by the real mode prompt', () => {

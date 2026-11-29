@@ -10,8 +10,7 @@ import { coachSettingsPatch, type CoachChoice } from '../lib/onboarding-flow'
  * reserved on the other, so neither looks pre-selected or primary. Next is the same Continue as other scenes.
  */
 export const COACH_SCENE_TITLE = 'Your coach, on the right edge'
-export const COACH_SCENE_LINES: readonly [string, string] = [
-  'It suggests the next line to say, the question to ask, and follow-ups while you talk.',
+export const COACH_SCENE_LINES: readonly [string] = [
   'It is off until you turn it on, and it only listens to your device’s meeting audio after you consent.'
 ]
 
