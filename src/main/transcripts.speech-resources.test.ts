@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
-import { readFile, rm } from 'node:fs/promises'
+import { open, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -140,6 +140,26 @@ async function sameLines(actual: TranscriptLine[], expected: TranscriptLine[]): 
   for (let index = 0; index < actual.length; index++) {
     expect(actual[index]).toEqual(expected[index])
     if (index % 24 === 23) await yieldImmediate()
+  }
+}
+
+/** Same bytes as readFile. A multi-megabyte file returns between slices. */
+async function readFileOffLoop(file: string): Promise<Buffer> {
+  const handle = await open(file, 'r')
+  try {
+    const size = (await handle.stat()).size
+    const out = Buffer.allocUnsafe(size)
+    let offset = 0
+    while (offset < size) {
+      const length = Math.min(64 * 1024, size - offset)
+      const { bytesRead } = await handle.read(out, offset, length, offset)
+      if (bytesRead <= 0) break
+      offset += bytesRead
+      await yieldImmediate()
+    }
+    return offset === size ? out : out.subarray(0, offset)
+  } finally {
+    await handle.close()
   }
 }
 
@@ -391,14 +411,26 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       delay.enable()
       const turns = watchApplicationTurns()
       stopTurns = () => turns.stop()
+      const phases: string[] = []
+      let seenMax = 0
+      const notePhase = (name: string): void => {
+        const max = delay.max / 1e6
+        if (max > seenMax + 0.05) {
+          phases.push(`${name}=${max.toFixed(1)}`)
+          seenMax = max
+        }
+      }
       const before = process.memoryUsage()
       const codecStart = performance.now()
       let encoded = await renderMeetingTranscriptAsync(input.lines)
+      notePhase('render')
       const codecMs = performance.now() - codecStart
       const saveStart = performance.now()
       const file = await saveMeeting(settings, input)
+      notePhase('save')
       const saveMs = performance.now() - saveStart
-      let raw = await readFile(file)
+      let raw = await readFileOffLoop(file)
+      notePhase('read')
       const decryptStart = performance.now()
       let decodedDocument = await decodeSavedMeetingAsync(raw, false, file)
       expect(decodedDocument.ok).toBe(true)
@@ -407,9 +439,11 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       let redecodedText = redecoded.ok ? redecoded.text : ''
       let publicReopen = await publicMeetingTextAsync(redecodedText)
       expect(includesText(publicReopen, '## Full transcript')).toBe(true)
+      notePhase('decode')
       const decryptReadMs = performance.now() - decryptStart
       const recallStart = performance.now()
       const recalled = await recallRead(basename(file))
+      notePhase('recall')
       const recallMs = performance.now() - recallStart
       expect(recalled.ok).toBe(true)
       expect(recalled.lines).toBeTruthy()
@@ -433,20 +467,23 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       forgetAllText()
       const draftStart = performance.now()
       await saveDraftTranscript(settings, input)
+      notePhase('draft-save')
       const draftSaveMs = performance.now() - draftStart
       const draftNames = readdirSync(folder).filter((name) =>
         /^\.autosave-draft-\d{4}-\d{2}-\d{2}_\d{6}-\d{3}\.md$/.test(name)
       )
       expect(draftNames).toHaveLength(1)
       const draftFile = join(folder, draftNames[0])
-      const draftRaw = await readFile(draftFile)
+      const draftRaw = await readFileOffLoop(draftFile)
       const draftReadStart = performance.now()
       const decodedDraft = await decodeSavedMeetingAsync(draftRaw, false, draftFile)
+      notePhase('draft-read')
       expect(decodedDraft.ok).toBe(true)
       const draftDocument = decodedDraft.ok ? decodedDraft.text : ''
       const draftReadMs = performance.now() - draftReadStart
       const draftDecodeStart = performance.now()
       const draftDecoded = await decodeStoredMeetingSpeechAsync(draftDocument)
+      notePhase('draft-speech')
       const draftDecodeMs = performance.now() - draftDecodeStart
       expect(draftDecoded.ok && draftDecoded.status).toBe('valid')
       if (draftDecoded.ok && draftDecoded.status === 'valid') await sameLines(draftDecoded.lines, input.lines)
@@ -476,6 +513,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
         draftReadMs,
         draftDecodeMs,
         draftDocumentBytes,
+        eventLoopPhases: phases.join(' '),
         draftStoredBytes: draftRaw.length,
         rssBefore: before.rss,
         rssAfter: after.rss,

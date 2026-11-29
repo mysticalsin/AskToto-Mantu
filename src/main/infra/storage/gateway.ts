@@ -31,6 +31,7 @@
  */
 import { constants } from 'node:fs'
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { setImmediate } from 'node:timers'
 import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { createAdmission, type Admission, type Lane } from './admission'
 import { createDatalessDetector, type ContentPresence, type DatalessDetector, type FileVersion } from './dataless'
@@ -247,7 +248,16 @@ async function readFileBounded(path: string, maxBytes: number): Promise<Buffer> 
       }
       chunks.push(buffer.subarray(0, bytesRead))
     }
-    return Buffer.concat(chunks, total)
+    // One concat of the whole meeting copies every byte on the event loop.
+    const out = Buffer.allocUnsafe(total)
+    let offset = 0
+    for (let index = 0; index < chunks.length; index++) {
+      const chunk = chunks[index]
+      chunk.copy(out, offset)
+      offset += chunk.length
+      if (index + 1 < chunks.length) await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    return out
   } finally {
     await handle.close()
   }

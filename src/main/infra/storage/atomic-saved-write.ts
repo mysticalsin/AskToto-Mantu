@@ -350,6 +350,24 @@ export async function atomicSavedWriteStream(
   }
 }
 
+/** One write of a multi-megabyte buffer blocks the event loop for longer than one slice. */
+async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<void> {
+  const slice = 64 * 1024
+  let offset = 0
+  while (offset < data.length) {
+    const end = Math.min(data.length, offset + slice)
+    const piece = data.subarray(offset, end)
+    let written = 0
+    while (written < piece.length) {
+      const { bytesWritten } = await handle.write(piece, written, piece.length - written, offset + written)
+      if (bytesWritten <= 0) throw new Error('Saved write made no progress.')
+      written += bytesWritten
+    }
+    offset = end
+    if (offset < data.length) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
 /** Replaces one saved file only after its current owner admits the exact rename attempt. */
 export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace?: () => void): Promise<void> {
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`
@@ -374,7 +392,7 @@ export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace
     handle = await open(tmp, 'wx', 0o600)
     const opened = await handle.stat()
     createdIdentity = { dev: opened.dev, ino: opened.ino }
-    await handle.writeFile(data)
+    await writeBufferOffLoop(handle, data)
     tempDigest = expectedDigest
     await handle.sync()
     const synced = await handle.stat()
