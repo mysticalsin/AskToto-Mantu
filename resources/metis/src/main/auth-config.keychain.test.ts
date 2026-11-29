@@ -422,7 +422,7 @@ describe('Keychain Entra config (FR-1)', () => {
     }
   })
 
-  it('a user managed file loses to an admin file and both beat Keychain', async () => {
+  it('a user managed file loses to an admin file and cannot beat Keychain', async () => {
     const { readTrustedAdminManaged } = await import('./win-security')
     writeFileSync(join(ud, 'managed-config.json'), azure(CLIENT, TENANT, 'user.example'))
     vi.mocked(readTrustedAdminManaged).mockReturnValue(azure(MANAGED_CLIENT, MANAGED_TENANT, 'admin.example'))
@@ -430,8 +430,8 @@ describe('Keychain Entra config (FR-1)', () => {
     expect(readConfig()).toMatchObject({ clientId: MANAGED_CLIENT, allowedDomain: 'admin.example' })
     expect(calls).toEqual([])
     vi.mocked(readTrustedAdminManaged).mockReturnValue(null)
-    expect(readConfig()).toMatchObject({ clientId: CLIENT, allowedDomain: 'user.example' })
-    expect(calls).toEqual([])
+    expect(readConfig()).toBeNull()
+    expect(calls).toEqual(['METIS_AZURE_CLIENT_ID', 'METIS_AZURE_TENANT_ID', 'METIS_ALLOWED_DOMAIN'])
   })
 
   it('redacts ids from an error without eating short or dotted lookalikes', async () => {
@@ -521,11 +521,14 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
   let saved: Record<string, string | undefined>
   let savedKeystore: string | undefined
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetModules()
     ud = mkdtempSync(join(tmpdir(), 'asktoto-auth-lkg-source-'))
     const readProfilePath = (name: string): string => (name === 'userData' ? ud : join(ud, name))
     ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation(readProfilePath)
+    const win = await import('./win-security')
+    vi.mocked(win.readTrustedAdminManaged).mockReset()
+    vi.mocked(win.readTrustedAdminManaged).mockReturnValue(null)
     saved = {}
     for (const key of AZURE_ENV) {
       saved[key] = process.env[key]
@@ -616,12 +619,14 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
     expect(JSON.stringify(audit.mock.calls)).not.toContain(TENANT)
   })
 
-  it('still writes auth-lkg-config.json after a managed-config sign-in', async () => {
+  it('still writes auth-lkg-config.json after an admin-managed sign-in', async () => {
+    const { readTrustedAdminManaged } = await import('./win-security')
+    vi.mocked(readTrustedAdminManaged).mockReturnValue(
+      JSON.stringify({ azure: { clientId: MANAGED_CLIENT, tenantId: TENANT, allowedDomain: 'example.com' } })
+    )
     writeFileSync(
       join(ud, 'managed-config.json'),
-      JSON.stringify({
-        azure: { clientId: MANAGED_CLIENT, tenantId: TENANT, allowedDomain: 'example.com' }
-      })
+      JSON.stringify({ azure: { clientId: CLIENT, tenantId: TENANT, allowedDomain: 'user.example' } })
     )
     const { auth } = await signInWith(TENANT)
     expect(await auth.signIn()).toMatchObject({ ok: true, email: 'user@example.com' })
@@ -709,18 +714,23 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
     expect(existsSync(join(ud, 'auth-lkg-config.json'))).toBe(false)
   })
 
-  it('keeps a managed tenant in the denial audit', async () => {
+  it('does not store a raw email or tenant in an admin-managed denial audit', async () => {
     const other = '00000000-0000-4000-8000-00000000000c'
+    const { readTrustedAdminManaged } = await import('./win-security')
+    vi.mocked(readTrustedAdminManaged).mockReturnValue(
+      JSON.stringify({ azure: { clientId: MANAGED_CLIENT, tenantId: TENANT, allowedDomain: 'example.com' } })
+    )
     writeFileSync(
       join(ud, 'managed-config.json'),
-      JSON.stringify({
-        azure: { clientId: MANAGED_CLIENT, tenantId: TENANT, allowedDomain: 'example.com' }
-      })
+      JSON.stringify({ azure: { clientId: CLIENT, tenantId: other, allowedDomain: 'user.example' } })
     )
     const { auth, audit } = await signInWith(other)
     const result = await auth.signIn()
     expect(result).toMatchObject({ ok: false, error: 'That account is outside your organization.' })
-    expect(JSON.stringify(audit.mock.calls)).toContain(TENANT)
+    const logged = JSON.stringify(audit.mock.calls)
+    expect(logged).not.toContain(TENANT)
+    expect(logged).not.toContain(other)
+    expect(logged).not.toContain('user@example.com')
     expect(existsSync(join(ud, 'auth-lkg-config.json'))).toBe(false)
   })
 

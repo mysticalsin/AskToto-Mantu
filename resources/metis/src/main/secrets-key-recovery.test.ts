@@ -118,6 +118,19 @@ describe('secrets — corrupt wrapped key recovery', () => {
       expect(existsSync(join(userData, 'secret-key.bin'))).toBe(false)
     })
 
+    it('a legacy plain provider file does not block minting the file key that replaces it', async () => {
+      ;(app as unknown as { isPackaged: boolean }).isPackaged = false
+      writeFileSync(join(userData, 'key-minimax.bin'), Buffer.from('plain:sk-legacy-0001'))
+      const { prepareFileKeyForWrite, resetSecretKeyCache } = await import('./secrets')
+      resetSecretKeyCache()
+
+      expect(() => prepareFileKeyForWrite()).not.toThrow()
+      expect(existsSync(join(userData, 'secret-key.bin'))).toBe(true)
+      const left = readFileSync(join(userData, 'key-minimax.bin'))
+      expect(left.subarray(0, 6).toString('utf8')).toBe('plain:')
+      expect(left.toString('utf8')).toContain('sk-legacy-0001')
+    })
+
     it('a plaintext settings.json alone does not block the first key', async () => {
       writeFileSync(join(userData, 'settings.json'), '{}')
       const { encryptSecret, resetSecretKeyCache } = await import('./secrets')

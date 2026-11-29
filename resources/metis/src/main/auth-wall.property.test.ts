@@ -163,7 +163,7 @@ describe('INV-35 sign-in wall agrees with requireAuth', () => {
     expect(auth.ssoBootstrapAllowed()).toBe(false)
   })
 
-  it('INV-34 readConfig keeps an unusable admin azure block ahead of Settings', async () => {
+  it('INV-34 readConfig ignores per-user azure and an unusable admin block', async () => {
     const auth = await loadAuth()
     const dir = await apply({ enforced: false, sticky: false, configured: false, allowNoSso: false, signedIn: false })
     const { getSettings, setSettings } = await import('./store')
@@ -180,15 +180,19 @@ describe('INV-35 sign-in wall agrees with requireAuth', () => {
     const win = await import('./win-security')
     vi.mocked(win.readTrustedAdminManaged).mockReturnValue(JSON.stringify({ azure: { clientId: 'only-client' } }))
     expect(auth.readConfig()).toEqual({
-      clientId: 'user-client',
-      tenantId: userGuid,
-      allowedDomain: 'user.example'
+      clientId: 'settings-client',
+      tenantId: GUID,
+      allowedDomain: 'settings.example'
     })
     rmSync(join(dir, 'managed-config.json'))
     vi.mocked(win.readTrustedAdminManaged).mockReturnValue(
       JSON.stringify({ azure: { clientId: 'abc', tenantId: 'not-a-guid', allowedDomain: 'example.com' } })
     )
-    expect(auth.readConfig()).toBeNull()
+    expect(auth.readConfig()).toEqual({
+      clientId: 'settings-client',
+      tenantId: GUID,
+      allowedDomain: 'settings.example'
+    })
     expect(getSettings().azureClientId).toBe('settings-client')
     process.env.AZURE_CLIENT_ID = 'env-client'
     process.env.AZURE_TENANT_ID = '00000000-0000-4000-8000-0000000000e1'

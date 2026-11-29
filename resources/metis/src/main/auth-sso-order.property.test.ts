@@ -57,12 +57,10 @@ function managedRaw(role: 'admin' | 'user', kind: Kind): string | null {
   return JSON.stringify({ azure: layer(role, kind) })
 }
 
-/** Spec: first usable layer wins, except an unusable admin block never yields Settings. */
+/** Env, then a usable admin triple, then Settings, then sticky LKG. Per-user azure is never a source. */
 function expectedWinner(kinds: Record<Role, Kind>, sticky: boolean): AzureConfig | null {
   if (kinds.env === 'valid') return validTriple('env')
   if (kinds.admin === 'valid') return validTriple('admin')
-  if (kinds.admin === 'invalid') return sticky && kinds.lkg === 'valid' ? validTriple('lkg') : null
-  if (kinds.user === 'valid') return validTriple('user')
   if (kinds.settings === 'valid') return validTriple('settings')
   return sticky && kinds.lkg === 'valid' ? validTriple('lkg') : null
 }
@@ -91,7 +89,7 @@ describe('INV-34 SSO layer order', () => {
     for (const key of AZURE_ENV) delete process.env[key]
   })
 
-  it('INV-34 Keychain ranks after a free managed slot, and an admin azure key skips Keychain and Settings', () => {
+  it('INV-34 Keychain ranks after a free slot, and an unusable admin block does not skip it', () => {
     const keychainTriple: AzureConfig = {
       clientId: 'keychain-client',
       tenantId: '00000000-0000-4000-8000-0000000000d1',
@@ -120,7 +118,7 @@ describe('INV-34 SSO layer order', () => {
         lkg: {},
         keychain
       })
-    ).toBeNull()
+    ).toEqual(keychainTriple)
     const partial = JSON.stringify({ azure: { clientId: 'only-client' } })
     expect(
       resolveSsoConfig({
@@ -132,18 +130,18 @@ describe('INV-34 SSO layer order', () => {
         lkg: validTriple('lkg'),
         keychain
       })
-    ).toEqual(validTriple('lkg'))
+    ).toEqual(keychainTriple)
   })
 
-  it('INV-34 SUSPECT admin azure that is not a usable triple does not fall through to Settings', () => {
+  it('INV-34 an unusable admin azure block is absent, so Settings still apply', () => {
     const resolved = resolveLeaseConfig(
       settingsBag(validTriple('settings')),
       { azure: { clientId: 'abc', tenantId: 'not-a-guid', allowedDomain: 'example.com' } },
-      {},
+      { azure: validTriple('user') },
       false,
       {}
     )
-    expect(resolved).toBeNull()
+    expect(resolved).toEqual(validTriple('settings'))
   })
 
   it('INV-34 five-layer order checked to bound 3', () => {
@@ -181,7 +179,7 @@ describe('INV-34 SSO layer order', () => {
     )
   })
 
-  it('INV-34 a partial admin azure key skips Settings and still allows a usable per-user block', () => {
+  it('INV-34 a partial admin azure key does not hide Settings or accept a per-user block', () => {
     const settings = validTriple('settings')
     const partial = JSON.stringify({ azure: { clientId: 'only-client' } })
     expect(managedDocumentClaimsAzure(partial)).toBe(true)
@@ -194,7 +192,7 @@ describe('INV-34 SSO layer order', () => {
         sticky: false,
         lkg: {}
       })
-    ).toBeNull()
+    ).toEqual(settings)
     expect(
       resolveSsoConfig({
         env: {},
@@ -204,7 +202,7 @@ describe('INV-34 SSO layer order', () => {
         sticky: false,
         lkg: {}
       })
-    ).toEqual(validTriple('user'))
+    ).toEqual(settings)
     expect(
       resolveSsoConfig({
         env: {},
@@ -214,7 +212,7 @@ describe('INV-34 SSO layer order', () => {
         sticky: true,
         lkg: validTriple('lkg')
       })
-    ).toEqual(validTriple('lkg'))
+    ).toEqual(settings)
   })
 
   it('INV-34 malformed or empty admin documents do not throw and do not block Settings', () => {
@@ -250,7 +248,7 @@ describe('INV-34 SSO layer order', () => {
         sticky: false,
         lkg: {}
       })
-    ).toBeNull()
+    ).toEqual(validTriple('settings'))
   })
 
   it('INV-34 Settings drop a leading @ and env still outranks a broken admin block', () => {
