@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
-import { setImmediate } from 'node:timers'
 import { Worker } from 'node:worker_threads'
+import { yieldForTurn } from '../storage/utf8-off-loop'
 
 /**
  * structuredClone and JSON.stringify of a transcript line stay off the main thread.
@@ -10,7 +10,6 @@ import { Worker } from 'node:worker_threads'
  * so aliases inside one line survive and aliases across lines do not.
  */
 export const lineOffLoopBatch = 64
-const LINES_PER_TURN = 8
 
 const codec = `const HOLE = Object.freeze(Object.create(null))
 function unsupported() { throw new Error('Line codec worker cannot carry this value') }
@@ -219,9 +218,7 @@ let nextId = 0
 let pendingReject: ((error: Error) => void) | undefined
 
 function yieldTurn(): Promise<void> {
-  return new Promise((resolve) => {
-    setImmediate(resolve)
-  })
+  return yieldForTurn()
 }
 
 function dropWorker(current: Worker): void {
@@ -251,7 +248,7 @@ async function packArray(values: readonly unknown[]): Promise<Buffer> {
   const pieces: Buffer[] = [local.frameHeader(values.length)]
   for (let index = 0; index < values.length; index++) {
     pieces.push(local.framePiece(values[index]))
-    if ((index & (LINES_PER_TURN - 1)) === LINES_PER_TURN - 1) await yieldTurn()
+    await yieldTurn()
   }
   let bytes = 0
   for (const piece of pieces) bytes += piece.length
@@ -260,7 +257,7 @@ async function packArray(values: readonly unknown[]): Promise<Buffer> {
   for (let index = 0; index < pieces.length; index++) {
     pieces[index].copy(out, offset)
     offset += pieces[index].length
-    if ((index & 15) === 15) await yieldTurn()
+    await yieldTurn()
   }
   return out
 }
@@ -268,7 +265,7 @@ async function packArray(values: readonly unknown[]): Promise<Buffer> {
 async function ownedArrayBuffer(packed: Buffer): Promise<ArrayBuffer> {
   const ab = new ArrayBuffer(packed.length)
   const target = Buffer.from(ab)
-  const step = 32 * 1024
+  const step = 8 * 1024
   for (let offset = 0; offset < packed.length; offset += step) {
     target.set(packed.subarray(offset, Math.min(packed.length, offset + step)), offset)
     if (offset + step < packed.length) await yieldTurn()
@@ -286,7 +283,7 @@ async function unpackArray(buffer: ArrayBuffer, expected: number): Promise<unkno
     const read = local.readFrame(bytes, offset)
     offset = read.offset
     out.push(read.value)
-    if ((index & (LINES_PER_TURN - 1)) === LINES_PER_TURN - 1) await yieldTurn()
+    await yieldTurn()
   }
   if (offset !== bytes.length) throw new Error('bad line codec frame')
   return out
@@ -356,6 +353,70 @@ export function safeJsonValuesOffLoop(values: readonly unknown[]): Promise<strin
 /** Same as mapping structuredClone over each element, with those clones off the main thread. */
 export function structuredCloneValuesOffLoop(values: readonly unknown[]): Promise<unknown[]> {
   return inBatches('clone', values)
+}
+
+const LINE_LIMIT = 'Speech metadata could not be retained.'
+
+function chargeLine(nodes: { bytes: number }, size: number, maxRecordBytes: number): void {
+  nodes.bytes += size
+  if (nodes.bytes > maxRecordBytes) throw new Error(LINE_LIMIT)
+}
+
+/** Same checks as the synchronous line preflight, returning to the event loop once a turn is long enough. */
+export async function preflightLineOffLoop(
+  value: unknown,
+  limits: { maxFieldBytes: number; maxRecordBytes: number }
+): Promise<void> {
+  const nodes = { count: 0, bytes: 0 }
+  let marked = performance.now()
+  const breathe = async (): Promise<void> => {
+    if (performance.now() - marked < 1.5) return
+    await yieldTurn()
+    marked = performance.now()
+  }
+  const walk = async (item: unknown, depth: number): Promise<void> => {
+    if (depth > 8 || ++nodes.count > 4096) throw new Error(LINE_LIMIT)
+    if (typeof item === 'string') {
+      if (Buffer.byteLength(item) > limits.maxFieldBytes) throw new Error(LINE_LIMIT)
+      const json = JSON.stringify(item).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
+      chargeLine(nodes, Buffer.byteLength(json), limits.maxRecordBytes)
+      await breathe()
+      return
+    }
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) throw new Error(LINE_LIMIT)
+      chargeLine(nodes, Buffer.byteLength(String(item)), limits.maxRecordBytes)
+      await breathe()
+      return
+    }
+    if (item === undefined) return
+    if (typeof item === 'boolean') {
+      chargeLine(nodes, item ? 4 : 5, limits.maxRecordBytes)
+      return
+    }
+    if (Array.isArray(item)) {
+      if (item.length > 256) throw new Error(LINE_LIMIT)
+      chargeLine(nodes, 2 + Math.max(0, item.length - 1), limits.maxRecordBytes)
+      for (const child of item) await walk(child, depth + 1)
+      return
+    }
+    if (!item || typeof item !== 'object' || Object.getPrototypeOf(item) !== Object.prototype)
+      throw new Error(LINE_LIMIT)
+    const entries = Object.entries(item)
+    if (entries.length > 32) throw new Error(LINE_LIMIT)
+    chargeLine(
+      nodes,
+      2 + Math.max(0, entries.filter(([, child]) => child !== undefined).length - 1),
+      limits.maxRecordBytes
+    )
+    for (const [key, child] of entries) {
+      if (Buffer.byteLength(key) > 128) throw new Error(LINE_LIMIT)
+      if (child !== undefined)
+        chargeLine(nodes, Buffer.byteLength(JSON.stringify(key).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')) + 1, limits.maxRecordBytes)
+      await walk(child, depth + 1)
+    }
+  }
+  await walk(value, 0)
 }
 
 /** Start the thread and compile both operations before a measured event-loop window. */

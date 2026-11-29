@@ -283,7 +283,7 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
       marked.add(index - 1)
       marked.add(index)
     }
-    if (process.platform === 'win32' && (index & 3) === 3) spins = 15
+    if (process.platform === 'win32') spins = 15
     await yieldNow()
   }
   if (size !== text.length) return text
@@ -680,7 +680,7 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer | rea
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     size += Buffer.byteLength(pieces[index])
-    if (index % 2 === 1) await yieldNow()
+    await yieldNow()
   }
   if (process.platform === 'win32' && size >= 1_048_576) return fillStringSlabs(pieces)
   const data = size < 1_048_576 ? Buffer.allocUnsafe(size) : await allocUnsafeOffLoop(size)

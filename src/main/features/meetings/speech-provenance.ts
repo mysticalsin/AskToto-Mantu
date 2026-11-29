@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, noteTurn, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
-import { lineOffLoopBatch, safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
+import { lineOffLoopBatch, preflightLineOffLoop, safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
 import {
   formatTranscriptWithClocks,
   formatTranscriptWithClocksOffLoop,
@@ -225,7 +225,7 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
     const raw = rows[index]
     rows[index] = undefined
     noteTurn('p' + index)
-    preflight(raw, limits)
+    await preflightLineOffLoop(raw, limits)
     guardCanonicalShape(state, raw, limits)
     noteTurn('z' + index)
     const parsed = TranscriptLineSchema.safeParse(raw)
@@ -237,7 +237,7 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
       noteTurn('')
       await commit()
       noteTurn('jy')
-    } else if ((index & 3) === 3) await yieldNow()
+    } else await yieldNow()
   }
   return state.out
 }

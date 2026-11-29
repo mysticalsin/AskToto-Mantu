@@ -142,8 +142,8 @@ export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer
       if (written !== size) throw new Error('UTF-8 slab write was short.')
       used += written
       cursor = end
+      await turn()
     }
-    if ((index & 3) === 3) await turn()
   }
   ;({ current, used } = flushSlab(slabs, current, used))
   return slabs
