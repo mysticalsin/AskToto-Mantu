@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PerformanceObserver, monitorEventLoopDelay, performance } from 'node:perf_hooks'
@@ -207,7 +208,38 @@ describe('inline speech worker fixture protocol', () => {
   })
 })
 
-describe('actual declared speech persistence resource measurements', () => {
+const budgetChild = process.env.METIS_SPEECH_BUDGET_CHILD === '1'
+
+describe.skipIf(budgetChild)('speech budget process', () => {
+  it('measures the declared workload in a fresh process', async () => {
+    const { spawn } = await import('node:child_process')
+    const vitest = join(createRequire(import.meta.url).resolve('vitest/package.json'), '..', 'vitest.mjs')
+    const output = await new Promise<string>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ['--expose-gc', vitest, 'run', 'src/main/transcripts.speech-resources.test.ts', '--maxWorkers', '1'],
+        {
+          cwd: process.cwd(),
+          env: { ...process.env, METIS_SPEECH_BUDGET_CHILD: '1' },
+          stdio: ['ignore', 'pipe', 'pipe']
+        }
+      )
+      const chunks: Buffer[] = []
+      child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
+      child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk))
+      child.on('error', reject)
+      child.on('close', (code) => {
+        const text = Buffer.concat(chunks).toString('utf8')
+        console.log(text)
+        if (code === 0 && text.includes('event-loop phases')) resolve(text)
+        else reject(new Error(`speech budget process exited ${code}\n${text.slice(-4000)}`))
+      })
+    })
+    expect(output).toContain('eventLoopMaxMs')
+  }, 120_000)
+})
+
+describe.skipIf(!budgetChild)('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
     const delay = monitorEventLoopDelay({ resolution: 1 })
@@ -273,26 +305,9 @@ describe('actual declared speech persistence resource measurements', () => {
         )
       }
       process.env.METIS_LOOP_DEBUG = '1'
-      await new Promise<void>((resolve) => {
-        let settled = false
-        const finish = (): void => {
-          if (settled) return
-          settled = true
-          warmGc.disconnect()
-          resolve()
-        }
-        const warmGc = new PerformanceObserver((list) => {
-          for (const entry of list.getEntries()) {
-            const kind = (entry as { detail?: { kind?: number } }).detail?.kind ?? 0
-            if ((kind & 4) !== 0) finish()
-          }
-        })
-        warmGc.observe({ entryTypes: ['gc'] })
-        const junk: string[] = []
-        for (let round = 0; round < 8; round++) junk.push('x'.repeat(4 * 1024 * 1024))
-        junk.length = 0
-        setTimeout(finish, 200)
-      })
+      const collect = (globalThis as { gc?: () => void }).gc
+      collect?.()
+      collect?.()
       delay.enable()
       const before = process.memoryUsage()
       const phaseMax: string[] = []
@@ -455,5 +470,5 @@ describe('actual declared speech persistence resource measurements', () => {
       delay.disable()
       await rm(folder, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 })

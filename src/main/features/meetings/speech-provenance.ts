@@ -81,7 +81,7 @@ function beginCanonical(input: unknown, limits: SpeechProvenanceLimits): CanonSt
   return { identities: new Set(), out: [], words: 0, encodedBytes: 0 }
 }
 
-function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProvenanceLimits, reuse = false): void {
+function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProvenanceLimits): void {
   preflight(raw, limits)
   if (!raw || typeof raw !== 'object' || Object.keys(raw).some((key) => !TRANSCRIPT_LINE_KEYS.has(key))) refuse()
   const candidate = raw as TranscriptLine
@@ -93,7 +93,7 @@ function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProv
   }
   const parsed = TranscriptLineSchema.safeParse(raw)
   if (!parsed.success) refuse()
-  const line = reuse && candidate.name === undefined ? candidate : parsed.data
+  const line = parsed.data
   if (line.name !== undefined) line.name = sanitizeSpeakerName(line.name)
   if (line.speech) {
     const event = line.speech
@@ -216,7 +216,7 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
   const state = beginCanonical(input, limits)
   const rows = input as unknown[]
   for (let index = 0; index < rows.length; index++) {
-    acceptCanonicalLine(state, rows[index], limits, true)
+    acceptCanonicalLine(state, rows[index], limits)
     rows[index] = undefined
     await yieldNow()
   }
