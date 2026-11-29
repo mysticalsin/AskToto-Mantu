@@ -365,7 +365,10 @@ async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<voi
     const piece = data.subarray(offset, end)
     let written = 0
     while (written < piece.length) {
+      const wroteAt = performance.now()
       const { bytesWritten } = await handle.write(piece, written, piece.length - written, offset + written)
+      if (performance.now() - wroteAt >= 5 && process.env.METIS_SPEECH_BUDGET_CHILD === '1')
+        console.log('slow-turn', 'write', (performance.now() - wroteAt).toFixed(1), piece.length)
       if (bytesWritten <= 0) throw new Error('Saved write made no progress.')
       written += bytesWritten
     }
@@ -382,7 +385,10 @@ export async function atomicSavedWrite(file: string, data: Buffer, beforeReplace
   if (data.length <= 8_192) contentHash.update(data)
   else {
     for (let offset = 0; offset < data.length; offset += 8_192) {
+      const hashedAt = performance.now()
       contentHash.update(data.subarray(offset, offset + 8_192))
+      if (performance.now() - hashedAt >= 5 && process.env.METIS_SPEECH_BUDGET_CHILD === '1')
+        console.log('slow-turn', 'hash', (performance.now() - hashedAt).toFixed(1))
       await yieldForTurn()
     }
   }
