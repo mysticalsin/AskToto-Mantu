@@ -20,18 +20,25 @@ export { TEAMS_NOTICE_TEXT }
  * Teams chat notice. ON unless the user turns it off in Settings > Calendar (a message posted as the user is
  * sent only while that setting stays on). When it is on and Listen starts during a Teams meeting on the signed-in
  * user's calendar, Métis posts the Métis logo and TEAMS_NOTICE_TEXT (shown in full next to the setting) in that
- * meeting's chat, as the user. If the chat rejects the logo message for a reason other than missing permission,
- * the same sentence is posted once as plain text. Once per meeting chat for 7 days; a restart inside that window
- * posts nothing. The record is a hash of the chat id and the time.
+ * meeting's chat, as the user. The post token, the chat request, and any error line run only after one current
+ * Teams meeting is confirmed. Nothing confirmed means no post token, no chat request, and no error line. If the
+ * chat rejects the logo message for a reason other than missing permission, the same sentence is posted once as
+ * plain text. Once per meeting chat for 7 days; a restart inside that window posts nothing. The record is a hash
+ * of the chat id and the time.
  *
- * Tenant prerequisite: the Entra app registration needs the delegated Graph permission `ChatMessage.Send` (and
- * `OnlineMeetings.Read`, already there for the Teams transcript) with admin consent. Until then the silent token
- * request returns null and this stays quiet. Every failure path returns an outcome and logs; nothing here may
- * break or delay Listen.
+ * Sign-in grants Calendars.Read. The calendar read asks for that scope alone. A classic join URL carries the
+ * thread id, and the post then asks for ChatMessage.Send alone. OnlineMeetings.Read is asked alone, and only
+ * when that URL has no thread id. Every failure path returns an outcome and logs; nothing here may break or
+ * delay Listen.
  */
 
 const GRAPH = 'https://graph.microsoft.com/v1.0'
-export const TEAMS_NOTICE_SCOPES = ['Calendars.Read', 'OnlineMeetings.Read', 'ChatMessage.Send']
+/** The scope sign-in already grants. A null result means no calendar read and no banner. */
+const CALENDAR_SCOPES = ['Calendars.Read']
+/** Requested after one thread id is known. Never bundled with the calendar scopes. */
+const POST_SCOPES = ['ChatMessage.Send']
+/** Short join links only. Requested alone when the URL has no thread id. */
+const ONLINE_MEETING_SCOPES = ['OnlineMeetings.Read']
 export const TEAMS_NOTICE_LOGO_FILE = 'teams-notice-logo.png'
 
 /** Packaged apps read the logo from resourcesPath; dev and tests read build/ beside the bundle. */
@@ -95,6 +102,11 @@ export interface TeamsNoticeDeps {
   toldDir?: string
   /** Logo bytes. Production leaves this unset and reads the packaged PNG. */
   readLogo?: () => Promise<Buffer>
+  /**
+   * Calendar rows already in hand. When this is set, that array is the whole answer and Graph is not
+   * read to decide whether a meeting is happening. Omit it to read the calendar.
+   */
+  knownEvents?: () => readonly CalendarEventLite[] | null | undefined
 }
 
 interface CalendarEventLite {
@@ -294,6 +306,27 @@ async function persistTold(dir: string, rows: readonly ToldRow[], log: (message:
   }
 }
 
+async function threadFromJoin(
+  deps: TeamsNoticeDeps,
+  joinUrl: string,
+  signal: AbortSignal
+): Promise<'no-chat' | { threadId: string }> {
+  const fromLink = threadIdFromJoinUrl(joinUrl)
+  if (fromLink) return { threadId: fromLink }
+  // Newer short links (teams.microsoft.com/meet/…) do not carry the thread id: ask Graph for the meeting's chat.
+  const token = await deps.getToken(ONLINE_MEETING_SCOPES)
+  if (!token) return 'no-chat'
+  const filter = `JoinWebUrl eq '${joinUrl.replace(/'/g, "''")}'`
+  const meetingRes = await deps.fetch(`${GRAPH}/me/onlineMeetings?$filter=${encodeURIComponent(filter)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal
+  })
+  if (!meetingRes.ok) return 'no-chat'
+  const meetings = (await meetingRes.json()) as { value?: Array<{ chatInfo?: { threadId?: string } }> }
+  const threadId = meetings.value?.[0]?.chatInfo?.threadId
+  return typeof threadId === 'string' && threadId ? { threadId } : 'no-chat'
+}
+
 async function findThreadId(
   deps: TeamsNoticeDeps,
   token: string,
@@ -306,26 +339,56 @@ async function findThreadId(
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
     '&$select=start,end,isCancelled,onlineMeeting&$top=50'
-  const res = await deps.fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
-    signal
-  })
-  if (!res.ok) return 'no-teams-meeting'
-  const data = (await res.json()) as { value?: CalendarEventLite[] }
-  const joinUrl = currentTeamsJoinUrl(data.value || [], now)
+  let joinUrl: string | null
+  try {
+    const res = await deps.fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal
+    })
+    if (!res.ok) return 'no-teams-meeting'
+    const data = (await res.json()) as { value?: CalendarEventLite[] }
+    joinUrl = currentTeamsJoinUrl(data.value || [], now)
+  } catch {
+    return 'no-teams-meeting'
+  }
   if (!joinUrl) return 'no-teams-meeting'
-  const fromLink = threadIdFromJoinUrl(joinUrl)
-  if (fromLink) return { threadId: fromLink }
-  // Newer short links (teams.microsoft.com/meet/…) do not carry the thread id: ask Graph for the meeting's chat.
-  const filter = `JoinWebUrl eq '${joinUrl.replace(/'/g, "''")}'`
-  const meetingRes = await deps.fetch(`${GRAPH}/me/onlineMeetings?$filter=${encodeURIComponent(filter)}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal
-  })
-  if (!meetingRes.ok) return 'no-chat'
-  const meetings = (await meetingRes.json()) as { value?: Array<{ chatInfo?: { threadId?: string } }> }
-  const threadId = meetings.value?.[0]?.chatInfo?.threadId
-  return typeof threadId === 'string' && threadId ? { threadId } : 'no-chat'
+  try {
+    return await threadFromJoin(deps, joinUrl, signal)
+  } catch {
+    return 'no-chat'
+  }
+}
+
+function knownRows(deps: TeamsNoticeDeps): readonly CalendarEventLite[] | null | undefined {
+  if (!deps.knownEvents) return undefined
+  let rows: unknown
+  try {
+    rows = deps.knownEvents()
+  } catch {
+    return null
+  }
+  return Array.isArray(rows) ? rows : null
+}
+
+/** One current meeting, or why there is not one. A null calendar token is no meeting. */
+async function resolveMeeting(
+  deps: TeamsNoticeDeps,
+  signal: AbortSignal
+): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string }> {
+  const known = knownRows(deps)
+  if (known !== undefined) {
+    if (!known) return 'no-teams-meeting'
+    const joinUrl = currentTeamsJoinUrl(known, deps.now())
+    if (!joinUrl) return 'no-teams-meeting'
+    try {
+      return await threadFromJoin(deps, joinUrl, signal)
+    } catch {
+      return 'no-chat'
+    }
+  }
+  const token = await deps.getToken(CALENDAR_SCOPES)
+  if (!token) return 'no-teams-meeting'
+  return findThreadId(deps, token, signal)
 }
 
 async function postChatMessage(
@@ -359,15 +422,16 @@ async function rememberPosted(
 
 /**
  * Posts the notice in the chat of the Teams meeting happening now, if the setting is on. Never throws; returns
- * what happened so the caller (and the log) can tell a quiet skip from a post.
+ * what happened so the caller (and the log) can tell a quiet skip from a post. No confirmed meeting does not
+ * notify.
  */
 export async function tellTeamsMeetingChat(
   enabled: boolean,
   deps: TeamsNoticeDeps = defaultDeps
 ): Promise<TeamsNoticeOutcome> {
   const outcome = await tell(enabled, deps)
-  if (outcome !== 'off') {
-    deps.log(`[teams-notice] ${outcome}`)
+  if (outcome !== 'off') deps.log(`[teams-notice] ${outcome}`)
+  if (outcome !== 'off' && outcome !== 'no-teams-meeting') {
     // A message posted as the user must not look the same whether the room was told or not: say which.
     try {
       deps.notify?.(TEAMS_NOTICE_LINES[outcome])
@@ -380,19 +444,28 @@ export async function tellTeamsMeetingChat(
 
 async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNoticeOutcome> {
   if (enabled !== true) return 'off' // anything other than true posts nothing
-  const token = await deps.getToken(TEAMS_NOTICE_SCOPES)
-  if (!token) return 'no-token'
   const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
-  let owned = ''
+  let found: 'no-teams-meeting' | 'no-chat' | { threadId: string }
   try {
-    const found = await findThreadId(deps, token, signal)
-    if (typeof found === 'string') return found
-    const threadId = found.threadId
-    const now = deps.now()
-    const hash = threadHash(threadId)
-    if (telling.has(hash) || memoryFresh(hash, now)) return 'already-told'
-    const dir = toldDirectory(deps)
-    const loaded = await loadTold(dir, now)
+    found = await resolveMeeting(deps, signal)
+  } catch {
+    return 'no-teams-meeting'
+  }
+  if (typeof found === 'string') return found
+  const threadId = found.threadId
+  const now = deps.now()
+  const hash = threadHash(threadId)
+  if (telling.has(hash) || memoryFresh(hash, now)) return 'already-told'
+  let owned = ''
+  let dir = ''
+  let loaded: Awaited<ReturnType<typeof loadTold>> | null = null
+  try {
+    dir = toldDirectory(deps)
+    loaded = await loadTold(dir, now)
+  } catch {
+    loaded = null
+  }
+  if (loaded) {
     if (telling.has(hash)) return 'already-told'
     if (loaded.blocked) return 'failed'
     const known = loaded.rows.find((row) => row.id === hash)
@@ -401,6 +474,13 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
       remember(hash, known.at)
       return 'already-told'
     }
+  }
+  const token = await deps.getToken(POST_SCOPES)
+  if (!token) return 'no-token'
+  if (!loaded) return 'failed'
+  const store = loaded
+  try {
+    if (telling.has(hash)) return 'already-told'
     owned = hash
     telling.add(hash)
     const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
@@ -411,11 +491,11 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
       signal,
       teamsNoticeCardMessage(logo.toString('base64'))
     )
-    if (card.ok) return rememberPosted(dir, loaded.rows, hash, now, deps.log, 'card')
+    if (card.ok) return rememberPosted(dir, store.rows, hash, now, deps.log, 'card')
     if (!teamsNoticeTextFallback(card.status)) return 'failed'
     const text = await postChatMessage(deps, token, threadId, signal, teamsNoticeTextMessage())
     if (!text.ok) return 'failed'
-    return rememberPosted(dir, loaded.rows, hash, now, deps.log, 'text')
+    return rememberPosted(dir, store.rows, hash, now, deps.log, 'text')
   } catch {
     return 'failed'
   } finally {
