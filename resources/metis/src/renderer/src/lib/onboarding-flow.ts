@@ -63,6 +63,11 @@ export function sceneAfterReveal(): OnboardingScene {
   return 'coach'
 }
 
+/** The problem story sits immediately before the demo. */
+export function sceneBeforeReveal(): OnboardingScene {
+  return 'problem'
+}
+
 /** Coach Continue lands on Appearance. */
 export function sceneAfterCoach(): OnboardingScene {
   return 'appearance'
