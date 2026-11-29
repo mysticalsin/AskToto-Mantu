@@ -70,7 +70,7 @@ export type ListenPhaseAction =
       error: string | null
       endedBy?: ListenEndedBy | null
     }
-  | { type: 'WORKER_CRASH'; error: string }
+  | { type: 'WORKER_CRASH'; error: string; epoch?: number }
   | { type: 'MAIN_PHASE_SYNC'; snapshot: MeetingPhaseSnapshot }
   | { type: 'PATCH_TELEMETRY'; patch: ListenTelemetryPatch }
 
@@ -187,6 +187,20 @@ function sameEpoch(state: ListenSessionState, epoch: number): boolean {
   return state.epoch === epoch
 }
 
+/** Same epoch, or the broker handoff that advances exactly one generation. */
+function resumeEpochOk(state: ListenSessionState, epoch: number, reopen: boolean | undefined): boolean {
+  if (epoch === state.epoch) return true
+  return reopen === true && epoch === state.epoch + 1
+}
+
+/**
+ * Equal epoch is this meeting's failure. The next epoch is the revoke force bump.
+ * A wider jump belongs to a different meeting and must not idle this one.
+ */
+function failCaptureEpochOk(stateEpoch: number, actionEpoch: number): boolean {
+  return actionEpoch === stateEpoch || actionEpoch === stateEpoch + 1
+}
+
 function clearCapture(): { admitted: false; capturedTracks: ListenCaptureTrack[]; startToken: null } {
   return { admitted: false, capturedTracks: [], startToken: null }
 }
@@ -227,7 +241,7 @@ export function listenPhaseReducer(state: ListenSessionState, action: ListenPhas
       if (!sameEpoch(state, action.epoch) || !state.admitted || state.phase !== 'capturing') return state
       return { ...state, phase: 'paused', noSpeechWarning: false }
     case 'RESUME': {
-      if (state.phase !== 'paused') return state
+      if (state.phase !== 'paused' || !resumeEpochOk(state, action.epoch, action.reopen)) return state
       return {
         ...state,
         epoch: action.epoch,
@@ -255,7 +269,7 @@ export function listenPhaseReducer(state: ListenSessionState, action: ListenPhas
         noSpeechWarning: false
       }
     case 'FAIL_CAPTURE':
-      if (action.epoch < state.epoch) return state
+      if (!failCaptureEpochOk(state.epoch, action.epoch)) return state
       return {
         ...state,
         phase: 'idle',
@@ -269,9 +283,11 @@ export function listenPhaseReducer(state: ListenSessionState, action: ListenPhas
         noSpeechWarning: false
       }
     case 'WORKER_CRASH':
+      if (action.epoch !== undefined && !sameEpoch(state, action.epoch)) return state
       return {
         ...state,
         phase: 'idle',
+        epoch: state.epoch + 1,
         ...clearCapture(),
         crashed: true,
         ready: false,
@@ -303,6 +319,7 @@ function syncMainPhase(state: ListenSessionState, snapshot: MeetingPhaseSnapshot
   if (terminal) {
     if (state.phase === 'admitting' && !clocksMatch(state, snapshot)) return state
     if (state.phase === snapshot.phase) return state
+    if (!canTransitionMeetingPhase(state.phase, snapshot.phase)) return state
     return {
       ...state,
       phase: snapshot.phase,
