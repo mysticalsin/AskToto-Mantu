@@ -55,6 +55,7 @@ function runSource(sourceText: string, globals: Record<string, unknown>): any {
     console,
     speakerEmbeddingIsWarm: () => true,
     prepareSpeakerIdentification: () => Promise.resolve(),
+    speakerModelPath: () => '/synthetic-speaker-model',
     personNameForMeeting,
     spokenSpeakerName,
     ...globals
@@ -77,6 +78,7 @@ function runSourceContext(sourceText: string, globals: Record<string, unknown>):
     console,
     speakerEmbeddingIsWarm: () => true,
     prepareSpeakerIdentification: () => Promise.resolve(),
+    speakerModelPath: () => '/synthetic-speaker-model',
     personNameForMeeting,
     spokenSpeakerName,
     ...globals
