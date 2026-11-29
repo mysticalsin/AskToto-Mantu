@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { overlayAllowsMinimize } from '@shared/overlay-chrome'
 import { orbHostPaintsText } from '../lib/bar-pill-orb'
 import { Bar, type BarProps } from './Bar'
+import { QuickActions } from './QuickActions'
 
 const barSrc = readFileSync(join(__dirname, 'Bar.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
@@ -415,7 +416,8 @@ describe('Bar read-only input (onboarding demo)', () => {
 })
 
 const END_ARIA = 'aria-label="End meeting &amp; get summary"'
-const END_TITLE = 'title="End meeting &amp; get summary"'
+const STOP_ARIA = 'aria-label="Stop meeting"'
+const STOP_TITLE = 'title="Stop meeting"'
 
 function busyStopMarkup(source: string): string {
   const start = source.indexOf('{props.busy ? (')
@@ -423,19 +425,25 @@ function busyStopMarkup(source: string): string {
   return source.slice(start, end)
 }
 
-describe('Bar live meeting controls share one end label and one pause pair', () => {
-  it('names the listening end and pause controls from the shared labels', () => {
+function ariaLabels(html: string): string[] {
+  return [...html.matchAll(/aria-label="([^"]*)"/g)].map((match) => match[1])
+}
+
+describe('Bar live meeting controls have one Stop meeting label and one pause pair', () => {
+  it('names one Stop meeting control and the shared pause pair', () => {
     const listening = renderToStaticMarkup(<Bar {...props({ listening: true, paused: false, busy: false })} />)
     const paused = renderToStaticMarkup(<Bar {...props({ listening: true, paused: true, busy: false })} />)
     const idle = renderToStaticMarkup(<Bar {...props({ listening: false, paused: true, busy: false })} />)
 
-    expect(listening.split(END_ARIA).length - 1).toBe(2)
-    expect(listening).toContain(END_TITLE)
+    expect(listening.split(STOP_ARIA).length - 1).toBe(1)
+    expect(listening.split(STOP_TITLE).length - 1).toBe(1)
+    expect(listening.match(new RegExp(END_ARIA, 'g'))).toBeNull()
     expect(listening).toContain('aria-label="Pause meeting"')
     expect(listening).toContain('title="Pause meeting"')
-    expect(paused.split(END_ARIA).length - 1).toBe(2)
+    expect(paused.split(STOP_ARIA).length - 1).toBe(1)
     expect(paused).toContain('aria-label="Resume meeting"')
     expect(paused).toContain('title="Resume meeting"')
+    expect(idle.match(new RegExp(STOP_ARIA, 'g'))).toBeNull()
     expect(idle.match(new RegExp(END_ARIA, 'g'))).toBeNull()
     expect(idle).not.toContain('Pause meeting')
     expect(idle).not.toContain('Resume meeting')
@@ -447,9 +455,12 @@ describe('Bar live meeting controls share one end label and one pause pair', () 
       expect(html).not.toContain('Resume recording')
       expect(html).not.toContain('Stop and end meeting')
       expect(html).not.toContain('Stop &amp; end meeting')
-      expect(html).not.toContain('Stop meeting')
     }
-    expect(barSrc).toContain('END_MEETING_LABEL')
+    expect(listening).toContain('Stop meeting')
+    expect(paused).toContain('Stop meeting')
+    expect(idle).not.toContain('Stop meeting')
+    expect(barSrc).not.toContain('END_MEETING_LABEL')
+    expect(barSrc).toContain('aria-label="Stop meeting"')
     expect(barSrc).toContain('PAUSE_MEETING_LABEL')
     expect(barSrc).toContain('RESUME_MEETING_LABEL')
     expect(barSrc).toContain('HISTORY_LABEL')
@@ -470,6 +481,7 @@ describe('Bar live meeting controls share one end label and one pause pair', () 
     expect(busy).not.toContain('onToggleListen')
     expect(busy).not.toContain('Stop and end meeting')
     expect(busy).not.toContain('Stop & end meeting')
+    expect(busy).not.toContain('Stop meeting')
 
     for (const value of ['', '   ', 'x'.repeat(400)]) {
       const live = renderToStaticMarkup(<Bar {...props({ listening: true, busy: true, paused: false, value })} />)
@@ -480,13 +492,15 @@ describe('Bar live meeting controls share one end label and one pause pair', () 
         expect(html).toContain('title="Stop"')
         expect(html).not.toContain('aria-label="Stop and end meeting"')
         expect(html).not.toContain('title="Stop &amp; end meeting"')
-        expect(html.split(END_ARIA).length - 1).toBe(2)
-        expect(html).toContain(END_TITLE)
+        expect(html.split(STOP_ARIA).length - 1).toBe(1)
+        expect(html.split(STOP_TITLE).length - 1).toBe(1)
+        expect(html.match(new RegExp(END_ARIA, 'g'))).toBeNull()
       }
       expect(live).toContain('aria-label="Pause meeting"')
       expect(held).toContain('aria-label="Resume meeting"')
       expect(idle).toContain('aria-label="Stop"')
       expect(idle.match(new RegExp(END_ARIA, 'g'))).toBeNull()
+      expect(idle.match(new RegExp(STOP_ARIA, 'g'))).toBeNull()
       expect(idle).not.toContain('Pause meeting')
     }
   })
@@ -509,4 +523,156 @@ describe('Bar live meeting controls share one end label and one pause pair', () 
     expect(nav).not.toContain("name: 'Open full history'")
     expect(nav).toContain("name: 'History'")
   })
+})
+
+describe('Bar has one Stop meeting control', () => {
+  it('while listening, only that control is named Stop meeting and it calls onToggleListen', () => {
+    const live = renderToStaticMarkup(<Bar {...props({ listening: true, busy: true })} />)
+    expect(ariaLabels(live).filter((label) => label === 'Stop meeting')).toHaveLength(1)
+    expect(live.match(/title="Stop meeting"/g)).toHaveLength(1)
+    expect(ariaLabels(live).filter((label) => label === 'Stop')).toHaveLength(1)
+    expect(live).not.toMatch(/End meeting|Stop & end|Stop and end/)
+    expect(live).toMatch(/<span[^>]*data-bar-recording/)
+    expect(live).not.toMatch(/<button[^>]*data-bar-recording/)
+    expect(live.match(/aria-label="Recording"/g)).toHaveLength(1)
+    expect(live).not.toContain('aria-label="Start listening"')
+    expect(live).not.toContain('data-metis-meeting-start')
+
+    const paused = renderToStaticMarkup(<Bar {...props({ listening: true, paused: true })} />)
+    expect(ariaLabels(paused).filter((label) => label === 'Stop meeting')).toHaveLength(1)
+    expect(paused).toContain('aria-label="Recording paused"')
+    const pausedBusy = renderToStaticMarkup(
+      <Bar {...props({ listening: true, paused: true, busy: true })} />
+    )
+    expect(ariaLabels(pausedBusy).filter((label) => label === 'Stop meeting')).toHaveLength(1)
+    expect(ariaLabels(pausedBusy).filter((label) => label === 'Stop')).toHaveLength(1)
+    expect(pausedBusy).toContain('aria-label="Resume meeting"')
+
+    const idle = renderToStaticMarkup(<Bar {...props()} />)
+    expect(ariaLabels(idle).filter((label) => label === 'Stop meeting')).toHaveLength(0)
+    expect(idle).toContain('aria-label="Start listening"')
+    expect(idle).toContain('data-metis-meeting-start')
+
+    const idleBusy = renderToStaticMarkup(<Bar {...props({ listening: false, busy: true })} />)
+    expect(ariaLabels(idleBusy).filter((label) => label === 'Stop meeting')).toHaveLength(0)
+    expect(ariaLabels(idleBusy).filter((label) => label === 'Stop')).toHaveLength(1)
+
+    const stopAt = barSrc.indexOf('aria-label="Stop meeting"')
+    expect(stopAt).toBeGreaterThan(-1)
+    expect(barSrc.slice(stopAt, stopAt + 220)).toMatch(/onClick=\{props\.onToggleListen\}/)
+    expect(barSrc).toMatch(/title="Stop"\s+aria-label="Stop"\s+onClick=\{props\.onStop\}/)
+    expect(barSrc).not.toMatch(/listening \? props\.onToggleListen : props\.onStop/)
+  })
+})
+
+const CHIP_RULES: Record<string, string> = {
+  flex: 'display:flex',
+  'flex-col': 'flex-direction:column',
+  'flex-wrap': 'flex-wrap:wrap',
+  'items-center': 'align-items:center',
+  'justify-center': 'justify-content:center',
+  'w-full': 'width:100%',
+  'min-w-0': 'min-width:0',
+  'max-w-full': 'max-width:100%',
+  'gap-1.5': 'gap:6px',
+  'px-1': 'padding-left:4px;padding-right:4px',
+  'px-3': 'padding-left:12px;padding-right:12px',
+  'py-1.5': 'padding-top:6px;padding-bottom:6px'
+}
+
+function chipCss(html: string): string {
+  const present = new Set(
+    [...html.matchAll(/class="([^"]*)"/g)].flatMap((match) => match[1].split(/\s+/))
+  )
+  return Object.entries(CHIP_RULES)
+    .filter(([name]) => present.has(name))
+    .map(([name, body]) => `.${name.replace(/\./g, '\\.')}{${body}}`)
+    .join('\n')
+}
+
+describe('Quick action chips stay inside a 360px card', () => {
+  it('the chip row is constrained to the card width', () => {
+    const html = renderToStaticMarkup(
+      <QuickActions onAction={() => undefined} rainbowRing={false} providerReady />
+    )
+    const rows = [...html.matchAll(/<div class="([^"]*)"/g)].map((match) => match[1])
+    const chipRow = rows.find((row) => row.includes('flex-wrap'))
+    expect(chipRow?.split(/\s+/)).toEqual(
+      expect.arrayContaining(['flex-wrap', 'w-full', 'min-w-0', 'max-w-full'])
+    )
+    const buttons = [...html.matchAll(/<button\b([^>]*)>/g)].map((match) => {
+      return /class="([^"]*)"/.exec(match[1])?.[1] ?? ''
+    })
+    expect(buttons).toHaveLength(4)
+    for (const button of buttons) expect(button.split(/\s+/)).toContain('max-w-full')
+  })
+
+  let browser: import('playwright').Browser | null = null
+
+  afterAll(async () => {
+    await browser?.close()
+  })
+
+  async function chipBoxes(providerReady: boolean): Promise<{ label: string | null; outside: boolean }[]> {
+    const { chromium } = await import('playwright')
+    if (!browser) {
+      try {
+        browser = await chromium.launch({ headless: true })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        if (!message.includes("Executable doesn't exist")) throw error
+        browser = await chromium.launch({ channel: 'chrome', headless: true })
+      }
+    }
+    const page = await browser.newPage({ viewport: { width: 360, height: 400 } })
+    const chips = renderToStaticMarkup(
+      <QuickActions onAction={() => undefined} rainbowRing={false} providerReady={providerReady} />
+    )
+    await page.setContent(
+      `<!DOCTYPE html><html><head><style>
+        * { box-sizing: border-box; }
+        html, body { margin: 0; }
+        [data-card] { width: 360px; overflow: hidden; }
+        button { font: 600 12px/16px ui-sans-serif, system-ui, sans-serif; }
+        svg { width: 13px; height: 13px; flex: none; }
+        ${chipCss(chips)}
+      </style></head><body><div data-card>${chips}</div></body></html>`,
+      { waitUntil: 'domcontentloaded' }
+    )
+    const measured = await page.evaluate(() => {
+      const card = document.querySelector('[data-card]')
+      if (!card) throw new Error('missing card')
+      const box = card.getBoundingClientRect()
+      return [...card.querySelectorAll('button')].map((node) => {
+        const rect = node.getBoundingClientRect()
+        return {
+          label: node.getAttribute('aria-label'),
+          outside:
+            rect.left < box.left - 0.5 ||
+            rect.right > box.right + 0.5 ||
+            rect.top < box.top - 0.5 ||
+            rect.bottom > box.bottom + 0.5
+        }
+      })
+    })
+    await page.close()
+    return measured
+  }
+
+  it('no chip lies outside the card', async () => {
+    const measured = await chipBoxes(true)
+    expect(measured.map((chip) => chip.label)).toEqual([
+      'What to say next',
+      'Fact-check',
+      'Explain',
+      'Summarize screen'
+    ])
+    expect(measured.filter((chip) => chip.outside)).toEqual([])
+  }, 30_000)
+
+  it('disabled chips stay inside the same card', async () => {
+    const measured = await chipBoxes(false)
+    expect(measured).toHaveLength(4)
+    expect(measured.filter((chip) => chip.outside)).toEqual([])
+  }, 30_000)
 })
