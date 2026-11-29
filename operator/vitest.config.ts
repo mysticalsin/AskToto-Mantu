@@ -3,6 +3,7 @@ import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { timingReporterConfig } from '../scripts/ci/timing-reporters.mjs'
 
 // W0-HERMETIC — consistency only, not a closed hazard for the OneDrive/brain-index defect this ticket
 // fixes: this suite doesn't import src/main/transcripts.ts or src/main/brain/store.ts (see
@@ -81,6 +82,7 @@ export default defineConfig({
     // The real Workerd relay fixtures share CPU with the broader Operator suite.
     // Match the two-worker limit already validated by the focused cross-platform relay CI lane.
     maxWorkers: 2,
-    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts']
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    ...timingReporterConfig('operator')
   }
 })
