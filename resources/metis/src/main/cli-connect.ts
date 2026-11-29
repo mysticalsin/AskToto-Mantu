@@ -71,7 +71,7 @@ async function fileSignedIn(loginFile: CliCorrectDeps['loginFile'], path: string
 
 async function correctGemini(row: AiCliFound, deps: CliCorrectDeps, home: string): Promise<AiCliFound> {
   const bin = await binOrNull(deps.resolveBin, 'gemini')
-  if (!bin) return { ...row, installed: false, signedIn: false }
+  if (!bin) return { ...row, installed: false, signedIn: false, version: null }
   const path = home ? join(home, '.gemini', 'oauth_creds.json') : ''
   const file = await fileSignedIn(deps.loginFile, path)
   if (!file) return { ...row, installed: true, signedIn: false }
@@ -82,7 +82,7 @@ async function correctGemini(row: AiCliFound, deps: CliCorrectDeps, home: string
 
 async function correctCursor(row: AiCliFound, deps: CliCorrectDeps, home: string): Promise<AiCliFound> {
   const bin = await binOrNull(deps.resolveBin, 'cursor-agent')
-  if (!bin) return { ...row, installed: false, signedIn: false }
+  if (!bin) return { ...row, installed: false, signedIn: false, version: null }
   if (row.signedIn === true || row.signedIn === false) return { ...row, installed: true }
   const path = home ? join(home, '.cursor', 'auth.json') : ''
   return { ...row, installed: true, signedIn: await fileSignedIn(deps.loginFile, path) }
@@ -90,7 +90,7 @@ async function correctCursor(row: AiCliFound, deps: CliCorrectDeps, home: string
 
 async function correctDust(row: AiCliFound, deps: CliCorrectDeps): Promise<AiCliFound> {
   const bin = await binOrNull(deps.resolveBin, 'dust')
-  if (!bin) return { ...row, installed: false, signedIn: false }
+  if (!bin) return { ...row, installed: false, signedIn: false, version: null }
   let signedIn = false
   try {
     signedIn = (await deps.dustSignedIn()) === true

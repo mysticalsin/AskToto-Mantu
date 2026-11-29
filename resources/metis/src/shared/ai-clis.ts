@@ -74,6 +74,16 @@ export interface AiCliFound {
   signedIn: boolean | null
   askProvider: CliProviderId | null
   installHow: string
+  /** A dotted version from the tool's own --version, or null when that line is missing or not a version. */
+  version?: string | null
+}
+
+/** The first a.b or a.b.c on a version line. Paths, emails and other words stay out of the UI. */
+export function cliVersionLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const line = raw.split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? ''
+  const match = line.match(/\d+\.\d+(?:\.\d+)?/)
+  return match ? match[0] : null
 }
 
 export function isUsableAiCli(f: AiCliFound, allowed: readonly string[] | null = null): boolean {
@@ -103,6 +113,32 @@ export function aiCliStatusText(f: AiCliFound, selected: boolean): string {
   if (f.signedIn === false) return 'Not signed in'
   if (f.signedIn === null) return 'Sign-in not confirmed'
   return 'Signed in'
+}
+
+/**
+ * Merge a cliConnected patch onto the map that exists at write time.
+ * Keys the patch omits stay. A later write cannot drop a tool it did not name.
+ */
+export function mergeCliConnected(
+  current: Record<string, boolean> | null | undefined,
+  patch: Record<string, boolean> | null | undefined
+): Record<string, boolean> {
+  return { ...(current ?? {}), ...(patch ?? {}) }
+}
+
+/** Shallow settings merge, except cliConnected, which merges one key at a time. */
+export function mergeCliConnectedWrite(
+  prev: Record<string, unknown>,
+  patch: Record<string, unknown>
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...prev, ...patch }
+  const incoming = patch.cliConnected
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return next
+  const prior = prev.cliConnected
+  const base =
+    prior && typeof prior === 'object' && !Array.isArray(prior) ? (prior as Record<string, boolean>) : {}
+  next.cliConnected = mergeCliConnected(base, incoming as Record<string, boolean>)
+  return next
 }
 
 /** Reads the one line a status command prints: true "Logged in", false "Not logged in", null when it says neither. */

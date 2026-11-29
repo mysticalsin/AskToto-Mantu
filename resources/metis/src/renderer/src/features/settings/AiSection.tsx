@@ -925,7 +925,7 @@ function CliIntegration({
   // user's own tool) and, if it was the active provider, switches to a ready one.
   const disconnectCli = (id: CliProviderId): void => {
     const nextConnected = { ...cliConnected, [id]: false }
-    const next: Partial<PublicSettings> = { cliConnected: nextConnected }
+    const next: Partial<PublicSettings> = { cliConnected: { [id]: false } }
     if (settings.lastClickedCli === id) {
       next.lastClickedCli = CLI_PROVIDER_IDS.find((other) => other !== id && nextConnected[other]) ?? null
     }
