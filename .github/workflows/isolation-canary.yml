@@ -9,9 +9,10 @@ name: isolation-canary
 # scripts/hermetic/sandbox-env.test.ts need no job here: they are plain `*.test.ts` files already run by
 # build.yml's `quality` job (root `npm test`) and `operator` job.
 on:
+  # main and master only. pull_request covers feature branches. A push block with only tags-ignore
+  # would disable branch runs; branches: ['**'] ran this workflow twice per pull-request head.
   push:
-    branches:
-      - '**'
+    branches: [main, master]
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'
