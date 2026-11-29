@@ -220,7 +220,7 @@ import { applyLoginItem, registerSettingsSystemIpc } from './ipc/settings-system
 import { notifyImportComplete, quietActionForAsk, showQuietNotification } from './quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { claimStartup } from './lifecycle/startup-gate'
-import { chromiumProfilePath } from './lifecycle/profile-path'
+import { applyResolvedChromiumProfile, withoutVerbatimPrefix } from './lifecycle/profile-path'
 import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
@@ -1050,9 +1050,8 @@ if (process.platform === 'darwin' && !localKeystoreEnabled()) process.env.ASKTOT
 // directory through the one QA-isolation mechanism instead of a second, self-test-only one (M2-0004).
 redirectSelfTestUserData()
 
-// Final user-data profile, set before crashReporter resolves a default; long Windows paths get the \\?\ prefix.
-const isolatedUserData = process.env.ASKTOTO_USERDATA
-if (isolatedUserData) { noteUserDataLocalKeystore(); app.setPath('userData', chromiumProfilePath(isolatedUserData)) }
+// Isolated QA notes the file keystore. The path, env or default, is prefixed once below after -dev.
+if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()
 
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json
 // is safeStorage-encrypted under the packaged binary's keychain identity, so a dev process can't
@@ -1061,6 +1060,7 @@ if (isolatedUserData) { noteUserDataLocalKeystore(); app.setPath('userData', chr
 if (!app.isPackaged && !process.env.ASKTOTO_USERDATA) {
   app.setPath('userData', `${app.getPath('userData')}-dev`)
 }
+applyResolvedChromiumProfile(app, process.env.ASKTOTO_USERDATA)
 
 // Unpackaged Electron.app still ships CFBundleName "Electron". setName changes
 // app.getName() / About / some menus to Métis. The macOS menu-bar process name
@@ -2511,7 +2511,7 @@ function publicSettings(): PublicSettings {
     localRuntimeState: localRuntime.getState(),
     hasKeys: hasKeysMap(),
     ...encryptionView(),
-    resolvedMeetingsFolder: resolveMeetingsFolder(s),
+    resolvedMeetingsFolder: withoutVerbatimPrefix(resolveMeetingsFolder(s)),
     managedKeys: getLockedKeys(),
     envKeys: getEnvKeyProviders(),
     loginItemOpenAtLogin,
@@ -3361,7 +3361,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
           // than one whose click silently does nothing.
           openMeetingsFolder: requireAuth()
             ? async () => {
-                const openError = await shell.openPath(resolveMeetingsFolder(getSettings()))
+                const openError = await shell.openPath(withoutVerbatimPrefix(resolveMeetingsFolder(getSettings())))
                 if (openError) mainLog.warn('[render-loop-halted] open meetings folder failed:', openError)
               }
             : undefined,
@@ -8436,7 +8436,7 @@ function registerIpc(): void {
     requireAuth,
     publicSettings,
     showOpenDialog: (options) => (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options)),
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => shell.openPath(withoutVerbatimPrefix(path)),
     pathExists: existsSync
   })
 
