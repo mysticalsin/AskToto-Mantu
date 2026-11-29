@@ -190,6 +190,14 @@ export function estimatedBytes(root: unknown, limit: number, limits: SpeechProve
   return state.size
 }
 
+function estimateTag(value: unknown): string {
+  if (typeof value === 'string') return value.length > CHUNK ? 'S' : 's'
+  if (Array.isArray(value)) return 'a'
+  if (value instanceof ArrayCursor) return 'c'
+  if (value instanceof PieceByteCursor) return 'p'
+  return 'o'
+}
+
 export async function estimatedBytesOffLoop(
   root: unknown,
   limit: number,
@@ -197,9 +205,21 @@ export async function estimatedBytesOffLoop(
 ): Promise<number> {
   noteTurn('estimate')
   const state = createEstimate(root, limit, limits)
+  let batch = 0
   while (state.stack.length && !state.stopped) {
+    if (process.platform === 'win32' && batch === 0) noteTurn('e' + estimateTag(state.stack[state.stack.length - 1]?.value))
     estimateSteps(state, 1)
-    if (state.stack.length && !state.stopped) await yieldNow()
+    if (!(state.stack.length && !state.stopped)) break
+    if (process.platform !== 'win32') {
+      await yieldNow()
+      continue
+    }
+    // Four steps, not sixteen: a sixteen-step batch was a 30ms Windows turn.
+    if (++batch === 4) {
+      batch = 0
+      noteTurn('ey')
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
   }
   return state.size
 }

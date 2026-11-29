@@ -28,7 +28,6 @@ function trustedLimits(limits: SpeechProvenanceLimits): void {
   if (!limits || keys.some((key) => !Number.isSafeInteger(limits[key]) || limits[key] <= 0)) refuse()
 }
 
-/** Bound every primitive and structure before schema cloning or serializing a complete record. */
 function preflight(value: unknown, limits: SpeechProvenanceLimits, depth = 0, nodes = { count: 0, bytes: 0 }): void {
   const charge = (size: number): void => {
     nodes.bytes += size
@@ -80,35 +79,34 @@ function beginCanonical(input: unknown, limits: SpeechProvenanceLimits): CanonSt
   return { identities: new Set(), out: [], words: 0, encodedBytes: 0 }
 }
 
-function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProvenanceLimits): void {
-  preflight(raw, limits)
+function guardCanonicalShape(state: CanonState, raw: unknown, limits: SpeechProvenanceLimits): void {
   if (!raw || typeof raw !== 'object' || Object.keys(raw).some((key) => !TRANSCRIPT_LINE_KEYS.has(key))) refuse()
   const candidate = raw as TranscriptLine
   if (!Number.isFinite(candidate.t) || Math.abs(candidate.t) > 8.64e15 || candidate.provisional === true) refuse()
-  if (candidate.speech) {
-    if (candidate.speech.words !== undefined && !Array.isArray(candidate.speech.words)) refuse()
-    state.words += candidate.speech.words?.length ?? 0
-    if (state.words > limits.maxWords) refuse()
-  }
-  const parsed = TranscriptLineSchema.safeParse(raw)
-  if (!parsed.success) refuse()
-  const line = parsed.data
+  if (!candidate.speech) return
+  if (candidate.speech.words !== undefined && !Array.isArray(candidate.speech.words)) refuse()
+  state.words += candidate.speech.words?.length ?? 0
+  if (state.words > limits.maxWords) refuse()
+}
+
+function finishCanonicalLine(state: CanonState, line: TranscriptLine, limits: SpeechProvenanceLimits): void {
   if (line.name !== undefined) line.name = sanitizeSpeakerName(line.name)
   if (line.speech) {
-    const event = line.speech
-    const identity = [
-      event.captureId,
-      event.captureGeneration,
-      event.segment.stream.track,
-      event.segment.stream.epoch,
-      event.segment.index
-    ].join(':')
+    const identity = [line.speech.captureId, line.speech.captureGeneration, line.speech.segment.stream.track, line.speech.segment.stream.epoch, line.speech.segment.index].join(':')
     if (state.identities.has(identity)) refuse()
     state.identities.add(identity)
   }
   const size = bytes(safeJson(line))
   if (size > limits.maxRecordBytes || (state.encodedBytes += size) > limits.maxPayloadBytes) refuse()
   state.out.push(line)
+}
+
+function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProvenanceLimits): void {
+  preflight(raw, limits)
+  guardCanonicalShape(state, raw, limits)
+  const parsed = TranscriptLineSchema.safeParse(raw)
+  if (!parsed.success) refuse()
+  finishCanonicalLine(state, parsed.data, limits)
 }
 
 function canonicalLines(input: unknown, limits: SpeechProvenanceLimits): TranscriptLine[] {
@@ -211,18 +209,26 @@ async function jsonClockArray(clocks: readonly string[]): Promise<string> {
   return joinTextOffLoop(parts)
 }
 
+async function phaseTurn<T>(label: string, run: () => T, yieldAfter: boolean): Promise<T> {
+  noteTurn(label)
+  const value = run()
+  noteTurn(label + 'y')
+  if (yieldAfter && process.platform === 'win32') await new Promise<void>((resolve) => setImmediate(resolve))
+  else if (yieldAfter) await yieldNow()
+  return value
+}
+
 async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLimits): Promise<TranscriptLine[]> {
-  noteTurn('canon')
   const state = beginCanonical(input, limits)
   const rows = input as unknown[]
+  const win = process.platform === 'win32'
   for (let index = 0; index < rows.length; index++) {
-    acceptCanonicalLine(state, rows[index], limits)
+    const raw = rows[index]
     rows[index] = undefined
-    if (process.platform === 'win32') {
-      noteTurn('n' + index)
-      await new Promise<void>((resolve) => setImmediate(resolve))
-      noteTurn('n' + index)
-    } else await yieldNow()
+    await phaseTurn('p' + index, () => (preflight(raw, limits), guardCanonicalShape(state, raw, limits)), win)
+    const parsed = await phaseTurn('z' + index, () => TranscriptLineSchema.safeParse(raw), win)
+    if (!parsed.success) refuse()
+    await phaseTurn('j' + index, () => finishCanonicalLine(state, parsed.data, limits), true)
   }
   return state.out
 }
@@ -304,7 +310,7 @@ export async function encodeSpeechTranscriptOffLoop(
     const serialized: string[] = []
     for (let index = 0; index < lines.length; index++) {
       serialized.push(index === 0 ? safeJson(lines[index]) : ',' + safeJson(lines[index]))
-      await yieldNow()
+      if (process.platform === 'win32') await new Promise<void>((resolve) => setImmediate(resolve)); else await yieldNow()
     }
     const clocksJson = clocks.length > 64 ? await jsonClockArray(clocks) : safeJson(clocks)
     const head = '{"version":1,"clocks":'
@@ -511,7 +517,6 @@ export function projectMeetingSpeech(text: string): SpeechProjection {
   return { ok: true, publicMarkdown }
 }
 
-/** Same public bytes as projectMeetingSpeech. Ranges stay on remembered pieces so the meeting is not flattened. */
 export async function projectMeetingSpeechOffLoop(text: string): Promise<SpeechProjection> {
   if (text.length <= LOOP_CHUNK) return projectMeetingSpeech(text)
   const located = await frameOffLoop(text)
@@ -574,7 +579,6 @@ function skipWs(text: string, index: number): number {
   return index
 }
 
-/** End index (exclusive) of one JSON value. The slice JSON.parse matches JSON.parse of that value. */
 function scanJsonValue(text: string, start: number): number {
   let index = skipWs(text, start)
   const head = text[index]
@@ -730,7 +734,6 @@ export async function decodeMeetingSpeechOffLoop(
   }
 }
 
-/** Replace only the validated owned range; unsupported or edited frames are never silently erased. */
 export function rewriteSpeechTranscript(
   text: string,
   lines: TranscriptLine[],
@@ -752,7 +755,6 @@ export function rewriteSpeechTranscript(
   )
 }
 
-/** Unrelated append/edit operations must not mistake user speech for an owned document section. */
 export function meetingSpeechTailOffset(text: string): number {
   const located = frame(text)
   if (!located.ok || (located.begin && !located.end)) refuse()
@@ -760,7 +762,6 @@ export function meetingSpeechTailOffset(text: string): number {
   return located.end ? text.indexOf(PRIVATE_END) + PRIVATE_END.length : 0
 }
 
-/** The owned sibling heading directly precedes its frame; spoken headings live inside that frame. */
 function speechPrefix(located: {
   ok: true
   normalized: string
@@ -782,7 +783,6 @@ export function meetingSpeechPrefix(text: string): string | null {
   return speechPrefix(located)
 }
 
-/** Same prefix as meetingSpeechPrefix. A long private frame is scanned in bounded slices. */
 export async function meetingSpeechPrefixOffLoop(text: string): Promise<string | null> {
   const located = text.length > LOOP_CHUNK ? await frameOffLoop(text) : frame(text)
   if (!located.ok) refuse()
