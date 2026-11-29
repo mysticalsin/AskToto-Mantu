@@ -102,4 +102,46 @@ describe('mergeCarefulWindows', () => {
     mergeCarefulWindows(lines, [{ startMs: 1_000, endMs: 5_000, text: 'ABC' }], { speaker: 'them' })
     expect(lines).toEqual(copy)
   })
+
+  it('drops a duplicated word at a window boundary and keeps both commit times', () => {
+    const lines = [
+      line(5_000, 'please confirm the budget is three'),
+      line(9_000, 'three point five million euros by friday')
+    ]
+    const windows: CarefulWindow[] = [
+      { startMs: 1_000, endMs: 5_000, text: 'Please confirm the budget is three' },
+      { startMs: 5_000, endMs: 9_000, text: 'three point five million euros by Friday.' }
+    ]
+    const out = mergeCarefulWindows(lines, windows, { speaker: 'them' })
+    expect(out.lines.map((l) => l.t)).toEqual([5_000, 9_000])
+    expect(out.lines.map((l) => l.text)).toEqual([
+      'Please confirm the budget is three',
+      'point five million euros by Friday.'
+    ])
+    expect(windows[1]?.startMs).toBe(5_000)
+    expect(windows[1]?.endMs).toBe(9_000)
+  })
+
+  it('does not write a careful window that repeats the other channel at the same time', () => {
+    const you = line(5_000, 'Please send the revised plan tomorrow.', { speaker: 'you' })
+    const them = line(5_200, 'keep the live words here today')
+    const out = mergeCarefulWindows(
+      [you, them],
+      [{ startMs: 4_000, endMs: 6_000, text: 'Please send the revised plan tomorrow.' }],
+      { speaker: 'them' }
+    )
+    expect(out.lines).toEqual([you, them])
+    expect(out.inserted).toBe(0)
+    expect(out.replaced).toBe(0)
+    const later = mergeCarefulWindows(
+      [you],
+      [{ startMs: 40_000, endMs: 46_000, text: 'Please send the revised plan tomorrow.' }],
+      { speaker: 'them' }
+    )
+    expect(later.inserted).toBe(1)
+    expect(later.lines.map((l) => l.text)).toEqual([
+      'Please send the revised plan tomorrow.',
+      'Please send the revised plan tomorrow.'
+    ])
+  })
 })

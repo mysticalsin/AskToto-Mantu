@@ -229,3 +229,113 @@ describe('transcript bug classes', () => {
     expect(lines).toEqual([])
   })
 })
+
+describe('echo final clears the live partial', () => {
+  const you = 'Please send the revised plan tomorrow.'
+  const partial = 'please send the revised'
+  const echo = 'please send the revised plan tomorrow'
+
+  it('drops the them partial and keeps the you line plus a you draft', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { pipeline, lines } = pipelineHost(true)
+      expect(pipeline.commitLine(you, 'you')).not.toBeNull()
+      vi.setSystemTime(1_700_000_001_000)
+      const draft = pipeline.commitLine('today the client asked for a longer trial', 'you', undefined, true)
+      expect(draft).not.toBeNull()
+      vi.setSystemTime(1_700_000_002_000)
+      expect(pipeline.commitLine(partial, 'them', undefined, true)).not.toBeNull()
+      vi.setSystemTime(1_700_000_003_000)
+      expect(pipeline.commitLine(echo, 'them')).toBeNull()
+      expect(lines.map((line) => line.text)).toEqual([you, 'Today the client asked for a longer trial'])
+      expect(lines.some((line) => line.speaker === 'them' && line.provisional)).toBe(false)
+      expect(lines.some((line) => line.speaker === 'you' && line.provisional)).toBe(true)
+      expect(pipeline.linesForSave().map((line) => line.text)).toEqual([you])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a them readback once the you line is older than four seconds', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { pipeline, lines } = pipelineHost(true)
+      expect(pipeline.commitLine(you, 'you')).not.toBeNull()
+      vi.setSystemTime(1_700_000_001_000)
+      expect(pipeline.commitLine(partial, 'them', undefined, true)).not.toBeNull()
+      vi.setSystemTime(1_700_000_006_001)
+      expect(pipeline.commitLine(echo, 'them')).not.toBeNull()
+      expect(lines.map((line) => line.text)).toEqual([you, 'Please send the revised plan tomorrow.'])
+      expect(lines[1]?.provisional).toBeUndefined()
+      expect(lines[1]?.speaker).toBe('them')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops a them echo that also repeats the previous them line', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { pipeline, lines } = pipelineHost(true)
+      expect(pipeline.commitLine(you, 'them')).not.toBeNull()
+      vi.setSystemTime(1_700_000_001_000)
+      expect(pipeline.commitLine(you, 'you')).not.toBeNull()
+      vi.setSystemTime(1_700_000_002_000)
+      expect(pipeline.commitLine(partial, 'them', undefined, true)).not.toBeNull()
+      vi.setSystemTime(1_700_000_003_000)
+      expect(pipeline.commitLine(echo, 'them')).toBeNull()
+      expect(lines.map((line) => line.text)).toEqual([you, you])
+      expect(lines.some((line) => line.provisional)).toBe(false)
+      expect(pipeline.linesForSave().map((line) => line.text)).toEqual([you, you])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a blank final does not remove the partial caption', () => {
+    const { pipeline, lines } = pipelineHost(true)
+    expect(pipeline.commitLine(partial, 'them', undefined, true)).not.toBeNull()
+    expect(pipeline.commitLine('   ', 'them')).toBeNull()
+    expect(pipeline.commitLine('', 'them')).toBeNull()
+    expect(lines.map((line) => line.text)).toEqual([partial])
+  })
+
+  it('a one-word overlap final does not remove an unrelated partial', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { pipeline, lines } = pipelineHost(true)
+      expect(pipeline.commitLine('Please confirm the budget is three.', 'them')).not.toBeNull()
+      vi.setSystemTime(1_700_000_001_000)
+      expect(pipeline.commitLine('the client asked for a longer trial', 'them', undefined, true)).not.toBeNull()
+      vi.setSystemTime(1_700_000_002_000)
+      expect(pipeline.commitLine('three', 'them')).toBeNull()
+      expect(lines.map((line) => line.text)).toEqual([
+        'Please confirm the budget is three.',
+        'The client asked for a longer trial'
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a stopped session leaves the partial when a late echo arrives', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { host, pipeline, lines } = pipelineHost(true)
+      expect(pipeline.commitLine(you, 'you')).not.toBeNull()
+      vi.setSystemTime(1_700_000_001_000)
+      expect(pipeline.commitLine(partial, 'them', undefined, true)).not.toBeNull()
+      host.liveNow = () => false
+      vi.setSystemTime(1_700_000_002_000)
+      expect(pipeline.commitLine(echo, 'them')).toBeNull()
+      expect(lines.map((line) => line.text)).toEqual([you, partial])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
