@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { prefFromDisplay, type DisplayRect } from '@shared/display-target'
 import { createDisplayTarget } from '../display-target'
 import { BUILT_IN, FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
-import { HUD_BOTTOM_MARGIN, HUD_WINDOW_SIZE } from '../features/dictation-capture/hud-geometry'
+import { HUD_BOTTOM_MARGIN, HUD_WINDOW_SIZE, hudPlacement } from '../features/dictation-capture/hud-geometry'
 import { windowPolicy } from '@shared/window-layering'
 
 const hoisted = vi.hoisted(() => ({ made: [] as unknown[], hiddenScale: 1 }))
@@ -37,12 +37,18 @@ class FakeHud {
   setIgnoreMouseEvents = vi.fn()
   setFocusable = vi.fn()
   setContentProtection = vi.fn()
-  setVisibleOnAllWorkspaces = vi.fn()
+  constructed: { x?: number; y?: number; width?: number; height?: number } = {}
+  setVisibleOnAllWorkspaces = vi.fn(() => {
+    // Electron on macOS shows a hidden window when this is called.
+    this.visible = true
+    this.events.push('workspaces')
+  })
   on = vi.fn()
   loadFile = vi.fn()
   loadURL = vi.fn()
   isDestroyed = () => false
-  constructor() {
+  constructor(opts?: { x?: number; y?: number; width?: number; height?: number }) {
+    this.constructed = opts ?? {}
     hoisted.made.push(this)
   }
 }
@@ -103,6 +109,45 @@ describe('dictation HUD placement', () => {
     expect(made[0]!.bounds.x).toBeGreaterThan(FOLD.bounds.x)
   })
 
+  it('is born hidden at the bottom centre of the display under the pointer, on macOS and Windows', () => {
+    const expectBorn = (platform: NodeJS.Platform): void => {
+      made.length = 0
+      createDictationHudWindow({
+        platform,
+        preload: 'p',
+        devUrl: null,
+        file: 'f',
+        micWanted: () => false
+      }).prepare()
+      const w = made[0]!
+      const expected = hudPlacement([BUILT_IN.workArea], { x: BUILT_IN.workArea.x, y: BUILT_IN.workArea.y })
+      expect(w.visible).toBe(false)
+      expect(w.events).not.toContain('workspaces')
+      expect(w.constructed).toMatchObject(expected)
+    }
+    expectBorn('darwin')
+    expectBorn('win32')
+  })
+
+  it('stays hidden when the screen cannot be read, then show places it before revealing it', () => {
+    fakeScreen.getCursorScreenPoint = () => {
+      throw new Error('no display')
+    }
+    const hud = make()
+    hud.prepare()
+    const w = made[0]!
+    expect(w.visible).toBe(false)
+    expect(w.events).not.toContain('workspaces')
+    expect(w.constructed.x).toBeUndefined()
+    fakeScreen.getCursorScreenPoint = () => fakeScreen.pointer
+    hud.show()
+    const expected = hudPlacement([BUILT_IN.workArea], { x: BUILT_IN.workArea.x, y: BUILT_IN.workArea.y })
+    expect(w.visible).toBe(true)
+    expect(w.bounds).toMatchObject(expected)
+    expect(w.events.indexOf('bounds')).toBeLessThan(w.events.indexOf('workspaces'))
+    expect(w.events.indexOf('workspaces')).toBeLessThan(w.events.indexOf('show'))
+  })
+
   it('keeps the click-through, always-on-top and content-protected setup', () => {
     make().prepare()
     const w = made[0]!
@@ -130,7 +175,7 @@ describe('dictation HUD stays on one display (F11)', () => {
   it('sets its bounds before it is shown', () => {
     const hud = make()
     hud.show()
-    expect(made[0]!.events).toEqual(['bounds', 'show'])
+    expect(made[0]!.events).toEqual(['bounds', 'workspaces', 'show'])
   })
 
   it('corrects Windows per-monitor DPI after the HUD is shown, including a later hide and show', () => {
