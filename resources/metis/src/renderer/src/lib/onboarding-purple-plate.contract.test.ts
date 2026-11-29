@@ -1,6 +1,6 @@
-// The animated KineticGrid is the onboarding bed. A scene-sized darker purple plate
-// (#1a1028 on every tour-slot child and on the setup frame) sat on top of it.
-// Scene hosts stay clear. Cards keep their own fills so their text stays WCAG AA.
+// The animated KineticGrid is the onboarding bed. Scene hosts and the cards on
+// them stay clear, so no darker purple plate covers the bed. Ink stays WCAG AA
+// on the bed (#05010a) and the wash (#1a0033).
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -92,31 +92,21 @@ describe('onboarding purple plate', () => {
     expect(paint).toMatch(/if \(!reduced && \(moving \|\| liveRipples\.length > 0\)\) requestPaint\(\)/)
 
     const persona = ruleBody(scenes, '.onboard-persona')
-    expect(persona).toMatch(/background:\s*#2a1840/i)
+    expect(persona).toMatch(/background:\s*transparent/i)
     expect(persona).toMatch(/color:\s*#f4f4f5/i)
-    expect(contrastRatio(hexRgb('#f4f4f5'), hexRgb('#2a1840'))).toBeGreaterThanOrEqual(4.5)
-    expect(contrastRatio(hexRgb('#fafafa'), hexRgb('#2a1840'))).toBeGreaterThanOrEqual(4.5)
-
-    const tell = ruleBody(scenes, '.onboard-root .onboard-tell-card')
-    expect(tell).toMatch(/background-color:\s*#2a1840/i)
-    expect(contrastRatio(hexRgb('#ffffff'), hexRgb('#2a1840'))).toBeGreaterThanOrEqual(4.5)
-
     const chip = ruleBody(scenes, '.onboard-interview-chip')
-    expect(chip).toMatch(/background:\s*#2a1840/i)
+    expect(chip).toMatch(/background:\s*transparent/i)
     const choice = ruleBody(scenes, '.onboard-coach-choice')
-    expect(choice).toMatch(/background-color:\s*#24162f/i)
-    expect(contrastRatio(hexRgb('#f4f4f5'), hexRgb('#24162f'))).toBeGreaterThanOrEqual(4.5)
-
+    expect(choice).toMatch(/background-color:\s*transparent/i)
     const card = ruleBody(scenes, '[data-setup-scene] .glass-strong')
-    expect(card).toMatch(/background-color:\s*rgb\(36 22 47\)/)
+    expect(card).toMatch(/background-color:\s*transparent/i)
     expect(card).toMatch(/backdrop-filter:\s*none/)
-    expect(contrastRatio(hexRgb('#f4f4f5'), [36, 22, 47])).toBeGreaterThanOrEqual(4.5)
-
     const field = ruleBody(scenes, ".onboard-tour-slot input:not([type='checkbox'])")
-    expect(field).toMatch(/background-color:\s*#24162f/i)
+    expect(field).toMatch(/background-color:\s*transparent/i)
     const chrome = ruleBody(appearance, '.onboard-appearance .overlay-chrome-card')
-    expect(chrome).toMatch(/background:\s*#2a1840/i)
-    expect(appearance).toMatch(/\.onboard-appearance-preview \{[^}]*background:\s*linear-gradient/)
+    expect(chrome).toMatch(/background:\s*transparent/i)
+    expect(scenes).not.toMatch(/#2a1840|#24162f|#342050|#3d2468/i)
+    expect(appearance).toMatch(/\.onboard-appearance-preview \{[^}]*background:\s*transparent/i)
     const bed = hexRgb('#05010a')
     const wash = hexRgb('#1a0033')
     expect(contrastRatio([255, 255, 255], bed)).toBeGreaterThanOrEqual(4.5)

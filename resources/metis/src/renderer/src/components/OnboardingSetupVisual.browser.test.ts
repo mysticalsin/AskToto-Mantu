@@ -8,14 +8,14 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 /**
- * Tony 2026-11-29: the animated kinetic bed stays visible. Scene roots are clear, so no
- * darker purple plate covers it. Cards stay opaque. Meeting-audio layout and speech wrapping
- * stay as proved at 1280x720.
+ * Tony 2026-11-29: the animated kinetic bed stays visible. Scene roots and the cards
+ * on them stay clear, so no darker purple plate covers the bed. Meeting-audio layout
+ * and speech wrapping stay as proved at 1280x720.
  */
 const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
 const VIEW = { width: 1280, height: 720 }
 const PLATES = [
-  'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+  'hero', 'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
 ] as const
 
 describe('onboarding setup visual at 1280x720', () => {
@@ -86,9 +86,9 @@ describe('onboarding setup visual at 1280x720', () => {
             return ctx.getImageData(x, y, 1, 1).data[2] > 20
           })
         }
-        if (scene === 'setup' || scene === 'coach' || scene === 'personalize' || scene === 'reveal') {
-          await page.screenshot({ path: `${SHOTS}/plate-${scene}.png` })
-        }
+        const evidence = '/Users/tony/Developer/Metis/_relay/goal-loop/factory/evidence/owner-ui'
+        await page.screenshot({ path: `${SHOTS}/plate-${scene}.png` })
+        await page.screenshot({ path: `${evidence}/onboarding-polish-2-${scene}.png` })
         const bleed = await gridBleed(page)
         if (wide >= 400 && bleed === 0) {
           problems.push(`${scene}: kinetic grid is hidden behind a ${Math.round(wide)}px scene root`)
@@ -191,12 +191,37 @@ async function plateStyleProblems(page: Page): Promise<string[]> {
       const alpha = alphaOf(el)
       if (alpha > 0.02) problems.push(`scene root alpha ${alpha}`)
     }
+    const darkPurple = (el: Element): boolean => {
+      const match = /rgba?\(([^)]+)\)/.exec(getComputedStyle(el).backgroundColor)
+      if (!match) return false
+      const parts = match[1].split(',').map((part) => Number(part.trim()))
+      const alpha = parts.length < 4 || Number.isNaN(parts[3]) ? 1 : parts[3]
+      if (alpha < 0.45) return false
+      const red = parts[0] ?? 0
+      const green = parts[1] ?? 0
+      const blue = parts[2] ?? 0
+      return blue > green && red < 120 && blue > 30 && green < 90
+    }
+    const darkImage = (el: Element): boolean =>
+      /58,\s*11,\s*107|26,\s*6,\s*48|42,\s*24,\s*64|52,\s*32,\s*80|61,\s*36,\s*104|36,\s*22,\s*47/.test(
+        getComputedStyle(el).backgroundImage
+      )
     const cards = document.querySelectorAll(
-      '.onboard-persona, .onboard-coach-choice, [data-setup-scene] .glass-strong, .onboard-tell-card'
+      [
+        '.onboard-persona',
+        '.onboard-coach-choice',
+        '[data-setup-scene] .glass-strong',
+        '.onboard-tell-card',
+        '.overlay-chrome-card',
+        '.overlay-chrome-diagram',
+        '.onboard-appearance-preview__bar'
+      ].join(',')
     )
     for (const card of cards) {
-      const alpha = alphaOf(card)
-      if (alpha < 0.98) problems.push(`card alpha ${alpha}`)
+      if (darkPurple(card) || darkImage(card)) problems.push(`darker purple ${card.className}`)
+    }
+    for (const el of document.querySelectorAll('.onboard-root *')) {
+      if (darkImage(el)) problems.push(`dark gradient ${el.className}`)
     }
     const card = document.querySelector('[data-setup-scene] .glass-strong')
     if (card) {
@@ -204,7 +229,7 @@ async function plateStyleProblems(page: Page): Promise<string[]> {
       if (style.backgroundImage !== 'none') problems.push('setup card is not a solid fill')
       const blur = `${style.backdropFilter} ${style.getPropertyValue('-webkit-backdrop-filter')}`
       if (blur.includes('blur')) problems.push('setup card blurs the bed')
-      if (alphaOf(card) < 0.98) problems.push(`setup card alpha ${alphaOf(card)}`)
+      if (darkPurple(card)) problems.push('setup card darker purple')
     }
     return problems
   })
@@ -452,6 +477,12 @@ function visualPage(): string {
     }
 
     async function plateChild(h, scene) {
+      if (scene === 'hero') {
+        return h('div', { className: 'hero-welcome flex flex-col items-center gap-5' },
+          h('h1', { className: 'hero-wordmark' }, 'Métis'),
+          h('p', { className: 'hero-tagline' }, 'Your on-device meeting copilot.'),
+          h('button', { type: 'button', className: 'onboard-cta' }, 'Next'))
+      }
       if (scene === 'problem') {
         return h('div', { className: 'onboard-post-lady flex flex-col items-center gap-8' },
           h('p', { className: 'm-0 text-[22px]' }, "You're in the meeting."),
@@ -473,9 +504,9 @@ function visualPage(): string {
       if (scene === 'setup') return setupSurface(h)
       if (scene === 'personalize') return personalizeSurface(h)
       if (scene === 'interview') {
-        return h('div', { className: 'scene-enter onboard-interview flex flex-col items-center gap-5' },
-          h('h2', { className: 'm-0 text-[22px]' }, 'Your assistants'),
-          h('p', { className: 'm-0 text-[13px]' }, 'Rename any of them, or leave one out.'))
+        return h('div', { className: 'onboard-interview flex flex-col items-center gap-5' },
+          h('h2', { className: 'onboard-act4-title' }, 'What do you do?'),
+          h('p', { className: 'onboard-act4-lead' }, '1 of 4'))
       }
       if (scene === 'license') {
         return h('div', { className: 'scene-enter flex flex-col items-center gap-6' },
