@@ -104,7 +104,7 @@ test('frozen production-chain local recap diagnostic', async () => {
   settings.routingMode = 'local'
   settings.localLlm.enabled = true
   settings.localLlm.modelId = modelId
-  settings.localLlm.useFor = { suggest: false, summary: true, vision: false }
+  settings.localLlm.useFor = { suggest: false, summary: true }
   settings.meetingsFolder = join(options.profile, 'meetings')
   if (options.temperature !== undefined) settings.temperature = options.temperature
   const expectedIds = Array.from({ length: options.trials }, (_, trial) => suite.cases.map((fixture) => `${fixture.id}#${trial + 1}`)).flat()

@@ -28,9 +28,9 @@ export function SensitiveDataSection({
         disabled={settings.managedKeys.includes('redactSensitive')}
       >
         <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--color-danger)]">
-          This only scrubs text. Screenshots sent for screen-based questions are NOT redacted; anything visible
-          on-screen (passwords, IDs, open documents) goes to the provider as-is. Turn on Private View before capturing a
-          screen you don't want sent.
+          Screen questions are read on this device. Only the text from the screen is sent, and this toggle
+          scrubs that text the same way it scrubs the transcript. Turn on Private View before capturing a
+          screen you do not want read.
         </div>
       </ToggleRow>
     </Section>

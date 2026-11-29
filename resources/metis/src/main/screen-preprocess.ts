@@ -36,7 +36,7 @@ import {
   publishScreenRing,
   type ScreenSnap
 } from './features/screen-ocr/screen-ring'
-import { NO_SCREEN_TEXT_MESSAGE } from './vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './features/screen-ocr/empty-screen'
 
 export { fnv1a }
 
@@ -72,7 +72,7 @@ export interface ScreenPreprocessDeps {
   currentDisplayId: () => number
   privateViewOn: () => boolean
   /** Kept on the dep list so index can still pass it. The reader does not start a local runtime. */
-  ensureLocalRuntimeStarted: (modelId: string, vision?: boolean, canStartSpeculatively?: () => boolean) => Promise<void>
+  ensureLocalRuntimeStarted: (modelId: string, canStartSpeculatively?: () => boolean) => Promise<void>
   /** Kept so a memory-heavy import can still pass its gate. OCR does not consult it. */
   allowSpeculativeLocalWork?: () => boolean
   /** Kept so index can pass the local runtime. OCR does not take a llama slot. */
@@ -527,6 +527,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         force = true
         return null
       }
+      // The cache keeps the canned line for the background loop. A screen ask must capture live.
+      if (c.description === NO_SCREEN_TEXT_MESSAGE) return null
       return { description: c.description, capturedAt: c.capturedAt }
     },
     _test: {

@@ -3,7 +3,7 @@
  * The image is always removed. A model never receives the frame.
  */
 import { redactSecrets } from '@shared/redact'
-import { NO_SCREEN_TEXT_MESSAGE } from '../../vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 import { tilesChanged, type FramePrint } from './frame-fingerprint'
 import { DEFAULT_SCREEN_PROMPT } from './vision-fallback'
 

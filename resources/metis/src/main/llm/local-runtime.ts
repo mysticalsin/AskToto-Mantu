@@ -1,6 +1,6 @@
 /**
  * local-runtime.ts — lifecycle manager for the `llama-server` sidecar that powers Métis Local (on-device
- * suggest/summary/vision). Owns the child process, the ephemeral loopback port, and a per-app-session
+ * suggest and summary). Owns the child process, the ephemeral loopback port, and a per-app-session
  * api key; none of the three are ever logged or exposed outside this module (the renderer gets only
  * derived readiness booleans — see PLAN.md §4.3/§4.6). The api key is handed to the child via the
  * LLAMA_API_KEY environment variable (never a `--api-key` argv flag), so it never appears in `ps`/
@@ -31,12 +31,6 @@ export type BinaryVariant = WinVariant | 'mac'
 export interface ModelPaths {
   gguf: string
   mmproj: string
-  /** MQA-270 (B1): whether the multimodal projector is loaded. Measured on the pinned binary: llama-server
-   *  loads the mmproj AT STARTUP, not lazily ("srv load_model: loaded multimodal model" prints before
-   *  "listening on") — costing 1.03 GB private on the CPU profile whether or not a vision ask ever comes.
-   *  false spawns with --no-mmproj; a later vision request restarts through start()'s existing switch
-   *  path, which already drains in-flight streams. */
-  vision: boolean
   /** Machine-aware sizing (local-models.ts spawnProfileFor). Travels with the paths so the spawn is
    *  fully described by one object and no caller has to know the model's sizing. */
   ctxSize: number
@@ -130,8 +124,6 @@ export function resolveBinaryPath(platform: LlamaPlatform = detectPlatform()): B
 export interface SpawnArgsInput {
   gguf: string
   mmproj: string
-  /** MQA-270 (B1): load the multimodal projector? See ModelPaths.vision. */
-  vision: boolean
   /** Total context across the slots. Per-model AND per-machine — see local-models.ts spawnProfileFor. */
   ctxSize: number
   /** Concurrent slots (`--parallel`). */
@@ -183,10 +175,8 @@ export function buildSpawnArgs(input: SpawnArgsInput, threads = inferenceThreads
   return [
     '-m',
     input.gguf,
-    // MQA-270 (B1): the projector is start-up-loaded, never lazy, so --no-mmproj is the only way to not
-    // pay its 1.03 GB when no vision surface is live. --no-mmproj-offload does NOT free it (measured
-    // 5589 vs 5614 MB); both flags verified against the pinned b9957 binary's --help.
-    ...(input.vision ? ['--mmproj', input.mmproj] : ['--no-mmproj']),
+    // The projector is never loaded. Screen asks are on-device OCR text, so every spawn uses --no-mmproj.
+    '--no-mmproj',
     '--host',
     '127.0.0.1',
     '--port',
@@ -409,7 +399,6 @@ function spawnAndWaitHealthy(
     const args = buildSpawnArgs({
       gguf: modelPaths.gguf,
       mmproj: modelPaths.mmproj,
-      vision: modelPaths.vision,
       ctxSize: modelPaths.ctxSize,
       parallel: modelPaths.parallel,
       gpuLayers: modelPaths.gpuLayers
@@ -611,16 +600,10 @@ function maybeAutoRestart(platform: LlamaPlatform): void {
 }
 
 /** True when `a` (the currently-running/loaded model paths, if any) is the SAME model as `b` (a fresh
- *  start() request) — the switch/no-op decision (F2) hinges on this. */
-/** Does the RUNNING configuration `a` satisfy the REQUEST `b`? MQA-270 (B1): vision is one-way sticky —
- *  a runtime holding the projector satisfies a text request (superset), but a text-only runtime does NOT
- *  satisfy a vision request, which forces the switch path and its restart. Without the asymmetry an
- *  interleaved text/vision session would thrash a 14.6 s reload on every alternation; with it, the
- *  projector loads at most once per runtime lifetime and is only released by the idle stop. This
- *  comparison previously ignored vision entirely, which would have reported "same model" and silently
- *  never restarted for the first screen ask. */
+ *  start() request) — the switch/no-op decision (F2) hinges on this. The projector file is part of the
+ *  path identity and is never passed to llama-server. */
 function samePaths(a: ModelPaths | null, b: ModelPaths): boolean {
-  return !!a && a.gguf === b.gguf && a.mmproj === b.mmproj && (a.vision || !b.vision)
+  return !!a && a.gguf === b.gguf && a.mmproj === b.mmproj
 }
 
 /**

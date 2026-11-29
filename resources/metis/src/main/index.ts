@@ -145,7 +145,7 @@ import {
 import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
-import { NO_SCREEN_TEXT_MESSAGE, visionSwitchAdvice as visionAdviceText } from './vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE, settleScreenAsk } from './features/screen-ocr/empty-screen'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
 import { isBudgetExhausted, resetHeadroom } from './llm/usage-headroom'
@@ -177,7 +177,6 @@ import {
   localBaseReady,
   setLocalModelGate,
   localPrewarmEligible,
-  localVisionPrivacyRequired,
   localPrimaryEligibleFor,
   pickPrimaryProvider,
   allowCrossProviderFailover,
@@ -2449,7 +2448,8 @@ function publicSettings(): PublicSettings {
   const routingLocal = resolveRoutingMode(s) === 'local'
   const localSuggestReady = localReady && (s.localLlm.useFor.suggest || routingLocal)
   const localSummaryReady = localReady && (s.localLlm.useFor.summary || routingLocal)
-  const localVisionReady = localReady && (s.localLlm.useFor.vision || routingLocal)
+  // Screen asks are OCR text. There is no local vision model, so this flag stays false.
+  const localVisionReady = false
   // "Local as safety net" is live: with zero cloud/CLI configured, meeting indexing and — through the
   // absolute floor — asks of ANY mode still run on-device (askStart's fallback seams + brain/ingest.ts's
   // last-resort candidate). Surfaced so renderer readiness gates match what routing will actually do:
@@ -7333,7 +7333,7 @@ function registerIpc(): void {
         speculativeLocalWorkAllowed() &&
         localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady)
       ) {
-        void ensureLocalRuntimeStarted(s.localLlm.modelId, false, speculativeLocalWorkAllowed).catch(
+        void ensureLocalRuntimeStarted(s.localLlm.modelId, speculativeLocalWorkAllowed).catch(
           (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
@@ -7368,7 +7368,6 @@ function registerIpc(): void {
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
       }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
-      let screenTextEmpty = false // the on-device text reader found nothing on a frame a text-only provider was handed
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
       const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
@@ -7376,9 +7375,11 @@ function registerIpc(): void {
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
       if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
-      // A pasted, attached or captured frame is read on device for every provider, then the pixels are dropped.
-      if (req.mode === 'vision' && req.image)
-        screenTextEmpty = !(await ocrCapture.textOnlyAsk(req, s.redactSensitive).then((ok) => (screenGrounded ||= ok)))
+      // A pasted, attached or captured frame is read on device. Pixels never reach a model.
+      if (req.mode === 'vision' && req.image) {
+        screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
+      }
+      if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7387,24 +7388,6 @@ function registerIpc(): void {
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-      // No provider receives image bytes. Failover and the vision-gap copy share this one predicate.
-      const providerVisionOk = (_p: ProviderId): boolean => false
-
-      // MQA-228: advice names only an allowed, ready (connected or funded) vision-capable provider; with none, company AI. See vision-advice.ts.
-      const visionSwitchAdvice = (blocked: ProviderId): string =>
-        visionAdviceText({
-          blocked,
-          candidates: (Object.keys(PROVIDERS) as ProviderId[]).filter(
-            (p) => p !== 'local' && providerVisionOk(p) && (!allowed || allowed.includes(p))
-          ),
-          isReady: (p) =>
-            PROVIDERS[p as ProviderId].kind === 'cli'
-              ? !!s.cliConnected[p as ProviderId]
-              : getApiKey(p as ProviderId).length > 0 || operatorFundedProviders().includes(p as ProviderId),
-          restricted: !!allowed,
-          label: (p) => PROVIDERS[p as ProviderId].label
-        })
-
       // Pick the next eligible keyed provider not yet tried — the waterfall target when the primary (e.g.
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
       // fall over to?" before deciding how long to keep retrying a dead primary.
@@ -7471,7 +7454,6 @@ function registerIpc(): void {
             ((!getApiKey(p) && operatorFundedProviders().includes(p)) ||
               !requiresUserBaseUrl(p) ||
               !!providerBaseUrl(p, s)) &&
-            (req.mode !== 'vision' || providerVisionOk(p)) &&
             // CLI providers (e.g. codex-cli) may have no configured model at all — attempt() below
             // already exempts kind==='cli' from the "no model" ineligibility check (the CLI just uses
             // its own default), so a failover candidate must be exempted the same way or a fully
@@ -7626,8 +7608,7 @@ function registerIpc(): void {
         // failure, not a stream failure.
         const baseURL = providerBaseUrl(provider, s)
         // Métis Local: accept localPrimaryEligibleFor (routingMode-aware) plus the unchanged fallback/floor
-        // nets. Opted-in vision stays local at every tier so prompt complexity cannot silently turn a
-        // screenshot into a cloud upload.
+        // nets. A screen ask is already OCR text in answer mode, so it follows the text route.
         const ineligibleBase =
           provider === 'local'
             ? localPrimaryEligibleFor(req, s, tier, allowed) ||
@@ -7637,9 +7618,7 @@ function registerIpc(): void {
               // offered would be bounced right back with the "uses your cloud provider" message.
               localAnswerFloorEligibleFor(req, s, allowed)
               ? ''
-              : localVisionRequired
-                ? 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI → Local AI to see whether the on-device model is ready.'
-                : 'Métis Local handles live suggestions, summaries and screenshots — this request type uses your cloud provider.'
+              : 'Métis Local handles live suggestions and summaries. This request type uses your cloud provider.'
             : def.kind === 'cli' && !s.cliConnected[provider]
               ? `${def.label} is not connected. Open Settings → CLI Integration to set it up.`
               : viaOperator && !operatorTransport
@@ -7655,22 +7634,12 @@ function registerIpc(): void {
                       // still fail over, rather than letting streamOpenAI's own guard surface it mid-stream.
                       !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
                       ? `No endpoint URL set for ${def.label}. Open Settings → Advanced and add it.`
-                      : req.mode === 'vision' && !providerVisionOk(provider)
-                        ? def.kind === 'cli' && screenTextEmpty
-                          ? NO_SCREEN_TEXT_MESSAGE
-                          : `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
-                        : provider === 'dust' && !s.dustWorkspaceId
+                      : provider === 'dust' && !s.dustWorkspaceId
                           ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
                           : ''
         // A provider known to be capped (usage limit or credit, reset on record) is never asked again until the reset.
         const ineligible = (provider !== 'local' && cappedNotice(provider, def.label)) || ineligibleBase
         if (ineligible) {
-          // Vision turn, but the active provider can't read images (e.g. Dust agents). Transparently fail
-          // over to a configured vision-capable provider (Claude/GPT) so a user who captured their screen
-          // still gets an answer — `failover` only picks a provider that has both a key and a model. Surface
-          // the error only when NO vision-capable provider is set up.
-          const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
-          if (visionGap && failover(attempted.concat(provider), undefined)) return
           if (attempted.length === 0) {
             // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
             // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
@@ -8085,13 +8054,11 @@ function registerIpc(): void {
       // Métis Local outranks cliPrimary (never providerOverride) when eligible: see pickPrimaryProvider. The router
       // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
       const localPrimaryEligible = route.localPrimaryEligible
-      const localVisionRequired = localVisionPrivacyRequired(req, s)
       const primary = pickPrimaryProvider(
         req.providerOverride,
         localPrimaryEligible,
         cliPrimary,
-        routedActive,
-        localVisionRequired
+        routedActive
       )
       // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
       // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip

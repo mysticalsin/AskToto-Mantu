@@ -73,7 +73,9 @@ const out = {}
 await page.evaluate(async () => {
   const s = await window.toto.getSettings()
   for (const k of Object.keys(s.hasKeys)) if (s.hasKeys[k]) await window.toto.clearApiKey(k)
-  await window.toto.setSettings({ localLlm: { ...s.localLlm, useFor: { suggest: false, summary: false, vision: false }, fallback: true } })
+  await window.toto.setSettings({
+    localLlm: { ...s.localLlm, useFor: { suggest: false, summary: false }, fallback: true }
+  })
 })
 
 // ── A) rate-limit → cools with reason 'rate-limit', still answers on-device ──────────────────────────

@@ -8,7 +8,10 @@
 
 **Shipped in working tree — Apple engine behind the `local` provider:**
 - `src/main/llm/fm-runtime.ts` — lifecycle manager for Apple's preinstalled `fm serve` (macOS 27+): free-port spawn, /health poll, 15-min idle-stop, crash budget (2/10min → session fallback), TTL-cached `fm available` probe. `fm serve` verified REAL on this machine (OpenAI-compatible `/v1/chat/completions`, `/v1/models`, `/health`; models `system` + `pcc`) — the plan's §7 "unverified" flag on `fm serve` is resolved.
-- `src/main/llm/local.ts` — engine dispatch: text modes (suggest/summary) auto-route to the Apple engine when live; vision stays on llama-server mmproj until fm image input is E2E-proven; every failure path (wrong OS, no binary, Apple Intelligence off, crash budget, `METIS_DISABLE_APPLE_FM=1`, fm start failure) falls back losslessly to llama-server. Windows/macOS-26 behavior byte-identical.
+- `src/main/llm/local.ts` — engine dispatch: text auto-routes to the Apple engine when live.
+  There is no local vision model. Screen asks are on-device OCR text. Every failure path
+  (wrong OS, no binary, Apple Intelligence off, crash budget, `METIS_DISABLE_APPLE_FM=1`,
+  fm start failure) falls back losslessly to llama-server. Windows and macOS 26 stay the same.
 - `src/main/index.ts` — engine-aware prewarm + `fm serve` teardown on will-quit.
 - Tests: `fm-runtime.test.ts` (incl. self-skipping real-binary integration test that activates once Apple Intelligence is on) + `local.engine.test.ts` (dispatch contract). Full suite 1434/1434 green; `tsc` clean both configs.
 - No UI, no settings schema, no packaging changes; zero new shipped bytes. Routing/privacy/allowlist contracts untouched.
@@ -21,7 +24,8 @@
   - `ocr -` — Vision `VNRecognizeTextRequest` (accurate) over stdin image → JSON lines with confidence + boxes (verified: 191 lines off a real 3600×2338 screenshot).
 - `src/main/mac-helper.ts` — spawn wrappers + pure `buildOcrContext` (reading-order sort, confidence filter, 1.5k cap, text-poor → null).
 - `src/main/foreground-watcher.ts` — darwin producer via the helper; parsing/dedupe/restart-budget shared with the Windows path. Helper missing → inert handle (pre-helper behavior).
-- `src/main/screen-preprocess.ts` — OCR-first hybrid on mac: Vision extract (no model inference, no llama spin-up) when the screen has text; VLM caption fallback otherwise. Windows path byte-identical.
+- `src/main/screen-preprocess.ts` — on-device OCR on both platforms. A blank screen is the
+  canned line. No model caption and no projector.
 - Packaging: `scripts/build-mac-helper.mjs` (incremental swiftc) + `scripts/check-mac-helper.mjs` guard wired into predist/dist:local/release:build:mac/release:mas; `resources/mac-helper` in mac extraResources (mas inherits); binary gitignored; contract test locks all of it.
 - Suite: 1454/1455 (one unrelated brain-test temp-dir flake, passes in isolation), tsc clean.
 
@@ -122,7 +126,7 @@ Note the context-window trade-off: 4k/8k on-device vs llama-server's 32k slots. 
 | | macOS (new) | Windows (unchanged) |
 |---|---|---|
 | Trigger | **Fix the gap:** native `NSWorkspace.didActivateApplication` via helper `/frontmost` SSE (today mac has no trigger — 6 s timer only) | PowerShell `GetForegroundWindow` watcher |
-| Understanding | Two-stage: Vision `RecognizeDocumentsRequest` structured OCR (macOS 26, GA, fast) → AFM caption/reasoning; single multimodal call on macOS 27 (Attachment API) | JPEG → llama-server mmproj caption |
+| Understanding | On-device OCR text. No model receives the image. | On-device OCR text. No model receives the image. |
 | Consumers | Same `currentFreshContext()` cache + `ask:start` injection — no renderer change | Same |
 
 Biggest mac latency/quality win in the plan: event-driven triggers + structured OCR beats a 2-4-sentence VLM caption for "what's on screen".
@@ -130,8 +134,7 @@ Biggest mac latency/quality win in the plan: event-driven triggers + structured 
 ### 5.3 Vision ask (`mode:'vision'`, screenshot Q&A)
 | | macOS (new) | Windows (unchanged) |
 |---|---|---|
-| Private path | AFM image input (macOS 27) through the already-scaffolded `visionEvidence` contract — its `capabilities: ['caption','text','ocr','regions']` and `regions[].box` map 1:1 onto Vision/AFM output | Qwen mmproj (local) |
-| Non-private path | Cloud providers (unchanged) | Cloud providers (unchanged) |
+| Screen ask | On-device OCR text, then the text provider. No image is attached. | Same. |
 
 ### 5.4 Recall / semantic memory (`recall.ts` — today keyword-only, both platforms)
 | | macOS | Windows |
