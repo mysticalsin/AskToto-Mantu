@@ -176,7 +176,7 @@ const controlFacts = (page) =>
       const r = el.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
     }
-    const stop = first('button[aria-label="Stop and end meeting"]')
+    const stop = first('button[aria-label="End meeting & get summary"]')
     const start = first('button[aria-label="Start listening"]')
     return {
       kind: stop ? 'stop' : start ? 'start' : null,
