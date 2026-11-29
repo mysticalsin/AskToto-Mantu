@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 
@@ -20,6 +21,427 @@ export async function traceLoop<T>(label: string, body: () => Promise<T>): Promi
   }
 }
 
+interface Remembered {
+  pieces: readonly string[]
+  offsets: number[]
+}
+
+const piecesOf = new WeakMap<string, Remembered>()
+
+function pieceTotal(rem: Remembered): number {
+  const last = rem.pieces.length - 1
+  return rem.offsets[last] + rem.pieces[last].length
+}
+
+/** Flat pieces that concatenate to `text`. Reading the rope itself flattens every byte in one turn. */
+export function flatPieces(text: string): readonly string[] | undefined {
+  const rem = piecesOf.get(text)
+  if (!rem) return undefined
+  return pieceTotal(rem) === text.length ? rem.pieces : undefined
+}
+
+export function hasPieces(text: string): boolean {
+  return flatPieces(text) !== undefined
+}
+
+/** Remember pieces that concatenate to `text`. Nested remembered ropes are expanded. */
+export function rememberPieces(text: string, parts: readonly string[]): void {
+  const flat: string[] = []
+  for (const part of parts) {
+    if (part.length === 0) continue
+    const nested = flatPieces(part)
+    if (nested) for (const piece of nested) if (piece.length > 0) flat.push(piece)
+    else flat.push(part)
+  }
+  if (flat.length <= 1) return
+  let size = 0
+  const offsets = new Array<number>(flat.length)
+  for (let index = 0; index < flat.length; index++) {
+    offsets[index] = size
+    size += flat[index].length
+  }
+  if (size !== text.length) return
+  piecesOf.set(text, { pieces: flat, offsets })
+}
+
+function locate(rem: Remembered, index: number): number {
+  let lo = 0
+  let hi = rem.pieces.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (rem.offsets[mid] <= index) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+
+function subpieces(text: string, start: number, end: number): string[] | undefined {
+  const rem = piecesOf.get(text)
+  if (!rem || pieceTotal(rem) !== text.length) return undefined
+  if (end <= start) return []
+  const out: string[] = []
+  let offset = 0
+  for (const piece of rem.pieces) {
+    const next = offset + piece.length
+    if (next > start && offset < end) {
+      const from = Math.max(0, start - offset)
+      const to = Math.min(piece.length, end - offset)
+      out.push(from === 0 && to === piece.length ? piece : piece.slice(from, to))
+    }
+    offset = next
+    if (offset >= end) break
+  }
+  return out
+}
+
+/** Copy of [start, end) taken from flat pieces. Undefined when `text` is not a remembered rope. */
+export function pieceSpan(text: string, start: number, end = text.length): string | undefined {
+  const parts = subpieces(text, start, end)
+  if (!parts) return undefined
+  let out = ''
+  for (const part of parts) out += part
+  return out
+}
+
+export function pieceRopeSync(text: string, start: number, end = text.length): string | undefined {
+  const parts = subpieces(text, start, end)
+  if (!parts) return undefined
+  let out = ''
+  for (const part of parts) out += part
+  rememberPieces(out, parts)
+  return out
+}
+
+export async function pieceRope(text: string, start: number, end = text.length): Promise<string | undefined> {
+  const parts = subpieces(text, start, end)
+  if (!parts) return undefined
+  return joinTextOffLoop(parts)
+}
+
+export async function joinTextOffLoop(parts: string[]): Promise<string> {
+  // Append each piece. Slicing a long rope flattens all of it, which is the stall this avoids.
+  let out = ''
+  const recorded: string[] = []
+  for (let index = 0; index < parts.length; index++) {
+    const piece = parts[index]
+    if (piece.length === 0) continue
+    recorded.push(piece)
+    out += piece
+    if (piece.length > 4_096 || index % 24 === 23) await yieldNow()
+  }
+  rememberPieces(out, recorded)
+  return out
+}
+
+export function includesRemembered(text: string, needle: string): boolean | undefined {
+  const pieces = flatPieces(text)
+  if (!pieces) return undefined
+  if (needle.length === 0) return true
+  const overlap = Math.max(0, needle.length - 1)
+  let carry = ''
+  for (const piece of pieces) {
+    if (piece.includes(needle)) return true
+    if (carry.length > 0 && (carry + piece.slice(0, overlap)).includes(needle)) return true
+    carry = overlap === 0 ? '' : piece.slice(-overlap)
+  }
+  return false
+}
+
+export function includesText(text: string, needle: string): boolean {
+  const known = includesRemembered(text, needle)
+  return known === undefined ? text.includes(needle) : known
+}
+
+export function findInPieces(text: string, needle: string, from = 0): number | undefined {
+  const rem = piecesOf.get(text)
+  if (!rem || pieceTotal(rem) !== text.length) return undefined
+  if (needle.length === 0) return from
+  const overlap = Math.max(0, needle.length - 1)
+  let carry = ''
+  let carryAt = 0
+  for (let index = 0; index < rem.pieces.length; index++) {
+    const piece = rem.pieces[index]
+    const origin = rem.offsets[index]
+    if (origin + piece.length > from) {
+      const local = piece.indexOf(needle, Math.max(0, from - origin))
+      if (local >= 0) return origin + local
+    }
+    if (carry.length > 0) {
+      const at = (carry + piece.slice(0, overlap)).indexOf(needle)
+      if (at >= 0 && carryAt + at >= from) return carryAt + at
+    }
+    carry = overlap === 0 ? '' : piece.slice(-overlap)
+    carryAt = origin + piece.length - carry.length
+  }
+  return -1
+}
+
+export async function byteLengthRemembered(text: string): Promise<number | undefined> {
+  return byteLengthRange(text, 0, text.length)
+}
+
+export async function byteLengthRange(text: string, start: number, end: number): Promise<number | undefined> {
+  const pieces = flatPieces(text)
+  if (!pieces) return undefined
+  const rem = piecesOf.get(text)!
+  let size = 0
+  for (let index = 0; index < pieces.length; index++) {
+    const origin = rem.offsets[index]
+    const piece = pieces[index]
+    const next = origin + piece.length
+    if (next > start && origin < end) {
+      const from = Math.max(0, start - origin)
+      const to = Math.min(piece.length, end - origin)
+      size += Buffer.byteLength(from === 0 && to === piece.length ? piece : piece.slice(from, to), 'utf8')
+    }
+    if (origin >= end) break
+    if (index % 32 === 31) await yieldNow()
+  }
+  return size
+}
+
+export async function hashRemembered(text: string): Promise<string | undefined> {
+  const pieces = flatPieces(text)
+  if (!pieces) return undefined
+  const digest = createHash('sha256')
+  for (let index = 0; index < pieces.length; index++) {
+    digest.update(pieces[index])
+    if (index % 32 === 31) await yieldNow()
+  }
+  return digest.digest('hex')
+}
+
+export async function sameRemembered(left: string, right: string): Promise<boolean | undefined> {
+  const a = flatPieces(left)
+  const b = flatPieces(right)
+  if (!a || !b) return undefined
+  if (left.length !== right.length) return false
+  let ia = 0
+  let ib = 0
+  let oa = 0
+  let ob = 0
+  let steps = 0
+  while (ia < a.length && ib < b.length) {
+    const n = Math.min(a[ia].length - oa, b[ib].length - ob)
+    if (a[ia].slice(oa, oa + n) !== b[ib].slice(ob, ob + n)) return false
+    oa += n
+    ob += n
+    if (oa === a[ia].length) {
+      ia++
+      oa = 0
+    }
+    if (ob === b[ib].length) {
+      ib++
+      ob = 0
+    }
+    if (++steps % 32 === 0) await yieldNow()
+  }
+  return ia === a.length && ib === b.length
+}
+
+const MARKER_TAIL = 64
+
+/** Same count as a full-text scan for speech-marker comments, without flattening a remembered rope. */
+export async function countSpeechMarkers(text: string): Promise<number | undefined> {
+  const pieces = flatPieces(text)
+  if (!pieces) return undefined
+  const needle = /<!--\s*\/?metis-speech-/g
+  let count = 0
+  let prev = ''
+  for (let index = 0; index < pieces.length; index++) {
+    const piece = pieces[index]
+    const chunk = prev + piece
+    needle.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = needle.exec(chunk))) {
+      if (match.index + match[0].length > prev.length) count++
+      if (needle.lastIndex === match.index) needle.lastIndex++
+    }
+    prev = chunk.slice(-MARKER_TAIL)
+    if (index % 24 === 23) await yieldNow()
+  }
+  return count
+}
+
+const TRANSCRIPT_BEGIN = '<!-- metis-speech-transcript:v1 -->'
+const TRANSCRIPT_END = '<!-- /metis-speech-transcript -->'
+
+/** Drops the owned transcript markers when each marker and its adjacent newline is its own piece. */
+export function stripSpeechTranscriptMarkers(text: string): string | undefined {
+  const pieces = flatPieces(text)
+  if (!pieces) return undefined
+  const kept: string[] = []
+  let removed = 0
+  for (let index = 0; index < pieces.length; index++) {
+    const piece = pieces[index]
+    if (piece === TRANSCRIPT_BEGIN && pieces[index + 1] === '\n') {
+      removed++
+      index++
+      continue
+    }
+    if (piece === '\n' && pieces[index + 1] === TRANSCRIPT_END) {
+      removed++
+      index++
+      continue
+    }
+    kept.push(piece)
+  }
+  if (removed !== 2) return undefined
+  let out = ''
+  for (const piece of kept) out += piece
+  rememberPieces(out, kept)
+  return out
+}
+
+/** Char access over remembered pieces. The window stays small, so a long meeting is never flattened. */
+class PieceWindow {
+  private buf = ''
+  private origin = 0
+  private nextPiece = 0
+  constructor(
+    private rem: Remembered,
+    readonly length: number
+  ) {}
+  private ensure(index: number): void {
+    if (index < this.origin || (this.buf.length === 0 && index > 0)) {
+      this.nextPiece = locate(this.rem, Math.max(0, index))
+      this.origin = this.rem.offsets[this.nextPiece] ?? 0
+      this.buf = ''
+    }
+    while (this.origin + this.buf.length <= index && this.nextPiece < this.rem.pieces.length) {
+      this.buf += this.rem.pieces[this.nextPiece++]
+      if (this.buf.length > 48_000 && index - this.origin > 24_000) {
+        const drop = index - this.origin - 2_048
+        this.buf = this.buf.slice(drop)
+        this.origin += drop
+      }
+    }
+  }
+  at(index: number): string {
+    this.ensure(index)
+    return this.buf[index - this.origin] ?? ''
+  }
+  code(index: number): number {
+    const char = this.at(index)
+    return char ? char.charCodeAt(0) : 0
+  }
+}
+
+function scanPieceValue(chars: PieceWindow, text: string, start: number): number {
+  let index = start
+  while (index < chars.length && chars.code(index) <= 32) index++
+  const head = chars.at(index)
+  if (head === '"') {
+    index++
+    while (index < chars.length) {
+      if (chars.at(index) === '\\') {
+        index += 2
+        continue
+      }
+      if (chars.at(index) === '"') return index + 1
+      index++
+    }
+    throw new Error('string')
+  }
+  if (head === '{' || head === '[') {
+    const open = head
+    const close = head === '{' ? '}' : ']'
+    let depth = 0
+    let inString = false
+    for (; index < chars.length; index++) {
+      const char = chars.at(index)
+      if (inString) {
+        if (char === '\\') {
+          index++
+          continue
+        }
+        if (char === '"') inString = false
+        continue
+      }
+      if (char === '"') {
+        inString = true
+        continue
+      }
+      if (char === open) depth++
+      else if (char === close) {
+        depth--
+        if (depth === 0) return index + 1
+      }
+    }
+    throw new Error('nest')
+  }
+  const literal = pieceSpan(text, index, Math.min(chars.length, index + 32)) ?? ''
+  const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|^true|^false|^null/.exec(literal)
+  if (!match) throw new Error('literal')
+  return index + match[0].length
+}
+
+/**
+ * Same object as parsing the payload string. Character reads stay on the flat pieces, so the
+ * joined meeting is never flattened. Undefined when `text` has no remembered pieces.
+ */
+export async function parsePiecesPayload(
+  text: string,
+  start: number,
+  end: number
+): Promise<Record<string, unknown> | undefined> {
+  const rem = piecesOf.get(text)
+  if (!rem || pieceTotal(rem) !== text.length || end < start) return undefined
+  const chars = new PieceWindow(rem, text.length)
+  const skip = (index: number): number => {
+    while (index < text.length && chars.code(index) <= 32) index++
+    return index
+  }
+  try {
+    let index = skip(start)
+    if (chars.at(index) !== '{') return undefined
+    index++
+    const result: Record<string, unknown> = {}
+    index = skip(index)
+    if (chars.at(index) === '}') return result
+    for (;;) {
+      const keyEnd = scanPieceValue(chars, text, index)
+      const key = JSON.parse(pieceSpan(text, skip(index), keyEnd) ?? '') as string
+      index = skip(keyEnd)
+      if (chars.at(index) !== ':') return undefined
+      index = skip(index + 1)
+      if (key === 'lines' && chars.at(index) === '[') {
+        index = skip(index + 1)
+        const lines: unknown[] = []
+        if (chars.at(index) !== ']') {
+          for (;;) {
+            const valueEnd = scanPieceValue(chars, text, index)
+            lines.push(JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? ''))
+            index = skip(valueEnd)
+            if (lines.length % 8 === 0) await yieldNow()
+            if (chars.at(index) === ',') {
+              index = skip(index + 1)
+              continue
+            }
+            if (chars.at(index) === ']') break
+            return undefined
+          }
+        }
+        result.lines = lines
+        index = index + 1
+      } else {
+        const valueEnd = scanPieceValue(chars, text, index)
+        result[key] = JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? '')
+        index = valueEnd
+      }
+      index = skip(index)
+      if (chars.at(index) === ',') {
+        index = skip(index + 1)
+        continue
+      }
+      if (chars.at(index) === '}') return result
+      return undefined
+    }
+  } catch {
+    return undefined
+  }
+}
+
 function textEnd(text: string, start: number): number {
   let end = Math.min(text.length, start + CHUNK)
   if (end < text.length && end > start) {
@@ -37,18 +459,35 @@ function byteEnd(bytes: Uint8Array, start: number): number {
   return end
 }
 
-export async function joinTextOffLoop(parts: string[]): Promise<string> {
-  // Append each piece. Slicing a long rope flattens all of it, which is the stall this avoids.
-  let out = ''
-  for (let index = 0; index < parts.length; index++) {
-    out += parts[index]
-    if (parts[index].length > 4_096 || index % 24 === 23) await yieldNow()
+async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
+  const parts: Buffer[] = []
+  for (let index = 0; index < pieces.length; index++) {
+    const piece = pieces[index]
+    if (piece.length <= CHUNK) parts.push(Buffer.from(piece, 'utf8'))
+    else {
+      for (let cursor = 0; cursor < piece.length; ) {
+        const end = textEnd(piece, cursor)
+        parts.push(Buffer.from(piece.slice(cursor, end), 'utf8'))
+        cursor = end
+        await yieldNow()
+      }
+    }
+    if (index % 8 === 7) await yieldNow()
   }
-  return out
+  const data = Buffer.allocUnsafe(parts.reduce((sum, part) => sum + part.length, 0))
+  let offset = 0
+  for (let index = 0; index < parts.length; index++) {
+    parts[index].copy(data, offset)
+    offset += parts[index].length
+    if (index % 8 === 7) await yieldNow()
+  }
+  return data
 }
 
 /** Same bytes as `Buffer.from(content, 'utf8')`. A long meeting returns between slices. */
 export async function utf8Buffer(content: string): Promise<Buffer> {
+  const pieces = flatPieces(content)
+  if (pieces) return bufferFromPieces(pieces)
   if (content.length <= CHUNK) return Buffer.from(content, 'utf8')
   const parts: Buffer[] = []
   for (let index = 0; index < content.length; ) {

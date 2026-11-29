@@ -25,6 +25,7 @@ import {
 } from './infra/process/meeting-speech-host'
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
+import { byteLengthRange, findInPieces, includesText } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
 import { readSavedMeeting } from './history-actions'
@@ -142,6 +143,8 @@ async function sameLines(actual: TranscriptLine[], expected: TranscriptLine[]): 
 }
 
 async function measuredBytes(text: string, start = 0, end = text.length): Promise<number> {
+  const known = await byteLengthRange(text, start, end)
+  if (known !== undefined) return known
   let size = 0
   for (let index = start; index < end; ) {
     let piece = Math.min(end, index + 8_192)
@@ -158,6 +161,8 @@ async function measuredBytes(text: string, start = 0, end = text.length): Promis
 }
 
 async function markerAt(text: string, marker: string, from = 0): Promise<number> {
+  const known = findInPieces(text, marker, from)
+  if (known !== undefined) return known
   for (let index = from; index < text.length; index += 8_192) {
     const found = text.slice(index, Math.min(text.length, index + 8_192 + marker.length)).indexOf(marker)
     if (found >= 0) return index + found
@@ -295,7 +300,7 @@ describe('actual declared speech persistence resource measurements', () => {
       const internalDocument = decodedDocument.ok ? decodedDocument.text : ''
       const publicReopen = await readSavedMeeting(folder, basename(file))
       mark('reopen')
-      expect(publicReopen).toContain('## Full transcript')
+      expect(includesText(publicReopen, '## Full transcript')).toBe(true)
       const decryptReadMs = performance.now() - decryptStart
       const recallStart = performance.now()
       const recalled = await recallRead(basename(file))

@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { traceLoop, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
+import { includesText, traceLoop, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -484,15 +484,15 @@ export async function writeSaved(
   encrypt: boolean,
   beforeReplace?: () => void
 ): Promise<void> {
-  let data: Buffer = await traceLoop('utf8-buffer', () => utf8Buffer(content))
-  if (encrypt) {
-    // encryptEnvelopeV2 always produces an ATKENC2-marked encrypted envelope — safeStorage path
-    // when the keychain is available, AES-GCM file-backend path otherwise. Any error propagates
-    // to the caller (fail-closed): plaintext is never silently written when encryption is on.
-    data = content.includes('<!-- metis-speech-provenance:v1 -->')
-      ? await traceLoop('encrypt', () => encryptSpeechEnvelopeV2(content))
-      : encryptEnvelopeV2(content)
-  }
+  // Speech envelopes are sealed from the remembered pieces. includes() would flatten the whole meeting.
+  const speech = includesText(content, '<!-- metis-speech-provenance:v1 -->')
+  let data: Buffer =
+    !encrypt
+      ? await traceLoop('utf8-buffer', () => utf8Buffer(content))
+      : speech
+        ? await traceLoop('encrypt', () => encryptSpeechEnvelopeV2(content))
+        : encryptEnvelopeV2(content)
+  // Plaintext is never written when encryption was requested: encrypt throws instead of falling open.
   await traceLoop('atomic', () => atomicSavedWrite(file, data, beforeReplace))
 }
 

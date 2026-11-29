@@ -3,6 +3,7 @@
 // the delimiter grammar: a divergent parser that only knows LF sees no block in a CRLF file, and a
 // confidentiality check built on it fails open. scripts/check-architecture.mjs (FF-15) rejects any other
 // frontmatter-delimiter regex under src/main.
+import { hasPieces, pieceRopeSync, pieceSpan } from '../../infra/storage/utf8-off-loop'
 
 /** A well-formed double-quoted YAML scalar, capturing its body: the shape every title/mode value is
  *  written in (see saveMeeting's frontmatter block in transcripts.ts). */
@@ -28,6 +29,18 @@ export interface MeetingDocument {
 /** Splits a meeting file into frontmatter lines and body. Null when there is no complete leading block —
  *  a missing block and an unclosed one are indistinguishable to callers, and both must fail closed. */
 export function parse(text: string): MeetingDocument | null {
+  if (hasPieces(text)) {
+    const head = pieceSpan(text, 0, Math.min(text.length, 65_536))
+    const remembered = head ? FRONTMATTER.exec(head) : null
+    if (remembered?.index === 0) {
+      const body = pieceRopeSync(text, remembered[0].length) ?? text.slice(remembered[0].length)
+      return {
+        lines: remembered[2].split(/\r?\n/),
+        eol: remembered[1] === '\r\n' ? '\r\n' : '\n',
+        body
+      }
+    }
+  }
   const m = FRONTMATTER.exec(text)
   if (!m) return null
   return { lines: m[2].split(/\r?\n/), eol: m[1] === '\r\n' ? '\r\n' : '\n', body: text.slice(m[0].length) }

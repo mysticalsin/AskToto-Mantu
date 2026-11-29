@@ -18,6 +18,7 @@ import {
 } from './features/meetings/speech-provenance'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
+import { byteLengthRemembered, flatPieces, rememberPieces } from './infra/storage/utf8-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -342,6 +343,8 @@ function yieldNow(): Promise<void> {
 }
 
 async function byteLengthOffLoop(text: string): Promise<number> {
+  const known = await byteLengthRemembered(text)
+  if (known !== undefined) return known
   let size = 0
   for (let index = 0; index < text.length; ) {
     let end = Math.min(text.length, index + 8_192)
@@ -396,6 +399,7 @@ async function joinStrings(parts: string[]): Promise<string> {
     out += parts[index]
     if (parts[index].length > 4_096 || index % 24 === 23) await yieldNow()
   }
+  rememberPieces(out, parts)
   return out
 }
 
@@ -437,9 +441,11 @@ async function sealEnvelopeOffLoop(
 ): Promise<Uint8Array> {
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const parts: Buffer[] = []
-  for (let index = 0; index < content.length; index += 32_768) {
-    parts.push(cipher.update(content.slice(index, index + 32_768), 'utf8'))
-    await yieldNow()
+  for (const block of flatPieces(content) ?? [content]) {
+    for (let index = 0; index < block.length; index += 32_768) {
+      parts.push(cipher.update(block.slice(index, index + 32_768), 'utf8'))
+      await yieldNow()
+    }
   }
   parts.push(cipher.final())
   const ciphertext = await concatBuffers(parts)
@@ -737,7 +743,7 @@ export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<
           await yieldNow()
         }
         const value = await joinStrings(plainPartsText)
-        if (Buffer.byteLength(value, 'utf8') > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
+        if ((await byteLengthOffLoop(value)) > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
         return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }
       } finally {
         input.contentKey.fill(0)
