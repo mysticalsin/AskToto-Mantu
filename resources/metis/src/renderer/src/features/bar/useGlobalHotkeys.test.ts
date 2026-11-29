@@ -385,6 +385,20 @@ describe('useGlobalHotkeys', () => {
     expect(blankPersist).toHaveBeenCalledOnce()
   })
 
+  it('opens history from the home shortcut and stays closed until onboarding is done', () => {
+    const setView = vi.fn()
+    const setCollapsed = vi.fn()
+    const ready = mount({ setView, setCollapsed })
+    ready.handlersRef.current('home')
+    expect(setView).toHaveBeenCalledWith('history')
+    expect(setCollapsed).toHaveBeenCalledWith(false)
+
+    setView.mockClear()
+    const early = mount({ settings: { onboardingDone: false, microsoftAuth: 'skipped' }, setView })
+    early.handlersRef.current('home')
+    expect(setView).not.toHaveBeenCalled()
+  })
+
   it('acks quit-flush when the save rejects with a non-Error, and ignores an unknown action', async () => {
     const failing = vi.fn(async () => {
       throw 'disk full'

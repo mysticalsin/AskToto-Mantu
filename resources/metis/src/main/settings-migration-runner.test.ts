@@ -212,7 +212,7 @@ describe('migrateSettingsFile', () => {
     }
     writeFileSync(path, enc(stored))
     const result = await run({ plan: undefined })
-    expect(result).toMatchObject({ status: 'migrated', from: 3, to: 7 })
+    expect(result).toMatchObject({ status: 'migrated', from: 3, to: 8 })
     const migrated = dec(readFileSync(path))
     expect(migrated.cloudSttProvider).toBe('unconfigured')
     expect(Object.hasOwn(migrated, 'cloudSttProvider')).toBe(true)
@@ -221,9 +221,9 @@ describe('migrateSettingsFile', () => {
     expect(migrated.inputDeviceLabel).toBe('Built-in Microphone')
     expect(migrated.temperature).toBe(0.41)
     expect(migrated.asrEngine).toBe('parakeet')
-    expect(migrated[SETTINGS_VERSION_KEY]).toBe(7)
+    expect(migrated[SETTINGS_VERSION_KEY]).toBe(8)
     const logged = [...log.info.mock.calls, ...log.warn.mock.calls].map((call) => String(call[0]))
-    expect(logged.some((message) => message.includes('v3 -> v7'))).toBe(true)
+    expect(logged.some((message) => message.includes('v3 -> v8'))).toBe(true)
     for (const message of logged) {
       expect(message).not.toContain('soniox')
       expect(message).not.toContain('SWD')
@@ -341,14 +341,14 @@ describe('migrateSettingsFile', () => {
       })
     )
     const result = await run({ plan: undefined })
-    expect(result).toMatchObject({ status: 'migrated', from: 5, to: 7 })
+    expect(result).toMatchObject({ status: 'migrated', from: 5, to: 8 })
     const migrated = dec(readFileSync(path))
     expect(migrated.cloudSttProvider).toBe('unconfigured')
     expect(migrated.teamsChatNotice).toBe(false)
     expect(migrated.teamsChatNoticeSetByUser).toBe(true)
     expect(migrated.micDeviceId).toBe(windowsMic)
     expect(migrated.temperature).toBe(0.41)
-    expect(migrated[SETTINGS_VERSION_KEY]).toBe(7)
+    expect(migrated[SETTINGS_VERSION_KEY]).toBe(8)
     expect(await run({ plan: undefined })).toEqual({ status: 'current' })
   })
 
@@ -367,7 +367,7 @@ describe('migrateSettingsFile', () => {
 
   it('port-edge: a current file stays byte for byte even when it still names the provider', async () => {
     const original = enc({
-      [SETTINGS_VERSION_KEY]: 7,
+      [SETTINGS_VERSION_KEY]: 8,
       cloudSttProvider: 'soniox',
       micDeviceId: 'Built-in Microphone',
       temperature: 0.41
