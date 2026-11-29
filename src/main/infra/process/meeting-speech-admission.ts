@@ -1,5 +1,6 @@
 import { setImmediate } from 'node:timers'
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
+import { flatPieces } from '../storage/utf8-off-loop'
 import type { MeetingSpeechOperation } from './meeting-speech-protocol'
 
 /** Characters measured, copied or joined before the event loop gets another turn. */
@@ -33,7 +34,8 @@ async function joinParts(parts: string[]): Promise<string> {
 }
 
 async function cloneString(text: string): Promise<string> {
-  if (text.length <= CHUNK) return text
+  // A remembered rope shares its immutable pieces. Slicing it would flatten every byte in one turn.
+  if (flatPieces(text) || text.length <= CHUNK) return text
   const parts: string[] = []
   for (let index = 0; index < text.length; ) {
     const end = sliceEnd(text, index)
@@ -42,6 +44,13 @@ async function cloneString(text: string): Promise<string> {
     await yieldNow()
   }
   return joinParts(parts)
+}
+
+class PieceByteCursor {
+  constructor(
+    readonly pieces: readonly string[],
+    readonly index: number
+  ) {}
 }
 
 interface EstimateState {
@@ -83,13 +92,23 @@ function estimateSteps(state: EstimateState, maxSteps: number): void {
       return
     }
     if (typeof value === 'string') {
-      if (value.length > CHUNK) {
+      const pieces = value.length > CHUNK ? flatPieces(value) : undefined
+      if (pieces) {
+        // Byte length of the flat pieces. Slicing the rope would flatten the whole meeting.
+        state.stack.push({ value: new PieceByteCursor(pieces, 0), depth })
+        state.nodes--
+      } else if (value.length > CHUNK) {
         const end = sliceEnd(value, 0)
         state.stack.push({ value: value.slice(end), depth })
         // The remainder is the same string, not another JSON node.
         state.nodes--
         state.size += Buffer.byteLength(value.slice(0, end), 'utf8')
       } else state.size += Buffer.byteLength(value, 'utf8') + 2
+    } else if (value instanceof PieceByteCursor) {
+      const end = Math.min(value.pieces.length, value.index + 32)
+      for (let index = value.index; index < end; index++) state.size += Buffer.byteLength(value.pieces[index], 'utf8')
+      if (end < value.pieces.length) state.stack.push({ value: new PieceByteCursor(value.pieces, end), depth })
+      state.nodes--
     } else if (typeof value === 'number') state.size += Number.isFinite(value) ? String(value).length : state.limit + 1
     else if (typeof value === 'boolean') state.size += value ? 4 : 5
     else if (value === null) state.size += 4
