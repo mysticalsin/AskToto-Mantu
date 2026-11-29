@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -46,6 +46,11 @@ export function CoachEdge(): JSX.Element | null {
   const timers = useRef<Partial<Record<TimerKey, number>>>({})
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const tabRef = useRef<HTMLButtonElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const keyboard = useRef(false)
+  const returnFocus = useRef(false)
+  const wasOpen = useRef(false)
   const lastRaw = useRef<number | null>(null)
   const lastSent = useRef<number | null>(null)
   const frame = useRef(0)
@@ -71,6 +76,8 @@ export function CoachEdge(): JSX.Element | null {
         lastSent.current = null
         lastRaw.current = null
         void window.toto.coachEdge.shut()
+        // A focus-loss close never passes pointer-leave, so release the pointer when the panel is actually shut.
+        void window.toto.coachEdge.hit?.(false)
         return
       case 'hold-on':
         act('hover-pause')
@@ -131,6 +138,43 @@ export function CoachEdge(): JSX.Element | null {
     commit(event)
   }
   dispatchRef.current = dispatch
+
+  const dismiss = (): void => {
+    commit({ type: 'focus-out' })
+    commit({ type: 'pointer-leave' })
+    commit({ type: 'grace-elapsed' })
+    commit({ type: 'first-open-elapsed' })
+    if (machineRef.current.phase === 'closing') commit({ type: 'exit-done' })
+    if (machineRef.current.phase === 'shut') void window.toto.coachEdge.hit?.(false)
+  }
+  const dismissRef = useRef(dismiss)
+  dismissRef.current = dismiss
+  const revealed = machine.view !== null && machine.phase !== 'shut'
+  useEffect(() => {
+    if (revealed) {
+      if (keyboard.current) {
+        keyboard.current = false
+        returnFocus.current = true
+        focusFirstControl(panelRef.current)
+      }
+    } else if (wasOpen.current && returnFocus.current) {
+      returnFocus.current = false
+      tabRef.current?.focus()
+    }
+    wasOpen.current = revealed
+  }, [revealed])
+  useEffect(() => {
+    if (!revealed || machine.view?.consentNeeded) return
+    if (typeof window.addEventListener !== 'function') return
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      returnFocus.current = true
+      dismissRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [revealed, machine.view?.consentNeeded])
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
@@ -242,22 +286,57 @@ export function CoachEdge(): JSX.Element | null {
       hasUnreadCue={machine.hasUnreadCue}
       rootRef={rootRef}
       surfaceRef={surfaceRef}
+      tabRef={tabRef}
+      panelRef={panelRef}
       onEnter={() => {
-        void window.toto.coachEdge.hit(true)
+        void window.toto.coachEdge.hit?.(true)
         dispatch({ type: 'pointer-enter' })
       }}
       onLeave={() => {
-        void window.toto.coachEdge.hit(false)
+        void window.toto.coachEdge.hit?.(false)
         dispatch({ type: 'pointer-leave' })
       }}
+      onTabKey={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        keyboard.current = true
+        void window.toto.coachEdge.hit?.(true)
+        dispatch({ type: 'focus-in' })
+      }}
       onFocus={() => dispatch({ type: 'focus-in' })}
-      onBlur={() => dispatch({ type: 'focus-out' })}
+      onBlur={() => {
+        // A blur while the panel is up is the user leaving. Escape already shut, so that blur must still return focus.
+        if (machineRef.current.phase !== 'shut') returnFocus.current = false
+        dispatch({ type: 'focus-out' })
+      }}
+      onEscape={() => {
+        returnFocus.current = true
+        dismiss()
+      }}
       onAnimationEnd={(name) => {
         if (name.includes('coach-edge-in')) dispatch({ type: 'enter-done' })
         else if (name.includes('coach-edge-out')) dispatch({ type: 'exit-done' })
       }}
     />
   )
+}
+
+const PANEL_FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+
+function focusFirstControl(root: HTMLElement | null): void {
+  if (!root) return
+  const nodes = root.querySelectorAll<HTMLElement>(PANEL_FOCUSABLE)
+  for (const node of nodes) {
+    const hidden = node.getAttribute('aria-hidden') === 'true' || node.getAttribute('aria-disabled') === 'true'
+    if (hidden || node.hasAttribute('disabled') || node.hasAttribute('hidden')) continue
+    node.focus()
+    return
+  }
+  root.focus()
+}
+
+function isCoachTab(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.getAttribute('data-coach-affordance') === 'right'
 }
 
 /** What the edge window draws: the resting pill while shut, the coach panel while it opens, shows, or closes. */
@@ -269,10 +348,14 @@ export function CoachEdgeSurface({
   hasUnreadCue = false,
   rootRef,
   surfaceRef,
+  tabRef,
+  panelRef,
   onEnter,
   onLeave,
+  onTabKey,
   onFocus,
   onBlur,
+  onEscape,
   onAnimationEnd
 }: {
   view: CoachEdgeView
@@ -282,10 +365,15 @@ export function CoachEdgeSurface({
   hasUnreadCue?: boolean
   rootRef?: Ref<HTMLDivElement>
   surfaceRef?: Ref<HTMLDivElement>
+  tabRef?: Ref<HTMLButtonElement>
+  panelRef?: Ref<HTMLDivElement>
   onEnter(): void
   onLeave(): void
+  onTabKey?(event: KeyboardEvent<HTMLButtonElement>): void
   onFocus?(): void
   onBlur?(): void
+  /** Escape while the panel is open and no consent question is showing. */
+  onEscape?(): void
   onAnimationEnd?(name: string): void
 }): JSX.Element {
   const open = phase !== 'shut'
@@ -299,16 +387,28 @@ export function CoachEdgeSurface({
       data-coach-open={open ? 'true' : 'false'}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
-      onFocus={onFocus}
+      onFocus={(event) => {
+        if (isCoachTab(event.target)) return
+        onFocus?.()
+      }}
       onBlur={(event) => {
         const next = event.relatedTarget
         if (next instanceof Node && event.currentTarget.contains(next)) return
         onBlur?.()
       }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !open || view.consentNeeded) return
+        event.preventDefault()
+        event.stopPropagation()
+        onEscape?.()
+      }}
     >
       {open ? (
         <div
+          ref={panelRef}
           className={`coach-edge__panel coach-edge__panel--${phase}`}
+          data-coach-panel=""
+          tabIndex={-1}
           onAnimationEnd={(event) => {
             if (event.target !== event.currentTarget) return
             onAnimationEnd?.(event.animationName)
@@ -326,18 +426,18 @@ export function CoachEdgeSurface({
               listening={view.listening}
               stopping={view.stopping}
               minimized={false}
-              contentProtection={view.contentProtection}
-              onOpenPrivacySettings={() => act('hide-it')}
             />
           </div>
         </div>
       ) : (
         <button
+          ref={tabRef}
           type="button"
           className="coach-edge__tab"
           aria-label="Show the coach"
           data-coach-affordance="right"
           onClick={onEnter}
+          onKeyDown={onTabKey}
         >
           <span
             className="coach-edge__pill"

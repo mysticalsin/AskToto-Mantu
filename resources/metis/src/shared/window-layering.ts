@@ -7,10 +7,11 @@
  * src/main/window-layering.contract.test.ts holds the real `new BrowserWindow` creation sites to it, so a window
  * added later cannot appear without a decision here.
  *
- * Policy: every window that reaches the screen follows the one `contentProtection` setting. That setting
- * defaults OFF, so onboarding and the bar stay in a screen share until the user turns the eye on. With it
- * on, Métis's own UI is excluded from other apps' capture, from its own screen asks and from screen recordings.
- * With the user's setting OFF the window is capturable on purpose. Hidden worker windows are never composited.
+ * Policy: a window on screen follows the one `contentProtection` setting, unless its row says `always`.
+ * That setting defaults OFF, so onboarding and the bar stay in a screen share until the user turns the eye
+ * on. With it on, Métis's own UI is excluded from other apps' capture, from its own screen asks and from
+ * screen recordings. With the setting OFF, a follows-setting window is capturable on purpose. Hidden worker
+ * windows are never composited.
  */
 
 export type NativeWindowId =
@@ -116,13 +117,14 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     appearsInCaptureWhenUnprotected: true
   },
   {
+    // Always excluded from capture, even when Hide from screen capture is off. The dev hatch is the QA exception.
     id: 'coach',
     site: { module: 'windows/coach-window', variable: 'coachWin' },
     composited: true,
-    contentProtection: 'follows-setting',
+    contentProtection: 'always',
     alwaysOnTop: 'screen-saver',
     appearsInCaptureWhenProtected: false,
-    appearsInCaptureWhenUnprotected: true
+    appearsInCaptureWhenUnprotected: false
   },
   {
     // The standalone dictation and hold-to-talk indicator: transparent, click-through, never focusable, and also the
