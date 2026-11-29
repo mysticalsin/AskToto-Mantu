@@ -1,6 +1,7 @@
 /**
- * MF-96: connect-src may name a host only when a provider base or a renderer fetch uses it.
- * Stale provider hosts fail this contract. Dev remote speech keeps the hosts that branch fetches.
+ * MF-96 / SEC-08: connect-src may name a host only when the renderer page or its worker fetches it.
+ * Provider catalog bases are main-process asks and are not a reason to list a host. A settings string
+ * or a comment is not a fetch. Dev remote speech keeps the hosts that branch fetches.
  */
 import { readdirSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -13,6 +14,19 @@ const HTML = join(ROOT, 'src', 'renderer', 'index.html')
 const RENDERER = join(ROOT, 'src', 'renderer')
 const SOURCE_EXT = ['.t' + 'sx', '.t' + 's']
 const STALE = ['api.anthropic.com', 'api.moonshot.ai', 'api.together.xyz', 'api.fireworks.ai']
+/** Ask hosts. The renderer never fetches these; main builds the request. */
+const MAIN_PROCESS_PROVIDER_HOSTS = [
+  'api.openai.com',
+  'integrate.api.nvidia.com',
+  'api.deepseek.com',
+  'dashscope-intl.aliyuncs.com',
+  'api.minimax.io',
+  'openrouter.ai',
+  'api.groq.com',
+  'api.mistral.ai',
+  'dust.tt',
+  '*.dust.tt'
+]
 
 function readText(path: string): string {
   const text = ts.sys.readFile(path)
@@ -88,11 +102,33 @@ function devRemoteAsrHosts(worker: string): Set<string> {
   return hosts
 }
 
-function allowedHosts(): Set<string> {
-  const allowed = hostsIn(readModuleSource(__dirname, '../shared/providers').text)
+/** URL literals passed to a call the page CSP treats as connect-src. A bare string is not a fetch. */
+function callHosts(text: string): Set<string> {
+  const hosts = new Set<string>()
+  const patterns = [
+    /\bfetch\s*\(\s*['"`](https?:\/\/[^'"`\s]+)/g,
+    /\bsendBeacon\s*\(\s*['"`](https?:\/\/[^'"`\s]+)/g,
+    /\bnew\s+WebSocket\s*\(\s*['"`](wss?:\/\/[^'"`\s]+)/g,
+    /\bnew\s+EventSource\s*\(\s*['"`](https?:\/\/[^'"`\s]+)/g,
+    /\.open\s*\(\s*['"`][^'"`]+['"`]\s*,\s*['"`](https?:\/\/[^'"`\s]+)/g
+  ]
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      for (const host of hostsIn(match[1] ?? '')) hosts.add(host)
+    }
+  }
+  return hosts
+}
+
+/**
+ * Hosts this page may connect to: a real renderer connect call, plus the dev remote-speech hosts
+ * while the worker still fetches them. A provider base, a settings string, or a comment is not a fetch.
+ */
+function rendererFetchHosts(): Set<string> {
+  const allowed = new Set<string>()
   for (const file of productionSources(RENDERER)) {
     const text = readModuleSource(__dirname, specifier(__dirname, file)).text
-    for (const host of hostsIn(text)) allowed.add(host)
+    for (const host of callHosts(text)) allowed.add(host)
   }
   const worker = readModuleSource(__dirname, './src/lib/whisper.worker').text
   for (const host of devRemoteAsrHosts(worker)) allowed.add(host)
@@ -153,6 +189,20 @@ describe('connect-src parser', () => {
     ])
   })
 
+  it('counts a connect call and ignores a settings URL', () => {
+    expect([...callHosts("fetch('https://cdn.jsdelivr.net/npm/x')")]).toEqual(['cdn.jsdelivr.net'])
+    expect([...callHosts('new WebSocket("wss://stt-rt.example.test/v1")')]).toEqual(['stt-rt.example.test'])
+    expect([...callHosts("new EventSource('https://events.example.test/stream')")]).toEqual([
+      'events.example.test'
+    ])
+    expect([...callHosts("navigator.sendBeacon('https://beacon.example.test/a')")]).toEqual([
+      'beacon.example.test'
+    ])
+    expect([...callHosts("xhr.open('POST', 'https://api.example.test/v1')")]).toEqual(['api.example.test'])
+    expect([...callHosts("patch({ dustBaseUrl: 'https://dust.tt' })")]).toEqual([])
+    expect([...callHosts('see https://api.openai.com/v1 in a comment')]).toEqual([])
+  })
+
   it('treats a wildcard as covered by its apex or a subdomain', () => {
     expect(covered('*.dust.tt', new Set(['dust.tt']))).toBe(true)
     expect(covered('*.dust.tt', new Set(['eu.dust.tt']))).toBe(true)
@@ -167,23 +217,31 @@ describe('renderer connect-src contract', () => {
   const html = readText(HTML)
   const directive = connectSrc(html)
 
-  it('lists no host absent from provider bases and renderer fetches', () => {
-    const allowed = allowedHosts()
-    const missing = directiveHosts(directive)
-      .filter((host) => !covered(host, allowed))
-      .sort()
-    expect(missing).toEqual([])
-    expect(directiveHosts(directive)).toEqual(
-      expect.arrayContaining(['api.openai.com', 'dust.tt', '*.dust.tt'])
-    )
+  it('names only hosts the renderer itself fetches', () => {
+    const allowed = rendererFetchHosts()
+    const named = directiveHosts(directive)
+    const extra = named.filter((host) => !covered(host, allowed)).sort()
+    expect(extra).toEqual([])
+    expect(directive).toContain("'self'")
+    expect(directive).toContain('blob:')
+    expect(directive).toContain('asr-model:')
     expect(directive).not.toMatch(/(?:^|\s)https:(?:\s|$)/)
   })
 
-  it('drops connect-src hosts the renderer and provider bases do not use', () => {
-    const allowed = allowedHosts()
+  it('drops connect-src hosts the renderer does not fetch', () => {
+    const allowed = rendererFetchHosts()
     for (const host of STALE) {
       expect(covered(host, allowed), host).toBe(false)
       expect(directive, host).not.toContain(host)
+    }
+  })
+
+  it('does not grant main-process provider hosts to the renderer', () => {
+    const allowed = rendererFetchHosts()
+    const named = directiveHosts(directive)
+    for (const host of MAIN_PROCESS_PROVIDER_HOSTS) {
+      expect(covered(host, allowed), host).toBe(false)
+      expect(named, host).not.toContain(host)
     }
   })
 
@@ -191,7 +249,7 @@ describe('renderer connect-src contract', () => {
     const worker = readModuleSource(__dirname, './src/lib/whisper.worker').text
     const needed = [...devRemoteAsrHosts(worker)].sort()
     expect(needed).toEqual(['*.hf.co', 'cdn.jsdelivr.net', 'huggingface.co'])
-    const allowed = allowedHosts()
+    const allowed = rendererFetchHosts()
     for (const host of needed) {
       expect(covered(host, allowed), host).toBe(true)
       expect(directive, host).toContain(host)
