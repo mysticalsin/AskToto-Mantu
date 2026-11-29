@@ -15,7 +15,11 @@ import { utilityProcess, type UtilityProcess } from 'electron'
 import { freemem as physicalFreeMemory, totalmem as physicalTotalMemory } from 'node:os'
 import { join } from 'node:path'
 import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
-import { collapseRepeatedPhrase } from '@shared/transcript-filter'
+import { collapseRepeatedPhrase, isNonSpeechLine } from '@shared/transcript-filter'
+import { compileTermCorrector } from '@shared/asr-term-corrector'
+import { polishSavedLine, stitchBoundary } from '@shared/transcript-quality'
+import { mergeCarefulWindows, type CarefulWindow } from '@shared/careful-pass'
+import type { TranscriptLine } from '@shared/transcript-line'
 import { hasHighMemoryWhisperImportHeadroom } from '@shared/asr-hardware-preference'
 import { mainLog } from './logger'
 import { getSettings, setSettings } from './store'
@@ -298,6 +302,8 @@ let userLanguage = 'auto'
 let activeLang: string | null = null
 let switchRun: { lang: string; count: number; age: number } | null = null
 let windowCount = 0
+const importTermCorrector = compileTermCorrector()
+let previousImportText = ''
 
 /** Hard reset of the follow machine, re-seeded from the given setting value. Call once per job, at decode
  *  start (see index.ts's initializeImportJobs) — module state survives across import jobs on the same
@@ -309,6 +315,16 @@ export function resetLanguageFollow(next: string): void {
   windowCount = 0
   probePinned = false
   reprobeRun = null
+  previousImportText = ''
+}
+
+/** Post-import careful windows: drop a repeated tail and a same-time echo, and keep each line's time. */
+export function alignCarefulWindows(
+  lines: readonly TranscriptLine[],
+  windows: readonly CarefulWindow[],
+  speaker: TranscriptLine['speaker']
+): ReturnType<typeof mergeCarefulWindows> {
+  return mergeCarefulWindows(lines, windows, { speaker })
 }
 
 /** Delta update: only a CHANGED value re-seeds, so re-reading the same setting on every chunk (the common
@@ -480,12 +496,21 @@ export async function reprobeForSwitch(samples: Float32Array, probe?: LanguagePr
  *  A standalone export for the same reason nextDecodeOptions/followLanguage are: testable without a
  *  loaded model. */
 export function finalizeDecodedText(rawText: string): string {
-  const text = collapseRepeatedPhrase(rawText.trim())
+  const collapsed = collapseRepeatedPhrase(rawText.trim())
   // Text-side follow only steers the probe-less 'auto' path. Once the Parakeet probe owns the pin (or
   // the user pinned explicitly), every window decodes pinned-language-shaped text by construction —
   // feeding that back into text lang-id could only ever produce false switch signals.
-  if (text && !probePinned && userLanguage === 'auto') followLanguage(text)
-  return text
+  if (collapsed && !probePinned && userLanguage === 'auto') followLanguage(collapsed)
+  if (!collapsed || isNonSpeechLine(collapsed)) {
+    previousImportText = ''
+    return ''
+  }
+  const stitched = stitchBoundary(previousImportText, collapsed)
+  const next = stitched.continuation ? stitched.text : collapsed
+  if (!next.trim()) return ''
+  const polished = polishSavedLine(next, importTermCorrector)
+  previousImportText = stitched.continuation ? `${previousImportText} ${polished}`.trim() : polished
+  return polished
 }
 
 /**
