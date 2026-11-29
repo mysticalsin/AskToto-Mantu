@@ -277,6 +277,108 @@ describe('app quit lifecycle', () => {
       lifecycle.acknowledgeQuitFlush()
       expect(app.quits).toBe(0)
     })
+
+    it('a second quit while the flush is in flight does not skip the flush or reach will-quit', () => {
+      const { app, counts, flushMessages, lifecycle } = flushHarness()
+      app.quit()
+      expect(app.quits).toBe(1)
+      expect(counts.shutdown).toBe(0)
+      app.quit()
+      expect(app.quits).toBe(2)
+      expect(counts.shutdown).toBe(0)
+      expect(app.lastBeforeQuitEvent?.defaultPrevented).toBe(true)
+      expect(flushMessages).toHaveLength(1)
+      expect(vi.getTimerCount()).toBe(1)
+      lifecycle.acknowledgeQuitFlush()
+      expect(app.quits).toBe(3)
+      expect(counts.shutdown).toBe(1)
+      expect(counts.begin).toBe(1)
+    })
+  })
+
+  it('does not hang forever when speech dispose never settles', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    let shutdowns = 0
+    installAppQuitLifecycle(app, {
+      speechPackDesktop: () => null,
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => ({
+        dispose: () => new Promise<void>(() => undefined)
+      }),
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => {
+        shutdowns += 1
+      },
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    app.quit()
+    expect(app.quits).toBe(1)
+    expect(shutdowns).toBe(0)
+    await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
+    expect(app.quits).toBe(1)
+    expect(shutdowns).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(app.quits).toBe(2)
+    expect(shutdowns).toBe(1)
+  })
+
+  it('registers one before-quit and one will-quit listener, and a second install does not stack them', () => {
+    const app = new TestApp()
+    const deps = {
+      speechPackDesktop: () => null,
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => null,
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => undefined,
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name: string, listener: () => void) => listener,
+      warn: () => undefined
+    }
+    installAppQuitLifecycle(app, deps)
+    installAppQuitLifecycle(app, deps)
+    expect(app.listenerCount('before-quit')).toBe(1)
+    expect(app.listenerCount('will-quit')).toBe(1)
+    expect(app.listenerCount('window-all-closed')).toBe(1)
+    expect(app.listenerCount('quit')).toBe(1)
+
+    let shutdowns = 0
+    installAppQuitLifecycle(app, {
+      ...deps,
+      shutdownInputSessions: () => {
+        shutdowns += 1
+      }
+    })
+    app.quit()
+    expect(app.quits).toBe(1)
+    expect(shutdowns).toBe(1)
   })
 
   it.each([

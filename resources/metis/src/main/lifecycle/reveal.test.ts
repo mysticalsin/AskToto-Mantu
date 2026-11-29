@@ -166,6 +166,87 @@ describe('M2-0036 reveal controller', () => {
     expect(w.focus).not.toHaveBeenCalled()
   })
 
+  it('second-instance raises the coach edge after the main window is focused', () => {
+    const handoffCoachEdge = vi.fn()
+    const { w, deps: d } = deps({ handoffCoachEdge })
+    const reveal = createRevealController(d)
+    reveal.markBootComplete()
+
+    expect(reveal.reveal('second-instance', { focus: true }).action).toBe('revealed')
+    expect(w.show).toHaveBeenCalledTimes(1)
+    expect(w.focus).toHaveBeenCalledTimes(1)
+    expect(handoffCoachEdge).toHaveBeenCalledTimes(1)
+    expect(firstCallOrder(w.focus)).toBeLessThan(firstCallOrder(handoffCoachEdge))
+  })
+
+  it('a second-instance queued during boot hands the coach edge off only when that reveal flushes', () => {
+    const handoffCoachEdge = vi.fn()
+    const { deps: d } = deps({ handoffCoachEdge })
+    const reveal = createRevealController(d)
+
+    expect(reveal.reveal('second-instance', { focus: true }).action).toBe('pending')
+    expect(handoffCoachEdge).not.toHaveBeenCalled()
+
+    expect(reveal.markBootComplete()?.action).toBe('revealed')
+    expect(handoffCoachEdge).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['activate', 'tray', 'hotkey', 'notification-click'] as const)(
+    '%s reveal does not hand the coach edge off',
+    (reason) => {
+      const handoffCoachEdge = vi.fn()
+      const { deps: d } = deps({ handoffCoachEdge })
+      const reveal = createRevealController(d)
+      reveal.markBootComplete()
+
+      reveal.reveal(reason, { focus: reason !== 'notification-click' })
+      expect(handoffCoachEdge).not.toHaveBeenCalled()
+    }
+  )
+
+  it('second-instance with no main window still hands off a coach edge that already exists', () => {
+    const handoffCoachEdge = vi.fn()
+    const { deps: d } = deps({ ensureWindow: vi.fn(() => null), handoffCoachEdge })
+    const reveal = createRevealController(d)
+    reveal.markBootComplete()
+
+    expect(reveal.reveal('second-instance', { focus: true }).action).toBe('missing-window')
+    expect(handoffCoachEdge).toHaveBeenCalledTimes(1)
+    expect(d.restoreInteractiveLayout).not.toHaveBeenCalled()
+  })
+
+  it('legacy second-instance hands the coach edge off without the unpark sequence', () => {
+    const handoffCoachEdge = vi.fn()
+    const legacyReveal = vi.fn()
+    const { deps: d } = deps({
+      legacyRevealEnabled: vi.fn(() => true),
+      legacyReveal,
+      handoffCoachEdge
+    })
+    const reveal = createRevealController(d)
+    reveal.markBootComplete()
+
+    expect(reveal.reveal('second-instance', { focus: true }).action).toBe('legacy')
+    expect(legacyReveal).toHaveBeenCalledWith('second-instance', { focus: true })
+    expect(handoffCoachEdge).toHaveBeenCalledTimes(1)
+    expect(firstCallOrder(legacyReveal)).toBeLessThan(firstCallOrder(handoffCoachEdge))
+    expect(d.restoreInteractiveLayout).not.toHaveBeenCalled()
+  })
+
+  it('legacy hotkey does not hand the coach edge off', () => {
+    const handoffCoachEdge = vi.fn()
+    const { deps: d } = deps({
+      legacyRevealEnabled: vi.fn(() => true),
+      legacyReveal: vi.fn(),
+      handoffCoachEdge
+    })
+    const reveal = createRevealController(d)
+    reveal.markBootComplete()
+
+    expect(reveal.reveal('hotkey', { focus: true }).action).toBe('legacy')
+    expect(handoffCoachEdge).not.toHaveBeenCalled()
+  })
+
   it('legacy explicit ask-style hotkey keeps the pre-change focus path', () => {
     const w = windowStub()
     const showForAsk = vi.fn()

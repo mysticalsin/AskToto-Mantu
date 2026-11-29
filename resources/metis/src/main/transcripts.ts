@@ -25,6 +25,10 @@ import { LiveMeetingStartedAtSchema } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { localKeystoreEnabled, useFileBackend } from './secrets'
 import {
+  clearTrackedDecryptedTemps, trackDecryptedTempPath, trackedDecryptedTempPaths
+} from './decrypted-temp-files'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
+import {
   generateContentKey,
   unwrapContentKey,
   unwrapWithKeychain,
@@ -495,25 +499,21 @@ export async function writeSaved(
   await atomicSavedWrite(file, data, beforeReplace)
 }
 
-// Decrypted temp copies are tracked and deleted on quit so an encrypted transcript never leaves a
-// permanent cleartext file behind (the name is randomized so it isn't a predictable target either).
-const decryptedTemps = new Set<string>()
+// Cleartext copies live in decrypted-temp-files.ts so hardExit can sweep the same set.
 let tempCleanupHooked = false
+/** Unlink decrypted transcript temps. A second call is a no-op. */
+export function cleanupDecryptedTemps(): void {
+  for (const path of trackedDecryptedTempPaths()) {
+    try { if (existsSync(path)) unlinkSync(path) } catch { /* best-effort cleanup */ }
+  }
+  clearTrackedDecryptedTemps()
+}
 
 function trackDecryptedTemp(tmp: string): void {
-  decryptedTemps.add(tmp)
+  trackDecryptedTempPath(tmp)
   if (tempCleanupHooked) return
   tempCleanupHooked = true
-  app.on('will-quit', () => {
-    for (const path of decryptedTemps) {
-      try {
-        if (existsSync(path)) unlinkSync(path)
-      } catch {
-        /* best-effort cleanup */
-      }
-    }
-    decryptedTemps.clear()
-  })
+  subscribeWillQuit(app, cleanupDecryptedTemps, { once: true })
 }
 
 /** Decrypt an encrypted transcript to a temp plaintext file so it can be opened in an editor. The file

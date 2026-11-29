@@ -4,6 +4,7 @@ import { devEnv } from '../../dev-env'
 import { QA_IDENTITY_BUILD } from '../../qa-identity'
 import { qaScreenMarksEnabled, registerScreenMarksQaIpc } from '../../ipc/screen-marks-qa-ipc'
 import { createAnnotationWindow } from '../../windows/annotation-window'
+import { subscribeWillQuit } from '../../lifecycle/quit-listeners'
 import { createScreenMarksRuntimeCore, type ScreenMarksRuntimeCore } from './runtime-core'
 
 /**
@@ -34,7 +35,7 @@ export function createScreenMarksRuntime(
     screen.on('display-removed', () => core.displaysChanged())
     screen.on('display-metrics-changed', () => core.displaysChanged())
   })
-  app.once('will-quit', () => core.destroy('quit'))
+  subscribeWillQuit(app, () => core.destroy('quit'), { once: true })
   if (
     QA_IDENTITY_BUILD &&
     qaScreenMarksEnabled({ qaIdentity: QA_IDENTITY_BUILD, packaged: app.isPackaged, env: process.env })

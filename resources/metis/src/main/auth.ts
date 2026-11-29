@@ -29,6 +29,7 @@ import {
   type AuthSession
 } from './auth-session-policy'
 import { SignInCancelled, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { interactiveSignIn } from './auth-interactive'
 import { purgeUnvalidated, removeOtherAccounts, type PurgeDeps } from './auth-account-purge'
 import { createSessionTenantResolver } from './auth-session-tenant'
@@ -371,17 +372,11 @@ export function signInBackoffRemainingMs(now = Date.now()): number {
   return signInBackoff.remainingMs(now)
 }
 
-// Thread the signed-in user's identity into every audit record (auth.ts is the source of truth for who's
-// signed in). Registered once at module load; the callback reads the live `session` binding lazily so it
-// always reflects the current signed-in user (or none) at the time each audit line is written.
-setAuditActor(() => session?.email)
-
-/** Cadence of the background session re-validation sweep. */
+setAuditActor(() => session?.email) // live session, or none, at the time each audit line is written
 const REVALIDATE_INTERVAL_MS = 30 * 60 * 1000 // 30 min
 let revalidationTimer: ReturnType<typeof setInterval> | null = null
 let revalidationKick: ReturnType<typeof setTimeout> | null = null
-let revalidationQuitHooked = false // will-quit listener is registered once
-
+let releaseRevalidationQuit: (() => void) | null = null
 let sessionClearedHandler: (() => void) | null = null
 
 /**
@@ -489,8 +484,14 @@ function stopRevalidationTimer(): void {
   if (revalidationKick) clearTimeout(revalidationKick)
   if (revalidationTimer) clearInterval(revalidationTimer)
   revalidationKick = revalidationTimer = null
+  // Keep the will-quit subscription. Releasing it made the next authStatus call app.on again,
+  // and auth-revalidation-timer.test.ts requires one registration across stop and restart.
+  // stopAuthRevalidationForQuit still clears the kick and the interval before app.exit.
 }
 
+export function stopAuthRevalidationForQuit(): void {
+  stopRevalidationTimer()
+}
 function ensureRevalidationTimer(): void {
   if (revalidationTimer) return
   const sweep = (): void => {
@@ -502,10 +503,9 @@ function ensureRevalidationTimer(): void {
   if (typeof revalidationKick.unref === 'function') revalidationKick.unref()
   revalidationTimer = setInterval(sweep, REVALIDATE_INTERVAL_MS)
   if (typeof revalidationTimer.unref === 'function') revalidationTimer.unref()
-  if (revalidationQuitHooked) return
+  if (releaseRevalidationQuit) return
   try {
-    app.on('will-quit', stopRevalidationTimer)
-    revalidationQuitHooked = true
+    releaseRevalidationQuit = subscribeWillQuit(app, stopRevalidationTimer)
   } catch {
     /* app may be unavailable (e.g. tests) */
   }
