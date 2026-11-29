@@ -191,7 +191,7 @@ export async function estimatedBytesOffLoop(
 ): Promise<number> {
   const state = createEstimate(root, limit, limits)
   while (state.stack.length && !state.stopped) {
-    estimateSteps(state, 4)
+    estimateSteps(state, 1)
     if (state.stack.length && !state.stopped) await yieldNow()
   }
   return state.size
@@ -229,8 +229,8 @@ export async function cloneOffLoop(input: unknown): Promise<unknown> {
   if (typeof input === 'string') return cloneString(input)
   if (Array.isArray(input)) {
     const out: unknown[] = []
-    for (let index = 0; index < input.length; index += 2) {
-      for (const item of structuredClone(input.slice(index, index + 2))) out.push(item)
+    for (let index = 0; index < input.length; index++) {
+      out.push(structuredClone(input[index]))
       await yieldNow()
     }
     return out
