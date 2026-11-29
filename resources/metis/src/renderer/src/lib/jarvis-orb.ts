@@ -33,7 +33,7 @@ import {
   resolveJarvisOrbState,
   type JarvisOrbState
 } from './jarvis-orb-state'
-import { createFrameLoop, ORB_FPS_MAX } from './decorative-frame-loop'
+import { createFrameLoop, jarvisLoopFps } from './decorative-frame-loop'
 import { subscribeDevicePixelRatio } from './orb-backing'
 import { createOrbLoopController } from './orb-motion'
 export {
@@ -602,14 +602,15 @@ export function createJarvisOrb(
     renderer.render(scene, camera)
   }
 
-  // Every state animates (round-7 QA: the idle cloud was frozen by the decorative idle gate).
-  // The physics steps per frame and was tuned at 60 Hz, so the loop is capped there: a 120 Hz panel
-  // neither doubles the speed nor the cost.
+  // Listen, think and speak stay at 60 fps: this cloud integrates per frame and was tuned at 60 Hz.
+  // Idle uses the resting budget (MF-104) so a parked bar does not composite at 60 fps. Because the
+  // integrator is not scaled by dt, an idle cloud also moves more slowly. METIS_PERF_IDLE_ORB_OFF=1
+  // restores a 60 fps idle cloud.
   const loop = createFrameLoop(
     () => {
       if (!disposed) paint()
     },
-    () => ORB_FPS_MAX
+    () => jarvisLoopFps(state)
   )
 
   const onHostResize = (): void => {
