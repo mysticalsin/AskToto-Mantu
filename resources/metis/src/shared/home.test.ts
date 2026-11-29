@@ -25,12 +25,11 @@ describe('Home shortcut (G51, R053)', () => {
     expect(HOTKEY_ACTIONS).toContain('home')
     expect(HOTKEY_ACTIONS).not.toContain('agenda')
     // Every bindable action keeps its Settings order; Home is appended, nothing else moved.
-    expect(HOTKEY_ACTIONS.slice(0, 16)).toEqual([
+    expect(HOTKEY_ACTIONS.slice(0, 15)).toEqual([
       'ask',
       'hide',
       'reset',
       'toggle-listen',
-      'metis-command',
       'capture',
       'factcheck',
       'whatnext',
@@ -43,6 +42,7 @@ describe('Home shortcut (G51, R053)', () => {
       'scroll-right',
       'settings'
     ])
+    expect(HOTKEY_ACTIONS[15]).toBe('home')
   })
 
   it('pins the platform: Control+Command+A on macOS, a Windows-safe chord on Windows', async () => {
