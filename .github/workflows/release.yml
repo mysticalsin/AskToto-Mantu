@@ -25,14 +25,16 @@ on:
 permissions:
   contents: read
 
+# Same Linux CUDA-EP skip as build.yml. onnxruntime-node@1.21.0 404s on
+# onnxruntime-linux-x64-gpu when `nvcc` is absent; ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+# is the installer's documented alternative to `--onnxruntime-node-install-cuda=skip`.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 # A retry for the same tag must never race another run while both mutate the same feed release.
 concurrency:
   group: metis-release-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 jobs:
   release-dry-run:
