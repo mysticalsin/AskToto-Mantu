@@ -1284,9 +1284,6 @@ export function OnboardingExperience({
               <div className="onboard-act4-heading flex flex-col items-center gap-2">
                 <p className="onboard-act4-kicker">Last one</p>
                 <h2 className="onboard-act4-title">How should Métis show up?</h2>
-                <p className="onboard-act4-lead">
-                  One pick shapes how it listens and what it says next. Change it anytime in Settings.
-                </p>
               </div>
               <div className="onboard-persona-row">
                 {/* Act 4 persona cards: see ONBOARDING-FLOW.md "Component notes". */}

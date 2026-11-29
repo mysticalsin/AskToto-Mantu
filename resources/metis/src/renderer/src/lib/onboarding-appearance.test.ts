@@ -17,10 +17,8 @@ import {
   appearancePreviewShowsIsland,
   appearanceSettingsPatch,
   onboardingAppearanceCopy,
-  ONBOARDING_APPEARANCE_CAPTION,
   ONBOARDING_APPEARANCE_COPY,
   ONBOARDING_APPEARANCE_HEADING,
-  ONBOARDING_APPEARANCE_LEAD,
   placementSettingsPatch,
   reduceAppearancePreview,
   resolveOnboardingPlacementSync,
@@ -181,17 +179,53 @@ describe('onboarding appearance — Tony copy', () => {
     expect(ONBOARDING_APPEARANCE_COPY.island.title).toBe('Pill')
     expect(ONBOARDING_APPEARANCE_COPY.island.desc).toBe('A small pill stays at the top. Hover opens it.')
     expect(ONBOARDING_APPEARANCE_COPY.bar.title).toBe('Bar')
+    expect(ONBOARDING_APPEARANCE_COPY.bar.desc).toBe('The bar stays on screen.')
     expect(ONBOARDING_APPEARANCE_HEADING).toBe('How should Métis look?')
-    expect(ONBOARDING_APPEARANCE_CAPTION).toMatch(/sits at the top/)
-    expect(ONBOARDING_APPEARANCE_LEAD).toMatch(/Choose a resting shape/)
-    const all = `${ONBOARDING_APPEARANCE_HEADING} ${ONBOARDING_APPEARANCE_LEAD} ${Object.values(
-      ONBOARDING_APPEARANCE_COPY
-    )
+    const all = `${ONBOARDING_APPEARANCE_HEADING} ${Object.values(ONBOARDING_APPEARANCE_COPY)
       .map((c) => `${c.title} ${c.desc}`)
       .join(' ')}`
     expect(all).not.toMatch(/\u2014/)
     expect(all).not.toMatch(/Vibe Island/)
     expect(appearanceLib).not.toMatch(/\u2014/)
+    expect(all).not.toContain('Choose a resting shape')
+    expect(all).not.toContain('sits at the top')
+  })
+
+  it('does not render the resting-shape sentence or the sits-at-the-top sentence', () => {
+    expect(appearanceLib).not.toContain('Choose a resting shape')
+    expect(appearanceLib).not.toContain('This is how it rests.')
+    expect(component).not.toContain('ONBOARDING_APPEARANCE_LEAD')
+    expect(component).not.toContain('ONBOARDING_APPEARANCE_CAPTION')
+    const layouts = ['hide', 'island', 'bar'] as const
+    for (const layout of layouts) {
+      for (const compact of [false, true]) {
+        for (const saving of [false, true]) {
+          for (const error of [null, 'Could not save appearance.'] as const) {
+            const markup = renderToStaticMarkup(
+              createElement(OnboardingAppearance, {
+                value: layout,
+                locked: saving,
+                compact,
+                saving,
+                error,
+                onChange: () => undefined
+              })
+            )
+            expect(markup).not.toContain('Choose a resting shape')
+            expect(markup).not.toContain('sits at the top')
+            expect(markup).toContain('How should Métis look?')
+            expect(markup).toContain(ONBOARDING_APPEARANCE_COPY[layout].title)
+            expect(markup).toContain(ONBOARDING_APPEARANCE_COPY[layout].desc)
+            expect(markup.match(/role="alert"/g) ?? []).toHaveLength(error ? 1 : 0)
+            if (error) expect(markup).toContain(error)
+            if (saving) expect(markup).toContain('Saving your appearance')
+            if (layout === 'hide' && !compact && !saving && !error) {
+              expect(markup).toContain('Click the top to open Hidden')
+            }
+          }
+        }
+      }
+    }
   })
 })
 

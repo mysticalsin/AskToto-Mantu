@@ -14,8 +14,6 @@ import { ONBOARDING_PERSONAS } from './persona-vibe'
 export const ONBOARDING_CHROME_PLACEMENT = 'top-center' as const
 
 export const ONBOARDING_APPEARANCE_HEADING = 'How should Métis look?'
-export const ONBOARDING_APPEARANCE_LEAD = 'Choose a resting shape. You can change it anytime in Settings.'
-export const ONBOARDING_APPEARANCE_CAPTION = 'Métis sits at the top. This is how it rests.'
 
 export const ONBOARDING_APPEARANCE_COPY: Record<OverlayLayout, { title: string; desc: string }> = {
   hide: {
