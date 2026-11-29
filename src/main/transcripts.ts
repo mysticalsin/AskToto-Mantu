@@ -494,7 +494,7 @@ export async function writeSaved(
       ? await encryptSpeechPlaintext(content)
       : speech
         ? await encryptSpeechEnvelopeV2(content)
-        : encryptEnvelopeV2(content)
+        : encryptEnvelopeV2(content as string)
   // Plaintext is never written when encryption was requested: encrypt throws instead of falling open.
   await atomicSavedWrite(file, data, beforeReplace)
 }
