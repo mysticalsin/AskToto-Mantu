@@ -1,10 +1,10 @@
 # Listen
 
-**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-12
+**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-28
 **Code** (under `resources/metis/`): `src/renderer/src/lib/listen*.ts`, `src/renderer/src/lib/cloud-speech-consent.ts`,
 `src/main/listening-state-ipc.ts`, `src/main/meeting-start-*.ts`, `src/main/capture-permissions/`, `src/main/cloud-stt/`,
 `src/main/parakeet*.ts`, `src/main/whisper-asr-host.ts`, `src/main/apple-speech.ts`, `src/main/speaker-*.ts`,
-`src/main/voice/`, `src/shared/voice/`, `src/main/features/{dictation,translation,spoken-replies,suggestions,session-context}/`,
+`src/main/voice/`, `src/shared/voice/`, `src/main/features/{dictation,translation,suggestions,session-context}/`,
 renderer `CloudSpeechConsent*.tsx`, `CommandListeningPill.tsx`, `CommandSpeechPanel.tsx`; `docs/asr/QUALITY.md`
 · **UI rules**: `resources/metis/DESIGN.md` (Chrome, Island Y, Copy)
 
@@ -12,14 +12,14 @@ renderer `CloudSpeechConsent*.tsx`, `CommandListeningPill.tsx`, `CommandSpeechPa
 
 Turn a live meeting (your microphone and the other side's system audio) into a live transcript on the device or through a
 cloud speech service the user consented to, and act on it during the meeting: auto-answers, translation, voice commands,
-dictation into other apps and spoken replies.
+and dictation into other apps.
 
 ## Who uses it
 
 | Role | Can |
 |---|---|
 | Meeting attendee (signed in) | Start, pause, resume and stop Listen; pick audio source, engine and language; read the live transcript; get auto-answers and translations |
-| Any signed-in user outside a meeting | Dictate into the focused field of another app; speak a voice command; hear spoken replies to Ask |
+| Any signed-in user outside a meeting | Dictate into the focused field of another app; speak a voice command |
 | Organisation admin (managed profile) | Force cloud-only speech, lock settings (managed keys), set the translation/model policy |
 
 ## Requirements
@@ -105,8 +105,8 @@ dictation into other apps and spoken replies.
   capped at 15 s per turn. (macOS: Accessibility; Windows: UI Automation, never the clipboard.)
 - **LISTEN-FR-25**: Voice commands and the command speech panel MUST always recognize with the bundled Parakeet,
   whatever engine meetings use; actions run, ask for confirmation or are refused by reversibility.
-- **LISTEN-FR-26**: Spoken replies MUST be off by default, read only the assistant's answer with an approved installed
-  voice (macOS system voices; Windows SAPI), never speak while a meeting records, and stop at once on any new user input.
+- **LISTEN-FR-26**: Spoken replies are removed. An answer stays on screen. The app does not speak it and
+  does not use system voices or a Windows speech synthesizer for assistant answers.
 
 ## Acceptance criteria
 
@@ -127,7 +127,6 @@ dictation into other apps and spoken replies.
 | LISTEN-AC-13 | A meeting is recording | User holds the dictation chord | Dictation fails with reason `meeting_recording`; no microphone opens | test `src/main/features/dictation/dictation-session.test.ts` |
 | LISTEN-AC-14 | Focus moved to another field before insertion | Dictation finishes | Nothing is inserted; the draft is kept | test `src/main/features/dictation/dictation-session.test.ts` |
 | LISTEN-AC-15 | Windows | Dictation inserts text | Insertion never pastes or touches the clipboard | test `src/main/features/dictation/dictation-insert-win.test.ts` |
-| LISTEN-AC-16 | Spoken replies on, a meeting recording | An Ask answer completes | Nothing is spoken; state says muted for `meeting` | test `src/main/features/spoken-replies/spoken-replies-service.test.ts` |
 | LISTEN-AC-17 | Auto-answer on, provider ready, listening | The other side asks a complete question | An answer card is drafted once within the cooldown | by hand |
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
 
@@ -150,3 +149,4 @@ dictation into other apps and spoken replies.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-28 | Spoken replies are removed; an answer stays on screen | — |

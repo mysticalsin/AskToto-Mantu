@@ -2,11 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, AudioLines, Info, Lock } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
-import {
-  DEFAULT_VOICE_ACTIONS_SETTINGS,
-  VOICE_WAKE_WORD_GATE_PASSED,
-  type VoiceActionsSettings
-} from '@shared/voice-actions-settings'
+import { DEFAULT_VOICE_ACTIONS_SETTINGS, type VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { ConversationReasonSchema, conversationReasonCopy } from '@shared/conversation/conversation-session'
 import { latchDictationNote } from '@shared/voice/chord-recorder'
 import type { VoiceStateSnapshot } from '@shared/voice/voice-turn'
@@ -36,12 +32,6 @@ export const VOICE_ACTIONS_COPY = {
   paused: 'The shortcut is paused until you sign in to Métis or unlock your screen.',
   latchLabel: 'Double press to keep listening',
   latchDesc: 'Press the shortcut twice quickly to listen hands-free, then press it once to stop.',
-  wakeLabel: 'Listen for “Hey Métis”',
-  wakeDescMac:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this Mac and never saved. Uses more battery.',
-  wakeDescWin:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this computer and never saved. ' +
-    'Uses more battery.',
   micWhy: 'Voice actions listen only while you hold the shortcut. Métis needs your microphone to hear you.',
   conversationLabel: 'Enable continuous conversation',
   conversationDesc: 'Opt in to an ongoing voice conversation. Métis listens in short turns until you stop it.',
@@ -159,7 +149,6 @@ export function VoiceActionsSection({
   const conversationReasonId = conversationReason ? 'voice-actions-conversation-reason' : undefined
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
   const subDisabled = managed || !on
-  const wakeOpen = VOICE_WAKE_WORD_GATE_PASSED
 
   const notifyRecorder = (active: boolean): void => {
     try {
@@ -295,17 +284,6 @@ export function VoiceActionsSection({
         >
           {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
         </ToggleRow>
-        {/* An unbuilt feature is not listed: the row appears only once its accuracy and battery gate has passed. */}
-        {wakeOpen && (
-          <ToggleRow
-            label={VOICE_ACTIONS_COPY.wakeLabel}
-            desc={windows ? VOICE_ACTIONS_COPY.wakeDescWin : VOICE_ACTIONS_COPY.wakeDescMac}
-            on={voice.wakeWord}
-            onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
-            disabled={settings.managedKeys.includes('voiceActions') || !on}
-            managedChip={false}
-          />
-        )}
       </div>
 
       {needsMic && permissions && (

@@ -509,8 +509,6 @@ export type AuditEvent =
   | 'voice.turn'
   // G22: one dictation turn (phase and machine reason only, never speech, text, an app name or a field).
   | 'dictation.turn'
-  // G27: spoken-reply phases and machine reasons only, never reply text or voice ids.
-  | 'tts.playback'
   // G23: one dictation insertion attempt into another app (outcome enum, method, flags and a length; never text, a hash of it, an app or a field).
   | 'dictation.insert'
   // G26: the dictation memory (journal sweeps and refusals, recovery offers, dictionary changes). Phase, enum reason and counts only; never text, a term, a path or an id.

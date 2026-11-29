@@ -23,7 +23,6 @@ export interface QuietPolicyInput {
 const ALL_QUIET: QuietPolicy = {
   toast: 'defer',
   sound: 'drop',
-  spokenReply: 'drop',
   proactiveSuggestion: 'defer',
   autoAnswerCard: 'defer',
   coachCue: 'defer'
@@ -78,7 +77,6 @@ export function evaluateQuietPolicy(input: QuietPolicyInput): QuietPolicy {
   return {
     toast: quietText ? 'defer' : 'allow',
     sound: quietVoice ? 'drop' : 'allow',
-    spokenReply: quietVoice ? 'drop' : 'allow',
     proactiveSuggestion: quietText ? 'defer' : 'allow',
     autoAnswerCard: quietText ? 'defer' : 'allow',
     coachCue

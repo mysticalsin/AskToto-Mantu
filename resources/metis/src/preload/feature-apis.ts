@@ -16,7 +16,6 @@ import { createTaskBrowserPreloadApi } from './task-browser'
 import { createExportPreloadApi } from './export-reveal'
 import { createFeedbackPreloadApi } from './feedback'
 import { createWalkthroughPreloadApi } from './walkthrough'
-import { createSpokenRepliesPreloadApi } from './spoken-replies'
 import { createArtifactsPreloadApi } from './artifacts'
 import { createLinksPreloadApi } from './links'
 import { createAssistantsPreloadApi } from './assistants'
@@ -82,7 +81,6 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createExportPreloadApi(ipc),
     ...createFeedbackPreloadApi(ipc),
     ...createWalkthroughPreloadApi(ipc),
-    ...createSpokenRepliesPreloadApi(ipc),
     ...createArtifactsPreloadApi(ipc),
     ...createLinksPreloadApi(ipc),
     ...createAssistantsPreloadApi(ipc),
