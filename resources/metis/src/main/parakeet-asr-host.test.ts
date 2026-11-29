@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { attachParakeetHost, type ParakeetHostPort } from './parakeet-asr-host'
+import { attachParakeetHost, PARAKEET_BLANK_PENALTY, type ParakeetHostPort } from './parakeet-asr-host'
 
 class FakePort extends EventEmitter implements ParakeetHostPort {
   readonly sent: Array<Record<string, unknown>> = []
@@ -332,5 +332,34 @@ describe('parakeet-asr-host native boundary', () => {
       'start:2',
       'start:9'
     ])
+  })
+
+  it('builds one greedy recognizer with the measured blank penalty and no beam width', async () => {
+    const port = new FakePort()
+    type DecodeConfig = {
+      decodingMethod?: string
+      blankPenalty?: number
+      maxActivePaths?: number
+    }
+    const construct = vi.fn(function (_config: DecodeConfig) {
+      return {
+        createStream() {
+          return { acceptWaveform() {} }
+        },
+        async decodeAsync() {},
+        getResult() {
+          return { text: '' }
+        }
+      }
+    })
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: construct }), logError: vi.fn() })
+    port.emit('message', { data: { type: 'warmup', id: 'blank', files } })
+    await waitForCount(port, 1)
+    expect(construct).toHaveBeenCalledTimes(1)
+    const config = construct.mock.calls[0][0]
+    expect(config.decodingMethod).toBe('greedy_search')
+    expect(config.blankPenalty).toBe(PARAKEET_BLANK_PENALTY)
+    expect(PARAKEET_BLANK_PENALTY).toBe(0.5)
+    expect(config.maxActivePaths).toBeUndefined()
   })
 })
