@@ -144,4 +144,16 @@ describe('mergeCarefulWindows', () => {
       'Please send the revised plan tomorrow.'
     ])
   })
+
+  it('judges other-channel bleed after stitching consecutive careful windows', () => {
+    const you = line(5_000, 'Please send the revised plan tomorrow.', { speaker: 'you' })
+    const them = line(5_000, 'We should ship the fix today.')
+    const windows: CarefulWindow[] = [
+      { startMs: 1_000, endMs: 5_000, text: 'We should ship the fix today.' },
+      { startMs: 5_000, endMs: 9_000, text: 'ship the fix today please send the revised plan tomorrow' }
+    ]
+    const out = mergeCarefulWindows([you, them], windows, { speaker: 'them' })
+    expect(out.inserted).toBe(0)
+    expect(out.lines).toEqual([you, them])
+  })
 })

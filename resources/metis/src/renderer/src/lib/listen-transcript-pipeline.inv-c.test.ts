@@ -338,4 +338,26 @@ describe('echo final clears the live partial', () => {
       vi.useRealTimers()
     }
   })
+
+  it('drops the them partial when a stitched echo final polishes away', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { pipeline, lines } = pipelineHost(true)
+      const stitchedPartial = 'ship the fix today please send the revised'
+      const stitchedEcho = 'ship the fix today please send the revised plan tomorrow'
+      expect(pipeline.commitLine('We should ship the fix today.', 'them')).not.toBeNull()
+      vi.setSystemTime(1_700_000_001_000)
+      expect(pipeline.commitLine(you, 'you')).not.toBeNull()
+      vi.setSystemTime(1_700_000_002_000)
+      expect(pipeline.commitLine(stitchedPartial, 'them', undefined, true)).not.toBeNull()
+      vi.setSystemTime(1_700_000_003_000)
+      expect(pipeline.commitLine(stitchedEcho, 'them')).toBeNull()
+      expect(lines.map((line) => line.text)).toEqual(['We should ship the fix today.', you])
+      expect(lines.some((line) => line.provisional)).toBe(false)
+      expect(pipeline.linesForSave().map((line) => line.text)).toEqual(['We should ship the fix today.', you])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
