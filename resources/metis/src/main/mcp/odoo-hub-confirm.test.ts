@@ -116,7 +116,7 @@ describe('Odoo write confirm card', () => {
     expect(seen[0]?.some((row) => row.value.includes('\u202E'))).toBe(false)
   })
 
-  it('refuses 79 fields before confirm and does not fetch', async () => {
+  it('shows 79 short create fields on one values row the confirm window accepts', async () => {
     const values = Object.fromEntries(Array.from({ length: 79 }, (_, index) => [`f${index}`, 'x']))
     const seen: { label: string; value: string }[][] = []
     const { hub, fetchImpl } = confirmHub(seen)
@@ -125,12 +125,12 @@ describe('Odoo write confirm card', () => {
       args: { model: 'res.partner', values },
       ownerWebContentsId: 41
     })
-    expect(result).toEqual({
-      ok: false,
-      error: { code: 'invalid-input', message: 'That Odoo call could not be read.' }
-    })
+    expect(result.ok).toBe(false)
     expect(fetchImpl).not.toHaveBeenCalled()
-    expect(seen).toHaveLength(0)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.map((row) => row.label)).toEqual(['Operation', 'Model', 'Values'])
+    expect(seen[0]?.find((row) => row.label === 'Values')?.value.length).toBeLessThanOrEqual(2000)
+    expect(ConnectorConfirmStateSchema.safeParse(card(seen[0])).success).toBe(true)
   })
 
   it('splits a values line that is longer than the card allows into one row per field', async () => {
@@ -317,5 +317,40 @@ describe('Odoo write confirm card', () => {
     expect(seen[0]?.find((row) => row.label === 'Values')).toBeUndefined()
     expect(seen[0]?.every((row) => row.value.length <= 2000 && row.label.length <= 120)).toBe(true)
     expect(ConnectorConfirmStateSchema.safeParse(card(seen[0])).success).toBe(true)
+  })
+
+  it('shows 78 short fields and the ids on one values row', async () => {
+    const values = Object.fromEntries(Array.from({ length: 78 }, (_, index) => [`f${index}`, 'x']))
+    const seen: { label: string; value: string }[][] = []
+    const { hub, fetchImpl } = confirmHub(seen)
+    const result = await hub.call({
+      opId: 'odoo.object.write',
+      args: { model: 'res.partner', ids: [3], values },
+      ownerWebContentsId: 41
+    })
+    expect(result.ok).toBe(false)
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.map((row) => row.label)).toEqual(['Operation', 'Model', 'Ids', 'Values'])
+    expect(seen[0]?.find((row) => row.label === 'Ids')?.value).toBe('3')
+    expect(seen[0]?.find((row) => row.label === 'Values')?.value.length).toBeLessThanOrEqual(2000)
+    expect(ConnectorConfirmStateSchema.safeParse(card(seen[0])).success).toBe(true)
+  })
+
+  it('refuses 79 long fields before confirm when the split card would exceed 80 rows', async () => {
+    const values = Object.fromEntries(Array.from({ length: 79 }, (_, index) => [`f${index}`, 'x'.repeat(40)]))
+    const seen: { label: string; value: string }[][] = []
+    const { hub, fetchImpl } = confirmHub(seen)
+    const result = await hub.call({
+      opId: 'odoo.object.create',
+      args: { model: 'res.partner', values },
+      ownerWebContentsId: 41
+    })
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'invalid-input', message: 'That Odoo call could not be read.' }
+    })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(seen).toHaveLength(0)
   })
 })
