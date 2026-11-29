@@ -12,11 +12,14 @@ import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
   azureFromManagedContent,
   leaseEnforced,
+  lkgWriteAllowed,
+  rankAzureConfig,
   readSettingsAzure,
   resolveLeaseConfig,
-  usableAzureConfig,
-  type AzureConfig
+  type AzureConfig,
+  type RankedAzure
 } from './auth-config'
+import { readKeychainAzure, signInFailureText } from './auth-keychain'
 import {
   MAX_SESSION_AGE_MS,
   coarseSignInFailure,
@@ -53,7 +56,7 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  * Goal (per Tony): Métis can only be used by someone signed in with a Mantu Microsoft account, so usage is attributable and tied to the user's Dust identity. Sign-in is locked to the org tenant AND the allowed email domain.
  *
  * Activation needs an Entra app registration ("Mobile and desktop applications" platform, redirect
- * `http://localhost`). Provide via env / managed-config:
+ * `http://localhost`). Provide via env, managed-config, or Keychain service name:
  *   AZURE_CLIENT_ID        — Entra application (client) ID
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
@@ -78,19 +81,22 @@ function readManagedAzure(): Partial<AzureConfig> {
   }
 }
 
-/** Resolve env, managed policy, Settings, then sticky-only LKG without mutating sticky state. */
-export function readConfig(): AzureConfig | null {
-  const env = usableAzureConfig({
-    clientId: process.env.AZURE_CLIENT_ID,
-    tenantId: process.env.AZURE_TENANT_ID,
-    allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
+function rankCurrentAzure(): RankedAzure | null {
+  const sticky = isStickyConfigured()
+  return rankAzureConfig({
+    env: { clientId: process.env.AZURE_CLIENT_ID, tenantId: process.env.AZURE_TENANT_ID,
+      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN },
+    managed: readManagedAzure(),
+    keychain: readKeychainAzure,
+    settings: readSettingsAzure(),
+    sticky,
+    lkg: sticky ? readLkgConfig() : {}
   })
-  if (env) return env
-  const managed = usableAzureConfig(readManagedAzure())
-  if (managed) return managed
-  const settings = usableAzureConfig(readSettingsAzure())
-  if (settings) return settings
-  return isStickyConfigured() ? usableAzureConfig(readLkgConfig()) : null
+}
+
+/** Env, managed policy, Keychain, Settings, then sticky-only LKG. Does not mutate sticky state. */
+export function readConfig(): AzureConfig | null {
+  return rankCurrentAzure()?.config ?? null
 }
 
 function sessionPath(): string {
@@ -133,9 +139,7 @@ function isStickyConfigured(): boolean {
 }
 
 // ─── Last-known-good (LKG) sign-in config ─────────────────────────────────────
-// The LKG stores the exact public Azure identifiers from a successful sign-in for recovery after self-serve
-// Settings are cleared. Env, admin-managed, per-user managed, and Settings config all win first; LKG is used
-// only when sticky is set and clears with it on authenticated sign-out, so it cannot loosen managed policy.
+// LKG stores a managed or Settings sign-in. Env and Keychain are read again, so they are not stored.
 function lkgConfigPath(): string {
   return join(app.getPath('userData'), 'auth-lkg-config.json')
 }
@@ -697,8 +701,9 @@ const purgeDeps: PurgeDeps = {
 }
 
 export async function signIn(): Promise<SignInResult> {
-  const cfg = readConfig()
-  if (!cfg) {
+  const ranked = rankCurrentAzure()
+  const cfg = ranked?.config ?? null
+  if (!cfg || !ranked) {
     // Dev / explicit single-user opt-out: nothing to sign in to, let the user proceed. A packaged build
     // with no SSO config fails closed instead (noSsoAccessAllowed), and says what is missing.
     if (noSsoAccessAllowed()) return { ok: true, configured: false }
@@ -742,15 +747,15 @@ export async function signIn(): Promise<SignInResult> {
     // Case-folded compare: Entra issues `tid` as a lowercase GUID, but the portal's "Directory (tenant)
     // ID" is routinely pasted in uppercase. A raw !== turned that casing difference into a permanent
     // lockout — the config still counts as configured, so the wall stays up and Settings stays locked
-    // while every retry denies again. expectedTenant is logged so the mismatch is diagnosable at all
-    // (the user-facing string is unchanged: SignInWall keys its friendlier copy off it).
+    // while every retry denies again. expectedTenant is logged for a re-readable file source only.
+    // Env and Keychain ids stay out of the audit (the user-facing string is unchanged).
     if (!tenantMatches(tid, cfg.tenantId)) {
       await purgeRejected()
       auditLog('auth.denied', {
         domain: cfg.allowedDomain,
         attemptedEmail: email,
         attemptedTenant: tid,
-        expectedTenant: cfg.tenantId
+        ...(lkgWriteAllowed(ranked.source) ? { expectedTenant: cfg.tenantId } : {})
       })
       return { ok: false, configured: true, error: 'That account is outside your organization.' }
     }
@@ -769,14 +774,9 @@ export async function signIn(): Promise<SignInResult> {
     })
     // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
     await removeOtherAccounts(pca, result.account ?? null)
-    // Only NOW — a real interactive sign-in has actually validated and established a session — does
-    // SSO count as "genuinely usable". See the sticky-configured comment block above readConfig().
-    // ORDER MATTERS: write the LKG recovery config BEFORE the sticky flag, so the invariant
-    // "sticky ⟹ a recovery config exists" holds even if the process dies between the two writes.
-    // If the flag were written first and writeLkgConfig then failed/crashed, a later "Reset SSO" +
-    // session-expiry would strand the user behind an enforced wall with no config to sign in against
-    // (unrecoverable brick). LKG-first makes that ordering window safe.
-    writeLkgConfig(cfg)
+    // LKG before sticky when this source cannot be re-read. Env and Keychain stay out of the file.
+    // The file is written first so a crash cannot leave sticky set with nothing to sign in against.
+    if (lkgWriteAllowed(ranked.source)) writeLkgConfig(cfg)
     writeStickyConfigured()
     auditLog('auth.signin', { domain: cfg.allowedDomain })
     signInBackoff.recordSignInSuccess()
@@ -786,7 +786,7 @@ export async function signIn(): Promise<SignInResult> {
     if (e instanceof SignInCancelled) return { ok: false, configured: true, error: e.message }
     signInBackoff.recordSignInFailure()
     auditLog('auth.signin_failed', { reason: coarseSignInFailure(e), consecutive: signInBackoff.failures })
-    return { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) }
+    return { ok: false, configured: true, error: signInFailureText(lkgWriteAllowed(ranked.source), e, cfg) }
   } finally {
     // Always release the latch, whatever the outcome, so a failed attempt never wedges sign-in.
     endSignIn()
@@ -859,7 +859,7 @@ export function resetSelfServeSso(): boolean {
  *
  * Why widening it is still safe. Writing these fields cannot lift enforcement: `authEnforced()` reads
  * env and managed-config only, and never these. It cannot override an org deployment either: `readConfig`
- * resolves env → managed → settings, so on a fleet whose admin supplied azure the write is simply inert.
+ * resolves env → managed → Keychain → settings, so an admin azure block makes the write inert.
  * The caller (index.ts's settingsSet) additionally narrows the patch to exactly these three keys, so no
  * other privileged setting rides along. The whole reachable effect is: a device that has NEVER signed in
  * successfully, and is walled, can set or correct its own self-serve tenant.
