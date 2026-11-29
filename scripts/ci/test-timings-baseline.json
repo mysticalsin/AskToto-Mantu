@@ -2028,7 +2028,7 @@
           "src/main/brain/ingest-local-fit.test.ts": 1406,
           "src/main/brain/ingest-local-lockout.test.ts": 325,
           "src/main/brain/ingest-local.test.ts": 1036,
-          "src/main/brain/ingest-maintenance-gate.test.ts": 2847,
+          "src/main/brain/ingest-maintenance-gate.test.ts": 8273,
           "src/main/brain/ingest-merge-cache.test.ts": 386,
           "src/main/brain/ingest-operator-funded.test.ts": 980,
           "src/main/brain/ingest-opportunity.test.ts": 751,
