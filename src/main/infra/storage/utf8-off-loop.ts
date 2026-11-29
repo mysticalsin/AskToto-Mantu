@@ -258,7 +258,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       const left = level[index]
       if (left.length > 16_384) noteTurn('a' + left.length)
       next.push(index + 1 < level.length ? left + level[index + 1] : left)
-      if ((index & 15) === 15) await yieldNow()
+      if (left.length > 16_384 || (index & 15) === 15) await yieldNow()
     }
     level = next; await yieldNow()
   }
@@ -283,6 +283,7 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
       marked.add(index - 1)
       marked.add(index)
     }
+    if (process.platform === 'win32' && (index & 3) === 3) spins = 15
     await yieldNow()
   }
   if (size !== text.length) return text
