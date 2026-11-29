@@ -14,10 +14,28 @@ import { SAMPLE_RATE, pcmFromBuffer } from './audio.mjs'
 import { createEngine } from './engine.mjs'
 import { modelLabel, resolveModelDir } from './model-dir.mjs'
 import { characterErrorRate } from './normalize.mjs'
+import { fixtureDiarization } from './diarize.mjs'
 import { aaSpread, assertReportHasNoHome, buildReport, renderMarkdown, scoreClip } from './report.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../..')
 const DEFAULT_TIMEOUT_MS = 120_000
+
+function pcmEmbedding(value) {
+  return value instanceof Float32Array && value.length > 0 ? value : null
+}
+
+/**
+ * One embedding of this clip's PCM. This bench does not spawn the embedding host, so with no
+ * `embed` function the model is not loaded and the separated error stays empty.
+ */
+async function embedClip(pcm, embed) {
+  if (typeof embed !== 'function') return null
+  try {
+    return pcmEmbedding(await embed(pcm))
+  } catch {
+    return null
+  }
+}
 
 export function loadManifest(dir) {
   let manifest
@@ -104,6 +122,18 @@ function rowFrom(clip, text, latencyMs, pcm) {
   }
 }
 
+function speakerSample(clips) {
+  const voices = []
+  const seen = new Set()
+  for (const clip of clips) {
+    if (typeof clip.voice !== 'string' || clip.voice.trim() === '' || seen.has(clip.voice)) continue
+    seen.add(clip.voice)
+    voices.push({ id: clip.id, voice: clip.voice })
+    if (voices.length === 3) break
+  }
+  return voices.length >= 2 ? voices : undefined
+}
+
 /** Score clips. `transcribe` returns `{ text }` or a string. `aa` runs the same engine a second time. */
 export async function runBench({
   clips,
@@ -111,14 +141,22 @@ export async function runBench({
   aa = false,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   model = 'parakeet',
-  home = undefined
+  home = undefined,
+  embed = /** @type {((pcm: Float32Array) => Promise<Float32Array | null>) | undefined} */ (undefined)
 }) {
   if (!Array.isArray(clips) || clips.length === 0) throw new Error('The bench has no clips.')
   const rows = []
   const second = []
+  const embedded = new Map()
+  let embedFailed = false
   for (const clip of clips) {
     if (!(clip.pcm instanceof Float32Array) || clip.pcm.length === 0) {
       throw new Error(`Clip ${clip.id || '(missing id)'} has no PCM.`)
+    }
+    if (typeof clip.voice === 'string' && clip.voice.trim() !== '') {
+      const vector = await embedClip(clip.pcm, embed)
+      if (!vector) embedFailed = true
+      embedded.set(clip.id, vector)
     }
     const started = performance.now()
     const first = await withTimeout(Promise.resolve(transcribe(clip.pcm)), timeoutMs, clip.id)
@@ -131,7 +169,12 @@ export async function runBench({
     }
   }
   const spread = aa ? aaSpread(rows, second) : null
-  const report = buildReport({ rows, model, aa: spread })
+  const speakers = speakerSample(clips)
+  const embeddings = speakers
+    ? speakers.map((speaker) => (embedFailed ? null : embedded.get(speaker.id) ?? null))
+    : undefined
+  const diarization = speakers ? fixtureDiarization(speakers, embeddings) : null
+  const report = buildReport({ rows, model, aa: spread, diarization })
   assertReportHasNoHome(report, home)
   return { report, spread }
 }

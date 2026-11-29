@@ -1,5 +1,6 @@
 /** Aggregate a bench run into JSON and Markdown. No filesystem paths are kept. */
 
+import { fixtureDiarization } from './diarize.mjs'
 import { wordConfusions, wordErrorCounts } from './normalize.mjs'
 
 export function percentile(values, p) {
@@ -119,7 +120,13 @@ export function buildReport(input) {
           maxCategory: round(input.aa.maxCategory),
           byCategory: input.aa.byCategory.map((row) => ({ category: row.category, delta: round(row.delta) }))
         }
-      : null
+      : null,
+    diarization:
+      input.diarization !== undefined
+        ? input.diarization
+        : input.speakers
+          ? fixtureDiarization(input.speakers, input.embeddings)
+          : null
   }
 }
 
@@ -157,6 +164,22 @@ export function renderMarkdown(report) {
     const empty = row.empty ? 'yes' : 'no'
     const cells = [row.id, row.category, pct(row.wer), pct(row.cer), row.latencyMs, row.rtf, empty]
     lines.push(`| ${cells.join(' | ')} |`)
+  }
+  if (report.diarization) {
+    const der = report.diarization
+    if (der.unavailable || der.separatedDer == null) {
+      lines.push(
+        `Diarization unavailable on ${der.voices.length} voices ` +
+          `(single-label baseline ${pct(der.collapsedDer)}).`,
+        ''
+      )
+    } else {
+      lines.push(
+        `Diarization error ${pct(der.separatedDer)} on ${der.voices.length} voices ` +
+          `(single-label baseline ${pct(der.collapsedDer)}, A/A spread ${pct(der.aaSpread)}).`,
+        ''
+      )
+    }
   }
   lines.push('', '## Top word confusions', '')
   if (report.confusions.length === 0) lines.push('None.')

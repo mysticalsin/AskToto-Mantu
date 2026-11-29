@@ -198,6 +198,12 @@ async function meetingStartActivationReady(): Promise<boolean> {
   }
 }
 
+function retainFeedSpeakerLabel<T>(res: T): T {
+  const token = res && typeof res === 'object' ? (res as { labelToken?: unknown }).labelToken : undefined
+  if (typeof token !== 'number') return res
+  return { ...res, pending: ipcRenderer.invoke(IPC.speakerEmbed, { labelToken: token }) } as T
+}
+
 async function commandMicActivationReady(): Promise<boolean> {
   const observed = observedCommandMicActivation
   observedCommandMicActivation = null
@@ -323,13 +329,15 @@ const api = {
   calendarToday: (tz: string): Promise<CalendarTodayResult> => ipcRenderer.invoke(IPC.calendarToday, tz),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),
-  // {text, name?, echo?}. echo:true is operator bleed and must not count as an ASR stall.
+  // {text, name?, echo?, separation?}. echo:true is operator bleed and must not count as an ASR stall.
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,
     startedAt?: number, partial?: boolean
-  ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) }),
+  ): Promise<string | { text: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
+    ipcRenderer
+      .invoke(IPC.parakeetFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) })
+      .then(retainFeedSpeakerLabel),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
     ipcRenderer.on(IPC.parakeetProgress, h)
@@ -339,10 +347,10 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number, partial?: boolean
-  ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.appleSpeechFeed, {
-      samples, speaker, startedAt, ...(partial ? { partial: true } : {})
-    }),
+  ): Promise<string | { text: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
+    ipcRenderer
+      .invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) })
+      .then(retainFeedSpeakerLabel),
   // Cloud STT live WS (main-side Nova-3). Credentials never enter the renderer.
   cloudSttStart: (opts: {
     provider: string
@@ -395,7 +403,7 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number
-  ): Promise<{ name?: string; echo?: boolean }> =>
+  ): Promise<{ name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
     ipcRenderer.invoke(IPC.speakerEmbed, { samples, speaker, startedAt }),
 
   ask: (req: AskStart): Promise<void> => ipcRenderer.invoke(IPC.askStart, req),

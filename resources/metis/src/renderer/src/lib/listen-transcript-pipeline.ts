@@ -2,7 +2,7 @@
 import type { TranscriptLine } from '@shared/ipc'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage } from '@shared/lang-id'
-import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
+import { canUpgradeSpeakerLabel, isSpeakerSeparationNotice } from '@shared/speaker-names'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
 import { evictOldest } from './bounded-map'
@@ -115,6 +115,8 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     const patch = (list: TranscriptLine[]): TranscriptLine[] | null => {
       const idx = list.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
       if (idx < 0) return null
+      const current = list[idx]?.name
+      if (isSpeakerSeparationNotice(name) && current?.trim() && !isSpeakerSeparationNotice(current)) return null
       const next = list.slice()
       next[idx] = { ...next[idx], name }
       return next

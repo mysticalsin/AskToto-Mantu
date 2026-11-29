@@ -1,6 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
+import { transcriptDisplayName } from '@shared/speaker-names'
 import { readModuleSource } from '../../test-helpers/module-source'
 
 type Feed = (event: IpcMainInvokeEvent, payload: unknown) => Promise<unknown>
@@ -52,6 +53,7 @@ async function loadFeeds(overrides: Record<string, unknown> = {}) {
 describe('asr feed handlers', () => {
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 
   it('overlaps a 200ms decode with a 200ms embedding so the reply settles before 300ms', async () => {
@@ -261,6 +263,185 @@ describe('asr feed handlers', () => {
       echo: true
     })
     expect(deps.takeHotPath).not.toHaveBeenCalled()
+  })
+
+  it('keeps two system voices distinct and shows a roster name when one is bound', async () => {
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      labelThemAudio: vi
+        .fn()
+        .mockResolvedValueOnce({ name: 'Speaker 1', displayName: 'Nia Moss' })
+        .mockResolvedValueOnce({ name: 'Speaker 2' })
+    })
+    const first = await feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    const second = await feed(IPC.appleSpeechFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 2 })
+    expect(first).toMatchObject({ text: 'hello', name: 'Nia Moss' })
+    expect(second).toMatchObject({ text: 'hello', name: 'Speaker 2' })
+    expect(first).not.toMatchObject({ name: second && (second as { name?: string }).name })
+    expect(transcriptDisplayName({ speaker: 'them', name: (first as { name?: string }).name })).toBe('Nia Moss')
+    expect(transcriptDisplayName({ speaker: 'them', name: (second as { name?: string }).name })).toBe('Speaker 2')
+  })
+
+  it('says speaker separation is unavailable instead of leaving both voices as Them', async () => {
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      labelThemAudio: vi.fn(async () => null)
+    })
+    const first = await feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    const second = await feed(IPC.appleSpeechFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 2 })
+    for (const result of [first, second]) {
+      expect(result).toMatchObject({
+        text: 'hello',
+        name: 'Speaker separation unavailable',
+        separation: 'unavailable'
+      })
+      expect(transcriptDisplayName({ speaker: 'them', name: (result as { name?: string }).name })).not.toBe('Them')
+    }
+  })
+
+  it('returns the transcript while a cold embedding is still loading', async () => {
+    vi.useFakeTimers()
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      parakeetTranscribe: vi.fn(() => delay(40, 'hello')),
+      labelThemAudio: vi.fn(() => new Promise(() => undefined))
+    })
+    let settled = false
+    const pending = feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 }).then(
+      (value) => {
+        settled = true
+        return value
+      }
+    )
+    await vi.advanceTimersByTimeAsync(1_600)
+    expect(settled).toBe(true)
+    await expect(pending).resolves.toMatchObject({
+      text: 'hello',
+      name: 'Speaker separation is warming up',
+      separation: 'warming'
+    })
+  })
+
+  it('clones a warming result for IPC and waits on the same label', async () => {
+    vi.useFakeTimers()
+    const { feed, deps } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      labelThemAudio: vi.fn(() => delay(2_000, { name: 'Speaker 2', displayName: 'Nia Moss' }))
+    })
+    const pending = feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    await vi.advanceTimersByTimeAsync(1_600)
+    const result = (await pending) as { labelToken?: number; pending?: unknown; name?: string }
+    const cloned = structuredClone(result)
+    expect(cloned.pending).toBeUndefined()
+    expect(typeof cloned.labelToken).toBe('number')
+    expect(result.pending).toBeInstanceOf(Promise)
+    const waited = feed(IPC.speakerEmbed)(event(), { labelToken: cloned.labelToken })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(waited).resolves.toEqual({ name: 'Speaker 2', displayName: 'Nia Moss' })
+    expect(deps.labelThemAudio).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a roster name when the display name is blank, numeric, or the notice text', async () => {
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      labelThemAudio: vi
+        .fn()
+        .mockResolvedValueOnce({ name: 'Speaker 1', displayName: 4 })
+        .mockResolvedValueOnce({ name: 'Speaker 2', displayName: 'Speaker separation is warming up' })
+        .mockResolvedValueOnce({ name: '  Speaker 3  ', displayName: '  Nia Moss  ' })
+        .mockResolvedValueOnce({ name: 7 })
+    })
+    const call = (startedAt: number) =>
+      feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt })
+    await expect(call(1)).resolves.toMatchObject({ text: 'hello', name: 'Speaker 1' })
+    await expect(call(2)).resolves.toMatchObject({ text: 'hello', name: 'Speaker 2' })
+    await expect(call(3)).resolves.toMatchObject({ text: 'hello', name: 'Nia Moss' })
+    await expect(call(4)).resolves.toMatchObject({
+      text: 'hello',
+      name: 'Speaker separation unavailable',
+      separation: 'unavailable'
+    })
+  })
+
+  it('leaves a late label off the warming payload and skips partials', async () => {
+    vi.useFakeTimers()
+    let release: (value: { name: string }) => void = () => undefined
+    const { feed, deps } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      parakeetTranscribe: vi.fn(() => delay(40, 'hello')),
+      labelThemAudio: vi.fn(
+        () =>
+          new Promise<{ name: string }>((resolve) => {
+            release = resolve
+          })
+      )
+    })
+    const pending = feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    await vi.advanceTimersByTimeAsync(1_600)
+    const warming = await pending
+    expect(warming).toMatchObject({ name: 'Speaker separation is warming up', separation: 'warming' })
+    release({ name: 'Speaker 9' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(warming).toMatchObject({ name: 'Speaker separation is warming up' })
+
+    deps.labelThemAudio.mockImplementation(() => new Promise(() => undefined))
+    let settled = false
+    const partial = feed(IPC.parakeetFeed)(event(), {
+      samples: speech(),
+      speaker: 'them',
+      startedAt: 2,
+      partial: true
+    }).then((value) => {
+      settled = true
+      return value
+    })
+    await vi.advanceTimersByTimeAsync(40)
+    expect(settled).toBe(true)
+    await expect(partial).resolves.toEqual({ text: 'hello' })
+    expect(deps.labelThemAudio).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns the roster name from the follow-up embed tap', async () => {
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      labelThemAudio: vi.fn(async () => ({ name: 'Speaker 1', displayName: 'Nia Moss' }))
+    })
+    await expect(
+      feed(IPC.speakerEmbed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    ).resolves.toEqual({ name: 'Nia Moss' })
+  })
+
+  it('keeps silence unlabeled and turns a thrown embed into the unavailable notice', async () => {
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      parakeetTranscribe: vi.fn(async () => ''),
+      labelThemAudio: vi.fn(async () => null)
+    })
+    await expect(
+      feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    ).resolves.toEqual({ text: '' })
+    const thrown = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: true } })),
+      labelThemAudio: vi.fn(async () => {
+        throw new Error('model missing')
+      })
+    })
+    await expect(
+      thrown.feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 2 })
+    ).resolves.toMatchObject({ text: 'hello', name: 'Speaker separation unavailable', separation: 'unavailable' })
+    await expect(
+      thrown.feed(IPC.speakerEmbed)(event(), { samples: speech(), speaker: 'them', startedAt: 2 })
+    ).resolves.toMatchObject({ name: 'Speaker separation unavailable', separation: 'unavailable' })
+  })
+
+  it('keeps a bare Them transcript when speaker identification is turned off', async () => {
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(() => ({ asrLanguage: 'en', speakerId: { enabled: false } })),
+      labelThemAudio: vi.fn(async () => null)
+    })
+    await expect(
+      feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
+    ).resolves.toEqual({ text: 'hello' })
   })
 
   it('names a final THEM window and passes the Apple locale through', async () => {
