@@ -4,7 +4,7 @@ import { setImmediate, setTimeout } from 'node:timers'
 /** Bytes decoded or encoded before the event loop gets another turn. */
 const CHUNK = 8_192
 /** A run of setImmediate stays in the check phase, so timers and I/O see it as one stall. */
-const TURN_BUDGET_MS = 4
+const TURN_BUDGET_MS = 8
 let turnStartedAt = 0
 
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
@@ -209,8 +209,8 @@ export async function pieceRopeOrSlice(text: string, start: number, end = text.l
 }
 
 export async function joinTextOffLoop(parts: string[]): Promise<string> {
-  // Append each flat piece and yield often. One turn must not walk thousands of records.
-  let out = ''
+  // Repeated `+=` grows one string and copies every byte when it resizes. Keep each piece
+  // within one chunk, then combine them as cons nodes so no turn copies the whole meeting.
   const flat: string[] = []
   for (const part of parts) {
     if (part.length === 0) continue
@@ -218,8 +218,15 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     const pieces = nested ?? [part]
     for (const piece of pieces) {
       if (piece.length === 0) continue
-      flat.push(piece)
-      out += piece
+      if (piece.length <= CHUNK) flat.push(piece)
+      else {
+        for (let index = 0; index < piece.length; ) {
+          const end = textEnd(piece, index)
+          flat.push(piece.slice(index, end))
+          index = end
+          if (flat.length % 8 === 0) await yieldNow()
+        }
+      }
       if (flat.length % 8 === 0) await yieldNow()
     }
     // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
@@ -231,6 +238,17 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       }
     }
   }
+  let level = flat
+  while (level.length > 1) {
+    const next: string[] = []
+    for (let index = 0; index < level.length; index += 2) {
+      next.push(index + 1 < level.length ? level[index] + level[index + 1] : level[index])
+      if (next.length % 16 === 0) await yieldNow()
+    }
+    level = next
+    await yieldNow()
+  }
+  const out = level[0] ?? ''
   await storePieces(out, flat)
   return out
 }

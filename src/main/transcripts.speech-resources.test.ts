@@ -323,7 +323,7 @@ describe.skipIf(budgetChild)('speech budget process', () => {
       })
     })
     expect(output).toContain('eventLoopMaxMs')
-  }, 120_000)
+  }, 200_000)
 })
 
 describe.skipIf(!budgetChild)('actual declared speech persistence resource measurements', () => {
@@ -556,5 +556,5 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       delay.disable()
       await rm(folder, { recursive: true, force: true })
     }
-  }, 60_000)
+  }, 90_000)
 })

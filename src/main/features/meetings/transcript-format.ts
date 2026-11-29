@@ -1,5 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
-import { rememberPieces, yieldForTurn } from '../../infra/storage/utf8-off-loop'
+import { joinTextOffLoop, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -87,14 +87,10 @@ async function joinOffLoop(parts: string[], separator: string): Promise<string> 
     await yieldForTurn()
   }
   const recorded: string[] = []
-  let out = groups[0] ?? ''
   if (groups.length > 0) recorded.push(groups[0])
   for (let index = 1; index < groups.length; index++) {
-    const piece = separator + groups[index]
-    recorded.push(piece)
-    out += piece
+    recorded.push(separator + groups[index])
     if (index % 4 === 0) await yieldForTurn()
   }
-  rememberPieces(out, recorded)
-  return out
+  return joinTextOffLoop(recorded)
 }
