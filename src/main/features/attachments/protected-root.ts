@@ -7,8 +7,15 @@ import { posix, win32 } from 'node:path'
  */
 export function createProtectedRootCheck(root: string, platform: NodeJS.Platform): (path: string) => boolean {
   const fold = platform === 'darwin' || platform === 'win32'
+  const stripWinPrefix = (value: string): string => {
+    const slashed = value.replace(/\\/g, '/')
+    if (/^\/\/\?\/unc\//i.test(slashed)) return `//${slashed.slice(8)}`
+    if (/^\/\/[?.]\//.test(slashed)) return slashed.slice(4)
+    return value
+  }
   const canonical = (path: string): string => {
-    const resolved = platform === 'win32' ? win32.normalize(path).replace(/\\/g, '/') : posix.resolve(path)
+    const resolved =
+      platform === 'win32' ? win32.normalize(stripWinPrefix(path)).replace(/\\/g, '/') : posix.resolve(path)
     const nfc = resolved
       .normalize('NFC')
       .replace(/\/+/g, '/')

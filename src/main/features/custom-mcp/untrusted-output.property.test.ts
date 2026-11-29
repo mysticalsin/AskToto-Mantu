@@ -1,6 +1,6 @@
 import fc from 'fast-check'
 import { describe, it } from 'vitest'
-import { sanitizeToolOutput, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
+import { sanitizeToolOutput, TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
 
 /** Fixed so a CI failure reprints the same counterexample. Logged once per property. */
 const SEED = 20261129
@@ -14,7 +14,20 @@ const LEFT = new RegExp(
 )
 
 const hostile = fc.constantFrom(
-  0x0, 0x1b, 0x85, 0x9f, 0x202a, 0x202e, 0x2066, 0x2069, 0x200b, 0x200d, 0x2060, 0xfeff, 0x2028, 0x2029
+  0x0,
+  0x1b,
+  0x85,
+  0x9f,
+  0x202a,
+  0x202e,
+  0x2066,
+  0x2069,
+  0x200b,
+  0x200d,
+  0x2060,
+  0xfeff,
+  0x2028,
+  0x2029
 )
 const input = fc
   .array(
@@ -25,6 +38,22 @@ const input = fc
     { maxLength: 8 }
   )
   .map((parts) => parts.join(''))
+
+const astral = fc.constantFrom(0x1f600, 0x1f680, 0x1d11e, 0x20000, 0x1f4a1).map((cp) => String.fromCodePoint(cp))
+
+function hasUnpairedSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      i++
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
 
 describe('sanitizeToolOutput properties (P2)', () => {
   it('drops hostile characters, stays capped, and is idempotent', () => {
@@ -37,6 +66,26 @@ describe('sanitizeToolOutput properties (P2)', () => {
         if (once.length > TOOL_OUTPUT_TOTAL_MAX) return false
         return !LEFT.test(once)
       }),
+      { numRuns: 1000, seed: SEED }
+    )
+  })
+
+  it('never splits a surrogate pair across the prefix scan bound (I8)', () => {
+    console.log(`fast-check sanitizeToolOutput-prefix-surrogate seed=${SEED} numRuns=1000`)
+    const prefixLimit = TOOL_OUTPUT_PART_MAX * 4
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 32 }),
+        fc.constantFrom('\u200b', '\u200d', '\u2060', '\ufeff'),
+        astral,
+        (lead, invisible, pair) => {
+          const pad = invisible.repeat(prefixLimit - 1 - lead)
+          const raw = `${'a'.repeat(lead)}${pad}${pair}tail`
+          const out = sanitizeToolOutput([raw]).text
+          if (hasUnpairedSurrogate(out)) return false
+          return !LEFT.test(out)
+        }
+      ),
       { numRuns: 1000, seed: SEED }
     )
   })
