@@ -139,6 +139,33 @@ describe('redactSecrets', () => {
     expect(redactSecrets("client_secret='ABCDEF123456'")).toBe('client_secret=[redacted]')
   })
 
+  it('masks JSON Authorization and Cookie values, including a quoted cookie that contains spaces', () => {
+    const bearer = 'short123'
+    const basic = 'dXNlcjpwYXNzMTIz'
+    const session = 'abcdef0123456789'
+    expect(redactSecrets('Cookie recipe: flour and sugar.')).toBe('Cookie recipe: flour and sugar.')
+    expect(redactSecrets('Authorization: Basic needs a review')).toBe('Authorization: Basic needs a review')
+    expect(redactSecrets('Bearer of the signed agreement')).toBe('Bearer of the signed agreement')
+    expect(redactSecrets('mail maya@example.com about the plan')).toBe('mail maya@example.com about the plan')
+    expect(redactSecrets(`{"Authorization":"Bearer ${bearer}"}`)).toBe('{"Authorization":[redacted]}')
+    expect(redactSecrets(`{ "Authorization" : "Basic ${basic}" }`)).toBe('{ "Authorization" : [redacted] }')
+    expect(redactSecrets(`{'authorization':'Bearer ${bearer}'}`)).toBe("{'authorization':[redacted]}")
+    expect(redactSecrets(`{"Cookie":"sid=${session}"}`)).toBe('{"Cookie":[redacted]}')
+    expect(redactSecrets(`{"Set-Cookie":"sid=${session}; theme=dark mode"}`)).toBe('{"Set-Cookie":[redacted]}')
+    expect(redactSecrets(`{'set-cookie':'sid=${session} extra'}`)).toBe("{'set-cookie':[redacted]}")
+    expect(redactSecrets(`Cookie: "sid=${session} extra"`)).toBe('Cookie: [redacted]')
+    expect(redactSecrets(`Set-Cookie: "sid=${session}; theme=dark mode"`)).toBe('Set-Cookie: [redacted]')
+    expect(redactSecrets('{"Authorization":"Bearer x"}')).toBe('{"Authorization":"Bearer x"}')
+    expect(redactSecrets('{"Cookie":"a=bc"}')).toBe('{"Cookie":"a=bc"}')
+    expect(redactSecrets('Cookie: "not a secret phrase"')).toBe('Cookie: "not a secret phrase"')
+    expect(redactSecrets('note {"Authorization":"[redacted]"} later')).toBe('note {"Authorization":"[redacted]"} later')
+    expect(redactSecrets('{"Cookie":"[redacted]"}')).toBe('{"Cookie":"[redacted]"}')
+    expect(redactSecrets('{"Authorization":""}')).toBe('{"Authorization":""}')
+    expect(redactSecrets('{"Cookie":""}')).toBe('{"Cookie":""}')
+    const both = `{"Authorization":"Bearer ${bearer}","Cookie":"sid=${session} extra"}`
+    expect(redactSecrets(both)).toBe('{"Authorization":[redacted],"Cookie":[redacted]}')
+  })
+
   it('leaves ordinary meeting text untouched', () => {
     const t = 'We agreed to ship in Q3, owner is Maya, budget is 50000 euros.'
     expect(redactSecrets(t)).toBe(t)

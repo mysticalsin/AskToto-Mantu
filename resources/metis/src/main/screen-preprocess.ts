@@ -125,7 +125,7 @@ export interface ScreenPreprocess {
   foreground: () => ForegroundInfo | null
   isActive: () => boolean
   _test: {
-    describeForWindow: (windowId: string) => Promise<'unchanged' | 'updated' | undefined>
+    describeForWindow: (windowId: string) => Promise<'unchanged' | 'updated' | 'deferred' | undefined>
     handleWindowChange: (info: ForegroundInfo) => void
     onRefreshTick: () => Promise<void>
     peekCache: () => CacheEntry | null
@@ -244,7 +244,9 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
   }
 
-  async function describeForWindow(forWindowId: string): Promise<'unchanged' | 'updated' | undefined> {
+  async function describeForWindow(
+    forWindowId: string
+  ): Promise<'unchanged' | 'updated' | 'deferred' | undefined> {
     if (!eligible()) return
     if (deps.privateViewOn()) {
       forgetScreen()
@@ -252,7 +254,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       return
     }
     if (!ocrAvailable()) return
-    if (describing) return
+    if (describing) return 'deferred'
     let cpu = 0
     try {
       cpu = deps.cpuSample?.() ?? 0
@@ -282,7 +284,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const cacheStale = cache !== null && generationNow !== undefined && cache.generation !== generationNow
     // The idle cadence can wait 8s. A change is still hashed within 6s, which is what the hold promises.
     const hashGap = Math.min(decision.intervalMs, 6_000)
-    if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) return
+    if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) return 'deferred'
     if (!captureBackoff.canAttempt(now())) return
     describing = true
     force = false
@@ -434,6 +436,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     } else if (pass === 'updated') {
       unchangedPasses = 0
       holdUntil = now() + REFRESH_INTERVAL_MS
+    } else if (pass !== 'deferred') {
+      // A failed or skipped capture must not keep serving text that is already past the 12s cache.
+      // A tick that only waits out the hash gap is not a capture, so the hold stays.
+      holdUntil = 0
     }
   }
 

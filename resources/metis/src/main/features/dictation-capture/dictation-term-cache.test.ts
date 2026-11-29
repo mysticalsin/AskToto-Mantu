@@ -95,7 +95,7 @@ describe('createDictationTermCache', () => {
     const wiring = readModuleSource(__dirname, '../../voice/voice-actions-wiring').text
     expect(wiring).toMatch(/entry\.heard/)
     expect(wiring).toMatch(/entry\.preferred/)
-    expect(wiring).toMatch(/createDictationTermCache\(loadDictionary\)/)
+    expect(wiring).toMatch(/createDictationTermCache\(loadDictionary, onDictionaryChanged\)/)
     expect(wiring).toMatch(/dictionary\.terms\(\)/)
     expect(wiring).not.toMatch(/createFreshTermSource\(/)
     expect(wiring).not.toMatch(/TERM_REFRESH_MS/)
@@ -107,6 +107,96 @@ describe('createDictationTermCache', () => {
     expect(runtime).toMatch(/releaseArm\(\)/)
     expect(runtime).toMatch(/scheduleModelRelease/)
     expect(runtime).toMatch(/DICTATION_MODEL_RELEASE_MS/)
+  })
+
+  it('loads a word added through the dictionary-changed subscription before the next dictation', async () => {
+    const words = ['Zerbinsky']
+    const load = vi.fn(async () => words.slice())
+    const holder: { fn: (() => void) | null } = { fn: null }
+    const cache = createDictationTermCache(load, (fn) => {
+      holder.fn = fn
+      return () => {
+        holder.fn = null
+      }
+    })
+    await cache.warm()
+    words.push('Parakeet')
+    load.mockClear()
+    if (!holder.fn) throw new Error('dictionary listener was not registered')
+    holder.fn()
+    await vi.waitFor(() => expect(cache.terms()).toEqual(['Zerbinsky', 'Parakeet']))
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(cache.terms()).toEqual(['Zerbinsky', 'Parakeet'])
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads again when the dictionary changes during an in-flight load, and ignores the stale list', async () => {
+    const pending: Array<(list: readonly string[]) => void> = []
+    const load = vi.fn(
+      () =>
+        new Promise<readonly string[]>((resolve) => {
+          pending.push(resolve)
+        })
+    )
+    const holder: { fn: (() => void) | null } = { fn: null }
+    const cache = createDictationTermCache(load, (fn) => {
+      holder.fn = fn
+      return () => undefined
+    })
+    const first = cache.warm()
+    if (!holder.fn) throw new Error('dictionary listener was not registered')
+    holder.fn()
+    expect(load).toHaveBeenCalledTimes(1)
+    pending[0]?.(['stale'])
+    await first
+    expect(cache.terms()).toEqual([])
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    pending[1]?.(['Zerbinsky'])
+    await vi.waitFor(() => expect(cache.terms()).toEqual(['Zerbinsky']))
+  })
+
+  it('drops a late stale list when the dictionary changed during a read that hit the cap', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending: Array<(list: readonly string[]) => void> = []
+      const load = vi.fn(
+        () =>
+          new Promise<readonly string[]>((resolve) => {
+            pending.push(resolve)
+          })
+      )
+      const holder: { fn: (() => void) | null } = { fn: null }
+      const cache = createDictationTermCache(load, (fn) => {
+        holder.fn = fn
+        return () => undefined
+      })
+      const first = cache.warm()
+      if (!holder.fn) throw new Error('dictionary listener was not registered')
+      holder.fn()
+      await vi.advanceTimersByTimeAsync(DICTIONARY_READ_MS)
+      await expect(first).resolves.toEqual([])
+      expect(load).toHaveBeenCalledTimes(2)
+      pending[0]?.(['stale'])
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(cache.terms()).toEqual([])
+      pending[1]?.(['Zerbinsky'])
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(cache.terms()).toEqual(['Zerbinsky'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('subscribes the production cache to dictionary changes and still does no I/O on key-down', () => {
+    const wiring = readModuleSource(__dirname, '../../voice/voice-actions-wiring').text
+    expect(wiring).toContain('onDictionaryChanged')
+    expect(wiring).toMatch(/createDictationTermCache\(loadDictionary, onDictionaryChanged\)/)
+    expect(wiring).not.toMatch(/TERM_REFRESH_MS|setInterval\(/)
+    const runtime = readModuleSource(__dirname, '../dictation/dictation-runtime').text
+    const pending = runtime.slice(runtime.indexOf('onPending'))
+    expect(pending.slice(0, pending.indexOf('onStatus'))).not.toMatch(/warmDictionary|dictionaryList/)
   })
 
   it('keeps a heard form from the last good read when a later read fails', async () => {

@@ -114,21 +114,68 @@ function redactUrlCredentials(text: string): string {
   })
 }
 
+function labeledRedaction(match: RegExpExecArray): string {
+  const quote = match[1] ?? ''
+  const label = match[2] ?? ''
+  const sep = match[3] ?? ''
+  return `${quote}${label}${quote}${sep}[redacted]`
+}
+
+const COOKIE_BODY = /^[^\s=;,]+=[^\s;,]{4,}(?:\s*;\s*[^\s=;,]+=[^\s;,]*)*/
+const COOKIE_SECRET = /[^\s=;,]+=[^\s;,]{4,}/
+const AUTH_VALUE = /^(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/i
+
+function cookieSecret(value: string): boolean {
+  return value !== '' && !isRedactedMarker(value) && COOKIE_SECRET.test(value)
+}
+
+function authSecret(value: string): boolean {
+  return value !== '' && !isRedactedMarker(value) && AUTH_VALUE.test(value)
+}
+
+// Quoted values are taken whole (so a space inside the quotes cannot leak). Unquoted values stay
+// the same shape as before: a cookie stops before a flag such as HttpOnly, and a bearer stops at
+// the token. A label with no secret, including ordinary prose, is left alone.
+function scanLabeled(text: string, key: RegExp, secret: (value: string) => boolean, bare: RegExp): string {
+  const re = new RegExp(key.source, 'gi')
+  let out = ''
+  let from = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text))) {
+    const at = match.index + match[0].length
+    const quoted = text[at] === '"' || text[at] === "'"
+    let end = at + 1
+    let hide = false
+    if (quoted) {
+      const read = readTokenValue(text, at)
+      if (read) {
+        end = Math.max(read.end, at + 1)
+        hide = secret(read.value)
+      }
+    } else {
+      const body = bare.exec(text.slice(at))
+      if (body) {
+        end = at + body[0].length
+        hide = true
+      }
+    }
+    re.lastIndex = end
+    if (!hide) continue
+    out += text.slice(from, match.index) + labeledRedaction(match)
+    from = end
+  }
+  return out + text.slice(from)
+}
+
 // A real cookie header has name=value. Prose such as "Cookie recipe: flour" has no equals.
 function redactCookieValues(text: string): string {
-  return text.replace(
-    /\b(set-cookie|cookie)(\s*[:=]\s*)([^\s=;,]+=[^\s;,]{4,}(?:\s*;\s*[^\s=;,]+=[^\s;,]*)*)/gi,
-    (_m, label: string, sep: string) => `${label}${sep}[redacted]`
-  )
+  return scanLabeled(text, /(["']?)(\b(?:set-cookie|cookie)\b)\1(\s*[:=]\s*)/gi, cookieSecret, COOKIE_BODY)
 }
 
 // Runs after the long Bearer key rule, so a 20+ char bearer stays "[redacted key]".
 // Shorter Bearer and Basic values are masked here. "Bearer of ..." is too short to match.
 function redactAuthorizationValues(text: string): string {
-  return text.replace(
-    /\b(authorization)(\s*[:=]\s*)(["']?)((?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,})\3?/gi,
-    (_m, label: string, sep: string) => `${label}${sep}[redacted]`
-  )
+  return scanLabeled(text, /(["']?)(\bauthorization\b)\1(\s*[:=]\s*)/gi, authSecret, AUTH_VALUE)
 }
 
 export function redactSecrets(input: string): string {

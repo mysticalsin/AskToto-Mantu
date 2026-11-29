@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readModuleSource } from '../test-helpers/module-source'
 import { childEnv } from './child-env'
 import { createPowerReader, parsePmsetBatt, parsePmsetLowPower } from './careful-pass-power'
+import { WINDOWS_POWERSHELL } from './win-security'
 
 describe('careful pass power state', () => {
   it('parses pmset battery output', () => {
@@ -58,6 +60,27 @@ describe('careful pass power state', () => {
       async () => '5'
     )
     expect(await ac()).toEqual({ onBattery: false, batteryPercent: undefined, thermalPressure: undefined })
+  })
+
+  it('asks Windows for the charge through the shared System32 powershell pin, never a bare name', async () => {
+    const src = readModuleSource(__dirname, './careful-pass-power').text
+    expect(src).toContain('WINDOWS_POWERSHELL')
+    expect(src).not.toContain('system32Path(')
+    expect(src).not.toMatch(/exec\(\s*['"]powershell\.exe['"]/)
+    const commands: Array<{ file: string; env?: NodeJS.ProcessEnv }> = []
+    const read = createPowerReader(
+      'win32',
+      { isOnBatteryPower: () => true },
+      () => 0,
+      async (file, _args, env) => {
+        commands.push({ file, env })
+        return '40\r\n'
+      }
+    )
+    expect(await read()).toMatchObject({ onBattery: true, batteryPercent: 40 })
+    expect(commands.map((call) => call.file)).toEqual([WINDOWS_POWERSHELL])
+    expect(WINDOWS_POWERSHELL).not.toBe('powershell.exe')
+    expect(commands[0].env).toEqual(childEnv())
   })
 })
 

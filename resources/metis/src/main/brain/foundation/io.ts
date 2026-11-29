@@ -98,7 +98,16 @@ export async function exists(path: string): Promise<boolean> {
 export async function writeText(path: string, text: string): Promise<void> {
   await guardBoundary(path)
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, text)
+  if (await exists(path)) {
+    await writeFile(path, text)
+    return
+  }
+  try {
+    await writeFile(path, text, { flag: 'wx' })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('exists')
+    throw err
+  }
 }
 
 export interface ListedFile {
