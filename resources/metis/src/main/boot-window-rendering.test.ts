@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron')
 
+import { IDLE_ORB_OFF_ARG } from '@shared/perf-idle-orb'
 import { bootWindowOptions, bootWindowVariant, bootWindowYield } from './boot-window-rendering'
 import { projectEvent } from './infra/observability/projection'
 
@@ -100,6 +101,27 @@ describe('bootWindowOptions (M2-0516)', () => {
       { isPackaged: undefined, flag: '1' }
     ]) {
       expect(bootWindowOptions('shipped', coach)).toEqual({ window: {}, webPreferences: {} })
+    }
+  })
+
+  it('adds the idle-orb kill switch argument only for the exact value 1', () => {
+    const shipped = { isPackaged: true, flag: undefined }
+    expect(bootWindowOptions('shipped', shipped, '1').webPreferences).toEqual({
+      additionalArguments: [IDLE_ORB_OFF_ARG]
+    })
+    expect(bootWindowOptions('spellcheck-off', shipped, '1').webPreferences).toEqual({
+      spellcheck: false,
+      additionalArguments: [IDLE_ORB_OFF_ARG]
+    })
+    expect(bootWindowOptions('paint-when-hidden', shipped, '1')).toEqual({
+      window: { paintWhenInitiallyHidden: true },
+      webPreferences: { additionalArguments: [IDLE_ORB_OFF_ARG] }
+    })
+    expect(
+      bootWindowOptions('shipped', { isPackaged: false, flag: '1' }, '1').webPreferences.additionalArguments
+    ).toEqual(['--metis-coach-qa', IDLE_ORB_OFF_ARG])
+    for (const value of [undefined, '', '0', 'true', 'yes', ' 1']) {
+      expect(bootWindowOptions('shipped', shipped, value)).toEqual({ window: {}, webPreferences: {} })
     }
   })
 })
