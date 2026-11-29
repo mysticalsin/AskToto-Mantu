@@ -180,6 +180,17 @@ const signedPayloads = new Set([
   `managed-node/${managedNodeFolder}/${managedNodeBinary}`,
   ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
 ])
+const ocrAddon = `ocr-core/ocr-core.${platform}-${arch}.node`
+let ocrStat = null
+try {
+  ocrStat = await lstat(join(resourcesRoot, ocrAddon))
+} catch {
+  ocrStat = null
+}
+if (ocrStat && ocrStat.isFile() && !ocrStat.isSymbolicLink() && ocrStat.size > 0) signedPayloads.add(ocrAddon)
+else if (platform === 'darwin' && arch === 'arm64') {
+  throw new Error(`On-device OCR addon is missing: ${ocrAddon}`)
+}
 const builderGeneratedResources = new Set([
   'app-update.yml',
   ...(platform === 'darwin' ? ['icon.icns'] : ['elevate.exe'])
