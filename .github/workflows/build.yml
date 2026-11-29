@@ -23,6 +23,13 @@ on:
 permissions:
   contents: read
 
+# onnxruntime-node@1.21.0 downloads onnxruntime-linux-x64-gpu on Linux/x64 when `nvcc` is
+# missing (it assumes CUDA 12). That release asset 404s, so `npm ci` never finishes. The
+# installer reads ONNXRUNTIME_NODE_INSTALL_CUDA, the documented alternative to
+# `--onnxruntime-node-install-cuda=skip`. CPU binaries already in the package stay.
+env:
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 # Superseded runs of a ticket branch or PR are cancelled by the next push; every other run (main,
 # m2/integration, tags, dispatch, schedule) has a run-unique group and is never cancelled, so each head keeps
 # its own complete run.
