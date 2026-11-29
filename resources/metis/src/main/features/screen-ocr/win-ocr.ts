@@ -29,8 +29,6 @@ export const WIN_OCR_COLD_TIMEOUT_MS = 15_000
 export const WIN_OCR_WARM_TIMEOUT_MS = 5_000
 /** The helper holds ~60 MB; it goes away when screen reads stop and comes back on the next one. */
 export const WIN_OCR_IDLE_STOP_MS = 5 * 60_000
-/** The script sets this once, on the one long-lived process. It is never started per frame. */
-export const WIN_OCR_PRIORITY_CLASS = 'BelowNormal'
 
 export interface WinOcrResult {
   lang: string

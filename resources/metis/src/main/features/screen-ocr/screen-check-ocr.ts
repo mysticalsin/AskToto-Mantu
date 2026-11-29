@@ -2,7 +2,7 @@
  * Settings screen-capture self-check. The frame is read on device. The result is a short verdict,
  * never the pixels.
  */
-import { NO_SCREEN_TEXT_MESSAGE } from '../../vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 
 const LABEL = 'On-device OCR'
 const WORDS = 8

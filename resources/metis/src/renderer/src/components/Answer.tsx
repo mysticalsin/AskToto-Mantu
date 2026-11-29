@@ -76,8 +76,7 @@ function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
     return { sentence: 'Looks like a network problem. Check your connection, then retry.', fix: 'retry' }
   if (/quota|insufficient|billing|credit|payment/.test(e))
     return { sentence: 'The provider reports a quota or billing issue.', fix: 'settings' }
-  // No hint for the vision/screenshot case: the raw error ("… can't read screenshots. Switch to Claude
-  // or GPT in Settings, or ask without a screen capture.") is already complete, a hint duplicates it.
+  // An unrecognized error keeps the raw message. There is no screenshot-model hint to add.
   return null
 }
 

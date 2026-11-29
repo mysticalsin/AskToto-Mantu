@@ -1,15 +1,11 @@
 /**
- * vision-fallback.ts: a screenshot ask for a provider that cannot read images (the Claude Code and Codex CLIs, text-only
- * models, most Dust agents) is answered from what the on-device OCR read off the frame instead of failing.
- *
- * The frame itself is never sent anywhere. The text is main-assembled screen context, redacted like the ambient screen
- * path when redaction is on, wrapped by the same untrusted-data guard as every other screen context, and lives only in
- * this one request: nothing here stores it, and it is never logged. When OCR reads nothing (no engine, empty screen,
- * helper down) the request is left exactly as it was, so the existing failover and "can't read screenshots" paths run.
+ * vision-fallback.ts: on-device OCR memory for a screen ask.
+ * screen-ask.ts grounds the model and drops the pixels. An empty read becomes the canned line there.
+ * This file only remembers the sharper OCR copy and the follow-up window. Nothing here is logged
+ * or written to disk, and no frame is sent to a model.
  */
-import { redactSecrets } from '@shared/redact'
 
-/** The fields of an ask this module reads or rewrites. */
+/** The fields of an ask the screen path reads or rewrites. */
 export interface VisionFallbackRequest {
   mode: string
   prompt: string
@@ -17,36 +13,8 @@ export interface VisionFallbackRequest {
   screenContext?: string
 }
 
-export interface VisionFallbackDeps {
-  /** On-device text of one frame (base64 JPEG), or null when there is no engine or nothing legible. */
-  read(image: string): Promise<string | null>
-  redact: boolean
-  log(message: string): void
-}
-
 /** What a screenshot ask with no typed question is sent as (the same default the vision prompt uses). */
 export const DEFAULT_SCREEN_PROMPT = 'What is on my screen right now? Help me with it.'
-
-/**
- * Rewrites a `vision` ask carrying a frame into an `answer` ask grounded in the frame's OCR text. Returns whether it did;
- * false leaves the request untouched.
- */
-export async function answerFromScreenText(req: VisionFallbackRequest, deps: VisionFallbackDeps): Promise<boolean> {
-  if (req.mode !== 'vision' || !req.image) return false
-  let text: string | null
-  try {
-    text = await deps.read(req.image)
-  } catch (err) {
-    deps.log(`[screen-ocr] read for a text-only provider failed: ${err instanceof Error ? err.name : 'error'}`)
-    return false
-  }
-  if (!text || !text.trim()) return false
-  req.screenContext = deps.redact ? redactSecrets(text) : text
-  req.mode = 'answer'
-  req.image = undefined
-  if (!req.prompt.trim()) req.prompt = DEFAULT_SCREEN_PROMPT
-  return true
-}
 
 const OCR_COPY_TTL_MS = 60_000
 

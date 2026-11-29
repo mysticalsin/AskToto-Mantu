@@ -8,13 +8,13 @@
  * Métis Local spawn contract instead of the spike's ad-hoc one.
  *
  * Model resolution order:
- *   1. ASKTOTO_PROVE_MODEL_DIR env — a directory containing the pinned 0.8B gguf + mmproj (any filenames;
+ *   1. ASKTOTO_PROVE_MODEL_DIR env — a directory containing the pinned 0.8B gguf (any filename;
  *      matched by exact pinned byte size, then sha256-verified). Point this at
  *      a local model directory for an already-downloaded proof run.
  *   2. This checkout's build-provisioned `resources/local-llm` payload.
  *   3. A legacy userData model directory left by an older development build.
- *   4. Otherwise, this developer proof script downloads the pinned 0.8B gguf + mmproj from the manifest URLs (verified
- *      sha256) into a script-owned cache dir.
+ *   4. Otherwise, this developer proof script downloads the pinned 0.8B gguf from the manifest URL (verified
+ *      sha256) into a script-owned cache dir. The projector is not downloaded and is not loaded.
  *
  * Usage: node scripts/prove-local-ttft.mjs
  *        ASKTOTO_PROVE_MODEL_DIR=/path/to/local/model-dir node scripts/prove-local-ttft.mjs
@@ -49,11 +49,6 @@ const MODEL_0_8B = {
     bytes: 558772480,
     sha256: '3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5'
   },
-  mmproj: {
-    url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf',
-    bytes: 204987232,
-    sha256: '56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453'
-  }
 }
 
 // ─── Sidecar spawn contract (source of truth: src/main/llm/local-runtime.ts) ───────────────────────────
@@ -69,10 +64,10 @@ const WARM_TTFT_BUDGET_MS = 1500
 const PREWARM_TIMEOUT_MS = 240_000
 const DOWNLOAD_IDLE_TIMEOUT_MS = 60_000
 
-function buildSpawnArgs({ gguf, mmproj }) {
+function buildSpawnArgs({ gguf }) {
   return [
     '-m', gguf,
-    '--mmproj', mmproj,
+    '--no-mmproj',
     '--host', '127.0.0.1',
     '--port', '0',
     '-c', '65536',
@@ -179,15 +174,13 @@ async function verifyPin(path, spec, label) {
   }
 }
 
-async function verifyPinnedPair(paths) {
+async function verifyPinnedModel(paths) {
   await verifyPin(paths.gguf, MODEL_0_8B.gguf, 'gguf')
-  await verifyPin(paths.mmproj, MODEL_0_8B.mmproj, 'mmproj')
   return paths
 }
 
-/** Scan a directory for the pinned 0.8B gguf + mmproj by exact byte size (any filenames — the llama-spike
- *  dir this proof run targets holds BOTH the 0.8B and 2B model files side by side, so filename pattern
- *  matching would be fragile; the manifest's pinned byte sizes disambiguate unambiguously). */
+/** Scan a directory for the pinned 0.8B gguf by exact byte size. Filename pattern matching is fragile
+ *  when a directory holds more than one model, so the manifest's pinned byte size is the check. */
 function resolveFromDir(dir) {
   if (!existsSync(dir) || !statSync(dir).isDirectory()) {
     throw new Error(`ASKTOTO_PROVE_MODEL_DIR does not exist or is not a directory: ${dir}`)
@@ -196,17 +189,14 @@ function resolveFromDir(dir) {
   const gguf = ggufFiles.find(
     (f) => !f.toLowerCase().startsWith('mmproj') && statSync(join(dir, f)).size === MODEL_0_8B.gguf.bytes
   )
-  const mmproj = ggufFiles.find(
-    (f) => f.toLowerCase().startsWith('mmproj') && statSync(join(dir, f)).size === MODEL_0_8B.mmproj.bytes
-  )
-  if (!gguf || !mmproj) {
+  if (!gguf) {
     throw new Error(
-      `ASKTOTO_PROVE_MODEL_DIR (${dir}) does not contain the pinned Qwen3.5-0.8B files ` +
-        `(need a non-mmproj *.gguf sized ${MODEL_0_8B.gguf.bytes} bytes and a mmproj*.gguf sized ` +
-        `${MODEL_0_8B.mmproj.bytes} bytes). Found: ${ggufFiles.join(', ') || '(no .gguf files)'}`
+      `ASKTOTO_PROVE_MODEL_DIR (${dir}) does not contain the pinned Qwen3.5-0.8B gguf ` +
+        `(need a non-mmproj *.gguf sized ${MODEL_0_8B.gguf.bytes} bytes). ` +
+        `Found: ${ggufFiles.join(', ') || '(no .gguf files)'}`
     )
   }
-  return { gguf: join(dir, gguf), mmproj: join(dir, mmproj) }
+  return { gguf: join(dir, gguf) }
 }
 
 /** Mirrors main/index.ts's userData resolution (ASKTOTO_USERDATA override, else productName with a
@@ -223,8 +213,7 @@ function findUserDataModel() {
   for (const dir of candidateUserDataDirs()) {
     const modelDir = join(dir, 'local-llm', 'models', MODEL_0_8B.id)
     const gguf = join(modelDir, 'model.gguf')
-    const mmproj = join(modelDir, 'mmproj.gguf')
-    if (existsSync(gguf) && existsSync(mmproj)) return { gguf, mmproj }
+    if (existsSync(gguf)) return { gguf }
   }
   return null
 }
@@ -232,8 +221,7 @@ function findUserDataModel() {
 function findBuildProvisionedModel() {
   const modelDir = join(REPO_ROOT, 'resources', 'local-llm', 'models', MODEL_0_8B.id)
   const gguf = join(modelDir, 'model.gguf')
-  const mmproj = join(modelDir, 'mmproj.gguf')
-  return existsSync(gguf) && existsSync(mmproj) ? { gguf, mmproj } : null
+  return existsSync(gguf) ? { gguf } : null
 }
 
 /** HTTPS GET with redirect following (immutable huggingface.co resolve URLs redirect to the CDN) — mirrors
@@ -295,35 +283,30 @@ async function downloadFile(url, dest) {
 async function ensureDownloaded() {
   const dir = join(REPO_ROOT, '.cache', 'local-llm-models', MODEL_0_8B.id)
   const gguf = join(dir, 'model.gguf')
-  const mmproj = join(dir, 'mmproj.gguf')
   if (!(existsSync(gguf) && statSync(gguf).size === MODEL_0_8B.gguf.bytes)) {
     console.log('[prove-local-ttft] downloading pinned Qwen3.5-0.8B gguf (~533 MB)...')
     await downloadFile(MODEL_0_8B.gguf.url, gguf)
   }
-  if (!(existsSync(mmproj) && statSync(mmproj).size === MODEL_0_8B.mmproj.bytes)) {
-    console.log('[prove-local-ttft] downloading pinned Qwen3.5-0.8B mmproj (~195 MB)...')
-    await downloadFile(MODEL_0_8B.mmproj.url, mmproj)
-  }
-  return { gguf, mmproj }
+  return { gguf }
 }
 
 async function resolveModelFiles() {
   if (process.env.ASKTOTO_PROVE_MODEL_DIR) {
     console.log(`[prove-local-ttft] model source: ASKTOTO_PROVE_MODEL_DIR=${process.env.ASKTOTO_PROVE_MODEL_DIR}`)
-    return verifyPinnedPair(resolveFromDir(process.env.ASKTOTO_PROVE_MODEL_DIR))
+    return verifyPinnedModel(resolveFromDir(process.env.ASKTOTO_PROVE_MODEL_DIR))
   }
   const provisioned = findBuildProvisionedModel()
   if (provisioned) {
     console.log(`[prove-local-ttft] model source: build-provisioned resources (${dirname(provisioned.gguf)})`)
-    return verifyPinnedPair(provisioned)
+    return verifyPinnedModel(provisioned)
   }
   const fromUserData = findUserDataModel()
   if (fromUserData) {
     console.log(`[prove-local-ttft] model source: userData (${dirname(fromUserData.gguf)})`)
-    return verifyPinnedPair(fromUserData)
+    return verifyPinnedModel(fromUserData)
   }
   console.log('[prove-local-ttft] model source: no local copy found — downloading the pinned Qwen3.5-0.8B')
-  return verifyPinnedPair(await ensureDownloaded())
+  return verifyPinnedModel(await ensureDownloaded())
 }
 
 // ─── Binary resolution ──────────────────────────────────────────────────────────────────────────────
@@ -531,7 +514,7 @@ async function main() {
   console.log(`[prove-local-ttft] sidecar binary: ${binaryPath} (platform=${platform})`)
 
   const apiKey = randomBytes(32).toString('hex')
-  const args = buildSpawnArgs({ gguf: modelPaths.gguf, mmproj: modelPaths.mmproj })
+  const args = buildSpawnArgs({ gguf: modelPaths.gguf })
   console.log(`[prove-local-ttft] spawning: ${binaryPath} ${args.join(' ')}`)
 
   let exitCode = 1

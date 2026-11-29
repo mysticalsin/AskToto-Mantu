@@ -373,7 +373,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     id: 'local',
     label: 'Métis Local · on-device',
     blurb:
-      'Runs a small Qwen model on this machine. Instant, free, private; handles live suggestions, summaries and screenshots.',
+      'Runs a small Qwen model on this machine. Instant, free, private; handles live suggestions and summaries.',
     kind: 'local',
     tier: 'featured',
     baseUrl: '', // sidecar's baseURL is a per-session ephemeral loopback port — resolved at request time
