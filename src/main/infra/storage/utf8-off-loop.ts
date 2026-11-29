@@ -28,11 +28,14 @@ interface Remembered {
   marked?: readonly number[]
 }
 
-// Strings cannot be WeakMap keys. A bounded Map keeps the pieces for live documents; lookup by the
-// same reference does not flatten. Only ropes above one chunk are stored, so short slices cannot evict them.
-// globalThis: vitest loads this module twice, and a per-instance Map made every lookup miss.
-const piecesOf = ((globalThis as { __metisFlatPieces?: Map<string, Remembered> }).__metisFlatPieces ??=
-  new Map<string, Remembered>())
+// Strings cannot be WeakMap keys, and Map hashes a rope, which flattens every byte in one turn.
+// Reference equality does not. Only ropes above one chunk are stored, so short slices cannot evict them.
+// globalThis: vitest loads this module twice, and a per-instance list made every lookup miss.
+interface PieceEntry {
+  text: string
+  rem: Remembered
+}
+const piecesOf = ((globalThis as { __metisFlatPieces?: PieceEntry[] }).__metisFlatPieces ??= [])
 const MAX_REMEMBERED = 48
 
 function pieceTotal(rem: Remembered): number {
@@ -43,12 +46,35 @@ function pieceTotal(rem: Remembered): number {
 let lastText: string | undefined
 let lastRem: Remembered | undefined
 
+function dropEntry(text: string): void {
+  const index = piecesOf.findIndex((entry) => entry.text === text)
+  if (index >= 0) piecesOf.splice(index, 1)
+  if (lastText === text) {
+    lastText = undefined
+    lastRem = undefined
+  }
+}
+
+function retain(text: string, rem: Remembered): void {
+  dropEntry(text)
+  piecesOf.push({ text, rem })
+  while (piecesOf.length > MAX_REMEMBERED) {
+    const small = piecesOf.findIndex((entry) => entry.text.length <= 1_000_000)
+    const victim = small >= 0 ? small : piecesOf.length > MAX_REMEMBERED + 4 ? 0 : -1
+    if (victim < 0) break
+    const removed = piecesOf.splice(victim, 1)[0]
+    if (removed && lastText === removed.text) {
+      lastText = undefined
+      lastRem = undefined
+    }
+  }
+}
+
 function recall(text: string): Remembered | undefined {
-  // Same reference must not go through Map: hashing an 8MB rope on every character read blows the timeout.
   if (text === lastText) return lastRem
-  const rem = piecesOf.get(text)
+  const rem = piecesOf.find((entry) => entry.text === text)?.rem
   if (!rem || pieceTotal(rem) !== text.length) {
-    if (rem) piecesOf.delete(text)
+    if (rem) dropEntry(text)
     lastText = text
     lastRem = undefined
     return undefined
@@ -65,16 +91,12 @@ export function flatPieces(text: string): readonly string[] | undefined {
 
 /** Drop a rope the caller is about to release, so a later collection does not keep tracing it. */
 export function forgetText(text: string): void {
-  piecesOf.delete(text)
-  if (lastText === text) {
-    lastText = undefined
-    lastRem = undefined
-  }
+  dropEntry(text)
 }
 
 /** Drop every pinned rope. Callers that still hold a string must not read it with the piece helpers. */
 export function forgetAllText(): void {
-  piecesOf.clear()
+  piecesOf.length = 0
   lastText = undefined
   lastRem = undefined
 }
@@ -107,12 +129,7 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
     if (process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-bail', flat.length, size, text.length)
     return
   }
-  piecesOf.set(text, { pieces: flat, offsets })
-  while (piecesOf.size > MAX_REMEMBERED) {
-    const oldest = piecesOf.keys().next().value
-    if (oldest === undefined) break
-    piecesOf.delete(oldest)
-  }
+  retain(text, { pieces: flat, offsets })
   lastText = undefined
   lastRem = undefined
 }
@@ -222,7 +239,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
     }
     // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
     if (nested) {
-      piecesOf.delete(part)
+      dropEntry(part)
       if (lastText === part) {
         lastText = undefined
         lastRem = undefined
@@ -264,28 +281,13 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
   if (process.env.METIS_LOOP_DEBUG === '1' && text.length > 1_000_000)
     console.log('pieces-ok', flat.length, text.length, widest)
   const setStarted = performance.now()
-  piecesOf.set(text, {
+  retain(text, {
     pieces: flat,
     offsets,
     marked: marked.size > 128 ? undefined : [...marked].sort((a, b) => a - b),
   })
   if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - setStarted > 5)
-    console.log('map-set', (performance.now() - setStarted).toFixed(1), text.length, flat.length)
-  while (piecesOf.size > MAX_REMEMBERED) {
-    // A multi-megabyte rope is the live document. Evicting it makes the next slice flatten every byte.
-    let oldest: string | undefined
-    let fallback: string | undefined
-    for (const key of piecesOf.keys()) {
-      fallback ??= key
-      if (key.length <= 1_000_000) {
-        oldest = key
-        break
-      }
-    }
-    const victim = oldest ?? (piecesOf.size > MAX_REMEMBERED + 4 ? fallback : undefined)
-    if (victim === undefined) break
-    piecesOf.delete(victim)
-  }
+    console.log('retain', (performance.now() - setStarted).toFixed(1), text.length, flat.length)
   lastText = undefined
   lastRem = undefined
 }
