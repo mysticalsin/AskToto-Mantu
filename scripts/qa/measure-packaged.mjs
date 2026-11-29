@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { oneCoreCpuPercent } from './census/lib.mjs'
-import { sampleTree } from './sandbox-acceptance/sampler.mjs'
+import { sampleTree } from './process-tree-sampler.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const METRICS = [

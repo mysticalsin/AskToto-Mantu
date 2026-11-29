@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config'
+import { configDefaults, defineConfig } from 'vitest/config'
 import { readFileSync, mkdtempSync, mkdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -81,6 +81,9 @@ export default defineConfig({
     // The real Workerd relay fixtures share CPU with the broader Operator suite.
     // Match the two-worker limit already validated by the focused cross-platform relay CI lane.
     maxWorkers: 2,
-    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts']
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    // Same default-exclude spread as the root config. staging-local boots wrangler for about three
+    // minutes. operator/scripts/vitest.config.ts still includes it, and that is the one run.
+    exclude: [...configDefaults.exclude, 'scripts/staging-local.contract.test.ts']
   }
 })

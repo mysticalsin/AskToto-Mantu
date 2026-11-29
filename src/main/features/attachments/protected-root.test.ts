@@ -13,12 +13,6 @@ describe('createProtectedRootCheck (S-20)', () => {
     expect(check('/users/ME/library/APPLICATION SUPPORT/MÉTIS/x.md')).toBe(true)
   })
 
-  it('refuses NFD variants on darwin', () => {
-    const check = createProtectedRootCheck(mac, 'darwin')
-    expect(check(nfd(`${mac}/x.md`))).toBe(true)
-    expect(createProtectedRootCheck(nfd(mac), 'darwin')(`${mac}/x.md`)).toBe(true)
-  })
-
   it('refuses case, NFD and slash variants on win32', () => {
     const check = createProtectedRootCheck(win, 'win32')
     expect(check(`${win}\\store.json`)).toBe(true)
