@@ -4,7 +4,7 @@ import { lstat, open, rename, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { recordLocalWrite } from './local-writes'
 import { withPathLane } from './path-lane'
-import { yieldForTurn } from './utf8-off-loop'
+import { noteTurn, yieldForTurn } from './utf8-off-loop'
 
 export interface AtomicSavedWriteStreamBounds {
   /** Explicit finite caller-admitted limits are required; this writer supplies no defaults. */
@@ -352,6 +352,7 @@ export async function atomicSavedWriteStream(
 
 /** One write of a multi-megabyte buffer blocks the event loop for longer than one slice. */
 async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<void> {
+  noteTurn('write')
   // A short note stays one writeFile. Receipt and replacement tests admit the rename
   // against that call. A whole meeting is larger than one turn, so it returns between slices.
   if (data.length <= 64 * 1024) {

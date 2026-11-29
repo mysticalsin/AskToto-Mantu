@@ -1,5 +1,5 @@
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
-import { flatPieces, yieldForTurn } from '../storage/utf8-off-loop'
+import { flatPieces, noteTurn, yieldForTurn } from '../storage/utf8-off-loop'
 import type { MeetingSpeechOperation } from './meeting-speech-protocol'
 
 /** Characters measured, copied or joined before the event loop gets another turn. */
@@ -106,11 +106,16 @@ function estimateSteps(state: EstimateState, maxSteps: number): void {
         state.stack.push({ value: new PieceByteCursor(pieces, 0), depth })
         state.nodes--
       } else if (value.length > CHUNK) {
-        const end = sliceEnd(value, 0)
-        state.stack.push({ value: value.slice(end), depth })
-        // The remainder is the same string, not another JSON node.
-        state.nodes--
-        state.size += Buffer.byteLength(value.slice(0, end), 'utf8')
+        // Worst-case UTF-8 is three bytes per char. Slicing an unremembered rope flattens every byte.
+        const bound = value.length * 3
+        if (state.size + bound <= state.limit) state.size += bound
+        else {
+          const end = sliceEnd(value, 0)
+          state.stack.push({ value: value.slice(end), depth })
+          // The remainder is the same string, not another JSON node.
+          state.nodes--
+          state.size += Buffer.byteLength(value.slice(0, end), 'utf8')
+        }
       } else state.size += Buffer.byteLength(value, 'utf8') + 2
     } else if (value instanceof PieceByteCursor) {
       const end = Math.min(value.pieces.length, value.index + 32)
@@ -189,6 +194,7 @@ export async function estimatedBytesOffLoop(
   limit: number,
   limits: SpeechProvenanceLimits
 ): Promise<number> {
+  noteTurn('estimate')
   const state = createEstimate(root, limit, limits)
   while (state.stack.length && !state.stopped) {
     estimateSteps(state, 1)
@@ -226,6 +232,7 @@ async function cloneBytes(bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 export async function cloneOffLoop(input: unknown): Promise<unknown> {
+  noteTurn('clone')
   if (typeof input === 'string') return cloneString(input)
   if (Array.isArray(input)) {
     const out: unknown[] = []

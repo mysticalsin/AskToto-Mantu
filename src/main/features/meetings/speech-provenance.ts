@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
+import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, noteTurn, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
 import {
@@ -280,6 +280,7 @@ export async function encodeSpeechTranscriptOffLoop(
   limits: SpeechProvenanceLimits,
   savedClocks?: readonly string[]
 ): Promise<string> {
+  noteTurn('encode')
   try {
     const lines = await canonicalLinesOffLoop(input, limits)
     if (!lines.some((line) => line.speech)) refuse()

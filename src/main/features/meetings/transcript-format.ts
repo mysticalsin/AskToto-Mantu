@@ -1,5 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
-import { joinTextOffLoop, yieldForTurn } from '../../infra/storage/utf8-off-loop'
+import { joinTextOffLoop, noteTurn, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -70,6 +70,7 @@ export async function formatTranscriptWithClocksOffLoop(
   lines: TranscriptLine[],
   clocks?: readonly string[]
 ): Promise<string> {
+  noteTurn('format')
   const parts: string[] = []
   let prevLang: string | undefined
   for (const [index, line] of lines.entries()) {

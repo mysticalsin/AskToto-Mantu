@@ -1,31 +1,31 @@
 import { createCipheriv, createHash } from 'node:crypto'
-import { setImmediate, setTimeout } from 'node:timers'
+import { setImmediate } from 'node:timers'
 
 const CHUNK = 8_192
-const TURN_BUDGET_MS = 2
-let turnStartedAt = 0
-let chunkAt = 0
+const TURN_BUDGET_MS = 1.5
+const spun: Promise<void> = Promise.resolve()
+let sliceAt = 0
+let turnLabel = ''
+
+/** Names the slice that owns the longest turn. The budget test reads it; production leaves it blank. */
+export function noteTurn(label: string): void {
+  turnLabel = label
+}
 
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
-  if (chunkAt !== 0) {
-    const spent = now - chunkAt
-    const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
-    if (stalls && spent > 15 && spent < 60 && stalls.length < 3) {
-      const at = (new Error().stack ?? '').split('\n').slice(2, 5).map((line) => line.trim()).join(' ')
-      stalls.push({ ms: Math.round(spent * 10) / 10, at: at.slice(0, 400) })
-    }
-  }
-  chunkAt = 0
-  const arm = (resolve: () => void): void => {
-    chunkAt = performance.now()
-    resolve()
-  }
-  if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
-    turnStartedAt = now
-    return new Promise((resolve) => setTimeout(arm, 0, resolve))
-  }
-  return new Promise((resolve) => setImmediate(arm, resolve))
+  if (sliceAt === 0) sliceAt = now
+  if (now - sliceAt < TURN_BUDGET_MS) return spun
+  const spent = now - sliceAt
+  sliceAt = 0
+  const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
+  if (stalls && (stalls.length === 0 || spent > stalls[0].ms)) stalls[0] = { ms: Math.round(spent * 10) / 10, at: turnLabel }
+  return new Promise((resolve) => {
+    setImmediate(() => {
+      sliceAt = performance.now()
+      resolve()
+    })
+  })
 }
 
 function yieldNow(): Promise<void> {
@@ -226,6 +226,7 @@ export async function pieceRopeOrSlice(text: string, start: number, end = text.l
 }
 
 export async function joinTextOffLoop(parts: string[]): Promise<string> {
+  noteTurn('join')
   // Repeated `+=` grows one string and copies every byte when it resizes. Keep each piece
   // within one chunk, then combine them as cons nodes so no turn copies the whole meeting.
   const flat: string[] = []
@@ -262,6 +263,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
 }
 
 async function storePieces(text: string, flat: string[]): Promise<string> {
+  noteTurn('store')
   if (flat.length <= 1 || text.length <= CHUNK) return text
   const offsets = new Array<number>(flat.length)
   const marked = new Set<number>()
@@ -678,6 +680,7 @@ function byteEnd(bytes: Uint8Array, start: number): number {
 }
 
 async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
+  noteTurn('buffer')
   // One buffer, filled from flat pieces. A temporary Buffer per piece was a major collection.
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
@@ -728,6 +731,7 @@ export async function utf8Buffer(content: string): Promise<Buffer> {
 
 /** Same text as `Buffer.toString('utf8')`. A long meeting returns between slices. */
 export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
+  noteTurn('text')
   if (bytes.length <= CHUNK) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
   const parts: string[] = []
   for (let index = 0; index < bytes.length; ) {
@@ -760,6 +764,7 @@ export async function encryptUtf8Envelope(
   kLocal: string,
   kEscrow?: string
 ): Promise<Buffer> {
+  noteTurn('encrypt')
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const blocks: Buffer[] = []
   for (let index = 0; index < plain.length; index += 32_768) {

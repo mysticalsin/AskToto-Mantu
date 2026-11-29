@@ -18,7 +18,7 @@ import {
 } from './features/meetings/speech-provenance'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
-import { byteLengthRemembered, flatPieces, joinTextOffLoop } from './infra/storage/utf8-off-loop'
+import { byteLengthRemembered, flatPieces, joinTextOffLoop, noteTurn } from './infra/storage/utf8-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -473,6 +473,7 @@ async function readFlatEnvelope(bytes: Uint8Array): Promise<{
   ctStart: number
   ctEnd: number
 } | null> {
+  noteTurn('read')
   let cursor = 0
   const skipWs = async (): Promise<void> => {
     let steps = 0
@@ -587,6 +588,7 @@ async function base64FromAscii(bytes: Uint8Array, start: number, end: number): P
 }
 
 export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<MeetingSpeechReply | null> {
+  noteTurn('worker')
   if (!largeSpeechRequest(raw)) return processMeetingSpeechRequest(raw)
   const request = raw as MeetingSpeechRequest
   if (
