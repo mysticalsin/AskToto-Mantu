@@ -159,7 +159,7 @@ describe('overlay hidden (main signal; backgroundThrottling keeps document.visib
       () => {
         paints += 1
       },
-      () => orbFrameBudget({ resting: true, engaged: true }),
+      () => orbFrameBudget({ resting: true, engaged: true }, { envValue: '1' }),
       display.deps
     )
     const controller = createOrbLoopController(loop, {

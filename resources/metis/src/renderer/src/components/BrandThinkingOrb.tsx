@@ -73,8 +73,8 @@ export function BrandThinkingOrb({
     }
     const surfaceHidden = (): boolean => document.visibilityState === 'hidden' || overlayHidden()
     const deferred = createDeferredPaint(paintNow, surfaceHidden)
-    // The resting orb paints at 60 fps with the user's focus or pointer and 30 fps otherwise.
-    // Every other state runs at the 60 fps cap. Reduced motion never reaches this budget.
+    // Resting paints at the idle budget (under 1% CPU). The kill switch restores 60/30 from focus
+    // and pointer. Every other state runs at the 60 fps cap. Reduced motion never reaches this budget.
     const resting = state === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
