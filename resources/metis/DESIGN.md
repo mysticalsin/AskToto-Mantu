@@ -237,11 +237,14 @@ User-facing onboarding copy never uses an em dash (U+2014). Use a comma, period,
 - Why: Saying it out loud is how we stay transparent and aligned with GDPR.
 - Checkbox: I'll tell everyone on the call before I record.
 
-Ready is the only finish of the tour. Role interview (G56): four one-line questions with chip answers and static
-"2 of 4" dots, then "Here's your team" with three editable cards created only through the G48 confirm path; every step
-is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and
-Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity
-only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
+Ready is the only finish of the tour. Role interview (G56): four one-line questions with chip answers. The label
+and the dots advance with the question, from "1 of 4" through "4 of 4". There is no team slide and no editable
+team cards. Answering the last question creates the three default assistants, all included, through the G48
+propose and confirm path, while the scene says "Setting up your assistants." Every step is saved so a quit
+resumes at the same question. A completed interview shows those assistants and does not create them again.
+This is the current onboarding flow, not a frozen do-not-touch snapshot. Setup work goes to the setup meter
+bucket, never a usage meter, and Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade
+and 6 px rise, transform and opacity only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
 
 Act 3 shows on-device model **download/install progress** (weights already fetch via `ensureLocalModel` on app open). Never copy "not installed" as a dead state. If RAM-gated, say so honestly.
 
