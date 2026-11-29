@@ -267,7 +267,7 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
       marked.add(index - 1)
       marked.add(index)
     }
-    if (index % 32 === 31) await yieldNow()
+    if (index % 8 === 7) await yieldNow()
   }
   if (size !== text.length) return
   retain(text, {
@@ -660,7 +660,7 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     size += Buffer.byteLength(pieces[index])
-    if (index % 32 === 31) await yieldNow()
+    if (index % 8 === 7) await yieldNow()
   }
   const data = Buffer.allocUnsafe(size)
   let offset = 0
@@ -673,8 +673,10 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
         cursor = end
         await yieldNow()
       }
-    } else if (piece.length > 0) offset += data.write(piece, offset, 'utf8')
-    if (index % 16 === 15) await yieldNow()
+    } else if (piece.length > 0) {
+      offset += data.write(piece, offset, 'utf8')
+      await yieldNow()
+    }
   }
   return data
 }
