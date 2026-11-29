@@ -124,7 +124,7 @@ window.__speechPack = {
     state.selectedEngine = selectedEngine
     render()
   },
-  emit: (progress) => listeners.forEach((listener) => listener(progress)),
+  emit: (progress) => flushSync(() => listeners.forEach((listener) => listener(progress))),
   holdStatus: (hold) => {
     state.holdStatus = hold
   },
@@ -398,29 +398,101 @@ describe('SpeechPackSection browser behavior', () => {
     }
   }
 
+  // GitHub runners give Chromium a tiny /dev/shm. Without this, the browser is killed mid-suite and
+  // the next page.close fails a test whose assertions already passed.
+  const launchBrowser = async (): Promise<Browser> => {
+    const { chromium } = await import('playwright')
+    return chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] })
+  }
+
+  const closedTarget = (error: unknown): boolean => {
+    const message = error instanceof Error ? error.message : String(error)
+    return /has been closed|Target closed|Connection closed|Browser closed/i.test(message)
+  }
+
+  // A wedged Chrome close must not burn the hook timeout. An already-dead target is closed.
+  const closeBrowser = async (target: Browser | undefined): Promise<void> => {
+    if (!target?.isConnected()) return
+    const proc = target.process()
+    let killed = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const closing = target.close().then(
+      () => undefined,
+      (error: unknown) => {
+        if (killed || closedTarget(error) || !target.isConnected()) return
+        throw error
+      }
+    )
+    const force = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        killed = true
+        try {
+          proc?.kill('SIGKILL')
+        } catch {
+          // The browser process already exited.
+        }
+        resolve()
+      }, 5_000)
+    })
+    try {
+      await Promise.race([closing, force])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  const closePage = async (target: Page | undefined): Promise<void> => {
+    if (!target || target.isClosed()) return
+    let gaveUp = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const closing = target.close().then(
+      () => 'closed' as const,
+      (error: unknown) => {
+        if (gaveUp || closedTarget(error) || target.isClosed()) return 'closed' as const
+        throw error
+      }
+    )
+    const timed = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => {
+        gaveUp = true
+        resolve('timeout')
+      }, 5_000)
+    })
+    try {
+      const result = await Promise.race([closing, timed])
+      if (result === 'timeout') await closeBrowser(browser)
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  const ensureBrowser = async (): Promise<void> => {
+    if (browser?.isConnected()) return
+    browser = await launchBrowser()
+    if (diagnosticsEnabled) browser.once('disconnected', () => recordLifecycle('browser-disconnected'))
+  }
+
   beforeAll(async () => {
     bundle = await bundleHarness()
-    const { chromium } = await import('playwright')
-    browser = await chromium.launch({ headless: true })
-    if (diagnosticsEnabled) {
-      browser.once('disconnected', () => recordLifecycle('browser-disconnected'))
-      recordLifecycle('browser-launch-completed')
-    }
+    await ensureBrowser()
+    if (diagnosticsEnabled) recordLifecycle('browser-launch-completed')
   }, 120_000)
 
   beforeEach(async () => {
+    await ensureBrowser()
     page = await browser.newPage()
     observeOwnedPage(page)
     recordLifecycle('page-allocated', page)
   })
 
   afterEach(async () => {
-    recordLifecycle('page-close-start', page)
+    const current = page
+    recordLifecycle('page-close-start', current)
     try {
-      await page?.close()
-      recordLifecycle('page-close-settled', page)
+      await closePage(current)
+      recordLifecycle('page-close-settled', current)
     } catch (error) {
-      recordLifecycle('page-close-rejected', page)
+      recordLifecycle('page-close-rejected', current)
       throw error
     }
   })
@@ -428,7 +500,7 @@ describe('SpeechPackSection browser behavior', () => {
   afterAll(async () => {
     recordLifecycle('browser-close-start')
     try {
-      await browser?.close()
+      await closeBrowser(browser)
       recordLifecycle('browser-close-settled')
     } catch (error) {
       recordLifecycle('browser-close-rejected')
@@ -513,6 +585,7 @@ describe('SpeechPackSection browser behavior', () => {
       (next) => window.__speechPack.update(next, 'parakeet'),
       snapshot({ engine: 'parakeet', featureEnabled: false })
     )
+    await page.getByText('Parakeet · Model needed').waitFor({ state: 'visible' })
     expect(await page.getByRole('button', { name: 'Review install' }).isDisabled()).toBe(true)
     expect((await inspect()).actionRequests).toEqual([])
 
