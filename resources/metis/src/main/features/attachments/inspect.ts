@@ -73,7 +73,9 @@ export function isProtectedByName(path: string): boolean {
 
 function looksExecutable(head: Buffer): boolean {
   if (head.length >= 2 && head[0] === 0x4d && head[1] === 0x5a) return true // MZ (Windows PE)
-  if (head.length >= 4 && head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c && head[3] === 0x46) return true // ELF
+  if (head.length >= 4 && head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c && head[3] === 0x46) {
+    return true // ELF
+  }
   if (head.length >= 2 && head[0] === 0x23 && head[1] === 0x21) return true // #! script
   if (head.length >= 4) {
     const magic = head.readUInt32BE(0)
@@ -97,6 +99,13 @@ function imageMime(head: Buffer): string | null {
   return null
 }
 
+/** True while the held parent directory is still the directory resolved before the read. */
+async function parentPinMatches(parentHandle: FileHandle, parentReal: string): Promise<boolean> {
+  const pinned = await parentHandle.stat()
+  const still = await lstat(parentReal)
+  return pinned.isDirectory() && still.dev === pinned.dev && still.ino === pinned.ino
+}
+
 /** Classifies bytes the clipboard handed over in memory (no file behind them). */
 export function inspectBytes(name: string, data: Buffer): InspectResult {
   const mime = imageMime(data)
@@ -108,10 +117,11 @@ export function inspectBytes(name: string, data: Buffer): InspectResult {
 }
 
 /**
- * Reads one dropped, picked or pasted file in main. The renderer's path is only a claim, so this refuses anything that is
- * not a plain, readable, allow-listed regular file: no folders, no symlinks (also through the file's own final
- * component), no programs, nothing in a protected location. The leaf is opened at its resolved path while the
- * parent directory fd is held, so a parent symlink swapped after the check is not walked again.
+ * Reads one dropped, picked or pasted file in main. The renderer's path is only a claim, so this
+ * refuses anything that is not a plain, readable, allow-listed regular file: no folders, no symlinks
+ * (also through the file's own final component), no programs, nothing in a protected location. The
+ * leaf is opened at its resolved path only while the parent directory fd is held and still matches.
+ * If that descriptor cannot be taken, the read is refused.
  */
 export async function inspectFile(
   path: string,
@@ -136,23 +146,22 @@ export async function inspectFile(
     // The protected-name check runs again on the real location: a symlinked parent (`~/shortcut -> ~/.ssh`)
     // passes it on the path as given (S-18).
     if (isProtectedByName(real) || isProtectedPath(real)) return { ok: false, reason: 'protected-location', name }
-    // Node has no openat. Hold the resolved parent, then open that leaf rather than the claimed path,
-    // so a parent symlink swapped after this check cannot redirect the read (INV-49).
-    let parentHandle: FileHandle | null = null
+    // Node has no openat. Hold the resolved parent, then open that leaf rather than the claimed path.
+    // A parent open that fails refuses the read: falling back to the path string would follow a parent
+    // swapped after realpath (SEC-06). The leaf is returned only while that descriptor still matches.
+    // O_DIRECTORY is absent on Windows. libuv still opens a directory for read there.
+    // Any failure, on either platform, refuses the read instead of using the path string.
+    let parentHandle: FileHandle
     try {
       parentHandle = await open(parentReal, constants.O_RDONLY | (constants.O_DIRECTORY || 0))
     } catch {
-      parentHandle = null
+      return { ok: false, reason: 'unreadable', name }
     }
     try {
       const handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
       try {
-        if (parentHandle) {
-          const pinned = await parentHandle.stat()
-          const still = await lstat(parentReal)
-          if (!pinned.isDirectory() || still.dev !== pinned.dev || still.ino !== pinned.ino) {
-            return { ok: false, reason: 'unreadable', name }
-          }
+        if (!(await parentPinMatches(parentHandle, parentReal))) {
+          return { ok: false, reason: 'unreadable', name }
         }
         const stat = await handle.stat()
         if (!stat.isFile()) return { ok: false, reason: 'not-a-file', name }
@@ -161,6 +170,9 @@ export async function inspectFile(
         const buffer = Buffer.alloc(Math.min(stat.size, ATTACHMENT_MAX_FILE_BYTES) + 1)
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
         if (bytesRead > ATTACHMENT_MAX_FILE_BYTES) return { ok: false, reason: 'too-large', name }
+        if (!(await parentPinMatches(parentHandle, parentReal))) {
+          return { ok: false, reason: 'unreadable', name }
+        }
         const data = buffer.subarray(0, bytesRead)
         if (data.length === 0) return { ok: false, reason: 'empty', name }
         if (looksExecutable(data)) return { ok: false, reason: 'executable', name }
@@ -182,7 +194,7 @@ export async function inspectFile(
         await handle.close()
       }
     } finally {
-      await parentHandle?.close()
+      await parentHandle.close()
     }
   } catch {
     return { ok: false, reason: 'unreadable', name }
