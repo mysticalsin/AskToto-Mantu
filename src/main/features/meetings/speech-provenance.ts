@@ -218,11 +218,11 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
   for (let index = 0; index < rows.length; index++) {
     acceptCanonicalLine(state, rows[index], limits)
     rows[index] = undefined
-    if (process.platform === 'win32' && (index & 3) === 3) {
-      noteTurn('canon')
+    if (process.platform === 'win32') {
+      noteTurn('n' + index)
       await new Promise<void>((resolve) => setImmediate(resolve))
-      noteTurn('canon')
-    } else if (process.platform !== 'win32') await yieldNow()
+      noteTurn('n' + index)
+    } else await yieldNow()
   }
   return state.out
 }

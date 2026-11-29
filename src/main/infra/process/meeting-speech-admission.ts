@@ -240,11 +240,9 @@ export async function cloneOffLoop(input: unknown): Promise<unknown> {
     for (let index = 0; index < input.length; index++) {
       out.push(structuredClone(input[index]))
       if (process.platform === 'win32') {
-        if ((index & 3) === 3) {
-          noteTurn('clone')
-          await new Promise<void>((resolve) => setImmediate(resolve))
-          noteTurn('clone')
-        }
+        noteTurn('c' + index)
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        noteTurn('c' + index)
       } else await yieldNow()
     }
     return out

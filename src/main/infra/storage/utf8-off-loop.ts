@@ -273,6 +273,7 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
     const piece = flat[index]
     offsets[index] = size
     size += piece.length
+    turnLabel = piece.length > 1024 ? 'store>' + piece.length : 'store'
     digest.update(piece)
     if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
     if (index > 0 && markerBoundary(flat[index - 1], piece)) {
@@ -450,7 +451,6 @@ export async function sameRemembered(left: string, right: string): Promise<boole
 
 const MARKER_TAIL = 64
 
-/** Same count as a full-text scan for speech-marker comments, without flattening a remembered rope. */
 export async function countSpeechMarkers(text: string): Promise<number | undefined> {
   const pieces = flatPieces(text)
   if (!pieces) return undefined
