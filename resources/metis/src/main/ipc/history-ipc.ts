@@ -6,9 +6,10 @@
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
-import { getSettings } from '../store'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import { auditLog } from '../logger'
 import { safeMeetingBasename } from '../meeting-path'
+import { getSettings } from '../store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
 import { listMeetings, searchMeetingsLatest } from '../history-read'
@@ -52,6 +53,6 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     )
     if (!target.ok) return target.error
     auditLog('recall.open', { encrypted: target.encrypted })
-    return openPath(target.path)
+    return openPath(withoutVerbatimPrefix(target.path))
   })
 }

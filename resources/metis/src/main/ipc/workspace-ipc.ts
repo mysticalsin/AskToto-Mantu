@@ -24,6 +24,7 @@ import { graphifyStatus, buildGraph, relatedNotes, graphHtml } from '../graphify
 import { wikiDir } from '../brain/publish'
 import { probeFolderWritable } from '../infra/storage/folder-writable'
 import { checkTeamFolder, teamFolderRefusal } from '../infra/storage/team-folder-check'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 
 export interface WorkspaceIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -181,7 +182,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.openPath, (e) => {
     assertMainWindow(e)
-    return requireAuth() ? openPath(resolveMeetingsFolder(getSettings())) : ''
+    return requireAuth() ? openPath(withoutVerbatimPrefix(resolveMeetingsFolder(getSettings()))) : ''
   })
 
   // "Open brain folder for Claude" (the handshake): reveal the published wiki — a plaintext, self-describing
@@ -193,8 +194,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     if (!requireAuth()) return { ok: false, path: '' }
     const s = getSettings()
     const dir = wikiDir(s)
-    if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: dir }
+    if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: withoutVerbatimPrefix(dir) }
     await openPath(dir)
-    return { ok: true, path: dir }
+    return { ok: true, path: withoutVerbatimPrefix(dir) }
   })
 }

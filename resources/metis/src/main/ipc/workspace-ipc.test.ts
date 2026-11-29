@@ -10,7 +10,7 @@ import {
 
 const store = vi.hoisted(() => ({
   setSettings: vi.fn(),
-  settings: {} as { teamTranscriptFolders?: string[] },
+  settings: {} as { teamTranscriptFolders?: string[]; publishBrainPages?: boolean },
   locked: [] as string[]
 }))
 vi.mock('electron', () => ({}))
@@ -27,7 +27,8 @@ vi.mock('../graphify', () => ({
   relatedNotes: vi.fn(),
   graphHtml: vi.fn()
 }))
-vi.mock('../brain/publish', () => ({ wikiDir: () => '/wiki' }))
+const brain = vi.hoisted(() => ({ dir: '/wiki' }))
+vi.mock('../brain/publish', () => ({ wikiDir: () => brain.dir }))
 
 import { registerWorkspaceIpc } from './workspace-ipc'
 
@@ -35,10 +36,24 @@ type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknow
 const event = {} as IpcMainInvokeEvent
 const snapshot = { resolvedMeetingsFolder: '/picked' } as PublicSettings
 
-function setup(options: { auth?: boolean; picked?: string | null; writable?: boolean; readable?: boolean } = {}) {
+function setup(
+  options: {
+    auth?: boolean
+    picked?: string | null
+    writable?: boolean
+    readable?: boolean
+    publish?: boolean
+    exists?: boolean
+  } = {}
+) {
   const handlers = new Map<string, Handler>()
   const assertMainWindow = vi.fn()
   const probeWritable = vi.fn(async () => options.writable ?? true)
+  const openPath = vi.fn(async () => '')
+  const pathExists = vi.fn(() => options.exists ?? true)
+  if (options.publish !== undefined) {
+    store.settings = { ...store.settings, publishBrainPages: options.publish }
+  }
   registerWorkspaceIpc({
     ipcMain: { handle: (channel: string, h: unknown) => void handlers.set(channel, h as Handler) } as Pick<
       IpcMain,
@@ -52,8 +67,8 @@ function setup(options: { auth?: boolean; picked?: string | null; writable?: boo
         ? { canceled: true, filePaths: [] }
         : { canceled: false, filePaths: [options.picked ?? '/picked'] }
     ),
-    openPath: vi.fn(async () => ''),
-    pathExists: () => true,
+    openPath,
+    pathExists,
     probeWritable,
     canReadFolder: async () => options.readable ?? true
   })
@@ -61,13 +76,14 @@ function setup(options: { auth?: boolean; picked?: string | null; writable?: boo
   const addTeam = (): Promise<unknown> => (handlers.get(IPC.addTeamTranscriptFolder) as Handler)(event)
   const call = (channel: string, ...args: unknown[]): Promise<unknown> =>
     Promise.resolve((handlers.get(channel) as Handler)(event, ...args))
-  return { assertMainWindow, probeWritable, pick, addTeam, call }
+  return { assertMainWindow, probeWritable, openPath, pathExists, pick, addTeam, call }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   store.settings = {}
   store.locked = []
+  brain.dir = '/wiki'
 })
 
 describe('meetings folder picker (HIG: inline validation, last valid value kept)', () => {
@@ -224,5 +240,53 @@ describe('responsiveness report and display receipt (G12)', () => {
     await ok.call(RESPONSIVENESS_IPC.cardOutcome, 'ask-1', 'review_expired')
     await ok.call(RESPONSIVENESS_IPC.cardOutcome, 'ask-1', 'review_expired')
     expect(rec.snapshot().counters.card_review_expired).toBe(1)
+  })
+})
+
+describe('open brain folder for Claude', () => {
+  const plain = `C:\\${'b'.repeat(157)}`
+  const prefixed = `\\\\?\\${plain}`
+
+  beforeEach(() => {
+    brain.dir = prefixed
+  })
+
+  it('opens the prefixed folder and returns the plain path to the renderer', async () => {
+    const ready = setup({ publish: true, exists: true })
+    expect(plain).toHaveLength(160)
+    expect(await ready.call(IPC.openBrainForClaude)).toEqual({ ok: true, path: plain })
+    expect(ready.assertMainWindow).toHaveBeenCalledWith(event)
+    expect(ready.pathExists).toHaveBeenCalledWith(prefixed)
+    expect(ready.openPath).toHaveBeenCalledTimes(1)
+    expect(ready.openPath).toHaveBeenCalledWith(prefixed)
+  })
+
+  it('returns the plain path when publishing is off or the folder is missing', async () => {
+    const hidden = setup({ publish: false, exists: true })
+    expect(await hidden.call(IPC.openBrainForClaude)).toEqual({ ok: false, path: plain })
+    expect(hidden.pathExists).not.toHaveBeenCalled()
+    expect(hidden.openPath).not.toHaveBeenCalled()
+
+    const missing = setup({ publish: true, exists: false })
+    expect(await missing.call(IPC.openBrainForClaude)).toEqual({ ok: false, path: plain })
+    expect(missing.pathExists).toHaveBeenCalledWith(prefixed)
+    expect(missing.openPath).not.toHaveBeenCalled()
+  })
+
+  it('returns a plain UNC path and opens the verbatim UNC folder', async () => {
+    const unc = `\\\\server\\share\\${'u'.repeat(140)}`
+    const verbatim = `\\\\?\\UNC\\${unc.slice(2)}`
+    brain.dir = verbatim
+    const ready = setup({ publish: true, exists: true })
+    expect(await ready.call(IPC.openBrainForClaude)).toEqual({ ok: true, path: unc })
+    expect(ready.pathExists).toHaveBeenCalledWith(verbatim)
+    expect(ready.openPath).toHaveBeenCalledWith(verbatim)
+  })
+
+  it('returns an empty path when signed out and does not touch the folder', async () => {
+    const signedOut = setup({ auth: false, publish: true, exists: true })
+    expect(await signedOut.call(IPC.openBrainForClaude)).toEqual({ ok: false, path: '' })
+    expect(signedOut.pathExists).not.toHaveBeenCalled()
+    expect(signedOut.openPath).not.toHaveBeenCalled()
   })
 })
