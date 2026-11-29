@@ -97,8 +97,8 @@ export function voiceReasonCopy(reason: VoiceReason): string {
 }
 
 /**
- * The closed taxonomy of interactive voice failures (G18), for the Cmd+Shift+M panel and the hold-to-talk turn
- * alike. It is a subset of VOICE_REASONS, never a second vocabulary, and each member has exactly one fixed
+ * The closed taxonomy of interactive voice failures (G18), for the hold-to-talk turn. It is a subset of
+ * VOICE_REASONS, never a second vocabulary, and each member has exactly one fixed
  * message above. No cloud command recognizer exists (commands run on the device), so there is no offline reason.
  *
  * - microphone_unavailable: permission denied or restricted

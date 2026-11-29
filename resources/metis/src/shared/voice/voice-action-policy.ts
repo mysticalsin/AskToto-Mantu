@@ -9,8 +9,8 @@
 import type { VoiceActionClass } from './catalog'
 
 /**
- * How the turn began. `push-to-talk` is the held chord (hardware activation minted in main). `panel` is the
- * trusted click in the command panel, which keeps its proposal-then-confirm behaviour. `wake` is untrusted
+ * How the turn began. `push-to-talk` is the held chord (hardware activation minted in main). `panel` is an
+ * explicit trusted start, which keeps its proposal-then-confirm behaviour. `wake` is untrusted
  * audio: a word alone never runs a desktop action.
  */
 export type VoiceTurnSource = 'push-to-talk' | 'wake' | 'panel'

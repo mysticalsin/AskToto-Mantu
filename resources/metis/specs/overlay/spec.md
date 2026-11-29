@@ -56,10 +56,12 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
   will do ("Hidden from screen share. Click to make Métis visible." / "Visible in screen share. Click to hide
   Métis."); when the setting is managed it MUST be disabled and say so.
 - **OVERLAY-FR-15**: The overlay MUST float above full-screen apps and stay on every workspace / Space.
-- **OVERLAY-FR-16**: The app MUST register these default global shortcuts, rebindable in Settings: show/hide
-  `CmdOrCtrl+\`, ask `CmdOrCtrl+Shift+Return`, new `CmdOrCtrl+Shift+R`, Listen `CmdOrCtrl+Shift+L`, command
-  `CmdOrCtrl+Shift+M`, capture `CmdOrCtrl+Shift+S`, fact-check `CmdOrCtrl+Shift+F`, Home `Control+Command+A`
-  (macOS) / `Alt+Shift+H` (Windows), move `CmdOrCtrl+Alt+Arrows` (macOS) / `Alt+Shift+Arrows` (Windows).
+- **OVERLAY-FR-16**: The app MUST register these default global shortcuts, rebindable in Settings except where
+  noted: show/hide `CmdOrCtrl+\`, ask `CmdOrCtrl+Shift+Return` and `CmdOrCtrl+Shift+M`, new `CmdOrCtrl+Shift+R`,
+  Listen `CmdOrCtrl+Shift+L`, capture `CmdOrCtrl+Shift+S`, fact-check `CmdOrCtrl+Shift+F`, Home
+  `Control+Command+A` (macOS) / `Alt+Shift+H` (Windows), move `CmdOrCtrl+Alt+Arrows` (macOS) /
+  `Alt+Shift+Arrows` (Windows). `CmdOrCtrl+Shift+M` opens Ask, has no Settings row, and a stored
+  `metis-command` shortcut is ignored. Listen stays its own shortcut.
 - **OVERLAY-FR-17**: A shortcut that is unsafe (a bare key, a navigation key, a lone modifier), a duplicate, or held
   by another app MUST NOT be registered, and MUST be reported to the user in the overlay and Settings.
 - **OVERLAY-FR-18**: The show/hide shortcut MUST hide a visible overlay, and reveal a hidden or parked one with the

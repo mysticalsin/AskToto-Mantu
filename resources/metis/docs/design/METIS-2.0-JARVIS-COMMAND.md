@@ -3,6 +3,8 @@
 **Status:** The wake phrase in this note was removed. Hold-to-talk is the command path. One of three overlapping voice/orb/bar
 designs (with `DESIGN.md`+`BAR-PILL.md`+`ORB-SELECTION.md` and `METIS-2.0-CAP2-WAKE-ADAPTERS.md`)
 reconciled by M2-0093 (TASK-030) — see `DESIGN.md` § Bar sphere.
+**2026-11-28:** The separate command text hotkey and its panel are retired. Cmd/Ctrl+Shift+M opens Ask.
+Voice actions and dictation stay.
 **Product:** Métis desktop app
 **Platforms:** macOS universal and Windows x64
 **Reference:** local exported reference video

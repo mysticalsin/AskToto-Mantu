@@ -18,10 +18,11 @@
  * The load-time repairs in main/store.ts getSettings (retired providers and models, the overlay layout, the
  * BidStack connection) stay transient on purpose and are not versioned migrations.
  */
+import { withoutRetiredCommandShortcut } from './retired-command-shortcut'
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 6
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 7
 
 export interface SettingsMigration {
   readonly id: string
@@ -111,7 +112,15 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   },
   // Exact cloudSttProvider `soniox` becomes unconfigured. The key stays so rollback can still read the file.
   // Versions 4 and 5 are the participant drop and the Teams notice default. This step is 5 to 6.
-  { id: 'drop-retired-soniox-provider', from: 5, to: 6, up: dropRetiredSonioxProvider }
+  { id: 'drop-retired-soniox-provider', from: 5, to: 6, up: dropRetiredSonioxProvider },
+  // The command text hotkey is gone. Drop only shortcuts.metis-command. A file that never stored it is
+  // unchanged, so boot does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-metis-command-shortcut',
+    from: 6,
+    to: 7,
+    up: (raw) => withoutRetiredCommandShortcut(raw)
+  }
 ]
 
 export type SettingsMigrationPlan =

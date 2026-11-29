@@ -7,7 +7,6 @@ export const SHORTCUT_LABELS: Record<HotkeyAction, string> = {
   capture: 'Capture screen',
   factcheck: 'Fact-check',
   'toggle-listen': 'Toggle Listen',
-  'metis-command': 'Summon Métis command',
   reset: 'New / reset',
   whatnext: 'What to say next',
   explain: 'Explain',

@@ -59,7 +59,7 @@
     "src/main/index.ts": 9233,
     "src/main/store.ts": 1308,
     "src/main/transcripts.ts": 969,
-    "src/renderer/src/App.tsx": 2381,
+    "src/renderer/src/App.tsx": 2377,
     "src/renderer/src/components/Bar.tsx": 941,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1093,
@@ -68,7 +68,7 @@
     "src/renderer/src/components/Review.tsx": 1742,
     "src/renderer/src/features/settings/AiSection.tsx": 1313,
     "src/renderer/src/features/settings/DustSetup.tsx": 865,
-    "src/shared/ipc.ts": 2060
+    "src/shared/ipc.ts": 2059
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,

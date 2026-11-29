@@ -6,7 +6,6 @@ import { CoachEdgePublisher } from '../../components/live-coach/CoachEdgePublish
 import { ControlPill } from '../../components/ControlPill'
 import { OverlayPeek } from '../../components/OverlayPeek'
 import { RightEdgeSidecar } from '../../components/RightEdgeSidecar'
-import { CommandSpeechPanel } from '../../components/CommandSpeechPanel'
 import { RightEdgeReader } from '../../components/right-edge/RightEdgeReader'
 import { WalkthroughCoachDock } from '../../components/WalkthroughCoachDock'
 import { CommandProposalHost } from '../../components/CommandProposalHost'
@@ -31,6 +30,7 @@ import {
   overlaySpringClassName
 } from '../../lib/overlay-motion'
 import { PROVIDERS, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+export { commandSpeechPanelView } from '../../components/command-speech-panel-model'
 
 export interface BarContainerProps {
   overlayToasts?: ReactNode
@@ -63,7 +63,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     onTogglePause, toggleTranscript, collapsed, transcriptShown,
     capture, openIntelligenceDashboard, spotlightRef, spotlightRefReady,
     onBarHistory, liveError, onBarSettings, openRightEdgeReader,
-    readerDetailErrors, rightEdgeCopy, setCommandMicPanelOpen, commandMicPanelOpen,
+    readerDetailErrors, rightEdgeCopy,
     rightEdgeReaderKind, readerTone, leaveRightEdgeReader, hideRightEdgeReader,
     rightEdgeReaderScroll, rightEdgeReaderBody, showWideMeetingChrome, onQuickAction,
     recapSaveError, setRecapSaveError, failoverDismissedAt, setFailoverDismissedAt,
@@ -308,12 +308,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               />
             )}
           </div>
-          {!overlayPeeked && commandMicPanelOpen && (
-            <CommandSpeechPanel
-              engineSelected={settings?.asrEngine === 'parakeet'}
-              onClose={() => setCommandMicPanelOpen(false)}
-            />
-          )}
           {/* Main sized the window to readerRect before reporting the 'reader' surface; the Reader fades in. */}
           {rightEdgeReaderShown && rightEdgeReaderKind !== null ? (
             <RightEdgeReader
