@@ -4,7 +4,7 @@ import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/ente
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
 import { parseRecapMarkdown } from '../../transcripts-recap'
-import { joinTextOffLoop, traceLoop } from '../../infra/storage/utf8-off-loop'
+import { joinTextOffLoop } from '../../infra/storage/utf8-off-loop'
 import { buildMeetingSaveDocument } from './meeting-save-document'
 import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
@@ -42,7 +42,7 @@ export async function composeSavedMeeting(
 
   // Enterprise-live SUMMARY_ONLY: omit fresh Full transcript section. Never rewrite/delete older files.
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
-  const transcript = summaryOnly ? '' : await traceLoop('compose-render', () => renderMeetingTranscriptAsync(m.lines))
+  const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
   const speechRoute = speechRouteFor(started)
   const document =
@@ -59,7 +59,7 @@ export async function composeSavedMeeting(
           transcript,
           speechRoute
         })
-      : await traceLoop('compose-join', () => joinTextOffLoop(
+      : await joinTextOffLoop(
           (() => {
             const placeholder = '\u0000'
             const shell = buildMeetingSaveDocument({
@@ -77,6 +77,6 @@ export async function composeSavedMeeting(
             const at = shell.indexOf(placeholder)
             return [shell.slice(0, at), transcript, shell.slice(at + placeholder.length)]
           })()
-        ))
+        )
   return { started, title, durMin, document }
 }

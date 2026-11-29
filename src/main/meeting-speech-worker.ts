@@ -18,7 +18,7 @@ import {
 } from './features/meetings/speech-provenance'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
-import { byteLengthRemembered, flatPieces, rememberPieces, traceLoop } from './infra/storage/utf8-off-loop'
+import { byteLengthRemembered, flatPieces, rememberPieces } from './infra/storage/utf8-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -379,18 +379,14 @@ async function countedSliceBytes(
   byteLimit: number
 ): Promise<number> {
   let size = 2 + lines.length
-  let slowest = 0
   for (let index = 0; index < lines.length; index += 8) {
     const slice = lines.slice(index, index + 8)
-    const started = performance.now()
     const part = requestInputByteLength(operation, slice, limits, byteLimit)
-    if (performance.now() - started > slowest) slowest = performance.now() - started
     if (!Number.isFinite(part)) return part
     size += part - (2 + slice.length)
     if (size > byteLimit) return size
     await yieldNow()
   }
-  if (process.env.METIS_LOOP_DEBUG === '1' && slowest > 5) console.log('count-max', slowest.toFixed(1), lines.length)
   return size
 }
 async function joinStrings(parts: string[]): Promise<string> {
@@ -447,15 +443,11 @@ async function sealEnvelopeOffLoop(
   for (let index = 0; index < pieces.length; index++) {
     pending += pieces[index]
     if (pending.length < 32_768 && index !== pieces.length - 1) continue
-    const started = performance.now()
     parts.push(cipher.update(pending, 'utf8'))
-    if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5) console.log('seal-turn', (performance.now() - started).toFixed(1), pending.length)
     pending = ''
     await yieldNow()
   }
-  const finalStarted = performance.now()
   parts.push(cipher.final())
-  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - finalStarted > 5) console.log('seal-final', (performance.now() - finalStarted).toFixed(1))
   const ciphertext = await concatBuffers(parts)
   const ct = await base64Buffer(ciphertext)
   const ivText = Buffer.from(iv).toString('base64')
@@ -464,9 +456,7 @@ async function sealEnvelopeOffLoop(
   const suffix = Buffer.from(`","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`, 'utf8')
   const encoded = await concatBuffers([prefix, ct, suffix])
   const marker = Buffer.from('ATKENC2\n')
-  const allocStarted = performance.now()
   const output = new Uint8Array(marker.length + encoded.byteLength)
-  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - allocStarted > 5) console.log('seal-alloc', (performance.now() - allocStarted).toFixed(1), output.byteLength)
   output.set(marker, 0)
   for (let index = 0; index < encoded.byteLength; index += 8_192) {
     output.set(encoded.subarray(index, index + 8_192), marker.length + index)
@@ -658,7 +648,7 @@ export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<
       const value = await decodeMeetingSpeechOffLoop(request.input, request.policy.limits)
       const lines = value.ok && value.status === 'valid' ? value.lines : []
       const outputBytes = lines.length
-        ? await traceLoop('count-bytes', () => countedSliceBytes('decode', lines, request.policy.limits, request.policy.maxOutputBytes))
+        ? await countedSliceBytes('decode', lines, request.policy.limits, request.policy.maxOutputBytes)
         : requestInputByteLength('decode', value, request.policy.limits, request.policy.maxOutputBytes)
       if (outputBytes > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
       return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }

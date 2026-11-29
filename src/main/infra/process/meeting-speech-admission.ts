@@ -36,7 +36,6 @@ async function joinParts(parts: string[]): Promise<string> {
 async function cloneString(text: string): Promise<string> {
   // A remembered rope shares its immutable pieces. Slicing it would flatten every byte in one turn.
   if (flatPieces(text) || text.length <= CHUNK) return text
-  if (process.env.METIS_LOOP_DEBUG === '1') console.log('clone-slice', text.length)
   const parts: string[] = []
   for (let index = 0; index < text.length; ) {
     const end = sliceEnd(text, index)
@@ -94,10 +93,8 @@ function stopEstimate(state: EstimateState, size: number): void {
 /** One shared walk. `maxSteps` lets a long meeting return to the event loop between slices. */
 function estimateSteps(state: EstimateState, maxSteps: number): void {
   let steps = 0
-  const debug = process.env.METIS_LOOP_DEBUG === '1'
   while (state.stack.length && steps < maxSteps && !state.stopped) {
     steps++
-    const started = debug ? performance.now() : 0
     const { value, depth } = state.stack.pop()!
     if (++state.nodes > state.derivedNodeLimit || depth > 16) {
       stopEstimate(state, state.limit + 1)
@@ -177,30 +174,6 @@ function estimateSteps(state: EstimateState, maxSteps: number): void {
     if (state.size > state.limit) {
       stopEstimate(state, state.size)
       return
-    }
-    if (debug) {
-      const elapsed = performance.now() - started
-      if (elapsed > 5) {
-        const kind =
-          value instanceof PieceByteCursor
-            ? 'pieces'
-            : value instanceof ArrayCursor
-              ? 'array'
-              : Array.isArray(value)
-                ? 'list'
-                : typeof value
-        const size =
-          typeof value === 'string'
-            ? value.length
-            : Array.isArray(value)
-              ? value.length
-              : value instanceof PieceByteCursor
-                ? value.pieces.length
-                : value instanceof ArrayCursor
-                  ? value.items.length
-                  : 0
-        console.log('estimate-step', elapsed.toFixed(1), kind, size)
-      }
     }
   }
 }

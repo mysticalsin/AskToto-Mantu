@@ -11,7 +11,7 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { encryptUtf8Envelope, forgetText, includesText, traceLoop, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
+import { encryptUtf8Envelope, forgetText, includesText, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -489,14 +489,14 @@ export async function writeSaved(
   // Speech envelopes are sealed from the remembered pieces. includes() would flatten the whole meeting.
   const speech = typeof content === 'string' && includesText(content, '<!-- metis-speech-provenance:v1 -->')
   const data = !encrypt
-    ? await traceLoop('utf8-buffer', () => utf8Buffer(content as string))
+    ? await utf8Buffer(content as string)
     : content instanceof Buffer
-      ? await traceLoop('encrypt', () => encryptSpeechPlaintext(content))
+      ? await encryptSpeechPlaintext(content)
       : speech
-        ? await traceLoop('encrypt', () => encryptSpeechEnvelopeV2(content))
+        ? await encryptSpeechEnvelopeV2(content)
         : encryptEnvelopeV2(content)
   // Plaintext is never written when encryption was requested: encrypt throws instead of falling open.
-  await traceLoop('atomic', () => atomicSavedWrite(file, data, beforeReplace))
+  await atomicSavedWrite(file, data, beforeReplace)
 }
 
 // Decrypted temp copies are tracked and deleted on quit so an encrypted transcript never leaves a

@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
 import { join } from 'node:path'
 import { admissionYields, cloneOffLoop, estimatedBytes, estimatedBytesOffLoop } from './meeting-speech-admission'
-import { byteLengthRange, traceLoop } from '../storage/utf8-off-loop'
+import { byteLengthRange } from '../storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { IncrementalMeetingIdentitySchema, type CanonicalIncrementalRecord } from '@shared/incremental-meeting'
@@ -175,13 +175,11 @@ function exactOwnedUint8Length(value: unknown): number | null {
 
 async function withinOutputBytes(text: string, maxOutputBytes: number): Promise<boolean> {
   // Buffer.byteLength flattens a multi-megabyte rope in one turn. Pieces are already flat.
-  return traceLoop('out-bytes', async () => {
-    const known = await byteLengthRange(text, 0, text.length)
-    if (known !== undefined) return known <= maxOutputBytes
-    // `length` does not flatten. Four bytes per code unit covers UTF-8, so a long rope is not read.
-    if (text.length > 8_192) return text.length * 4 <= maxOutputBytes
-    return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
-  })
+  const known = await byteLengthRange(text, 0, text.length)
+  if (known !== undefined) return known <= maxOutputBytes
+  // `length` does not flatten. Four bytes per code unit covers UTF-8, so a long rope is not read.
+  if (text.length > 8_192) return text.length * 4 <= maxOutputBytes
+  return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
 }
 
 async function validValue(
@@ -502,7 +500,7 @@ export function createMeetingSpeechPersistenceService(
         let snapshotMs = 0
         try {
           const admissionStartedAt = performance.now()
-          const inputBytes = await traceLoop('admit-bytes', () => estimatedBytesOffLoop(input, policy.maxInputBytes, policy.limits))
+          const inputBytes = await estimatedBytesOffLoop(input, policy.maxInputBytes, policy.limits)
           reportTiming('admission-preflight', performance.now() - admissionStartedAt)
           if (inputBytes > policy.maxInputBytes) return Promise.reject(failure('RESOURCE_LIMIT'))
           if (disposed || generation !== generationAtAdmission || !isOwnerCurrent())
@@ -510,9 +508,9 @@ export function createMeetingSpeechPersistenceService(
           if (queued) return Promise.reject(failure('QUEUE_FULL'))
           submittedAt = performance.now()
           const snapshotStartedAt = performance.now()
-          const inputSnapshot = (await traceLoop('admit-clone', () => cloneOffLoop(input))) as MeetingSpeechRequest['input']
+          const inputSnapshot = (await cloneOffLoop(input)) as MeetingSpeechRequest['input']
           snapshotMs = performance.now() - snapshotStartedAt
-          const snapshotBytes = await traceLoop('admit-snap', () => estimatedBytesOffLoop(inputSnapshot, policy.maxInputBytes, policy.limits))
+          const snapshotBytes = await estimatedBytesOffLoop(inputSnapshot, policy.maxInputBytes, policy.limits)
           if (snapshotBytes > policy.maxInputBytes) return Promise.reject(failure('RESOURCE_LIMIT'))
           if (disposed || generation !== generationAtAdmission || !isOwnerCurrent())
             return Promise.reject(failure('CANCELLED'))
