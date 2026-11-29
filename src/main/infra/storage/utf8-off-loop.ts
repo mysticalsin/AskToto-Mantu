@@ -28,7 +28,7 @@ export function noteTurn(label: string): void {
 export function yieldForTurn(force = false): Promise<void> {
   const now = performance.now()
   if (sliceAt === 0) sliceAt = now
-  const due = force || (process.platform === 'win32' && ++spins >= 4)
+  const due = force || (process.platform === 'win32' && ++spins >= 16)
   if (!due && now - sliceAt < TURN_BUDGET_MS) return spun
   spins = 0
   if (labelAt !== 0) rememberStall(now - labelAt)
@@ -51,7 +51,7 @@ interface Remembered {
   pieces: readonly string[]
   offsets: number[]
   hash?: string
-  marked?: readonly number[]; hasCr?: boolean
+  marked?: readonly number[]
 }
 
 interface PieceEntry {
@@ -272,19 +272,19 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
   const offsets = new Array<number>(flat.length)
   const marked = new Set<number>()
   const digest = createHash('sha256')
-  let size = 0, sawCr = false
+  let size = 0
   for (let index = 0; index < flat.length; index++) {
     const piece = flat[index]
     offsets[index] = size
     size += piece.length
     turnLabel = piece.length > 1024 ? 'store>' + piece.length : 'store'
     digest.update(piece)
-    if ((piece.includes('\r') && (sawCr = true)) || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
+    if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
     if (index > 0 && markerBoundary(flat[index - 1], piece)) {
       marked.add(index - 1)
       marked.add(index)
     }
-    await (piece.length >= 8192 ? yieldForTurn(true) : yieldNow())
+    await yieldNow()
   }
   if (size !== text.length) return text
   const hash = digest.digest('hex')
@@ -299,7 +299,7 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
   retain(text, {
     pieces: flat,
     offsets,
-    hash, hasCr: sawCr,
+    hash,
     marked: marked.size > 128 ? undefined : [...marked].sort((a, b) => a - b),
   })
   return text
@@ -372,7 +372,7 @@ function findMarked(rem: Remembered, needle: string, from: number): number {
 export function includesRemembered(text: string, needle: string): boolean | undefined {
   const rem = recall(text)
   if (!rem) return undefined
-  if (needle.length === 0 || (needle === '\r' && rem.hasCr === false)) return needle.length === 0
+  if (needle.length === 0) return true
   const at = rem.marked && hinted(needle) ? findMarked(rem, needle, 0) : scanPieces(rem, needle, 0)
   return at >= 0
 }
@@ -702,11 +702,11 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer | rea
   }
   return data
 }
+
 export async function utf8Buffer(content: string): Promise<Buffer | readonly Buffer[]> {
   const pieces = flatPieces(content)
   if (pieces) return bufferFromPieces(pieces)
   if (content.length <= CHUNK) return Buffer.from(content, 'utf8')
-  noteTurn('ub')
   const parts: Buffer[] = []
   for (let index = 0; index < content.length; ) {
     const end = textEnd(content, index)

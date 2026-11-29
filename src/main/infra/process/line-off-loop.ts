@@ -310,7 +310,6 @@ async function packArray(values: readonly unknown[]): Promise<Buffer> {
   let out = Buffer.allocUnsafe(256 + values.length * 64)
   let offset = 4
   out.writeUInt32LE(values.length, 0)
-  noteTurn('pk')
   for (let index = 0; index < values.length; index++) {
     const body = local.packView(values[index])
     const need = 4 + body.length
