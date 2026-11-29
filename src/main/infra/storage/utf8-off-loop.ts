@@ -283,7 +283,6 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
       marked.add(index - 1)
       marked.add(index)
     }
-    if (process.platform === 'win32') spins = 15
     await yieldNow()
   }
   if (size !== text.length) return text

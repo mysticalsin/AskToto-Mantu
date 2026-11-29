@@ -123,6 +123,7 @@ export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer
   const slabs: Buffer[] = []
   let current: Buffer = Buffer.allocUnsafe(SLAB)
   let used = 0
+  let marked = performance.now()
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
     if (piece.length === 0) continue
@@ -142,7 +143,10 @@ export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer
       if (written !== size) throw new Error('UTF-8 slab write was short.')
       used += written
       cursor = end
-      await turn()
+      if (performance.now() - marked >= 1.5) {
+        await turn()
+        marked = performance.now()
+      }
     }
   }
   ;({ current, used } = flushSlab(slabs, current, used))

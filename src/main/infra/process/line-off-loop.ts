@@ -14,8 +14,9 @@ export const lineOffLoopBatch = 64
 const codec = `const HOLE = Object.freeze(Object.create(null))
 function unsupported() { throw new Error('Line codec worker cannot carry this value') }
 function bad() { throw new Error('bad line codec frame') }
+let scratch = Buffer.allocUnsafe(4096)
 function pack(value) {
-  let buf = Buffer.allocUnsafe(256)
+  let buf = scratch
   let offset = 0
   const seen = new Map()
   let next = 0
@@ -25,16 +26,15 @@ function pack(value) {
     while (offset + n > size) size <<= 1
     const grown = Buffer.allocUnsafe(size)
     buf.copy(grown, 0, 0, offset)
-    buf = grown
+    buf = scratch = grown
   }
   const u8 = (n) => { need(1); buf[offset++] = n }
   const u32 = (n) => { need(4); buf.writeUInt32LE(n, offset); offset += 4 }
   const str = (s) => {
-    const raw = Buffer.from(s, 'utf16le')
-    u32(s.length)
-    need(raw.length)
-    raw.copy(buf, offset)
-    offset += raw.length
+    const n = s.length
+    u32(n)
+    need(n * 2)
+    offset += buf.write(s, offset, n * 2, 'utf16le')
   }
   const walk = (item) => {
     if (item === null) return u8(0)
@@ -65,6 +65,7 @@ function pack(value) {
     for (const key of keys) { str(key); walk(item[key]) }
   }
   walk(value)
+  scratch = buf
   return buf.subarray(0, offset)
 }
 function unpack(buf) {
@@ -179,12 +180,13 @@ function safeJson(value) {
 
 const local = new Function(
   'Buffer',
-  `${codec}\nreturn { frameHeader, framePiece, readCount, readFrame }`
+  `${codec}\nreturn { frameHeader, framePiece, readCount, readFrame, packView: pack }`
 )(Buffer) as {
   frameHeader: (count: number) => Buffer
   framePiece: (value: unknown) => Buffer
   readCount: (bytes: Buffer) => number
   readFrame: (bytes: Buffer, offset: number) => { value: unknown; offset: number }
+  packView: (value: unknown) => Buffer
 }
 
 const WORKER_SOURCE = `'use strict'
@@ -245,21 +247,23 @@ function ensureWorker(): Worker {
 }
 
 async function packArray(values: readonly unknown[]): Promise<Buffer> {
-  const pieces: Buffer[] = [local.frameHeader(values.length)]
+  let out = Buffer.allocUnsafe(256 + values.length * 64)
+  let offset = 4
+  out.writeUInt32LE(values.length, 0)
   for (let index = 0; index < values.length; index++) {
-    pieces.push(local.framePiece(values[index]))
+    const body = local.packView(values[index])
+    const need = 4 + body.length
+    if (offset + need > out.length) {
+      const grown = Buffer.allocUnsafe(Math.max(out.length << 1, offset + need))
+      out.copy(grown, 0, 0, offset)
+      out = grown
+    }
+    out.writeUInt32LE(body.length, offset)
+    body.copy(out, offset + 4)
+    offset += need
     await yieldTurn()
   }
-  let bytes = 0
-  for (const piece of pieces) bytes += piece.length
-  const out = Buffer.allocUnsafe(bytes)
-  let offset = 0
-  for (let index = 0; index < pieces.length; index++) {
-    pieces[index].copy(out, offset)
-    offset += pieces[index].length
-    await yieldTurn()
-  }
-  return out
+  return out.subarray(0, offset)
 }
 
 async function ownedArrayBuffer(packed: Buffer): Promise<ArrayBuffer> {
