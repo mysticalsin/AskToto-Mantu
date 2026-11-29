@@ -57,7 +57,6 @@ export function OnboardingPersonaCard({
         )}
       </div>
       <p className="onboard-persona-vibe">{persona.vibe}</p>
-      <p className="onboard-persona-changes">{persona.changes}</p>
     </button>
   )
 }

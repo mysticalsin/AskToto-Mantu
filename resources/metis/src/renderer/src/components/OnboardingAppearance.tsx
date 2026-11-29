@@ -11,10 +11,8 @@ import {
   appearancePreviewShowsBar,
   appearancePreviewShowsHint,
   appearancePreviewShowsIsland,
-  ONBOARDING_APPEARANCE_CAPTION,
   ONBOARDING_APPEARANCE_COPY,
   ONBOARDING_APPEARANCE_HEADING,
-  ONBOARDING_APPEARANCE_LEAD,
   ONBOARDING_CHROME_PLACEMENT,
   reduceAppearancePreview,
   type AppearancePreviewPhase
@@ -167,12 +165,8 @@ export function OnboardingAppearance({
       data-onboard-chrome={ONBOARDING_CHROME_PLACEMENT}
     >
       <AppearanceLivePreview layout={value} placement={ONBOARDING_CHROME_PLACEMENT} />
-      <p className="onboard-appearance-preview-caption" data-placement-caption={ONBOARDING_CHROME_PLACEMENT}>
-        {ONBOARDING_APPEARANCE_CAPTION}
-      </p>
       <div className="onboard-act4-heading flex flex-col items-center gap-2">
         <h2 className="onboard-act4-title">{ONBOARDING_APPEARANCE_HEADING}</h2>
-        <p className="onboard-act4-lead">{ONBOARDING_APPEARANCE_LEAD}</p>
       </div>
       <div className="onboard-chrome-choices">
         <OverlayChromePicker
@@ -193,7 +187,6 @@ export function OnboardingAppearance({
           {error}
         </p>
       ) : null}
-      {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
       {onContinue ? (
         <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
           {saving ? 'Saving…' : 'Continue'}
