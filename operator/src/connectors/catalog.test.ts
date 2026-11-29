@@ -17,7 +17,10 @@ describe('every host-positioned auth-code tenant field has allowedValues (CRITIC
     const position = tenantFieldPosition(entry.oauth)
     it(`${kind}: tenantFieldPosition is ${position}`, () => {
       if (position === 'host') {
-        expect(entry.oauth!.tenantField, `${kind} has a host-positioned tenant field but no tenantField object`).toBeTruthy()
+        expect(
+          entry.oauth!.tenantField,
+          `${kind} has a host-positioned tenant field but no tenantField object`
+        ).toBeTruthy()
         const allowed = entry.oauth!.tenantField!.allowedValues
         expect(allowed, `${kind}'s host-positioned tenant field has no allowedValues`).toBeTruthy()
         expect(allowed!.length, `${kind}'s allowedValues is empty`).toBeGreaterThan(0)
@@ -64,7 +67,7 @@ describe('tenantFieldPosition', () => {
     }
   })
 
-  it('classifies Salesforce\'s instanceUrl (fills the whole origin, no literal scheme in the template) as host', () => {
+  it("classifies Salesforce's instanceUrl (fills the whole origin, no literal scheme in the template) as host", () => {
     expect(tenantFieldPosition(CONNECTOR_CATALOG.salesforce.oauth!)).toBe('host')
   })
 })

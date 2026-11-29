@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 
@@ -13,6 +13,8 @@ const empty = (): ConsentStore => ({ choices: {}, aliases: {} })
 
 let filePath: string | null = null
 let cache: ConsentStore | null = null
+let generation = 0
+let writing: Promise<void> = Promise.resolve()
 const armed = new Set<string>()
 const waitingIngest = new Map<string, string>()
 const heldImports = new Map<string, () => Promise<void>>()
@@ -22,54 +24,73 @@ export const MeetingSendConsentWriteSchema = z
   .object({ id: z.string().min(1).max(300), choice: z.enum(['agree', 'decline']) })
   .strict()
 
+function parseStore(raw: string): ConsentStore {
+  const parsed = JSON.parse(raw) as Partial<ConsentStore>
+  const choices: Record<string, MeetingSendChoice> = {}
+  for (const [key, value] of Object.entries(parsed.choices ?? {})) {
+    if (value === 'agree' || value === 'decline') choices[key] = value
+  }
+  const aliases: Record<string, string> = {}
+  for (const [key, value] of Object.entries(parsed.aliases ?? {})) {
+    if (typeof value === 'string' && value) aliases[key] = value
+  }
+  return { choices, aliases }
+}
+
+async function readStore(): Promise<ConsentStore> {
+  if (!filePath) return empty()
+  try {
+    return parseStore(await readFile(filePath, 'utf8'))
+  } catch {
+    return empty()
+  }
+}
+
+function enqueuePersist(): Promise<void> {
+  const path = filePath
+  const snapshot = cache
+  writing = writing.then(async () => {
+    if (!path || !snapshot) return
+    await mkdir(dirname(path), { recursive: true })
+    const tmp = `${path}.${process.pid}.tmp`
+    await writeFile(tmp, JSON.stringify(snapshot))
+    await rename(tmp, path)
+  })
+  return writing
+}
+
+async function hydrateIfCurrent(gen: number): Promise<void> {
+  await writing
+  const store = await readStore()
+  if (generation === gen) cache = store
+}
+
 /** Point the durable grant at the userData file. A path already set (tests) is left alone. */
 export function ensureMeetingSendConsentFile(path: string): void {
   if (filePath || !path) return
   filePath = path
-  cache = null
+  cache = empty()
+  const gen = generation
+  void hydrateIfCurrent(gen)
 }
 
 export function setMeetingSendConsentPathForTests(path: string | null): void {
+  generation += 1
   filePath = path
-  cache = null
+  cache = empty()
   armed.clear()
   waitingIngest.clear()
   heldImports.clear()
 }
 
-export function reloadMeetingSendConsentFromDisk(): void {
-  cache = null
+export async function reloadMeetingSendConsentFromDisk(): Promise<void> {
+  const gen = generation
+  await hydrateIfCurrent(gen)
 }
 
 function load(): ConsentStore {
-  if (cache) return cache
-  if (!filePath) {
-    cache = empty()
-    return cache
-  }
-  try {
-    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Partial<ConsentStore>
-    const choices: Record<string, MeetingSendChoice> = {}
-    for (const [key, value] of Object.entries(raw.choices ?? {})) {
-      if (value === 'agree' || value === 'decline') choices[key] = value
-    }
-    const aliases: Record<string, string> = {}
-    for (const [key, value] of Object.entries(raw.aliases ?? {})) {
-      if (typeof value === 'string' && value) aliases[key] = value
-    }
-    cache = { choices, aliases }
-  } catch {
-    cache = empty()
-  }
+  if (!cache) cache = empty()
   return cache
-}
-
-function persist(): void {
-  if (!filePath || !cache) return
-  mkdirSync(dirname(filePath), { recursive: true })
-  const tmp = `${filePath}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(cache))
-  renameSync(tmp, filePath)
 }
 
 function linkedIds(id: string): string[] {
@@ -105,12 +126,12 @@ export function meetingSendDeclined(id: string): boolean {
   return meetingSendChoice(id) === 'decline'
 }
 
-export function setMeetingSendChoice(id: string, choice: MeetingSendChoice): string[] {
+export async function setMeetingSendChoice(id: string, choice: MeetingSendChoice): Promise<string[]> {
   if (!id) return []
+  generation += 1
   const store = load()
   const ids = linkedIds(id)
   for (const key of ids) store.choices[key] = choice
-  persist()
   for (const key of ids) {
     armed.delete(key)
     if (choice === 'decline') {
@@ -118,12 +139,14 @@ export function setMeetingSendChoice(id: string, choice: MeetingSendChoice): str
       heldImports.delete(key)
     }
   }
+  await enqueuePersist()
   return ids
 }
 
 /** Remember that two ids are the same meeting so one Agree covers the live start and the saved file. */
-export function aliasMeetingSend(fromId: string, toId: string): void {
-  if (!fromId || !toId || fromId === toId) return
+export function aliasMeetingSend(fromId: string, toId: string): Promise<void> {
+  if (!fromId || !toId || fromId === toId) return Promise.resolve()
+  generation += 1
   const store = load()
   store.aliases[fromId] = toId
   const choice = store.choices[fromId] ?? store.choices[toId]
@@ -131,12 +154,12 @@ export function aliasMeetingSend(fromId: string, toId: string): void {
     store.choices[fromId] = choice
     store.choices[toId] = choice
   }
-  persist()
   const path = waitingIngest.get(fromId) ?? waitingIngest.get(toId)
   if (path) {
     waitingIngest.set(fromId, path)
     waitingIngest.set(toId, path)
   }
+  return enqueuePersist()
 }
 
 export function armMeetingSend(id: string): void {
@@ -149,9 +172,9 @@ export function armedMeetingSendIds(): string[] {
 }
 
 /** Skip, close and quit: every armed meeting with no choice becomes a durable Don't send. */
-export function declineArmedMeetingSends(): string[] {
+export async function declineArmedMeetingSends(): Promise<string[]> {
   const ids = [...armed]
-  for (const id of ids) setMeetingSendChoice(id, 'decline')
+  for (const id of ids) await setMeetingSendChoice(id, 'decline')
   return ids
 }
 

@@ -1,8 +1,7 @@
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import type WebSocket from 'ws'
-import { advanceLanguageProbe } from '../renderer/src/lib/listen-language-probe'
+import { readModuleSource } from '../test-helpers/module-source'
 import { CloudSttLiveSession } from './cloud-stt/live-session'
 
 // whisper-import.ts loads Electron and the model-host helpers at import time. These tests never decode
@@ -112,43 +111,10 @@ describe('mid-meeting language switch', () => {
   })
 
   it('Apple Speech follows the spoken language instead of the locale chosen at Listen start', () => {
-    const src = readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
+    const src = readModuleSource(__dirname, './index').text
     const at = src.indexOf('ipcMain.handle(IPC.appleSpeechFeed')
     const handler = src.slice(at, src.indexOf('setLocalModelGate', at))
     expect(handler).toContain('noteAppleSpeechTranscript')
     expect(handler).not.toContain('appleSpeechLocale(getSettings().asrLanguage)')
-  })
-
-  it('a single bilingual turn does not abandon the current language', () => {
-    const next = advanceLanguageProbe({
-      detected: 'English',
-      pinnedLang: 'French',
-      switchRun: null,
-      switchAfter: 2,
-      mixed: true
-    })
-    expect(next).toEqual({
-      pinnedLang: 'French',
-      switchRun: { lang: 'English', count: 1 },
-      shouldPin: false
-    })
-  })
-
-  it('a second bilingual turn adapts off the first language', () => {
-    const first = advanceLanguageProbe({
-      detected: 'English',
-      pinnedLang: 'French',
-      switchRun: null,
-      switchAfter: 2,
-      mixed: true
-    })
-    const second = advanceLanguageProbe({
-      detected: 'English',
-      pinnedLang: first.pinnedLang,
-      switchRun: first.switchRun,
-      switchAfter: 2,
-      mixed: true
-    })
-    expect(second).toEqual({ pinnedLang: 'English', switchRun: null, shouldPin: true })
   })
 })

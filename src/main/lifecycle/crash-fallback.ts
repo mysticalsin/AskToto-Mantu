@@ -1,3 +1,5 @@
+import { readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { operatorReportIntakeUrl, sendProductReport } from '../../shared/product-report'
 
 export function decideCrashRestart(input: { crashesInWindow: number }): 'restart' | 'fallback' {
@@ -15,7 +17,8 @@ export function crashDialogButtons(decision: 'restart' | 'fallback'): {
       buttons: ['Continue'],
       defaultId: 0,
       cancelId: 0,
-      detail: 'A crash report was saved to your Métis data folder. Métis will stay open and will not relaunch again this minute.'
+      detail:
+        'A crash report was saved to your Métis data folder. Métis will stay open and will not relaunch again this minute.'
     }
   }
   return {
@@ -40,19 +43,37 @@ export function countCrashesInWindow(
   ).length
 }
 
+/** Counts recent crash logs in a data directory. A missing directory counts as one crash. */
+export async function countCrashLogs(dir: string, now = Date.now()): Promise<number> {
+  try {
+    const names = await readdir(dir)
+    const entries = await Promise.all(
+      names.map(async (name) => ({ name, mtimeMs: (await stat(join(dir, name))).mtimeMs }))
+    )
+    return countCrashesInWindow(entries, now)
+  } catch {
+    return 1
+  }
+}
+
 export function buildCrashPayload(input: {
   version: string
   os: string
   errorName: string
   stack: string
   intakeOk: boolean
+  /** Accepted and dropped. A crash report must not carry meeting content or credentials. */
+  transcript?: string
+  token?: string
+  authorization?: string
 }): { version: string; os: string; errorName: string; stack: string; delivered: boolean } {
+  const { version, os, errorName, stack, intakeOk } = input
   return {
-    version: input.version,
-    os: input.os,
-    errorName: input.errorName,
-    stack: input.stack,
-    delivered: input.intakeOk === true,
+    version,
+    os,
+    errorName,
+    stack,
+    delivered: intakeOk === true
   }
 }
 

@@ -35,7 +35,8 @@ export interface ProductReportResult {
   message: string
 }
 
-const SECRET_LINE = /authorization\s*:|bearer\s+\S+|transcript\s*:|recording\s*:|\bsk-[a-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\./i
+const SECRET_LINE =
+  /authorization\s*:|bearer\s+\S+|transcript\s*:|recording\s*:|\bsk-[a-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\./i
 
 export function canSendReport(draft: Pick<ProductReportDraft, 'title' | 'body'>): boolean {
   return draft.title.trim().length > 0 && draft.body.trim().length > 0

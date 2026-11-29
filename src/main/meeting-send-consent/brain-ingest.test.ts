@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { agreedBeforeSend, between, read } from './agree-gate'
+import { agreedBeforeSend, between, read } from '../../test-helpers/meeting-send-agree-gate'
 
 it('brain-ingest', () => {
   const body = between(

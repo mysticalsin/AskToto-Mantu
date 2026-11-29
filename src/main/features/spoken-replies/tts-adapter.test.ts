@@ -186,9 +186,7 @@ describe('Windows adapter (G27, BLOCKED: PowerShell is not run here)', () => {
       { text: 'hello', voiceId: 'Microsoft Zira Desktop', rate: 1 },
       recorder().handlers
     )
-    expect(fake.children[0]?.spec.command).toBe(
-      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
-    )
+    expect(fake.children[0]?.spec.command).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
   })
 
   it('the script reads the text from stdin and never contains a text placeholder, and prints the playback lines', () => {

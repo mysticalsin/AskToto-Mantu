@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { meetingSendConsentIpc } from './meeting-send-ipc'
 import { ConversationReplySchema } from './conversation/conversation-session'
 export { MetisCommandCancellationSchema, MetisCommandConfirmationSchema } from './metis-command-contract'
 export type { MetisCommandCancellation, MetisCommandConfirmation, MetisCommandState } from './metis-command-contract'
@@ -347,18 +348,14 @@ export const IPC = {
   metricsRead: 'metrics:read',
   updateDownloaded: 'update:downloaded',
   updateProgress: 'update:progress',
-  // A download the user started failed mid-flight. Without this the Settings row kept a progress bar that
-  // could never finish and hid its own download-page fallback (which only renders in 'blocked'/'idle').
+  // A failed in-app download. Without this, Settings kept a progress bar and hid its fallback.
   updateError: 'update:error',
   updateInstall: 'update:install',
   updateDownload: 'update:download', // Settings "Update now" — kick the in-app download (progress/downloaded then stream back)
   updateCheck: 'update:check', // manual Settings-driven check against the public releases feed
   recapPdf: 'recap:pdf',
   openMailDraft: 'mail:openDraft',
-  meetingSendConsentRead: 'meeting-send-consent:read',
-  meetingSendConsentWrite: 'meeting-send-consent:write',
-  meetingSendConsentPending: 'meeting-send-consent:pending',
-  meetingSendConsentNeeded: 'meeting-send-consent:needed',
+  ...meetingSendConsentIpc,
   mcpTestConnection: 'mcp:testConnection',
   mcpSaveConnection: 'mcp:saveConnection',
   mcpDisconnect: 'mcp:disconnect',
@@ -2120,14 +2117,12 @@ export const TimeSavedRecordPayloadSchema = z.object({
   kind: z.literal('email-summary')
 })
 export type TimeSavedRecordPayload = z.infer<typeof TimeSavedRecordPayloadSchema>
-
 export const OutlookDraftPayloadSchema = z.object({
   subject: z.string().max(200).default(''),
   body: z.string().max(20_000).default(''),
   meetingId: z.string().max(300).optional()
 })
 export type OutlookDraftPayload = z.infer<typeof OutlookDraftPayloadSchema>
-
 export const OutlookEventPayloadSchema = z.object({
   subject: z.string().max(200).default(''),
   body: z.string().max(20_000).default(''),

@@ -82,6 +82,8 @@ There is no active separate-app submission target. These sources do not use the 
 - Cross-platform Electron bug → `src/main/**`, `src/renderer/**`, `src/shared/**`.
 - Draft autosave integration coverage → `scripts/qa/draft-autosave-receipt.test.ts`, relocated from
   `src/main/draft-autosave-receipt.test.ts` because it exercises the backend, IPC, preload and renderer.
+- Packaged process-tree sampling → `scripts/qa/process-tree-sampler.mjs`, called by
+  `scripts/qa/measure-packaged.mjs`. The per-kind counter that only the retired acceptance suite used is gone.
 - Saved meetings → `src/main/transcripts.ts` owns writes/encryption and draft lifecycle;
   `src/main/features/meetings/transcript-format.ts` owns the pure display projection;
   `src/main/features/meetings/meeting-document.ts` owns frontmatter and recap-section boundaries;
@@ -134,3 +136,5 @@ There is no active separate-app submission target. These sources do not use the 
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
 - Legacy native source maintenance → `native-app/App/**` (UI) or `native-app/MetisKit/**` (logic).
 - "How does it ship" → bump version + tag; CI publishes to `Metis-Releases`; clients poll `latest*.yml`.
+- Meeting-send Agree source scans → `src/test-helpers/meeting-send-agree-gate.ts`, moved out of
+  `src/main/meeting-send-consent/agree-gate.ts` so the reader is not a production module.

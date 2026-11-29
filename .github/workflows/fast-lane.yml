@@ -1,0 +1,41 @@
+name: Fast lane
+
+# Ubuntu related-tests for a pull request. The three-OS Build & Test matrix runs on merge to main
+# and when CI-relevant paths change. This job's vitest step is capped at 3 minutes; npm ci sits
+# outside that cap because a cold install is already about 100 seconds.
+on:
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-lane-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  related:
+    name: Fast lane
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - name: Related tests
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD")
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "no changed files"
+            exit 0
+          fi
+          npx vitest related --run --passWithNoTests "${files[@]}"

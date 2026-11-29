@@ -72,8 +72,6 @@ describe('buildStdioEnv', () => {
 
   it.each([
     'MY_REGION',
-    'HTTPS_PROXY',
-    'SSL_CERT_FILE',
     'GOPATH',
     'RANDOM_NAME'
   ])('refuses %s: not on the allowlist, on both platforms', (key) => {

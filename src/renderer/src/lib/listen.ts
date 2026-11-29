@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
+import { applyTermCorrector, compileTermCorrector } from '@shared/asr-term-corrector'
+import { polishCommittedLine } from '@shared/transcript-quality'
 import { detectLanguage, detectLanguages } from '@shared/lang-id'
 import { resolveEnterpriseLiveProfile, type EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider } from '@shared/cloud-stt-provider'
@@ -149,21 +151,13 @@ function cloudCaptureWorkletUrl(): string {
   return _cloudWorkletUrl
 }
 const WINDOW_SEC = 6
-// ASR quality (1B.2a) — ~3.2 min of audio; drop oldest under backpressure if the model is slow/failed to
-// load. Bumped from 24 (a small headroom increase, still bounded memory: ≤6s * 16kHz mono Float32Arrays,
-// worst case ~12 MB total) since trimQueue below can now spend a LITTLE more room protecting the newest
-// window of each speaker rather than trimming right up against the edge.
 const MAX_QUEUE = 32
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
 const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
-// Stop-only operational bound, aligned with main/whisper-import.ts's host request timeout. This is not a
-// decode-performance promise or proof that a worker is hung; it only keeps shutdown finite when sealed
-// outstanding work has made no progress for a prolonged period.
+// Shutdown bound only: stop waiting when sealed work has made no progress. Not a hung-worker proof.
 const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
-// Cross-line half of the repetition-loop guard (intra-line half = collapseRepeatedPhrase): a looping
-// decoder returns the identical line for window after window; real speech repeats the same normalized
-// line at most once. Two consecutive copies stay, the rest of the run is dropped.
+// Identical normalized line, same speaker: two copies stay, the rest of the run is dropped.
 const MAX_CONSECUTIVE_DUPES = 2
 const PARAKEET_MAX_FAILURES = 3 // consecutive Parakeet failures → fall back to Whisper for the rest of the session
 const PARAKEET_EMPTY_RUN_MAX = 5 // consecutive '' returns on flowing audio → treat as engine stall, fall back to Whisper
@@ -435,9 +429,15 @@ export function useListen(
   // Compiled once per entityNames-list change (not per line), same idiom as correctionsRef above.
   const entityCasingRef = useRef<ReturnType<typeof compileEntityCasingCandidates>>([])
   const compiledCasingForRef = useRef<typeof entityNames>(undefined)
+  const termCorrectorRef = useRef(compileTermCorrector())
+  const termInputsRef = useRef<{ corrections?: typeof corrections; entityNames?: string[] }>({})
   if (compiledCasingForRef.current !== entityNames) {
     compiledCasingForRef.current = entityNames
     entityCasingRef.current = compileEntityCasingCandidates(entityNames ?? [])
+  }
+  if (termInputsRef.current.corrections !== corrections || termInputsRef.current.entityNames !== entityNames) {
+    termInputsRef.current = { corrections, entityNames }
+    termCorrectorRef.current = compileTermCorrector([...(entityNames ?? []), ...(corrections ?? []).map((c) => c.to)])
   }
   // Preferred mic, read through a ref so the latest choice is used on every (re)acquire.
   const micDeviceIdRef = useRef<string>('')
@@ -553,12 +553,12 @@ export function useListen(
       // "♪♪♪") before touching state — so they never display live, never reach the recap, never get saved.
       // Single chokepoint for both the Whisper worker and Parakeet paths.
       if (!options?.preserveProviderText && isNonSpeechLine(text)) return null
-      // Collapse an intra-line decoder loop BEFORE corrections/casing so those run on the short form.
       let corrected = options?.preserveProviderText ? text : collapseRepeatedPhrase(text)
       if (!options?.preserveProviderText) {
         for (const { re, to } of correctionsRef.current) corrected = corrected.replace(re, to)
-        // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
+        corrected = applyTermCorrector(termCorrectorRef.current, corrected)
         if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
+        corrected = polishCommittedLine(corrected, linesRef.current, speaker || 'you', !!provisional)
       }
       // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
       // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay

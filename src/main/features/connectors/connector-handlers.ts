@@ -150,7 +150,8 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
           clientInfo: { name: 'metis', version: '1.0.0' }
         }
       })
-      const initRecord = initialized && typeof initialized === 'object' ? (initialized as Record<string, unknown>) : null
+      const initRecord =
+        initialized && typeof initialized === 'object' ? (initialized as Record<string, unknown>) : null
       if (!initRecord?.result || initRecord.error) return { ok: false, error: 'GitHub MCP handshake failed.' }
       await post({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} })
       const listed = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
@@ -158,7 +159,12 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
       const result = listedRecord?.result
       const tools = result && typeof result === 'object' ? (result as Record<string, unknown>).tools : undefined
       if (!Array.isArray(tools) || listedRecord?.error) return { ok: false, error: 'GitHub MCP did not list tools.' }
-      const names = tools.filter((tool): tool is { name: string } => !!tool && typeof tool === 'object' && typeof (tool as { name?: unknown }).name === 'string').map((tool) => tool.name)
+      const names = tools
+        .filter(
+          (tool): tool is { name: string } =>
+            !!tool && typeof tool === 'object' && typeof (tool as { name?: unknown }).name === 'string'
+        )
+        .map((tool) => tool.name)
       return { ok: true, output: { tools: names } }
     } catch {
       return { ok: false, error: 'GitHub MCP handshake failed.' }
@@ -189,7 +195,10 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
       return { ok: false, error: 'Slack auth.test failed.' }
     }
   }
-  const gitlabUser: ConnectorHandler = async (input: { baseUrl?: unknown; token?: unknown }): Promise<HandlerOutcome> => {
+  const gitlabUser: ConnectorHandler = async (input: {
+    baseUrl?: unknown
+    token?: unknown
+  }): Promise<HandlerOutcome> => {
     const token = typeof input?.token === 'string' ? input.token.trim() : ''
     const baseUrl = typeof input?.baseUrl === 'string' ? input.baseUrl.trim().replace(/\/$/, '') : ''
     if (!token || !baseUrl) return { ok: false, error: 'GitLab needs a server URL and a personal access token.' }
@@ -214,9 +223,10 @@ export function createBuiltinHandlers(deps: BuiltinHandlerDeps = {}): ConnectorH
       } catch {
         parsed = null
       }
-      const username = parsed && typeof parsed === 'object' && typeof (parsed as { username?: unknown }).username === 'string'
-        ? (parsed as { username: string }).username.trim()
-        : ''
+      const username =
+        parsed && typeof parsed === 'object' && typeof (parsed as { username?: unknown }).username === 'string'
+          ? (parsed as { username: string }).username.trim()
+          : ''
       if (!username) return { ok: false, error: 'GitLab did not return a username.' }
       return { ok: true, output: { username } }
     } catch {

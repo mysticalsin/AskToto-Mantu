@@ -27,33 +27,33 @@ describe('meeting send grant persistence', () => {
     setMeetingSendConsentPathForTests(file)
   }
 
-  it('keeps Agree and Don\'t send across a re-read, and leaves other meetings alone', () => {
+  it("keeps Agree and Don't send across a re-read, and leaves other meetings alone", async () => {
     fresh()
     expect(meetingSendAgreed('meeting-a')).toBe(false)
     expect(meetingSendChoice('')).toBe(null)
-    setMeetingSendChoice('meeting-a', 'agree')
-    setMeetingSendChoice('meeting-b', 'decline')
-    reloadMeetingSendConsentFromDisk()
+    await setMeetingSendChoice('meeting-a', 'agree')
+    await setMeetingSendChoice('meeting-b', 'decline')
+    await reloadMeetingSendConsentFromDisk()
     expect(meetingSendAgreed('meeting-a')).toBe(true)
     expect(meetingSendDeclined('meeting-b')).toBe(true)
     expect(meetingSendAgreed('meeting-b')).toBe(false)
     expect(meetingSendAgreed('meeting-c')).toBe(false)
   })
 
-  it('treats quit of an armed meeting as a durable Don\'t send', () => {
+  it("treats quit of an armed meeting as a durable Don't send", async () => {
     fresh()
     armMeetingSend('live-9')
-    expect(declineArmedMeetingSends()).toEqual(['live-9'])
-    reloadMeetingSendConsentFromDisk()
+    expect(await declineArmedMeetingSends()).toEqual(['live-9'])
+    await reloadMeetingSendConsentFromDisk()
     expect(meetingSendChoice('live-9')).toBe('decline')
     expect(meetingSendAgreed('live-9')).toBe(false)
   })
 
-  it('shares one grant between the live start id and the saved file', () => {
+  it('shares one grant between the live start id and the saved file', async () => {
     fresh()
-    setMeetingSendChoice('100', 'agree')
-    aliasMeetingSend('100', '100-notes.md')
-    reloadMeetingSendConsentFromDisk()
+    await setMeetingSendChoice('100', 'agree')
+    await aliasMeetingSend('100', '100-notes.md')
+    await reloadMeetingSendConsentFromDisk()
     expect(meetingSendAgreed('100-notes.md')).toBe(true)
     expect(meetingSendAgreed('other.md')).toBe(false)
   })

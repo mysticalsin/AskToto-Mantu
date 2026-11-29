@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { agreedBeforeSend, read } from './agree-gate'
+import { agreedBeforeSend, read } from '../../test-helpers/meeting-send-agree-gate'
 
 it('import-recap', () => {
   const src = read('src/main/import-recap.ts')

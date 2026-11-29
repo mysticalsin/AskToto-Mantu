@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, startTransition } from 'react'
 import { Bar } from './components/Bar'
 /** FITO-185-J: sync OnboardingV2 — exclusive Act 1 must not wait on a lazy chunk (DemoScene stays lazy inside Experience). */
 import { OnboardingV2 } from './components/OnboardingExperience'
@@ -29,8 +29,7 @@ import { surfaceLabel, useLazyViewWarmup, useViewIntentPreload } from './lib/laz
 import { LazyPanel, SettingsSheet } from './ui/PanelLoading'
 import { useSurfaceExitView } from './lib/surface-exit'
 import { AgentStatus } from './components/AgentStatus'
-const SignInWall = lazy(() => import('./components/SignInWall').then((m) => ({ default: m.SignInWall })))
-const LicenseGate = lazy(() => import('./components/LicenseGate').then((m) => ({ default: m.LicenseGate })))
+import { LicenseGate, SignInWall } from './components/LazyGates'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
@@ -39,10 +38,12 @@ import {
   declineOpenMeetingSend,
   meetingSendAgreed,
   meetingSendDeclined,
-  noteMeetingSendChoices,
-  requestMeetingSendCard
+  noteSavedMeetingSend,
+  requestMeetingSendCard,
+  useHydrateMeetingSendChoice
 } from './lib/meeting-send-consent'
 import { setQuietReleaseMeetingId } from './lib/quiet-release'
+import { useLicenseGate } from './lib/use-license-gate'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
 import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
@@ -139,14 +140,7 @@ import {
   type PastMeeting
 } from './lib/past-meeting'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
-import type {
-  HotkeyAction,
-  TranscriptLine,
-  ConversationMode,
-  ChatTurn,
-  LicenseGateVerdict,
-  MetisCommandState
-} from '@shared/ipc'
+import type { HotkeyAction, TranscriptLine, ConversationMode, ChatTurn, MetisCommandState } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import { HOTKEY_ACTIONS } from '@shared/ipc'
 import { useTapControl } from './lib/tap/tap-control'
@@ -303,58 +297,11 @@ export function App(): JSX.Element {
   // FITO-185-X: mid-wait escape on the post-onboarding Loading strip (Tony: never forever Loading).
   const [bootSlow, setBootSlow] = useState(false)
 
-  // ── License enforcement master switch ──────────────────────────────────────────────────────────
-  // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of
-  // the stored `licenseGateEnabled` setting — including a machine-wide managed-config that sets (and
-  // locks) licenseGateEnabled:true, which is completely inert while this is off. All the licensing code
-  // (main/license.ts, the LicenseGate component, the settings toggle, the heartbeat) is intact.
-  // Flipping this constant ALONE ships a brick: Settings.tsx's LICENSE_UI_ENABLED gates the only
-  // activation form in the app, and main's 12h heartbeat is gated on `licenseValid`, which nothing but a
-  // successful activation can set. Both switches move together, in one change, or not at all.
+  // Master switch. Off: every copy is valid. Flip it only together with Settings LICENSE_UI_ENABLED.
   const LICENSE_ENFORCEMENT = false
   const licenseEnforced = LICENSE_ENFORCEMENT && settings?.licenseGateEnabled === true
 
-  // License gate verdict (main/license.ts checkLicenseGrace(), via the license:gate IPC channel). Only
-  // fetched while enforcement is on AND settings.licenseGateEnabled is true. Re-fetches if either flips.
-  const [licenseGate, setLicenseGate] = useState<LicenseGateVerdict | null>(null)
-  useEffect(() => {
-    if (!licenseEnforced) {
-      setLicenseGate(null)
-      return
-    }
-    let cancelled = false
-    // FITO-185-X: bound license:gate — a hung invoke must not pin the post-boot Loading strip forever.
-    // Fail-open (allowed:true) on timeout/reject so Reload/bar can paint; LicenseGate still shows when
-    // a real verdict says !allowed.
-    const failOpen: LicenseGateVerdict = { gateEnabled: true, allowed: true }
-    const timer = window.setTimeout(() => {
-      if (!cancelled) setLicenseGate(failOpen)
-    }, 5000)
-    void window.toto
-      .licenseGate()
-      .then(
-        (v) => {
-          if (!cancelled) setLicenseGate(v)
-        },
-        () => {
-          if (!cancelled) setLicenseGate(failOpen)
-        }
-      )
-      .finally(() => {
-        window.clearTimeout(timer)
-      })
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [licenseEnforced])
-  // Re-fetches the verdict AND the underlying settings (a successful activation changes both
-  // licenseServerUrl and the server-authoritative license fields) — used by LicenseGate's Activate and
-  // Retry actions. The gate drops on its own, once `licenseGate.allowed` flips true, on the next render.
-  const recheckLicenseGate = useCallback(async () => {
-    const [verdict] = await Promise.all([window.toto.licenseGate(), refresh()])
-    setLicenseGate(verdict)
-  }, [refresh])
+  const { licenseGate, recheckLicenseGate } = useLicenseGate(licenseEnforced, refresh)
 
   // FITO-185-X: mid-wait Reload on post-onboarding Loading strip (hooks must stay above early returns).
   useEffect(() => {
@@ -1327,17 +1274,7 @@ export function App(): JSX.Element {
   useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds, cancelledRef)
   setQuietReleaseMeetingId(String(meetingStartRef.current || ''))
   useQuietRelease(listen.listening, settings, suggest)
-  useEffect(() => {
-    const id = pastMeeting?.file
-      ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
-      : savedPath
-        ? savedPath.split(/[/\\]/).pop() || savedPath
-        : ''
-    if (!id) return
-    void window.toto.meetingSendConsentRead(id).then((choice) => {
-      if (choice) noteMeetingSendChoices([id], choice)
-    })
-  }, [pastMeeting?.file, savedPath])
+  useHydrateMeetingSendChoice(pastMeeting?.file, savedPath)
 
   // No-Decision Honk (innovation #5): once per meeting, when the conversation sounds like it's wrapping
   // with nothing decided and nothing owned, push ONE "force the ask" nudge through the existing copilot
@@ -2113,10 +2050,7 @@ export function App(): JSX.Element {
     const meetingId = pastMeeting?.file
       ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
       : String(meetingStartRef.current)
-    if (!meetingSendAgreed(meetingId)) {
-      requestMeetingSendCard(meetingId)
-      return
-    }
+    if (!meetingSendAgreed(meetingId)) return requestMeetingSendCard(meetingId)
     const title = pastMeeting?.title
     let winsBlock = ''
     if (includeWins && spotlightRefReady) {
@@ -2161,10 +2095,7 @@ export function App(): JSX.Element {
     const meetingId = pastMeeting?.file
       ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
       : String(meetingStartRef.current)
-    if (!meetingSendAgreed(meetingId)) {
-      requestMeetingSendCard(meetingId)
-      return
-    }
+    if (!meetingSendAgreed(meetingId)) return requestMeetingSendCard(meetingId)
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2173,7 +2104,14 @@ export function App(): JSX.Element {
     const prompt = BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
     if (dustReady) booking.run({ mode: 'answer', prompt, providerOverride: 'dust' })
     else booking.run({ mode: 'answer', prompt })
-  }, [coaching.answer, booking.run, pastMeeting, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+  }, [
+    coaching.answer,
+    booking.run,
+    pastMeeting,
+    settings?.hasKeys,
+    settings?.dustWorkspaceId,
+    settings?.providerModels
+  ])
 
   const capture = useCallback(async () => {
     const q = input.trim()
@@ -2307,10 +2245,7 @@ export function App(): JSX.Element {
     const tx = listen.text()
     if (!tx.trim()) return
     const meetingId = String(meetingStartRef.current)
-    if (!meetingSendAgreed(meetingId)) {
-      requestMeetingSendCard(meetingId)
-      return
-    }
+    if (!meetingSendAgreed(meetingId)) return requestMeetingSendCard(meetingId)
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2532,10 +2467,7 @@ export function App(): JSX.Element {
         if (path && meetingStartRef.current === started) {
           savedRef.current = String(started)
           setSavedPath(path)
-          const base = path.split(/[/\\]/).pop() || path
-          void window.toto.meetingSendConsentRead(base).then((choice) => {
-            if (choice) noteMeetingSendChoices([base, String(started)], choice)
-          })
+          noteSavedMeetingSend(path, started)
         }
         return path
       })
@@ -3947,7 +3879,7 @@ export function App(): JSX.Element {
     return (
       <div ref={setRoot} {...windowDrag} className="flex w-full flex-col gap-2 p-1.5">
         <Panel>
-          <Suspense fallback={<AgentStatus kind="loading" size="hero" />}><LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} /></Suspense>
+          <LicenseGate settings={settings} reason={licenseGate.reason} onRecheck={recheckLicenseGate} />
         </Panel>
       </div>
     )
@@ -3970,13 +3902,13 @@ export function App(): JSX.Element {
     }
     return (
       <div ref={setRoot} {...windowDrag} className="w-full p-1.5">
-        <Suspense fallback={<AgentStatus kind="loading" size="hero" />}><SignInWall
+        <SignInWall
           status={status}
           onSignIn={auth.signIn}
           onOpenSettings={() =>
             openSettings('calendar', 'Enter your organization’s Microsoft sign-in IDs here, then sign in.')
           }
-        /></Suspense>
+        />
       </div>
     )
   }

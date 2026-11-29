@@ -1,9 +1,9 @@
 # Local-only compose. The server is bound to 127.0.0.1 so the admin token is not
 # served on every interface over plain HTTP.
 #
-# Production is deploy/ (Caddy terminates HTTPS, this process publishes no host
-# port, and TRUST_PROXY is set only there). Do not set TRUST_PROXY in this file:
-# nothing proxies in front of it, and a client could spoof X-Forwarded-*.
+# Production is deploy/ (Caddy terminates HTTPS and this process publishes no host
+# port). Do not enable proxy trust in this file: nothing proxies in front of it,
+# and a client could spoof X-Forwarded-*.
 #
 #   LICENSE_ADMIN_TOKEN=$(openssl rand -hex 24) docker compose up -d --build
 #
