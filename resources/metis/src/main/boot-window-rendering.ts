@@ -5,8 +5,9 @@
  * built, off its audit trail.
  *
  * Invariants:
- * - Outside the QA-identity build the variant is always 'shipped' and the environment is never read:
- *   QA_IDENTITY_BUILD is a compile-time literal, so shipping bytes carry neither the read nor the variable's name.
+ * - Outside the QA-identity build the variant is always 'shipped' and METIS_QA_WINDOW_VARIANT is never read:
+ *   QA_IDENTITY_BUILD is a compile-time literal, so shipping bytes carry neither that read nor that name.
+ * - METIS_PERF_IDLE_ORB_OFF is read in every build. Only the exact value `1` adds a launch argument.
  * - 'shipped' sets no constructor option, so the shipped window is exactly createWindow's inline options, and it
  *   prewarms one bare web contents once, in a task of its own ahead of the constructor's (M2-0519: the measured
  *   option that kept createWindow.construct under 250 ms in both chromes).
@@ -15,6 +16,7 @@
  */
 import { WebContentsView, app, session } from 'electron'
 import { COACH_QA_ARG } from '@shared/live-coach/qa'
+import { IDLE_ORB_OFF_ARG } from '@shared/perf-idle-orb'
 import { yieldToEventLoop } from './boot-tray'
 import { BOOT_WINDOW_VARIANTS, type BootWindowVariant } from './infra/observability/projection'
 import { mainLog } from './logger'
@@ -44,27 +46,36 @@ export interface CoachQaLaunch {
 
 export function bootWindowOptions(
   variant: BootWindowVariant,
-  coach: CoachQaLaunch = { isPackaged: true, flag: undefined }
+  coach: CoachQaLaunch = { isPackaged: true, flag: undefined },
+  idleOrbOff: string | undefined = undefined
 ): BootWindowOptions {
-  const qa = coach.isPackaged === false && coach.flag === '1' ? { additionalArguments: [COACH_QA_ARG] } : {}
+  const additionalArguments: string[] = []
+  if (coach.isPackaged === false && coach.flag === '1') additionalArguments.push(COACH_QA_ARG)
+  if (idleOrbOff === '1') additionalArguments.push(IDLE_ORB_OFF_ARG)
+  const extra = additionalArguments.length > 0 ? { additionalArguments } : {}
   switch (variant) {
     case 'spellcheck-off':
-      return { window: {}, webPreferences: { spellcheck: false, ...qa } }
+      return { window: {}, webPreferences: { spellcheck: false, ...extra } }
     case 'paint-when-hidden':
-      return { window: { paintWhenInitiallyHidden: true }, webPreferences: { ...qa } }
+      return { window: { paintWhenInitiallyHidden: true }, webPreferences: { ...extra } }
     default:
-      return { window: {}, webPreferences: { ...qa } }
+      return { window: {}, webPreferences: { ...extra } }
   }
 }
 
 /**
- * The option values this launch's boot window is built with: none in every shipping build. The one exception is the
- * live coach QA launch argument in an unpackaged run, which the preload reads before it exposes any QA bridge.
+ * The option values this launch's boot window is built with. A shipping build adds nothing unless
+ * METIS_PERF_IDLE_ORB_OFF is exactly `1`, which appends the idle-orb kill-switch argument. An unpackaged run
+ * with METIS_COACH_HARNESS exactly `1` also appends the live coach QA argument, which the preload reads first.
  */
-export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(BOOT_WINDOW_VARIANT, {
-  isPackaged: app?.isPackaged,
-  flag: process.env.METIS_COACH_HARNESS
-})
+export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(
+  BOOT_WINDOW_VARIANT,
+  {
+    isPackaged: app?.isPackaged,
+    flag: process.env.METIS_COACH_HARNESS
+  },
+  process.env.METIS_PERF_IDLE_ORB_OFF
+)
 
 /** What a variant can run ahead of the constructor. */
 export interface BootWindowPrewarms {
