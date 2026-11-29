@@ -29,8 +29,8 @@ export const QuickActions = memo(function QuickActions({
     // bottom edge, and the parent's 8px flex gap alone wasn't enough to keep that fade from visibly
     // touching this row's pills (read as a grey halo over a light background, even with the pills' own
     // shadow removed below).
-    <div className="fade-up mt-1.5 flex flex-col items-center gap-1.5 px-1">
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
+    <div className="fade-up mt-1.5 flex w-full min-w-0 max-w-full flex-col items-center gap-1.5 px-1">
+      <div className="flex w-full min-w-0 max-w-full flex-wrap items-center justify-center gap-1.5">
         {ACTIONS.map((a) => {
           const enabled = providerReady
           const disabledHint = 'Connect an AI provider first'
@@ -44,7 +44,9 @@ export const QuickActions = memo(function QuickActions({
               disabled={!enabled}
               onClick={() => onAction(a.kind)}
               className={[
-                'no-drag focus-ring glass-chip flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold text-white transition-[transform,background-color] duration-[var(--duration-hover)] active:scale-[0.96]',
+                'no-drag focus-ring glass-chip flex max-w-full items-center gap-1.5 rounded-full px-3 py-1.5',
+                'text-[12px] font-semibold text-white transition-[transform,background-color]',
+                'duration-[var(--duration-hover)] active:scale-[0.96]',
                 rainbowRing ? 'rainbow-ring' : '',
                 enabled ? '' : 'cursor-not-allowed opacity-40'
               ].join(' ')}
