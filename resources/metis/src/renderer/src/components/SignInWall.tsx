@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ShieldCheck, AlertCircle, X } from 'lucide-react'
+import { ShieldCheck, AlertCircle } from 'lucide-react'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { MICROSOFT_SIGN_IN_NOT_CONFIGURED, microsoftSignInErrorLine } from '../lib/microsoft-account'
@@ -21,8 +21,7 @@ function MsLogo({ size = 16 }: { size?: number }): JSX.Element {
 export function SignInWall({
   status,
   onSignIn,
-  onOpenSettings,
-  onDismiss
+  onOpenSettings
 }: {
   status: AuthStatus
   onSignIn: () => Promise<SignInResult>
@@ -31,9 +30,6 @@ export function SignInWall({
    *  itself makes unreachable — and on a machine whose managed-config sets requireAuth with no tenant,
    *  that is the whole app. */
   onOpenSettings?: () => void
-  /** Leave the exclusive sign-in wall. Rendered only when the caller passes it. The ship
-   *  Sign-to-Metis screen after the lady does not. */
-  onDismiss?: () => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -119,18 +115,6 @@ export function SignInWall({
   }
   return (
     <div className="signin-exclusive-fill cl-root fade-up flex w-full flex-col items-center justify-center gap-7 overflow-hidden p-8 text-center">
-      {onDismiss && (
-        <button
-          type="button"
-          aria-label="Close onboarding"
-          className="onboard-close no-drag focus-ring fixed left-4 top-4 z-40 rounded-full p-2 text-[color:var(--cl-foreground)]"
-          onClick={() => {
-            onDismiss?.()
-          }}
-        >
-          <X size={18} aria-hidden="true" />
-        </button>
-      )}
       {/* Soft brand glow behind the logo — premium, on-brand, purely decorative. */}
       <div
         aria-hidden="true"
