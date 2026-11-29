@@ -168,8 +168,23 @@ export function pieceRopeSync(text: string, start: number, end = text.length): s
 }
 
 export async function pieceRope(text: string, start: number, end = text.length): Promise<string | undefined> {
-  const parts = subpieces(text, start, end)
-  if (!parts) return undefined
+  const rem = recall(text)
+  if (!rem) return undefined
+  if (end <= start) return ''
+  const parts: string[] = []
+  let index = start <= 0 ? 0 : locate(rem, Math.min(start, rem.offsets[rem.offsets.length - 1]))
+  for (; index < rem.pieces.length; index++) {
+    const offset = rem.offsets[index]
+    if (offset >= end) break
+    const piece = rem.pieces[index]
+    const next = offset + piece.length
+    if (next > start) {
+      const from = Math.max(0, start - offset)
+      const to = Math.min(piece.length, end - offset)
+      parts.push(from === 0 && to === piece.length ? piece : piece.slice(from, to))
+    }
+    if (index % 32 === 31) await yieldNow()
+  }
   return joinTextOffLoop(parts)
 }
 
@@ -185,7 +200,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       if (piece.length === 0) continue
       flat.push(piece)
       out += piece
-      if (flat.length % 8 === 0) await yieldNow()
+      if (flat.length % 2 === 0) await yieldNow()
     }
     // The parent now holds these pieces. Keeping the child rope too pins a second copy until GC pauses.
     if (nested) {
