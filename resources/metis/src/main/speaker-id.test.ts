@@ -595,9 +595,13 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
   })
 
   it('the preload bridges it with the same {samples, speaker} payload shape as parakeetFeed', () => {
-    expect(preloadSrc).toMatch(
-      /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*startedAt\?: number\s*\):\s*Promise<\{ name\?: string; echo\?: boolean \}>\s*=>[\s\S]*ipcRenderer\.invoke\(IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/
+    const bridge = new RegExp(
+      /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*/.source +
+        /startedAt\?: number\s*\):\s*Promise<\{ name\?: string; echo\?: boolean; /.source +
+        /separation\?: 'warming' \| 'unavailable' \}>\s*=>[\s\S]*ipcRenderer\.invoke\(/.source +
+        /IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/.source
     )
+    expect(preloadSrc).toMatch(bridge)
   })
 })
 
