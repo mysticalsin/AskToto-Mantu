@@ -54,7 +54,7 @@ describe('"My words": a term the person types', () => {
     const { dictionary } = setup()
     expect(await dictionary.addTerm({ preferred: '   Acme   Corp  ' })).toEqual({ added: true })
     expect((await dictionary.list()).entries[0].preferred).toBe('Acme Corp')
-    for (const bad of ['', '   ', 'a\nb', 'a\u0000b', 'x'.repeat(65), 'a‮b']) {
+    for (const bad of ['', '   ', 'a\nb', 'a\u0000b', 'x'.repeat(65), 'a\u202Eb']) {
       expect(await dictionary.addTerm({ preferred: bad })).toEqual({ added: false })
     }
     expect(await dictionary.addTerm({ preferred: 'ok', heard: 'x'.repeat(65) })).toEqual({ added: false })
