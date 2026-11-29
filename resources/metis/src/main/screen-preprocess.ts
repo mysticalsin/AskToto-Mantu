@@ -644,7 +644,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       if (!c || !c.description) {
         if (!reader.canAttempt(now())) {
           const stale = reader.serve(now())
-          if (stale && stale.text.trim() && activeWindowId()) {
+          if (stale && stale.text.trim() && stale.text !== NO_SCREEN_TEXT_MESSAGE && activeWindowId()) {
             return { description: stale.text, capturedAt: stale.capturedAt }
           }
         }
