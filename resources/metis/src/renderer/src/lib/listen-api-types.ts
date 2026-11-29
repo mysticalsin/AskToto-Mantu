@@ -20,6 +20,8 @@ export interface ListenApi {
   /** True only after main has accepted this session's setListeningState(true). */
   admitted: boolean
   listening: boolean
+  /** True after this session's transcription worker died. A live meeting is then a Stop. */
+  crashed: boolean
   /** True only once capture is actually confirmed (mic and/or system audio channel open) — see the
    *  `capturing` field on the internal state above for why this must not be conflated with `listening`. */
   capturing: boolean

@@ -61,8 +61,8 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // ASR quality (1B.2b) — shows a "…" placeholder for the speaker whose window pump() just dequeued and
   // started decoding, so the live transcript doesn't sit blank while a slow/backlogged model works
   // through the queue. `provisional: true` is the entire contract (see TranscriptLineSchema's own doc
-  // comment): transcriptToText/save both filter it out, so a decode that never resolves (e.g. a worker
-  // crash mid-window) can only ever leave a UI-only placeholder behind, never touch the saved transcript.
+  // comment): transcriptToText and save both filter it out. A worker crash clears every provisional line,
+  // so a decode that never returns cannot count as content on Stop, New chat, Escape, or quit.
   const beginProvisional = (sp: Speaker): void => {
     const t = Date.now()
     provisionalRef.current = { t, speaker: sp }
