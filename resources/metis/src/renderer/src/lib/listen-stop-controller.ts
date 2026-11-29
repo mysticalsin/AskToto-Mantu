@@ -17,6 +17,7 @@ import {
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { RecognizerStatus } from './listen-recognizer-status'
 import { unheldLength } from './listen-queue-policy'
+import { admittedOverflowCount, releaseAdmittedQueue } from './listen-admitted-queue'
 import {
   beginListenPauseEffects,
   createListenPauseController,
@@ -185,6 +186,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       clearNoSpeechWarning()
       busy.current = false
       queue.current = []
+      releaseAdmittedQueue(queue)
       clearProvisional()
       pendingWhisperEmbedRef.current = null
       pendingWhisperStartedAtRef.current = undefined
@@ -228,7 +230,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         epoch,
         broker: activeBrokerSpeechRef.current?.transport === 'broker-v1',
         channels: () => channels.current,
-        queueEmpty: () => queue.current.length === 0,
+        queueEmpty: () => queue.current.length === 0 && admittedOverflowCount(queue) === 0,
         busy: () => busy.current,
         paused: pausedNow,
         stillThisEpoch: (value) => sessionEpochRef.current === value,
@@ -405,7 +407,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         //    time. Only a strict decrease in queue + in-flight work earns a fresh engine-specific interval.
         const outstandingWork = (): number => {
           const slot = getHost().themDegradedRef
-          const queued = slot ? unheldLength(queue.current, slot) : queue.current.length
+          const liveQueued = slot ? unheldLength(queue.current, slot) : queue.current.length
+          const queued = liveQueued + admittedOverflowCount(queue)
           return (
             queued +
             Number(busy.current) +
@@ -429,6 +432,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           clearNoSpeechWarning()
           disarmNetworkRetry()
           queue.current = [] // drop anything still undispatched once the bounded drain ends
+          releaseAdmittedQueue(queue)
           clearProvisional()
           pendingWhisperEmbedRef.current = null
           pendingWhisperStartedAtRef.current = undefined
@@ -507,6 +511,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           } else if (Date.now() - lastProgressAt >= noProgressMs) {
             operation.drainIncomplete = true
             queue.current = []
+            releaseAdmittedQueue(queue)
             busy.current = false
             if (engineRef.current === 'whisper') {
               const stalledWorker = workerRef.current

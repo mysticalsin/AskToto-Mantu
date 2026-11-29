@@ -3060,7 +3060,7 @@ describe('useListen Stop flush ownership', () => {
     let api = await start()
     const worklet = worklets.at(-1)
     if (!worklet) throw new Error('test worklet did not open')
-    for (let i = 0; i < 34; i++) worklet.emit({ audio: new Float32Array([0.2]), partial: false })
+    for (let i = 0; i < 34; i++) worklet.emit({ audio: new Float32Array(8), partial: false })
     await settle()
     api = render()
     expect(api.error).toContain('Transcription fell behind')
