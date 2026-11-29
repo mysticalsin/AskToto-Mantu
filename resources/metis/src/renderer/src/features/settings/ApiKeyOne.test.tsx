@@ -1,0 +1,377 @@
+/**
+ * One paste field: detect the provider, verify, then save. The stored secret never comes back
+ * into the field. Effects do not run; the handlers a user would hit are what this exercises.
+ */
+import { isValidElement, type ReactElement, type ReactNode } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings, type TestKeyResponse } from '@shared/ipc'
+import type { ProviderId } from '@shared/providers'
+import { ApiKeyOne } from './ApiKeyOne'
+
+const hooks = vi.hoisted(() => ({
+  slots: new Map<number, { current: unknown }>(),
+  next: 0
+}))
+
+vi.mock('react', async (importOriginal) => {
+  const react = await importOriginal<typeof import('react')>()
+  const slot = <T,>(init: () => T): { current: T } => {
+    const key = hooks.next++
+    if (!hooks.slots.has(key)) hooks.slots.set(key, { current: init() })
+    return hooks.slots.get(key) as { current: T }
+  }
+  return {
+    ...react,
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useId: () => `id${hooks.next++}`,
+    useRef: (init: unknown) => slot(() => init),
+    useState: (init: unknown) => {
+      const s = slot(() => (typeof init === 'function' ? (init as () => unknown)() : init))
+      return [
+        s.current,
+        (next: unknown) => {
+          s.current = typeof next === 'function' ? (next as (prev: unknown) => unknown)(s.current) : next
+        }
+      ]
+    }
+  }
+})
+
+type Props = Record<string, unknown>
+type El = ReactElement<Props>
+
+function elements(node: ReactNode, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((child) => elements(child, out))
+  else if (isValidElement(node)) {
+    out.push(node as El)
+    elements((node as El).props.children, out)
+  }
+  return out
+}
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (isValidElement(node)) return textOf((node as El).props.children)
+  return ''
+}
+
+function classesOf(node: ReactNode, out: string[] = []): string[] {
+  if (Array.isArray(node)) node.forEach((child) => classesOf(child, out))
+  else if (isValidElement(node)) {
+    const name = (node as El).props.className
+    if (typeof name === 'string') out.push(name)
+    classesOf((node as El).props.children, out)
+  }
+  return out
+}
+
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 6; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function settings(overrides: Partial<PublicSettings> = {}): PublicSettings {
+  return PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: false,
+    providerReady: false,
+    visionReady: false,
+    hasKeys: {},
+    hasEncryption: true,
+    masterKeyInKeychain: true,
+    resolvedMeetingsFolder: '',
+    ...overrides
+  })
+}
+
+const anthropic = 'sk-ant-' + 'x'.repeat(24)
+const shared = 'sk-' + 'x'.repeat(24)
+
+function mount(props: {
+  settings?: PublicSettings
+  testKey?: (provider: ProviderId, key: string) => Promise<TestKeyResponse>
+  saveKey?: (provider: ProviderId, key: string) => Promise<void>
+  clearKey?: (provider: ProviderId) => Promise<void>
+  confirmRemove?: ProviderId | null
+}) {
+  hooks.slots.clear()
+  const testKey = vi.fn(props.testKey ?? (async () => ({ ok: true }) as TestKeyResponse))
+  const saveKey = vi.fn(props.saveKey ?? (async () => {}))
+  const clearKey = vi.fn(props.clearKey ?? (async () => {}))
+  const patch = vi.fn()
+  const onArmRemove = vi.fn()
+  const onCancelRemove = vi.fn()
+  const current = props.settings ?? settings()
+  const view = () => {
+    hooks.next = 0
+    const tree = ApiKeyOne({
+      settings: current,
+      saveKey,
+      clearKey,
+      testKey,
+      patch,
+      recoverEncryptedProfile: async () => ({ ok: true }),
+      confirmRemove: props.confirmRemove ?? null,
+      onArmRemove,
+      onCancelRemove
+    })
+    return { all: elements(tree), text: textOf(tree), classes: classesOf(tree) }
+  }
+  const input = () => {
+    const found = view().all.find((el) => el.type === 'input')
+    if (!found) throw new Error('missing key field')
+    return found
+  }
+  return { view, input, testKey, saveKey, clearKey, patch, onArmRemove, onCancelRemove }
+}
+
+async function paste(input: El, text: string): Promise<void> {
+  await input.props.onPaste({ clipboardData: { getData: () => text } })
+  await flush()
+}
+
+describe('ApiKeyOne', () => {
+  it('names the field, shows the detected provider, and saves only after a working check', async () => {
+    const order: string[] = []
+    const ui = mount({
+      testKey: async () => {
+        order.push('test')
+        return { ok: true }
+      },
+      saveKey: async () => {
+        order.push('save')
+      }
+    })
+    const first = ui.view()
+    expect(first.text).toContain('Paste any API key')
+    const field = first.all.find((el) => el.type === 'input')
+    expect(field?.props['aria-label']).toBe('Paste any API key')
+    expect(field?.props.id).toBe('api-key-one')
+    expect(first.all.some((el) => el.type === 'label' && el.props.htmlFor === 'api-key-one')).toBe(true)
+    expect(first.all.some((el) => el.props.role === 'status' && el.props['aria-live'] === 'polite')).toBe(true)
+    expect(first.classes.join(' ')).not.toMatch(/animate-/)
+    expect(first.text).toContain('login Keychain')
+    await paste(ui.input(), anthropic)
+    expect(order).toEqual(['test', 'save'])
+    expect(ui.testKey).toHaveBeenCalledWith('anthropic', anthropic)
+    expect(ui.saveKey).toHaveBeenCalledWith('anthropic', anthropic)
+    const after = ui.view()
+    expect(after.text).toContain('Claude · Anthropic')
+    expect(after.text).toContain('Works ✓')
+    expect(ui.input().props.value).toBe('')
+    expect(after.text).not.toContain(anthropic)
+  })
+
+  it('shows the error and does not save when the check fails', async () => {
+    const ui = mount({ testKey: async () => ({ ok: false, error: 'This key was rejected.' }) })
+    await paste(ui.input(), anthropic)
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).toContain('This key was rejected.')
+    expect(ui.view().text).not.toContain('Works ✓')
+  })
+
+  it('asks which provider for a shared sk- shape and waits for that choice', async () => {
+    const ui = mount({})
+    await paste(ui.input(), shared)
+    expect(ui.testKey).not.toHaveBeenCalled()
+    const group = ui.view().all.find((el) => el.props.role === 'group')
+    expect(group?.props['aria-label']).toBe('Which provider is this key for?')
+    const dust = ui.view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Dust'))
+    if (!dust) throw new Error('missing Dust choice')
+    await dust.props.onClick()
+    await flush()
+    expect(ui.testKey).toHaveBeenCalledWith('dust', shared)
+  })
+
+  it('does not check or save an empty or malformed paste', async () => {
+    const ui = mount({})
+    await paste(ui.input(), '   ')
+    await paste(ui.input(), 'abc')
+    await paste(ui.input(), '!!!nope!!!')
+    expect(ui.testKey).not.toHaveBeenCalled()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).toContain('Paste a full API key.')
+  })
+
+  it('refuses a provider the organization does not allow', async () => {
+    const ui = mount({ settings: settings({ allowedProviders: ['openai'] }) })
+    await paste(ui.input(), anthropic)
+    expect(ui.testKey).not.toHaveBeenCalled()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).toContain('restricted by your organization')
+  })
+
+  it('does not replace a key that comes from the environment', async () => {
+    const ui = mount({ settings: settings({ envKeys: ['anthropic'] }) })
+    await paste(ui.input(), anthropic)
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).toContain('set in the environment')
+  })
+
+  it('lists a saved key with its last four characters and removes it only after confirm', async () => {
+    const secretTail = 'wxyz'
+    const ui = mount({
+      settings: settings({ hasKeys: { anthropic: true }, keyTails: { anthropic: secretTail } }),
+      confirmRemove: 'anthropic'
+    })
+    const listed = ui.view()
+    expect(listed.text).toContain('Claude · Anthropic')
+    expect(listed.text).toContain('•••• wxyz')
+    expect(listed.text).not.toContain('sk-ant-')
+    const remove = listed.all.find((el) => el.type === 'button' && textOf(el.props.children) === 'Remove key')
+    if (!remove) throw new Error('confirm was not required')
+    await remove.props.onClick()
+    await flush()
+    expect(ui.clearKey).toHaveBeenCalledWith('anthropic')
+  })
+
+  it('ignores a stale check when a second paste has already started', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const first = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    const ui = mount({
+      testKey: () => {
+        calls += 1
+        if (calls === 1) return first
+        return Promise.resolve({ ok: true })
+      }
+    })
+    const groq = 'gsk_' + 'y'.repeat(24)
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    void ui.input().props.onPaste({ clipboardData: { getData: () => groq } })
+    await flush()
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).toHaveBeenCalledTimes(1)
+    expect(ui.saveKey).toHaveBeenCalledWith('groq', groq)
+    expect(ui.view().text).toContain('Works ✓')
+  })
+
+  it('still shows Works when the key is saved and the provider switch fails', async () => {
+    const ui = mount({
+      testKey: async () => ({ ok: true }),
+      saveKey: async () => {}
+    })
+    ui.patch.mockRejectedValue(new Error('settings write failed'))
+    await paste(ui.input(), anthropic)
+    expect(ui.saveKey).toHaveBeenCalledWith('anthropic', anthropic)
+    expect(ui.view().text).toContain('Works ✓')
+    expect(ui.view().text).not.toContain('settings write failed')
+  })
+
+  it('does not save when the field is cleared while the check is still running', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const pending = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => pending })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    await ui.input().props.onChange({ target: { value: '' } })
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).not.toContain('Works ✓')
+  })
+
+  it('does not save when the field is edited while the check is still running', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const pending = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => pending })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    await ui.input().props.onChange({ target: { value: 'x' } })
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).not.toContain('Works ✓')
+  })
+
+  it('still saves when the only change event repeats the pasted text', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const pending = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => pending })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    await ui.input().props.onChange({ target: { value: anthropic } })
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).toHaveBeenCalledTimes(1)
+    expect(ui.saveKey).toHaveBeenCalledWith('anthropic', anthropic)
+    expect(ui.view().text).toContain('Works ✓')
+  })
+
+  it('still saves when the pasted text is reported twice by the field', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const pending = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => pending })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    const field = ui.input()
+    await field.props.onChange({ target: { value: anthropic } })
+    await field.props.onChange({ target: { value: anthropic } })
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).toHaveBeenCalledTimes(1)
+    expect(ui.saveKey).toHaveBeenCalledWith('anthropic', anthropic)
+    expect(ui.view().text).toContain('Works ✓')
+  })
+
+  it('still saves when the field drops a trailing newline from the paste', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const pending = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => pending })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic + '\n' } })
+    await flush()
+    await ui.input().props.onChange({ target: { value: anthropic } })
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).toHaveBeenCalledTimes(1)
+    expect(ui.saveKey).toHaveBeenCalledWith('anthropic', anthropic)
+    expect(ui.view().text).toContain('Works ✓')
+  })
+
+  it('does not show a late rejection after the field was cleared', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const pending = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => pending })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    await ui.input().props.onChange({ target: { value: '' } })
+    release({ ok: false, error: 'This key was rejected.' })
+    await flush()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    expect(ui.view().text).not.toContain('This key was rejected.')
+    expect(ui.view().text).not.toContain('Works ✓')
+  })
+
+  it('does not save a check that finishes after the user pasted an ambiguous key', async () => {
+    let release: (value: TestKeyResponse) => void = () => {}
+    const first = new Promise<TestKeyResponse>((resolve) => {
+      release = resolve
+    })
+    const ui = mount({ testKey: () => first })
+    void ui.input().props.onPaste({ clipboardData: { getData: () => anthropic } })
+    await flush()
+    void ui.input().props.onPaste({ clipboardData: { getData: () => shared } })
+    release({ ok: true })
+    await flush()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    const group = ui.view().all.find((el) => el.props.role === 'group')
+    expect(group?.props['aria-label']).toBe('Which provider is this key for?')
+  })
+})

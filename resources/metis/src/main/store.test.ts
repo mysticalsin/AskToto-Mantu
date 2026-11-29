@@ -379,6 +379,7 @@ describe('store', () => {
   afterEach(() => {
     rmSync(userData, { recursive: true, force: true })
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -1172,11 +1173,10 @@ describe('store', () => {
       // What the Worker actually puts on the wire when Cloudflare rejects the OPERATOR's account token.
       // The '[metis-proxy-config]' prefix exists so the ask path can tell an operator fault from an
       // ordinary 502 blip; it is routing plumbing, and a user cannot act on it.
-      chatCompletionsCreate.mockRejectedValue(
-        new Error(
-          '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.'
-        )
-      )
+      vi.stubGlobal('fetch', async () => new Response(
+        '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. ' +
+          'The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.',
+        { status: 502 }))
 
       const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
 

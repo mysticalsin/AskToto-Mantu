@@ -235,6 +235,14 @@ describe('G20 (b): renderer-facing settings never carry a secret value', () => {
     )) {
       const field = unwrap(PublicSettingsSchema.shape[key as keyof typeof PublicSettingsSchema.shape])
       const def = field._zod.def as unknown as { type: string; valueType?: z.ZodType }
+      if (key === 'keyTails') {
+        // A display mask, four characters, never the secret. A longer value must not parse.
+        expect(def.type, key).toBe('record')
+        expect(field.safeParse({ anthropic: 'wxyz' }).success, key).toBe(true)
+        expect(field.safeParse({ anthropic: 'sk-ant-not-a-tail' }).success, key).toBe(false)
+        expect(field.safeParse({ anthropic: 'ab' }).success, key).toBe(false)
+        continue
+      }
       const isFlag = def.type === 'boolean'
       const isFlagMap =
         def.type === 'record' && (unwrap(def.valueType!)._zod.def as { type: string }).type === 'boolean'
