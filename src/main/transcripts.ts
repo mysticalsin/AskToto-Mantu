@@ -12,6 +12,7 @@ import {
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { encryptUtf8Envelope, forgetText, includesText, utf8Buffer, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
+import { decryptSlabRange, readSlabEnvelope, slabParts } from './infra/storage/win-slabs'
 import { join, basename, dirname } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
@@ -260,11 +261,11 @@ function encryptEnvelopeV2(content: string): Buffer {
 }
 
 /** Meeting-framed documents offload bulk AES and envelope serialization after native key wrapping in main. */
-async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer> {
+async function encryptSpeechEnvelopeV2(content: string): Promise<Buffer | readonly Buffer[]> {
   return encryptSpeechPlaintext(await utf8Buffer(content))
 }
 
-async function encryptSpeechPlaintext(plain: Buffer): Promise<Buffer> {
+async function encryptSpeechPlaintext(plain: Buffer | readonly Buffer[]): Promise<Buffer | readonly Buffer[]> {
   const contentKey = generateContentKey()
   const iv = randomBytes(12)
   let kLocalField: string
@@ -345,20 +346,22 @@ function decryptEnvelopeV2(buf: Buffer, allowKeychainRecovery = false, filePath?
 
 /** Main unwraps only the small local key field; the child parses/base64-decodes/decrypts the bulk envelope. */
 async function decryptEnvelopeV2Async(buf: Buffer, allowKeychainRecovery = false, filePath?: string): Promise<string> {
-  const kLocal = readEnvelopeLocalKey(buf.subarray(MARKER_LEN))
+  const parts = slabParts(buf)
+  const env = parts ? await readSlabEnvelope(parts) : undefined
+  const kLocal = env ? env.kLocal : readEnvelopeLocalKey(buf.subarray(MARKER_LEN))
   const unwrapped = unwrapContentKeyOrThrow(kLocal, allowKeychainRecovery)
   const contentKey = unwrapped.key
   const recoveredLocalKey =
     unwrapped.keychainRecovery && filePath && useFileBackend() ? wrapContentKeyWithFileBackend(contentKey) : undefined
   try {
-    const text = await decryptMeetingEnvelopeAsync(buf.subarray(MARKER_LEN), contentKey, kLocal)
-    if (recoveredLocalKey && filePath) {
+    const text = parts && env
+      ? await utf8TextOffLoop(await decryptSlabRange(parts, env.ctStart, env.ctEnd, contentKey, env.iv, env.tag))
+      : await decryptMeetingEnvelopeAsync(buf.subarray(MARKER_LEN), contentKey, kLocal)
+    if (!parts && recoveredLocalKey && filePath) {
       try {
         const rewritten = await rewrapMeetingEnvelopeAsync(buf.subarray(MARKER_LEN), recoveredLocalKey)
         await writeSaved(filePath, Buffer.concat([ENC_MARKER_V2, rewritten]).toString('utf8'), false)
-      } catch {
-        // Self-heal is best effort; the user already received the decrypted contents.
-      }
+      } catch { /* self-heal is best effort */ }
     }
     return text
   } finally {
@@ -477,25 +480,22 @@ export function isEncryptedFile(path: string): boolean {
     return false
   }
 }
-/** Atomic write; encrypts at rest when `encrypt` is true. Cleans up temp on failure.
- *  Exported for the brain store (src/main/brain/) so derived knowledge files share the exact same
- *  at-rest encryption semantics as the transcripts they're built from. */
+/** Atomic write; encrypts at rest when `encrypt` is true. Cleans up the temp file on failure. */
 export async function writeSaved(
   file: string,
-  content: string | Buffer,
+  content: string | Buffer | readonly Buffer[],
   encrypt: boolean,
   beforeReplace?: () => void
 ): Promise<void> {
-  // Speech envelopes are sealed from the remembered pieces. includes() would flatten the whole meeting.
+  const binary = typeof content === 'string' ? undefined : content
   const speech = typeof content === 'string' && includesText(content, '<!-- metis-speech-provenance:v1 -->')
   const data = !encrypt
-    ? await utf8Buffer(content as string)
-    : content instanceof Buffer
-      ? await encryptSpeechPlaintext(content)
+    ? binary ?? (await utf8Buffer(content as string))
+    : binary
+      ? await encryptSpeechPlaintext(binary)
       : speech
-        ? await encryptSpeechEnvelopeV2(content)
+        ? await encryptSpeechEnvelopeV2(content as string)
         : encryptEnvelopeV2(content as string)
-  // Plaintext is never written when encryption was requested: encrypt throws instead of falling open.
   await atomicSavedWrite(file, data, beforeReplace)
 }
 

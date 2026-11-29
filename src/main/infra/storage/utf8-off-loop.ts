@@ -1,11 +1,13 @@
 import { createCipheriv, createHash } from 'node:crypto'
 import { setImmediate } from 'node:timers'
 import { allocUnsafeOffLoop } from './alloc-off-loop'
+import { byteCount, encryptSlabs, fillStringSlabs, packBuffers, slabParts, textPieces } from './win-slabs'
 
 const CHUNK = 8_192
 const TURN_BUDGET_MS = 1.5
 const spun: Promise<void> = Promise.resolve()
 let sliceAt = 0
+let spins = 0
 let turnLabel = ''
 export function noteTurn(label: string): void {
   turnLabel = label
@@ -14,7 +16,10 @@ export function noteTurn(label: string): void {
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
   if (sliceAt === 0) sliceAt = now
-  if (now - sliceAt < TURN_BUDGET_MS) return spun
+  // Windows can run a whole remembered-piece pass before performance.now() moves 1.5ms.
+  const due = process.platform === 'win32' && ++spins >= 16
+  if (!due && now - sliceAt < TURN_BUDGET_MS) return spun
+  spins = 0
   const spent = now - sliceAt
   sliceAt = 0
   const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
@@ -83,8 +88,6 @@ function retain(text: string, rem: Remembered): void {
 }
 
 function recall(text: string): Remembered | undefined {
-  // A miss must not replace the cached rope. The next lookup is often the meeting
-  // itself, and a failed lookup of a short shell used to drop that fast path.
   if (lastText === text) return lastRem
   let rem: Remembered | undefined
   for (let index = piecesOf.length - 1; index >= 0; index--) {
@@ -99,8 +102,6 @@ function recall(text: string): Remembered | undefined {
     if (rem) dropEntry(text)
     return undefined
   }
-  // A short shell must not evict the meeting rope. The next lookup would then
-  // compare two long copies and scan every byte in one turn.
   if (lastText === undefined || text.length >= lastText.length) {
     lastText = text
     lastRem = rem
@@ -166,7 +167,6 @@ function subpieces(text: string, start: number, end: number): string[] | undefin
   if (!rem) return undefined
   if (end <= start) return []
   const out: string[] = []
-  // Start at the piece that contains `start`. Walking from piece 0 on every line copies the whole meeting.
   let index = start <= 0 ? 0 : locate(rem, Math.min(start, rem.offsets[rem.offsets.length - 1]))
   for (; index < rem.pieces.length; index++) {
     const offset = rem.offsets[index]
@@ -227,8 +227,6 @@ export async function pieceRopeOrSlice(text: string, start: number, end = text.l
 
 export async function joinTextOffLoop(parts: string[]): Promise<string> {
   noteTurn('join')
-  // Repeated `+=` grows one string and copies every byte when it resizes. Keep each piece
-  // within one chunk, then combine them as cons nodes so no turn copies the whole meeting.
   const flat: string[] = []
   for (const part of parts) {
     if (part.length === 0) continue
@@ -283,7 +281,6 @@ async function storePieces(text: string, flat: string[]): Promise<string> {
   }
   if (size !== text.length) return text
   const hash = digest.digest('hex')
-  // Two copies of one meeting compare in a single turn. Reuse the first rope instead.
   for (let index = piecesOf.length - 1; index >= 0; index--) {
     const entry = piecesOf[index]
     if (entry.rem.hash === hash && entry.text.length === text.length) {
@@ -588,10 +585,7 @@ function scanPieceValue(chars: PieceWindow, text: string, start: number): number
   return index + match[0].length
 }
 
-/**
- * Same object as parsing the payload string. Character reads stay on the flat pieces, so the
- * joined meeting is never flattened. Undefined when `text` has no remembered pieces.
- */
+/** Same object as parsing the payload string. Undefined when `text` has no remembered pieces. */
 export async function parsePiecesPayload(
   text: string,
   start: number,
@@ -679,14 +673,14 @@ function byteEnd(bytes: Uint8Array, start: number): number {
   return end
 }
 
-async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
+async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer | readonly Buffer[]> {
   noteTurn('buffer')
-  // One buffer, filled from flat pieces. A temporary Buffer per piece was a major collection.
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     size += Buffer.byteLength(pieces[index])
     if (index % 2 === 1) await yieldNow()
   }
+  if (process.platform === 'win32' && size >= 1_048_576) return fillStringSlabs(pieces)
   const data = size < 1_048_576 ? Buffer.allocUnsafe(size) : await allocUnsafeOffLoop(size)
   await yieldNow()
   let offset = 0
@@ -708,7 +702,7 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
 }
 
 /** Same bytes as `Buffer.from(content, 'utf8')`. A long meeting returns between slices. */
-export async function utf8Buffer(content: string): Promise<Buffer> {
+export async function utf8Buffer(content: string): Promise<Buffer | readonly Buffer[]> {
   const pieces = flatPieces(content)
   if (pieces) return bufferFromPieces(pieces)
   if (content.length <= CHUNK) return Buffer.from(content, 'utf8')
@@ -719,7 +713,9 @@ export async function utf8Buffer(content: string): Promise<Buffer> {
     index = end
     await yieldNow()
   }
-  const data = Buffer.allocUnsafe(parts.reduce((sum, part) => sum + part.length, 0))
+  const total = parts.reduce((sum, part) => sum + part.length, 0)
+  if (process.platform === 'win32' && total >= 1_048_576) return packBuffers(parts)
+  const data = Buffer.allocUnsafe(total)
   let offset = 0
   for (const part of parts) {
     part.copy(data, offset)
@@ -730,8 +726,11 @@ export async function utf8Buffer(content: string): Promise<Buffer> {
 }
 
 /** Same text as `Buffer.toString('utf8')`. A long meeting returns between slices. */
-export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
+export async function utf8TextOffLoop(bytes: Uint8Array | readonly Uint8Array[]): Promise<string> {
   noteTurn('text')
+  if (Array.isArray(bytes)) return joinTextOffLoop(await textPieces(bytes))
+  const slabs = slabParts(bytes)
+  if (slabs) return joinTextOffLoop(await textPieces(slabs))
   if (bytes.length <= CHUNK) return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8')
   const parts: string[] = []
   for (let index = 0; index < bytes.length; ) {
@@ -758,13 +757,16 @@ async function concatYield(parts: Buffer[]): Promise<Buffer> {
   return out
 }
 export async function encryptUtf8Envelope(
-  plain: Buffer,
+  plain: Buffer | readonly Buffer[],
   contentKey: Uint8Array,
   iv: Uint8Array,
   kLocal: string,
   kEscrow?: string
-): Promise<Buffer> {
+): Promise<Buffer | readonly Buffer[]> {
   noteTurn('encrypt')
+  if (Array.isArray(plain)) return encryptSlabs(plain, contentKey, iv, kLocal, kEscrow)
+  if (process.platform === 'win32' && byteCount(plain) >= 1_048_576)
+    return encryptSlabs([plain], contentKey, iv, kLocal, kEscrow)
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const blocks: Buffer[] = []
   for (let index = 0; index < plain.length; index += 32_768) {

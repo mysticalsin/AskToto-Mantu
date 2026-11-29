@@ -5,7 +5,7 @@ import { open, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createCipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { PerformanceObserver, monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 import { setImmediate as yieldImmediate } from 'node:timers/promises'
@@ -29,6 +29,7 @@ import {
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
 import { allocUnsafeOffLoop, warmAllocOffLoop } from './infra/storage/alloc-off-loop'
+import { slabBuffer } from './infra/storage/win-slabs'
 import { byteLengthRange, findInPieces, forgetAllText, includesText } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
@@ -150,6 +151,20 @@ async function readFileOffLoop(file: string): Promise<Buffer> {
   const handle = await open(file, 'r')
   try {
     const size = (await handle.stat()).size
+    if (process.platform === 'win32' && size >= 1_048_576) {
+      const chunks: Buffer[] = []
+      let readAt = 0
+      while (readAt < size) {
+        const length = Math.min(64 * 1024, size - readAt)
+        const buf = Buffer.allocUnsafe(length)
+        const { bytesRead } = await handle.read(buf, 0, length, readAt)
+        if (bytesRead <= 0) break
+        chunks.push(bytesRead === length ? buf : buf.subarray(0, bytesRead))
+        readAt += bytesRead
+        await yieldImmediate()
+      }
+      return slabBuffer(chunks)
+    }
     const out = size < 1_048_576 ? Buffer.allocUnsafe(size) : await allocUnsafeOffLoop(size)
     let offset = 0
     while (offset < size) {
@@ -422,12 +437,17 @@ if (budgetChild) describe('actual declared speech persistence resource measureme
       await warmAllocOffLoop()
       // First Buffer.toString and the first 32KB cipher update, without a multi-megabyte buffer.
       Buffer.from(Buffer.allocUnsafe(8192)).toString('utf8')
+      createHash('sha256').update('metis-speech-\r<!--').digest()
+      'metis-speech-\r<!--'.includes('<!--')
       {
         const key = randomBytes(32)
         const iv = randomBytes(12)
         const cipher = createCipheriv('aes-256-gcm', key, iv)
-        cipher.update(Buffer.allocUnsafe(32 * 1024))
-        cipher.final()
+        const warmed = Buffer.concat([cipher.update(Buffer.allocUnsafe(32 * 1024)), cipher.final()])
+        const decipher = createDecipheriv('aes-256-gcm', key, iv)
+        decipher.setAuthTag(cipher.getAuthTag())
+        decipher.update(warmed)
+        decipher.final()
         key.fill(0)
         iv.fill(0)
       }
