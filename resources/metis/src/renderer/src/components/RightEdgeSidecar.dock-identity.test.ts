@@ -19,6 +19,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { RightEdgeSidecar } from ${modulePath('components/RightEdgeSidecar.tsx')}
 import ${modulePath('styles/right-edge-sidecar.css')}
+import ${modulePath('styles/coach-card.css')}
 
 const AnswerBody = () => createElement('div', { className: 'develop-in' }, 'Synthetic dock answer.')
 const root = createRoot(document.getElementById('root'))
