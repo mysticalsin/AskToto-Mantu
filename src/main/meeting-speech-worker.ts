@@ -18,7 +18,7 @@ import {
 } from './features/meetings/speech-provenance'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
-import { byteLengthRemembered, flatPieces, rememberPieces } from './infra/storage/utf8-off-loop'
+import { byteLengthRemembered, flatPieces, rememberPieces, traceLoop } from './infra/storage/utf8-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -337,11 +337,9 @@ export function processMeetingSpeechRequest(raw: unknown): MeetingSpeechReply | 
     return failure('CODEC_FAILURE')
   }
 }
-
 function yieldNow(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
-
 async function byteLengthOffLoop(text: string): Promise<number> {
   const known = await byteLengthRemembered(text)
   if (known !== undefined) return known
@@ -369,9 +367,8 @@ function largeSpeechRequest(raw: unknown): boolean {
   if (!request.input || typeof request.input !== 'object') return false
   const input = request.input as { content?: unknown; envelopeJson?: unknown }
   if (request.operation === 'encrypt-v2') return typeof input.content === 'string' && input.content.length > 32_768
-  if (request.operation === 'decrypt-v2') {
+  if (request.operation === 'decrypt-v2')
     return input.envelopeJson instanceof Uint8Array && input.envelopeJson.byteLength > 100_000
-  }
   return false
 }
 
@@ -382,17 +379,20 @@ async function countedSliceBytes(
   byteLimit: number
 ): Promise<number> {
   let size = 2 + lines.length
+  let slowest = 0
   for (let index = 0; index < lines.length; index += 8) {
     const slice = lines.slice(index, index + 8)
+    const started = performance.now()
     const part = requestInputByteLength(operation, slice, limits, byteLimit)
+    if (performance.now() - started > slowest) slowest = performance.now() - started
     if (!Number.isFinite(part)) return part
     size += part - (2 + slice.length)
     if (size > byteLimit) return size
     await yieldNow()
   }
+  if (process.env.METIS_LOOP_DEBUG === '1' && slowest > 5) console.log('count-max', slowest.toFixed(1), lines.length)
   return size
 }
-
 async function joinStrings(parts: string[]): Promise<string> {
   let out = ''
   for (let index = 0; index < parts.length; index++) {
@@ -658,7 +658,7 @@ export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<
       const value = await decodeMeetingSpeechOffLoop(request.input, request.policy.limits)
       const lines = value.ok && value.status === 'valid' ? value.lines : []
       const outputBytes = lines.length
-        ? await countedSliceBytes('decode', lines, request.policy.limits, request.policy.maxOutputBytes)
+        ? await traceLoop('count-bytes', () => countedSliceBytes('decode', lines, request.policy.limits, request.policy.maxOutputBytes))
         : requestInputByteLength('decode', value, request.policy.limits, request.policy.maxOutputBytes)
       if (outputBytes > request.policy.maxOutputBytes) return failure('RESOURCE_LIMIT')
       return { protocol: 1, id: request.id, generation: request.generation, result: { ok: true, value } }

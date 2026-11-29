@@ -175,9 +175,11 @@ function exactOwnedUint8Length(value: unknown): number | null {
 
 async function withinOutputBytes(text: string, maxOutputBytes: number): Promise<boolean> {
   // Buffer.byteLength flattens a multi-megabyte rope in one turn. Pieces are already flat.
-  const known = await byteLengthRange(text, 0, text.length)
-  if (known !== undefined) return known <= maxOutputBytes
-  return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
+  return traceLoop('out-bytes', async () => {
+    const known = await byteLengthRange(text, 0, text.length)
+    if (known !== undefined) return known <= maxOutputBytes
+    return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
+  })
 }
 
 async function validValue(
