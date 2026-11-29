@@ -53,7 +53,7 @@ export function buildMeetingSaveDocument(input: {
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
-    `participants: [${participants.join(', ')}]`,
+    `participants: [${participants.map(yamlSafe).join(', ')}]`,
     `duration_min: ${minutes}`,
     ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
     `lines: ${summaryOnly ? 0 : m.lines.length}`,

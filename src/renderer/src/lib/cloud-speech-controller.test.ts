@@ -986,10 +986,23 @@ describe('cloud speech capture controller', () => {
   it('drains a bounded startup batch through result application without exceeding the live backlog cap', async () => {
     const applied = vi.fn()
     const applicationGates: Array<ReturnType<typeof deferred<void>>> = []
+    let notifyGateAdded: (() => void) | null = null
+    const waitForGateCount = (count: number): Promise<void> =>
+      applicationGates.length >= count
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            notifyGateAdded = () => {
+              if (applicationGates.length >= count) {
+                notifyGateAdded = null
+                resolve()
+              }
+            }
+          })
     const next = controller({
       applyEvent: async () => {
         const gate = deferred<void>()
         applicationGates.push(gate)
+        notifyGateAdded?.()
         await gate.promise
         applied()
       }
@@ -1021,7 +1034,8 @@ describe('cloud speech capture controller', () => {
     startResult.resolve(started())
 
     for (let count = 1; count <= 80; count += 1) {
-      await vi.waitFor(() => expect(applicationGates).toHaveLength(count))
+      await waitForGateCount(count)
+      expect(applicationGates).toHaveLength(count)
       expect(applied).toHaveBeenCalledTimes(count - 1)
       applicationGates[count - 1].resolve()
     }
