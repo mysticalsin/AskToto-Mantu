@@ -125,6 +125,7 @@
 }
 .onboard-act4-heading {
   position: relative;
+  overflow: hidden;
 }
 .onboard-act4-heading::before {
   content: "";
