@@ -2,22 +2,22 @@
 //
 // Two platform gaps this module closes:
 //
-//  1. Machine managed-config trust. On macOS/Linux the machine policy dir
-//     (`/Library/Application Support/Métis`, `/etc/asktoto`) is root-owned, so a standard user
-//     cannot forge it. On Windows the natural location `%ProgramData%\Métis` inherits ProgramData's
-//     default ACL, which grants `BUILTIN\Users` write — so ANY standard user (no elevation) can
-//     pre-create `%ProgramData%\Métis\managed-config.json` and have it consumed as authoritative IT
-//     policy (escrow pubkey, tenant lock, provider allowlist, forced-auth). `isAdminManagedTrusted`
-//     rejects the file unless it is admin/SYSTEM-owned AND grants no write to non-privileged principals.
+//  1. Machine managed-config trust. On macOS/Linux the file is trusted only when its owner
+//     is root, it is a regular file, it is not a symlink, and it is not group- or world-writable.
+//     A user-writable copy is never policy. On Windows `%ProgramData%\Métis` inherits a Users
+//     write ACE, so a standard user can plant managed-config.json. `isAdminManagedTrusted`
+//     rejects that file unless it is admin/SYSTEM-owned and grants no write to non-privileged
+//     principals.
 //
 //  2. `writeFileSync(..., { mode: 0o600 })` is a NO-OP on Windows (Node ignores POSIX mode bits; the
 //     file inherits its parent dir's ACL). `lockPathToCurrentUserWin32` applies a real owner-only DACL
 //     via icacls for cleartext material that must not widen beyond the current user.
 //
-// Both shell out to built-in Windows tools (powershell / icacls); everything is a no-op off win32.
+// Windows ACL probes shell out to powershell / icacls. Off win32 the policy file still has to be
+// root-owned and not group- or world-writable before it is trusted.
 
 import { execFile, execFileSync } from 'node:child_process'
-import { closeSync, fstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { system32Path } from './windows-system-root'
@@ -291,7 +291,8 @@ function warnUntrusted(path: string): void {
 
 /**
  * Is the machine managed-config file safe to honor as ADMIN-authored policy?
- * - Non-win32: yes — the parent dir is root-owned, the OS already enforces it.
+ * - Non-win32: yes only for a root-owned regular file that is not a symlink and not group-
+ *   or world-writable. A user-owned or writable file is never admin policy.
  * - win32: yes only if the file is owned by SYSTEM/Administrators/TrustedInstaller AND no broad
  *   non-admin principal (Users, Authenticated Users, Everyone, Domain Users…) has a write ACE.
  *   A file planted by a standard user fails BOTH tests (they own it; it inherits Users:Write).
@@ -307,14 +308,28 @@ function warnUntrusted(path: string): void {
  * readTrustedAdminManagedBytes() for actual content; this export remains for the boolean question and
  * is what the unit tests exercise directly.
  */
+/** Root-owned regular file, not a symlink, and not group- or world-writable. */
+export function posixAdminFileTrusted(st: {
+  uid: number
+  mode: number
+  isFile(): boolean
+  isSymbolicLink(): boolean
+}): boolean {
+  return st.uid === 0 && st.isFile() && !st.isSymbolicLink() && (st.mode & 0o022) === 0
+}
+
 export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
-  if (process.platform !== 'win32') return true
   let st: Stats
   try {
-    st = statSync(path)
-    if (!st.isFile()) return false
+    st = lstatSync(path)
   } catch {
     return false // absent → no policy to honor; returning true here reopens the stat→read race
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return false
+  if (process.platform !== 'win32') {
+    const trusted = posixAdminFileTrusted(st)
+    if (!trusted) warnUntrusted(path)
+    return trusted
   }
 
   const trusted = aclTrusted(path, st)
@@ -348,47 +363,40 @@ export function trustedAdminManagedPath(): string | null {
  * - The content is then read from the held fd, never re-opened by path, so nothing can be substituted
  *   after the identity check passes.
  *
- * Non-win32: the parent dir is root-owned, so a plain readFileSync is already safe (matches
- * isAdminManagedTrusted's platform gate). Returns null when absent, unreadable, untrusted, or the
- * path was swapped mid-check.
+ * Non-win32: the same held descriptor must be a root-owned regular file opened without
+ * following a symlink, and it must not be group- or world-writable. Returns null when
+ * absent, unreadable, untrusted, or the path was swapped mid-check.
  */
 export function readTrustedAdminManaged(path: string = adminManagedConfigPath()): string | null {
-  if (process.platform !== 'win32') {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch {
-      return null
-    }
-  }
-
   let fd: number
   try {
-    fd = openSync(path, 'r')
+    const noFollow = process.platform === 'win32' ? 0 : (fsConstants.O_NOFOLLOW ?? 0)
+    fd = openSync(path, fsConstants.O_RDONLY | noFollow)
   } catch {
-    return null // absent/unreadable → no policy to honor
+    return null // absent, symlink, or unreadable → no policy to honor
   }
   try {
     const st = fstatSync(fd)
     if (!st.isFile()) return null
-
-    const trusted = aclTrusted(path, st)
-    if (!trusted) {
+    if (process.platform === 'win32') {
+      const trusted = aclTrusted(path, st)
+      if (!trusted) {
+        warnUntrusted(path)
+        return null
+      }
+      // Defend the Get-Acl-by-path step above: confirm the path still resolves to the exact file our fd
+      // holds before trusting its content. A swap during the ACL check would change dev/ino here.
+      let st2: ReturnType<typeof statSync>
+      try {
+        st2 = statSync(path)
+      } catch {
+        return null
+      }
+      if (st2.dev !== st.dev || st2.ino !== st.ino) return null
+    } else if (!posixAdminFileTrusted(st)) {
       warnUntrusted(path)
       return null
     }
-
-    // Defend the Get-Acl-by-path step above: confirm the path still resolves to the exact file our fd
-    // holds before trusting its content. A swap during the ACL check (this file's window is now the
-    // ACL-check's PowerShell round-trip, not "until the caller gets around to reading it") would change
-    // dev/ino here. Kept unconditional even when aclTrusted() answered from its memo — that path never
-    // touches the name at all, so this is then a free re-assertion of the identity the memo was keyed on.
-    let st2: ReturnType<typeof statSync>
-    try {
-      st2 = statSync(path)
-    } catch {
-      return null
-    }
-    if (st2.dev !== st.dev || st2.ino !== st.ino) return null
 
     return readFileSync(fd, 'utf8')
   } catch {
@@ -447,6 +455,10 @@ export async function readManagedPolicyAuthorityFile(
     beforeOpen.size > maxBytes
   )
     return { status: 'invalid' }
+  if (requireAdminTrust && process.platform !== 'win32' && !posixAdminFileTrusted(beforeOpen)) {
+    warnUntrusted(path)
+    return { status: 'invalid' }
+  }
 
   let handle: FileHandle
   try {

@@ -1104,22 +1104,23 @@ export function getApiKey(provider: ProviderId): string {
 
   if (_apiKeyCache.has(provider)) return _apiKeyCache.get(provider)!
 
-  // Compute from disk (file read + AES decrypt). All paths below land on a single `key` assignment
-  // so we can cache the result regardless of which branch resolved it.
+  // One `key` assignment so every disk branch can be cached.
   let key = ''
   try {
     const buf = readFileSync(keyPath(provider))
     if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
-      // Legacy plaintext (oldest format): migrate to the current backend on first read (defense-in-depth for disk backups).
-      key = buf.subarray(6).toString('utf8')
+      const legacy = buf.subarray(6).toString('utf8')
+      const canSeal = !!legacy && (useFileBackend() || safeStorage.isEncryptionAvailable())
       try {
-        setApiKey(provider, key)
-      } catch {
-        /* keep the plaintext file; key still works */
+        if (!canSeal) throw new Error('plain-key')
+        setApiKey(provider, legacy)
+        key = legacy
+      } catch (e) {
+        key = ''
+        if (!(e instanceof KeychainKeyRecoveryError)) clearApiKey(provider)
       }
     } else {
-      // ATKAES1 envelope, or a legacy keystore-only blob. A denied read is recorded as a typed refusal
-      // (credential-read-denial.ts) that testApiKey and callers can surface; it never carries the secret.
+      // ATKAES1 or a legacy keystore blob. A denied read is a typed refusal and never carries the secret.
       const opened = openSealedCredential(buf, {
         marker: AES_KEY_MARKER,
         credential: 'provider-api-key',
@@ -1127,7 +1128,6 @@ export function getApiKey(provider: ProviderId): string {
       })
       key = opened.value
       if (opened.legacy && key) {
-        // Best-effort migration: re-save with the current backend so future reads don't need the keystore.
         try {
           setApiKey(provider, key)
         } catch {

@@ -1,5 +1,6 @@
 import type { Settings } from '@shared/ipc'
 import { readKeychainAzure } from './auth-keychain'
+import { mainLog } from './logger'
 import { getSettings } from './store'
 
 export interface AzureConfig {
@@ -80,7 +81,7 @@ export function lkgWriteAllowed(source: AzureConfigSource): boolean {
 export interface AzureRankInput {
   env: Partial<AzureConfig>
   managed: Partial<AzureConfig>
-  /** A complete or partial admin azure block hides Keychain and Settings. Per-user is already in `managed`. */
+  /** Set when the admin document claims azure but the triple is not usable. It does not hide later sources. */
   managedOccupies?: boolean
   keychain: () => Partial<AzureConfig>
   settings: Partial<AzureConfig>
@@ -104,16 +105,29 @@ function rankedLkg(input: AzureRankInput): RankedAzure | null {
   return lkg ? { config: lkg, source: 'lkg' } : null
 }
 
+let unusableAdminAzureLogged = false
+
+/** Test-only: the unusable-admin diagnostic is once per process. */
+export function resetUnusableAdminAzureLogForTests(): void {
+  unusableAdminAzureLogged = false
+}
+
+function noteUnusableAdminAzure(): void {
+  if (unusableAdminAzureLogged) return
+  unusableAdminAzureLogged = true
+  mainLog.warn('[auth-config] admin azure block is not usable; treating it as absent')
+}
+
 /**
- * Env, then admin/user managed-config, then Keychain, then Settings, then sticky LKG.
- * `managedOccupies` stops the fall-through after the managed slot (INV-34).
+ * Env, then admin managed-config, then Keychain, then Settings, then sticky LKG.
+ * A per-user file cannot supply Entra fields. An unusable admin azure block is absent.
  */
 export function rankAzureConfig(input: AzureRankInput): RankedAzure | null {
   const env = usableAzureConfig(input.env)
   if (env) return { config: env, source: 'env' }
   const managed = usableAzureConfig(input.managed)
   if (managed) return { config: managed, source: 'managed' }
-  if (input.managedOccupies) return rankedLkg(input)
+  if (input.managedOccupies) noteUnusableAdminAzure()
   const keychain = usableAzureConfig(input.keychain())
   if (keychain) return { config: keychain, source: 'keychain' }
   const settings = usableAzureConfig(input.settings)
@@ -122,19 +136,18 @@ export function rankAzureConfig(input: AzureRankInput): RankedAzure | null {
 }
 
 /**
- * A complete admin triple occupies the slot even when it is not usable, so per-user cannot replace it.
- * Any other admin azure key still allows per-user, then hides Keychain and Settings.
+ * Only the admin-trusted document can supply clientId, tenantId, or allowedDomain.
+ * `userRaw` is accepted so callers stay stable, and is never read as an Azure source.
  */
 export function managedRankFields(
   adminRaw: string | null,
   userRaw: string | null
 ): { managed: Partial<AzureConfig>; managedOccupies: boolean } {
+  void userRaw
   const admin = adminRaw ?? ''
-  const adminBlock = admin ? azureFromManagedContent(admin) : {}
-  if (adminBlock.clientId) return { managed: adminBlock, managedOccupies: true }
-  const userBlock = userRaw ? azureFromManagedContent(userRaw) : {}
-  const occupies = admin.length > 0 && managedDocumentClaimsAzure(admin)
-  return { managed: userBlock, managedOccupies: occupies }
+  const usable = usableAzureConfig(admin ? azureFromManagedContent(admin) : {})
+  if (usable) return { managed: usable, managedOccupies: false }
+  return { managed: {}, managedOccupies: managedDocumentClaimsAzure(admin) }
 }
 
 export interface SsoResolutionInput {
