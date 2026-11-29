@@ -2454,17 +2454,17 @@ function publicSettings(): PublicSettings {
   // last-resort candidate). Surfaced so renderer readiness gates match what routing will actually do:
   // this one flag is what tells the renderer not to demand an API key it does not need (MQA-242).
   const localFallbackReady = localReady && s.localLlm.fallback
+  const reporting = operatorReportingSnapshot()
   return {
     ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
     // Wave-8 reads profileName. The stored display name is profile.name; blank stays null.
     profileName: profileNameFromSettings(s),
     operatorConfigured: operatorManaged(s),
-    operatorReporting: operatorReportingSnapshot().status,
+    operatorReporting: reporting.status,
+    operatorAddressCleared: reporting.operatorAddressCleared,
     operatorLegacyCredentialConfigured: !!s.operatorIngestSecret.trim(),
     hasApiKey: hasApiKey(s.provider),
-    // Reflect the value actually applied to the window, not the raw stored setting — otherwise a dev
-    // process running with ASKTOTO_DISABLE_CP would show "Content protection: On" in Settings while
-    // capture protection is really off.
+    // Reflect the value actually applied to the window, not the raw stored setting.
     contentProtection: contentProtectionOn(),
     // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
     privateView: privateViewOn(),
