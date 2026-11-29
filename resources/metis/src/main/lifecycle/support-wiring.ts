@@ -12,6 +12,7 @@ import { operatorAskTransport } from '../operator-ingest'
 import { hashOperatorId } from '../operator-hmac-sign'
 import { decryptSecret, encryptSecret } from '../secrets'
 import { encryptionAvailable, getSettings } from '../store'
+import { withoutVerbatimPrefix } from './profile-path'
 
 let bootEarlyDeath: { consecutive: number } | null = null
 let heartbeatDrain: (() => Promise<void>) | null = null
@@ -54,8 +55,8 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
       arch: process.arch,
       packaged: app.isPackaged
     }),
-    openPath: (path) => shell.openPath(path),
-    showItemInFolder: (path) => shell.showItemInFolder(path),
+    openPath: (path) => shell.openPath(withoutVerbatimPrefix(path)),
+    showItemInFolder: (path) => shell.showItemInFolder(withoutVerbatimPrefix(path)),
     audit: deps.audit
   }
   registerExportIpc(exportDeps)

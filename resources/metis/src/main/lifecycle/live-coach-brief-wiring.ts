@@ -30,6 +30,7 @@ import { getPublishedSettingsObservation } from '../settings-observation'
 import { resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { ownerPartitionScope } from './owner-partition-scope'
 import type { OwnerSessionAuthority } from './owner-session-authority'
+import { chromiumProfilePath, withoutVerbatimPrefix } from './profile-path'
 
 export interface ProductionBriefHost {
   app: Pick<App, 'getPath'>
@@ -149,7 +150,9 @@ async function realPathOf(path: string): Promise<string> {
 
 /** True when `folder` is the profile folder or inside it once every link on both paths is followed. */
 async function insideProfile(profile: string, folder: string): Promise<boolean> {
-  const inside = relative(await realPathOf(profile), await realPathOf(folder))
+  const canonical = async (filePath: string): Promise<string> =>
+    withoutVerbatimPrefix(await realPathOf(chromiumProfilePath(filePath)))
+  const inside = relative(await canonical(profile), await canonical(folder))
   return !(inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
 }
 

@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { attach, freeLoopbackPort, killOwned, sleep } from '../lib/app-driver.mjs'
 import { AUDIT_POLL_MS, isOverlayUrl, parseAuditLog, readAuditLog } from '../golden-flows/smoke-support.mjs'
 import { listProcesses, ownedProcesses, roleCounts, survivors as computeSurvivors } from '../owned-processes.mjs'
@@ -68,17 +69,68 @@ export function findStrays(baseline, table, { harnessPid, roles = STRAY_ROLES } 
   })
 }
 
+function withoutSecrets(env) {
+  const clean = { ...env }
+  for (const key of Object.keys(clean)) {
+    if (/_API_KEY$/i.test(key) || /^ACC_PW$/i.test(key) || /(TOKEN|SECRET|PASSWORD)/i.test(key)) delete clean[key]
+  }
+  return clean
+}
+
 /** The app's environment: the caller's, without credential-looking keys, pinned to the given profile. */
 export function buildAppEnv(baseEnv, userData) {
-  const env = {
-    ...baseEnv,
+  return {
+    ...withoutSecrets(baseEnv),
     ASKTOTO_USERDATA: userData,
     ASKTOTO_SMOKE_REOPEN_PROBE: '1'
   }
-  for (const key of Object.keys(env)) {
-    if (/_API_KEY$/i.test(key) || /^ACC_PW$/i.test(key) || /(TOKEN|SECRET|PASSWORD)/i.test(key)) delete env[key]
+}
+
+let cachedPackageName
+
+/** Folder Electron appends under %APPDATA%: package.json name, which app.getName() uses. */
+function packageAppName() {
+  if (cachedPackageName) return cachedPackageName
+  const pkgPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'package.json')
+  const name = JSON.parse(readFileSync(pkgPath, 'utf8')).name
+  if (typeof name !== 'string' || name === '') throw new Error('package.json has no name')
+  cachedPackageName = name
+  return cachedPackageName
+}
+
+/** Default userData for a production launch: %APPDATA%\<package name>, with no ASKTOTO_USERDATA. */
+export function productionUserDataDir(appData, dirName = packageAppName()) {
+  return path.win32.join(appData, dirName)
+}
+
+/** Launch env for the real profile. APPDATA is redirected and ASKTOTO_USERDATA is absent. */
+export function buildProductionAppEnv(baseEnv, appData) {
+  const env = {
+    ...withoutSecrets(baseEnv),
+    APPDATA: appData,
+    ASKTOTO_SMOKE_REOPEN_PROBE: '1'
   }
+  delete env.ASKTOTO_USERDATA
   return env
+}
+
+/** Refuse a production launch whose profile is not past MAX_PATH, so APPDATA cannot point at a short real folder. */
+export function assertProductionProfile(userData, mode) {
+  if (mode !== 'production') return
+  if (productionUserDataDir(userData).length <= 260) {
+    throw new Error('production profile launch needs a path longer than 260 characters')
+  }
+}
+
+export function longPathOutcome(profile, mode, verdict, evidence, startupReason) {
+  return {
+    pathLength: profile.length,
+    askTotoUserData: mode !== 'production',
+    result: verdict?.result,
+    failures: Array.isArray(verdict?.failures) ? verdict.failures : [],
+    startupReason,
+    lifecycle: evidence
+  }
 }
 
 /** A directory path longer than `minLength` characters made of `segmentLength`-character segments. */
@@ -246,7 +298,8 @@ export async function evaluateInMain(inspectPort, expression, timeoutMs = 60_000
  *  copyParent               where the copy goes. Default: next to the install for `runAs` (inside the user profile
  *                           under test, so the other user can read and run it and the path stays in that profile),
  *                           the OS temp dir for the runner user.
- *  userData                 ASKTOTO_USERDATA for this run (created and seeded as an onboarded profile)
+ *  userData                 isolated profile, or the APPDATA root when mode is 'production'
+ *  mode                     'isolated' (ASKTOTO_USERDATA) or 'production' (env var unset, profile under APPDATA)
  *  runAs                    null (the runner user) or { userName, profile, envDir }: start the app as that user
  *  afterReady               async ({ port, inspectPort, userData, mainPid }) => object, run once the renderer is up
  *  extraEnv                 extra environment for a run as another user (e.g. OneDrive variables)
@@ -261,8 +314,12 @@ export async function runLifecycle({
   afterReady = null,
   harnessPid = process.pid,
   prepareCopy = prepareInspectableCopy,
-  extraEnv = {}
+  extraEnv = {},
+  mode = 'isolated'
 }) {
+  assertProductionProfile(userData, mode)
+  const profileDir = mode === 'production' ? productionUserDataDir(userData) : userData
+  const envFor = (base) => (mode === 'production' ? buildProductionAppEnv(base, userData) : buildAppEnv(base, userData))
   const platform = 'win32'
   const obs = {
     runAs: runAs ? 'other-user' : 'runner-user',
@@ -337,17 +394,17 @@ export async function runLifecycle({
     }
     drivenRoot = driven.dir
     driveExe = driven.exe
-    mkdirSync(userData, { recursive: true })
-    seedOnboardedProfile(userData)
+    mkdirSync(profileDir, { recursive: true })
+    seedOnboardedProfile(profileDir)
     const baseline = baselineKeys(listProcesses(platform))
     const port = await freeLoopbackPort()
     const inspectPort = await freeLoopbackPort()
-    const auditLogPath = path.join(userData, 'logs', 'audit.log')
+    const auditLogPath = path.join(profileDir, 'logs', 'audit.log')
     const appArgs = [`--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`]
     launchStart = Date.now()
 
     if (runAs) {
-      const env = buildUserEnv(buildAppEnv(process.env, userData), runAs.userName, runAs.profile, extraEnv)
+      const env = buildUserEnv(envFor(process.env), runAs.userName, runAs.profile, extraEnv)
       const launched = await launchAsUser({
         filePath: driveExe,
         argumentLine: appArgs.join(' '),
@@ -368,7 +425,7 @@ export async function runLifecycle({
       mainPid = launched.pid
     } else {
       child = spawn(driveExe, appArgs, {
-        env: buildAppEnv(process.env, userData),
+        env: envFor(process.env),
         stdio: 'ignore'
       })
       child.once('error', (error) => {
@@ -405,7 +462,7 @@ export async function runLifecycle({
         const detail = await afterReady({
           port,
           inspectPort,
-          userData,
+          userData: profileDir,
           mainPid
         })
         obs.hook = {
@@ -482,8 +539,8 @@ export async function runLifecycle({
     const tail = { audit: [], marker: null }
     const exitedBeforeReady = observation.exitedEarly || (observation.launchFailed && observation.launched)
     try {
-      tail.audit = parseAuditLog(readAuditLog(path.join(userData, 'logs', 'audit.log')))
-      tail.marker = readCleanMarker(userData)
+      tail.audit = parseAuditLog(readAuditLog(path.join(profileDir, 'logs', 'audit.log')))
+      tail.marker = readCleanMarker(profileDir)
     } catch {
       /* the report simply shows no audit */
     }

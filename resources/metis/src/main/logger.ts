@@ -1,5 +1,6 @@
 import './log-path'
 import log from 'electron-log'
+import { chromiumProfilePath } from './lifecycle/profile-path'
 import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
 import { tmpdir } from 'node:os'
@@ -25,12 +26,16 @@ const isAppMainProcess = process.type === 'browser'
 
 /** Where log files go when this code is NOT the installed app's main process (tests, node scripts). */
 const nonAppLogDir = join(tmpdir(), 'asktoto-nonapp-logs')
-const isolatedLogDir = process.env.ASKTOTO_USERDATA?.trim() ? join(process.env.ASKTOTO_USERDATA.trim(), 'logs') : ''
+const isolatedRoot = process.env.ASKTOTO_USERDATA?.trim() ?? ''
+const isolatedLogDir = isolatedRoot ? chromiumProfilePath(join(isolatedRoot, 'logs')) : ''
 
 if (isolatedLogDir) {
   log.transports.file.resolvePathFn = (): string => withLogDir(join(isolatedLogDir, 'main.log'))
 } else if (!isAppMainProcess) {
   log.transports.file.resolvePathFn = (): string => withLogDir(join(nonAppLogDir, 'main.log'))
+} else {
+  log.transports.file.resolvePathFn = (): string =>
+    withLogDir(chromiumProfilePath(join(app.getPath('logs'), 'main.log')))
 }
 
 /**
@@ -124,12 +129,11 @@ const audit = log.create({ logId: 'audit' })
  *  not a per-user preference a compromised session could shrink. */
 export const AUDIT_ARCHIVE_GENERATIONS = 20
 
-const auditFilePath = (): string =>
-  isolatedLogDir
-    ? join(isolatedLogDir, 'audit.log')
-    : isAppMainProcess
-      ? join(app.getPath('userData'), 'logs', 'audit.log')
-      : join(nonAppLogDir, 'audit.log')
+const auditFilePath = (): string => {
+  if (isolatedLogDir) return join(isolatedLogDir, 'audit.log')
+  if (!isAppMainProcess) return join(nonAppLogDir, 'audit.log')
+  return chromiumProfilePath(join(app.getPath('userData'), 'logs', 'audit.log'))
+}
 
 try {
   audit.transports.console.level = false

@@ -9,6 +9,7 @@
 import { readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { TeamFolderRefusal, TeamFolderRefusalReason } from '@shared/contracts/settings-os-state'
+import { withoutVerbatimPrefix } from '../../lifecycle/profile-path'
 
 const MESSAGES: Record<TeamFolderRefusalReason, string> = {
   'overlaps-meetings':
@@ -18,11 +19,12 @@ const MESSAGES: Record<TeamFolderRefusalReason, string> = {
   managed: "Your organization manages this list, so it can't be changed here."
 }
 
-async function comparable(path: string): Promise<string> {
+async function comparable(filePath: string): Promise<string> {
+  const plain = withoutVerbatimPrefix(filePath)
   try {
-    return await realpath(path)
+    return await realpath(plain)
   } catch {
-    return resolve(path) // not on disk (yet): still comparable, and the readability check refuses it later
+    return resolve(plain) // not on disk (yet): still comparable, and the readability check refuses it later
   }
 }
 
