@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
+import { showApprovedSpeechRoutes } from '@shared/speech-slot'
 import { packageModeFromStateSnapshot, type ProductPackageMode } from '../../lib/package-profile-readiness'
 import { cloudSpeechRowStatus } from '../../lib/cloud-speech-readiness'
 import { createCloudSpeechRequestFence } from '../../lib/cloud-speech-request-fence'
@@ -41,8 +42,10 @@ export function CloudSpeechSection({
     }
   }, [])
 
+  const routesVisible = showApprovedSpeechRoutes(settings.enterpriseLive)
+
   useEffect(() => {
-    if (packageMode !== 'lean') return
+    if (packageMode !== 'lean' || !routesVisible) return
     let current = true
     let lastCheckAt = 0
     const requestFence = createCloudSpeechRequestFence()
@@ -75,6 +78,7 @@ export function CloudSpeechSection({
     }
   }, [
     packageMode,
+    routesVisible,
     settings.brokerSpeech.engine,
     settings.brokerSpeech.transport,
     settings.cloudSttProvider,
@@ -87,7 +91,7 @@ export function CloudSpeechSection({
     settings.enterpriseLive.summaryOnly
   ])
 
-  if (packageMode !== 'lean') return null
+  if (packageMode !== 'lean' || !routesVisible) return null
 
   const allowed = capability?.allowed ?? []
   const currentEngine =
