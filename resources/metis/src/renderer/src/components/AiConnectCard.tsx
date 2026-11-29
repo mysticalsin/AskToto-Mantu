@@ -5,11 +5,20 @@
  * Nothing is ever installed from here: a missing tool only offers "How to install".
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { aiCliStatusText, isUsableAiCli, pickBestAiCli, type AiCliFound, type AiCliKey } from '@shared/ai-clis'
+import {
+  aiCliStatusText,
+  isUsableAiCli,
+  mergeCliConnected,
+  pickBestAiCli,
+  type AiCliFound,
+  type AiCliKey
+} from '@shared/ai-clis'
+import { AiConnectConnector, type ConnectorRow } from './AiConnectConnector'
 import { GEMINI_CLI_UNAVAILABLE, geminiCliAskState, geminiCliHeld } from '@shared/cli-extra-providers'
-import type { CliProviderId } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
+import { pickReadyProvider } from '../features/settings/provider-readiness'
 
 type Variant = 'settings' | 'onboarding'
 const AI_DETECT_TIMEOUT_MS = 8_000
@@ -35,31 +44,73 @@ const CONNECT_SOFT = [
   'no-drag cl-focus rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px]',
   'font-medium text-[color:var(--cl-primary)] hover:opacity-80'
 ].join(' ')
-const STYLE: Record<
-  Variant,
-  { primary: string; soft: string; muted: string; text: string; selected: string; row: string }
-> = {
-  settings: {
-    primary: CONNECT_PRIMARY,
-    soft: CONNECT_SOFT,
-    muted: 'text-[color:var(--cl-muted-foreground)]',
-    text: 'text-[color:var(--cl-foreground)]',
-    selected: 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40',
-    row: 'border-[var(--cl-border)] bg-white/[0.02]'
-  },
-  onboarding: {
-    primary: CONNECT_PRIMARY,
-    soft: CONNECT_SOFT,
-    muted: 'text-[color:var(--color-ink-3)]',
-    text: 'text-[color:var(--color-ink)]',
-    selected: 'border-[var(--color-accent)] bg-[var(--color-accent)]/10',
-    row: 'border-white/10'
-  }
+const ONBOARDING_STYLE = {
+  primary: CONNECT_PRIMARY,
+  soft: CONNECT_SOFT,
+  muted: 'text-[color:var(--color-ink-3)]',
+  text: 'text-[color:var(--color-ink)]',
+  selected: 'border-[var(--color-accent)] bg-[var(--color-accent)]/10',
+  row: 'border-white/10'
 }
 
 /** Both surfaces list every tool the sweep returned, including one that is not installed. */
 export function rowsToShow(found: AiCliFound[], _variant: Variant): AiCliFound[] {
   return [...found]
+}
+
+function rowStatus(
+  f: AiCliFound,
+  held: boolean,
+  blocked: boolean,
+  isSel: boolean,
+  limitRow: ReturnType<typeof limitRowFor>
+): string {
+  if (!f.installed) return aiCliStatusText(f, false)
+  if (held) return GEMINI_CLI_UNAVAILABLE
+  if (blocked) return 'Restricted by your organization'
+  if (isSel) return limitRow ? 'Limit reached' : 'Connected'
+  return aiCliStatusText(f, false)
+}
+
+function settingsStatus(status: string): string {
+  return status === 'Not signed in' ? 'Found, sign-in needed' : status
+}
+
+type ChoiceSnapshot = Pick<PublicSettings, 'lastClickedCli' | 'cliConnected'> &
+  Partial<Pick<PublicSettings, 'provider' | 'hasKeys' | 'dustWorkspaceId' | 'providerModels' | 'allowedProviders'>>
+
+/** The keys the user changed, applied to the map that exists when the write runs. */
+function patchForChoice(
+  delta: Record<string, boolean>,
+  live: ChoiceSnapshot,
+  providerAtClick: PublicSettings['provider'] | undefined
+): Partial<PublicSettings> {
+  const merged = mergeCliConnected(live.cliConnected, delta)
+  const lastId = Object.keys(delta).at(-1) as CliProviderId | undefined
+  const body: Partial<PublicSettings> = { cliConnected: { ...delta } }
+  if (!lastId) return body
+  if (delta[lastId]) {
+    body.lastClickedCli = lastId
+    body.provider = lastId
+    return body
+  }
+  const clicked = live.lastClickedCli
+  body.lastClickedCli =
+    clicked && clicked !== lastId && merged[clicked]
+      ? clicked
+      : (CLI_PROVIDER_IDS.find((other) => other !== lastId && merged[other]) ?? null)
+  if (providerAtClick && providerAtClick !== lastId) body.provider = providerAtClick
+  else {
+    body.provider = pickReadyProvider(
+      lastId,
+      live.hasKeys ?? {},
+      merged,
+      live.dustWorkspaceId ?? '',
+      live.providerModels ?? {},
+      live.allowedProviders ?? null
+    )
+  }
+  return body
 }
 
 export function AiConnectCard({
@@ -70,7 +121,9 @@ export function AiConnectCard({
   initialFound
 }: {
   settings: Pick<PublicSettings, 'lastClickedCli' | 'cliConnected' | 'allowedProviders' | 'managedKeys'> &
-    Partial<Pick<PublicSettings, 'unhealthyProviders'>>
+    Partial<
+      Pick<PublicSettings, 'unhealthyProviders' | 'provider' | 'hasKeys' | 'dustWorkspaceId' | 'providerModels'>
+    >
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   variant?: Variant
   /** Settings only: stop using one connected tool (it stays installed). */
@@ -78,14 +131,21 @@ export function AiConnectCard({
   /** A known sweep result to show at once (server render, tests); the live sweep replaces it. */
   initialFound?: AiCliFound[]
 }): JSX.Element {
-  const st = STYLE[variant]
+  const st = ONBOARDING_STYLE
   const [found, setFound] = useState<AiCliFound[] | null>(initialFound ?? null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const detectSettled = useRef(initialFound != null)
   const detectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const sweepEpoch = useRef(0)
+  const connectGen = useRef(0)
+  const connectBusy = useRef(false)
+  const choiceSerial = useRef(0)
+  const choiceDelta = useRef<Record<string, boolean>>({})
+  const choiceProvider = useRef<PublicSettings['provider'] | undefined>(undefined)
+  const choiceWrite = useRef<Promise<unknown>>(Promise.resolve())
   const [picked, setPicked] = useState<string | null>(null)
+  const [seenCli, setSeenCli] = useState(settings.lastClickedCli)
   const [howOpen, setHowOpen] = useState<string | null>(null)
   const locked = settings.managedKeys.includes('provider')
   const allowed = settings.allowedProviders ?? null
@@ -126,40 +186,175 @@ export function AiConnectCard({
   }, [foundSeed])
 
   const connect = useCallback(async () => {
-    sweepEpoch.current += 1
+    const epoch = ++sweepEpoch.current
+    const gen = ++connectGen.current
+    choiceDelta.current = {}
+    const choiceAt = choiceSerial.current
+    connectBusy.current = true
     setBusy(true)
     try {
       const r = await window.toto.aiClisConnect()
+      const interrupted = choiceSerial.current !== choiceAt
+      // The sweep already wrote. Replay only the keys toggled while it ran, onto the map it left.
+      if (interrupted) {
+        await choiceWrite.current
+        const read = window.toto.getSettings
+        const live = typeof read === 'function' ? await read() : settings
+        await patch(patchForChoice({ ...choiceDelta.current }, live, choiceProvider.current))
+      }
+      if (sweepEpoch.current !== epoch) return
       detectSettled.current = true
       if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
-      setNotice(r.found.some((item) => item.signedIn === true) ? 'Connected' : null)
+      if (!interrupted) setPicked(r.selected)
+      const signedIn = r.found.some((item) => item.signedIn === true)
+      setNotice(!interrupted && signedIn ? 'Connected' : null)
       setFound(r.found)
-      setPicked(r.selected)
     } catch {
+      if (sweepEpoch.current !== epoch) return
       setNotice('Could not connect.')
     } finally {
-      setBusy(false)
+      if (connectGen.current === gen) connectBusy.current = false
+      if (sweepEpoch.current === epoch) setBusy(false)
+    }
+  }, [patch, settings])
+
+  const rescan = useCallback(async () => {
+    const epoch = ++sweepEpoch.current
+    setBusy(true)
+    setNotice(null)
+    try {
+      const next = await window.toto.aiClisDetect()
+      if (sweepEpoch.current !== epoch) return
+      detectSettled.current = true
+      if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
+      setNotice(null)
+      setFound(next)
+    } catch {
+      if (sweepEpoch.current !== epoch) return
+      setNotice(AI_DETECT_UNAVAILABLE)
+    } finally {
+      if (sweepEpoch.current === epoch) setBusy(false)
     }
   }, [])
 
+  // Ask source writes lastClickedCli on its own. Drop a local pick that no longer matches, so the switch follows it.
+  const externalChoice = seenCli !== settings.lastClickedCli
+  const pickedLive = externalChoice && picked !== settings.lastClickedCli ? null : picked
+  if (externalChoice) {
+    setSeenCli(settings.lastClickedCli)
+    if (picked !== settings.lastClickedCli) setPicked(null)
+  }
   const saved =
     settings.lastClickedCli && settings.cliConnected[settings.lastClickedCli] ? settings.lastClickedCli : null
-  const preferred = pickBestAiCli(found ?? [], allowed)?.askProvider ?? null
-  const selected = picked ?? saved ?? preferred
+  // Once the user has turned a tool off, do not paint another signed-in tool as the default on their behalf.
+  const explicitOff = (found ?? []).some(
+    (item) => item.askProvider != null && settings.cliConnected[item.askProvider] === false
+  )
+  const preferred = explicitOff ? null : (pickBestAiCli(found ?? [], allowed)?.askProvider ?? null)
+  const selected = pickedLive ?? saved ?? preferred
   const geminiState = geminiCliAskState()
   const geminiHeld =
     geminiCliHeld() && geminiState.state === 'unavailable' && geminiState.message === GEMINI_CLI_UNAVAILABLE
+  const applyChoice = (id: CliProviderId, on: boolean): void => {
+    choiceSerial.current += 1
+    choiceDelta.current = { ...choiceDelta.current, [id]: on }
+    choiceProvider.current = settings.provider
+    if (on) setPicked(id)
+    else {
+      setPicked(null)
+      setNotice(null)
+    }
+    // While the sweep is in flight, write only this key. The replay after it returns sets the selection.
+    if (connectBusy.current) {
+      const job = patch({ cliConnected: { [id]: on } })
+      choiceWrite.current = choiceWrite.current.then(() => job, () => job)
+      return
+    }
+    if (!on && onDisconnect) {
+      onDisconnect(id)
+      return
+    }
+    void patch(patchForChoice({ [id]: on }, settings, settings.provider))
+  }
   const use = (f: AiCliFound): void => {
     if (!f.askProvider || (f.key === 'gemini-cli' && geminiHeld)) return
-    setPicked(f.askProvider)
-    void patch({
-      provider: f.askProvider,
-      lastClickedCli: f.askProvider,
-      cliConnected: { ...settings.cliConnected, [f.askProvider]: true }
-    })
+    applyChoice(f.askProvider, true)
+  }
+  const turnOff = (id: CliProviderId): void => {
+    applyChoice(id, false)
+  }
+  const onToggle = (key: AiCliKey, on: boolean): void => {
+    const tool = found?.find((item) => item.key === key)
+    if (!tool) return
+    if (on) use(tool)
+    else if (tool.askProvider) turnOff(tool.askProvider)
   }
   const anyUsable = !!found?.some((f) => isUsableAiCli(f, allowed))
   const anySignedIn = !!found?.some((item) => item.signedIn === true)
+  const shownNotice =
+    variant === 'settings' && notice === AI_DETECT_UNAVAILABLE
+      ? 'Could not check local AI tools. Press Connect your AI CLIs to try again.'
+      : notice
+  const statusText = locked
+    ? 'Managed by your organization.'
+    : busy
+      ? variant === 'settings'
+        ? 'Checking…'
+        : 'Connecting…'
+      : shownNotice
+        ? shownNotice
+        : selected
+          ? 'Connected'
+          : anySignedIn
+            ? null
+            : found && !anyUsable
+              ? 'No signed-in AI tool found. Sign in to one, then press again.'
+              : null
+
+  if (variant === 'settings') {
+    const rows: ConnectorRow[] = found
+      ? rowsToShow(found, 'settings').map((f) => {
+          const held = f.key === 'gemini-cli' && geminiHeld
+          const isSel = !held && !!f.askProvider && selected === f.askProvider
+          const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
+          const limitRow = isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
+          const toggleDisabled =
+            locked || held || blocked || !f.askProvider || (!isSel && !isUsableAiCli(f, allowed))
+          return {
+            key: f.key,
+            label: f.label,
+            version: f.installed ? f.version : null,
+            status: settingsStatus(rowStatus(f, held, blocked, isSel, limitRow)),
+            how: !f.installed && !held ? f.installHow : null,
+            selected: isSel,
+            toggleOn: isSel,
+            toggleDisabled,
+            ariaLabel: toggleDisabled ? `${f.label} is not available to answer` : `Use ${f.label} as the default`,
+            limit:
+              limitRow && f.askProvider ? (
+                <ProviderLimitLine
+                  row={limitRow}
+                  onCheckAgain={() =>
+                    window.toto.cliTest(f.askProvider as CliProviderId).then(() => window.toto.cliVerifySessions())
+                  }
+                />
+              ) : null
+          }
+        })
+      : []
+    return (
+      <AiConnectConnector
+        busy={busy}
+        locked={locked}
+        status={statusText}
+        showList={found !== null}
+        rows={rows}
+        onConnect={() => void connect()}
+        onRescan={() => void rescan()}
+        onToggle={onToggle}
+      />
+    )
+  }
 
   return (
     <div className="flex flex-col gap-1.5" data-ai-connect={variant}>
@@ -174,17 +369,7 @@ export function AiConnectCard({
           {busy ? 'Connecting…' : 'Connect CLI'}
         </button>
         <span className={`text-[11px] ${st.muted}`} role="status">
-          {locked
-            ? 'Managed by your organization.'
-            : busy
-              ? 'Connecting…'
-              : notice
-                ? notice
-                : anySignedIn
-                  ? 'Connected'
-                  : found && !anyUsable
-                    ? 'No signed-in AI tool found. Sign in to one, then press again.'
-                    : null}
+          {statusText}
         </span>
       </div>
       {found && (
