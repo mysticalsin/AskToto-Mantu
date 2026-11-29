@@ -313,7 +313,7 @@ export async function encodeSpeechTranscriptOffLoop(
     }
     if (total > limits.maxPayloadBytes) refuse()
     const payload = await traceLoop('encode-payload', async () =>
-      joinTextOffLoop([head, clocksJson, mid, await joinTextOffLoop(serialized), suffix])
+      joinTextOffLoop([head, clocksJson, mid, ...serialized, suffix])
     )
     return await joinTextOffLoop(
       [

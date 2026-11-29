@@ -24,6 +24,8 @@ export async function traceLoop<T>(label: string, body: () => Promise<T>): Promi
 interface Remembered {
   pieces: readonly string[]
   offsets: number[]
+  /** Indexes of pieces that can contain a speech marker. Absent when that scan was not done. */
+  marked?: readonly number[]
 }
 
 // Strings cannot be WeakMap keys. A bounded Map keeps the pieces for live documents; lookup by the
@@ -167,7 +169,7 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
       if (piece.length === 0) continue
       flat.push(piece)
       out += piece
-      if (flat.length % 48 === 0) await yieldNow()
+      if (flat.length % 8 === 0) await yieldNow()
     }
   }
   await storePieces(out, flat)
@@ -177,17 +179,28 @@ export async function joinTextOffLoop(parts: string[]): Promise<string> {
 async function storePieces(text: string, flat: string[]): Promise<void> {
   if (flat.length <= 1 || text.length <= CHUNK) return
   const offsets = new Array<number>(flat.length)
+  const marked = new Set<number>()
   let size = 0
   for (let index = 0; index < flat.length; index++) {
+    const piece = flat[index]
     offsets[index] = size
-    size += flat[index].length
-    if (index % 256 === 255) await yieldNow()
+    size += piece.length
+    if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
+    if (index > 0 && markerBoundary(flat[index - 1], piece)) {
+      marked.add(index - 1)
+      marked.add(index)
+    }
+    if (index % 32 === 31) await yieldNow()
   }
   if (size !== text.length) {
     if (process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-bail', flat.length, size, text.length)
     return
   }
-  piecesOf.set(text, { pieces: flat, offsets })
+  piecesOf.set(text, {
+    pieces: flat,
+    offsets,
+    marked: marked.size > 128 ? undefined : [...marked].sort((a, b) => a - b),
+  })
   while (piecesOf.size > MAX_REMEMBERED) {
     const oldest = piecesOf.keys().next().value
     if (oldest === undefined) break
@@ -197,29 +210,27 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
   lastRem = undefined
 }
 
-export function includesRemembered(text: string, needle: string): boolean | undefined {
-  const pieces = flatPieces(text)
-  if (!pieces) return undefined
-  if (needle.length === 0) return true
-  const overlap = Math.max(0, needle.length - 1)
-  let carry = ''
-  for (const piece of pieces) {
-    if (piece.includes(needle)) return true
-    if (carry.length > 0 && (carry + piece.slice(0, overlap)).includes(needle)) return true
-    carry = overlap === 0 ? '' : piece.slice(-overlap)
+function hinted(needle: string): boolean {
+  return needle.includes('<!--') || needle.includes('metis-speech-') || needle.includes('\r')
+}
+
+/** Chars of `needle` that sit on `left` when the match crosses into `right`. Zero when it does not. */
+function spanWidth(left: string, right: string, needle: string): number {
+  const max = Math.min(needle.length - 1, left.length)
+  for (let width = 1; width <= max; width++) {
+    if (needle.length - width <= right.length && left.endsWith(needle.slice(0, width)) && right.startsWith(needle.slice(width)))
+      return width
   }
-  return false
+  return 0
 }
 
-export function includesText(text: string, needle: string): boolean {
-  const known = includesRemembered(text, needle)
-  return known === undefined ? text.includes(needle) : known
+function markerBoundary(left: string, right: string): boolean {
+  const edge = left.slice(-20) + right.slice(0, 20)
+  if (!edge.includes('<') && !edge.includes('metis') && !edge.includes('\r')) return false
+  return spanWidth(left, right, '<!--') > 0 || spanWidth(left, right, 'metis-speech-') > 0
 }
 
-export function findInPieces(text: string, needle: string, from = 0): number | undefined {
-  const rem = recall(text)
-  if (!rem) return undefined
-  if (needle.length === 0) return from
+function scanPieces(rem: Remembered, needle: string, from: number): number {
   const overlap = Math.max(0, needle.length - 1)
   let carry = ''
   let carryAt = 0
@@ -238,6 +249,50 @@ export function findInPieces(text: string, needle: string, from = 0): number | u
     carryAt = origin + piece.length - carry.length
   }
   return -1
+}
+
+function findMarked(rem: Remembered, needle: string, from: number): number {
+  let best = -1
+  const take = (at: number): void => {
+    if (at >= from && (best < 0 || at < best)) best = at
+  }
+  for (const index of rem.marked ?? []) {
+    const piece = rem.pieces[index]
+    const origin = rem.offsets[index]
+    const local = piece.indexOf(needle, Math.max(0, from - origin))
+    if (local >= 0) take(origin + local)
+    const next = rem.pieces[index + 1]
+    if (next) {
+      const width = spanWidth(piece, next, needle)
+      if (width > 0) take(origin + piece.length - width)
+    }
+    if (index > 0) {
+      const prev = rem.pieces[index - 1]
+      const width = spanWidth(prev, piece, needle)
+      if (width > 0) take(rem.offsets[index - 1] + prev.length - width)
+    }
+  }
+  return best
+}
+
+export function includesRemembered(text: string, needle: string): boolean | undefined {
+  const rem = recall(text)
+  if (!rem) return undefined
+  if (needle.length === 0) return true
+  const at = rem.marked && hinted(needle) ? findMarked(rem, needle, 0) : scanPieces(rem, needle, 0)
+  return at >= 0
+}
+
+export function includesText(text: string, needle: string): boolean {
+  const known = includesRemembered(text, needle)
+  return known === undefined ? text.includes(needle) : known
+}
+
+export function findInPieces(text: string, needle: string, from = 0): number | undefined {
+  const rem = recall(text)
+  if (!rem) return undefined
+  if (needle.length === 0) return from
+  return rem.marked && hinted(needle) ? findMarked(rem, needle, from) : scanPieces(rem, needle, from)
 }
 
 export async function byteLengthRemembered(text: string): Promise<number | undefined> {
