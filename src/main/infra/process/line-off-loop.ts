@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { Worker } from 'node:worker_threads'
-import { yieldForTurn } from '../storage/utf8-off-loop'
+import { noteTurn, yieldForTurn } from '../storage/utf8-off-loop'
 
 /**
  * structuredClone and JSON.stringify of a transcript line stay off the main thread.
@@ -176,6 +176,57 @@ function safeJson(value) {
   if (typeof json !== 'string') unsupported()
   return json.replaceAll('<', ${JSON.stringify('\\u003c')}).replaceAll('>', ${JSON.stringify('\\u003e')})
 }
+function preflightValue(value, limits) {
+  const nodes = { count: 0, bytes: 0 }
+  const fail = () => { throw new Error('Speech metadata could not be retained.') }
+  const charge = (size) => {
+    nodes.bytes += size
+    if (nodes.bytes > limits.maxRecordBytes) fail()
+  }
+  const walk = (item, depth) => {
+    if (depth > 8 || ++nodes.count > 4096) fail()
+    if (typeof item === 'string') {
+      if (Buffer.byteLength(item) > limits.maxFieldBytes) fail()
+      charge(Buffer.byteLength(safeJson(item)))
+      return
+    }
+    if (typeof item === 'number') {
+      if (!Number.isFinite(item)) fail()
+      charge(Buffer.byteLength(String(item)))
+      return
+    }
+    if (item === undefined) return
+    if (typeof item === 'boolean') {
+      charge(item ? 4 : 5)
+      return
+    }
+    if (Array.isArray(item)) {
+      if (item.length > 256) fail()
+      charge(2 + Math.max(0, item.length - 1))
+      for (const child of item) walk(child, depth + 1)
+      return
+    }
+    if (!item || typeof item !== 'object' || Object.getPrototypeOf(item) !== Object.prototype) fail()
+    const keys = Object.keys(item)
+    if (keys.length > 32) fail()
+    let defined = 0
+    for (const key of keys) if (item[key] !== undefined) defined++
+    charge(2 + Math.max(0, defined - 1))
+    for (const key of keys) {
+      if (Buffer.byteLength(key) > 128) fail()
+      const child = item[key]
+      if (child !== undefined) charge(Buffer.byteLength(safeJson(key)) + 1)
+      walk(child, depth + 1)
+    }
+  }
+  try {
+    walk(value, 0)
+    return 1
+  } catch (error) {
+    if (error && error.message === 'Speech metadata could not be retained.') return 0
+    throw error
+  }
+}
 `
 
 const local = new Function(
@@ -196,6 +247,14 @@ ${codec}
 parentPort.on('message', (msg) => {
   try {
     const input = unpackFrames(Buffer.from(msg.buf))
+    if (msg.op === 'preflight') {
+      const limits = msg.limits
+      if (!limits || !Number.isSafeInteger(limits.maxFieldBytes) || limits.maxFieldBytes <= 0 || !Number.isSafeInteger(limits.maxRecordBytes) || limits.maxRecordBytes <= 0) unsupported()
+      const flags = []
+      for (let index = 0; index < input.length; index++) flags.push(preflightValue(input[index], limits))
+      parentPort.postMessage({ id: msg.id, ok: true, flags })
+      return
+    }
     const output = msg.op === 'json' ? input.map((value) => safeJson(value)) : input.map((value) => structuredClone(value))
     const packed = packFrames(output)
     const ab = new ArrayBuffer(packed.length)
@@ -211,6 +270,7 @@ interface WorkerReply {
   id: number
   ok: boolean
   buf?: ArrayBuffer
+  flags?: number[]
   error?: string
 }
 
@@ -293,31 +353,37 @@ async function unpackArray(buffer: ArrayBuffer, expected: number): Promise<unkno
   return out
 }
 
-function enqueue(op: 'json' | 'clone', ab: ArrayBuffer, id: number): Promise<ArrayBuffer> {
+function enqueue(
+  op: 'json' | 'clone' | 'preflight',
+  ab: ArrayBuffer,
+  id: number,
+  limits?: { maxFieldBytes: number; maxRecordBytes: number }
+): Promise<WorkerReply> {
   const run = chain.then(
     () =>
-      new Promise<ArrayBuffer>((resolve, reject) => {
+      new Promise<WorkerReply>((resolve, reject) => {
         const current = ensureWorker()
         let settled = false
         let onFail: (error: Error) => void = () => undefined
-        const finish = (error?: Error, value?: ArrayBuffer): void => {
+        const finish = (error?: Error, value?: WorkerReply): void => {
           if (settled) return
           settled = true
           current.off('message', onMessage)
           if (pendingReject === onFail) pendingReject = undefined
           if (error) reject(error)
-          else resolve(value as ArrayBuffer)
+          else resolve(value as WorkerReply)
         }
         onFail = (error) => finish(error)
         pendingReject = onFail
         const onMessage = (msg: WorkerReply): void => {
           if (!msg || msg.id !== id) return
-          if (!msg.ok || !msg.buf) finish(new Error(msg.error || 'line codec worker failed'))
-          else finish(undefined, msg.buf)
+          if (!msg.ok) finish(new Error(msg.error || 'line codec worker failed'))
+          else if (op === 'preflight' ? !msg.flags : !msg.buf) finish(new Error('line codec worker failed'))
+          else finish(undefined, msg)
         }
         current.on('message', onMessage)
         try {
-          current.postMessage({ id, op, buf: ab }, [ab])
+          current.postMessage(limits ? { id, op, buf: ab, limits } : { id, op, buf: ab }, [ab])
         } catch (error) {
           finish(error instanceof Error ? error : new Error('line codec worker failed'))
         }
@@ -335,7 +401,7 @@ async function callBatch(op: 'json' | 'clone', values: readonly unknown[]): Prom
   const packed = await packArray(values)
   const ab = await ownedArrayBuffer(packed)
   const returned = await enqueue(op, ab, id)
-  return unpackArray(returned, values.length)
+  return unpackArray(returned.buf as ArrayBuffer, values.length)
 }
 
 async function inBatches(op: 'json' | 'clone', values: readonly unknown[]): Promise<unknown[]> {
@@ -359,73 +425,34 @@ export function structuredCloneValuesOffLoop(values: readonly unknown[]): Promis
   return inBatches('clone', values)
 }
 
-const LINE_LIMIT = 'Speech metadata could not be retained.'
-
-function chargeLine(nodes: { bytes: number }, size: number, maxRecordBytes: number): void {
-  nodes.bytes += size
-  if (nodes.bytes > maxRecordBytes) throw new Error(LINE_LIMIT)
-}
-
-/** Same checks as the synchronous line preflight, returning to the event loop once a turn is long enough. */
-export async function preflightLineOffLoop(
-  value: unknown,
+/** One flag per value, in order. The worker applies the same field and record limits as synchronous preflight. */
+export async function preflightLineFlagsOffLoop(
+  values: readonly unknown[],
   limits: { maxFieldBytes: number; maxRecordBytes: number }
-): Promise<void> {
-  const nodes = { count: 0, bytes: 0 }
-  let marked = performance.now()
-  const breathe = async (): Promise<void> => {
-    if (performance.now() - marked < 1.5) return
-    await yieldTurn()
-    marked = performance.now()
+): Promise<boolean[]> {
+  const out: boolean[] = []
+  for (let index = 0; index < values.length; index += lineOffLoopBatch) {
+    const slice = values.slice(index, index + lineOffLoopBatch)
+    const id = ++nextId
+    noteTurn('pf')
+    const packed = await packArray(slice)
+    const ab = await ownedArrayBuffer(packed)
+    noteTurn('')
+    const reply = await enqueue('preflight', ab, id, limits)
+    const flags = reply.flags
+    if (!flags || flags.length !== slice.length) throw new Error('line codec worker failed')
+    for (const flag of flags) out.push(flag === 1)
   }
-  const walk = async (item: unknown, depth: number): Promise<void> => {
-    if (depth > 8 || ++nodes.count > 4096) throw new Error(LINE_LIMIT)
-    if (typeof item === 'string') {
-      if (Buffer.byteLength(item) > limits.maxFieldBytes) throw new Error(LINE_LIMIT)
-      const json = JSON.stringify(item).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
-      chargeLine(nodes, Buffer.byteLength(json), limits.maxRecordBytes)
-      await breathe()
-      return
-    }
-    if (typeof item === 'number') {
-      if (!Number.isFinite(item)) throw new Error(LINE_LIMIT)
-      chargeLine(nodes, Buffer.byteLength(String(item)), limits.maxRecordBytes)
-      await breathe()
-      return
-    }
-    if (item === undefined) return
-    if (typeof item === 'boolean') {
-      chargeLine(nodes, item ? 4 : 5, limits.maxRecordBytes)
-      return
-    }
-    if (Array.isArray(item)) {
-      if (item.length > 256) throw new Error(LINE_LIMIT)
-      chargeLine(nodes, 2 + Math.max(0, item.length - 1), limits.maxRecordBytes)
-      for (const child of item) await walk(child, depth + 1)
-      return
-    }
-    if (!item || typeof item !== 'object' || Object.getPrototypeOf(item) !== Object.prototype)
-      throw new Error(LINE_LIMIT)
-    const entries = Object.entries(item)
-    if (entries.length > 32) throw new Error(LINE_LIMIT)
-    chargeLine(
-      nodes,
-      2 + Math.max(0, entries.filter(([, child]) => child !== undefined).length - 1),
-      limits.maxRecordBytes
-    )
-    for (const [key, child] of entries) {
-      if (Buffer.byteLength(key) > 128) throw new Error(LINE_LIMIT)
-      if (child !== undefined)
-        chargeLine(nodes, Buffer.byteLength(JSON.stringify(key).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')) + 1, limits.maxRecordBytes)
-      await walk(child, depth + 1)
-    }
-  }
-  await walk(value, 0)
+  return out
 }
 
-/** Start the thread and compile both operations before a measured event-loop window. */
+/** Start the thread and compile the line operations before a measured event-loop window. */
 export function warmLineOffLoop(): Promise<void> {
   ensureWorker()
   const sample = [{ warm: true, text: 'bonjour' }]
-  return safeJsonValuesOffLoop(sample).then(() => structuredCloneValuesOffLoop(sample).then(() => undefined))
+  const limits = { maxFieldBytes: 1024, maxRecordBytes: 4096 }
+  return safeJsonValuesOffLoop(sample)
+    .then(() => structuredCloneValuesOffLoop(sample))
+    .then(() => preflightLineFlagsOffLoop(sample, limits))
+    .then(() => undefined)
 }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, noteTurn, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
-import { lineOffLoopBatch, preflightLineOffLoop, safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
+import { lineOffLoopBatch, preflightLineFlagsOffLoop, safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
 import {
   formatTranscriptWithClocks,
   formatTranscriptWithClocksOffLoop,
@@ -217,27 +217,27 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
   const pending: TranscriptLine[] = []
   const commit = async (): Promise<void> => {
     const jsons = await safeJsonValuesOffLoop(pending)
-    for (let index = 0; index < pending.length; index++)
-      finishCanonicalLine(state, pending[index], limits, bytes(jsons[index]))
+    for (let index = 0; index < pending.length; index++) finishCanonicalLine(state, pending[index], limits, bytes(jsons[index]))
     pending.length = 0
   }
-  for (let index = 0; index < rows.length; index++) {
-    const raw = rows[index]
-    rows[index] = undefined
-    noteTurn('p' + index)
-    await preflightLineOffLoop(raw, limits)
-    guardCanonicalShape(state, raw, limits)
-    noteTurn('z' + index)
-    const parsed = TranscriptLineSchema.safeParse(raw)
-    if (!parsed.success) refuse()
-    claimCanonicalLine(state, parsed.data)
-    pending.push(parsed.data)
-    if (pending.length === lineOffLoopBatch || index === rows.length - 1) {
-      // Empty label closes the previous span and does not time the worker wait.
-      noteTurn('')
-      await commit()
-      noteTurn('jy')
-    } else await yieldNow()
+  for (let index = 0; index < rows.length; index += lineOffLoopBatch) {
+    const slice = rows.slice(index, index + lineOffLoopBatch)
+    for (let cursor = 0; cursor < slice.length; cursor++) rows[index + cursor] = undefined
+    const kept = await preflightLineFlagsOffLoop(slice, limits)
+    for (let cursor = 0; cursor < slice.length; cursor++) {
+      if (!kept[cursor]) refuse()
+      noteTurn('z' + (index + cursor))
+      guardCanonicalShape(state, slice[cursor], limits)
+      const parsed = TranscriptLineSchema.safeParse(slice[cursor])
+      if (!parsed.success) refuse()
+      claimCanonicalLine(state, parsed.data)
+      pending.push(parsed.data)
+      if (pending.length === lineOffLoopBatch || index + cursor === rows.length - 1) {
+        noteTurn('')
+        await commit()
+        noteTurn('jy')
+      } else await yieldNow()
+    }
   }
   return state.out
 }

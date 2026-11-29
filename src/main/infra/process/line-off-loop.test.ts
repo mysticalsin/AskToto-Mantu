@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lineOffLoopBatch, safeJsonValuesOffLoop, structuredCloneValuesOffLoop } from './line-off-loop'
+import { lineOffLoopBatch, preflightLineFlagsOffLoop, safeJsonValuesOffLoop, structuredCloneValuesOffLoop } from './line-off-loop'
 
 function safeJson(value: unknown): string {
   return JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
@@ -35,5 +35,17 @@ describe('line codec worker', () => {
     expect(extra[0].self).toBe(extra[0])
     expect(1 in extra[1]).toBe(false)
     expect(Object.is(extra[1][2], -0)).toBe(true)
+  })
+
+  it('applies the synchronous field and record limits off the main thread', async () => {
+    const limits = { maxFieldBytes: 32, maxRecordBytes: 10_000 }
+    const line = { speaker: 'you', text: 'a<b>', t: 1, speech: { words: [{ text: 'a<b>' }] } }
+    const wide = { ...line, text: 'x'.repeat(limits.maxFieldBytes + 1) }
+    const flags = await preflightLineFlagsOffLoop([line, wide, Number.POSITIVE_INFINITY], limits)
+    expect(flags).toEqual([true, false, false])
+    const tight = await preflightLineFlagsOffLoop([line], { maxFieldBytes: 32, maxRecordBytes: 8 })
+    expect(tight).toEqual([false])
+    const many = await preflightLineFlagsOffLoop(Array.from({ length: lineOffLoopBatch + 1 }, () => line), limits)
+    expect(many).toEqual(Array.from({ length: lineOffLoopBatch + 1 }, () => true))
   })
 })

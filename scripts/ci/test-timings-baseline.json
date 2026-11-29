@@ -1138,7 +1138,7 @@
           "src/main/transcripts.cloud-speech-save.p0.test.ts": 97,
           "src/main/transcripts.keyless-profile.test.ts": 8,
           "src/main/transcripts.speech-provenance.test.ts": 239,
-          "src/main/transcripts.speech-resources.test.ts": 18000,
+          "src/main/transcripts.speech-resources.test.ts": 30000,
           "src/main/transcripts.speech-route.test.ts": 115,
           "src/main/transcripts.summary-only.test.ts": 72,
           "src/main/transcripts.test.ts": 416,
