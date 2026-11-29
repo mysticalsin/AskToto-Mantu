@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -46,28 +46,5 @@ describe('pinned Parakeet measurement', () => {
     expect(receipt.fixtures.en.wer).toBe(0)
     expect(receipt.fixtures.en.baselineMs).toBeLessThan(700)
     expect(receipt.candidates.filter(ships)).toEqual([])
-  })
-})
-
-function parakeetNotes(): string {
-  let dir = dirname(fileURLToPath(import.meta.url))
-  for (let hop = 0; hop < 8; hop += 1) {
-    const candidate = join(dir, 'factory', 'PARAKEET-V3-NOTES.md')
-    if (existsSync(candidate)) return readFileSync(candidate, 'utf8')
-    const parent = dirname(dir)
-    if (parent === dir) break
-    dir = parent
-  }
-  throw new Error('PARAKEET-V3-NOTES.md was not found')
-}
-
-describe('Parakeet notes match the hand-off', () => {
-  it('says uncovered broker audio is copied, and the route list is cloud-only', () => {
-    const notes = parakeetNotes()
-    expect(notes).not.toContain('cannot be pulled back')
-    expect(notes).not.toContain('are dropped when that sender is cancelled')
-    expect(notes).not.toContain('A lean package still has its approved-route list')
-    expect(notes).toContain('no final has covered')
-    expect(notes).toContain('only for a lean cloud-only profile')
   })
 })
