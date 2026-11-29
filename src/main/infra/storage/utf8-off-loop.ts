@@ -56,23 +56,35 @@ function dropEntry(text: string): void {
 }
 
 function retain(text: string, rem: Remembered): void {
-  dropEntry(text)
-  piecesOf.push({ text, rem })
+  // Do not compare `text` with the other ropes. Same-length `===` flattens both.
+  const entry: PieceEntry = { text, rem }
+  piecesOf.push(entry)
+  lastText = text
+  lastRem = rem
   while (piecesOf.length > MAX_REMEMBERED) {
-    const small = piecesOf.findIndex((entry) => entry.text.length <= 1_000_000)
-    const victim = small >= 0 ? small : piecesOf.length > MAX_REMEMBERED + 4 ? 0 : -1
+    const small = piecesOf.findIndex((item) => item !== entry && item.text.length <= 1_000_000)
+    const victim = small >= 0 ? small : piecesOf.findIndex((item) => item !== entry)
     if (victim < 0) break
-    const removed = piecesOf.splice(victim, 1)[0]
-    if (removed && lastText === removed.text) {
-      lastText = undefined
-      lastRem = undefined
-    }
+    piecesOf.splice(victim, 1)
   }
 }
 
 function recall(text: string): Remembered | undefined {
   if (text === lastText) return lastRem
-  const rem = piecesOf.find((entry) => entry.text === text)?.rem
+  const started = performance.now()
+  let rem: Remembered | undefined
+  let sameLength = 0
+  for (let index = piecesOf.length - 1; index >= 0; index--) {
+    const candidate = piecesOf[index].text
+    if (candidate.length !== text.length) continue
+    sameLength++
+    if (candidate === text) {
+      rem = piecesOf[index].rem
+      break
+    }
+  }
+  if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - started > 5)
+    console.log('recall-scan', (performance.now() - started).toFixed(1), sameLength, piecesOf.length, text.length)
   if (!rem || pieceTotal(rem) !== text.length) {
     if (rem) dropEntry(text)
     lastText = text
@@ -130,8 +142,6 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
     return
   }
   retain(text, { pieces: flat, offsets })
-  lastText = undefined
-  lastRem = undefined
 }
 
 function locate(rem: Remembered, index: number): number {
@@ -288,8 +298,6 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
   })
   if (process.env.METIS_LOOP_DEBUG === '1' && performance.now() - setStarted > 5)
     console.log('retain', (performance.now() - setStarted).toFixed(1), text.length, flat.length)
-  lastText = undefined
-  lastRem = undefined
 }
 
 function hinted(needle: string): boolean {
