@@ -665,12 +665,13 @@ button.onboard-cta {
   text-align: center;
   line-height: 1.35;
 }
-/* Scene content sits on one opaque plate so the kinetic bed cannot show through a title,
-   a card or a privacy line. Setup cards do not blur that bed. */
+/* Scene hosts stay clear. The animated KineticGrid is the only purple behind the
+   content. A flat darker plate here covered that bed, full-bleed on the demo. Cards
+   keep their own fills below. Setup rows do not blur the bed. */
 .onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
 [data-setup-scene] {
   isolation: isolate;
-  background-color: #1a1028;
+  background-color: transparent;
 }
 [data-setup-scene] .glass-strong {
   background-image: none;
