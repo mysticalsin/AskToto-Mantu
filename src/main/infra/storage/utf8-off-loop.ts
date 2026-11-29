@@ -38,12 +38,22 @@ function pieceTotal(rem: Remembered): number {
   return rem.offsets[last] + rem.pieces[last].length
 }
 
+let lastText: string | undefined
+let lastRem: Remembered | undefined
+
 function recall(text: string): Remembered | undefined {
+  // Same reference must not go through Map: hashing an 8MB rope on every character read blows the timeout.
+  if (text === lastText) return lastRem
   const rem = piecesOf.get(text)
-  if (!rem) return undefined
-  if (pieceTotal(rem) === text.length) return rem
-  piecesOf.delete(text)
-  return undefined
+  if (!rem || pieceTotal(rem) !== text.length) {
+    if (rem) piecesOf.delete(text)
+    lastText = text
+    lastRem = undefined
+    return undefined
+  }
+  lastText = text
+  lastRem = rem
+  return rem
 }
 
 /** Flat pieces that concatenate to `text`. Reading the rope itself flattens every byte in one turn. */
@@ -85,6 +95,8 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
     if (oldest === undefined) break
     piecesOf.delete(oldest)
   }
+  lastText = undefined
+  lastRem = undefined
 }
 
 function locate(rem: Remembered, index: number): number {
