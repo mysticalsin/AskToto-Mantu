@@ -5,6 +5,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ocrAddonFileName, ocrRustTargetSupported } from '../../../shared/ocr-engine'
 import type { OcrNativeModule } from './ocr-read'
 
 export type { OcrNativeModule }
@@ -20,9 +21,15 @@ export function ocrNativeRoots(): string[] {
   ]
 }
 
-export function loadOcrNative(roots: readonly string[] = ocrNativeRoots()): OcrNativeModule | null {
-  const name = `ocr-core.${process.platform}-${process.arch}.node`
+export function loadOcrNative(
+  roots: readonly string[] = ocrNativeRoots(),
+  platform: string = process.platform,
+  arch: string = process.arch
+): OcrNativeModule | null {
+  if (!ocrRustTargetSupported(platform, arch)) return null
+  const name = ocrAddonFileName(platform, arch)
   for (const root of roots) {
+    if (!root) continue
     try {
       const loaded = requireNative(join(root, name)) as OcrNativeModule
       if (loaded && typeof loaded.ocrRead === 'function' && typeof loaded.tileHashes === 'function') return loaded

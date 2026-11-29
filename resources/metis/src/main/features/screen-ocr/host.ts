@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-summary'
 import { ocrFrames } from '../../infra/process/ocr-frame-parent'
+import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
 import { mainLog } from '../../logger'
 import { macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
@@ -22,9 +23,19 @@ export { screenTerms } from './screen-terms'
 
 const frames = (): ReturnType<typeof ocrFrames> => ocrFrames()
 
-/** Settings self-check label. The system engine is named only after a read that did not use Rust. */
+function currentOcrEngine() {
+  const report = frames().engineReport()
+  return describeOcrEngine({
+    platform: process.platform,
+    arch: process.arch,
+    active: report.active,
+    reason: report.reason
+  })
+}
+
+/** Settings self-check label. Names the engine that last reported, including a system fallback. */
 export function ocrCheckEngine(): string {
-  return frames().lastEngine() === 'system' ? 'On-device OCR (system fallback)' : 'On-device OCR'
+  return ocrEngineLabel(currentOcrEngine())
 }
 
 /** The process-wide OCR engine. Reads go to the frame helper, which owns the one platform OCR process. */
@@ -194,6 +205,7 @@ export function diagnosticsIdentity(): DiagnosticsIdentity {
     version: app.getVersion(),
     platform: process.platform,
     arch: process.arch,
-    ocr: screenOcr.availability()
+    ocr: screenOcr.availability(),
+    ocrEngine: currentOcrEngine()
   }
 }

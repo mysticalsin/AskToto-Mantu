@@ -9,6 +9,7 @@ import {
   signedPayloadPaths,
   validatePackageInventory
 } from './lib/package-inventory.mjs'
+import { prebuiltRelative, stageOcrAddon } from './lib/ocr-core-targets.mjs'
 import { copyContainedTree } from './lib/contained-tree-copy.mjs'
 import { removeKnownLeanPackagePlaceholders } from './lib/lean-package-stage.mjs'
 
@@ -84,20 +85,24 @@ await copyTree('resources/win-ax', 'win-ax')
 // The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
 await copyTree('resources/win-ocr', 'win-ocr')
 // The on-device OCR addon for this OS and arch. It lives beside the crate (native/ocr-core/prebuilt)
-// so the factory diff keeps the binary. darwin-arm64 is required. Other arches stay on the system
-// engine until that binary is built, so a missing file there does not fail the stage.
-const ocrName = `ocr-core.${platform}-${arch}.node`
-const ocrRelative = `native/ocr-core/prebuilt/${ocrName}`
+// so the factory diff keeps the binary. A missing, empty, or wrong-arch file fails the stage.
+const ocrTarget = `${platform}-${arch}`
+const ocrName = `ocr-core.${ocrTarget}.node`
+const ocrRelative = prebuiltRelative(ocrTarget)
 const ocrSource = join(ROOT, ocrRelative)
-let ocrPresent = false
+const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
 try {
   const ocrStat = await lstat(ocrSource)
-  ocrPresent = ocrStat.isFile() && !ocrStat.isSymbolicLink() && ocrStat.size > 0
+  ocrProbe.isFile = ocrStat.isFile()
+  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
+  ocrProbe.size = ocrStat.size
+  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) ocrProbe.bytes = await readFile(ocrSource)
 } catch {
-  ocrPresent = false
+  // Missing is a failed stage for every Rust target. The decision names the build command.
 }
-if (ocrPresent) await copyTree(ocrRelative, join('ocr-core', ocrName))
-else if (platform === 'darwin' && arch === 'arm64') fail(`required core resource is missing: ${ocrRelative}`)
+const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
+if (ocrDecision.action === 'fail') fail(ocrDecision.message)
+await copyTree(ocrRelative, join('ocr-core', ocrName))
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')
