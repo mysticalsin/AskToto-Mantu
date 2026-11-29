@@ -307,7 +307,8 @@
     "src/shared/overlay-chrome.test.ts": 4,
     "src/shared/overlay-orb.test.ts": 5,
     "src/shared/providers.test.ts": 1,
-    "src/shared/reset-time.test.ts": 2
+    "src/shared/reset-time.test.ts": 2,
+    "src/test-helpers/module-source.test.ts": 4
   },
   "FF-09": {
     "src/main/index.ts": 101
