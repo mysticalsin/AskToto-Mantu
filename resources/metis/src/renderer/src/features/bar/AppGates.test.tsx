@@ -57,7 +57,6 @@ function gateProps(over: Record<string, unknown> = {}): GateInput {
     settings: { onboardingDone: true, microsoftAuth: 'skipped' },
     windowDrag: {},
     setRoot: () => {},
-    ssoDismissed: false,
     auth: {
       status: { configured: false, enforced: false, signedIn: true },
       bootError: null,
@@ -66,7 +65,6 @@ function gateProps(over: Record<string, unknown> = {}): GateInput {
     },
     view: 'answer',
     settingsBody: null,
-    setSsoDismissed: vi.fn(),
     openSettings: vi.fn(),
     saveKey: vi.fn(async () => {}),
     recoverEncryptedProfile: vi.fn(async () => ({})),
@@ -172,6 +170,24 @@ describe('renderAppGate', () => {
     )
     expect(typesIn(signInSettings).has(SettingsSheet)).toBe(true)
     expect(typesIn(signInSettings).has(SignInWall)).toBe(false)
+
+    const skipped = renderAppGate(
+      gateProps({
+        settings: { onboardingDone: true, microsoftAuth: 'skipped' },
+        auth: {
+          status: { configured: true, enforced: true, signedIn: false },
+          bootError: null,
+          signIn: vi.fn(),
+          refresh: vi.fn()
+        }
+      })
+    )
+    expect(typesIn(skipped).has(SignInWall)).toBe(true)
+    let dismiss: unknown = 'missing'
+    walk(skipped, (el) => {
+      if (el.type === SignInWall) dismiss = (el.props as { onDismiss?: unknown }).onDismiss
+    })
+    expect(dismiss).toBeUndefined()
 
     const tourSettings = renderAppGate(
       gateProps({

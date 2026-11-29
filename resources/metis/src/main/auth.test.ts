@@ -160,7 +160,7 @@ describe('MQA-027 — tenant id shape / sign-in gate cannot brick the install', 
   it('folds case on the sign-in tenant gate so an uppercase-pasted GUID is not a lockout', () => {
     expect(tenantMatches(TENANT_GUID, TENANT_GUID.toUpperCase())).toBe(true)
     expect(tenantMatches(` ${TENANT_GUID} `, TENANT_GUID)).toBe(true)
-    expect(tenantMatches('9188040d-6c67-4c5b-b112-36a304b66dad', TENANT_GUID)).toBe(false) // other tenant → deny
+    expect(tenantMatches('00000000-0000-4000-8000-000000000001', TENANT_GUID)).toBe(false) // other tenant, deny
   })
 })
 

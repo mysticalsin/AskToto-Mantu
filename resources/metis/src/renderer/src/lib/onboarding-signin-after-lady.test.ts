@@ -4,8 +4,24 @@
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { OnboardingSignInScene } from '../components/OnboardingSignInScene'
 import { readModuleSource } from '../../../test-helpers/module-source'
+import { ONBOARDING_SCENES, screenAfterLadyNext } from './onboarding-flow'
+
+vi.mock('../components/MantuLogo', () => ({ MantuLogo: () => null }))
+vi.mock('../components/AgentStatus', () => ({ AgentStatus: () => null, InlineOrb: () => null }))
+
+const signInStatus: AuthStatus = {
+  configured: true,
+  signedIn: false,
+  enforced: true,
+  domain: 'example.invalid'
+}
+const onSignIn = vi.fn(async (): Promise<SignInResult> => ({ ok: true, configured: true }))
 
 function readAppSurface(): string {
   const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
@@ -42,7 +58,20 @@ describe('order stays lady, Next, then Sign-to-Metis', () => {
     expect(gate).not.toMatch(/Skip for now/)
     expect(gate).not.toMatch(/Set up later/)
     expect(gate).not.toMatch(/<OnboardingSkip/)
+    expect(gate).not.toMatch(/onDismiss/)
+    expect(gate).not.toMatch(/Close onboarding/)
     expect(readModuleSource(__dirname, '../components/OnboardingSignInScene').text).toContain('<SignInWall')
+    const html = renderToStaticMarkup(createElement(OnboardingSignInScene, { authStatus: signInStatus, onSignIn }))
+    expect(screenAfterLadyNext(true)).toBe('sign-in')
+    for (const scene of ONBOARDING_SCENES) {
+      if (scene === 'hero') continue
+      expect(gate, scene).not.toMatch(new RegExp(`scene === '${scene}'`))
+      expect(html, scene).toContain('Sign in to Métis')
+      expect(html, scene).toContain('Sign in with Microsoft')
+      expect(html, scene).not.toMatch(/Skip/)
+      expect(html, scene).not.toMatch(/Close/)
+      expect(html, scene).not.toMatch(/onboard-close/)
+    }
   })
 })
 
