@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -361,6 +361,80 @@ describe('a refused page tells the user and makes no call', () => {
     expect(secret).toEqual(refused)
     const send = await run(event, { op: 'share', path: 'meetings/2026-04-02-cedar/transcript.md' })
     expect(send).toEqual(refused)
+    expect(calls).toEqual([])
+  })
+})
+
+describe('an unreadable or unavailable page tells the user and makes no call', () => {
+  const roots: string[] = []
+  afterEach(async () => {
+    await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  })
+
+  it('returns Could not share or unavailable without calling the tool, and keeps Refused intact', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'company-missing-'))
+    roots.push(folder)
+    const root = join(folder, '.brain')
+    await mkdir(join(root, 'people'), { recursive: true })
+    await mkdir(join(root, 'meetings', '2026-04-02-cedar'), { recursive: true })
+    const spoken = '---\ntype: "meeting"\ntitle: "Cedar"\n---\n\nspoken\n'
+    const hidden = '---\ntype: "person"\ntitle: "Ada"\nconfidential: "true"\n---\n\nHidden\n'
+    await writeFile(join(root, 'meetings/2026-04-02-cedar/transcript.md'), spoken)
+    await writeFile(join(root, 'people/secret.md'), hidden)
+    const outside = join(folder, 'outside.md')
+    await writeFile(outside, '---\ntype: "person"\ntitle: "Outside"\n---\n\nOutside\n')
+    await symlink(outside, join(root, 'people/outside-link.md'))
+    const calls: string[] = []
+    installCompanyLink(
+      createCompanyLink({
+        list: async () => [row()],
+        callTool: async () => {
+          calls.push('tool')
+          return { ok: true, texts: ['ok'] }
+        }
+      })
+    )
+    let meetingsFolder = folder
+    const handlers = new Map<string, (event: IpcMainInvokeEvent, raw?: unknown) => Promise<unknown>>()
+    registerBrainStructureIpc({
+      ipcMain: {
+        handle: (channel, fn) => {
+          handlers.set(channel, fn as (event: IpcMainInvokeEvent, raw?: unknown) => Promise<unknown>)
+        }
+      },
+      assertMainWindow: () => undefined,
+      assertBrainReader: () => undefined,
+      requireAuth: () => true,
+      settings: () => ({ meetingsFolder }) as Settings
+    })
+    const run = handlers.get(BRAIN_STRUCTURE_IPC)
+    if (!run) throw new Error('missing handler')
+    const event = { sender: { id: 4 } } as IpcMainInvokeEvent
+    const invalid = { ok: false, error: 'invalid', line: 'Could not share.', items: [], progress: '' }
+    const unavailable = {
+      ok: false,
+      error: 'unavailable',
+      line: 'Company knowledge is unavailable.',
+      items: [],
+      progress: ''
+    }
+    const refused = { ok: false, error: 'refused', line: 'Refused.', items: [], progress: '' }
+    const missing = await run(event, { op: 'share-preview', path: 'people/ada.md' })
+    expect(missing).toEqual(invalid)
+    const escaped = await run(event, { op: 'share-preview', path: 'people/outside-link.md' })
+    expect(escaped).toEqual(invalid)
+    expect(calls).toEqual([])
+    const transcript = await run(event, {
+      op: 'share-preview',
+      path: 'meetings/2026-04-02-cedar/transcript.md'
+    })
+    expect(transcript).toEqual(refused)
+    const secret = await run(event, { op: 'share-preview', path: 'people/secret.md' })
+    expect(secret).toEqual(refused)
+    expect(calls).toEqual([])
+    meetingsFolder = ''
+    const noRoot = await run(event, { op: 'share-preview', path: 'people/ada.md' })
+    expect(noRoot).toEqual(unavailable)
     expect(calls).toEqual([])
   })
 })
