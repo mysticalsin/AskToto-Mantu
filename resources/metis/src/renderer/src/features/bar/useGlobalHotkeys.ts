@@ -38,7 +38,6 @@ export interface GlobalHotkeyInput {
   dispatchAutoHide: (action: AutoHideEvent) => void
   reset: () => void
   toggleListen: () => void
-  setCommandMicPanelOpen: Dispatch<SetStateAction<boolean>>
   capture: () => void
   factCheck: () => void
   whatNext: () => void
@@ -90,7 +89,6 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     dispatchAutoHide,
     reset,
     toggleListen,
-    setCommandMicPanelOpen,
     capture,
     factCheck,
     whatNext,
@@ -172,18 +170,6 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
       void window.toto.toggle()
     } else if (a === 'reset') guardReviewNav(reset)
     else if (a === 'toggle-listen') toggleListen()
-    // Summon only surfaces the command UI. Command capture is a later, separate capability.
-    // `reveal-now` is intentionally immediate: a parked right-edge sidecar must open for a keyboard
-    // summon instead of waiting for hover dwell.
-    else if (a === 'metis-command') {
-      setCommandMicPanelOpen(true)
-      rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
-        type: 'metis-command'
-      })
-      setRightEdgeDockDismissed(false)
-      dispatchAutoHide({ type: 'reveal-now' })
-      setCollapsed(false)
-    }
     // capture/factcheck/whatnext/explain/summarize/spotlight-ref all navigate the view (setView) just like
     // 'ask'/'reset' above, so they're wrapped in guardReviewNav too — previously only 'ask'/'reset'/
     // 'settings'/'agenda' were guarded, letting these six silently discard an unsaved Review recap edit.

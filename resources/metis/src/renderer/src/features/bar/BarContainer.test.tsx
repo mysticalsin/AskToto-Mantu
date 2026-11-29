@@ -56,9 +56,6 @@ vi.mock('../../components/live-coach/CoachEdgePublisher', () => ({
       'data-content-protection': String(props.contentProtection)
     })
 }))
-vi.mock('../../components/CommandSpeechPanel', () => ({
-  CommandSpeechPanel: () => React.createElement('div', { 'data-marker': 'command-speech' })
-}))
 vi.mock('../../components/WalkthroughCoachDock', () => ({
   WalkthroughCoachDock: () => null
 }))
@@ -140,8 +137,6 @@ function props(over: Partial<BarContainerProps> = {}): BarContainerProps {
     openRightEdgeReader: noop,
     readerDetailErrors: [],
     rightEdgeCopy: {},
-    setCommandMicPanelOpen: noop,
-    commandMicPanelOpen: false,
     rightEdgeReaderKind: null,
     readerTone: 'idle',
     leaveRightEdgeReader: noop,

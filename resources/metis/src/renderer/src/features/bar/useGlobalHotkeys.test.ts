@@ -72,7 +72,6 @@ function deps(over: Record<string, unknown> = {}): HotkeyInput {
     dispatchAutoHide: vi.fn(),
     reset: vi.fn(),
     toggleListen: vi.fn(),
-    setCommandMicPanelOpen: vi.fn(),
     capture: vi.fn(),
     factCheck: vi.fn(),
     whatNext: vi.fn(),
@@ -157,6 +156,35 @@ describe('useGlobalHotkeys', () => {
     await flush()
     expect(failing).toHaveBeenCalledOnce()
     expect(toto.quitFlushDone).toHaveBeenCalledOnce()
+  })
+
+  it('does not open a command panel, and Ask still focuses the composer and reveals the dock', () => {
+    const setView = vi.fn()
+    const setFocusSignal = vi.fn()
+    const setCollapsed = vi.fn()
+    const dispatchAutoHide = vi.fn()
+    const setRightEdgeDockDismissed = vi.fn()
+    const hotkeys = mount({
+      setView,
+      setFocusSignal,
+      setCollapsed,
+      dispatchAutoHide,
+      setRightEdgeDockDismissed,
+      rightEdgePresentation: true,
+      listen: { listening: true, lines: [] }
+    })
+    hotkeys.handlersRef.current('metis-command' as never)
+    expect(setView).not.toHaveBeenCalled()
+    expect(setCollapsed).not.toHaveBeenCalled()
+    expect(setFocusSignal).not.toHaveBeenCalled()
+    expect(dispatchAutoHide).not.toHaveBeenCalled()
+    expect(setRightEdgeDockDismissed).not.toHaveBeenCalled()
+    hotkeys.handlersRef.current('ask')
+    expect(setView).toHaveBeenCalledWith('copilot')
+    expect(setCollapsed).toHaveBeenCalledWith(false)
+    expect(setFocusSignal).toHaveBeenCalledOnce()
+    expect(dispatchAutoHide).toHaveBeenCalledWith({ type: 'reveal-now' })
+    expect(setRightEdgeDockDismissed).toHaveBeenCalledWith(false)
   })
 
   it('blocks meeting hotkeys during onboarding and sign-in, and still hides or opens settings', () => {

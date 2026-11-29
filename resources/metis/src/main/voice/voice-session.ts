@@ -52,7 +52,7 @@ export interface VoiceSessionDeps {
     meetingReserved(): boolean
     onboardingActive(): boolean
     windowVisible(): boolean
-    /** An explicit lease that is not a voice turn (the Cmd+Shift+M panel) holds the microphone. */
+    /** An explicit lease that is not a voice turn holds the microphone. */
     explicitLeaseActive(): boolean
     availability(): VoiceAvailability
   }
