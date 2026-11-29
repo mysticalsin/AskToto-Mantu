@@ -435,7 +435,6 @@ if (budgetChild) describe('actual declared speech persistence resource measureme
         key.fill(0)
         iv.fill(0)
       }
-      collect?.()
       JSON.parse('{"warm":1,"text":"bonjour team","words":[{"text":"bonjour","language":"fr","startMs":0,"endMs":500}]}')
       new Date(startedAt).toLocaleString()
       delay.enable()
