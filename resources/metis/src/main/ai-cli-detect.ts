@@ -6,7 +6,15 @@
  * status is read, Dust's session is a boolean). Connecting marks every signed-in tool connected and picks the best one
  * unless the choice already stands.
  */
-import { AI_CLI_TOOLS, classifyStatusLogin, isUsableAiCli, pickBestAiCli, type AiCliFound } from '@shared/ai-clis'
+import {
+  AI_CLI_TOOLS,
+  classifyStatusLogin,
+  cliVersionLabel,
+  isUsableAiCli,
+  mergeCliConnected,
+  pickBestAiCli,
+  type AiCliFound
+} from '@shared/ai-clis'
 import { isCliProviderId, type CliProviderId } from '@shared/ask-routing'
 import type { CliSessionVerdict } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
@@ -22,6 +30,32 @@ export interface DetectDeps {
   dustSignedIn?: CliCorrectDeps['dustSignedIn']
 }
 
+const VERSION_PROBE_MS = 2_000
+
+/** --version only. A hang or a throw becomes null so the rest of the sweep still finishes. */
+async function readCliVersion(bin: string, runStatus: NonNullable<DetectDeps['runStatus']>): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const pending = runStatus(bin, ['--version']).catch(() => ({ stdout: '', stderr: '' }))
+    const out = await Promise.race([
+      pending,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), VERSION_PROBE_MS)
+      })
+    ])
+    if (!out) return null
+    return cliVersionLabel(`${out.stdout}\n${out.stderr}`)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+async function withVersion(row: AiCliFound, bin: string, deps: DetectDeps): Promise<AiCliFound> {
+  if (!row.installed || !deps.runStatus) return { ...row, version: null }
+  const version = await readCliVersion(bin, deps.runStatus)
+  return { ...row, version }
+}
+
 export async function detectAiClis(deps: DetectDeps): Promise<AiCliFound[]> {
   const found = await Promise.all(
     AI_CLI_TOOLS.map(async (t): Promise<AiCliFound> => {
@@ -29,18 +63,21 @@ export async function detectAiClis(deps: DetectDeps): Promise<AiCliFound[]> {
       try {
         if (!t.askProvider) {
           const installed = !!(await deps.resolveBin(t.bin))
-          if (!installed || !t.statusArgs || !deps.runStatus) return { ...base, installed, signedIn: null }
+          if (!installed || !t.statusArgs || !deps.runStatus) {
+            return withVersion({ ...base, installed, signedIn: null }, t.bin, deps)
+          }
           const out = await deps.runStatus(t.bin, t.statusArgs).catch(() => ({ stdout: '', stderr: '' }))
           const stdout = scrubCliStatusText(String(out.stdout ?? ''))
           const stderr = scrubCliStatusText(String(out.stderr ?? ''))
-          return { ...base, installed, signedIn: classifyStatusLogin(stdout, stderr) }
+          return withVersion({ ...base, installed, signedIn: classifyStatusLogin(stdout, stderr) }, t.bin, deps)
         }
         const verdict = await deps.probe(t.askProvider)
-        if (verdict === 'missing') return { ...base, installed: false, signedIn: false }
-        if (verdict === 'signed-out') return { ...base, installed: true, signedIn: false }
-        return { ...base, installed: true, signedIn: verdict === 'unknown' ? null : true }
+        if (verdict === 'missing') return { ...base, installed: false, signedIn: false, version: null }
+        if (verdict === 'signed-out') return withVersion({ ...base, installed: true, signedIn: false }, t.bin, deps)
+        const signedIn = verdict === 'unknown' ? null : true
+        return withVersion({ ...base, installed: true, signedIn }, t.bin, deps)
       } catch {
-        return { ...base, installed: false, signedIn: null }
+        return { ...base, installed: false, signedIn: null, version: null }
       }
     })
   )
@@ -76,14 +113,18 @@ export async function connectAiClis(deps: ConnectDeps): Promise<ConnectResult> {
   const allowed = deps.allowed()
   const usable = found.filter((f) => isUsableAiCli(f, allowed))
   const s = deps.read()
-  const cliConnected = { ...s.cliConnected }
-  for (const f of usable) cliConnected[f.askProvider as CliProviderId] = true
+  const turnedOn: Record<string, boolean> = {}
+  for (const f of usable) {
+    const id = f.askProvider as CliProviderId
+    if (s.cliConnected[id] !== true) turnedOn[id] = true
+  }
+  const connected = mergeCliConnected(s.cliConnected, turnedOn)
   const kept = s.lastClickedCli && usable.some((f) => f.askProvider === s.lastClickedCli) ? s.lastClickedCli : null
   const selected = kept ?? pickBestAiCli(found, allowed)?.askProvider ?? null
   const patch: Partial<ConnectState> = {}
-  if (usable.some((f) => !s.cliConnected[f.askProvider as CliProviderId])) patch.cliConnected = cliConnected
+  if (Object.keys(turnedOn).length > 0) patch.cliConnected = turnedOn
   if (selected && selected !== s.lastClickedCli) patch.lastClickedCli = selected
-  const providerIsLiveCli = isCliProviderId(s.provider) && cliConnected[s.provider] === true
+  const providerIsLiveCli = isCliProviderId(s.provider) && connected[s.provider] === true
   if (selected && !providerIsLiveCli) patch.provider = selected
   if (Object.keys(patch).length > 0) deps.write(patch)
   return { found, selected }

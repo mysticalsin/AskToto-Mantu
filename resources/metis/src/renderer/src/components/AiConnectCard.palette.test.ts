@@ -67,8 +67,8 @@ function paint(key: AiCliKey): string {
 const SIX: AiCliFound[] = (Object.keys(CLI_VARS) as AiCliKey[]).map((key) => f(key))
 
 describe('Connect your AI palette and detect-only rows', () => {
-  it('gives each of the six tools its own colour on the border and the dot', () => {
-    for (const variant of ['settings', 'onboarding'] as const) {
+  it('gives each of the six tools its own colour on the onboarding border and the dot', () => {
+    for (const variant of ['onboarding'] as const) {
       const html = connectHtml(SIX, {}, variant)
       const seen = new Set<string>()
       for (const [key, variable] of Object.entries(CLI_VARS)) {
@@ -102,7 +102,8 @@ describe('Connect your AI palette and detect-only rows', () => {
       expect(claude, variant).not.toMatch(/>\s*Use\s*</)
       expect(claude, variant).not.toContain(DETECT_ONLY)
       const codex = cliRow(html, 'codex-cli')
-      expect(codex, variant).toMatch(/>\s*Use\s*</)
+      if (variant === 'onboarding') expect(codex, variant).toMatch(/>\s*Use\s*</)
+      else expect(codex, variant).toContain('role="switch"')
       expect(codex, variant).toContain('aria-label="Use Codex as the default"')
       expect(codex, variant).not.toContain(DETECT_ONLY)
       const gemini = cliRow(html, 'gemini-cli')
@@ -118,14 +119,16 @@ describe('Connect your AI palette and detect-only rows', () => {
     expect(claude).toContain('Connected')
     expect(claude).toContain('data-ready="true"')
     expect(claude).toContain('aria-hidden="true"')
-    expect(claude).toContain('var(--color-cli-claude)')
+    expect(claude).toContain('var(--cl-primary)')
+    expect(claude).not.toContain('var(--color-cli-claude)')
     expect(claude).toContain('var(--cl-foreground)')
     expect(claude).not.toMatch(/>\s*Use\s*</)
 
     const restricted = connectHtml(SIX, { allowedProviders: ['codex-cli'] })
     const blocked = cliRow(restricted, 'claude-cli')
     expect(blocked).toContain('Restricted by your organization')
-    expect(blocked).toContain('var(--color-cli-claude)')
+    expect(blocked).toContain('var(--cl-primary)')
+    expect(blocked).not.toContain('var(--color-cli-claude)')
     expect(blocked).toContain('var(--cl-foreground)')
     expect(blocked).not.toContain(DETECT_ONLY)
     expect(blocked).not.toMatch(/>\s*Use\s*</)
@@ -138,14 +141,15 @@ describe('Connect your AI palette and detect-only rows', () => {
     const dust = cliRow(managed, 'dust-cli')
     expect(dust).toContain('Connected')
     expect(dust).not.toContain(DETECT_ONLY)
-    expect(dust).toContain('var(--color-cli-dust)')
+    expect(dust).toContain('var(--cl-primary)')
+    expect(dust).not.toContain('var(--color-cli-dust)')
     expect(dust).toContain('var(--cl-muted-foreground)')
     expect(dust).not.toMatch(/>\s*Use\s*</)
   })
 
   it('a signed-out Cursor says Not signed in, and an unconfirmed one stays unused for answers', () => {
     const signedOut = cliRow(connectHtml([f('cursor-cli', { signedIn: false })]), 'cursor-cli')
-    expect(signedOut).toContain('Not signed in')
+    expect(signedOut).toContain('Found, sign-in needed')
     expect(signedOut).not.toContain(DETECT_ONLY)
     expect(signedOut).not.toMatch(/>\s*Use\s*</)
 
@@ -164,7 +168,7 @@ describe('Connect your AI palette and detect-only rows', () => {
     expect(cursor).toContain('Connected')
     expect(cursor).not.toContain('Found. Not used for answers yet.')
     expect(cursor).not.toMatch(/>\s*Use\s*</)
-    expect(dust).toContain('Not signed in')
+    expect(dust).toContain('Found, sign-in needed')
     expect(dust).not.toContain('Found. Not used for answers yet.')
     expect(dust).not.toMatch(/>\s*Use\s*</)
     expect(html).not.toContain('No signed-in AI tool found')
@@ -173,13 +177,13 @@ describe('Connect your AI palette and detect-only rows', () => {
   it('keeps sign-in copy on tools that can answer', () => {
     const html = connectHtml([f('claude-cli', { signedIn: false }), f('codex-cli', { signedIn: null })])
     const signedOut = cliRow(html, 'claude-cli')
-    expect(signedOut).toContain('Not signed in')
+    expect(signedOut).toContain('Found, sign-in needed')
     expect(signedOut).not.toContain(DETECT_ONLY)
-    expect(signedOut).toContain('var(--color-cli-claude)')
+    expect(signedOut).toContain('var(--cl-primary)')
     const unconfirmed = cliRow(html, 'codex-cli')
     expect(unconfirmed).toContain('Sign-in not confirmed')
     expect(unconfirmed).not.toContain(DETECT_ONLY)
-    expect(unconfirmed).toContain('var(--color-cli-codex)')
+    expect(unconfirmed).toContain('var(--cl-primary)')
   })
 
   it('still offers How to install when an answering tool is missing', () => {
@@ -189,7 +193,7 @@ describe('Connect your AI palette and detect-only rows', () => {
     expect(row).toContain('How to install')
     expect(row).not.toContain(DETECT_ONLY)
     expect(row).not.toMatch(/>\s*Use\s*</)
-    expect(row).toContain('var(--color-cli-codex)')
+    expect(row).toContain('var(--cl-primary)')
   })
 
   it('keeps a held Gemini row unavailable, including when it was selected or the binary is missing', () => {
@@ -203,7 +207,7 @@ describe('Connect your AI palette and detect-only rows', () => {
     expect(held).not.toContain('data-ready="true"')
     expect(held).not.toMatch(/>\s*Use\s*</)
     expect(held).not.toContain(DETECT_ONLY)
-    expect(held).toContain('var(--color-cli-gemini)')
+    expect(held).toContain('var(--cl-primary)')
 
     const missing = connectHtml([f('gemini-cli', { installed: false, signedIn: false })], {}, 'onboarding')
     const row = cliRow(missing, 'gemini-cli')
@@ -219,7 +223,7 @@ describe('Connect your AI palette and detect-only rows', () => {
     const claude = cliRow(html, 'claude-cli')
     expect(claude).toContain('Restricted by your organization')
     expect(claude).not.toMatch(/>\s*Use\s*</)
-    expect(claude).toContain('var(--color-cli-claude)')
+    expect(claude).toContain('var(--cl-primary)')
     const dust = cliRow(html, 'dust-cli')
     expect(dust).toContain('Connected')
     expect(dust).not.toContain(DETECT_ONLY)

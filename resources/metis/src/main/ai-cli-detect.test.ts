@@ -80,6 +80,14 @@ describe('connectAiClis', () => {
       provider: 'codex-cli'
     })
   })
+  it('writes only the tools it turns on, not a snapshot of the ones left alone', async () => {
+    const { write } = await run(
+      { 'codex-cli': 'live', 'claude-cli': 'signed-out' },
+      { cliConnected: { 'claude-cli': false, 'gemini-cli': true }, lastClickedCli: null, provider: 'cloudflare' }
+    )
+    expect(write.mock.calls[0][0].cliConnected).toEqual({ 'codex-cli': true })
+  })
+
   it('keeps a choice that still stands and never touches a signed-out tool', async () => {
     const { result, write } = await run(
       { 'claude-cli': 'live', 'gemini-cli': 'live' },
@@ -193,5 +201,66 @@ describe('connectAiClis', () => {
     const encoded = JSON.stringify(payload)
     expect(encoded).not.toMatch(/sk-test-should-not-leak|tok-should-not-leak|cred-should-not-leak/)
     expect(encoded).not.toMatch(/apiKey|token|credential|secret|password|authorization/i)
+  })
+})
+
+describe('detectAiClis version', () => {
+  it('reads --version for an installed tool and keeps only the number', async () => {
+    const calls: Array<[string, string[]]> = []
+    const found = await detectAiClis({
+      resolveBin: async (bin) => (bin === 'claude' || bin === 'codex' ? bin : null),
+      probe: async (id) => (id === 'claude-cli' ? 'live' : id === 'codex-cli' ? 'signed-out' : 'missing'),
+      runStatus: async (bin, args) => {
+        calls.push([bin, [...args]])
+        if (args[0] !== '--version') return { stdout: 'Logged in', stderr: '' }
+        if (bin === 'claude') return { stdout: 'claude 2.1.4 (person@example.com)\n', stderr: '' }
+        return { stdout: 'C:\\Users\\someone\\codex.exe\n', stderr: '' }
+      }
+    })
+    const versions = calls.filter((call) => call[1][0] === '--version').map((call) => call[0])
+    expect(versions.sort()).toEqual(['claude', 'codex'])
+    expect(found.find((row) => row.key === 'claude-cli')?.version).toBe('2.1.4')
+    expect(found.find((row) => row.key === 'codex-cli')).toMatchObject({
+      installed: true,
+      signedIn: false,
+      version: null
+    })
+    expect(JSON.stringify(found)).not.toContain('example.com')
+    expect(JSON.stringify(found)).not.toContain('Users')
+  })
+
+  it('a version probe that never returns still lists the tool', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending = detectAiClis({
+        resolveBin: async (bin) => (bin === 'claude' ? '/bin/claude' : null),
+        probe: async (id) => (id === 'claude-cli' ? 'live' : 'missing'),
+        runStatus: () => new Promise(() => undefined)
+      })
+      await vi.advanceTimersByTimeAsync(2_000)
+      const found = await pending
+      expect(found.find((row) => row.key === 'claude-cli')).toMatchObject({
+        installed: true,
+        signedIn: true,
+        version: null
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a throwing version probe does not hide a signed-in tool', async () => {
+    const found = await detectAiClis({
+      resolveBin: async (bin) => (bin === 'claude' ? '/bin/claude' : null),
+      probe: async (id) => (id === 'claude-cli' ? 'live' : 'missing'),
+      runStatus: async () => {
+        throw new Error('version failed')
+      }
+    })
+    expect(found.find((row) => row.key === 'claude-cli')).toMatchObject({
+      installed: true,
+      signedIn: true,
+      version: null
+    })
   })
 })
