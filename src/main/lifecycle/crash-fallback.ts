@@ -47,13 +47,18 @@ export function buildCrashPayload(input: {
   errorName: string
   stack: string
   intakeOk: boolean
+  /** Accepted and dropped. A crash report must not carry meeting content or credentials. */
+  transcript?: string
+  token?: string
+  authorization?: string
 }): { version: string; os: string; errorName: string; stack: string; delivered: boolean } {
+  const { version, os, errorName, stack, intakeOk } = input
   return {
-    version: input.version,
-    os: input.os,
-    errorName: input.errorName,
-    stack: input.stack,
-    delivered: input.intakeOk === true
+    version,
+    os,
+    errorName,
+    stack,
+    delivered: intakeOk === true
   }
 }
 
