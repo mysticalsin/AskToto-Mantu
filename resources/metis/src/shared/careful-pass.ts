@@ -13,6 +13,7 @@
  * to the window whose end is nearest to `t` within a small lag allowance.
  */
 import type { TranscriptLine } from './transcript-line'
+import { dedupeCarefulWindowTexts, isLoopbackBleed } from './transcript-quality'
 
 export interface CarefulWindow {
   startMs: number
@@ -40,15 +41,32 @@ const wordCount = (text: string): number => text.split(/\s+/).filter(Boolean).le
 /** Live decode plus commit delay: a line can be stamped this long after its audio ended. */
 const COMMIT_LAG_MS = 4_000
 
+function repeatsOtherChannel(
+  lines: readonly TranscriptLine[],
+  window: CarefulWindow,
+  speaker: TranscriptLine['speaker']
+): boolean {
+  const from = window.startMs - COMMIT_LAG_MS
+  const to = window.endMs + COMMIT_LAG_MS
+  return lines.some((line) => {
+    if (line.speaker === speaker || line.provisional || !line.text) return false
+    if (line.t < from || line.t > to) return false
+    return isLoopbackBleed(line.text, window.text)
+  })
+}
+
 export function mergeCarefulWindows(
   lines: readonly TranscriptLine[],
   windows: readonly CarefulWindow[],
   options: { speaker: TranscriptLine['speaker'] }
 ): CarefulMerge {
-  const usable = windows
-    .map((w) => ({ ...w, text: w.text.trim() }))
-    .filter((w) => w.text !== '' && w.endMs > w.startMs)
-    .sort((a, b) => a.startMs - b.startMs)
+  const usable = dedupeCarefulWindowTexts(
+    windows
+      .map((w) => ({ ...w, text: w.text.trim() }))
+      .filter((w) => w.text !== '' && w.endMs > w.startMs)
+      .sort((a, b) => a.startMs - b.startMs)
+      .filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
+  )
 
   const groups = new Map<number, number[]>()
   lines.forEach((line, index) => {

@@ -2,8 +2,8 @@ import { app, type IpcMain } from 'electron'
 import { meetingAudioBase } from '../features/meetings/meeting-audio-root'
 import { removeMeetingAudioOnQuit } from '../features/meetings/meeting-audio-quit'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
-import { applyTermCorrector, compileTermCorrector } from '@shared/asr-term-corrector'
-import { collapseRepeatedPhrase, isNonSpeechLine } from '@shared/transcript-filter'
+import { compileTermCorrector } from '@shared/asr-term-corrector'
+import { polishSavedLine } from '@shared/transcript-quality'
 import { createCarefulPassPowerReader } from '../careful-pass-power-reader'
 import { createCarefulPassService, type CarefulPassService } from '../features/meetings/careful-pass-service'
 import { readCrashedMeetingFile, writeCrashedMeetingFile } from '../features/meetings/meeting-audio-draft'
@@ -126,8 +126,7 @@ export function bootstrapMeetingAudio(
           osLocale: hostLocale()
         })
       ),
-    clean: (text) =>
-      !text || isNonSpeechLine(text) ? '' : applyTermCorrector(corrector, collapseRepeatedPhrase(text)),
+    clean: (text) => polishSavedLine(text, corrector),
     modelReady: () => parakeetModelReady(),
     readPower: createCarefulPassPowerReader()
   })
