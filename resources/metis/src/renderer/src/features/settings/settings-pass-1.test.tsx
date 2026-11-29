@@ -153,22 +153,24 @@ describe('ratings placement', () => {
 })
 
 describe('About', () => {
-  it('has no orphan sentence between Updates and the next heading, and Why Métis is one sentence', () => {
+  it('has no orphan sentence between Updates and the next heading, and Why Métis names the Titaness', () => {
     const diagnostics = readModuleSource(__dirname, './DiagnosticsSection').text
     expect(diagnostics).not.toContain('No data yet')
     const html = renderToStaticMarkup(<AboutTab />)
     expect(html).not.toContain('No data yet')
     expect(html).not.toContain('Greek goddess')
-    expect(html).toContain(
-      'Métis is named for wise timing, and it listens with you so the right words are within reach.'
-    )
+    expect(html).not.toContain('wise timing')
+    expect(html).toContain('Titaness of wisdom and deep counsel')
+    expect(html).toContain('wise counsel')
+    expect(html).toContain('cunning intelligence')
+    expect(html).toContain('quiet adviser')
     const story = html.slice(html.indexOf('Why'), html.indexOf('Thanks'))
     const sentences = story
       .replace(/<[^>]+>/g, ' ')
       .split(/[.!?](?:\s|$)/)
       .map((part) => part.trim())
       .filter((part) => part.length > 40)
-    expect(sentences).toHaveLength(1)
+    expect(sentences).toHaveLength(5)
   })
 })
 
