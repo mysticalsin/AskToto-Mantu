@@ -7,14 +7,29 @@ const root = join(__dirname, '..', '..')
 const workflow = readFileSync(join(root, '.github', 'workflows', 'freeze-repro.yml'), 'utf8').replace(/\r\n/g, '\n')
 
 describe('M2-0008 freeze repro workflow', () => {
-  it('is manual-only and requires explicit artifact hashes for both hosted platforms', () => {
+  it('runs the matrix contract on path-filtered changes and keeps the installer jobs manual', () => {
     expect(workflow).toContain('workflow_dispatch:')
-    expect(workflow).not.toMatch(/\n  push:/)
-    expect(workflow).not.toMatch(/\n  pull_request:/)
+    expect(workflow).toContain("\n  pull_request:\n    paths:\n      - 'scripts/qa/freeze-repro/**'\n")
+    expect(workflow).toContain("\n  push:\n    branches: [main, master]\n    paths:\n")
     expect(workflow).not.toMatch(/\n  release:/)
+    expect(workflow).toContain('name: Freeze-repro contract')
+    expect(workflow).toContain('npx vitest run --config scripts/qa/freeze-repro/vitest.config.ts')
+    expect(workflow.match(/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/g)).toHaveLength(2)
     expect(workflow).toContain('macos_artifact_sha256:')
     expect(workflow).toContain('windows_artifact_sha256:')
     expect(workflow.match(/required: true/g)?.length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('keeps both slow contracts out of the three-OS suites and keeps Vitest default excludes', () => {
+    const rootConfig = readFileSync(join(root, 'vitest.config.ts'), 'utf8')
+    const operatorConfig = readFileSync(join(root, 'operator/vitest.config.ts'), 'utf8')
+    const scriptsConfig = readFileSync(join(root, 'operator/scripts/vitest.config.ts'), 'utf8')
+    expect(rootConfig).toContain('...configDefaults.exclude')
+    expect(rootConfig).toContain("'scripts/qa/freeze-repro/run-matrix.contract.test.ts'")
+    expect(operatorConfig).toContain('...configDefaults.exclude')
+    expect(operatorConfig).toContain("'scripts/staging-local.contract.test.ts'")
+    expect(scriptsConfig).toContain("include: ['*.contract.test.ts']")
+    expect(scriptsConfig).not.toContain('staging-local.contract.test.ts')
   })
 
   it('defaults to dry-run mode and exposes hosted-live as the only live choice', () => {
@@ -31,7 +46,7 @@ describe('M2-0008 freeze repro workflow', () => {
     expect(workflow).toContain('--dry-run')
     expect(workflow).toContain('--hosted-live')
     expect(workflow).toContain('actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2')
-    expect(workflow.match(/npm ci/g)).toHaveLength(2)
+    expect(workflow.match(/npm ci/g)).toHaveLength(3)
     expect(workflow).not.toContain('npm run dist')
     expect(workflow).not.toContain('npm run release')
     expect(workflow).not.toContain('npm run build')
@@ -57,7 +72,7 @@ describe('M2-0008 freeze repro workflow', () => {
     expect(workflow.match(/node scripts\/qa\/verify-sha256sums\.mjs/g)).toHaveLength(2)
     expect(workflow.indexOf('verify-sha256sums.mjs')).toBeLessThan(workflow.indexOf('hdiutil attach'))
     expect(workflow.lastIndexOf('verify-sha256sums.mjs')).toBeLessThan(workflow.indexOf('Start-Process'))
-    expect(workflow.match(/if: github\.ref == 'refs\/heads\/main'/g)).toHaveLength(2)
+    expect(workflow.match(/if: github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'/g)).toHaveLength(2)
     expect(workflow).not.toContain('secrets.')
   })
 
