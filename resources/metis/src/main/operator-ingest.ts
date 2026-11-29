@@ -384,8 +384,9 @@ export function setOperatorFundedProvidersForTests(ids: string[]): void {
   lastFundedProviders = filterFundedProviders(ids)
 }
 
-/** Managed transport for Operator-funded asks. Null for an unconfigured or auto reporting seat. */
+/** Managed transport for Operator-funded asks. Null when IT turns reporting off, or the seat is not managed. */
 export function operatorAskTransport(settings: OperatorRuntimeSettings): { url: string; secret: string } | null {
+  if (!operatorReportingAllowed()) return null
   return operatorManagedTransport(settings)
 }
 

@@ -44,6 +44,8 @@ export interface FeedbackPreview {
   files: FeedbackPreviewFile[]
   screenshot: { width: number; height: number; bytes: number; base64: string } | null
   totalBytes: number
+  /** Why the report is smaller than requested. Null when the send limit cut nothing. */
+  limitNote: string | null
 }
 
 export type FeedbackPreviewResult = ({ ok: true } & FeedbackPreview) | { ok: false; error: string }
