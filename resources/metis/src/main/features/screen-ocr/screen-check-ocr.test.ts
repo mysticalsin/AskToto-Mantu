@@ -27,4 +27,13 @@ describe('screenCheckFromOcr', () => {
     const missing = await screenCheckFromOcr(FRAME, undefined)
     expect(missing.text).toBe('')
   })
+
+  it('names the system fallback after a read that used it', async () => {
+    const read = vi.fn(async () => 'Settings sample')
+    const result = await screenCheckFromOcr(FRAME, read, () => 'On-device OCR (system fallback)')
+    expect(read).toHaveBeenCalledWith(FRAME)
+    expect(result.label).toBe('On-device OCR (system fallback)')
+    expect(result.text.startsWith('VISION_OK ')).toBe(true)
+    expect(JSON.stringify(result)).not.toContain(FRAME)
+  })
 })

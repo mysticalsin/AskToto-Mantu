@@ -125,6 +125,11 @@ extraResources:
   # Windows screen OCR helper (the OCR engine built into Windows), run by powershell.exe -File. Harmless on macOS.
   - from: resources/win-ocr
     to: win-ocr
+  # On-device OCR addon. The utility process loads the file for this OS and arch. The packager signs it.
+  - from: native/ocr-core/prebuilt
+    to: ocr-core
+    filter:
+      - "**/*.node"
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed
@@ -284,7 +289,7 @@ mac:
   # universal halves, selected at runtime. Without this entry @electron/universal aborts:
   # Detected file "Contents/Resources/managed-node/darwin-arm64/bin/node" that's the same
   # in both x64 and arm64 builds (CI macOS package on 11dd883 / PR 164).
-  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,ffmpeg,llama,managed-node}/**'
+  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,ffmpeg,llama,managed-node,ocr-core}/**'
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

@@ -160,6 +160,9 @@ services/spotlight-ref-mcp/data/
 # wrangler dev bundle/state scratch (operator/.wrangler/), never source.
 .wrangler/
 
+# Rust OCR build tree. The pinned lockfile and the prebuilt .node stay tracked.
+native/ocr-core/target/
+
 # Private planning and working records (not application source)
 .codex-plans/
 .codex-plan-*.md

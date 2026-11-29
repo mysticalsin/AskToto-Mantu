@@ -83,6 +83,21 @@ await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
 await copyTree('resources/win-ax', 'win-ax')
 // The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
 await copyTree('resources/win-ocr', 'win-ocr')
+// The on-device OCR addon for this OS and arch. It lives beside the crate (native/ocr-core/prebuilt)
+// so the factory diff keeps the binary. darwin-arm64 is required. Other arches stay on the system
+// engine until that binary is built, so a missing file there does not fail the stage.
+const ocrName = `ocr-core.${platform}-${arch}.node`
+const ocrRelative = `native/ocr-core/prebuilt/${ocrName}`
+const ocrSource = join(ROOT, ocrRelative)
+let ocrPresent = false
+try {
+  const ocrStat = await lstat(ocrSource)
+  ocrPresent = ocrStat.isFile() && !ocrStat.isSymbolicLink() && ocrStat.size > 0
+} catch {
+  ocrPresent = false
+}
+if (ocrPresent) await copyTree(ocrRelative, join('ocr-core', ocrName))
+else if (platform === 'darwin' && arch === 'arm64') fail(`required core resource is missing: ${ocrRelative}`)
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')
