@@ -117,9 +117,15 @@ describe('Bar listening toolbar does not stack New meeting on the timer', () => 
 
 describe('Bar past deals control', () => {
   it('keeps past deals discoverable when Dust is not configured', () => {
-    const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: false })} />)
+    for (const spotlightReady of [false, undefined] as const) {
+      const html = renderToStaticMarkup(<Bar {...props({ spotlightReady })} />)
 
-    expect(html).toContain('aria-label="Find similar past deals · Connect Dust in Settings"')
+      expect(html).toContain('aria-label="Find similar past deals"')
+      expect(html).toContain('Find similar past deals: Connect Dust')
+      expect(html).not.toContain('aria-label="Find similar past deals: Connect Dust"')
+      expect(html).not.toContain('aria-label="Find similar past deals · Connect Dust in Settings"')
+      expect(html).not.toContain('Connect Dust in Settings')
+    }
   })
 
   it('uses the concise past deals label when Dust is ready', () => {
@@ -405,5 +411,102 @@ describe('Bar read-only input (onboarding demo)', () => {
   it('the onboarding demo sets it', () => {
     const demo = readFileSync(join(__dirname, 'OnboardingDemoScene.tsx'), 'utf8')
     expect(demo).toMatch(/readOnlyInput/)
+  })
+})
+
+const END_ARIA = 'aria-label="End meeting &amp; get summary"'
+const END_TITLE = 'title="End meeting &amp; get summary"'
+
+function busyStopMarkup(source: string): string {
+  const start = source.indexOf('{props.busy ? (')
+  const end = source.indexOf(') : (', start)
+  return source.slice(start, end)
+}
+
+describe('Bar live meeting controls share one end label and one pause pair', () => {
+  it('names the listening end and pause controls from the shared labels', () => {
+    const listening = renderToStaticMarkup(<Bar {...props({ listening: true, paused: false, busy: false })} />)
+    const paused = renderToStaticMarkup(<Bar {...props({ listening: true, paused: true, busy: false })} />)
+    const idle = renderToStaticMarkup(<Bar {...props({ listening: false, paused: true, busy: false })} />)
+
+    expect(listening.split(END_ARIA).length - 1).toBe(2)
+    expect(listening).toContain(END_TITLE)
+    expect(listening).toContain('aria-label="Pause meeting"')
+    expect(listening).toContain('title="Pause meeting"')
+    expect(paused.split(END_ARIA).length - 1).toBe(2)
+    expect(paused).toContain('aria-label="Resume meeting"')
+    expect(paused).toContain('title="Resume meeting"')
+    expect(idle.match(new RegExp(END_ARIA, 'g'))).toBeNull()
+    expect(idle).not.toContain('Pause meeting')
+    expect(idle).not.toContain('Resume meeting')
+    expect(idle).toContain('History')
+    expect(idle).not.toContain('Open History')
+    expect(idle).not.toContain('Open full history')
+    for (const html of [listening, paused, idle]) {
+      expect(html).not.toContain('Pause recording')
+      expect(html).not.toContain('Resume recording')
+      expect(html).not.toContain('Stop and end meeting')
+      expect(html).not.toContain('Stop &amp; end meeting')
+      expect(html).not.toContain('Stop meeting')
+    }
+    expect(barSrc).toContain('END_MEETING_LABEL')
+    expect(barSrc).toContain('PAUSE_MEETING_LABEL')
+    expect(barSrc).toContain('RESUME_MEETING_LABEL')
+    expect(barSrc).toContain('HISTORY_LABEL')
+    expect(barSrc).not.toContain("'End meeting & get summary'")
+    expect(barSrc).not.toContain("'Pause meeting'")
+    expect(barSrc).not.toContain("'Resume meeting'")
+    expect(barSrc).not.toContain('Pause recording')
+    expect(barSrc).not.toContain('Resume recording')
+    expect(barSrc).not.toContain('Stop and end meeting')
+    expect(barSrc).not.toContain('Stop & end meeting')
+  })
+
+  it('cancels a streaming answer without ending the meeting', () => {
+    const busy = busyStopMarkup(barSrc)
+    expect(busy).toContain('aria-label="Stop"')
+    expect(busy).toContain('title="Stop"')
+    expect(busy).toContain('onClick={props.onStop}')
+    expect(busy).not.toContain('onToggleListen')
+    expect(busy).not.toContain('Stop and end meeting')
+    expect(busy).not.toContain('Stop & end meeting')
+
+    for (const value of ['', '   ', 'x'.repeat(400)]) {
+      const live = renderToStaticMarkup(<Bar {...props({ listening: true, busy: true, paused: false, value })} />)
+      const held = renderToStaticMarkup(<Bar {...props({ listening: true, busy: true, paused: true, value })} />)
+      const idle = renderToStaticMarkup(<Bar {...props({ listening: false, busy: true, value })} />)
+      for (const html of [live, held]) {
+        expect(html).toContain('aria-label="Stop"')
+        expect(html).toContain('title="Stop"')
+        expect(html).not.toContain('aria-label="Stop and end meeting"')
+        expect(html).not.toContain('title="Stop &amp; end meeting"')
+        expect(html.split(END_ARIA).length - 1).toBe(2)
+        expect(html).toContain(END_TITLE)
+      }
+      expect(live).toContain('aria-label="Pause meeting"')
+      expect(held).toContain('aria-label="Resume meeting"')
+      expect(idle).toContain('aria-label="Stop"')
+      expect(idle.match(new RegExp(END_ARIA, 'g'))).toBeNull()
+      expect(idle).not.toContain('Pause meeting')
+    }
+  })
+
+  it('points QA flows at the shared end label and History', () => {
+    const qa = join(__dirname, '../../../../scripts/qa')
+    const scenario = readFileSync(join(qa, 'sandbox-acceptance/scenario.mjs'), 'utf8')
+    const stress = readFileSync(join(qa, 'sandbox-acceptance/stress.mjs'), 'utf8')
+    const hide = readFileSync(join(qa, 'golden-flows/right-edge-hide-rows.mjs'), 'utf8')
+    const onboard = readFileSync(join(qa, 'golden-flows/onboarding-flows.mjs'), 'utf8')
+    const nav = readFileSync(join(qa, 'golden-flows/navigation-guard-rows.mjs'), 'utf8')
+
+    expect(scenario).toContain("const END_MEETING_LABEL = 'End meeting & get summary'")
+    expect(scenario).not.toContain('Stop and end meeting')
+    expect(stress).toContain('button[aria-label="End meeting & get summary"]')
+    expect(stress).not.toContain('Stop and end meeting')
+    expect(hide).toContain("name: 'End meeting & get summary'")
+    expect(hide).not.toContain("'Stop meeting'")
+    expect(onboard).not.toContain('Open History')
+    expect(nav).not.toContain("name: 'Open full history'")
+    expect(nav).toContain("name: 'History'")
   })
 })

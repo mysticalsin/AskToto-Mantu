@@ -313,7 +313,7 @@ export function listeningToolbarFixtureHtml(overlayWidth = BAR_OVERLAY_WIDTH_PX)
     <div class="aw-toolbar__actions" data-bar-actions>
       <div class="aw-toolbar__timer" data-bar-listen-timer>
         <span>0:47</span>
-        <button type="button" aria-label="Pause recording"
+        <button type="button" aria-label="Pause meeting"
           style="width:24px;height:24px;border:0;background:#222;color:#ccc">||</button>
       </div>
       <button type="button" class="aw-toolbar__transcript" data-bar-transcript title="Show the live transcript">
