@@ -6,9 +6,9 @@
 
 export const ONBOARDING_COACH_HEADING = 'You have a coach'
 export const ONBOARDING_COACH_LEAD =
-  'It lives on the right and slides in beside your meeting. It is not a setting you choose.'
+  'It lives on the right and slides in beside your meeting with customer context. It is not a setting you choose.'
 export const ONBOARDING_COACH_CAPTION = 'The coach slides in from the right.'
-export const ONBOARDING_COACH_CUE = 'Ask what to say next.'
+export const ONBOARDING_COACH_CUE = 'Who they are, and what came up before.'
 export const ONBOARDING_COACH_CUE_LATE = 'The top bar stays the transcript and your questions.'
 
 /** DESIGN.md motion budget: 320-380ms in. The cue uses the 180ms panel-in. */

@@ -85,7 +85,8 @@ export const LIVE_COACH_COPY = {
     actionFailed: 'That did not go through. Nothing was added.',
     settingsTitle: 'Connections',
     settingsHelp:
-      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent without your confirm.',
+      'Let the coach read a connection and surface a relevant reference. Everything is off until you switch it on. ' +
+      'Nothing is written or sent without your confirm.',
     switchLabel: 'Let the coach use this',
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
@@ -117,8 +118,8 @@ export const LIVE_COACH_COPY = {
   nextLabel: 'Next question',
   followUps: '{n} follow-ups saved for after the call',
   followUpsOne: '1 follow-up saved for after the call',
-  idle: 'Listening. I will speak up only when it helps.',
-  waiting: 'Nothing to add right now. I am here if you need me.',
+  idle: 'Listening. Context shows here when there is something worth knowing.',
+  waiting: 'Nothing to add right now.',
   paused: {
     transcript: 'Coach paused: transcript unavailable. Cues come back when the transcript does.',
     quiet: 'Cues are held while Quiet mode is on.',
@@ -128,12 +129,14 @@ export const LIVE_COACH_COPY = {
   /** Placeholder wording until the owner approves the legal text. */
   consent: {
     text: 'Use the live coach for this meeting?',
-    settingsText: 'Turn on the live coach? It listens to your calls and shows short private cues.',
+    settingsText:
+      'Turn on the live coach? It can show private context from your notes: ' +
+      'who the customer is and what came up before. It listens only after you accept.',
     accept: 'Accept',
     refuse: 'Refuse'
   },
   /** The right-edge window while no call is live: never an empty panel. */
-  edgeWaiting: 'Waiting for a call. Cues appear here when you start listening.',
+  edgeWaiting: 'Waiting for a call. It fills in once you start listening.',
   /** The short name of each state's icon, for people who cannot see it. The words beside the icon say the rest. */
   statusIcon: {
     on: 'Listening',

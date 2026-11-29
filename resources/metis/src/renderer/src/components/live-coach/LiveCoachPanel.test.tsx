@@ -69,7 +69,7 @@ describe('LiveCoachPanel', () => {
   })
 
   it('says it is listening when on with no cue, and not while a cue is shown', () => {
-    const idle = 'Listening. I will speak up only when it helps.'
+    const idle = 'Listening. Context shows here when there is something worth knowing.'
     expect(html(stateOf())).toContain(idle)
     expect(html(stateOf({}, cue))).not.toContain(idle)
   })
