@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createSpeechBackupStateStore,
   freshBackupState,
@@ -9,6 +9,20 @@ import {
   speechBackupStatePath,
   type SpeechBackupState
 } from './speech-backup-state'
+
+const renameFaults = vi.hoisted(() => ({ queue: [] as NodeJS.ErrnoException[] }))
+
+vi.mock('node:fs/promises', async () => {
+  const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+  return {
+    ...actual,
+    rename: (from: string, to: string) => {
+      const fault = renameFaults.queue.shift()
+      if (fault) return Promise.reject(fault)
+      return actual.rename(from, to)
+    }
+  }
+})
 
 let root: string
 beforeEach(async () => {
@@ -106,6 +120,15 @@ describe('speech backup state store', () => {
     await store.save(sample())
     await expect(store.save({ ...sample(), attempts: -5 })).rejects.toThrow()
     expect((await store.load()).attempts).toBe(2)
+  })
+
+  it('replaces the file after a transient EPERM on rename', async () => {
+    const path = speechBackupStatePath(root)
+    const fault = new Error('EPERM: operation not permitted, rename') as NodeJS.ErrnoException
+    fault.code = 'EPERM'
+    renameFaults.queue.push(fault)
+    await createSpeechBackupStateStore(path).save(sample({ attempts: 3 }))
+    expect(JSON.parse(await readFile(path, 'utf8')).attempts).toBe(3)
   })
 
   it('keeps no content: the file holds only the schema fields', async () => {

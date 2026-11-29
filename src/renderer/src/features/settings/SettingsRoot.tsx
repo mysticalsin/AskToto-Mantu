@@ -883,7 +883,7 @@ export function Settings({
                   />
                 </Section>
                 <div id="settings-about">
-                  <AboutTab />
+                  <AboutTab operatorUrl={settings.operatorUrl} />
                 </div>
               </div>
             )}

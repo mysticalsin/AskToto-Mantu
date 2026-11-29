@@ -17,6 +17,7 @@ import { renderRealtime } from '../src/render/pages/realtime'
 import { renderSessions } from '../src/render/pages/sessions'
 import { renderSettings } from '../src/render/pages/settings'
 import { api } from './api'
+import { initConnectors } from './connectors'
 import { initRouter } from './router'
 import { initTheme } from './theme'
 import { initGeoCountryFilter, paintShoeyMap } from './map'
@@ -55,7 +56,10 @@ var PAGES = [
   'settings'
 ]
 
-var PAGE_RENDERERS: Record<string, (data: DashboardPayload, ctx: { now: number; theme: 'light' | 'dark' | 'system' }) => string> = {
+var PAGE_RENDERERS: Record<
+  string,
+  (data: DashboardPayload, ctx: { now: number; theme: 'light' | 'dark' | 'system' }) => string
+> = {
   overview: renderOverview,
   realtime: renderRealtime,
   events: renderEvents,
@@ -127,8 +131,7 @@ export async function rerender(page: string): Promise<void> {
     return
   }
   var themeAttr = document.documentElement.getAttribute('data-theme')
-  var theme: 'light' | 'dark' | 'system' =
-    themeAttr === 'light' || themeAttr === 'dark' ? themeAttr : 'system'
+  var theme: 'light' | 'dark' | 'system' = themeAttr === 'light' || themeAttr === 'dark' ? themeAttr : 'system'
   section.innerHTML = renderer(data as DashboardPayload, { now: Date.now(), theme: theme })
   reinitPage(page)
   bindMotion(section)
@@ -177,6 +180,7 @@ export function currentPage(): string {
   initMobileRail()
   initRailGenerate()
   initRailAddConnector()
+  initConnectors()
   initCloudflareConnectResult()
   startLivePolling()
   bindMotion(document.body)

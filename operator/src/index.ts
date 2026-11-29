@@ -54,6 +54,7 @@ import { handleEnroll } from './enroll/route'
 import { handleMcpGateway, mcpGatewayConnectionId } from './routes/mcp-gateway'
 import { parseAskPathTag } from './ask-meter'
 import { projectAskMode, projectAskModel, projectAskTelemetry } from './privacy'
+import { handleProductReport } from './routes/product-reports'
 import { handleUse, readUseBody } from './use'
 import {
   hmacSha256B64url,
@@ -346,6 +347,8 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   }
 
   if (!store) return json({ ok: false, error: 'operator store unavailable: D1 binding missing' }, 503)
+
+  if (url.pathname === '/v1/product-reports') return handleProductReport(request, store, now)
 
   if (isPublicAssetPath(url.pathname)) {
     if (isBinaryAssetPath(url.pathname)) return binaryAssetResponse(request, env)

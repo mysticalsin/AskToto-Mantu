@@ -151,7 +151,7 @@ against the PR text.
 | 6 | G06 | **Affected-tests fast lane.** A PR job runs `vitest related` on the changed files, on ubuntu only, with a 3-minute budget. The full 3-OS matrix runs on merge to `main` and when CI-relevant paths change (workflows, configs, lockfile). | new `.github/workflows/fast-lane.yml`, `build.yml` triggers | M1 met on 10 sampled PRs; the full matrix still gates `main` | Medium; the owner must accept that the full matrix moves to merge time (needs a decision) |
 | 7 | G07 | **Fix the main event-loop stall (slowness bug R1).** Failing test first: the existing workload test asserts `eventLoopMaxMs ≤ 15` and fails today at about 1,495. Then move the codec, draft save and decode, and recall off the main loop (into the existing `meeting-speech-worker`) or chunk them with yields. Also add the packaged-launch timing harness that gives M10 its baseline. | `src/main/transcripts*.ts`, `src/main/meeting-speech-worker.ts`, `src/main/features/meetings/*` | M6 ≤ 15 ms and M7 ≤ 400 ms in CI output; no behaviour test lost | Medium; touches encryption at rest, so keep the codec byte-identical (§7 invariant I3) |
 | 8 | G08 | **Deletion tier A1: obsolete workflows** and the scripts only they reference (§5.1). | `.github/workflows/*`, `scripts/*` | Workflow count drops from 48 to about 30; no required check removed | Low; confirm the list against branch protection settings first |
-| 9 | G09 | **Deletion tier A2: unreferenced scripts and their tests** (§5.2): 52 files and 12,583 lines, plus 17 test files and 5,161 lines. | `scripts/qa/sandbox-acceptance/**` and others | Static reference check stays at zero; CI green | Medium; the sandbox-acceptance suite may be run by hand in the 2.12 goal loop, so it needs owner confirmation |
+| 9 | G09 | **Deletion tier A2: unreferenced scripts and their tests** (§5.2): 52 files and 12,583 lines, plus 17 test files and 5,161 lines. | the sandbox acceptance suite under scripts/qa, and others | Static reference check stays at zero; CI green | Medium; that suite may be run by hand in the 2.12 goal loop, so it needs owner confirmation |
 | 10 | G10 | **Property-test foundation.** Add `fast-check` as a dev dependency and land the first five properties from §6 (P1 to P5), each replacing at least one example-only regression test. | `package.json`, new `*.property.test.ts` beside each module | 5 properties green at 1,000 runs, with a seed in the CI log; net test lines go down | Low |
 | 11 | G11 | **Convert source-text tests.** There are 237 test files (51,145 lines) that read source text through `module-source` or `readFileSync`. Turn guard-presence checks into one AST ratchet (extend `check:architecture`), turn the rest into behaviour tests, and delete what is redundant. This follows the existing FF-07 direction ("drop the source-reading test"). | `src/**/*.test.ts` | ≥ 150 files and ≥ 30,000 lines removed; guard call-site counts unchanged per the PR template | Medium |
 | 12 | G12 | **Deletion tier A3: unreachable production modules** with their orphan tests (§5.3), excluding onboarding and fixtures. | `src/main/application-*.ts`, `src/shared/contracts/knowledge/*`, etc. | Re-run of the reachability walk shows zero non-allowlisted unreachable files | Low to medium |
@@ -211,14 +211,14 @@ or before G01 and G10 have landed.**
 
 ### 5.2 Unreferenced scripts (A2), largest first
 
-`scripts/qa/sandbox-acceptance/` (40 files, 11,643 lines: `stress.mjs`, `voice-actions.mjs`,
+The sandbox acceptance directory under scripts/qa (40 files, 11,643 lines: `stress.mjs`, `voice-actions.mjs`,
 `upgrade.mjs`, `settings-hig.mjs`, `run-acceptance.mjs`, `soak.mjs` and others).
 `scripts/qa/windows-acceptance/live/*.live.ts`, `scripts/qa/windows-acceptance/dpapi-probe.mjs`,
 `scripts/qa/freeze-repro/cdp-observe.mjs`, `scripts/sign-win.mjs` (signing: confirm with the owner, it
-may be invoked by hand), `scripts/eval-extraction.mjs`, `scripts/qa/mock-llm-server.mjs`,
-`scripts/qa/exhaustion-sim.mjs`, `scripts/windows-signing-identity-preflight.ps1`.
+may be invoked by hand), the eval extraction script, `scripts/qa/mock-llm-server.mjs`,
+the exhaustion simulation script, `scripts/windows-signing-identity-preflight.ps1`.
 Orphan tests that go with them: 17 files, including `scripts/qa/rebuild-waves.contract.test.ts` (780
-lines) and 14 `sandbox-acceptance/*.test.ts` files.
+lines) and 14 sandbox acceptance test files.
 
 Risk: these may be run by hand through `_relay/goal-loop/isolate.sh` on the owner's Mac. Before
 deleting, G09 checks the private relay baton for references and asks the orchestrator.
@@ -322,6 +322,6 @@ filed as a bug with a failing test. All are `PROPOSED`; none is proven yet.
 
 - G06: may the full 3-OS matrix move from every PR push to merge time, with an affected-tests lane on
   PRs? Recorded default until decided: `ASSUMED` no; G06 lands behind `workflow_dispatch` only.
-- G09: is `scripts/qa/sandbox-acceptance/` still used by hand in the 2.12 goal loop?
+- G09: is the sandbox acceptance suite under scripts/qa still used by hand in the 2.12 goal loop?
 - Cap3 residue: does "Where do we stand" still ship?
 - G13: which Whisper runtime is the supported path?

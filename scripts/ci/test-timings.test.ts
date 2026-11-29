@@ -19,6 +19,12 @@ describe('timing ratchet', () => {
     expect(timingRegression(30_000, 70_000)).toMatchObject({ baselineMs: 30_000, actualMs: 70_000 })
   })
 
+  it('allows a Windows-sized spike under the wider Windows rule and still fails a 3x and +15s file', () => {
+    const windows = { factor: 3, extraMs: 15_000 }
+    expect(timingRegression(19_070, 43_507, windows)).toBeNull()
+    expect(timingRegression(10_000, 31_000, windows)).toMatchObject({ baselineMs: 10_000, actualMs: 31_000 })
+  })
+
   it('ignores a file that disappeared and a file that is new', () => {
     const result = compareLane(
       { 'slow.test.ts': 30_000, 'gone.test.ts': 80_000 },
@@ -39,10 +45,12 @@ describe('timing ratchet', () => {
   })
 
   it('fails a bundle that more than doubles and a bundle that was not recorded', () => {
-    expect(compareBundles({ mainBytes: 100, preloadBytes: 10, rendererBytes: 50 }, { mainBytes: 250, preloadBytes: 0, rendererBytes: 60 })).toEqual([
-      'mainBytes 250 exceeds 2x baseline 100',
-      'preloadBytes was not recorded'
-    ])
+    expect(
+      compareBundles(
+        { mainBytes: 100, preloadBytes: 10, rendererBytes: 50 },
+        { mainBytes: 250, preloadBytes: 0, rendererBytes: 60 }
+      )
+    ).toEqual(['mainBytes 250 exceeds 2x baseline 100', 'preloadBytes was not recorded'])
   })
 })
 
@@ -82,7 +90,7 @@ describe('plan baseline', () => {
   ) as {
     sourceRun: string
     headSha: string
-    lanes: Record<string, { root: { wallMs: number, fileCount: number } }>
+    lanes: Record<string, { root: { wallMs: number; fileCount: number } }>
   }
 
   it('is the plan run, within 10% of the published suite walls', () => {

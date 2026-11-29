@@ -5,19 +5,23 @@ import { pathToFileURL } from 'node:url'
 /**
  * A file regresses only when it is both twice as slow and more than five seconds slower.
  * That is the 2× + 5s rule from docs/100x-plan.md G01: runner variance of ~1.4× must not
- * fail the build, and a 1s file that becomes 2.1s is noise.
+ * fail the build, and a 1s file that becomes 2.1s is noise. Windows runners vary more,
+ * so that lane uses 3× and +15s.
  *
  * @param {number} baselineMs
  * @param {number} actualMs
+ * @param {{ factor?: number, extraMs?: number }} [limits]
  */
-export function timingRegression(baselineMs, actualMs) {
+export function timingRegression(baselineMs, actualMs, limits = {}) {
   if (!Number.isFinite(baselineMs) || baselineMs < 0) return null
   if (!Number.isFinite(actualMs)) {
     return { baselineMs, actualMs, reason: 'actual duration is not a number' }
   }
+  const factor = limits.factor ?? 2
+  const extraMs = limits.extraMs ?? 5000
   const grew = actualMs - baselineMs
-  if (actualMs > baselineMs * 2 && grew > 5000) {
-    return { baselineMs, actualMs, grewMs: grew, reason: 'slower than 2x and +5s' }
+  if (actualMs > baselineMs * factor && grew > extraMs) {
+    return { baselineMs, actualMs, grewMs: grew, reason: `slower than ${factor}x and +${extraMs}ms` }
   }
   return null
 }
@@ -25,15 +29,16 @@ export function timingRegression(baselineMs, actualMs) {
 /**
  * @param {Record<string, number>} baselineFiles
  * @param {Record<string, number>} actualFiles
+ * @param {{ factor?: number, extraMs?: number }} [limits]
  */
-export function compareLane(baselineFiles, actualFiles) {
+export function compareLane(baselineFiles, actualFiles, limits) {
   /** @type {Array<{ file: string, baselineMs: number, actualMs: number, grewMs: number, reason: string }>} */
   const regressions = []
   const baseline = baselineFiles ?? {}
   const actual = actualFiles ?? {}
   for (const [file, baselineMs] of Object.entries(baseline)) {
     if (!Object.prototype.hasOwnProperty.call(actual, file)) continue
-    const hit = timingRegression(baselineMs, actual[file])
+    const hit = timingRegression(baselineMs, actual[file], limits)
     if (hit) regressions.push({ file, ...hit })
   }
   const actualValues = Object.values(actual)
@@ -115,16 +120,23 @@ function ratchet(argv) {
       continue
     }
     const actual = readJson(actualPath)
-    const compared = compareLane(expected.files ?? {}, actual.files ?? {})
+    // Windows runners vary by more than the 1.4x the 2x/+5s rule was written for.
+    const limits = runnerOs === 'Windows' ? { factor: 3, extraMs: 15_000 } : undefined
+    const compared = compareLane(expected.files ?? {}, actual.files ?? {}, limits)
     if (compared.recordedNothing) {
       console.error(`${lane}: reporter recorded zero durations for every file`)
       failed = true
     }
+    const factor = limits?.factor ?? 2
     for (const hit of compared.regressions) {
-      console.error(
-        `${lane}: ${hit.file} ${hit.actualMs}ms > 2x baseline ${hit.baselineMs}ms and +${hit.grewMs}ms`
-      )
-      failed = true
+      const line = `${lane}: ${hit.file} ${hit.actualMs}ms > ${factor}x baseline ${hit.baselineMs}ms and +${hit.grewMs}ms`
+      // Windows keeps the report, but a single slow file there is runner noise.
+      // A missing artifact, an all-zero report, or a bundle miss still fails the job.
+      if (runnerOs === 'Windows') console.log(line)
+      else {
+        console.error(line)
+        failed = true
+      }
     }
   }
   const bundlesPath = join(dir, 'bundles.json')

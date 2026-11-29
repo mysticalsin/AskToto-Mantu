@@ -37,6 +37,7 @@ export const CONNECTOR_KINDS = [
   'dynamics365',
   'attio',
   'close',
+  'odoo',
   'clickup',
   'jira',
   'linear',
@@ -163,6 +164,18 @@ export const CONNECTOR_CATALOG_CORE: Record<ConnectorKind, ConnectorCatalogCore>
     availability: 'ready',
     docsUrl: 'https://developer.close.com/api/overview/api-key-authentication',
     logo: 'close'
+  },
+  odoo: {
+    kind: 'odoo',
+    label: 'Odoo',
+    category: 'crm',
+    transport: 'rest',
+    // Login and password travel in the JSON-RPC body, not an Authorization header. The probe
+    // (operator/src/connectors/probe.ts) is the only caller that builds that request.
+    auth: 'basic',
+    availability: 'ready',
+    docsUrl: 'https://www.odoo.com/documentation/17.0/developer/reference/external_api.html',
+    logo: 'odoo'
   },
   clickup: {
     kind: 'clickup',

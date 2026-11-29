@@ -10,10 +10,8 @@
  * mic-in-use indicator either way; Settings copy owns the "mic stays on while armed" disclosure.
  */
 import { useEffect, useRef } from 'react'
-import { extractFeatures } from './features'
-import { makeTrainGate, runGates, type RejectReason } from './gates'
-import { classify, type TapProfile } from './classify'
-import { TAP_WORKLET_SRC } from './tap-worklet-src'
+import type { RejectReason } from './gates'
+import type { TapProfile } from './classify'
 import { acquireInteractiveMic } from '../input-mic-admission'
 
 /** A keydown this close to an acoustic onset means "the user is typing", not "the user tapped". */
@@ -31,8 +29,12 @@ export interface TapCandidatePayload {
 }
 
 let cachedUrl: string | null = null
-function tapWorkletUrl(): string {
-  if (!cachedUrl) cachedUrl = URL.createObjectURL(new Blob([TAP_WORKLET_SRC], { type: 'text/javascript' }))
+async function tapWorkletUrl(): Promise<string> {
+  if (!cachedUrl) {
+    // Worklet source stays out of the overlay boot chunk; desk tap is off by default.
+    const { TAP_WORKLET_SRC } = await import('./tap-worklet-src')
+    cachedUrl = URL.createObjectURL(new Blob([TAP_WORKLET_SRC], { type: 'text/javascript' }))
+  }
   return cachedUrl
 }
 
@@ -110,7 +112,7 @@ export async function startTapCapture(opts: {
   try {
     if (admission.revoked || opts.signal?.aborted) throw new Error('Tap microphone admission ended during startup.')
     ctx = new AudioContext()
-    await ctx.audioWorklet.addModule(tapWorkletUrl())
+    await ctx.audioWorklet.addModule(await tapWorkletUrl())
     if (admission.revoked || opts.signal?.aborted) throw new Error('Tap microphone admission ended during startup.')
     src = ctx.createMediaStreamSource(stream)
     node = new AudioWorkletNode(ctx, 'tap-worklet', {
@@ -163,6 +165,12 @@ export async function startTapControl(opts: {
   signal?: AbortSignal
   onEvent: (e: TapEvent) => void
 }): Promise<TapControlSession> {
+  // FFT, gates, and the classifier stay out of the overlay boot chunk; desk tap is off by default.
+  const [{ makeTrainGate, runGates }, { extractFeatures }, { classify }] = await Promise.all([
+    import('./gates'),
+    import('./features'),
+    import('./classify')
+  ])
   const train = makeTrainGate()
   let lastKeydown = -Infinity
   const onKey = (): void => {

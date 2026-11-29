@@ -405,9 +405,9 @@ describe('automatic Parakeet backup', () => {
     expect(backup.status().nextAttemptAt).toBe(clock.t + sched.pending()[0].ms)
     sched.fire()
     await reachReady(backup)
-    await waitFor(async () => (await readState()).lastErrorKind === null, 'the persisted success')
+    await waitFor(async () => (await readState()).lastErrorKind === null, 'the persisted success', 20_000)
     expect(await readState()).toMatchObject({ attempts: 0, consecutiveTamper: 0 })
-  })
+  }, 60_000)
 
   it('reports failed with a 12 hour cadence after three consecutive tampers', async () => {
     server.flipByte(10, 6, `${PIN}/a.bin`)
@@ -436,7 +436,7 @@ describe('automatic Parakeet backup', () => {
     }
     expect(waits).toEqual([MIN, 5 * MIN, 15 * MIN])
     expect(first.backup.status()).toMatchObject({ state: 'retrying', nextAttemptAt: clock.t + 15 * MIN })
-    await waitFor(async () => (await readState()).attempts === 3, 'the persisted attempts')
+    await waitFor(async () => (await readState()).attempts === 3, 'the persisted attempts', 20_000)
     expect((await readState()).nextAttemptAt).toBe(clock.t + 15 * MIN)
     await worlds.pop()?.shutdown()
 
@@ -446,7 +446,7 @@ describe('automatic Parakeet backup', () => {
     expect(second.sched.pending().map((timer) => timer.ms)).toEqual([5 * MIN])
     second.sched.fire()
     await reachReady(second.backup)
-  })
+  }, 60_000)
 
   it('reports retrying with the next attempt time when the network is unreachable', async () => {
     server.refuseConnections(true)

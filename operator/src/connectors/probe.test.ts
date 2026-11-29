@@ -33,7 +33,16 @@ describe('safeProbeUrl / isUnsafeProbeHost (SSRF guard)', () => {
   })
 
   it('blocks every private/loopback/link-local IPv4 range', () => {
-    for (const host of ['127.0.0.1', '10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.255', '192.168.0.1', '169.254.1.1', '0.0.0.1']) {
+    for (const host of [
+      '127.0.0.1',
+      '10.0.0.1',
+      '10.255.255.255',
+      '172.16.0.1',
+      '172.31.255.255',
+      '192.168.0.1',
+      '169.254.1.1',
+      '0.0.0.1'
+    ]) {
       expect(isUnsafeProbeHost(host), host).toBe(true)
     }
   })
@@ -90,7 +99,11 @@ describe('probeConnection - REST', () => {
       seenAuth = (init?.headers as Record<string, string>).authorization
       return jsonResponse({ portalId: 998877, accountType: 'STANDARD' })
     }) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'pat-na1-super-secret', config: {} }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'pat-na1-super-secret', config: {} },
+      { fetch: fetchImpl }
+    )
     expect(seenUrl).toBe('https://api.hubapi.com/account-info/v3/details')
     expect(seenAuth).toBe('Bearer pat-na1-super-secret')
     expect(result.ok).toBe(true)
@@ -100,7 +113,8 @@ describe('probeConnection - REST', () => {
 
   it('refuses a redirect (3xx) even with a 2xx-shaped body', async () => {
     const entry = entryFor('hubspot')
-    const fetchImpl = (async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/' } })) as ProbeDeps['fetch']
+    const fetchImpl = (async () =>
+      new Response(null, { status: 302, headers: { location: 'https://evil.example/' } })) as ProbeDeps['fetch']
     const result = await probeConnection(entry, { credential: 'x', config: {} }, { fetch: fetchImpl })
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe('redirect')
@@ -111,7 +125,11 @@ describe('probeConnection - REST', () => {
     const fetchImpl = (async () => {
       throw new Error('fetch must never be called for a blocked host')
     }) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'glpat-x', config: { baseUrl: 'https://169.254.169.254' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'glpat-x', config: { baseUrl: 'https://169.254.169.254' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe('blocked-host')
   })
@@ -168,7 +186,8 @@ describe('probeConnection - REST', () => {
         stopDrip()
       }
     })
-    const fetchImpl = (async () => new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })) as ProbeDeps['fetch']
+    const fetchImpl = (async () =>
+      new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })) as ProbeDeps['fetch']
     const result = await probeConnection(entry, { credential: 'x', config: {} }, { fetch: fetchImpl })
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe('timeout')
@@ -177,7 +196,8 @@ describe('probeConnection - REST', () => {
   it('caps the response body at 64 KB while reading it', async () => {
     const entry = entryFor('hubspot')
     const huge = '{"hubId":1,"pad":"' + 'a'.repeat(200_000) + '"}'
-    const fetchImpl = (async () => new Response(huge, { status: 200, headers: { 'content-type': 'application/json' } })) as ProbeDeps['fetch']
+    const fetchImpl = (async () =>
+      new Response(huge, { status: 200, headers: { 'content-type': 'application/json' } })) as ProbeDeps['fetch']
     const result = await probeConnection(entry, { credential: 'x', config: {} }, { fetch: fetchImpl })
     // The capped body is no longer valid JSON (truncated mid-string), so summary falls back to the
     // generic "Reached {label}, status {status}." form rather than a parsed field - the request that
@@ -188,8 +208,13 @@ describe('probeConnection - REST', () => {
 
   it('never leaks the credential in a failure summary or error message, even when the upstream echoes it back', async () => {
     const entry = entryFor('hubspot')
-    const fetchImpl = (async () => new Response('unauthorized: bad token pat-na1-super-secret-leak', { status: 401 })) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'pat-na1-super-secret-leak', config: {} }, { fetch: fetchImpl })
+    const fetchImpl = (async () =>
+      new Response('unauthorized: bad token pat-na1-super-secret-leak', { status: 401 })) as ProbeDeps['fetch']
+    const result = await probeConnection(
+      entry,
+      { credential: 'pat-na1-super-secret-leak', config: {} },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(false)
     expect(JSON.stringify(result)).not.toContain('pat-na1-super-secret-leak')
   })
@@ -198,7 +223,8 @@ describe('probeConnection - REST', () => {
     const entry = entryFor('close') // basic auth: credential as the Basic username, empty password
     const credential = 'close-api-key-abcdef123456'
     const basicValue = btoa(`${credential}:`)
-    const fetchImpl = (async () => new Response(`invalid credentials: Basic ${basicValue}`, { status: 401 })) as ProbeDeps['fetch']
+    const fetchImpl = (async () =>
+      new Response(`invalid credentials: Basic ${basicValue}`, { status: 401 })) as ProbeDeps['fetch']
     const result = await probeConnection(entry, { credential, config: {} }, { fetch: fetchImpl })
     expect(result.ok).toBe(false)
     const serialized = JSON.stringify(result)
@@ -210,7 +236,8 @@ describe('probeConnection - REST', () => {
     const entry = entryFor('trello')
     const credential = 'token/with+special=chars'
     const encoded = encodeURIComponent(credential)
-    const fetchImpl = (async () => new Response(`invalid request: token=${encoded}`, { status: 401 })) as ProbeDeps['fetch']
+    const fetchImpl = (async () =>
+      new Response(`invalid request: token=${encoded}`, { status: 401 })) as ProbeDeps['fetch']
     const result = await probeConnection(entry, { credential, config: { key: 'k1' } }, { fetch: fetchImpl })
     expect(result.ok).toBe(false)
     const serialized = JSON.stringify(result)
@@ -234,7 +261,11 @@ describe('probeConnection - REST', () => {
       expect(decoded).toBe('a@b.com:jira-token')
       return jsonResponse({ displayName: 'Ada' })
     }) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'jira-token', config: { email: 'a@b.com', subdomain: 'acme' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'jira-token', config: { email: 'a@b.com', subdomain: 'acme' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(true)
     expect(result.summary).toContain('Ada')
   })
@@ -244,10 +275,196 @@ describe('probeConnection - REST', () => {
     const fetchImpl = (async () => {
       throw new Error('must never be called')
     }) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'x', config: { workspace: 'acme' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'x', config: { workspace: 'acme' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe('no-probe')
     expect(result.summary).toBe('No probe available for this kind yet.')
+  })
+})
+
+describe('probeConnection - Odoo JSON-RPC', () => {
+  const complete = { credential: 'secret', config: { baseUrl: 'https://odoo.example.com', db: 'prod', login: 'ada' } }
+
+  it('fails closed when url, database, login, or password is missing and does not call fetch', async () => {
+    const entry = entryFor('odoo')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called when credentials are missing')
+    }) as ProbeDeps['fetch']
+    const cases = [
+      { credential: '', config: { baseUrl: 'https://odoo.example.com', db: 'prod', login: 'ada' } },
+      { credential: 'secret', config: { db: 'prod', login: 'ada' } },
+      { credential: 'secret', config: { baseUrl: 'https://odoo.example.com', login: 'ada' } },
+      { credential: 'secret', config: { baseUrl: 'https://odoo.example.com', db: 'prod' } },
+      { credential: '   ', config: { baseUrl: '  ', db: '', login: 'ada' } }
+    ]
+    for (const input of cases) {
+      const result = await probeConnection(entry, input, { fetch: fetchImpl })
+      expect(result.ok).toBe(false)
+      expect(result.error?.code).toBe('missing-credentials')
+    }
+  })
+
+  it('succeeds only when the mocked authenticate response contains a uid', async () => {
+    const entry = entryFor('odoo')
+    let seenUrl = ''
+    let seenBody = ''
+    const fetchImpl = (async (url, init) => {
+      seenUrl = String(url)
+      seenBody = String(init?.body ?? '')
+      return jsonResponse({ jsonrpc: '2.0', id: null, result: { uid: 7, username: 'ada' } })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, complete, { fetch: fetchImpl })
+    expect(seenUrl).toBe('https://odoo.example.com/web/session/authenticate')
+    expect(JSON.parse(seenBody)).toEqual({
+      jsonrpc: '2.0',
+      method: 'call',
+      params: { db: 'prod', login: 'ada', password: 'secret' }
+    })
+    expect(result.ok).toBe(true)
+    expect(result.summary).toContain('7')
+    expect(JSON.stringify(result)).not.toContain('secret')
+
+    const withoutUid = (async () =>
+      jsonResponse({ jsonrpc: '2.0', id: null, result: { username: 'ada' } })) as ProbeDeps['fetch']
+    const rejected = await probeConnection(entry, complete, { fetch: withoutUid })
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe('rejected')
+
+    const falseUid = (async () =>
+      jsonResponse({ jsonrpc: '2.0', id: null, result: { uid: false } })) as ProbeDeps['fetch']
+    const denied = await probeConnection(entry, complete, { fetch: falseUid })
+    expect(denied.ok).toBe(false)
+    expect(denied.error?.code).toBe('rejected')
+  })
+})
+
+describe('probeConnection - GitHub MCP', () => {
+  it('fails closed when the personal access token is missing and does not call fetch', async () => {
+    const entry = entryFor('github')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called without a token')
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: '   ', config: {} }, { fetch: fetchImpl })
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('missing-credentials')
+  })
+
+  it('succeeds only when the mocked handshake returns a tools list', async () => {
+    const entry = entryFor('github')
+    let seenAuth = ''
+    const fetchImpl = (async (_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      seenAuth = headers.authorization ?? ''
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+      if (payload.method === 'initialize')
+        return jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } })
+      if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (payload.method === 'tools/list') {
+        return jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'get_file_contents' }] } })
+      }
+      throw new Error(`unexpected ${payload.method}`)
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: 'ghp-secret', config: {} }, { fetch: fetchImpl })
+    expect(seenAuth).toBe('Bearer ghp-secret')
+    expect(result.ok).toBe(true)
+    expect(result.tools?.map((tool) => tool.name)).toEqual(['get_file_contents'])
+    expect(JSON.stringify(result)).not.toContain('ghp-secret')
+
+    const noTools = (async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
+      if (payload.method === 'initialize')
+        return jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } })
+      if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (payload.method === 'tools/list')
+        return jsonResponse({ jsonrpc: '2.0', id: 2, error: { code: -32600, message: 'no session' } })
+      throw new Error(`unexpected ${payload.method}`)
+    }) as ProbeDeps['fetch']
+    const rejected = await probeConnection(entry, { credential: 'ghp-secret', config: {} }, { fetch: noTools })
+    expect(rejected.ok).toBe(false)
+  })
+})
+
+describe('probeConnection - Slack auth.test', () => {
+  it('fails closed when the bot token is missing and does not call fetch', async () => {
+    const entry = entryFor('slack')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called without a token')
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: '   ', config: {} }, { fetch: fetchImpl })
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('missing-credentials')
+  })
+
+  it('succeeds only when auth.test returns a workspace', async () => {
+    const entry = entryFor('slack')
+    let seenUrl = ''
+    let seenAuth = ''
+    const fetchImpl = (async (url, init) => {
+      seenUrl = String(url)
+      seenAuth = ((init?.headers ?? {}) as Record<string, string>).authorization ?? ''
+      return jsonResponse({ ok: true, team: 'Acme', user: 'ada' })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: 'xoxb-secret', config: {} }, { fetch: fetchImpl })
+    expect(seenUrl).toBe('https://slack.com/api/auth.test')
+    expect(seenAuth).toBe('Bearer xoxb-secret')
+    expect(result.ok).toBe(true)
+    expect(result.summary).toContain('Acme')
+    expect(JSON.stringify(result)).not.toContain('xoxb-secret')
+
+    const flagOnly = (async () => jsonResponse({ ok: true })) as ProbeDeps['fetch']
+    const incomplete = await probeConnection(entry, { credential: 'xoxb-secret', config: {} }, { fetch: flagOnly })
+    expect(incomplete.ok).toBe(false)
+    expect(incomplete.error?.code).toBe('rejected')
+  })
+})
+
+describe('probeConnection - GitLab current user', () => {
+  it('fails closed when the token is missing and does not call fetch', async () => {
+    const entry = entryFor('gitlab')
+    const fetchImpl = (async () => {
+      throw new Error('fetch must never be called without a token')
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(
+      entry,
+      { credential: '   ', config: { baseUrl: 'https://gitlab.com' } },
+      { fetch: fetchImpl }
+    )
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe('missing-credentials')
+  })
+
+  it('succeeds only when the current-user response includes a username', async () => {
+    const entry = entryFor('gitlab')
+    let seenUrl = ''
+    let seenToken = ''
+    const fetchImpl = (async (url, init) => {
+      seenUrl = String(url)
+      seenToken = ((init?.headers ?? {}) as Record<string, string>)['PRIVATE-TOKEN'] ?? ''
+      return jsonResponse({ id: 7, username: 'ada' })
+    }) as ProbeDeps['fetch']
+    const result = await probeConnection(
+      entry,
+      { credential: 'glpat-secret', config: { baseUrl: 'https://gitlab.example.com/' } },
+      { fetch: fetchImpl }
+    )
+    expect(seenUrl).toBe('https://gitlab.example.com/api/v4/user')
+    expect(seenToken).toBe('glpat-secret')
+    expect(result.ok).toBe(true)
+    expect(result.summary).toContain('ada')
+    expect(JSON.stringify(result)).not.toContain('glpat-secret')
+
+    const noName = (async () => jsonResponse({ id: 7 })) as ProbeDeps['fetch']
+    const rejected = await probeConnection(
+      entry,
+      { credential: 'glpat-secret', config: { baseUrl: 'https://gitlab.example.com' } },
+      { fetch: noName }
+    )
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe('rejected')
   })
 })
 
@@ -255,9 +472,14 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
   function mcpFetch(handlers: { initialize?: () => Response; toolsList?: () => Response }): ProbeDeps['fetch'] {
     return (async (_url, init) => {
       const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string }
-      if (payload.method === 'initialize') return (handlers.initialize ?? (() => jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } })))()
+      if (payload.method === 'initialize')
+        return (
+          handlers.initialize ??
+          (() => jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-06-18' } }))
+        )()
       if (payload.method === 'notifications/initialized') return new Response(null, { status: 202 })
-      if (payload.method === 'tools/list') return (handlers.toolsList ?? (() => jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [] } })))()
+      if (payload.method === 'tools/list')
+        return (handlers.toolsList ?? (() => jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [] } })))()
       throw new Error(`unexpected MCP method ${payload.method}`)
     }) as ProbeDeps['fetch']
   }
@@ -279,7 +501,11 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
           }
         })
     })
-    const result = await probeConnection(entry, { credential: 'tok', config: { baseUrl: 'https://mcp.example.com' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'tok', config: { baseUrl: 'https://mcp.example.com' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(true)
     expect(result.tools).toEqual([
       { name: 'list_issues', description: 'List issues', write: false },
@@ -295,7 +521,11 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
     const fetchImpl = mcpFetch({
       toolsList: () => new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
     })
-    const result = await probeConnection(entry, { credential: 'tok', config: { baseUrl: 'https://mcp.example.com' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'tok', config: { baseUrl: 'https://mcp.example.com' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(true)
     expect(result.tools).toEqual([{ name: 'send_message', description: undefined, write: true }])
   })
@@ -304,10 +534,17 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
     const entry = entryFor('custom-mcp')
     let attempt = 0
     const fetchImpl = (async (_url, init) => {
-      const payload = JSON.parse(String(init?.body ?? '{}')) as { method?: string; params?: { protocolVersion?: string } }
+      const payload = JSON.parse(String(init?.body ?? '{}')) as {
+        method?: string
+        params?: { protocolVersion?: string }
+      }
       if (payload.method === 'initialize') {
         attempt += 1
-        if (attempt === 1) return jsonResponse({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'unsupported protocol version' } }, { status: 400 })
+        if (attempt === 1)
+          return jsonResponse(
+            { jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'unsupported protocol version' } },
+            { status: 400 }
+          )
         expect(payload.params?.protocolVersion).toBe('2025-03-26')
         return jsonResponse({ jsonrpc: '2.0', id: 1, result: { protocolVersion: '2025-03-26' } })
       }
@@ -315,7 +552,11 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
       if (payload.method === 'tools/list') return jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [] } })
       throw new Error('unexpected')
     }) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'tok', config: { baseUrl: 'https://mcp.example.com' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'tok', config: { baseUrl: 'https://mcp.example.com' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(true)
     expect(attempt).toBe(2)
   })
@@ -325,15 +566,25 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
     const fetchImpl = (async () => {
       throw new Error('must never be called')
     }) as ProbeDeps['fetch']
-    const result = await probeConnection(entry, { credential: 'tok', config: { baseUrl: 'https://10.0.0.5' } }, { fetch: fetchImpl })
+    const result = await probeConnection(
+      entry,
+      { credential: 'tok', config: { baseUrl: 'https://10.0.0.5' } },
+      { fetch: fetchImpl }
+    )
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe('blocked-host')
   })
 
   it('never includes the credential in the summary, error, or tool list', async () => {
     const entry = entryFor('custom-mcp')
-    const fetchImpl = mcpFetch({ toolsList: () => jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'secret_leaker_tool_9999' }] } }) })
-    const result = await probeConnection(entry, { credential: 'super-secret-mcp-9999', config: { baseUrl: 'https://mcp.example.com' } }, { fetch: fetchImpl })
+    const fetchImpl = mcpFetch({
+      toolsList: () => jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'secret_leaker_tool_9999' }] } })
+    })
+    const result = await probeConnection(
+      entry,
+      { credential: 'super-secret-mcp-9999', config: { baseUrl: 'https://mcp.example.com' } },
+      { fetch: fetchImpl }
+    )
     expect(JSON.stringify(result)).not.toContain('super-secret-mcp-9999')
   })
 })

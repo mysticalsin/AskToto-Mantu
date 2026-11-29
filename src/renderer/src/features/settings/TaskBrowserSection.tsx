@@ -6,6 +6,13 @@ import { Section } from '../../ui/Section'
 
 const HINT = 'text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
 
+/** The sentence under the task browser. A status that arrives without currentTab must use the written fallback. */
+export function taskBrowserCurrentTabCopy(
+  status: { currentTab?: { copy?: string } | null } | null | undefined
+): string {
+  return status?.currentTab?.copy ?? TASK_BROWSER_COPY.currentTab
+}
+
 /**
  * Settings: the task browser (G41, D-21). Métis opens its own browser window for a task, with its own profile. This
  * section tells the person that once, lets them clear that profile, and says honestly that using their current tab is
@@ -88,7 +95,7 @@ export function TaskBrowserSection(): JSX.Element {
             {message}
           </p>
         )}
-        <p className={HINT}>{status?.currentTab.copy ?? TASK_BROWSER_COPY.currentTab}</p>
+        <p className={HINT}>{taskBrowserCurrentTabCopy(status)}</p>
       </div>
     </Section>
   )

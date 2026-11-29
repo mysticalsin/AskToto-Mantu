@@ -4,6 +4,7 @@ import { MantuLogo } from '../../components/MantuLogo'
 import { MetisMark } from '../../components/MetisMark'
 import { Section } from '../../ui/Section'
 import { DiagnosticsSection } from './DiagnosticsSection'
+import { ProductReportSection } from './ProductReportSection'
 import { UpdatesSection } from './SupportBundleSection'
 
 declare const __METIS_FEEDBACK_EMAIL__: string
@@ -11,7 +12,7 @@ declare const __METIS_FEEDBACK_EMAIL__: string
 export const METIS_FEEDBACK_EMAIL = typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__.trim() : ''
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
-export function AboutTab(): JSX.Element {
+export function AboutTab({ operatorUrl }: { operatorUrl?: string } = {}): JSX.Element {
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">
@@ -19,6 +20,7 @@ export function AboutTab(): JSX.Element {
                     moved to Privacy. About is the story — plus the update check, which lives here so
                     every build (including ones that can't auto-install) can still discover a release. */}
       <UpdatesSection />
+      <ProductReportSection operatorUrl={operatorUrl} />
       <DiagnosticsSection />
       <Section title="Why “Métis”" desc="The name is the mission." icon={Sparkles}>
         <div className="flex flex-col items-center gap-2 pb-1 text-center">
