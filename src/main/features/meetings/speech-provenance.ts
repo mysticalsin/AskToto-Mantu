@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto'
+import { setImmediate } from 'node:timers'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
-import { formatTranscriptWithClocks, sanitizeSpeakerName } from './transcript-format'
+import {
+  formatTranscriptWithClocks,
+  formatTranscriptWithClocksOffLoop,
+  sanitizeSpeakerName
+} from './transcript-format'
 
 export type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 
@@ -62,42 +67,80 @@ function preflight(value: unknown, limits: SpeechProvenanceLimits, depth = 0, no
   }
 }
 
-function canonicalLines(input: unknown, limits: SpeechProvenanceLimits): TranscriptLine[] {
+interface CanonState {
+  identities: Set<string>
+  out: TranscriptLine[]
+  words: number
+  encodedBytes: number
+}
+
+function beginCanonical(input: unknown, limits: SpeechProvenanceLimits): CanonState {
   trustedLimits(limits)
   if (!Array.isArray(input) || input.length === 0 || input.length > limits.maxRecords) refuse()
-  const identities = new Set<string>()
-  const out: TranscriptLine[] = []
-  let words = 0
-  let encodedBytes = 0
-  for (const raw of input) {
-    preflight(raw, limits)
-    if (!raw || typeof raw !== 'object' || Object.keys(raw).some((key) => !TRANSCRIPT_LINE_KEYS.has(key))) refuse()
-    const candidate = raw as TranscriptLine
-    if (!Number.isFinite(candidate.t) || Math.abs(candidate.t) > 8.64e15 || candidate.provisional === true) refuse()
-    if (candidate.speech) {
-      if (candidate.speech.words !== undefined && !Array.isArray(candidate.speech.words)) refuse()
-      words += candidate.speech.words?.length ?? 0
-      if (words > limits.maxWords) refuse()
-    }
-    const parsed = TranscriptLineSchema.safeParse(raw)
-    if (!parsed.success) refuse()
-    const line = parsed.data
-    if (line.name !== undefined) line.name = sanitizeSpeakerName(line.name)
-    if (line.speech) {
-      const event = line.speech
-      const identity = [
-        event.captureId,
-        event.captureGeneration,
-        event.segment.stream.track,
-        event.segment.stream.epoch,
-        event.segment.index
-      ].join(':')
-      if (identities.has(identity)) refuse()
-      identities.add(identity)
-    }
-    const size = bytes(safeJson(line))
-    if (size > limits.maxRecordBytes || (encodedBytes += size) > limits.maxPayloadBytes) refuse()
-    out.push(line)
+  return { identities: new Set(), out: [], words: 0, encodedBytes: 0 }
+}
+
+function acceptCanonicalLine(state: CanonState, raw: unknown, limits: SpeechProvenanceLimits): void {
+  preflight(raw, limits)
+  if (!raw || typeof raw !== 'object' || Object.keys(raw).some((key) => !TRANSCRIPT_LINE_KEYS.has(key))) refuse()
+  const candidate = raw as TranscriptLine
+  if (!Number.isFinite(candidate.t) || Math.abs(candidate.t) > 8.64e15 || candidate.provisional === true) refuse()
+  if (candidate.speech) {
+    if (candidate.speech.words !== undefined && !Array.isArray(candidate.speech.words)) refuse()
+    state.words += candidate.speech.words?.length ?? 0
+    if (state.words > limits.maxWords) refuse()
+  }
+  const parsed = TranscriptLineSchema.safeParse(raw)
+  if (!parsed.success) refuse()
+  const line = parsed.data
+  if (line.name !== undefined) line.name = sanitizeSpeakerName(line.name)
+  if (line.speech) {
+    const event = line.speech
+    const identity = [
+      event.captureId,
+      event.captureGeneration,
+      event.segment.stream.track,
+      event.segment.stream.epoch,
+      event.segment.index
+    ].join(':')
+    if (state.identities.has(identity)) refuse()
+    state.identities.add(identity)
+  }
+  const size = bytes(safeJson(line))
+  if (size > limits.maxRecordBytes || (state.encodedBytes += size) > limits.maxPayloadBytes) refuse()
+  state.out.push(line)
+}
+
+function canonicalLines(input: unknown, limits: SpeechProvenanceLimits): TranscriptLine[] {
+  const state = beginCanonical(input, limits)
+  for (const raw of input as unknown[]) acceptCanonicalLine(state, raw, limits)
+  return state.out
+}
+
+function yieldNow(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve))
+}
+
+async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLimits): Promise<TranscriptLine[]> {
+  const state = beginCanonical(input, limits)
+  for (const raw of input as unknown[]) {
+    acceptCanonicalLine(state, raw, limits)
+    if (state.out.length % 4 === 0) await yieldNow()
+  }
+  return state.out
+}
+
+async function joinOffLoop(parts: readonly string[], separator: string): Promise<string> {
+  if (parts.length === 0) return ''
+  const groups: string[] = []
+  for (let index = 0; index < parts.length; index += 16) {
+    groups.push(parts.slice(index, index + 16).join(separator))
+    await yieldNow()
+  }
+  let out = groups[0] ?? ''
+  for (let index = 1; index < groups.length; index++) {
+    out += separator + groups[index]
+    if (index % 4 === 0) await yieldNow()
   }
   return out
 }
@@ -152,6 +195,52 @@ function encodeTranscript(
   if (total > limits.maxPayloadBytes) refuse()
   const payload = prefix + serialized.join(',') + suffix
   return `${SPEECH_TRANSCRIPT_BEGIN}\n${transcript}\n${SPEECH_TRANSCRIPT_END}\n\n${PRIVATE_BEGIN}\n${payload}\n${PRIVATE_END}`
+}
+
+/** Same bytes as encodeSpeechTranscript. Long meetings yield between records so the event loop stays responsive. */
+export async function encodeSpeechTranscriptOffLoop(
+  input: TranscriptLine[],
+  limits: SpeechProvenanceLimits,
+  savedClocks?: readonly string[]
+): Promise<string> {
+  try {
+    const lines = await canonicalLinesOffLoop(input, limits)
+    if (!lines.some((line) => line.speech)) refuse()
+    if (savedClocks && (savedClocks.length !== lines.length || savedClocks.some((clock) => !clockPattern.test(clock))))
+      refuse()
+    const clocks: string[] = []
+    if (savedClocks) clocks.push(...savedClocks)
+    else {
+      for (let index = 0; index < lines.length; index++) {
+        clocks.push(displayClock(lines[index].t))
+        if (index % 64 === 63) await yieldNow()
+      }
+    }
+    const transcript = escapeSpeechMarkers(await formatTranscriptWithClocksOffLoop(lines, clocks)).replaceAll(
+      '\r\n',
+      '\n'
+    )
+    const serialized: string[] = []
+    for (let index = 0; index < lines.length; index++) {
+      serialized.push(safeJson(lines[index]))
+      if (index % 16 === 15) await yieldNow()
+    }
+    const prefix = `{"version":1,"clocks":${safeJson(clocks)},"lines":[`
+    const suffix = `],"transcriptSha256":"${hash(transcript)}"}`
+    let total = bytes(prefix) + bytes(suffix) + Math.max(0, serialized.length - 1)
+    for (let index = 0; index < serialized.length; index++) {
+      total += bytes(serialized[index])
+      if (index % 64 === 63) await yieldNow()
+    }
+    if (total > limits.maxPayloadBytes) refuse()
+    const payload = prefix + (await joinOffLoop(serialized, ',')) + suffix
+    return (
+      `${SPEECH_TRANSCRIPT_BEGIN}\n${transcript}\n${SPEECH_TRANSCRIPT_END}\n\n` +
+      `${PRIVATE_BEGIN}\n${payload}\n${PRIVATE_END}`
+    )
+  } catch {
+    return refuse()
+  }
 }
 
 export type SpeechProjection = { ok: true; publicMarkdown: string } | { ok: false; reason: 'FRAME_AMBIGUOUS' }
@@ -244,6 +333,165 @@ export function decodeMeetingSpeech(text: string, limits?: SpeechProvenanceLimit
       '\r\n',
       '\n'
     )
+    if (canonical !== transcript || hash(transcript) !== payload.transcriptSha256) return unavailable
+    return { ...projected, status: 'valid', lines, clocks: payload.clocks as string[] }
+  } catch {
+    return unavailable
+  }
+}
+
+function skipWs(text: string, index: number): number {
+  while (index < text.length && text.charCodeAt(index) <= 32) index++
+  return index
+}
+
+/** End index (exclusive) of one JSON value. The slice JSON.parse matches JSON.parse of that value. */
+function scanJsonValue(text: string, start: number): number {
+  let index = skipWs(text, start)
+  const head = text[index]
+  if (head === '"') {
+    index++
+    while (index < text.length) {
+      if (text[index] === '\\') {
+        index += 2
+        continue
+      }
+      if (text[index] === '"') return index + 1
+      index++
+    }
+    throw new Error('string')
+  }
+  if (head === '{' || head === '[') {
+    const open = head
+    const close = head === '{' ? '}' : ']'
+    let depth = 0
+    let inString = false
+    for (; index < text.length; index++) {
+      const char = text[index]
+      if (inString) {
+        if (char === '\\') {
+          index++
+          continue
+        }
+        if (char === '"') inString = false
+        continue
+      }
+      if (char === '"') {
+        inString = true
+        continue
+      }
+      if (char === open) depth++
+      else if (char === close) {
+        depth--
+        if (depth === 0) return index + 1
+      }
+    }
+    throw new Error('nest')
+  }
+  const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|^true|^false|^null/.exec(text.slice(index))
+  if (!match) throw new Error('literal')
+  return index + match[0].length
+}
+
+async function parseJsonArrayOffLoop(text: string, start: number): Promise<{ value: unknown[]; end: number }> {
+  let index = skipWs(text, start)
+  if (text[index] !== '[') throw new Error('array')
+  index++
+  const value: unknown[] = []
+  index = skipWs(text, index)
+  if (text[index] === ']') return { value, end: index + 1 }
+  for (;;) {
+    const end = scanJsonValue(text, index)
+    value.push(JSON.parse(text.slice(skipWs(text, index), end)))
+    index = skipWs(text, end)
+    if (value.length % 8 === 0) await yieldNow()
+    if (text[index] === ',') {
+      index = skipWs(text, index + 1)
+      continue
+    }
+    if (text[index] === ']') return { value, end: index + 1 }
+    throw new Error('array')
+  }
+}
+
+async function parseSpeechPayloadOffLoop(payloadText: string): Promise<Record<string, unknown>> {
+  let index = skipWs(payloadText, 0)
+  if (payloadText[index] !== '{') throw new Error('object')
+  index++
+  const result: Record<string, unknown> = {}
+  index = skipWs(payloadText, index)
+  if (payloadText[index] === '}') return result
+  for (;;) {
+    const keyEnd = scanJsonValue(payloadText, index)
+    const key = JSON.parse(payloadText.slice(skipWs(payloadText, index), keyEnd)) as string
+    index = skipWs(payloadText, keyEnd)
+    if (payloadText[index] !== ':') throw new Error('colon')
+    index = skipWs(payloadText, index + 1)
+    if (key === 'lines' && payloadText[index] === '[') {
+      const parsed = await parseJsonArrayOffLoop(payloadText, index)
+      result.lines = parsed.value
+      index = parsed.end
+    } else {
+      const valueEnd = scanJsonValue(payloadText, index)
+      result[key] = JSON.parse(payloadText.slice(skipWs(payloadText, index), valueEnd))
+      index = valueEnd
+    }
+    index = skipWs(payloadText, index)
+    if (payloadText[index] === ',') {
+      index = skipWs(payloadText, index + 1)
+      continue
+    }
+    if (payloadText[index] === '}') return result
+    throw new Error('object')
+  }
+}
+
+async function clocksAreDisplayTimes(clocks: unknown[]): Promise<boolean> {
+  for (let index = 0; index < clocks.length; index++) {
+    const clock = clocks[index]
+    if (typeof clock !== 'string' || !clockPattern.test(clock)) return false
+    if (index % 128 === 127) await yieldNow()
+  }
+  return true
+}
+
+/** Same outcome as decodeMeetingSpeech. The private line array is parsed one record at a time. */
+export async function decodeMeetingSpeechOffLoop(
+  text: string,
+  limits?: SpeechProvenanceLimits
+): Promise<SpeechDecoded> {
+  if (!text.includes('metis-speech-')) return decodeMeetingSpeech(text, limits)
+  const projected = projectMeetingSpeech(text)
+  if (!projected.ok) return projected
+  const located = frame(text)
+  if (!located.ok) return located
+  if (!located.begin) return { ...projected, status: 'absent' }
+  const unavailable = { ...projected, status: 'unavailable' as const }
+  if (!limits || !located.end || !located.transcriptBegin || !located.transcriptEnd) return unavailable
+  try {
+    trustedLimits(limits)
+    if (located.normalized.slice(located.begin.start, located.begin.end) !== PRIVATE_BEGIN) return unavailable
+    const payloadText = located.normalized.slice(located.begin.end, located.end.start).trim()
+    if (bytes(payloadText) > limits.maxPayloadBytes) return unavailable
+    await yieldNow()
+    const payload = await parseSpeechPayloadOffLoop(payloadText)
+    if (
+      Object.keys(payload).sort().join(',') !== 'clocks,lines,transcriptSha256,version' ||
+      payload.version !== 1 ||
+      !Array.isArray(payload.clocks) ||
+      !Array.isArray(payload.lines) ||
+      payload.clocks.length !== payload.lines.length ||
+      !(await clocksAreDisplayTimes(payload.clocks)) ||
+      typeof payload.transcriptSha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(payload.transcriptSha256)
+    )
+      return unavailable
+    const lines = await canonicalLinesOffLoop(payload.lines, limits)
+    if (!lines.some((line) => line.speech)) return unavailable
+    const transcript = located.normalized.slice(located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
+    const canonical = escapeSpeechMarkers(
+      await formatTranscriptWithClocksOffLoop(lines, payload.clocks as string[])
+    ).replaceAll('\r\n', '\n')
     if (canonical !== transcript || hash(transcript) !== payload.transcriptSha256) return unavailable
     return { ...projected, status: 'valid', lines, clocks: payload.clocks as string[] }
   } catch {

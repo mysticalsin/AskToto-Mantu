@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers'
 import type { TranscriptLine } from '@shared/ipc'
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -43,14 +44,52 @@ export function formatTranscript(lines: TranscriptLine[]): string {
   return formatTranscriptWithClocks(lines)
 }
 
+function appendTranscriptLine(
+  parts: string[],
+  line: TranscriptLine,
+  index: number,
+  clocks: readonly string[] | undefined,
+  prevLang: string | undefined
+): string | undefined {
+  if (line.lang && prevLang && line.lang !== prevLang) parts.push(`_[conversation switches to ${line.lang}]_`)
+  if (line.lang) prevLang = line.lang
+  parts.push(formatTranscriptLine(line, clocks?.[index]))
+  return prevLang
+}
+
 /** Explicit saved clocks reproduce the original display across timezone and DST changes. */
 export function formatTranscriptWithClocks(lines: TranscriptLine[], clocks?: readonly string[]): string {
   const parts: string[] = []
   let prevLang: string | undefined
-  for (const [index, l] of lines.entries()) {
-    if (l.lang && prevLang && l.lang !== prevLang) parts.push(`_[conversation switches to ${l.lang}]_`)
-    if (l.lang) prevLang = l.lang
-    parts.push(formatTranscriptLine(l, clocks?.[index]))
-  }
+  for (const [index, line] of lines.entries()) prevLang = appendTranscriptLine(parts, line, index, clocks, prevLang)
   return parts.join('\n\n')
+}
+
+/** Same display bytes as formatTranscriptWithClocks, yielding so a long meeting does not freeze the event loop. */
+export async function formatTranscriptWithClocksOffLoop(
+  lines: TranscriptLine[],
+  clocks?: readonly string[]
+): Promise<string> {
+  const parts: string[] = []
+  let prevLang: string | undefined
+  for (const [index, line] of lines.entries()) {
+    prevLang = appendTranscriptLine(parts, line, index, clocks, prevLang)
+    if (index % 24 === 23) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  return joinOffLoop(parts, '\n\n')
+}
+
+async function joinOffLoop(parts: string[], separator: string): Promise<string> {
+  if (parts.length === 0) return ''
+  const groups: string[] = []
+  for (let index = 0; index < parts.length; index += 16) {
+    groups.push(parts.slice(index, index + 16).join(separator))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  let out = groups[0] ?? ''
+  for (let index = 1; index < groups.length; index++) {
+    out += separator + groups[index]
+    if (index % 4 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  return out
 }

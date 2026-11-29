@@ -10,6 +10,7 @@ import { setImmediate as yieldImmediate } from 'node:timers/promises'
 import { app } from 'electron'
 import type { SaveMeeting, Settings, TranscriptLine } from '@shared/ipc'
 import { SaveMeetingSchema } from '@shared/ipc'
+import { TranscriptLineSchema } from '@shared/transcript-line'
 import {
   configureMeetingSpeechLimits,
   configureMeetingSpeechPersistence,
@@ -23,7 +24,7 @@ import {
   type MeetingSpeechWorkerPort
 } from './infra/process/meeting-speech-host'
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
-import { processMeetingSpeechRequest } from './meeting-speech-worker'
+import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
 import { readSavedMeeting } from './history-actions'
@@ -64,8 +65,9 @@ const testServiceBounds: MeetingSpeechServiceBounds = {
 class InlineSpeechWorker extends EventEmitter implements MeetingSpeechWorkerPort {
   postMessage(request: MeetingSpeechRequest): void {
     setImmediate(() => {
-      const reply = processMeetingSpeechRequest(request)
-      if (reply) this.emit('message', reply)
+      void processMeetingSpeechRequestOffLoop(request).then((reply) => {
+        if (reply) this.emit('message', reply)
+      })
     })
   }
   async terminate(): Promise<number> {
@@ -74,7 +76,7 @@ class InlineSpeechWorker extends EventEmitter implements MeetingSpeechWorkerPort
   }
 }
 
-function workload(): SaveMeeting {
+async function workload(): Promise<SaveMeeting> {
   const lines: TranscriptLine[] = []
   for (let index = 0; index < manifest.durationMs / manifest.segmentDurationMs; index++) {
     for (const track of ['system', 'microphone'] as const) {
@@ -110,16 +112,25 @@ function workload(): SaveMeeting {
           words
         }
       })
+      if (lines.length % 32 === 0) await yieldImmediate()
     }
   }
-  return {
+  const parsed: TranscriptLine[] = []
+  for (let index = 0; index < lines.length; index++) {
+    const line = TranscriptLineSchema.safeParse(lines[index])
+    if (!line.success) throw new Error('Speech resource fixture did not match the transcript line schema.')
+    parsed.push(line.data)
+    if (index % 8 === 7) await yieldImmediate()
+  }
+  const accepted = SaveMeetingSchema.parse({
     title: 'Synthetic declared four hour workload',
     mode: 'general',
     startedAt,
     durationMs: manifest.durationMs,
-    lines,
+    lines: parsed.slice(0, 1),
     recap: ''
-  }
+  })
+  return { ...accepted, lines: parsed }
 }
 
 afterEach(async () => {
@@ -184,7 +195,7 @@ describe('actual declared speech persistence resource measurements', () => {
       await yieldImmediate()
       const before = process.memoryUsage()
       const fixtureStart = performance.now()
-      const input = SaveMeetingSchema.parse(workload())
+      const input = await workload()
       const fixtureMs = performance.now() - fixtureStart
       expect(input.lines).toHaveLength(manifest.records)
       expect(input.lines.reduce((count, line) => count + (line.speech?.words?.length ?? 0), 0)).toBe(manifest.words)

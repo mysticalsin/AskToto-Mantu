@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import {
   decodeMeetingSpeech,
+  decodeMeetingSpeechOffLoop,
   encodeSpeechTranscript,
+  encodeSpeechTranscriptOffLoop,
   projectMeetingSpeech,
   type SpeechProvenanceLimits
 } from './speech-provenance'
@@ -42,6 +44,33 @@ const line: TranscriptLine = {
 }
 
 describe('bounded meeting speech codec', () => {
+  it('keeps the same bytes when the codec yields between records', async () => {
+    const speech = line.speech
+    if (!speech) throw new Error('fixture speech')
+    const lines = [
+      line,
+      {
+        ...line,
+        speaker: 'you' as const,
+        lang: 'English',
+        text: 'Next line <tag>, "quote"',
+        t: line.t + 5_000,
+        speech: {
+          ...speech,
+          segment: {
+            ...speech.segment,
+            index: speech.segment.index + 1,
+            stream: { ...speech.segment.stream, track: 'microphone' }
+          }
+        }
+      }
+    ]
+    const encoded = encodeSpeechTranscript(lines, limits)
+    await expect(encodeSpeechTranscriptOffLoop(lines, limits)).resolves.toBe(encoded)
+    const wrapped = `## Full transcript\n\n${encoded}`
+    expect(await decodeMeetingSpeechOffLoop(wrapped, limits)).toEqual(decodeMeetingSpeech(wrapped, limits))
+  })
+
   it('retains mixed lines, exact subsecond times and legitimate sequence gaps across CRLF', () => {
     const lines = [line, { speaker: 'unknown' as const, text: 'Legacy sentence', t: line.t + 120 }]
     const encoded = encodeSpeechTranscript(lines, limits)

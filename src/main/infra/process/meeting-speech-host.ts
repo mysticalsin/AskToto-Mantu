@@ -1,5 +1,6 @@
 import { Worker } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
+import { setImmediate } from 'node:timers'
 import { join } from 'node:path'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -138,45 +139,149 @@ function validPolicy(value: MeetingSpeechPolicy | undefined): value is MeetingSp
   )
 }
 
-/** Estimate JSON-compatible input size without constructing a second full JSON string on main. */
-function estimatedBytes(root: unknown, limit: number, limits: SpeechProvenanceLimits): number {
-  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }]
-  const seen = new Set<object>()
-  const derivedNodeLimit = Math.min(Number.MAX_SAFE_INTEGER, 64 + limits.maxRecords * 64 + limits.maxWords * 16)
-  let size = 0
-  let nodes = 0
-  while (stack.length) {
-    const { value, depth } = stack.pop()!
-    if (++nodes > derivedNodeLimit || depth > 16) return limit + 1
-    if (typeof value === 'string') size += Buffer.byteLength(value, 'utf8') + 2
-    else if (typeof value === 'number') size += Number.isFinite(value) ? String(value).length : limit + 1
-    else if (typeof value === 'boolean') size += value ? 4 : 5
-    else if (value === null) size += 4
+interface EstimateState {
+  stack: Array<{ value: unknown; depth: number }>
+  seen: Set<object>
+  derivedNodeLimit: number
+  limit: number
+  size: number
+  nodes: number
+  stopped: boolean
+}
+
+function createEstimate(root: unknown, limit: number, limits: SpeechProvenanceLimits): EstimateState {
+  return {
+    stack: [{ value: root, depth: 0 }],
+    seen: new Set<object>(),
+    derivedNodeLimit: Math.min(Number.MAX_SAFE_INTEGER, 64 + limits.maxRecords * 64 + limits.maxWords * 16),
+    limit,
+    size: 0,
+    nodes: 0,
+    stopped: false
+  }
+}
+
+function stopEstimate(state: EstimateState, size: number): void {
+  state.size = size
+  state.stopped = true
+  state.stack.length = 0
+}
+
+/** One shared walk. `maxSteps` lets a long meeting return to the event loop between slices. */
+function estimateSteps(state: EstimateState, maxSteps: number): void {
+  let steps = 0
+  while (state.stack.length && steps < maxSteps && !state.stopped) {
+    steps++
+    const { value, depth } = state.stack.pop()!
+    if (++state.nodes > state.derivedNodeLimit || depth > 16) {
+      stopEstimate(state, state.limit + 1)
+      return
+    }
+    if (typeof value === 'string') state.size += Buffer.byteLength(value, 'utf8') + 2
+    else if (typeof value === 'number') state.size += Number.isFinite(value) ? String(value).length : state.limit + 1
+    else if (typeof value === 'boolean') state.size += value ? 4 : 5
+    else if (value === null) state.size += 4
     else if (value === undefined) continue
-    else if (value instanceof Uint8Array) size += value.byteLength
+    else if (value instanceof Uint8Array) state.size += value.byteLength
     else if (Array.isArray(value)) {
-      if (seen.has(value)) return limit + 1
-      seen.add(value)
+      if (state.seen.has(value)) {
+        stopEstimate(state, state.limit + 1)
+        return
+      }
+      state.seen.add(value)
       // Reject before expanding a hostile array onto the traversal stack. The array is already
       // caller-owned; duplicating a huge element list here would itself block the main thread.
-      if (value.length > derivedNodeLimit - nodes - stack.length || size + 2 + value.length > limit) return limit + 1
-      size += 2 + value.length
-      for (const item of value) stack.push({ value: item, depth: depth + 1 })
+      if (
+        value.length > state.derivedNodeLimit - state.nodes - state.stack.length ||
+        state.size + 2 + value.length > state.limit
+      ) {
+        stopEstimate(state, state.limit + 1)
+        return
+      }
+      state.size += 2 + value.length
+      for (const item of value) state.stack.push({ value: item, depth: depth + 1 })
     } else if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-      if (seen.has(value)) return limit + 1
-      seen.add(value)
-      size += 2
+      if (state.seen.has(value)) {
+        stopEstimate(state, state.limit + 1)
+        return
+      }
+      state.seen.add(value)
+      state.size += 2
       for (const key in value) {
         if (!Object.hasOwn(value, key)) continue
-        size += Buffer.byteLength(key, 'utf8') + 3
-        if (size > limit) return limit + 1
-        if (nodes + stack.length >= derivedNodeLimit) return limit + 1
-        stack.push({ value: (value as Record<string, unknown>)[key], depth: depth + 1 })
+        state.size += Buffer.byteLength(key, 'utf8') + 3
+        if (state.size > state.limit) {
+          stopEstimate(state, state.size)
+          return
+        }
+        if (state.nodes + state.stack.length >= state.derivedNodeLimit) {
+          stopEstimate(state, state.limit + 1)
+          return
+        }
+        state.stack.push({ value: (value as Record<string, unknown>)[key], depth: depth + 1 })
       }
-    } else return limit + 1
-    if (size > limit) return size
+    } else {
+      stopEstimate(state, state.limit + 1)
+      return
+    }
+    if (state.size > state.limit) {
+      stopEstimate(state, state.size)
+      return
+    }
   }
-  return size
+}
+
+/** Estimate JSON-compatible input size without constructing a second full JSON string on main. */
+function estimatedBytes(root: unknown, limit: number, limits: SpeechProvenanceLimits): number {
+  const state = createEstimate(root, limit, limits)
+  estimateSteps(state, Number.POSITIVE_INFINITY)
+  return state.size
+}
+
+async function estimatedBytesOffLoop(root: unknown, limit: number, limits: SpeechProvenanceLimits): Promise<number> {
+  const state = createEstimate(root, limit, limits)
+  while (state.stack.length && !state.stopped) {
+    estimateSteps(state, 48)
+    if (state.stack.length && !state.stopped) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+  return state.size
+}
+
+function admissionYields(operation: MeetingSpeechOperation, input: unknown): boolean {
+  if (operation === 'render') return Array.isArray(input) && input.length > 24
+  if (operation === 'rewrite') {
+    const lines = input && typeof input === 'object' ? (input as { lines?: unknown }).lines : undefined
+    return Array.isArray(lines) && lines.length > 24
+  }
+  return false
+}
+
+async function cloneOffLoop(input: unknown): Promise<unknown> {
+  if (Array.isArray(input)) {
+    const out: unknown[] = []
+    for (let index = 0; index < input.length; index += 8) {
+      for (const item of structuredClone(input.slice(index, index + 8))) out.push(item)
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    return out
+  }
+  if (input && typeof input === 'object') {
+    const record = input as Record<string, unknown>
+    if (Array.isArray(record.lines) && record.lines.length > 24) {
+      const lines = await cloneOffLoop(record.lines)
+      const rest: Record<string, unknown> = {}
+      for (const key of Object.keys(record)) {
+        if (key === 'lines' || key === 'text') continue
+        rest[key] = record[key]
+      }
+      const cloned = structuredClone(rest) as Record<string, unknown>
+      if (typeof record.text === 'string') cloned.text = record.text
+      else if (record.text !== undefined) cloned.text = structuredClone(record.text)
+      cloned.lines = lines
+      return cloned
+    }
+  }
+  return structuredClone(input)
 }
 
 /** Where the bundled worker entry lives next to the main bundle. */
@@ -294,6 +399,8 @@ export function createMeetingSpeechPersistenceService(
   let child: WorkerState | null = null
   let active: Pending | null = null
   let queued: Pending | null = null
+  let admitting = false
+  let admissionTicket = 0
   const workerFactory = options.workerFactory ?? defaultWorker
   const entryPath = options.entryPath ?? defaultMeetingSpeechWorkerEntry()
 
@@ -511,9 +618,70 @@ export function createMeetingSpeechPersistenceService(
       wipeInput()
       return Promise.reject(failure('CANCELLED'))
     }
-    if (queued) {
+    if (queued || admitting) {
       wipeInput()
       return Promise.reject(failure('QUEUE_FULL'))
+    }
+    if (admissionYields(operation, input) && transferFields.length === 0) {
+      const ticket = ++admissionTicket
+      admitting = true
+      const generationAtAdmission = generation
+      return (async (): Promise<T> => {
+        let request: MeetingSpeechRequest | undefined
+        let submittedAt = 0
+        let snapshotMs = 0
+        try {
+          const admissionStartedAt = performance.now()
+          const inputBytes = await estimatedBytesOffLoop(input, policy.maxInputBytes, policy.limits)
+          reportTiming('admission-preflight', performance.now() - admissionStartedAt)
+          if (inputBytes > policy.maxInputBytes) return Promise.reject(failure('RESOURCE_LIMIT'))
+          if (disposed || generation !== generationAtAdmission || !isOwnerCurrent())
+            return Promise.reject(failure('CANCELLED'))
+          if (queued) return Promise.reject(failure('QUEUE_FULL'))
+          submittedAt = performance.now()
+          const snapshotStartedAt = performance.now()
+          const inputSnapshot = (await cloneOffLoop(input)) as MeetingSpeechRequest['input']
+          snapshotMs = performance.now() - snapshotStartedAt
+          const snapshotBytes = await estimatedBytesOffLoop(inputSnapshot, policy.maxInputBytes, policy.limits)
+          if (snapshotBytes > policy.maxInputBytes) return Promise.reject(failure('RESOURCE_LIMIT'))
+          if (disposed || generation !== generationAtAdmission || !isOwnerCurrent())
+            return Promise.reject(failure('CANCELLED'))
+          if (queued) return Promise.reject(failure('QUEUE_FULL'))
+          request = {
+            protocol: 1,
+            id: ++nextId,
+            generation,
+            operation,
+            policy,
+            input: inputSnapshot
+          }
+        } catch {
+          return Promise.reject(failure('RESOURCE_LIMIT'))
+        } finally {
+          if (admissionTicket === ticket) admitting = false
+        }
+        if (!request) return Promise.reject(failure('RESOURCE_LIMIT'))
+        const admitted = request
+        return await new Promise<T>((resolve, reject) => {
+          const pending: Pending = {
+            request: admitted,
+            transfers: [],
+            resolve: resolve as (value: unknown) => void,
+            reject,
+            timer: undefined,
+            settled: false,
+            submittedAt,
+            snapshotMs,
+            dispatchedAt: undefined,
+            queueWaitMs: 0
+          }
+          if (active) queued = pending
+          else {
+            queued = pending
+            dispatchQueued()
+          }
+        })
+      })()
     }
     const admissionStartedAt = performance.now()
     let inputBytes: number
