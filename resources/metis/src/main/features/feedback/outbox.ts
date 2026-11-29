@@ -44,10 +44,10 @@ export interface FeedbackOutbox {
   pending(id: string): Promise<boolean>
 }
 
-function classify(result: FeedbackSendAttempt): 'sent' | 'drop' | 'retry' | 'wait' {
-  if (result.ok) return 'sent'
+export function classifyFeedbackSend(result: FeedbackSendAttempt): 'sent' | 'drop' | 'retry' | 'wait' {
   if (result.revoked) return 'drop'
   if (result.unenrolled) return 'wait'
+  if (result.ok) return 'sent'
   if (result.network || result.status === undefined) return 'retry'
   const status = result.status
   if (status === 404 || status === 408 || status === 429 || status >= 500) return 'retry'
@@ -168,7 +168,7 @@ export function createFeedbackOutbox(opts: {
         } catch {
           result = { ok: false, network: true }
         }
-        const outcome = classify(result)
+        const outcome = classifyFeedbackSend(result)
         if (outcome === 'sent') {
           sent.push(id)
           await remove(id)
