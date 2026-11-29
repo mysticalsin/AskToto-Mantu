@@ -174,13 +174,43 @@ export function isOverlapSpeakerLabel(name: string | undefined | null): boolean 
   return name.trim().toLowerCase() === OVERLAP_SPEAKER_LABEL.toLowerCase()
 }
 
+/** Shown while the embedding model is still loading. A later label may replace it. */
+export const SPEAKER_SEPARATION_WARMING = 'Speaker separation is warming up'
+/** Shown when speaker identification is on and this window produced no voice label. */
+export const SPEAKER_SEPARATION_UNAVAILABLE = 'Speaker separation unavailable'
+
+export function isSpeakerSeparationNotice(name: string | undefined | null): boolean {
+  const text = name?.trim()
+  return text === SPEAKER_SEPARATION_WARMING || text === SPEAKER_SEPARATION_UNAVAILABLE
+}
+
 /**
  * Whether a live line name is still unresolved and may be upgraded by voiceprint / embed.
  * Confirmed person names must never be overwritten; session/unknown placeholders may.
  */
 export function canUpgradeSpeakerLabel(name: string | undefined | null): boolean {
   if (!name?.trim()) return true
+  if (isSpeakerSeparationNotice(name)) return true
   return isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name)
+}
+
+function labelText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** Visible name for one system-audio window. Roster display wins over the cluster key. */
+export function systemSpeakerFeed(
+  label: { name?: string; displayName?: string } | null,
+  timedOut: boolean
+): { kind: 'name'; name: string } | { kind: 'notice'; name: string; separation: 'warming' | 'unavailable' } {
+  const roster = labelText(label?.displayName)
+  const cluster = labelText(label?.name)
+  const rosterName = roster && !isSpeakerSeparationNotice(roster) ? roster : ''
+  const clusterName = cluster && !isSpeakerSeparationNotice(cluster) ? cluster : ''
+  const visible = rosterName || clusterName
+  if (visible) return { kind: 'name', name: visible }
+  if (timedOut) return { kind: 'notice', name: SPEAKER_SEPARATION_WARMING, separation: 'warming' }
+  return { kind: 'notice', name: SPEAKER_SEPARATION_UNAVAILABLE, separation: 'unavailable' }
 }
 
 /**

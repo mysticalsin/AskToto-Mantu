@@ -23,6 +23,7 @@ import {
 import { DROPPED_MSG, LOADING_DROPPED_MSG, captureStartFailureMessage, missingSideCapture } from './listen-notes'
 import { noteAfterCapture, whisperFallbackGate } from './listen-engine-fallback'
 import { feedParakeetWindow, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
+import { followWarmingSpeaker } from './listen-speaker-follow-up'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
 import {
@@ -74,6 +75,35 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     { current: ((input: BrokerStartInput) => Promise<boolean>) | null }
   const getAsrBundled = (): Promise<boolean> => getHost().getAsrBundled()
   const sessionEpochRef = getHost().sessionEpochRef
+  const retainedLabel = (
+    value: unknown
+  ): Promise<{ name?: string; displayName?: string; echo?: boolean } | null> | null => {
+    if (!value || typeof value !== 'object' || !('pending' in value)) return null
+    const pending = (value as { pending?: unknown }).pending
+    if (!pending || typeof (pending as { then?: unknown }).then !== 'function') return null
+    return pending as Promise<{ name?: string; displayName?: string; echo?: boolean } | null>
+  }
+  const settleWarming = (
+    job: LiveAudioWindow,
+    jobEpoch: number,
+    committedAt: number | null,
+    speakerName: string | undefined,
+    echoed = false,
+    pending: Promise<{ name?: string; displayName?: string; echo?: boolean } | null> | null = null
+  ): void => {
+    followWarmingSpeaker({
+      name: speakerName,
+      committedAt,
+      partial: !!job.partial,
+      echo: echoed,
+      speaker: job.speaker,
+      epoch: jobEpoch,
+      currentEpoch: () => sessionEpochRef.current,
+      pending: pending ?? Promise.resolve(null),
+      attach: (name) => getHost().attachSpeakerName?.(committedAt, name),
+      drop: () => getHost().dropCommittedLine?.(committedAt)
+    })
+  }
   type ListenView = {
     phase: MeetingPhase
     admitted: boolean
@@ -285,8 +315,10 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           const speakerName = typeof res === 'string' ? undefined : res.name
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
-          if (typeof res !== 'string' && res.echo === true) dropProvisionalSpeaker(job.speaker)
-          if (text !== '') commitLine(text, job.speaker, speakerName, !!job.partial)
+          const echoed = typeof res !== 'string' && res.echo === true
+          if (echoed) dropProvisionalSpeaker(job.speaker)
+          const committedAt = text !== '' ? commitLine(text, job.speaker, speakerName, !!job.partial) : null
+          settleWarming(job, jobEpoch, committedAt, speakerName, echoed, retainedLabel(res))
         })
         .finally(() => {
           if (sessionEpochRef.current !== jobEpoch) return // a replacement session owns busy/placeholder/queue
@@ -325,7 +357,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
             }
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const echoed = typeof res !== 'string' && res.echo === true
+            const committedAt = commitLine(text, job.speaker, speakerName, !!job.partial)
+            settleWarming(job, jobEpoch, committedAt, speakerName, echoed, retainedLabel(res))
           }
         })
         .catch((err) => {
