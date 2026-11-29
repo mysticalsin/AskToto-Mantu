@@ -227,8 +227,11 @@ describe('actual declared speech persistence resource measurements', () => {
       configureMeetingSpeechPersistence(service)
       await yieldImmediate()
       const before = process.memoryUsage()
+      const phaseMax: string[] = []
+      const mark = (name: string): void => phaseMax.push(`${name}=${(delay.max / 1e6).toFixed(1)}`)
       const fixtureStart = performance.now()
       const input = await workload()
+      mark('fixture')
       const fixtureMs = performance.now() - fixtureStart
       expect(input.lines).toHaveLength(manifest.records)
       expect(input.lines.reduce((count, line) => count + (line.speech?.words?.length ?? 0), 0)).toBe(manifest.words)
@@ -236,20 +239,26 @@ describe('actual declared speech persistence resource measurements', () => {
       expect(textBytes).toBe(manifest.textBytes)
       const codecStart = performance.now()
       const encoded = await renderMeetingTranscriptAsync(input.lines)
+      mark('render')
       const codecMs = performance.now() - codecStart
       const saveStart = performance.now()
       const file = await saveMeeting(settings, input)
+      mark('save')
       const saveMs = performance.now() - saveStart
       const raw = await readFile(file)
+      mark('read')
       const decryptStart = performance.now()
       const decodedDocument = await decodeSavedMeetingAsync(raw, false, file)
+      mark('decode')
       expect(decodedDocument.ok).toBe(true)
       const internalDocument = decodedDocument.ok ? decodedDocument.text : ''
       const publicReopen = await readSavedMeeting(folder, basename(file))
+      mark('reopen')
       expect(publicReopen).toContain('## Full transcript')
       const decryptReadMs = performance.now() - decryptStart
       const recallStart = performance.now()
       const recalled = await recallRead(basename(file))
+      mark('recall')
       const recallMs = performance.now() - recallStart
       expect(recalled.ok).toBe(true)
       expect(recalled.lines).toBeTruthy()
@@ -257,6 +266,7 @@ describe('actual declared speech persistence resource measurements', () => {
       expect(recalled.speechProvenance).toBe('valid')
       const draftStart = performance.now()
       await saveDraftTranscript(settings, input)
+      mark('draft-save')
       const draftSaveMs = performance.now() - draftStart
       const draftNames = readdirSync(folder).filter((name) =>
         /^\.autosave-draft-\d{4}-\d{2}-\d{2}_\d{6}-\d{3}\.md$/.test(name)
@@ -266,14 +276,17 @@ describe('actual declared speech persistence resource measurements', () => {
       const draftRaw = await readFile(draftFile)
       const draftReadStart = performance.now()
       const decodedDraft = await decodeSavedMeetingAsync(draftRaw, false, draftFile)
+      mark('draft-decode')
       expect(decodedDraft.ok).toBe(true)
       const draftDocument = decodedDraft.ok ? decodedDraft.text : ''
       const draftReadMs = performance.now() - draftReadStart
       const draftDecodeStart = performance.now()
       const draftDecoded = await decodeStoredMeetingSpeechAsync(draftDocument)
+      mark('draft-speech')
       const draftDecodeMs = performance.now() - draftDecodeStart
       expect(draftDecoded.ok && draftDecoded.status).toBe('valid')
       if (draftDecoded.ok && draftDecoded.status === 'valid') await sameLines(draftDecoded.lines, input.lines)
+      mark('compare')
       await yieldImmediate()
       const after = process.memoryUsage()
       const payloadMarker = '<!-- metis-speech-provenance:v1 -->\n'
@@ -301,6 +314,7 @@ describe('actual declared speech persistence resource measurements', () => {
         draftReadMs,
         draftDecodeMs,
         draftDocumentBytes: await measuredBytes(draftDocument),
+        eventLoopPhases: phaseMax.join(' '),
         draftStoredBytes: draftRaw.length,
         rssBefore: before.rss,
         rssAfter: after.rss,
@@ -322,8 +336,10 @@ describe('actual declared speech persistence resource measurements', () => {
         eventLoopMaxMs: delay.max / 1e6,
         eventLoopP99Ms: delay.percentile(99) / 1e6
       }
+      mark('bytes')
       // G07 budget. The measured max on the baseline run is about 1.5s; this fails until the
       // codec, draft save, decode and recall leave the event loop. Codec bytes must stay identical.
+      console.log('event-loop phases', phaseMax.join(' '))
       expect(metrics.eventLoopMaxMs).toBeLessThanOrEqual(15)
       expect(
         Object.values(metrics)
