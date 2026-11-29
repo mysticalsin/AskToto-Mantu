@@ -5,6 +5,7 @@
  * gate; the list request is traced through the History tracer the caller owns (see history-trace-ipc.ts).
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { withheldRecallSearch } from '@shared/coach-recall'
 import { IPC } from '@shared/ipc'
 import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import { auditLog } from '../logger'
@@ -34,7 +35,7 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   })
   ipcMain.handle(IPC.recallSearch, (e, q: string) => {
     assertMainWindow(e)
-    return requireAuth() ? searchMeetingsLatest(String(q ?? '')) : { hits: [], total: 0 }
+    return requireAuth() ? searchMeetingsLatest(String(q ?? '')) : withheldRecallSearch()
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)

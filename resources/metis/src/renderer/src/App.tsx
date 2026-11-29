@@ -45,6 +45,7 @@ import { useAirClickThrough } from './lib/air-click-through'
 import { useWindowDrag } from './lib/window-drag'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
+import { subscribeCoachPartition } from './lib/coach-partition'
 import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
 import { createLatestGate } from './lib/latest-request'
 import { useBrainEntityNames } from './lib/entity-names'
@@ -338,10 +339,9 @@ export function App(): JSX.Element {
   const [focusSignal, setFocusSignal] = useState(0)
   // A past meeting opened from History → shown read-only in Review (recap + transcript + Resume).
   const [pastMeeting, setPastMeeting] = useState<PastMeeting | null>(null)
-  // Surfaced when opening a past meeting fails (recallRead ok:false — unreadable/undecrypted file). Every
-  // open path (History row, Settings' Mantu Intelligence list, Review's own Recent-meetings/Related panel)
-  // funnels through openPastMeeting, so a single piece of state here covers all of them. Cleared at the
-  // start of every open attempt so a stale banner never survives a subsequent success.
+  useEffect(() => subscribeCoachPartition(() => setPastMeeting(null)), [])
+  // Opening a past meeting failed (recallRead ok:false). Every open path funnels through openPastMeeting.
+  // Cleared at the start of every attempt so a stale banner never survives a later success.
   const [openMeetingError, setOpenMeetingError] = useState<string | null>(null)
   // PLAN.md P2.2b #2: set when startListen refused because this seat's Operator entitlements don't
   // include Listen (or Operator hasn't confirmed the seat yet, or the grace window lapsed).

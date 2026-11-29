@@ -724,6 +724,8 @@ import { registerRecallIpc } from './ipc/recall-ipc'
 import { createExportService } from './features/export/export-service'
 import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
 import { registerHistoryIpc } from './ipc/history-ipc'
+import { registerSignedOutProfileIpc } from './ipc/signed-out-profile-ipc'
+import { revokeCoachSurface } from './ipc/coach-edge-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
 import { RecoveredDraftCount } from './recovered-draft-count'
@@ -767,7 +769,7 @@ import {
   authSessionGeneration,
   setSessionClearedHandler,
   resetSpeechAuthProfile,
-  completeSpeechAuthProfileReset,
+  completeSpeechAuthProfileReset, authProfileBoundary,
   ssoBootstrapAllowed
 } from './auth'
 import { handoffAfterSignIn } from './auth-sign-in-handoff'
@@ -4766,16 +4768,10 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   audit: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
 })
 
-/**
- * The ONE place that reconciles background screen preprocessing with reality. Call it from every event
- * that can change canRun(): boot, a settings write, sign-in, session clear, the local-model download
- * landing, and the onboarding permission request (on macOS the Screen Recording grant is part of
- * eligibility — MQA-209). Safe to call repeatedly — it's a no-op when the running state already matches.
- *
- * Auth is not re-checked here: it is a dep of the engine's own eligibility (screen-preprocess.ts), so the
- * lifecycle and the `backgroundScreenReady` flag Settings renders read one expression instead of two that
- * drifted apart (MQA-178/MQA-179).
- */
+/** Reconcile background screen preprocessing with canRun() on boot, settings, sign-in, session clear,
+ *  model download, and the macOS Screen Recording grant (MQA-209). Repeat calls no-op when the running
+ *  state matches. Auth stays in screen-preprocess.ts so lifecycle and backgroundScreenReady cannot drift
+ *  (MQA-178/MQA-179). */
 function refreshScreenPreprocess(): void {
   screenObservation.reconcile() // Private View and the Screen Recording grant, before the engine re-reads them
   screenPreprocess.refresh()
@@ -4788,6 +4784,7 @@ function revokePrivilegedSurface(): void {
   refreshScreenPreprocess() // stops the watcher child, the 6s tick and the cached description
   invalidateCloudSttOwner() // closes authenticated live-speech sockets and invalidates their callbacks
   closeIntelligenceWindow() // account-scoped state belongs to the session being cleared or replaced
+  revokeCoachSurface() // coach window and its session; no coach IPC until the next sign-in
   abortAllAskStreams(streams) // askCancel is auth-gated, so a running answer would outlive the sign-out
   reconcileMemoryAccess() // G19: the owner's memory partition ends with the session
   credentialLifecycle.onSessionCleared() // G20: the inventory's sign-out cleanup, on every way a session ends
@@ -6108,9 +6105,12 @@ function registerIpc(): void {
     }
     return activateMemberLicense(parsed.data.licenseKey)
   })
-  ipcMain.handle(IPC.memberLicenseDeactivate, (e) => {
-    assertMainWindow(e)
-    return deactivateMemberLicense()
+  // Licence deactivate is gated on the profile boundary before any cache delete.
+  registerSignedOutProfileIpc({
+    ipcMain, assertMainWindow, requireAuth,
+    signedIn: () => authStatus().signedIn,
+    profileBoundary: authProfileBoundary,
+    deactivateMemberLicense, memberLicenseStatus
   })
   ipcMain.handle(IPC.memberLicenseStatus, (e) => {
     assertMainWindow(e)

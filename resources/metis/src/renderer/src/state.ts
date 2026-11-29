@@ -21,7 +21,9 @@ import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate
 import { buildAskStart } from './lib/ask-start'
 import { getActiveMode } from './lib/active-mode'
 import type { AnswerState, AskRequest } from './lib/ask-types'
+import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
 export { useQuietRelease } from './lib/quiet-release'
+export { applyCoachSignOut } from './coach/apply-sign-out'
 
 export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
@@ -498,6 +500,8 @@ export function useAsk(): {
     updateAnswer(() => null)
     if (id) void window.toto.cancel(id)
   }, [resetBuffer, updateAnswer])
+
+  useEffect(() => subscribeCoachPartition(() => { clear(); notifyCoachPartition() }), [clear])
 
   // Replay the last request EXACTLY (same mode + screenshot + prompt) so retrying a vision answer re-sends
   // the image instead of silently re-asking text-only and getting a blind "I can't see your screen" answer.
