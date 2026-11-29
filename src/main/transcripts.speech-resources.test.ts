@@ -242,7 +242,7 @@ interface ApplicationTurns {
  */
 function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
   const gaps: { start: number; end: number }[] = []
-  const gcEntries: PerformanceEntry[] = []
+  const gcEntries: { startTime: number; duration: number }[] = []
   let unstoredMax = 0
   let watching = true
   let stopped = false
@@ -365,7 +365,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
           sequence: 1,
           segment: {
             stream: { generation: 2, track: 'system' as const, epoch: 1 },
-            engine: 'deepgram-nova3',
+            engine: 'deepgram-nova3' as const,
             index: 1,
             revision: 1,
             final: true,
