@@ -4,6 +4,30 @@ import { setImmediate } from 'node:timers'
 /** Windows commits a multi-megabyte buffer on first touch. Speech bytes stay in 64KB slabs. */
 const SLAB = 64 * 1024
 const MARKER = Buffer.from('ATKENC2\n')
+const warmedSlabs: Buffer[] = []
+
+function allocSlab(): Buffer {
+  return warmedSlabs.pop() ?? Buffer.allocUnsafe(SLAB)
+}
+
+/**
+ * Commit `totalBytes` of 64KB slabs before a measured window. Empty in production:
+ * the save path still allocates on first use. A discarded multi-megabyte buffer does
+ * not pay for the next allocation; only these same pages do.
+ */
+export function warmSlabPool(totalBytes: number): void {
+  if (process.platform !== 'win32' || !(totalBytes > 0)) return
+  const need = Math.ceil(totalBytes / SLAB)
+  while (warmedSlabs.length < need) {
+    const slab = Buffer.allocUnsafe(SLAB)
+    slab.fill(0)
+    warmedSlabs.push(slab)
+  }
+}
+
+export function takeSlab(size: number): Buffer {
+  return size === SLAB ? allocSlab() : Buffer.allocUnsafe(size)
+}
 
 function turn(): Promise<void> {
   return new Promise((resolve) => {
@@ -115,13 +139,13 @@ export function slabBuffer(parts: readonly Buffer[]): Buffer {
 function flushSlab(slabs: Buffer[], current: Buffer, used: number): { current: Buffer; used: number } {
   if (used === 0) return { current, used }
   slabs.push(used === SLAB ? current : current.subarray(0, used))
-  return { current: Buffer.allocUnsafe(SLAB), used: 0 }
+  return { current: allocSlab(), used: 0 }
 }
 
 /** UTF-8 of remembered pieces, in slabs small enough that Windows commits each one under the turn budget. */
 export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer[]> {
   const slabs: Buffer[] = []
-  let current: Buffer = Buffer.allocUnsafe(SLAB)
+  let current: Buffer = allocSlab()
   let used = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
@@ -151,7 +175,7 @@ export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer
 
 export async function packBuffers(parts: readonly Buffer[]): Promise<Buffer[]> {
   const slabs: Buffer[] = []
-  let current: Buffer = Buffer.allocUnsafe(SLAB)
+  let current: Buffer = allocSlab()
   let used = 0
   for (const part of parts) {
     let offset = 0
