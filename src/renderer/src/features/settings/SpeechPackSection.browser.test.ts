@@ -411,26 +411,22 @@ describe('SpeechPackSection browser behavior', () => {
   }
 
   // A wedged Chrome close must not burn the hook timeout. An already-dead target is closed.
+  // Playwright's Browser has no process() (that method is on BrowserServer); calling it
+  // failed afterAll after every assertion had already passed.
   const closeBrowser = async (target: Browser | undefined): Promise<void> => {
     if (!target?.isConnected()) return
-    const proc = target.process()
-    let killed = false
+    let gaveUp = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const closing = target.close().then(
       () => undefined,
       (error: unknown) => {
-        if (killed || closedTarget(error) || !target.isConnected()) return
+        if (gaveUp || closedTarget(error) || !target.isConnected()) return
         throw error
       }
     )
     const force = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
-        killed = true
-        try {
-          proc?.kill('SIGKILL')
-        } catch {
-          // The browser process already exited.
-        }
+        gaveUp = true
         resolve()
       }, 5_000)
     })
