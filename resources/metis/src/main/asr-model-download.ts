@@ -199,6 +199,7 @@ async function downloadOne(
   onChunk: (n: number) => void,
   parent?: AbortSignal
 ): Promise<void> {
+  parent?.throwIfAborted()
   mkdirSync(dirname(dest), { recursive: true })
   // The ticket keeps a removed transfer from deleting the partial a newer transfer is writing.
   const partial = `${dest}.${transfer}.partial`
@@ -423,13 +424,24 @@ async function run(spec: AsrModelSpec): Promise<boolean> {
   return true
 }
 
-/** Remove the fetched model. Frees 1.61 GB and returns imports to the bundled floor. */
-export function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): void {
+/**
+ * Remove the fetched model. Frees 1.61 GB and returns imports to the bundled floor.
+ * The generation bump and directory delete happen before this returns, so a successor can start.
+ * The returned promise settles only after the aborted transfer has finished, so it cannot commit later.
+ */
+export function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): Promise<void> {
   transfer += 1
   stopDownload?.abort()
   stopDownload = null
+  const pending = inFlight
   inFlight = null
   const dir = asrModelDir(spec)
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
   state = IDLE
+  return pending
+    ? pending.then(
+        () => undefined,
+        () => undefined
+      )
+    : Promise.resolve()
 }

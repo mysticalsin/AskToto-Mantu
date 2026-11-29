@@ -66,6 +66,7 @@ export interface AskControllerDeps {
   setFocusSignal: Dispatch<SetStateAction<number>>
   openSettings: (tab?: OpenTab, notice?: string) => void
   setOperatorGateNotice: Dispatch<SetStateAction<string | null>>
+  ownerKey: string | null
 }
 
 export function useAskController(deps: AskControllerDeps) {
@@ -73,7 +74,7 @@ export function useAskController(deps: AskControllerDeps) {
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
     setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
-    setFocusSignal, openSettings, setOperatorGateNotice
+    setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
   } = deps
   const [showSpec, setShowSpec] = useState(false)
   const specWatermarkRef = useRef<{
@@ -124,7 +125,7 @@ export function useAskController(deps: AskControllerDeps) {
       copilotHistory: copilotHistoryRef,
       lastTurnAt: lastTurnAtRef,
       pendingUser: pendingUserRef,
-      persist: { mode, input, setInput }
+      persist: { mode, input, setInput, owner: ownerKey }
     })
 
   const focusedAnswerRef = useRef<string | null>(null)

@@ -76,6 +76,12 @@ export class SpeechCaptureGrantRegistry {
   private admittedContext: SpeechCaptureContext | null = null
   private finishOwner: FinishOwner | null = null
 
+  /**
+   * onArmedChange hears every real change of the arm bit, after that write has settled.
+   * A throw from it never fails the write.
+   */
+  constructor(private readonly onArmedChange?: (armed: boolean) => void) {}
+
   /** A new accepted Listen context invalidates pending, issued, and prior finishing facts. */
   acceptListenContext(context: SpeechCaptureContext): boolean {
     this.invalidateAll()
@@ -92,8 +98,10 @@ export class SpeechCaptureGrantRegistry {
 
   /** The renderer may clear arm after acquisition; only pending requests are ended by that transition. */
   setArmed(armed: boolean): void {
+    const wasArmed = this.armed
     this.armed = armed
     if (!armed) this.pending = null
+    this.reportArmed(wasArmed)
   }
 
   isArmed(): boolean {
@@ -216,11 +224,13 @@ export class SpeechCaptureGrantRegistry {
   /** Normal Stop blocks new starts and drops the fresh grant, while preserving only reserved final drains. */
   normalStop(context: SpeechCaptureContext): boolean {
     if (!validContext(context) || !sameContext(this.acceptedContext, context)) return false
+    const wasArmed = this.armed
     this.armed = false
     this.pending = null
     this.issuedContext = null
     this.admittedContext = null
     this.acceptedContext = null
+    this.reportArmed(wasArmed)
     return true
   }
 
@@ -238,11 +248,22 @@ export class SpeechCaptureGrantRegistry {
 
   /** Permission, navigation, renderer, identity, consent, or auth revocation clears every fact. */
   invalidateAll(): void {
+    const wasArmed = this.armed
     this.acceptedContext = null
     this.armed = false
     this.pending = null
     this.issuedContext = null
     this.admittedContext = null
     this.finishOwner = null
+    this.reportArmed(wasArmed)
+  }
+
+  private reportArmed(wasArmed: boolean): void {
+    if (this.armed === wasArmed) return
+    try {
+      this.onArmedChange?.(this.armed)
+    } catch {
+      // An observer cannot make a capture state change fail.
+    }
   }
 }

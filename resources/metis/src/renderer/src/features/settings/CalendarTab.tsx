@@ -20,10 +20,6 @@ import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
 // Calendar tab
 // ---------------------------------------------------------------------------
 
-// Last Outlook auth status fetched this session — reused on remount so revisiting the Calendar tab
-// shows the prior connection state instantly instead of flashing a loading spinner again.
-let lastOutlookAuthStatus: AuthStatus | null = null
-
 /**
  * Calendar tab: Microsoft / Outlook (Entra SSO) calendar connection plus the meeting notification toggle.
  */
@@ -37,7 +33,7 @@ export function CalendarTab({
   /** The app's full log-out (flushes a live meeting, then refreshes the sign-in gate). Without it, the bare IPC. */
   onSignOut?: () => void | Promise<void>
 }): JSX.Element {
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(lastOutlookAuthStatus)
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [outlookBusy, setOutlookBusy] = useState(false)
   const [outlookErr, setOutlookErr] = useState<string | null>(null)
   const [showOutlookSetup, setShowOutlookSetup] = useState(false)
@@ -55,7 +51,6 @@ export function CalendarTab({
       .then((v) => {
         if (!mountedRef.current) return
         setAuthStatus(v)
-        lastOutlookAuthStatus = v
       })
       .catch(() => {
         if (mountedRef.current) setAuthStatus(null)

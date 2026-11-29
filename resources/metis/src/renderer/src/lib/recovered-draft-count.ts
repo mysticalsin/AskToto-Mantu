@@ -14,8 +14,21 @@ export interface RecoveredDraftSnapshot {
   revision: number
 }
 
-export function recoveredDraftOwnerKey(signedIn: boolean | undefined, profileName: string | undefined): string {
-  return `${signedIn === true ? 'signed-in' : 'signed-out'}:${profileName ?? ''}`
+export function recoveredDraftOwnerKey(
+  signedIn: boolean | undefined,
+  profileName: string | undefined,
+  account = ''
+): string {
+  return `${signedIn === true ? 'signed-in' : 'signed-out'}:${profileName ?? ''}:${account}`
+}
+
+/** Null until both auth and settings have loaded, so a half-booted renderer cannot bind the previous owner. */
+export function rendererOwnerKey(
+  auth: { signedIn?: boolean; email?: string } | null | undefined,
+  settings: { profile?: { name?: string } } | null | undefined
+): string | null {
+  if (auth == null || settings == null) return null
+  return recoveredDraftOwnerKey(auth.signedIn, settings.profile?.name, auth.email ?? '')
 }
 
 export class RecoveredDraftCountGate {
@@ -41,18 +54,16 @@ export class RecoveredDraftCountGate {
 }
 
 /** Subscribes to pushed counts and queries the authenticated snapshot once per owner binding. */
-export function useRecoveredDraftCount(
-  signedIn: boolean | undefined,
-  profileName: string | undefined
-): [number, Dispatch<SetStateAction<number>>] {
+export function useRecoveredDraftCount(owner: string | null): [number, Dispatch<SetStateAction<number>>] {
   const [count, setCount] = useState(0)
   const gateRef = useRef<RecoveredDraftCountGate | null>(null)
   if (gateRef.current === null) gateRef.current = new RecoveredDraftCountGate()
 
   useEffect(() => {
+    if (owner === null) return
     let active = true
     const gate = gateRef.current as RecoveredDraftCountGate
-    if (gate.bindOwner(recoveredDraftOwnerKey(signedIn, profileName))) setCount(0)
+    if (gate.bindOwner(owner)) setCount(0)
     const acceptCount = (snapshot: RecoveredDraftSnapshot): void => {
       if (active && gate.accept(snapshot)) setCount(snapshot.count)
     }
@@ -65,7 +76,7 @@ export function useRecoveredDraftCount(
       active = false
       unsubscribe()
     }
-  }, [signedIn, profileName])
+  }, [owner])
 
   return [count, setCount]
 }
