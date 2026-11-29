@@ -4,14 +4,28 @@ import { setImmediate, setTimeout } from 'node:timers'
 const CHUNK = 8_192
 const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
+let chunkAt = 0
 
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
+  if (chunkAt !== 0) {
+    const spent = now - chunkAt
+    const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
+    if (stalls && spent > 15 && spent < 60 && stalls.length < 3) {
+      const at = (new Error().stack ?? '').split('\n').slice(2, 5).map((line) => line.trim()).join(' ')
+      stalls.push({ ms: Math.round(spent * 10) / 10, at: at.slice(0, 400) })
+    }
+  }
+  chunkAt = 0
+  const arm = (resolve: () => void): void => {
+    chunkAt = performance.now()
+    resolve()
+  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(resolve, 0))
+    return new Promise((resolve) => setTimeout(arm, 0, resolve))
   }
-  return new Promise((resolve) => setImmediate(resolve))
+  return new Promise((resolve) => setImmediate(arm, resolve))
 }
 
 function yieldNow(): Promise<void> {

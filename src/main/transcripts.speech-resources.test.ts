@@ -333,8 +333,10 @@ describe.skipIf(budgetChild)('speech budget process', () => {
   }, 200_000)
 })
 
-describe.skipIf(!budgetChild)('actual declared speech persistence resource measurements', () => {
+if (budgetChild) describe('actual declared speech persistence resource measurements', () => {
   it.each([false, true])('measures actual save/encryption/read without truncation, encrypted=%s', async (encrypted) => {
+    const stalls: { ms: number; at: string }[] = []
+    ;(globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls = stalls
     const folder = mkdtempSync(join(tmpdir(), 'metis-speech-resource-'))
     const delay = monitorEventLoopDelay({ resolution: 1 })
     let stopTurns: (() => Promise<ApplicationTurns>) | undefined
@@ -542,7 +544,8 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
         eventLoopMaxMs: applicationTurns.maxApplicationMs,
         eventLoopWallMaxMs: applicationTurns.maxWallMs,
         eventLoopGcMaxMs: applicationTurns.maxGcMs,
-        eventLoopP99Ms: delay.percentile(99) / 1e6
+        eventLoopP99Ms: delay.percentile(99) / 1e6,
+        stalls
       }
       // G07 budget. Application turns must stay within 15ms. The histogram also counts
       // stop-the-world GC, which a scavenge of this fixture exceeds on a loaded runner.
@@ -559,6 +562,7 @@ describe.skipIf(!budgetChild)('actual declared speech persistence resource measu
       if (report)
         writeFileSync(report, JSON.stringify({ schema: 2, workloadOnly: true, measurements }) + '\n', { mode: 0o600 })
     } finally {
+      delete (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
       await stopTurns?.()
       delay.disable()
       await rm(folder, { recursive: true, force: true })
