@@ -330,6 +330,53 @@ describe('coach edge window first show and display changes (F11)', () => {
     expect(created).toHaveLength(0)
   })
 
+  it('a transcript publish does not create or show the coach, including one that is already up', () => {
+    handler(overlayEvent, 'lines', { listening: true, lines: [{ text: 'a fictitious sentence' }] })
+    handler(overlayEvent, 'lines', null)
+    handler(overlayEvent, 'lines', {})
+    handler(overlayEvent, 'lines', { lines: [] })
+    expect(created).toHaveLength(0)
+    handler(overlayEvent, 'state', live)
+    const win = created[0]!
+    win.readyToShow()
+    const shows = win.events.filter((event) => event === 'show').length
+    handler(overlayEvent, 'lines', { listening: true, lines: [{ text: 'still fictitious' }] })
+    handler({ sender: { id: 9 } }, 'lines', { lines: [{ text: 'stranger' }] })
+    expect(created).toHaveLength(1)
+    expect(win.events.filter((event) => event === 'show').length).toBe(shows)
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.focus).not.toHaveBeenCalled()
+  })
+
+  it('a late close of a retired coach does not drop the live window', () => {
+    handler(overlayEvent, 'state', live)
+    const retired = created[0]!
+    const closed = retired.on.mock.calls.find(([event]) => event === 'closed')?.[1] as (() => void) | undefined
+    expect(closed).toEqual(expect.any(Function))
+    retired.destroyed = true
+    closed?.()
+    handler(overlayEvent, 'state', live)
+    expect(created).toHaveLength(2)
+    const liveWin = created[1]!
+    closed?.()
+    handler(overlayEvent, 'state', live)
+    expect(created).toHaveLength(2)
+    expect(liveWin.destroyed).toBe(false)
+  })
+
+  it('a second registration keeps a single click-through coach window', () => {
+    handler(overlayEvent, 'state', live)
+    const before = created.length
+    const ipcMain = { handle: vi.fn(), removeHandler: vi.fn() }
+    registerCoachEdgeIpc({ ipcMain: ipcMain as never, authorizeSender: authorize as never })
+    handler(overlayEvent, 'state', live)
+    expect(created).toHaveLength(before)
+    expect(ipcMain.removeHandler).toHaveBeenCalledWith(COACH_EDGE_IPC)
+    const win = created[0]!
+    expect(win.ignore[0]).toBe(true)
+    expect(win.forwarded).toBe(true)
+  })
+
   it('starts click-through and accepts the pointer only inside the coach chrome', () => {
     handler(overlayEvent, 'state', live)
     const win = created[0]!

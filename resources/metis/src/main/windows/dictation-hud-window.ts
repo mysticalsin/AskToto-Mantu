@@ -22,6 +22,7 @@ import {
   hudWindowSpec
 } from '../features/dictation-capture/hud-geometry'
 import { clampToDisplays } from '@shared/display-target'
+import { windowPolicy } from '@shared/window-layering'
 import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
 
@@ -133,7 +134,11 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       }
     })
     win = created
-    created.setAlwaysOnTop(true, HUD_ALWAYS_ON_TOP_LEVEL)
+    created.setAlwaysOnTop(
+      true,
+      HUD_ALWAYS_ON_TOP_LEVEL,
+      windowPolicy('dictation-hud').relativeLevel ?? 0
+    )
     created.setIgnoreMouseEvents(true)
     created.setFocusable(false)
     created.setContentProtection(true)

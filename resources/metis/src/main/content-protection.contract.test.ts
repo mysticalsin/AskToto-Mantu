@@ -283,6 +283,17 @@ describe('MQA-176 — contentProtectionOn() is the single decision, and it is ho
     expect(settingsGet).toContain('win?.setContentProtection(contentProtectionOn())')
     expect(settingsGet).toContain('syncIntelContentProtection()')
   })
+
+  it('BUG-H-T1131-002 — saving settings and a managed drift re-apply capture protection on the coach window', () => {
+    const settingsSet = sliceBetween(
+      indexSrc,
+      'ipcMain.handle(IPC.settingsSet',
+      'ipcMain.handle(IPC.settingsRecoverProfile'
+    )
+    const settingsGet = sliceBetween(indexSrc, 'ipcMain.handle(IPC.settingsGet', 'ipcMain.handle(IPC.permissionsGet')
+    expect(settingsSet).toContain('syncCoachContentProtection()')
+    expect(settingsGet).toContain('syncCoachContentProtection()')
+  })
 })
 
 // ── The dashboard: the window that is created LATER ───────────────────────────────────────────────
