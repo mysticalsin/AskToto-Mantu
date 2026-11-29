@@ -48,11 +48,6 @@ export function CalendarTab({
   // Guards state writes after unmount — signInOutlook awaits an unbounded OS-level OAuth flow, and the
   // user can switch to another Settings tab (unmounting this tab) before it resolves.
   const mountedRef = useRef(true)
-  useEffect(() => {
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   const refreshOutlook = (): void => {
     void window.toto
@@ -66,7 +61,15 @@ export function CalendarTab({
         if (mountedRef.current) setAuthStatus(null)
       })
   }
-  useEffect(refreshOutlook, [])
+  // Development mounts the page twice. The flag has to be true again on the second run, or the
+  // status read is dropped and this card stays on the loading mark.
+  useEffect(() => {
+    mountedRef.current = true
+    refreshOutlook()
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // Locked when an org admin manages any of the three Entra IDs — mirrors the disabled+ManagedChip
   // pattern used elsewhere (e.g. temperature/overlayOpacity) so this flow can't falsely claim success
