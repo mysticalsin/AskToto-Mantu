@@ -6,7 +6,13 @@ import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { escapeSpeechMarkers } from './speech-provenance'
 import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
 
-const yamlSafe = (text: string): string => text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
+/** YAML line breaks. Folding only LF left a lone CR, and never touched NEL (U+0085) or the
+ *  Unicode line/paragraph separators (U+2028, U+2029). CRLF is one break. */
+const YAML_LINE_BREAK = /\r\n|[\n\r\u0085\u2028\u2029]/g
+
+const foldYamlLineBreak = (text: string): string => text.replace(YAML_LINE_BREAK, ' ')
+
+const yamlSafe = (text: string): string => foldYamlLineBreak(text.replace(/\\/g, '\\\\').replace(/"/g, '\\"'))
 
 /** A duration plain scalar. Anything that is not a finite number is `0`, so a break
  *  in the value cannot open another YAML line. */
@@ -47,7 +53,11 @@ export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean
   if (summaryOnly || marks.length === 0) return ''
   const rows = marks.map((m) => {
     const time = new Date(m.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    const note = m.note.replace(/[\r\n]+/g, ' ').replace(/^#+\s*/, '').slice(0, MARK_NOTE_MAX).trim()
+    const note = m.note
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/^#+\s*/, '')
+      .slice(0, MARK_NOTE_MAX)
+      .trim()
     return note ? `- ${time}: ${note}` : `- ${time}`
   })
   return `## Marked moments\n\n${rows.join('\n')}\n\n`
@@ -74,6 +84,7 @@ export function buildMeetingSaveDocument(input: {
   const minutes = yamlDuration(durationMin)
   const measuredMs = measuredDurationMs(m.durationMs)
   const savedMode = classifyMeetingMode({ mode, title }).mode
+  const headingTitle = foldYamlLineBreak(title)
   const frontmatter = [
     '---',
     summaryOnly ? 'type: meeting-summary' : 'type: meeting-transcript',
@@ -82,7 +93,7 @@ export function buildMeetingSaveDocument(input: {
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
-    `participants: [${participants.join(', ')}]`,
+    `participants: [${participants.map(yamlSafe).join(', ')}]`,
     `duration_min: ${minutes}`,
     ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
     ...offsetFrontmatter(summaryOnly ? [] : m.lines),
@@ -99,7 +110,7 @@ export function buildMeetingSaveDocument(input: {
   const recap = m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap
   return (
     frontmatter +
-    `# ${title}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${minutes} min · Métis_\n\n` +
+    `# ${headingTitle}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${minutes} min · Métis_\n\n` +
     (recap ? `## Notes & follow-ups\n\n${recap}\n\n` : '') +
     marksSection(input.marks ?? [], summaryOnly) +
     (summaryOnly
