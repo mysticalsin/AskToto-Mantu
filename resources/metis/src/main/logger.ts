@@ -561,9 +561,9 @@ export type AuditDetail<E extends AuditEvent> = E extends ObservabilityEvent
   : Record<string, unknown>
 export type AuditSink = typeof auditLog
 
-// Lazy actor resolver — set once by the main process (wired to authStatus().email) so every audit
-// record can carry the signed-in identity without logger.ts importing auth.ts (which would be
-// circular: auth.ts already imports mainLog/auditLog from here).
+// Lazy actor resolver — set once by the main process so every audit record can carry a stable
+// non-reversible id without logger.ts importing auth.ts (which would be circular: auth.ts already
+// imports mainLog/auditLog from here). The resolver must not return a raw email address.
 let actorResolver: (() => string | undefined) | null = null
 
 /** Register how to resolve the current actor's identity for audit records. Call once at startup. */

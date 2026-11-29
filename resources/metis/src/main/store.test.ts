@@ -32,7 +32,7 @@ import {
   adminManagedContent,
   managedPolicyAuthority
 } from './store'
-import { decryptSecret } from './secrets'
+import { decryptSecret, resetSecretKeyCache } from './secrets'
 import * as winSecurity from './win-security'
 import {
   getPublishedSettingsObservation,
@@ -589,7 +589,7 @@ describe('store', () => {
     try {
       const keyFile = join(userData, 'key-minimax.bin')
       writeFileSync(keyFile, Buffer.from('plain:sk-legacy-0001'))
-
+      resetSecretKeyCache()
       // First read returns the plaintext...
       expect(getApiKey('minimax')).toBe('sk-legacy-0001')
       // ...and the file on disk is no longer the legacy plaintext marker, nor readable plaintext.

@@ -72,7 +72,6 @@ import {
   readManagedPolicyAuthorityFile,
   readTrustedAdminManaged,
   readTrustedAdminManagedBytes,
-  trustedAdminManagedPath,
   WINDOWS_POWERSHELL,
   resetAclMemoForTests,
   type AclProbe
@@ -275,10 +274,9 @@ describe('evaluateAclTrust — the Windows managed-config trust decision', () =>
 })
 
 describe('isAdminManagedTrusted / trustedAdminManagedPath — platform gate', () => {
-  it('always trusts off-win32 (root-owned dirs enforce it) and returns the real path', () => {
+  it('does not trust an absent policy file off win32', () => {
     setPlatform('darwin')
-    expect(isAdminManagedTrusted('/Library/Application Support/Métis/managed-config.json')).toBe(true)
-    expect(trustedAdminManagedPath()).toBe('/Library/Application Support/Métis/managed-config.json')
+    expect(isAdminManagedTrusted(join(tmpdir(), `missing-policy-${process.pid}.json`))).toBe(false)
   })
 
   it('does NOT trust an ABSENT win32 policy file (closes the stat→read TOCTOU)', () => {
@@ -301,11 +299,15 @@ describe('readTrustedAdminManaged — content read tied to the trust decision', 
     }
   })
 
-  it('off-win32: reads the real file content straight through (root-owned dir already enforces trust)', () => {
+  it('off-win32: refuses a file that is not a root-owned non-writable policy', () => {
     setPlatform('darwin')
     mkdirSync(tmpDir, { recursive: true })
-    writeFileSync(file, JSON.stringify({ requireAuth: true }))
-    expect(readTrustedAdminManaged(file)).toBe(JSON.stringify({ requireAuth: true }))
+    writeFileSync(file, JSON.stringify({ requireAuth: true }), { mode: 0o644 })
+    if (statSync(file).uid === 0) {
+      expect(readTrustedAdminManaged(file)).toBe(JSON.stringify({ requireAuth: true }))
+    } else {
+      expect(readTrustedAdminManaged(file)).toBeNull()
+    }
   })
 
   it('off-win32: returns null for an absent file', () => {
@@ -336,8 +338,9 @@ describe('readTrustedAdminManagedBytes — bounded raw bytes from one trusted fi
     const invalidUtf8 = Buffer.from([0x7b, 0xff, 0x7d])
     writeFileSync(file, invalidUtf8)
 
-    const bytes = await readTrustedAdminManagedBytes(file)
-    expect(bytes).toEqual(invalidUtf8)
+    const read = await readManagedPolicyAuthorityFile(file, 1_048_576, false)
+    expect(read).toEqual({ status: 'present', bytes: invalidUtf8 })
+    if (statSync(file).uid !== 0) await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
   })
 
   it('refuses a path replaced after inspection, even when the held descriptor remains readable', async () => {

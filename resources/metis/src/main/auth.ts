@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { AccountInfo, ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
+import { auditSubjectId, redactedSignInDenial } from './auth-audit-id'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
@@ -78,7 +79,7 @@ function readUserManagedRaw(): string | null {
   }
 }
 
-/** Admin azure occupies the slot. Keychain and Settings apply only when it claims none. */
+/** Env, then a usable admin triple, then Keychain, then Settings, then sticky LKG. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
@@ -142,7 +143,7 @@ function lkgConfigPath(): string {
   return join(app.getPath('userData'), 'auth-lkg-config.json')
 }
 
-function writeLkgConfig(config: AzureConfig): void {
+function writeLkgConfig(config: AzureConfig): boolean {
   try {
     writeFileSync(
       lkgConfigPath(),
@@ -154,8 +155,14 @@ function writeLkgConfig(config: AzureConfig): void {
       { mode: 0o600 }
     )
   } catch {
-    /* best-effort: without it, recovery just falls back to Settings/managed config */
+    return false
   }
+  const readBack = readLkgConfig()
+  return (
+    readBack.clientId === config.clientId &&
+    readBack.tenantId === config.tenantId &&
+    readBack.allowedDomain === config.allowedDomain
+  )
 }
 
 function readLkgConfig(): Partial<AzureConfig> {
@@ -374,7 +381,7 @@ export function signInBackoffRemainingMs(now = Date.now()): number {
   return signInBackoff.remainingMs(now)
 }
 
-setAuditActor(() => session?.email) // live session, or none, at the time each audit line is written
+setAuditActor(() => auditSubjectId(session?.email)) // hash only; the raw address never enters the audit
 const REVALIDATE_INTERVAL_MS = 30 * 60 * 1000 // 30 min
 let revalidationTimer: ReturnType<typeof setInterval> | null = null
 let revalidationKick: ReturnType<typeof setTimeout> | null = null
@@ -748,17 +755,13 @@ export async function signIn(): Promise<SignInResult> {
     // Env and Keychain ids stay out of the audit (the user-facing string is unchanged).
     if (!tenantMatches(tid, cfg.tenantId)) {
       await purgeRejected()
-      auditLog('auth.denied', {
-        domain: cfg.allowedDomain,
-        attemptedEmail: email,
-        attemptedTenant: tid,
-        ...(lkgWriteAllowed(ranked.source) ? { expectedTenant: cfg.tenantId } : {})
-      })
+      const expected = lkgWriteAllowed(ranked.source) ? cfg.tenantId : undefined
+      auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid, expected))
       return { ok: false, configured: true, error: 'That account is outside your organization.' }
     }
     if (!emailOnAllowedDomain(email, cfg.allowedDomain)) {
       await purgeRejected()
-      auditLog('auth.denied', { domain: cfg.allowedDomain, attemptedEmail: email, attemptedTenant: tid })
+      auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid))
       return { ok: false, configured: true, error: `Use your @${cfg.allowedDomain} account.` }
     }
 
@@ -771,10 +774,7 @@ export async function signIn(): Promise<SignInResult> {
     })
     // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
     await removeOtherAccounts(pca, result.account ?? null)
-    // LKG before sticky when this source cannot be re-read. Env and Keychain stay out of the file.
-    // The file is written first so a crash cannot leave sticky set with nothing to sign in against.
-    if (lkgWriteAllowed(ranked.source)) writeLkgConfig(cfg)
-    writeStickyConfigured()
+    if (!lkgWriteAllowed(ranked.source) || writeLkgConfig(cfg)) writeStickyConfigured()
     auditLog('auth.signin', { domain: cfg.allowedDomain })
     signInBackoff.recordSignInSuccess()
     return { ok: true, configured: true, email }
