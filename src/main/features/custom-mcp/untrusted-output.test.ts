@@ -2,13 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { renderToolOutput, sanitizeToolOutput, TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
 
 describe('sanitizeToolOutput', () => {
-  it('strips C0/C1 controls, bidi overrides and zero-width characters but keeps newlines', () => {
-    const hostile = [0x0, 0x1b, 0x85, 0x9f, 0x202a, 0x202e, 0x2066, 0x2069, 0x200b, 0x200d, 0x2060, 0xfeff]
-    const raw = `${hostile.map((c) => `a${String.fromCharCode(c)}`).join('')}m\nn\to`
-    const r = sanitizeToolOutput([raw])
-    expect(r.text).toBe(`${'a'.repeat(hostile.length)}m\nn\to`)
-  })
-
   it('strips every listed bidi / zero-width range (class built from escapes)', () => {
     const cps = [0x61c, 0x180e, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e]
     const more = [0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff]

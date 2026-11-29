@@ -1,9 +1,9 @@
-// WP14 sandbox acceptance — CPU/RSS sampling of the app process tree. Ownership, classification and the one-core CPU
-// formula come from scripts/qa/census (structural ownership: main, its descendants, residents of the install root; never by
-// process name). The per-sample resource read is a single `ps` call; the census footprint reader (vmmap per pid, several
-// seconds each) is opt-in because it would dominate a 30 s cadence.
+// CPU/RSS sampling of an owned app process tree. The packaged-measure job
+// (scripts/qa/measure-packaged.mjs) is the production caller. Ownership and classification come from
+// scripts/qa/census: main, its descendants, and residents of the install root, never a process name.
+// One sample is a single `ps` call. The census footprint reader is opt-in; vmmap per pid would dominate a short window.
 import { spawnSync } from 'node:child_process'
-import { classifyProcess, ownedProcessPopulation, sampleOwnedProcesses } from '../census/lib.mjs'
+import { classifyProcess, ownedProcessPopulation, sampleOwnedProcesses } from './census/lib.mjs'
 
 /** `ps` TIME: [dd-][hh:]mm:ss[.cc] to seconds. NaN when unparseable. */
 export function parsePsTime(text) {
@@ -100,11 +100,4 @@ export function totalRss(sample) {
     total += process.rssBytes
   }
   return total
-}
-
-/** Per-kind process counts of a sample. */
-export function countByKind(sample) {
-  const counts = {}
-  for (const process of sample.processes ?? []) counts[process.kind] = (counts[process.kind] ?? 0) + 1
-  return counts
 }
