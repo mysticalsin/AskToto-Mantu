@@ -61,8 +61,9 @@ export function rememberPieces(text: string, parts: readonly string[]): void {
   for (const part of parts) {
     if (part.length === 0) continue
     const nested = flatPieces(part)
-    if (nested) for (const piece of nested) if (piece.length > 0) flat.push(piece)
-    else flat.push(part)
+    if (nested) {
+      for (const piece of nested) if (piece.length > 0) flat.push(piece)
+    } else flat.push(part)
   }
   if (flat.length <= 1 || text.length <= CHUNK) {
     if (text.length > 1_000_000 && process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-short', flat.length, text.length)
