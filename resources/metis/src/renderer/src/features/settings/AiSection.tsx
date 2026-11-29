@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
-  AlertCircle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -9,13 +8,9 @@ import {
   ExternalLink,
   Link2,
   Lightbulb,
-  Lock,
   Network,
-  RotateCcw,
   Search,
   ShieldCheck,
-  Sparkles,
-  Trash2,
   X
 } from 'lucide-react'
 import type { ProfileRecoveryResult, PublicSettings, TestKeyResponse } from '@shared/ipc'
@@ -29,7 +24,6 @@ import {
   resolveModelTier,
   type ProviderId
 } from '@shared/providers'
-import { InlineOrb } from '../../components/AgentStatus'
 import { ctl } from '../../ui/ctl'
 import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
@@ -41,9 +35,9 @@ import { CloudflareConnectError, useCloudflareConnect } from './CloudflareConnec
 import { CustomEndpointField } from './CustomEndpointField'
 import { CodingLevelSetting } from './CodingLevelSetting'
 import { DustSetup } from './DustSetup'
-import { PROFILE_CREDENTIAL_STORE, apiKeyStorageNote, isProfileUnlockError } from './credential-store'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { effectiveProviderPriority, pickReadyProvider } from './provider-readiness'
+import { ApiKeyOne } from './ApiKeyOne'
 import { AskSourceNote } from './AskSourceNote'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
@@ -154,14 +148,6 @@ export function AiSection({
 }): JSX.Element {
   const provider = settings.provider
   const def = PROVIDERS[provider]
-  const [key, setKey] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [recoveryBusy, setRecoveryBusy] = useState(false)
-  const [recoveryAvailable, setRecoveryAvailable] = useState(false)
-  const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null)
-  const [test, setTest] = useState<{ status: 'idle' | 'loading' | 'ok' | 'error'; message?: string }>({
-    status: 'idle'
-  })
   // Custom/Cloudflare need the Advanced base URL field visible when active.
   const [adv, setAdv] = useState(requiresUserBaseUrl(provider))
   useEffect(() => {
@@ -170,17 +156,12 @@ export function AiSection({
   const [filter, setFilter] = useState('')
   // Reset on provider changes so a confirm armed on one tile cannot affect another.
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [confirmId, setConfirmId] = useState<ProviderId | null>(null)
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null)
   useEffect(() => {
     setConfirmRemove(false)
     setRestoreMsg(null)
   }, [provider])
-  const skipClearRef = useRef(false) // don't wipe a freshly-pasted key when detection switches provider
-  // Latest `provider` value, readable from inside onSave/onTest's async continuations — those closures
-  // capture the provider a save/test was started for, then compare against this ref once the awaited
-  // call resolves so a mid-flight provider switch can't attribute a stale result to the wrong tile.
-  const providerRef = useRef(provider)
-  providerRef.current = provider
   const baseModelName = resolveModelTier(provider, settings.providerModels, settings.providerModelsThinking, 'base')
   // Only used by the Auto caption below, to name the real middle tier (routeTier's 'think' bucket —
   // "heavy" but not "hard" prompts) instead of silently collapsing it into the base/deep story.
@@ -198,7 +179,6 @@ export function AiSection({
   )
   const guardedDeepModelName = applyInteractiveGuardrail(provider, 'deep', deepModelName)
   const guardedThinkModelName = applyInteractiveGuardrail(provider, 'think', thinkModelName)
-  const keyInputId = useId()
   const modelInputId = useId()
   const locked = settings.managedKeys.includes('provider')
   // M2-0412: the fleet model policy's effective askChat provider/model is computed in main from the
@@ -207,137 +187,12 @@ export function AiSection({
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = locked || modelPolicyLocked
 
-  useEffect(() => {
-    if (skipClearRef.current) {
-      skipClearRef.current = false
-      return
-    }
-    setKey('')
-    setTest({ status: 'idle' })
-  }, [provider])
-
   // Custom/Cloudflare have nothing to configure without a base URL, and that field lives inside the
   // collapsed Advanced section — without this, picking one shows an empty card until a failed Save
   // surfaces the requirement. Auto-open Advanced so the base-URL field is visible the moment it matters.
   useEffect(() => {
     if (requiresUserBaseUrl(provider)) setAdv(true)
   }, [provider])
-
-  // Auto-detect provider from the key as the user pastes/types.
-  const onKeyChange = (value: string): void => {
-    setKey(value)
-    setTest({ status: 'idle' })
-    if (providerLocked) return
-    const id = detectProvider(value)
-    // MQA-095: honour the same org allowlist the tile grid and the Anthropic row enforce below. Without
-    // it, pasting a key whose prefix belongs to a blocked vendor silently activates that vendor, and
-    // every later ask is rejected from a state no tile in this panel represents.
-    const allowed = settings.allowedProviders
-    if (id && id !== provider && !CLI_PROVIDERS.has(id) && (!allowed || allowed.includes(id))) {
-      skipClearRef.current = true // keep the key we just captured across the provider switch
-      patch({ provider: id })
-    }
-  }
-
-  const onSave = async (): Promise<void> => {
-    const trimmed = key.trim()
-    // Capture which provider this save/test run is for — the user can switch provider tiles while the
-    // awaits below are in flight, and a stale resolve must never paint its result on the new tile.
-    const testedProvider = provider
-    if (!trimmed) {
-      // Empty input must never delete the stored key; removal is the trash-can (onRemove) button only.
-      setTest({ status: 'error', message: 'Paste a key above to save it.' })
-      return
-    }
-    try {
-      await saveKey(provider, trimmed)
-    } catch (e) {
-      // e.g. OS encryption unavailable — store.setApiKey throws; don't fail silently.
-      const message = e instanceof Error ? e.message : 'Could not save the key.'
-      if (providerRef.current === testedProvider) {
-        setTest({ status: 'error', message })
-        setRecoveryAvailable(isProfileUnlockError(message))
-      }
-      return
-    }
-    if (providerRef.current !== testedProvider) return // switched away mid-save; key still saved, just no stale UI update
-    setRecoveryAvailable(false)
-    setRecoveryMessage(null)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 1600)
-    // Auto-verify the key right after saving so the user immediately sees whether it actually works —
-    // no separate "Test" click. The ✓/✗ status renders below.
-    setTest({ status: 'loading' })
-    try {
-      const res = await testKey(provider, trimmed)
-      if (providerRef.current !== testedProvider) return
-      if (res.ok) setTest({ status: 'ok', message: 'Key is valid and working.' })
-      else setTest({ status: 'error', message: res.error || 'Saved, but the key did not work. Check it and re-save.' })
-    } catch (e) {
-      if (providerRef.current === testedProvider) {
-        setTest({ status: 'error', message: e instanceof Error ? e.message : 'Saved, but could not verify the key.' })
-      }
-      return
-    }
-    setKey('')
-  }
-
-  const recoverProfileAndRetry = async (): Promise<void> => {
-    setRecoveryBusy(true)
-    setRecoveryMessage(null)
-    try {
-      const result = await recoverEncryptedProfile()
-      if (!result.ok) {
-        setRecoveryMessage(
-          result.canceled
-            ? 'Recovery canceled. Your encrypted profile was not changed.'
-            : result.error || 'Could not create a new local profile.'
-        )
-        return
-      }
-      setRecoveryAvailable(false)
-      setTest({ status: 'idle' })
-      await onSave()
-    } catch (e) {
-      setRecoveryMessage(e instanceof Error ? e.message : 'Could not create a new local profile.')
-    } finally {
-      setRecoveryBusy(false)
-    }
-  }
-
-  const onTest = async (): Promise<void> => {
-    const trimmed = key.trim()
-    const testedProvider = provider // see onSave — guards against a stale resolve after a provider switch
-    // MQA-060: an empty box means "test the key I already saved" (main falls back to the stored key). Only
-    // block when there is neither a pasted key NOR a saved one — otherwise the Test button was a dead end
-    // for the exact case it exists for: checking whether the key already in use still works.
-    if (!trimmed && !settings.hasKeys[provider]) {
-      setTest({ status: 'error', message: 'Paste a key above, or save one first, to test it.' })
-      return
-    }
-    setTest({ status: 'loading' })
-    const res = await testKey(provider, trimmed)
-    if (providerRef.current !== testedProvider) return
-    if (res.ok) setTest({ status: 'ok', message: 'Key is valid.' })
-    else setTest({ status: 'error', message: res.error || 'Key test failed.' })
-  }
-
-  const onRemove = async (): Promise<void> => {
-    await clearKey(provider)
-    setKey('')
-    setTest({ status: 'idle' })
-    // Removed the active provider's key — fall back to one that can still answer.
-    await patch({
-      provider: pickReadyProvider(
-        provider,
-        settings.hasKeys,
-        settings.cliConnected ?? {},
-        settings.dustWorkspaceId,
-        settings.providerModels,
-        settings.allowedProviders
-      )
-    })
-  }
 
   // MQA-261: the key this build shipped with, put back. Offered only when the bundle exists AND no key
   // is stored — restoring over a key the user chose would be the overwrite the seed marker exists to stop.
@@ -351,11 +206,9 @@ export function AiSection({
       return
     }
     setRestoreMsg('Restored. Cloudflare is ready again.')
-    setTest({ status: 'idle' })
     await patch({ provider: 'cloudflare' })
   }
 
-  const hint = detectHint(key, provider, settings.allowedProviders)
   const q = filter.trim().toLowerCase()
   // Dust + CLI providers have dedicated UI sections; Anthropic has its own always-visible card below;
   // The retired on-device provider (kind === 'local') is never offered either —
@@ -385,179 +238,13 @@ export function AiSection({
   const recommended = recommendedProvider(settings)
   const isFeatured = featured.includes(provider)
 
-  // The "{provider} key" card — shown for whichever raw provider is currently active. Rendered at the
-  // top level when that's Anthropic or a featured provider (the primary flows), or inside "Experience:
-  // more models" otherwise. null for CLI providers (Dust/Claude Code/Codex have their own dedicated
-  // cards, no generic key box) and for the retired on-device provider (keyless, never offered).
-  // An env-var key always wins over an in-app one (getApiKey() resolves the env value first) — a pasted
-  // key here would silently never be used until the env var is removed. Lock the field instead of letting
-  // Save claim it's "valid and working" for a key that will never actually be read.
-  const envKeyActive = settings.envKeys.includes(provider)
+  // Model fields for the active provider. Keys live in the one paste field above. CLI providers and
+  // Cloudflare have their own cards, and the retired on-device provider has no model box.
   const [connectCloudflare, cloudflareError] = useCloudflareConnect(patch)
 
   const keyEntrySection =
     !CLI_PROVIDERS.has(provider) && provider !== 'cloudflare' && PROVIDERS[provider].kind !== 'local' ? (
-      <Section
-        title={`${def.label} key`}
-        desc="Stored encrypted on this device. Sent only to the provider."
-        notice="privacy"
-        icon={Lock}
-      >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <label htmlFor={keyInputId} className="sr-only">
-            {def.label} API key
-          </label>
-          <input
-            id={keyInputId}
-            type="password"
-            value={key}
-            disabled={envKeyActive}
-            onChange={(e) => onKeyChange(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && test.status !== 'loading' && onSave()}
-            placeholder={
-              envKeyActive
-                ? 'Set via environment variable, takes precedence over any in-app key'
-                : settings.hasKeys[provider]
-                  ? '•••••• saved (paste to replace)'
-                  : `Paste your ${def.label} key`
-            }
-            className={'min-w-0 flex-1 ' + ctl + (envKeyActive ? ' opacity-60' : '')}
-          />
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={test.status === 'loading' || envKeyActive}
-            className="no-drag cl-focus flex items-center gap-1 rounded-[10px] bg-[var(--cl-primary)] px-4 py-2.5 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-          >
-            {saved ? <Check size={14} /> : null}
-            {saved ? 'Saved' : 'Save'}
-          </button>
-          {/* MQA-060: Test can only ever check the key in the box above — the stored secret is never sent
-            back to the renderer, so with an empty box this button could only produce "Paste a key above
-            to test it.". Disable it there and say why in the tooltip, instead of offering a "verify my
-            key" affordance in the one state where it is guaranteed to fail. */}
-          <button
-            type="button"
-            onClick={onTest}
-            disabled={test.status === 'loading' || envKeyActive || !key.trim()}
-            title={
-              !key.trim() && !envKeyActive
-                ? settings.hasKeys[provider]
-                  ? 'The saved key is never shown here, so it can’t be re-tested. Paste a key to test it.'
-                  : 'Paste a key above to test it.'
-                : undefined
-            }
-            className="no-drag cl-focus flex items-center gap-1 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2.5 text-[13px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50"
-          >
-            {test.status === 'loading' ? <InlineOrb kind="connecting" /> : null}
-            Test
-          </button>
-          {envKeyActive ? (
-            <span
-              title="This key is set via an environment variable on this machine. Remove it where it was defined; the in-app Remove can't clear it."
-              className="flex items-center rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]"
-            >
-              Set via environment variable
-            </span>
-          ) : settings.hasKeys[provider] ? (
-            confirmRemove ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmRemove(false)
-                    void onRemove()
-                  }}
-                  className="no-drag cl-focus flex items-center rounded-[10px] border border-[var(--cl-destructive)]/40 bg-[var(--cl-destructive)]/20 px-3 py-2.5 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/30"
-                >
-                  Remove key
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmRemove(false)}
-                  className="no-drag cl-focus flex items-center rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.08]"
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmRemove(true)}
-                title="Remove saved key"
-                aria-label="Remove saved key"
-                className="no-drag cl-focus flex items-center justify-center rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-3 py-2.5 text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/20"
-              >
-                <Trash2 size={14} aria-hidden="true" />
-              </button>
-            )
-          ) : null}
-        </div>
-        {restoreMsg && <div className="mt-2 text-[12px] text-[color:var(--cl-foreground)]">{restoreMsg}</div>}
-
-        {hint && (
-          <div
-            className={[
-              'mt-2 flex items-start gap-1.5 text-[12px]',
-              hint.kind === 'ok' ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'
-            ].join(' ')}
-          >
-            <Sparkles size={13} /> {hint.text}
-          </div>
-        )}
-
-        {test.status !== 'idle' && test.status !== 'loading' && (
-          <div
-            className={[
-              'mt-2 flex items-start gap-1.5 text-[12px]',
-              test.status === 'ok' ? 'text-[color:var(--cl-success)]' : 'text-[color:var(--cl-destructive)]'
-            ].join(' ')}
-          >
-            {test.status === 'ok' ? <Check size={13} /> : <AlertCircle size={13} />}
-            {test.message}
-          </div>
-        )}
-
-        {recoveryAvailable && (
-          <div className="mt-2 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)]/40 p-3 text-[12px]">
-            <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
-              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
-              <span>
-                This install cannot unlock the existing encrypted profile. You can restore {PROFILE_CREDENTIAL_STORE}{' '}
-                access and try again, or create a fresh local profile while Métis preserves the old encrypted data.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void recoverProfileAndRetry()}
-              disabled={recoveryBusy}
-              className="no-drag cl-focus inline-flex w-fit items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-            >
-              {recoveryBusy ? <InlineOrb kind="loading" /> : <RotateCcw size={13} />}
-              {recoveryBusy ? 'Creating new profile…' : 'Create new local profile & retry'}
-            </button>
-            {recoveryMessage && (
-              <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">{recoveryMessage}</div>
-            )}
-          </div>
-        )}
-
-        <div className="mt-2 flex items-center justify-between text-[12px]">
-          <span className="text-[color:var(--cl-muted-foreground)]">
-            {apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)}
-          </span>
-          {def.keyUrl && (
-            <a
-              href={def.keyUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="no-drag inline-flex items-center gap-0.5 text-[color:var(--cl-primary)]"
-            >
-              Get a key <ExternalLink size={11} />
-            </a>
-          )}
-        </div>
-
+      <Section title={`${def.label} model`}>
         <button
           type="button"
           onClick={() => setAdv((a) => !a)}
@@ -707,6 +394,21 @@ export function AiSection({
       )}
 
       {/* AI from your CLI — Claude Code CLI and Codex CLI, first so auto-setup is the first thing offered */}
+      <ApiKeyOne
+        settings={settings}
+        saveKey={saveKey}
+        clearKey={clearKey}
+        testKey={testKey}
+        patch={patch}
+        recoverEncryptedProfile={recoverEncryptedProfile}
+        confirmRemove={confirmRemove ? confirmId : null}
+        onArmRemove={(id) => {
+          setConfirmId(id)
+          setConfirmRemove(true)
+        }}
+        onCancelRemove={() => setConfirmRemove(false)}
+      />
+
       <CliIntegration settings={settings} patch={patch} />
 
       {/* Dust — Métis's primary brain (your Second Brain agents). Always here, not a tile. This is the
@@ -821,7 +523,7 @@ export function AiSection({
               </button>
               <div className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                 Metis shipped with a Cloudflare key. Restore it to keep Cloudflare answering, or add another
-                provider&apos;s API key below.
+                provider&apos;s API key above.
               </div>
             </>
           ) : settings.embeddedCloudflareKeyAvailable ? (
