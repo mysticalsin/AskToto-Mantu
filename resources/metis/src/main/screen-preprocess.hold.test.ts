@@ -3,18 +3,27 @@ import { readModuleSource } from '../test-helpers/module-source'
 import type { ForegroundInfo } from './foreground-watcher'
 import { createScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'
 
-function makeHarness(advertisedRamGB?: number, ocr = false) {
+function makeHarness(advertisedRamGB?: number, ocr = false, platform: NodeJS.Platform = 'darwin') {
   let clock = 1_000_000
   const state = {
     image: 'IMG_A',
     describeBody: 'A code editor with an error panel.' as string | null,
-    ramGB: advertisedRamGB ?? 16
+    ramGB: advertisedRamGB ?? 16,
+    shotError: null as string | null,
+    streams: 0,
+    gates: {
+      batterySaver: false,
+      listenHeadroomLow: false,
+      locked: false,
+      displayAsleep: false
+    }
   }
   let shots = 0
   let reads = 0
   let currentWin: ForegroundInfo | null = null
   const deps = {
     getScreenshot: async () => {
+      if (state.shotError) throw new Error(state.shotError)
       shots += 1
       return {
         image: state.image,
@@ -40,7 +49,7 @@ function makeHarness(advertisedRamGB?: number, ocr = false) {
       markActivity: () => {},
       beginStream: () => {},
       endStream: () => {},
-      activeStreams: () => 0
+      activeStreams: () => state.streams
     },
     startWatcher: () => ({ stop: () => {}, current: () => currentWin, healthy: () => true }),
     fetchImpl: async () => {
@@ -53,7 +62,8 @@ function makeHarness(advertisedRamGB?: number, ocr = false) {
     now: () => clock,
     log: () => {},
     audit: () => {},
-    platform: 'darwin'
+    platform,
+    readerGates: () => state.gates
   } as ScreenPreprocessDeps
   if (ocr) {
     deps.extractScreenText = async () => {
@@ -157,5 +167,52 @@ describe('createScreenPreprocess — a static screen stops being captured every 
     expect(h.sp.currentFreshContext()?.description).toBe('A code editor with an error panel.')
     h.advance(12_000)
     expect(h.sp.currentFreshContext()).toBeNull()
+  })
+
+  it('guard: a failed tick still serves a description younger than 12s', async () => {
+    const h = makeHarness(undefined, true)
+    h.sp.refresh()
+    h.setWindow('w1')
+    const tick = tickOf(h)
+    await tick()
+    h.state.shotError = 'capture timed out'
+    h.advance(6_000)
+    await tick()
+    expect(h.sp.currentFreshContext()?.description).toBe('A code editor with an error panel.')
+  })
+
+  it('a hash-gap tick leaves a hold covering text older than 12s', async () => {
+    const h = makeHarness(undefined, true)
+    h.sp.refresh()
+    h.setWindow('w1')
+    const tick = tickOf(h)
+    await tick()
+    h.advance(6_000)
+    await tick()
+    h.advance(1_000)
+    await tick()
+    h.advance(13_000)
+    expect(h.sp.currentFreshContext()?.description).toBe('A code editor with an error panel.')
+  })
+
+  it('drops text older than 12s after a failed or skipped capture tick', async () => {
+    for (const platform of ['darwin', 'win32', 'linux'] as const) {
+      for (const mode of ['fail', 'skip'] as const) {
+        const h = makeHarness(undefined, true, platform)
+        h.sp.refresh()
+        h.setWindow('w1')
+        const tick = tickOf(h)
+        await tick()
+        h.advance(6_000)
+        await tick()
+        h.advance(13_000)
+        expect(h.sp.currentFreshContext()?.description).toBe('A code editor with an error panel.')
+        if (mode === 'fail') h.state.shotError = 'capture timed out'
+        else h.state.gates.locked = true
+        h.advance(6_000)
+        await tick()
+        expect(h.sp.currentFreshContext(), `${platform} ${mode}`).toBeNull()
+      }
+    }
   })
 })
