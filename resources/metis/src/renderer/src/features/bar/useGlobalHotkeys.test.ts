@@ -24,7 +24,8 @@ const toto = {
   windowMode: vi.fn(async () => {}),
   onHotkey: vi.fn(() => () => {}),
   onUpdateReady: vi.fn(() => () => {}),
-  onUpdateProgress: vi.fn(() => () => {})
+  onUpdateProgress: vi.fn(() => () => {}),
+  focusOverlayForTyping: vi.fn(async () => {})
 }
 
 function installWindow(): { dispatch: (event: Record<string, unknown>) => void } {
@@ -127,6 +128,8 @@ describe('useGlobalHotkeys', () => {
     toto.quitFlushDone.mockClear()
     toto.toggle.mockClear()
     toto.hide.mockClear()
+    toto.focusOverlayForTyping.mockReset()
+    toto.focusOverlayForTyping.mockImplementation(async () => {})
     dispatch = installWindow().dispatch
   })
 
@@ -158,7 +161,7 @@ describe('useGlobalHotkeys', () => {
     expect(toto.quitFlushDone).toHaveBeenCalledOnce()
   })
 
-  it('does not open a command panel, and Ask still focuses the composer and reveals the dock', () => {
+  it('does not open a command panel, and Ask still focuses the composer and reveals the dock', async () => {
     const setView = vi.fn()
     const setFocusSignal = vi.fn()
     const setCollapsed = vi.fn()
@@ -180,11 +183,56 @@ describe('useGlobalHotkeys', () => {
     expect(dispatchAutoHide).not.toHaveBeenCalled()
     expect(setRightEdgeDockDismissed).not.toHaveBeenCalled()
     hotkeys.handlersRef.current('ask')
+    await flush()
+    expect(toto.focusOverlayForTyping).toHaveBeenCalledOnce()
     expect(setView).toHaveBeenCalledWith('copilot')
     expect(setCollapsed).toHaveBeenCalledWith(false)
     expect(setFocusSignal).toHaveBeenCalledOnce()
     expect(dispatchAutoHide).toHaveBeenCalledWith({ type: 'reveal-now' })
     expect(setRightEdgeDockDismissed).toHaveBeenCalledWith(false)
+  })
+
+  it('activates the overlay before focusing Ask, and a cancelled review does not', async () => {
+    let release: (() => void) | undefined
+    toto.focusOverlayForTyping.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+    )
+    const setFocusSignal = vi.fn()
+    const setView = vi.fn()
+    const hotkeys = mount({ setFocusSignal, setView })
+    hotkeys.handlersRef.current('ask')
+    expect(toto.focusOverlayForTyping).toHaveBeenCalledOnce()
+    expect(setFocusSignal).not.toHaveBeenCalled()
+    expect(setView).not.toHaveBeenCalled()
+    release?.()
+    await flush()
+    expect(setView).toHaveBeenCalledWith('answer')
+    expect(setFocusSignal).toHaveBeenCalledOnce()
+
+    toto.focusOverlayForTyping.mockClear()
+    setFocusSignal.mockClear()
+    const blocked = mount({ setFocusSignal, guardReviewNav: () => undefined })
+    blocked.handlersRef.current('ask')
+    await flush()
+    expect(toto.focusOverlayForTyping).not.toHaveBeenCalled()
+    expect(setFocusSignal).not.toHaveBeenCalled()
+  })
+
+  it('still focuses Ask when the key-window request fails', async () => {
+    toto.focusOverlayForTyping.mockImplementation(async () => {
+      throw new Error('ipc')
+    })
+    const setFocusSignal = vi.fn()
+    const setView = vi.fn()
+    const hotkeys = mount({ setFocusSignal, setView, listen: { listening: true, lines: [] } })
+    hotkeys.handlersRef.current('ask')
+    await flush()
+    expect(toto.focusOverlayForTyping).toHaveBeenCalledOnce()
+    expect(setView).toHaveBeenCalledWith('copilot')
+    expect(setFocusSignal).toHaveBeenCalledOnce()
   })
 
   it('blocks meeting hotkeys during onboarding and sign-in, and still hides or opens settings', () => {
@@ -193,6 +241,7 @@ describe('useGlobalHotkeys', () => {
     onboarding.handlersRef.current('toggle-listen')
     onboarding.handlersRef.current('ask')
     expect(toggleListen).not.toHaveBeenCalled()
+    expect(toto.focusOverlayForTyping).not.toHaveBeenCalled()
     onboarding.handlersRef.current('hide')
     expect(toto.toggle).toHaveBeenCalledOnce()
 
@@ -205,9 +254,12 @@ describe('useGlobalHotkeys', () => {
       toggleListen: toggleAgain,
       openSettingsDefault
     })
+    toto.focusOverlayForTyping.mockClear()
     signedOut.handlersRef.current('toggle-listen')
     signedOut.handlersRef.current('capture')
+    signedOut.handlersRef.current('ask')
     expect(toggleAgain).not.toHaveBeenCalled()
+    expect(toto.focusOverlayForTyping).not.toHaveBeenCalled()
     signedOut.handlersRef.current('hide')
     expect(toto.toggle).toHaveBeenCalledOnce()
     signedOut.handlersRef.current('settings')
