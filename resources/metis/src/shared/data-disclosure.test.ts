@@ -117,4 +117,15 @@ describe('per-data-type disclosure table (G83)', () => {
     expect(components?.reads).toContain('huggingface.co')
     expect(components?.leavesDevice).toBe('never')
   })
+
+  it('states the feedback queue limits the outbox enforces', () => {
+    const row = DATA_DISCLOSURES.find((entry) => entry.id === 'feedback-reports')
+    const { text } = readModuleSource(repoRoot, './src/main/features/feedback/outbox')
+    expect(text).toMatch(/FEEDBACK_OUTBOX_MAX = 5/)
+    expect(text).toMatch(/FEEDBACK_OUTBOX_MAX_AGE_MS = 14 \* 24 \* 60 \* 60 \* 1000/)
+    expect(row?.retention).toContain('14 days')
+    expect(row?.retention).toContain('at most 5')
+    expect(row?.userDataEntries).toEqual(['feedback-outbox'])
+    expect(row?.leavesDevice).toBe('on-your-action')
+  })
 })

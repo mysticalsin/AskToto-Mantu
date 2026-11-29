@@ -5,6 +5,7 @@
 import type { FeedbackReport } from '@shared/feedback-contract'
 import { operatorHmacHeaders } from '../../operator-hmac-sign'
 import type { FeedbackSendAttempt } from './outbox'
+import { clampRetryAfterMs } from './retry-after'
 
 export const FEEDBACK_SEND_TIMEOUT_MS = 30_000
 
@@ -38,7 +39,7 @@ export async function sendFeedback(
 async function readRetryAfter(response: Response): Promise<number | undefined> {
   try {
     const json = (await response.json()) as { retryAfterMs?: unknown }
-    return typeof json.retryAfterMs === 'number' && json.retryAfterMs >= 0 ? json.retryAfterMs : undefined
+    return clampRetryAfterMs(json.retryAfterMs)
   } catch {
     return undefined
   }

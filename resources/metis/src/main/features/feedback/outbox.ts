@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { FEEDBACK_UUID_V4, type FeedbackReport } from '@shared/feedback-contract'
 import { mainLog } from '../../logger'
 import { backoffForAttempt } from '../../operator-queue'
+import { clampRetryAfterMs } from './retry-after'
 import { decryptSecret, encryptSecret } from '../../secrets'
 import { encryptionAvailable as encryptionIsAvailable } from '../../store'
 
@@ -185,7 +186,7 @@ export function createFeedbackOutbox(opts: {
           continue
         }
         const attempts = item.attempts + 1
-        const delay = result.retryAfterMs ?? backoffForAttempt(attempts)
+        const delay = clampRetryAfterMs(result.retryAfterMs) ?? backoffForAttempt(attempts)
         await writeItem({ ...item, attempts, nextAttemptAt: nowMs + delay })
         queued.push(id)
       }
