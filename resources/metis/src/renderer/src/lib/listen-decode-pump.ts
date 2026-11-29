@@ -11,7 +11,7 @@ import {
   type CaptureDegraded,
   type CaptureHealth
 } from './listen-capture-state'
-import type { ListenMicCapture } from './listen-audio-channels'
+import { frameIsAudible, type ListenMicCapture } from './listen-audio-channels'
 import { acquireLoopback } from './listen-audio-recovery'
 import {
   advanceLanguageProbe,
@@ -25,7 +25,17 @@ import { noteAfterCapture, whisperFallbackGate } from './listen-engine-fallback'
 import { feedParakeetWindow, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
-import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+import {
+  cloudHold,
+  dropHeldCloudAudio,
+  feedEmptyIsEcho,
+  nextJob,
+  offerWindow,
+  stitchEmbed,
+  takeCloudJob,
+  trackCloudPush,
+  trimQueue
+} from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 // ASR quality (1B.2a) — ~3.2 min of audio; drop oldest under backpressure if the model is slow/failed to
 // load. Bumped from 24 (a small headroom increase, still bounded memory: ≤6s * 16kHz mono Float32Arrays,
@@ -191,40 +201,38 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     if (engineRef.current === 'cloud') {
       // Live cloud WS: drain capture queue into main-side Nova/Soniox PCM stream (no local decode).
       if (!readyNow() || queue.current.length === 0) return
-      while (queue.current.length > 0) {
-        const job = queue.current.shift() as LiveAudioWindow
-        if (!job?.audio?.length) continue
-        // Mirror Whisper: keep a copy of the latest 'them' window for post-final speakerEmbed.
+      const held = themDegradedRef ? cloudHold(themDegradedRef) : new Set<string>()
+      let job: LiveAudioWindow | undefined
+      while ((job = takeCloudJob(queue.current, held))) {
+        // Mirror Whisper: keep the latest 'them' audio for post-final speakerEmbed. Short frames
+        // stitch; a buffer over 1,600 samples replaces the copy. The pushed audio stays the frame.
         if (job.speaker === 'them') {
+          const previous = lastThemEmbedRef.current
+          const prior =
+            previous?.epoch === sessionEpochRef.current && job.audio.length <= 1_600 ? previous.audio : null
           lastThemEmbedRef.current = {
             audio: job.audio.slice(),
             startedAt: job.startedAt,
             epoch: sessionEpochRef.current
           }
+          lastThemEmbedRef.current.audio = stitchEmbed(prior, job.audio, 96_000)
         }
         const pushEpoch = sessionEpochRef.current
         // Capture identity is part of the dispatched PCM request. The main process can then reject an
         // old IPC delivery after this window has started a newer capture in the same webContents.
         const cloudCaptureId = cloudCaptureIdRef.current ?? undefined
-        const pushes = cloudSttPushesRef.current.get(pushEpoch) ?? new Set<Promise<void>>()
-        cloudSttPushesRef.current.set(pushEpoch, pushes)
         const push = window.toto
           .cloudSttPush(job.audio, job.speaker === 'them' ? 'them' : 'you', cloudCaptureId)
           .catch(() => {})
-        pushes.add(push)
-        void push.finally(() => {
-          // A later start can deliberately discard this epoch's set. Never recreate it when a late IPC
-          // completion lands, or it could again contaminate the newer session's stop accounting.
-          if (cloudSttPushesRef.current.get(pushEpoch) !== pushes) return
-          pushes.delete(push)
-          if (pushes.size === 0) cloudSttPushesRef.current.delete(pushEpoch)
-        })
+        trackCloudPush(cloudSttPushesRef.current, pushEpoch, push)
       }
       return
     }
 
+    if (themDegradedRef) dropHeldCloudAudio(queue.current, themDegradedRef)
     if (!readyNow() || busy.current || queue.current.length === 0) return
-    const job = queue.current.shift() as LiveAudioWindow
+    const job = nextJob(queue.current) as LiveAudioWindow
+    if (!job) return
     busy.current = true
     // Epoch at dequeue stops a late decode from writing into the next meeting (MQA-157).
     const jobEpoch = sessionEpochRef.current
@@ -410,10 +418,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
 
   const pushAudio = (sp: Speaker, audio: Float32Array, partial = false, startedAt?: number): void => {
       if (!liveNow() || pausedNow()) return
-      // Worklet output reaches this boundary only after its VAD/window admission. This is intentionally
-      // per admitted window (never per render quantum), so a verified mic utterance clears the low-priority
-      // silent-capture cue immediately without adding audio-path state churn.
-      if (sp === 'you') markMicSpeechAdmitted()
+      // Local windows already passed the worklet gate. Cloud frames also include silence, so only an
+      // audible mic frame clears the no-speech cue. Neither path runs per render quantum.
+      if (sp === 'you' && frameIsAudible(audio)) markMicSpeechAdmitted()
       // Cloud STT: pump() does not locally decode, but sticky language still needs the same
       // whisper/parakeet probe cadence so Nova/Soniox refs pin + follow mid-meeting switches
       // before / when the live WS attaches.
@@ -440,7 +447,12 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           probeLanguageWindow(audio, sp, startedAt)
         }
       }
-      queue.current.push({ audio, speaker: sp, partial, startedAt })
+      const speakerHeld = themDegradedRef ? cloudHold(themDegradedRef).has(sp) : false
+      offerWindow(
+        queue.current,
+        { audio, speaker: sp, partial, startedAt },
+        (engineRef.current === 'cloud' && !readyNow()) || speakerHeld
+      )
       if (queue.current.length > MAX_QUEUE) {
         const before = queue.current.length
         // bound memory; drop oldest, but never the newest window of either speaker — see trimQueue.

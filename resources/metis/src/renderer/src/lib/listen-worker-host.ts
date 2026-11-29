@@ -20,6 +20,7 @@ import {
   noteAfterDecodedWindow
 } from './listen-notes'
 import { cloudTrackListeners } from './listen-cloud-track'
+import { onCloudTrack } from './listen-queue-policy'
 import { loadParakeet, whisperFallbackGate } from './listen-engine-fallback'
 import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
@@ -375,7 +376,10 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         () => (liveNow() || cloudSttFinalizingRef.current) && sessionEpochRef.current === myEpoch,
         themDegradedRef,
         setState,
-        () => onDevice.attempt('TRANSPORT', myEpoch, () => undefined)
+        (channel, recovering) =>
+          onCloudTrack(themDegradedRef, queue.current, channel, recovering, pump, myEpoch, {
+            attempt: (code, epoch, otherwise) => onDevice.attempt(code, epoch, otherwise)
+          })
       )
       const offErr = window.toto.onCloudSttError(track.onError)
       const offRecovered = window.toto.onCloudSttTrackRecovered(track.onRecovered)

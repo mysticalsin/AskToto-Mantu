@@ -27,6 +27,7 @@ export const WHISPER_WORKLET_SRC = `
 const SAMPLE_RATE = 16000
 const MAX_SAMPLES = SAMPLE_RATE * 6   // hard cap per window (long monologue → forced cut)
 const PARTIAL_SAMPLES = ${FIRST_PARTIAL_SAMPLES} // first caption before the 6s cap (docs/asr/QUALITY.md)
+const PARTIAL_RECHECK_SAMPLES = 800 // after a refused partial, wait one 50 ms speech-likeness frame
 const EMIT_RMS = 0.005                // whole-window energy below this → drop (silence; ASR hallucinates on it)
 const CUT_SEARCH = Math.round(SAMPLE_RATE * 1.5) // at the cap, look for the quietest spot in this much trailing audio
 const CUT_WINDOW = SAMPLE_RATE / 10   // 100 ms analysis window for that search
@@ -48,6 +49,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.buf = new Float32Array(MAX_SAMPLES)
     this.fill = 0
     this.partialSent = false
+    this.partialHold = 0
     this.speechAt = -1
     this.sealed = false
     this.vad = makeVad()
@@ -110,8 +112,11 @@ class WhisperWorklet extends AudioWorkletProcessor {
     return true
   }
   emitPartial() {
-    if (this.partialSent || this.fill < PARTIAL_SAMPLES) return
-    if (!this.keepable(this.fill)) return
+    if (this.partialSent || this.fill < PARTIAL_SAMPLES || this.fill < this.partialHold) return
+    if (!this.keepable(this.fill)) {
+      this.partialHold = this.fill + PARTIAL_RECHECK_SAMPLES
+      return
+    }
     this.partialSent = true
     const chunk = this.buf.slice(0, this.fill)
     this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: true }, [chunk.buffer])
@@ -120,6 +125,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     const n = this.fill
     this.fill = 0
     this.partialSent = false
+    this.partialHold = 0
     this.speechAt = -1
     this.vad.reset()
     if (!this.keepable(n)) return
@@ -220,6 +226,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
         this.fill -= keepFrom
         if (this.speechAt >= 0) this.speechAt -= keepFrom
         this.partialSent = false
+        this.partialHold = 0
       }
     }
     if (this.vad.hasSpeech() && !this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
