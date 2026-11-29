@@ -36,10 +36,6 @@ concurrency:
   group: metis-release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-
 jobs:
   release-dry-run:
     name: Release lane dry run
