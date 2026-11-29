@@ -69,6 +69,7 @@ import {
   validSettingsKeysOnly
 } from './fresh-lean-speech-defaults'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
+import { mergeCliConnectedWrite } from '@shared/ai-clis'
 import { isProfileRecoveryFileName } from './profile-recovery-files'
 
 const dir = () => app.getPath('userData')
@@ -785,9 +786,8 @@ export function setSettings(patch: Partial<Settings>): Settings {
   if (pm && typeof pm === 'object' && 'dust' in pm && !String(pm.dust ?? '').trim()) {
     pm.dust = DUST_BASE_AGENT_ID
   }
-  // Fail closed when settings.json is present but unreadable (readUserRaw returns null). This write is a
-  // read-merge-rename over the only copy of the profile, so merging onto "no overrides" would erase every
-  // setting the user ever saved — with no `.recovered` backup, because nothing was ever read to preserve.
+  // Fail closed when settings.json is present but unreadable. Merging onto "no overrides" would erase
+  // the only copy, and there is no `.recovered` backup because nothing was read to preserve.
   const prev = readUserRaw()
   if (prev === null) {
     throw new Error(
@@ -795,7 +795,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     )
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
-  const next = stampSettingsVersion(prev, { ...prev, ...allowed })
+  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, allowed))
   if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
   const managed = validatedManaged()
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success

@@ -6,6 +6,8 @@ import {
   aiCliStatusText,
   classifyStatusLogin,
   isUsableAiCli,
+  mergeCliConnected,
+  mergeCliConnectedWrite,
   pickBestAiCli,
   type AiCliFound
 } from './ai-clis'
@@ -101,6 +103,20 @@ describe('aiCliStatusText', () => {
     expect(aiCliStatusText(found('claude-cli', { signedIn: false }), false)).toBe('Not signed in')
     expect(aiCliStatusText(found('claude-cli', { signedIn: null }), false)).toBe('Sign-in not confirmed')
     expect(aiCliStatusText(found('dust-cli', { signedIn: null }), false)).toBe('Found. Not used for answers yet.')
+  })
+})
+
+describe('mergeCliConnected', () => {
+  it('changes only the named key and leaves the others as they are now', () => {
+    expect(mergeCliConnected({ 'claude-cli': true, 'codex-cli': true }, { 'claude-cli': false })).toEqual({
+      'claude-cli': false,
+      'codex-cli': true
+    })
+    const prev = { cliConnected: { 'claude-cli': false, 'codex-cli': true }, provider: 'codex-cli' }
+    expect(mergeCliConnectedWrite(prev, { cliConnected: { 'claude-cli': true } })).toEqual({
+      cliConnected: { 'claude-cli': true, 'codex-cli': true },
+      provider: 'codex-cli'
+    })
   })
 })
 
