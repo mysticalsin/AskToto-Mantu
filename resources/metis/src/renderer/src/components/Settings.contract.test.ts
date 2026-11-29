@@ -176,19 +176,29 @@ describe('About footer Support / Send feedback address', () => {
   })
 })
 
-describe('MQA-060 — the Test button is not offered in the state where it can only fail', () => {
-  const block = blockAfter('onClick={onTest}', '</button>')
+describe('one API key field verifies a paste before storing it', () => {
+  const verify = (): string => blockAfter('const verifyAndSave = async', '\n  const onKeyChange')
+  const save = (): string => blockAfter('const onSave = async', '\n  const recover')
 
-  it('is disabled on an empty input, because the stored key is never sent back to the renderer', () => {
-    // Without this the button is enabled whenever a key is SAVED (the field is always empty on open —
-    // it is cleared on mount, on provider change and after every save), so the only thing it can
-    // produce there is onTest's "Paste a key above to test it." error.
-    expect(block).toMatch(/disabled=\{[^}]*!key\.trim\(\)/)
+  it('checks the pasted key before saveKey, and does not save a rejection', () => {
+    const block = verify()
+    expect(block.indexOf('await testKey(provider, secret)')).toBeGreaterThan(-1)
+    const tested = block.indexOf('await testKey(provider, secret)')
+    const stored = block.indexOf('await saveKey(provider, secret)')
+    expect(tested).toBeLessThan(stored)
+    expect(block).toMatch(/if \(!res\.ok\)/)
   })
 
-  it('explains in the tooltip why a saved key cannot be re-tested', () => {
-    expect(block).toMatch(/title=/)
-    expect(block).toMatch(/saved key is never shown here/)
+  it('keeps the field on the draft, never a saved secret', () => {
+    const field = blockAfter('aria-label="Paste any API key"', 'onPaste=')
+    expect(field).toMatch(/value=\{draft\}/)
+    expect(field).not.toMatch(/hasKeys/)
+  })
+
+  it('an empty field does not save', () => {
+    const block = save()
+    expect(block).toMatch(/Paste a key above to save it/)
+    expect(block).not.toMatch(/saveKey/)
   })
 })
 
