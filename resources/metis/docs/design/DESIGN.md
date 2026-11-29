@@ -367,6 +367,10 @@ See [ONBOARDING-FLOW.md](./ONBOARDING-FLOW.md). Order: hero → problem → reve
 ## Onboarding appearance
 See [ONBOARDING-APPEARANCE.md](./ONBOARDING-APPEARANCE.md). the owner ask: Hidden (default, mouse to top, click to trigger) vs Island vs Bar. Sits after the demo, before Your setup. Live preview. Persist existing overlay. Hide 8×2 and Island hover stay out.
 
+## Onboarding coach
+See [ONBOARDING-COACH-SHOWCASE.md](./ONBOARDING-COACH-SHOWCASE.md). The coach step slides in from the right.
+It is not an overlay-position choice. The coach stays off unless Turn on now is chosen.
+
 ## Starfield Close (onboarding bed)
 See [ONBOARDING-STARFIELD.md](./ONBOARDING-STARFIELD.md). **Superseded after the lady beat** by [ONBOARDING-KINETIC-GRID.md](./ONBOARDING-KINETIC-GRID.md). Starfield / space-with-moving-lights does not mount after Next. Overlay hide/island stay out.
 
