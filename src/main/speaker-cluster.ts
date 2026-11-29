@@ -50,6 +50,11 @@ export interface ClustererOptions {
   alpha?: number
   /** Soft cap on distinct speakers (see module doc). */
   maxSpeakers?: number
+  /**
+   * A different voice must beat the current label by this much cosine before the label flips.
+   * 0 keeps the historical rule: the nearest voice at the threshold wins immediately.
+   */
+  stickMargin?: number
 }
 
 const DEFAULT_THRESHOLD = 0.5
@@ -89,8 +94,10 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
   const threshold = options.threshold ?? DEFAULT_THRESHOLD
   const alpha = options.alpha ?? DEFAULT_ALPHA
   const maxSpeakers = options.maxSpeakers ?? DEFAULT_MAX_SPEAKERS
+  const stickMargin = options.stickMargin ?? 0
 
   let clusters: Array<{ label: string; centroid: Float32Array; count: number }> = []
+  let lastIndex = -1
 
   const nearest = (embedding: Float32Array): { index: number; similarity: number } => {
     let best = -1
@@ -116,12 +123,23 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
   return {
     assign: (embedding) => {
       const { index, similarity } = nearest(embedding)
+      if (stickMargin > 0 && lastIndex >= 0 && lastIndex < clusters.length) {
+        const staySim = cosineSimilarity(embedding, clusters[lastIndex].centroid)
+        const clearSwitch =
+          index >= 0 && index !== lastIndex && similarity >= threshold && similarity >= staySim + stickMargin
+        if (staySim >= threshold - stickMargin && !clearSwitch) {
+          emaUpdate(lastIndex, embedding)
+          return { label: clusters[lastIndex].label, isNew: false, similarity: staySim }
+        }
+      }
       if (index >= 0 && (similarity >= threshold || clusters.length >= maxSpeakers)) {
         emaUpdate(index, embedding)
+        lastIndex = index
         return { label: clusters[index].label, isNew: false, similarity }
       }
       const label = `Speaker ${clusters.length + 1}`
       clusters.push({ label, centroid: Float32Array.from(embedding), count: 1 })
+      lastIndex = clusters.length - 1
       return { label, isNew: true, similarity: 1 }
     },
     size: () => clusters.length,
@@ -168,6 +186,7 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
       for (const c of clusters) c.label = finalLabel.get(c) as string
       const mapping = new Map<string, string>()
       for (const [orig, c] of owner) mapping.set(orig, finalLabel.get(c) as string)
+      lastIndex = -1
       return mapping
     },
     centroid: (label) => {
@@ -176,6 +195,7 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
     },
     reset: () => {
       clusters = []
+      lastIndex = -1
     }
   }
 }
