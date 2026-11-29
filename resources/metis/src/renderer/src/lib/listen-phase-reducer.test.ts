@@ -343,7 +343,7 @@ describe('listen phase reducer', () => {
             [{ type: 'MAIN_ADMITTED', epoch }, current && phase === 'admitting'],
             [{ type: 'TRACKS_CHANGED', epoch, tracks: ['system'] }, current && admitted && open.has(phase)],
             [{ type: 'PAUSE', epoch }, current && admitted && phase === 'capturing'],
-            [{ type: 'RESUME', epoch }, phase === 'paused'],
+            [{ type: 'RESUME', epoch }, phase === 'paused' && epoch === state.epoch],
             [{ type: 'STOP_BEGIN', epoch }, current && open.has(phase)],
             [{ type: 'DROP_TRACKS', epoch }, current && droppable.has(phase)],
             [{ type: 'STOP_DRAINED', epoch, error: null }, current && phase === 'stopping'],
