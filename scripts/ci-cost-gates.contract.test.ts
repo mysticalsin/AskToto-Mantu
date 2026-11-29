@@ -105,10 +105,12 @@ describe('CI cost gates — packaging must not run on every branch push', () => 
 describe('CI cost gates — what must NOT be sacrificed to save minutes', () => {
   // Each of these is marked load-bearing in build.yml's own comments, with a recorded incident behind
   // it. They are cheap; the expensive jobs are the ones that needed gating, not these.
-  it('pushes main and master explicitly — a tags-only push block disables branch CI, and ** runs it twice per pull-request head', () => {
+  it('pushes main and master, and starts the three-OS matrix for a pull request only on CI-relevant paths', () => {
+    // A tags-only push block disables branch CI. branches: ['**'] ran this workflow twice per head.
+    // A normal pull request is the fast lane; this file still has an explicit branch list plus tags-ignore.
     expect(source).toMatch(/push:\n {4}branches: \[main, master\]\n {4}tags-ignore:\n/)
     expect(source).not.toMatch(/branches:\n {6}- '\*\*'/)
-    expect(source).toMatch(/pull_request:\n {4}branches: \[main, master\]/)
+    expect(source).toMatch(/pull_request:\n {4}branches: \[main, master\]\n {4}paths:\n/)
   })
 
   it('keeps the quality matrix on BOTH hosts — ubuntu-only made every win32 test a silent false-pass', () => {

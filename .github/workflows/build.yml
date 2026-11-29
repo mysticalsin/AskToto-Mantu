@@ -2,12 +2,10 @@ name: Build & Test
 
 on:
   # Push names main and master. A push block that sets ONLY tags/tags-ignore never runs for branch
-  # pushes (that outage happened once — a main push produced zero runs). pull_request below is what
-  # covers a feature branch, so branches: ['**'] is not required for that coverage and it started this
-  # workflow a second time for every pull-request head (~130 runner-minutes, plan B1). A push to a
-  # feature branch that is not a pull request does not start this workflow.
-  # tags-ignore: v* tags already run the customer release.yml pipeline (running this verification-only
-  # workflow too just doubles CI minutes); ffmpeg-sidecar-* tags only carry CI provisioning assets.
+  # pushes (that outage happened once). pull_request is limited to CI-relevant paths: a normal pull
+  # request is covered by fast-lane.yml, and this three-OS matrix runs when the PR merges and when
+  # the change can break the pipeline itself. branches: ['**'] ran the matrix twice per head.
+  # tags-ignore: v* tags already run release.yml; ffmpeg-sidecar-* tags only carry provisioning assets.
   push:
     branches: [main, master]
     tags-ignore:
@@ -15,6 +13,18 @@ on:
       - 'ffmpeg-sidecar-*'
   pull_request:
     branches: [main, master]
+    paths:
+      - '.github/workflows/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vitest.config.ts'
+      - 'tsconfig*.json'
+      - 'electron.vite.config.ts'
+      - 'scripts/ci/**'
+      - 'scripts/check-skipped-tests.mjs'
+      - 'operator/**'
+      - 'cloudflare-proxy/**'
+      - 'meeting-bot/**'
   workflow_dispatch:
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
