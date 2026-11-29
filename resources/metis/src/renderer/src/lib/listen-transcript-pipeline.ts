@@ -3,6 +3,7 @@ import type { TranscriptLine } from '@shared/ipc'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage } from '@shared/lang-id'
 import { canUpgradeSpeakerLabel, isSpeakerSeparationNotice } from '@shared/speaker-names'
+import { applyTranscriptPostPass } from '@shared/transcript-post-pass'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
 import { evictOldest } from './bounded-map'
@@ -170,6 +171,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
         corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
         // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
         if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
+        corrected = applyTranscriptPostPass(corrected)
       }
       // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
       // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay
