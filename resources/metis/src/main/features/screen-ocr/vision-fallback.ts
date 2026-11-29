@@ -61,5 +61,7 @@ export interface CaptureFollowUpRequest {
   image?: string
   screenContext?: string
   history?: readonly unknown[]
+  /** Set only by an explicit screen ask. A typed question leaves it unset. */
+  wantsScreenContext?: boolean
 }
 
