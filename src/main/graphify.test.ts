@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { readModuleSource } from '../test-helpers/module-source'
 import { app } from 'electron'
 
 vi.mock('electron')
@@ -252,7 +253,7 @@ describe('purgeGraphArtifacts — the whole graph directory Metis owns (MQA-170)
 
 describe('where.exe pin', () => {
   it('builds the Windows locator from the validated Windows directory, not a raw SystemRoot', () => {
-    const src = readFileSync(join(__dirname, 'graphify.ts'), 'utf8')
+    const src = readModuleSource(__dirname, './graphify').text
     expect(src).toContain("windowsUnderRoot(['System32', 'where.exe'])")
     expect(src).not.toContain("process.env.SystemRoot || 'C:\\\\Windows'")
   })

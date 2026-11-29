@@ -1,3 +1,5 @@
+import { readdir, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { operatorReportIntakeUrl, sendProductReport } from '../../shared/product-report'
 
 export function decideCrashRestart(input: { crashesInWindow: number }): 'restart' | 'fallback' {
@@ -39,6 +41,19 @@ export function countCrashesInWindow(
       now >= entry.mtimeMs &&
       now - entry.mtimeMs <= windowMs
   ).length
+}
+
+/** Counts recent crash logs in a data directory. A missing directory counts as one crash. */
+export async function countCrashLogs(dir: string, now = Date.now()): Promise<number> {
+  try {
+    const names = await readdir(dir)
+    const entries = await Promise.all(
+      names.map(async (name) => ({ name, mtimeMs: (await stat(join(dir, name))).mtimeMs }))
+    )
+    return countCrashesInWindow(entries, now)
+  } catch {
+    return 1
+  }
 }
 
 export function buildCrashPayload(input: {
