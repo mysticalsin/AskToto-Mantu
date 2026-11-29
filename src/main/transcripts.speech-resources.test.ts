@@ -26,7 +26,7 @@ import {
 } from './infra/process/meeting-speech-host'
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
-import { byteLengthRange, findInPieces, includesText } from './infra/storage/utf8-off-loop'
+import { byteLengthRange, findInPieces, forgetText, includesText } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -284,23 +284,24 @@ describe('actual declared speech persistence resource measurements', () => {
       const textBytes = input.lines.reduce((count, line) => count + Buffer.byteLength(line.text), 0)
       expect(textBytes).toBe(manifest.textBytes)
       const codecStart = performance.now()
-      const encoded = await renderMeetingTranscriptAsync(input.lines)
+      let encoded = await renderMeetingTranscriptAsync(input.lines)
       mark('render')
       const codecMs = performance.now() - codecStart
       const saveStart = performance.now()
       const file = await saveMeeting(settings, input)
       mark('save')
       const saveMs = performance.now() - saveStart
-      const raw = await readFile(file)
+      let raw = await readFile(file)
       mark('read')
       const decryptStart = performance.now()
       const decodedDocument = await decodeSavedMeetingAsync(raw, false, file)
       mark('decode')
       expect(decodedDocument.ok).toBe(true)
-      const internalDocument = decodedDocument.ok ? decodedDocument.text : ''
+      let internalDocument = decodedDocument.ok ? decodedDocument.text : ''
       const redecoded = await decodeSavedMeetingAsync(raw, false, file)
       mark('redecode')
-      const publicReopen = await publicMeetingTextAsync(redecoded.ok ? redecoded.text : '')
+      const redecodedText = redecoded.ok ? redecoded.text : ''
+      let publicReopen = await publicMeetingTextAsync(redecodedText)
       mark('project')
       expect(includesText(publicReopen, '## Full transcript')).toBe(true)
       const decryptReadMs = performance.now() - decryptStart
@@ -312,6 +313,18 @@ describe('actual declared speech persistence resource measurements', () => {
       expect(recalled.lines).toBeTruthy()
       if (recalled.lines) await sameLines(recalled.lines, input.lines)
       expect(recalled.speechProvenance).toBe('valid')
+      const payloadMarker = '<!-- metis-speech-provenance:v1 -->\n'
+      const payloadStart = await markerAt(encoded, payloadMarker)
+      const payloadEnd = await markerAt(encoded, '\n<!-- /metis-speech-provenance -->', payloadStart + payloadMarker.length)
+      const privatePayloadBytes = await measuredBytes(encoded, payloadStart + payloadMarker.length, payloadEnd)
+      const encodedTranscriptBytes = await measuredBytes(encoded)
+      const documentBytes = await measuredBytes(internalDocument)
+      const storedBytes = raw.length
+      for (const held of [encoded, internalDocument, publicReopen, redecodedText]) forgetText(held)
+      encoded = ''
+      internalDocument = ''
+      publicReopen = ''
+      raw = Buffer.alloc(0)
       const draftStart = performance.now()
       await saveDraftTranscript(settings, input)
       mark('draft-save')
@@ -337,9 +350,6 @@ describe('actual declared speech persistence resource measurements', () => {
       mark('compare')
       await yieldImmediate()
       const after = process.memoryUsage()
-      const payloadMarker = '<!-- metis-speech-provenance:v1 -->\n'
-      const payloadStart = await markerAt(encoded, payloadMarker)
-      const payloadEnd = await markerAt(encoded, '\n<!-- /metis-speech-provenance -->', payloadStart + payloadMarker.length)
       const metrics = {
         host: process.platform,
         encrypted,
@@ -349,10 +359,10 @@ describe('actual declared speech persistence resource measurements', () => {
           process.env.METIS_SPEECH_ACTUAL_WORKER === '1'
             ? 'worker-thread-shared-process'
             : 'inline-test-driver-cumulative',
-        privatePayloadBytes: await measuredBytes(encoded, payloadStart + payloadMarker.length, payloadEnd),
-        encodedTranscriptBytes: await measuredBytes(encoded),
-        documentBytes: await measuredBytes(internalDocument),
-        storedBytes: raw.length,
+        privatePayloadBytes,
+        encodedTranscriptBytes,
+        documentBytes,
+        storedBytes,
         fixtureMs,
         codecMs,
         saveMs,

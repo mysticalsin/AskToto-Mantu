@@ -63,6 +63,15 @@ export function flatPieces(text: string): readonly string[] | undefined {
   return recall(text)?.pieces
 }
 
+/** Drop a rope the caller is about to release, so a later collection does not keep tracing it. */
+export function forgetText(text: string): void {
+  piecesOf.delete(text)
+  if (lastText === text) {
+    lastText = undefined
+    lastRem = undefined
+  }
+}
+
 export function hasPieces(text: string): boolean {
   return flatPieces(text) !== undefined
 }
