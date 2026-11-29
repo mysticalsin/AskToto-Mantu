@@ -168,15 +168,16 @@ describe('Soniox cloud speech is removed', () => {
     expect(plan.status).toBe('migrate')
     if (plan.status !== 'migrate') return
     expect(plan.from).toBe(2)
-    expect(plan.to).toBe(7)
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(7)
+    expect(plan.to).toBe(8)
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(8)
     expect(plan.changesData).toBe(true)
     expect(plan.applied).toEqual([
       'drop-suggestions-enabled',
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
     expect(plan.raw).not.toHaveProperty('tapControl')
@@ -254,7 +255,8 @@ describe('Soniox cloud speech is removed', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(plan.changesData).toBe(true)
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
@@ -283,7 +285,8 @@ describe('Soniox cloud speech is removed', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(bothPlan.changesData).toBe(true)
     expect(bothPlan.raw).not.toHaveProperty('suggestionsEnabled')
@@ -307,13 +310,14 @@ describe('Soniox cloud speech is removed', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(quietPlan.raw.cloudSttProvider).toBe('cloudflare-nova3')
     expect(quietPlan.raw.suggestionsEnabled).toBe(false)
     expect(quietPlan.raw.asrEngine).toBe('parakeet')
     expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 7,
+      [SETTINGS_VERSION_KEY]: 8,
       cloudSttProvider: 'cloudflare-nova3',
       suggestionsEnabled: false,
       overlayOpacity: 0.4
@@ -360,9 +364,9 @@ describe('Soniox cloud speech is removed', () => {
       expect(near.cloudSttProvider).toEqual(cloudSttProvider)
     }
 
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, cloudSttProvider: 'soniox' })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 9, cloudSttProvider: 'soniox' })).toEqual({
       status: 'future',
-      version: 8
+      version: 9
     })
     expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: '3', cloudSttProvider: 'soniox' }).status).toBe('invalid')
     const versionSix = planSettingsMigration({
@@ -371,12 +375,12 @@ describe('Soniox cloud speech is removed', () => {
     })
     expect(versionSix.status).toBe('migrate')
     if (versionSix.status === 'migrate') {
-      expect(versionSix.applied).toEqual(['drop-metis-command-shortcut'])
+      expect(versionSix.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds'])
       expect(versionSix.changesData).toBe(false)
       expect(versionSix.raw.cloudSttProvider).toBe('soniox')
-      expect(versionSix.to).toBe(7)
+      expect(versionSix.to).toBe(8)
     }
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 7, cloudSttProvider: 'soniox' })).toEqual({
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, cloudSttProvider: 'soniox' })).toEqual({
       status: 'current'
     })
   })
@@ -401,7 +405,8 @@ describe('Soniox cloud speech is removed', () => {
       'drop-meeting-participant',
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
-      'drop-metis-command-shortcut'
+      'drop-metis-command-shortcut',
+      'drop-home-bounds'
     ])
     expect(plan.changesData).toBe(true)
     expect(plan.raw).not.toHaveProperty('tapControl')
