@@ -1,4 +1,5 @@
 import type { Settings } from '@shared/ipc'
+import { readKeychainAzure } from './auth-keychain'
 import { getSettings } from './store'
 
 export interface AzureConfig {
@@ -52,6 +53,51 @@ export function readSettingsAzure(settings?: Settings): Partial<AzureConfig> {
   return {}
 }
 
+export type AzureConfigSource = 'env' | 'managed' | 'keychain' | 'settings' | 'lkg'
+
+export interface RankedAzure {
+  config: AzureConfig
+  source: AzureConfigSource
+}
+
+export function lkgWriteAllowed(source: AzureConfigSource): boolean {
+  return source !== 'env' && source !== 'keychain'
+}
+
+export interface AzureRankInput {
+  env: Partial<AzureConfig>
+  managed: Partial<AzureConfig>
+  keychain: () => Partial<AzureConfig>
+  settings: Partial<AzureConfig>
+  sticky: boolean
+  lkg: { clientId?: unknown; tenantId?: unknown; allowedDomain?: unknown }
+}
+
+function normalizedLkg(lkg: AzureRankInput['lkg']): Partial<AzureConfig> {
+  return {
+    clientId: String(lkg.clientId || '').trim(),
+    tenantId: String(lkg.tenantId || '').trim(),
+    allowedDomain: String(lkg.allowedDomain || '')
+      .trim()
+      .replace(/^@/, '')
+  }
+}
+
+/** Env, then admin/user managed-config, then Keychain, then Settings, then sticky LKG. */
+export function rankAzureConfig(input: AzureRankInput): RankedAzure | null {
+  const env = usableAzureConfig(input.env)
+  if (env) return { config: env, source: 'env' }
+  const managed = usableAzureConfig(input.managed)
+  if (managed) return { config: managed, source: 'managed' }
+  const keychain = usableAzureConfig(input.keychain())
+  if (keychain) return { config: keychain, source: 'keychain' }
+  const settings = usableAzureConfig(input.settings)
+  if (settings) return { config: settings, source: 'settings' }
+  if (!input.sticky) return null
+  const lkg = usableAzureConfig(normalizedLkg(input.lkg))
+  return lkg ? { config: lkg, source: 'lkg' } : null
+}
+
 export function resolveLeaseConfig(
   settings: Settings,
   admin: Record<string, unknown>,
@@ -59,28 +105,20 @@ export function resolveLeaseConfig(
   sticky: boolean,
   lkg: Record<string, unknown>
 ): AzureConfig | null {
-  const env = usableAzureConfig({
-    clientId: process.env.AZURE_CLIENT_ID,
-    tenantId: process.env.AZURE_TENANT_ID,
-    allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
-  })
-  if (env) return env
   const adminAzure = azureFromManagedContent(JSON.stringify(admin))
   const managedAzure = adminAzure.clientId ? adminAzure : azureFromManagedContent(JSON.stringify(user))
-  const managed = usableAzureConfig(managedAzure)
-  if (managed) return managed
-  const selfServe = usableAzureConfig(readSettingsAzure(settings))
-  if (selfServe) return selfServe
-  if (sticky) {
-    return usableAzureConfig({
-      clientId: String(lkg.clientId || '').trim(),
-      tenantId: String(lkg.tenantId || '').trim(),
-      allowedDomain: String(lkg.allowedDomain || '')
-        .trim()
-        .replace(/^@/, '')
-    })
-  }
-  return null
+  return rankAzureConfig({
+    env: {
+      clientId: process.env.AZURE_CLIENT_ID,
+      tenantId: process.env.AZURE_TENANT_ID,
+      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
+    },
+    managed: managedAzure,
+    keychain: readKeychainAzure,
+    settings: readSettingsAzure(settings),
+    sticky,
+    lkg
+  })?.config ?? null
 }
 
 export function leaseEnforced(admin: Record<string, unknown>, user: Record<string, unknown>): boolean {
