@@ -228,10 +228,14 @@ describe('createBootWork (M2-0031)', () => {
     let deferredInCreate = false
     withBootFirstShowDeferred(() => {
       deferredInCreate = isBootFirstShowDeferred()
-      scheduleCurrentFirstShow(win, () => win, (shown) => {
-        order.push('window:show')
-        shown.show()
-      })
+      scheduleCurrentFirstShow(
+        win,
+        () => win,
+        (shown) => {
+          order.push('window:show')
+          shown.show()
+        }
+      )
     })
     work.releaseAfterFirstShow(win)
     expect(deferredInCreate).toBe(true)
