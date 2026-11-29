@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DictationCaptureHost } from '../features/dictation'
 import type { VoiceActionsRuntimeDeps } from './voice-actions-runtime'
 
-const seen = vi.hoisted(() => ({ deps: null as VoiceActionsRuntimeDeps | null, platforms: [] as unknown[] }))
+const seen = vi.hoisted(() => ({
+  deps: null as VoiceActionsRuntimeDeps | null,
+  platforms: [] as unknown[],
+  dictionarySubscribers: 0
+}))
 const hostFor = vi.hoisted(() => ({ host: { tag: 'standalone' } as unknown as DictationCaptureHost | null }))
 
 vi.mock('./voice-actions-runtime', () => ({
@@ -22,7 +26,13 @@ vi.mock('../features/dictation-capture', () => ({
   // The share is a stand-in with distinct faces, so a test can tell which one each session was given.
   shareCaptureHost: (host: unknown) => ({ dictation: host, voice: { face: 'voice', of: host } })
 }))
-vi.mock('../features/dictation', () => ({ currentDictationMemory: () => null }))
+vi.mock('../features/dictation', () => ({
+  currentDictationMemory: () => null,
+  onDictionaryChanged: () => {
+    seen.dictionarySubscribers += 1
+    return () => undefined
+  }
+}))
 
 import { createVoiceActionsRuntime } from './voice-actions-wiring'
 
@@ -31,12 +41,14 @@ const base = { qaIdentity: true } as unknown as VoiceActionsRuntimeDeps
 beforeEach(() => {
   seen.deps = null
   seen.platforms.length = 0
+  seen.dictionarySubscribers = 0
   hostFor.host = { tag: 'standalone' } as unknown as DictationCaptureHost
 })
 
 describe('production wiring of voice actions', () => {
   it('gives dictation the standalone capture and the wording repair', () => {
     createVoiceActionsRuntime(base)
+    expect(seen.dictionarySubscribers).toBe(1)
     expect(seen.deps?.dictation?.capture).toBe(hostFor.host)
     expect(seen.deps?.dictation?.refine?.('x')).toBe('refined:x')
     expect(seen.deps?.dictation?.rescue?.copy('x')).toBe(true)
