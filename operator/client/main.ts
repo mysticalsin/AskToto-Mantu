@@ -56,7 +56,10 @@ var PAGES = [
   'settings'
 ]
 
-var PAGE_RENDERERS: Record<string, (data: DashboardPayload, ctx: { now: number; theme: 'light' | 'dark' | 'system' }) => string> = {
+var PAGE_RENDERERS: Record<
+  string,
+  (data: DashboardPayload, ctx: { now: number; theme: 'light' | 'dark' | 'system' }) => string
+> = {
   overview: renderOverview,
   realtime: renderRealtime,
   events: renderEvents,
@@ -128,8 +131,7 @@ export async function rerender(page: string): Promise<void> {
     return
   }
   var themeAttr = document.documentElement.getAttribute('data-theme')
-  var theme: 'light' | 'dark' | 'system' =
-    themeAttr === 'light' || themeAttr === 'dark' ? themeAttr : 'system'
+  var theme: 'light' | 'dark' | 'system' = themeAttr === 'light' || themeAttr === 'dark' ? themeAttr : 'system'
   section.innerHTML = renderer(data as DashboardPayload, { now: Date.now(), theme: theme })
   reinitPage(page)
   bindMotion(section)

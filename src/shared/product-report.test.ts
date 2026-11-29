@@ -21,8 +21,8 @@ const bug = {
 describe('product reports', () => {
   it('does not send an empty form', async () => {
     const fetchImpl = vi.fn()
-    expect(canSendReport({ kind: 'bug', title: '', body: 'Something broke' })).toBe(false)
-    expect(canSendReport({ kind: 'feature', title: 'Shorter notes', body: '   ' })).toBe(false)
+    expect(canSendReport({ title: '', body: 'Something broke' })).toBe(false)
+    expect(canSendReport({ title: 'Shorter notes', body: '   ' })).toBe(false)
     const result = await sendProductReport(
       { kind: 'bug', title: ' ', body: ' ' },
       { intakeUrl: 'https://intake.example.test/reports', fetchImpl }

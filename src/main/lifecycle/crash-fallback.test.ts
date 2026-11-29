@@ -43,7 +43,7 @@ describe('crash fallback', () => {
       transcript: 'secret meeting',
       token: 'abc',
       authorization: 'Bearer abc',
-      intakeOk: false,
+      intakeOk: false
     })
     expect(payload.delivered).toBe(false)
     expect(JSON.stringify(payload)).not.toMatch(/transcript|recording|credential|token|authorization|Bearer/i)

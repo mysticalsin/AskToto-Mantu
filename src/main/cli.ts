@@ -73,9 +73,7 @@ export function idleWatchdog(
 // shadowed by a binary planted in an attacker-writable cwd. Pin these known system binaries to their
 // absolute %SystemRoot%\System32 path so that search order can never resolve an impostor.
 function system32(name: string): string {
-  // Explicit backslashes, not join(): these paths are only ever consumed by Windows CreateProcess, and
-  // host-native join() would emit '/' separators when the win32 branch runs under a platform-pinned test.
-  // The directory is the validated Windows root (loader, else a checked SystemRoot), never the raw variable.
+  // Windows CreateProcess path from the validated root, not host join() and not a raw SystemRoot.
   return windowsUnderRoot(['System32', name])
 }
 

@@ -20,14 +20,12 @@ import { ProfileEditor } from './ProfileEditor'
 import { LicenseSection } from './LicenseSection'
 import {
   AlignLeft,
-  Calendar,
   Camera,
   Cpu,
   Eye,
   FileSearch,
   FolderOpen,
   IdCard,
-  Info,
   MessageSquare,
   Mic,
   RotateCcw,
@@ -41,12 +39,9 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
-import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
 import type { OverlayPlacement } from '@shared/overlay-placement'
-import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
 import { OverlayPlacementPicker } from '../../components/OverlayPlacementPicker'
-import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { persistOverlayPlacement } from '../../lib/overlay-placement-save'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
 import { formatResetPhrase } from '@shared/reset-time'
@@ -139,13 +134,31 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
 // Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
 const LICENSE_UI_ENABLED: boolean = false
 
-type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intelligence' | 'about' | 'calendar' | 'profile'
+export const SETTINGS_TAB_IDS = ['personalize', 'ai', 'audio', 'meetings', 'profile'] as const
+export type SettingsTabId = (typeof SETTINGS_TAB_IDS)[number]
 
-// Icons are Lucide components except Mantu Intelligence, which carries the official Mantu "M" mark —
-// both render through the same `<t.icon size={14} />` call, so the type is the shared size-taking shape.
-// `desc` is the short section intro shown under the tab bar; `keywords` seed the search field below —
-// each list is the REAL card titles living under that tab (see the `<Section title=...>` calls), so a
-// search never promises a match that isn't actually there.
+/** Deep links and saved panes that still open one of the five visible tabs. */
+const LEGACY_SETTINGS_TAB = {
+  calendar: 'meetings',
+  intelligence: 'meetings',
+  privacy: 'profile',
+  about: 'profile'
+} as const satisfies Record<string, SettingsTabId>
+
+export type SettingsTabRequest = SettingsTabId | keyof typeof LEGACY_SETTINGS_TAB
+
+const LAST_PANE_IDS = [...SETTINGS_TAB_IDS, ...Object.keys(LEGACY_SETTINGS_TAB)] as readonly string[]
+
+export function resolveSettingsTab(id: string | null | undefined): SettingsTabId {
+  if (!id) return 'personalize'
+  if (Object.prototype.hasOwnProperty.call(LEGACY_SETTINGS_TAB, id)) {
+    return LEGACY_SETTINGS_TAB[id as keyof typeof LEGACY_SETTINGS_TAB]
+  }
+  return (SETTINGS_TAB_IDS as readonly string[]).includes(id) ? (id as SettingsTabId) : 'personalize'
+}
+
+// Icons are Lucide components. `keywords` seed search — each list is the real card titles on that
+// tab, so a search never promises a match that isn't there.
 //
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
 // substring — so a Section's exact title is only findable if some keyword in its tab's list is at
@@ -153,20 +166,15 @@ type TabId = 'ai' | 'personalize' | 'audio' | 'privacy' | 'meetings' | 'intellig
 // under a tab, add that exact title text to this tab's `keywords` too (case/diacritic-insensitive —
 // no need to match punctuation exactly, but don't rely on a shorter substring standing in for it).
 const TABS: {
-  id: TabId
+  id: SettingsTabId
   label: string
   icon: LucideIcon | ComponentType<{ size?: number }>
-  desc: string
   keywords: string[]
 }[] = [
-  // Tab id stays 'personalize' (nothing keys off the label) — labeled to cover BOTH children rendered
-  // under it: the transparency/appearance slider AND the Modes editor. A plain rename to just "Appearance"
-  // would hide Modes (which onboarding explicitly teaches by that name) behind an unrelated-looking tab.
   {
     id: 'personalize',
-    label: 'Modes & Display',
+    label: 'Display',
     icon: Wand2,
-    desc: 'How Métis looks, and what each mode says.',
     keywords: [
       'appearance',
       'transparency',
@@ -176,14 +184,15 @@ const TABS: {
       'language',
       'custom instructions',
       'prompt',
-      'operator skill'
+      'operator skill',
+      'overlay position',
+      'overlay chrome'
     ]
   },
   {
     id: 'ai',
     label: 'AI',
     icon: Cpu,
-    desc: 'Provider, API keys, local model, and thinking mode.',
     keywords: [
       'provider',
       'api key',
@@ -223,36 +232,32 @@ const TABS: {
     ]
   },
   {
-    // Wave 5 Settings IA: user-facing label "Speech" (plan: AI · Speech · Brain · Integrations · Privacy).
-    // Tab id stays 'audio' so persisted deep-links / managed-config and every `tab === 'audio'` guard keep working.
+    // Tab id stays 'audio' so persisted deep-links and every `tab === 'audio'` guard keep working.
     id: 'audio',
     label: 'Speech',
     icon: Mic,
-    desc: 'What Métis listens to, and how it hears you.',
     keywords: AUDIO_TAB_KEYWORDS
   },
   {
-    id: 'calendar',
-    label: 'Calendar',
-    icon: Calendar,
-    desc: "Connect Outlook and see today's agenda.",
-    keywords: ['notifications', 'microsoft', 'outlook', 'microsoft / outlook', "today's agenda", 'calendar', 'sign in']
-  },
-  {
+    // Meetings holds the old Calendar and Brain tabs. Ids `calendar` and `intelligence` resolve here.
     id: 'meetings',
     label: 'Meetings',
     icon: FolderOpen,
-    desc: 'Where meetings are saved, and how long they stay.',
-    keywords: ['meetings & transcripts', 'folder', 'retention', 'danger zone', 'your data', 'delete', 'ingest']
-  },
-  {
-    // Wave 5: label "Brain" — CRM/MCP push lives here as Integrations content under the same tab
-    // (overlay width cannot afford a tenth tab). Keywords keep old "Intelligence" / CRM search hits.
-    id: 'intelligence',
-    label: 'Brain',
-    icon: MantuMark,
-    desc: 'Your second brain: meetings, wiki, CRM push, knowledge graph.',
     keywords: [
+      'meetings & transcripts',
+      'folder',
+      'retention',
+      'danger zone',
+      'your data',
+      'delete',
+      'ingest',
+      'notifications',
+      'microsoft',
+      'outlook',
+      'microsoft / outlook',
+      "today's agenda",
+      'calendar',
+      'sign in',
       'mantu intelligence',
       'intelligence',
       'brain',
@@ -283,11 +288,21 @@ const TABS: {
     ]
   },
   {
-    id: 'privacy',
-    label: 'Privacy',
-    icon: ShieldCheck,
-    desc: 'What Métis can see, record, and send.',
+    // Account holds Identity, Privacy, and About. Ids `privacy` and `about` resolve here.
+    id: 'profile',
+    label: 'Account',
+    icon: IdCard,
     keywords: [
+      'identity',
+      'member pass',
+      'member number',
+      'serial',
+      'install date',
+      'about you',
+      'license',
+      'keyboard shortcuts',
+      'hotkeys',
+      'tap control',
       'screen capture',
       'screen access',
       'conversation memory',
@@ -304,37 +319,21 @@ const TABS: {
       'Operator',
       'operator url',
       'skill improvement',
-      'ingest secret'
+      'ingest secret',
+      'privacy',
+      'why métis',
+      'thanks',
+      'version',
+      'credits',
+      'updates',
+      'about'
     ]
-  },
-  // Identity + About you + Keybinds: the member pass is the hero; who you are and how you
-  // drive Métis stay on the same tab so we do not add a tenth pill. Tab id stays `profile`.
-  {
-    id: 'profile',
-    label: 'Identity',
-    icon: IdCard,
-    desc: 'Your member pass, who you are, and your keybinds.',
-    keywords: [
-      'identity',
-      'member pass',
-      'member number',
-      'serial',
-      'install date',
-      'about you',
-      'license',
-      'keyboard shortcuts',
-      'hotkeys',
-      'tap control'
-    ]
-  },
-  {
-    id: 'about',
-    label: 'About',
-    icon: Info,
-    desc: 'The story, the thanks, and the version.',
-    keywords: ['why métis', 'thanks', 'version', 'credits', 'updates']
   }
 ]
+
+export function settingsTabBar(): { id: SettingsTabId; label: string }[] {
+  return TABS.map(({ id, label }) => ({ id, label }))
+}
 
 /** Case/diacritic-insensitive substring test — lets "metis" match "Métis" in search. */
 function fuzzyIncludes(haystack: string, needle: string): boolean {
@@ -388,7 +387,7 @@ export function Settings({
   clearKey: (provider: ProviderId) => Promise<void>
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
   onClose?: () => void
-  initialTab?: TabId
+  initialTab?: SettingsTabRequest
   // Mantu Intelligence tab navigation — routed through the parent because the dashboard (BrainView),
   // meeting History, and a past meeting's Review are top-level views, not children of Settings.
   onOpenIntelligence?: () => void
@@ -406,12 +405,10 @@ export function Settings({
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
-  const [tab, setTab] = useState<TabId>(
-    () => initialTab ?? readLastSettingsPane(TABS.map((t) => t.id)) ?? 'personalize'
+  const [tab, setTab] = useState<SettingsTabId>(() =>
+    resolveSettingsTab(initialTab ?? readLastSettingsPane(LAST_PANE_IDS))
   )
-  // Guided search — jumps between sections instead of the old dig-through-nine-tabs pattern. Matches the
-  // tab label plus its real card keywords (see TABS above), so a hit always points at something that
-  // actually exists on that tab.
+  // Search jumps to the tab that holds the match. Keywords are the real card titles on that tab.
   const [query, setQuery] = useState('')
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -425,7 +422,7 @@ export function Settings({
   })
   const overlayPlacementSaveInFlight = useRef(false)
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
-  const jumpTo = (id: TabId): void => {
+  const jumpTo = (id: SettingsTabId): void => {
     setTab(id)
     setQuery('')
   }
@@ -470,17 +467,28 @@ export function Settings({
   // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
   // before — re-sync whenever the caller hands us a fresh target tab.
   useEffect(() => {
-    if (initialTab) setTab(initialTab)
+    if (initialTab) setTab(resolveSettingsTab(initialTab))
   }, [initialTab])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
   // runs before the browser paints the new tab, avoiding a one-frame flash at the old scroll offset.
   const contentRef = useRef<HTMLElement>(null)
+  const scrolledEntry = useRef<string | null>(null)
   useLayoutEffect(() => {
-    if (contentRef.current) contentRef.current.scrollTop = 0
+    const root = contentRef.current
+    if (root) root.scrollTop = 0
     writeLastSettingsPane(tab)
-  }, [tab])
+    const entry = initialTab ?? ''
+    if (scrolledEntry.current === entry) return
+    scrolledEntry.current = entry
+    if (entry === 'calendar' && tab === 'meetings' && root) {
+      const anchor = document.getElementById('settings-calendar')
+      if (anchor) {
+        root.scrollTop = anchor.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop
+      }
+    }
+  }, [tab, initialTab])
 
   return (
     <div className="cl-root flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl shadow-[var(--shadow-panel)] text-[color:var(--cl-foreground)]">
@@ -523,17 +531,16 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === (initialTab ?? 'personalize') && (
+      {notice && tab === resolveSettingsTab(initialTab) && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
           {notice}
         </div>
       )}
 
-      {/* TOP tab bar (the owner: "setting bar at the top") — horizontal, scrolls if narrow */}
       <nav
         role="tablist"
         aria-label="Settings sections"
-        className="cl-tabbar no-drag scroll-thin flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto border-b border-[var(--cl-border)] px-2 py-1.5"
+        className="cl-tabbar no-drag flex shrink-0 items-stretch gap-1 overflow-x-hidden border-b border-[var(--cl-border)] px-2 py-1.5"
       >
         {TABS.map((t, i) => {
           const active = t.id === tab
@@ -559,7 +566,7 @@ export function Settings({
                 document.getElementById(`settings-tab-${next.id}`)?.focus()
               }}
               className={[
-                'cl-focus flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                'cl-focus flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-1.5 text-[12px] font-medium transition-colors',
                 active
                   ? 'bg-[var(--cl-primary)] text-white'
                   : matched
@@ -576,13 +583,7 @@ export function Settings({
         })}
       </nav>
 
-      {/* Active tab's short intro — one line, so a dense nine-tab bar still reads as a guided flow rather
-          than a wall of pill buttons. Swaps for the search results list while a query is live. */}
-      {query.trim() === '' ? (
-        <p className="m-0 shrink-0 border-b border-[var(--cl-border)] px-3.5 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {TABS.find((t) => t.id === tab)?.desc}
-        </p>
-      ) : (
+      {query.trim() !== '' && (
         <div className="flex shrink-0 flex-col gap-0.5 border-b border-[var(--cl-border)] px-2 py-1.5">
           {searchMatches.length === 0 ? (
             <p className="m-0 px-1.5 py-1 text-[11px] text-[color:var(--cl-muted-foreground)]">No matching settings.</p>
@@ -596,9 +597,6 @@ export function Settings({
               >
                 <m.icon size={12} className="shrink-0 text-[color:var(--cl-primary)]" />
                 <span className="font-medium">{m.label}</span>
-                {m.matchedKeyword && (
-                  <span className="truncate text-[color:var(--cl-muted-foreground)]">· {m.matchedKeyword}</span>
-                )}
               </button>
             ))
           )}
@@ -629,19 +627,11 @@ export function Settings({
 
             {tab === 'personalize' && (
               <div className="flex flex-col gap-6">
-                <Section
-                  title="Modes"
-                  desc="Edit each mode's prompt and the files it can see, then set the one you want active."
-                  icon={Wand2}
-                >
+                <Section title="Modes" icon={Wand2}>
                   <PersonalizeModes settings={settings} patch={reportedPatch} />
                 </Section>
-                <Section
-                  title="Appearance"
-                  desc="How see-through the overlay's background is. Default matches what you see today."
-                  icon={Sparkles}
-                >
-                  <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                <Section title="Appearance" icon={Sparkles}>
+                  <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-foreground)]">
                     <span className="flex items-center gap-2">
                       {opacityStatus}
                       <ManagedChip keys={settings.managedKeys} k="overlayOpacity" />
@@ -663,79 +653,54 @@ export function Settings({
                     />
                   </label>
                   {/* Live preview: --overlay-opacity-scale is set on <html> by App.tsx the instant patch()
-                      round-trips, and .glass-strong already reads that var — so this swatch reflects the
-                      slider with zero extra plumbing, not a simulated approximation. */}
-                  <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
+                      round-trips, and .glass-strong already reads that var. */}
+                  <div
+                    className="glass-strong mt-1 flex h-11 items-center rounded-[12px] px-3"
+                    aria-label="Overlay preview"
+                  >
                     <MetisMark size={16} />
-                    <span className="text-[12px] text-[color:var(--color-ink)]">
-                      This is how the overlay bar will look.
-                    </span>
                   </div>
-                  <div className="mt-3 px-1">
-                    <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                      Overlay position <ManagedChip keys={settings.managedKeys} k="overlayPlacement" />
-                    </p>
-                    <p className="mt-0.5 mb-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Keep Métis at the top center, or use a right-edge sidecar and drag it vertically to place it.
-                    </p>
-                    <OverlayPlacementPicker
-                      value={settings.overlayPlacement}
-                      locked={settings.managedKeys.includes('overlayPlacement') || overlayPlacementSave.busy}
-                      onChange={saveOverlayPlacement}
-                    />
-                    {overlayPlacementSave.busy ? (
-                      <p className="mt-2 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]" aria-live="polite">
-                        Saving position…
+                  <div className="mt-4 grid gap-4">
+                    <div>
+                      <p className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                        Overlay position <ManagedChip keys={settings.managedKeys} k="overlayPlacement" />
                       </p>
-                    ) : null}
-                    {overlayPlacementSave.error ? (
-                      <p role="alert" className="mt-2 mb-0 text-[11px] text-[color:var(--cl-destructive)]">
-                        {overlayPlacementSave.error}
-                      </p>
-                    ) : null}
-                    <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                      Overlay chrome
-                    </p>
-                    <p className="mt-0.5 mb-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      How Métis sits on the desktop. Changes apply now, no reinstall.
-                    </p>
-                    <OverlayChromePicker
-                      value={settings.overlayLayout}
-                      placement={settings.overlayPlacement}
-                      copy={overlayLayoutCopy(settings.overlayPlacement)}
-                      locked={settings.managedKeys.includes('overlayLayout')}
-                      onChange={(id) =>
-                        reportedPatch({
-                          overlayLayout: id,
-                          autoHideOverlay: autoHideOverlayForLayout(id)
-                        })
-                      }
-                    />
-                    {overlayShowsBarRestPicker(
-                      resolveOverlayPresentation({
-                        layout: settings.overlayLayout,
-                        placement: settings.overlayPlacement
-                      }).layout
-                    ) ? (
-                      <>
-                        <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">Bar rest</p>
-                        <p className="mt-0.5 mb-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          Applies when Overlay chrome is Bar.
+                      <OverlayPlacementPicker
+                        captions={false}
+                        value={settings.overlayPlacement}
+                        locked={settings.managedKeys.includes('overlayPlacement') || overlayPlacementSave.busy}
+                        onChange={saveOverlayPlacement}
+                      />
+                      {overlayPlacementSave.busy ? (
+                        <p className="mt-2 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]" aria-live="polite">
+                          Saving position…
                         </p>
-                        <OverlayOrbPicker
-                          value={settings.overlayOrbStyle}
-                          locked={settings.managedKeys.includes('overlayOrbStyle')}
-                          onChange={(id) => reportedPatch({ overlayOrbStyle: id })}
-                        />
-                      </>
-                    ) : null}
+                      ) : null}
+                      {overlayPlacementSave.error ? (
+                        <p role="alert" className="mt-2 mb-0 text-[11px] text-[color:var(--cl-destructive)]">
+                          {overlayPlacementSave.error}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div>
+                      <p className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">Overlay shape</p>
+                      <OverlayChromePicker
+                        captions={false}
+                        value={settings.overlayLayout}
+                        placement={settings.overlayPlacement}
+                        copy={overlayLayoutCopy(settings.overlayPlacement)}
+                        locked={settings.managedKeys.includes('overlayLayout')}
+                        onChange={(id) =>
+                          reportedPatch({
+                            overlayLayout: id,
+                            autoHideOverlay: autoHideOverlayForLayout(id)
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 </Section>
-                <Section
-                  title="Language"
-                  desc="Pick the language for live answers, and a separate one for the saved summary (useful when the meeting is in one language but you want notes in another)."
-                  icon={MessageSquare}
-                >
+                <Section title="Language" icon={MessageSquare}>
                   <label className="mb-1 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                     Answers & live assist
                   </label>
@@ -771,11 +736,7 @@ export function Settings({
                     ))}
                   </select>
                 </Section>
-                <Section
-                  title="Custom instructions"
-                  desc="Added to every mode's prompt. Leave blank to use the defaults."
-                  icon={AlignLeft}
-                >
+                <Section title="Custom instructions" icon={AlignLeft}>
                   <LazyTextarea
                     value={settings.systemPrompt}
                     onCommit={(v) => reportedPatch({ systemPrompt: v })}
@@ -799,8 +760,26 @@ export function Settings({
               />
             )}
 
-            {tab === 'privacy' && (
+            {tab === 'profile' && (
               <div className="flex flex-col gap-6">
+                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
+                <OperatorSourceLine />
+                <Section title="About you" icon={User}>
+                  <ProfileEditor
+                    profile={settings.profile}
+                    onChange={(p) => reportedPatch({ profile: p })}
+                    disabled={settings.managedKeys.includes('profile')}
+                  />
+                </Section>
+                {/* License activation follows the profile. OFF for phase 1 (LICENSE_UI_ENABLED). */}
+                {LICENSE_UI_ENABLED && (
+                  <Section title="License" icon={ShieldCheck}>
+                    <LicenseSection settings={settings} patch={reportedPatch} />
+                  </Section>
+                )}
+                <Section title="Keyboard shortcuts" icon={Settings2}>
+                  <Shortcuts settings={settings} patch={reportedPatch} />
+                </Section>
                 <Section
                   title="Screen capture"
                   desc="Two separate switches: what others can see of Métis, and what Métis can see of your screen."
@@ -903,58 +882,27 @@ export function Settings({
                     refreshSettings={refreshSettings}
                   />
                 </Section>
+                <div id="settings-about">
+                  <AboutTab operatorUrl={settings.operatorUrl} />
+                </div>
               </div>
             )}
 
-            {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} />}
-
-            {tab === 'intelligence' && (
-              <IntelligenceTab
-                settings={settings}
-                patch={reportedPatch}
-                onOpenIntelligence={onOpenIntelligence}
-                onOpenHistory={onOpenHistory}
-                onOpenMeeting={onOpenMeeting}
-              />
-            )}
-
-            {tab === 'calendar' && <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
-
-            {tab === 'profile' && (
+            {tab === 'meetings' && (
               <div className="flex flex-col gap-6">
-                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
-                <OperatorSourceLine />
-                <Section
-                  title="About you"
-                  desc="Used for interview and sales modes. The more detail, the better the answers."
-                  icon={User}
-                >
-                  <ProfileEditor
-                    profile={settings.profile}
-                    onChange={(p) => reportedPatch({ profile: p })}
-                    disabled={settings.managedKeys.includes('profile')}
-                  />
-                </Section>
-                {/* License activation follows the profile — the last setup step once you're set up as you.
-                    OFF for phase 1 (LICENSE_UI_ENABLED); the section + LicenseSection component stay in
-                    source and reappear here the moment the flag flips. */}
-                {LICENSE_UI_ENABLED && (
-                  <Section
-                    title="License"
-                    desc="Activate Métis against your organization's license server."
-                    icon={ShieldCheck}
-                  >
-                    <LicenseSection settings={settings} patch={reportedPatch} />
-                  </Section>
-                )}
-                {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
-                <Section title="Keyboard shortcuts" desc="Click any keybind below to edit it." icon={Settings2}>
-                  <Shortcuts settings={settings} patch={reportedPatch} />
-                </Section>
+                <MeetingsTab settings={settings} patch={reportedPatch} />
+                <div id="settings-calendar">
+                  <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
+                </div>
+                <IntelligenceTab
+                  settings={settings}
+                  patch={reportedPatch}
+                  onOpenIntelligence={onOpenIntelligence}
+                  onOpenHistory={onOpenHistory}
+                  onOpenMeeting={onOpenMeeting}
+                />
               </div>
             )}
-
-            {tab === 'about' && <AboutTab operatorUrl={settings.operatorUrl} />}
           </div>
         </TabIconContext.Provider>
       </main>

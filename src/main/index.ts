@@ -26,7 +26,6 @@ import {
   readFileSync,
   existsSync,
   writeFileSync,
-  readdirSync,
   createReadStream,
   statSync,
   renameSync,
@@ -594,7 +593,6 @@ import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
 import { installExitPaths } from './lifecycle/exit-paths'
 import { createQuitTrace, observeClosedCleanup, observeQuitWindow } from './lifecycle/quit-trace'
-import { countCrashesInWindow } from './lifecycle/crash-fallback'
 import { createFatalHandler } from './lifecycle/fatal-handler'
 import {
   isCurrentCloudSttSender,
@@ -5083,17 +5081,6 @@ const { forceQuit: forceQuitMétis, exitAndRelaunch } = installExitPaths(app, {
 const { onFatal } = createFatalHandler({
   quitTrace,
   platform: process.platform,
-  appVersion: () => app.getVersion(),
-  crashesInWindow: () => {
-    try {
-      const dir = app.getPath('userData')
-      const entries = readdirSync(dir).map((name) => ({ name, mtimeMs: statSync(join(dir, name)).mtimeMs }))
-      return countCrashesInWindow(entries, Date.now())
-    } catch {
-      return 1
-    }
-  },
-  operatorUrl: () => resolveOperatorBaseUrl(getSettings()),
   isOrphanScreenSourcesRejection,
   persistCrash,
   warnCaptureRefusal: () =>
