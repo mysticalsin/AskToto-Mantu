@@ -185,7 +185,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: transparent;
   padding: 10px 12px 11px;
   text-align: left;
   color: #f4f4f5;
@@ -195,12 +195,12 @@
     background 160ms ease;
 }
 .onboard-persona:hover {
-  background: #342050;
+  background: transparent;
   transform: scale(1.02);
 }
 .onboard-persona.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: transparent;
 }
 .onboard-persona-label {
   margin: 0;
@@ -527,7 +527,7 @@ button.onboard-cta {
   padding: 0 18px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
-  background: #2a1840;
+  background: transparent;
   color: var(--color-ink);
   font-size: 14px;
   font-weight: 500;
@@ -540,7 +540,7 @@ button.onboard-cta {
 }
 .onboard-interview-chip.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: transparent;
 }
 .onboard-interview-input,
 .onboard-interview-name {
@@ -549,7 +549,7 @@ button.onboard-cta {
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.24);
+  background: transparent;
   color: var(--color-ink);
   font-size: 14px;
 }
@@ -568,7 +568,7 @@ button.onboard-cta {
   gap: 2px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: transparent;
   padding: 10px 12px 11px;
   text-align: left;
   color: var(--color-ink);
@@ -638,10 +638,6 @@ button.onboard-cta {
   }
 }
 
-/* Scene cards sit on an opaque fill so the kinetic bed cannot paint through them. */
-.onboard-root .onboard-tell-card {
-  background-color: #2a1840;
-}
 .onboard-tell-stack {
   display: flex;
   width: min(100%, 560px);
@@ -665,9 +661,8 @@ button.onboard-cta {
   text-align: center;
   line-height: 1.35;
 }
-/* Scene hosts stay clear. The animated KineticGrid is the only purple behind the
-   content. A flat darker plate here covered that bed, full-bleed on the demo. Cards
-   keep their own fills below. Setup rows do not blur the bed. */
+/* Scene hosts and the cards on them stay clear. The animated KineticGrid is the
+   only purple behind the content. Setup rows do not blur the bed. */
 .onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
 [data-setup-scene] {
   isolation: isolate;
@@ -675,22 +670,22 @@ button.onboard-cta {
 }
 [data-setup-scene] .glass-strong {
   background-image: none;
-  background-color: rgb(36 22 47);
+  background-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 .onboard-tour-slot input:not([type='checkbox']) {
-  background-color: #24162f;
+  background-color: transparent;
 }
 .onboard-coach [data-testid='coach-edge-preview'] {
   position: relative;
   z-index: 1;
   height: 96px;
   overflow: hidden;
-  background-color: #24162f;
+  background-color: transparent;
 }
 .onboard-coach-choice {
   position: relative;
   z-index: 3;
-  background-color: #24162f;
+  background-color: transparent;
 }
