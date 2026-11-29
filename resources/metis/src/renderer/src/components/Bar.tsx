@@ -30,6 +30,7 @@ import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
 import { overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
+import { END_MEETING_LABEL, HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
 
 /** Single source of truth for toolbar icon stroke — prevents per-icon drift. */
 const ICON_STROKE = 1.85
@@ -148,7 +149,7 @@ export interface BarProps {
   noSpeechWarning?: boolean
   /** Renderer-local actual recognizer/model and safe language mode. */
   recognizerStatus?: RecognizerStatus | null
-  /** Pause suspends capture without ending the meeting; Stop (onToggleListen) ends it. Distinct actions. */
+  /** Pause does not end the meeting. onToggleListen ends it. The busy X only calls onStop. */
   onTogglePause: () => void
   onCapture: () => void
   capturing: boolean
@@ -220,7 +221,7 @@ export interface BarProps {
  *  Tooltip is a custom instant label (Cluely-style — appears immediately on hover, no OS delay) rather
  *  than the native `title` attribute; `aria-label` keeps it accessible to screen readers. */
 function IconTool({
-  title,
+  title, status,
   onClick,
   onMouseEnter,
   onMouseDown,
@@ -238,6 +239,7 @@ function IconTool({
   children
 }: {
   title: string
+  status?: string
   onClick: () => void
   /** Optional hover hook — used by the Capture tool to pre-warm the OS capture pipeline at the one
    *  moment screen intent is actually signalled (MQA-236: never on text-input focus). */
@@ -310,7 +312,7 @@ function IconTool({
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
         ].join(' ')}
       >
-        {title}
+        {status ? `${title}: ${status}` : title}
       </span>
     </div>
   )
@@ -561,14 +563,14 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         {props.busy ? (
           <button
             type="button"
-            title={props.listening ? 'Stop & end meeting' : 'Stop'}
-            aria-label={props.listening ? 'Stop and end meeting' : 'Stop'}
-            // While a meeting is live this is the big, obvious control in the bar — it must end the
-            // meeting (same path as the toolbar's rec-dot / Square Stop), not just cancel whatever
-            // answer happens to be streaming. Cancelling-only here silently ate the click: the stream
-            // stopped, the button reverted to "Ask", and the meeting kept running with no summary.
-            // Outside a meeting this button has no "end" concept, so it keeps the plain stream-cancel.
-            onClick={props.listening ? props.onToggleListen : props.onStop}
+            title="Stop"
+            aria-label="Stop"
+            // Cancels the in-flight answer. It does not end the meeting.
+            // Ending stays on the rec-dot and the square, both named END_MEETING_LABEL.
+            // Listening or idle, this click is onStop and the name stays Stop.
+            // A person can dismiss a bad answer and keep the meeting.
+            // The square remains beside the timer while this X is showing.
+            onClick={props.onStop}
             className="no-drag focus-ring grid h-[38px] w-[46px] place-items-center rounded-[10px] border border-[var(--color-danger)]/30 bg-[var(--color-danger-soft)] text-[color:var(--color-danger)] hover:bg-[var(--color-danger)]/20"
           >
             <X size={18} />
@@ -603,7 +605,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.canPrewarm,
       props.onSubmit,
       props.busy,
-      props.onToggleListen,
       props.onStop
     ]
   )
@@ -645,11 +646,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           >
             {props.capturing ? <InlineOrb kind="working" /> : <Image size={19} strokeWidth={ICON_STROKE} />}
           </IconTool>
-          {/* Stays visible so users can find it before Dust is set up; the title names the setup needed. */}
+          {/* Stays visible before Dust is set up. Connect Dust is a status, not the action name. */}
           <IconTool
-            title={
-              props.spotlightReady ? 'Find similar past deals' : 'Find similar past deals · Connect Dust in Settings'
-            }
+            title="Find similar past deals"
+            status={props.spotlightReady ? undefined : 'Connect Dust'}
             onClick={() => props.onSpotlightRef?.()}
           >
             <FileSearch size={19} strokeWidth={ICON_STROKE} />
@@ -711,7 +711,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </IconTool>
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
           <IconTool
-            title={props.listening ? 'End meeting & get summary' : 'Start listening'}
+            title={props.listening ? END_MEETING_LABEL : 'Start listening'}
             onClick={props.onToggleListen}
             active={props.listening}
             danger
@@ -744,12 +744,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 pausedMs={props.pausedMs ?? 0}
                 pausedAt={props.pausedAt ?? null}
               />
-              {/* Pause suspends capture (mic + system audio stay warm, nothing is finalized/saved) —
-                      distinct from Stop (the danger rec-dot in the tools cluster), which ends the meeting. */}
+              {/* Pause suspends capture. The mic and system audio stay warm, and nothing is saved. */}
+              {/* The rec-dot and the square end the meeting. This button does not. */}
               <button
                 type="button"
-                title={props.paused ? 'Resume recording' : 'Pause recording'}
-                aria-label={props.paused ? 'Resume recording' : 'Pause recording'}
+                title={props.paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL}
+                aria-label={props.paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL}
                 onClick={props.onTogglePause}
                 className="no-drag focus-ring grid place-items-center rounded-[10px] p-1 text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)] hover:text-[color:var(--color-ink)]"
               >
@@ -759,11 +759,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                   <Pause size={16} strokeWidth={ICON_STROKE} />
                 )}
               </button>
-              <MarkMomentButton startedAt={props.startedAt} />{/* Stop (below) ends the meeting, same as the rec-dot. */}
+              <MarkMomentButton startedAt={props.startedAt} />{/* The square ends the meeting, same as the rec-dot. */}
               <button
                 type="button"
-                title="Stop & end meeting"
-                aria-label="Stop and end meeting"
+                title={END_MEETING_LABEL}
+                aria-label={END_MEETING_LABEL}
                 onClick={props.onToggleListen}
                 className="no-drag focus-ring grid place-items-center rounded-[10px] p-1 text-[color:var(--color-danger)] transition-colors duration-[var(--duration-hover)] hover:brightness-125"
               >
@@ -789,7 +789,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               onClick={props.onHistory}
               className="no-drag focus-ring flex items-center gap-1.5 rounded-full bg-white/[0.05] px-3 py-1.5 text-[13px] font-semibold text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
             >
-              History
+              {HISTORY_LABEL}
               <ChevronDown size={13} strokeWidth={ICON_STROKE} />
             </button>
           )}

@@ -1,4 +1,5 @@
 import { ArchiveRestore, X } from 'lucide-react'
+import { HISTORY_LABEL } from '@shared/meeting-labels'
 
 export interface RecoveredDraftToastProps {
   count: number
@@ -20,7 +21,7 @@ export function RecoveredDraftToast({ count, onOpenHistory, onDismiss }: Recover
             {count} interrupted meeting{count === 1 ? '' : 's'} recovered
           </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">
-            Open History to review{count === 1 ? ' it' : ' them'}.
+            Review {count === 1 ? 'it' : 'them'} in {HISTORY_LABEL}.
           </div>
         </div>
         <button
@@ -31,7 +32,7 @@ export function RecoveredDraftToast({ count, onOpenHistory, onDismiss }: Recover
           }
           onClick={onOpenHistory}
         >
-          Open History
+          {HISTORY_LABEL}
         </button>
         <button
           type="button"
