@@ -619,7 +619,10 @@ describe('right-edge reveal band (owner report: right-edge Hide never revealed f
       lastGeometryAt: 1_000 - fullTickMs + 1,
       dwellArmed: false
     })
-    expect(still).toEqual({ geometry: false, delayMs: CURSOR_WATCH_INTERVAL_MS })
+    const idleMs = mod.CURSOR_WATCH_IDLE_MS as number
+    expect(idleMs).toBeGreaterThan(CURSOR_WATCH_INTERVAL_MS)
+    expect(idleMs).toBeLessThanOrEqual(TOP_CENTER_REVEAL_DWELL_MS)
+    expect(still).toEqual({ geometry: false, delayMs: idleMs })
     expect(
       schedule!({
         cursor: { x: point.x + 1, y: point.y },

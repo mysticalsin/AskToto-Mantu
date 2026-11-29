@@ -19,6 +19,7 @@ export function streamCli(opts: StreamOptions): StreamHandle {
     idleMs: cliAskIdleMs({ mode: opts.req.mode, model: opts.model, idleMs: opts.idleMs }),
     handlers: opts.handlers
   }
-  // claude-cli: a warm session when one is ready for this model, else the one-shot spawn, unchanged.
+  // tryAsk starts one warm child when this ask needs one and the gate allows it, then uses it
+  // only if that child is already ready. A demand here would cancel that launch and start another.
   return warmCli.tryAsk(ask) ?? runCliStream(ask)
 }

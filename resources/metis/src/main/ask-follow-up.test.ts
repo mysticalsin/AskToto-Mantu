@@ -9,7 +9,7 @@ import { createAskContextGate, applyAskContext } from './features/session-contex
 
 const h = vi.hoisted(() => ({ tryAsk: vi.fn(() => null), runCliStream: vi.fn(() => ({ abort: () => {} })) }))
 vi.mock('./cli', () => ({ runCliStream: h.runCliStream }))
-vi.mock('./cli-warm-wiring', () => ({ warmCli: { tryAsk: h.tryAsk } }))
+vi.mock('./cli-warm-wiring', () => ({ warmCli: { tryAsk: h.tryAsk }, demandWarmCli: () => undefined }))
 
 import { streamCli } from './llm/cli'
 
