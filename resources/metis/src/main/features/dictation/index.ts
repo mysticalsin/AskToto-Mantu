@@ -30,4 +30,5 @@ export {
   type DictationMemorySink
 } from './dictation-memory'
 export { currentDictationMemory, installDictationMemory } from './dictation-memory-registry'
+export { onDictionaryChanged } from './dictation-dictionary-changed'
 export { createMemoryKeyring, type DictationKeyCustody, type MemoryKeyring } from './dictation-memory-crypto'

@@ -464,6 +464,7 @@ async function applyMap(
   const when = (opts.now ? opts.now() : new Date()).toISOString()
   await appendLog(root, `${when} migrate ${map.moves.length} project ${projected}`)
   map.completed = true
+  if (map.restored === true) map.restored = false
   await saveMap(root, map)
   await checkBrainHealth(root, { fix: true }).catch(() => undefined)
   return { ok: true, backup: map.backup, changed }

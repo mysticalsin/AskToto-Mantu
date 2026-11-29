@@ -26,6 +26,7 @@ import { atomicSavedWrite } from '../../infra/storage/atomic-saved-write'
 import type { MemoryKeyring } from './dictation-memory-crypto'
 import { DICTATION_DICTIONARY_LIMITS, type DictationDictionaryLimits } from './dictation-memory-policy'
 import { isOwnedSpan, type OwnedSpan } from './dictation-owned-span'
+import { emitDictionaryChanged } from './dictation-dictionary-changed'
 import { extractTermCorrections } from './dictation-term-diff'
 
 let dictionaryWriteGeneration = 0
@@ -251,7 +252,7 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         (pair) => pair.heard.length <= limits.maxTermChars && pair.preferred.length <= limits.maxTermChars
       )
       if (pairs.length === 0) return { learned: 0 }
-      return serial(async () => {
+      const learned = await serial(async () => {
         if (!ownerIsCurrent(partition, epoch)) return { learned: 0 }
         const loaded = await load(partition, epoch)
         if (loaded.status !== 'ok' || !ownerIsCurrent(partition, epoch)) return { learned: 0 }
@@ -284,6 +285,8 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         bumpDictionaryWrites()
         return { learned: pairs.length }
       })
+      if (learned.learned > 0) emitDictionaryChanged()
+      return learned
     },
 
     async addTerm(input) {
@@ -294,7 +297,7 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
       const partition = partitionOf()
       const epoch = ownerEpochOf()
       if (!preferred || !heard || !partition || epoch === null) return { added: false }
-      return serial(async () => {
+      const added = await serial(async () => {
         if (!ownerIsCurrent(partition, epoch)) return { added: false }
         const loaded = await load(partition, epoch)
         if (loaded.status !== 'ok' || !ownerIsCurrent(partition, epoch)) return { added: false }
@@ -310,13 +313,15 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         if (added) bumpDictionaryWrites()
         return { added }
       })
+      if (added.added) emitDictionaryChanged()
+      return added
     },
 
     async remove(id) {
       const partition = partitionOf()
       const epoch = ownerEpochOf()
       if (!partition || epoch === null || !/^[0-9a-f]{32}$/.test(id)) return false
-      return serial(async () => {
+      const removed = await serial(async () => {
         if (!ownerIsCurrent(partition, epoch)) return false
         const loaded = await load(partition, epoch)
         if (loaded.status !== 'ok' || !ownerIsCurrent(partition, epoch)) return false
@@ -326,17 +331,19 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         if (removed) bumpDictionaryWrites()
         return removed
       })
+      if (removed) emitDictionaryChanged()
+      return removed
     },
 
     async clear() {
       const partition = partitionOf()
       const epoch = ownerEpochOf()
       if (!partition || epoch === null) return 0
-      return serial(async () => {
+      const cleared = await serial(async () => {
         if (!ownerIsCurrent(partition, epoch)) return 0
         const loaded = await load(partition, epoch)
         if (!ownerIsCurrent(partition, epoch)) return 0
-        const count = loaded.status === 'ok' ? loaded.stored.entries.length : 0
+        const stored = loaded.status === 'ok' ? loaded.stored.entries.length : 0
         const path = pathOf(partition)
         if (!ownerIsCurrent(partition, epoch)) return 0
         try {
@@ -346,8 +353,10 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         }
         if (!ownerIsCurrent(partition, epoch)) return 0
         bumpDictionaryWrites()
-        return count
+        return stored
       })
+      if (cleared > 0) emitDictionaryChanged()
+      return cleared
     }
   }
 }
