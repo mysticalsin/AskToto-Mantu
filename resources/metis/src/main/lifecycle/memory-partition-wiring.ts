@@ -1,4 +1,5 @@
-import { app } from 'electron'
+import { app, webContents } from 'electron'
+import { IPC } from '@shared/ipc'
 import { authSessionGeneration, authStatus, requireAuth, sessionTenant } from '../auth'
 import { ownerRecordStore } from '../credential-account-switch'
 import { clearHistoryReadCache } from '../history-read'
@@ -23,10 +24,30 @@ export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['
     audit: (event, detail) => auditLog(event, detail),
     onPartitionChange: () => {
       // The follow-up conversation and the decrypted History text belong to the owner they were built for.
+      // The renderer's past meeting, ask answer, and coach feed are not those caches.
       resetDustConversation()
       clearHistoryReadCache()
+      publishMemoryPartitionChanged()
     }
   })
   void partitions.activate() // a restored session resolves its partition before the first read
   return partitions
+}
+
+/** Tell each live page the owner changed. A frame that closes mid-send is skipped. */
+export function publishMemoryPartitionChanged(): void {
+  let frames: Electron.WebContents[] = []
+  try {
+    frames = webContents.getAllWebContents()
+  } catch {
+    return
+  }
+  for (const frame of frames) {
+    if (frame.isDestroyed()) continue
+    try {
+      frame.send(IPC.memoryPartitionChanged)
+    } catch {
+      // the frame closed after getAllWebContents listed it
+    }
+  }
 }
