@@ -37,6 +37,7 @@ describe('OCR never leaves the device', () => {
     const parent = readModuleSource(__dirname, '../../infra/process/ocr-frame-parent').text
     expect(host).toContain('loadOcrNative')
     expect(host).toContain('createOcrRead')
+    expect(host).toContain('reportServedEngine')
     expect(host).not.toContain('import(')
     expect(native).toContain('createRequire')
     expect(native).not.toContain('import(')
@@ -94,6 +95,8 @@ describe('OCR never leaves the device', () => {
     expect(parent).toContain("mode: 'accurate'")
     const host = readModuleSource(__dirname, './host').text
     expect(host).toContain('ocrCheckEngine')
-    expect(host).toContain('On-device OCR (system fallback)')
+    expect(host).toContain('ocrEngineLabel')
+    const labels = readModuleSource(__dirname, '../../../shared/ocr-engine').text
+    expect(labels).toContain('On-device OCR (system fallback, ${report.target})')
   })
 })
