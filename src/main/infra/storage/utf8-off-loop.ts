@@ -539,14 +539,13 @@ class PieceWindow {
   }
 }
 
-async function scanPieceValue(chars: PieceWindow, text: string, start: number): Promise<number> {
+function scanPieceValue(chars: PieceWindow, text: string, start: number): number {
   let index = start
   while (index < chars.length && chars.code(index) <= 32) index++
   const head = chars.at(index)
   if (head === '"') {
     index++
     while (index < chars.length) {
-      if ((index & 2047) === 0) await yieldNow()
       if (chars.at(index) === '\\') {
         index += 2
         continue
@@ -562,7 +561,6 @@ async function scanPieceValue(chars: PieceWindow, text: string, start: number): 
     let depth = 0
     let inString = false
     for (; index < chars.length; index++) {
-      if ((index & 2047) === 0) await yieldNow()
       const char = chars.at(index)
       if (inString) {
         if (char === '\\') {
@@ -622,7 +620,7 @@ async function parsePiecesNow(
     index = skip(index)
     if (chars.at(index) === '}') return result
     for (;;) {
-      const keyEnd = await scanPieceValue(chars, text, index)
+      const keyEnd = scanPieceValue(chars, text, index)
       const key = JSON.parse(pieceSpan(text, skip(index), keyEnd) ?? '') as string
       index = skip(keyEnd)
       if (chars.at(index) !== ':') return undefined
@@ -632,7 +630,7 @@ async function parsePiecesNow(
         const lines: unknown[] = []
         if (chars.at(index) !== ']') {
           for (;;) {
-            const valueEnd = await scanPieceValue(chars, text, index)
+            const valueEnd = scanPieceValue(chars, text, index)
             lines.push(JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? ''))
             index = skip(valueEnd)
             await yieldNow()
@@ -647,7 +645,7 @@ async function parsePiecesNow(
         result[key] = lines
         index = index + 1
       } else {
-        const valueEnd = await scanPieceValue(chars, text, index)
+        const valueEnd = scanPieceValue(chars, text, index)
         result[key] = JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? '')
         index = valueEnd
       }
@@ -738,7 +736,7 @@ export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
   const parts: string[] = []
   for (let index = 0; index < bytes.length; ) {
     const end = byteEnd(bytes, index)
-    parts.push(Buffer.from(bytes.buffer, bytes.byteOffset + index, end - index).toString('utf8'))
+    parts.push(Buffer.from(bytes.subarray(index, end)).toString('utf8'))
     index = end
     await yieldNow()
   }

@@ -26,7 +26,9 @@ function ensureWorker(): Worker {
 /** A multi-megabyte zero-fill on the main thread is one Windows turn. The worker commits those pages. */
 export function allocUnsafeOffLoop(size: number): Promise<Buffer> {
   if (size <= 0) return Promise.resolve(Buffer.allocUnsafe(0))
-  if (size < 1_048_576) return Promise.resolve(Buffer.allocUnsafe(size))
+  // Linux allocUnsafe of this size stays under the turn budget. A worker round-trip there
+  // added a longer turn than the allocation it replaced.
+  if (size < 1_048_576 || process.platform !== 'win32') return Promise.resolve(Buffer.allocUnsafe(size))
   const run = chain.then(
     () =>
       new Promise<Buffer>((resolve, reject) => {
@@ -56,6 +58,7 @@ export function allocUnsafeOffLoop(size: number): Promise<Buffer> {
 }
 
 export function warmAllocOffLoop(): Promise<void> {
+  if (process.platform !== 'win32') return Promise.resolve()
   ensureWorker()
-  return allocUnsafeOffLoop(8).then(() => undefined)
+  return allocUnsafeOffLoop(1_048_576).then(() => undefined)
 }

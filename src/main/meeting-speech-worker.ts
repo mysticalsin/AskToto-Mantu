@@ -19,6 +19,7 @@ import {
 import type { TranscriptLine } from '@shared/transcript-line'
 import { formatTranscript } from './features/meetings/transcript-format'
 import { byteLengthRemembered, flatPieces, joinTextOffLoop, noteTurn } from './infra/storage/utf8-off-loop'
+import { allocUnsafeOffLoop } from './infra/storage/alloc-off-loop'
 import { canonicalizeIncrementalMeetingRecord } from './infra/storage/incremental-record-canonical'
 function requestInputByteLength(
   operation: MeetingSpeechRequest['operation'],
@@ -392,7 +393,7 @@ async function countedSliceBytes(
 async function concatBuffers(parts: Buffer[]): Promise<Buffer> {
   let length = 0
   for (const part of parts) length += part.length
-  const out = Buffer.allocUnsafe(length)
+  const out = length < 1_048_576 ? Buffer.allocUnsafe(length) : await allocUnsafeOffLoop(length)
   let offset = 0
   for (const part of parts) {
     for (let index = 0; index < part.length; index += 8_192) {
@@ -722,7 +723,7 @@ export async function processMeetingSpeechRequestOffLoop(raw: unknown): Promise<
           let end = Math.min(plain.length, index + 8_192)
           while (end < plain.length && (plain[end] & 0xc0) === 0x80) end--
           if (end <= index) end = Math.min(plain.length, index + 8_192)
-          plainPartsText.push(plain.toString('utf8', index, end))
+          plainPartsText.push(Buffer.from(plain.subarray(index, end)).toString('utf8'))
           index = end
           await yieldNow()
         }
