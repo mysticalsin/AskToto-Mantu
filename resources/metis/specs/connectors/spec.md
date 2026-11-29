@@ -89,7 +89,7 @@ Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill 
 
 - **CONNECTORS-FR-22**: A grant MAY let only reversible or create actions skip the card, scoped to one action (60 s),
   one task lineage (30 min) or one conversation (60 min), never over 24 h, at most 32 live; send, type and delete always
-  confirm; a wake word never runs an action. Grants end on stop, sign-out, owner switch, lock/suspend, task or
+  confirm; an untrusted audio source never runs an action. Grants end on stop, sign-out, owner switch, lock/suspend, task or
   conversation end, revoke or expiry.
 - **CONNECTORS-FR-23**: OS permission MUST be checked separately and never prompted by the check: (macOS) read-only
   Accessibility/Automation probes, unknown never counts as granted; (Windows) not required.

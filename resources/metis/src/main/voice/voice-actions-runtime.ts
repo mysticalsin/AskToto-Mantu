@@ -122,12 +122,6 @@ export interface VoiceActionsRuntimeDeps {
    * before the text is handed on. Never `show()`: a spoken question must not steal the keyboard from the app in use.
    */
   revealOwner?(): void
-  /** Quiet the speaker at main-owned input, meeting and lifecycle boundaries. */
-  spokenReplies?: {
-    bargeIn(reason: 'voice-hold' | 'meeting' | 'hard-stop'): unknown
-    refresh?(): void
-    dispose?(): void
-  }
   /**
    * Shows a fixed-copy failure sentence when Metis has no visible window to show it in (hidden, minimized). Defaults to
    * a system notification. A refusal at that moment is never silent.
@@ -218,13 +212,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     }
   }
   const voice = (): VoiceActionsSettings | undefined => deps.getSettings().voiceActions
-  const quietReplies = (reason: 'voice-hold' | 'meeting' | 'hard-stop'): void => {
-    try {
-      deps.spokenReplies?.bargeIn(reason)
-    } catch {
-      /* playback is best effort and cannot interrupt input control */
-    }
-  }
   const windowShown = (): boolean => {
     const win = deps.window()
     return Boolean(win && !win.isDestroyed() && win.isVisible())
@@ -339,7 +326,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     speechBusyElsewhere: () => deps.authority.hasMeetingReservation || deps.speechBusy(),
     push: {
       begin: (payload) => {
-        quietReplies('voice-hold')
         voiceArmed = false
         revealedTurnId = null
         stopKeepAlive()
@@ -418,7 +404,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     refine: deps.dictation?.refine,
     rescue: deps.dictation?.rescue,
     warmDictionary: deps.dictation?.warmDictionary,
-    onBegin: () => quietReplies('voice-hold'),
     notify: notifyHidden,
     newTurnId: deps.newTurnId
   })
@@ -475,7 +460,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   let presenceCheckedAt = Number.NEGATIVE_INFINITY
   // A renderer that went away cannot have its recorder open any more.
   const onRendererReset = (): void => {
-    quietReplies('hard-stop')
     recorderOpenUntil = 0
     deps.turns?.dropClarification?.('revoked')
     session.onRendererReset()
@@ -497,7 +481,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       session.refresh()
       configureCapture()
       dictation.refresh()
-      deps.spokenReplies?.refresh?.()
     },
     snapshot: () => session.snapshot(),
     dictationStatus: () => dictation.status(),
@@ -508,7 +491,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     },
     onChordEvent: (event) => session.onChordEvent(event),
     onHardStop(reason) {
-      quietReplies('hard-stop')
       const dropped = CLARIFY_DROPPING_STOPS[reason]
       if (dropped) deps.turns?.dropClarification?.(dropped)
       chord.onInputSessionStop(reason)
@@ -517,7 +499,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       dictation.onHardStop(reason)
     },
     onMeetingReserved() {
-      quietReplies('meeting')
       deps.turns?.dropClarification?.('meeting')
       session.onMeetingReserved()
       dictation.onMeetingReserved()
@@ -584,7 +565,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       chord.stop()
       session.dispose()
       dictation.dispose()
-      deps.spokenReplies?.dispose?.()
     }
   }
 }

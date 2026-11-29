@@ -4,13 +4,13 @@
 **Base tip:** `9568d21ce7ab277d05a6ab34e79b76fc57713a2e` (Ultron Cap1 STAMP)  
 **Pack:** HOLD · **OAuth:** LAST · **Cap3 notch:** NOT started
 
-**Status:** Active — shipped wake-word/command-session increment. One of three overlapping
+**Status:** The wake-word gate was removed. Hold-to-talk and explicit commands remain. One of three overlapping
 voice/orb/bar designs (with `DESIGN.md`+`BAR-PILL.md`+`ORB-SELECTION.md` and
 `METIS-2.0-JARVIS-COMMAND.md`) reconciled by M2-0093 (TASK-030) — see `DESIGN.md` § Bar sphere.
 
 ## What landed
 
-Wake-word command session + video adapter allowlist design. `quick-actions.ts` remains untouched (Ask chips, not OS automation).
+Command session + desktop adapter allowlist design. A name by itself does not open a session. `quick-actions.ts` remains untouched (Ask chips, not OS automation).
 
 ## v1.9.5 safety decision
 
@@ -41,7 +41,6 @@ The app therefore delivers Cloudflare/local ASR only as transcript data, with no
 
 ## Files
 - `src/shared/desktop-actions.ts` (+ test)
-- `src/shared/metis-wake.ts` (+ test)
 - `src/shared/metis-command-parse.ts` (+ test)
 - `src/shared/metis-command-session.ts` (+ test)
 - `src/main/desktop-adapters.ts` (+ contract test)
@@ -53,7 +52,7 @@ The app therefore delivers Cloudflare/local ASR only as transcript data, with no
 
 ## Tests
 ```
-npx vitest run src/shared/desktop-actions.test.ts src/shared/metis-wake.test.ts \
+npx vitest run src/shared/desktop-actions.test.ts \
   src/shared/metis-command-parse.test.ts src/shared/metis-command-session.test.ts \
   src/main/desktop-adapters.contract.test.ts src/main/metis-decide-client.test.ts \
   src/main/metis-command-runtime.test.ts \

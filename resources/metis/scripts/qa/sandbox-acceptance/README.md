@@ -162,7 +162,7 @@ Flags: `--va-idle-seconds 60`, `--va-runs 3` (read-only runs for the release-to-
 | Step | PASS only on this evidence |
 |---|---|
 | `va-audio-prepared` | one valid 16 kHz WAV per utterance (sha256, duration), reported by id only |
-| `va-default-on` | `voiceActions.enabled` is null or true (follows the build default), effective `enabled` true, `wakeWord` false, the Speech switch "Use voice actions" is checked, and no `getUserMedia` call and no lease or voice-turn audit before any hold |
+| `va-default-on` | `voiceActions.enabled` is null or true (follows the build default), effective `enabled` true, no wake-word setting, the Speech switch "Use voice actions" is checked, and no `getUserMedia` call and no lease or voice-turn audit before any hold |
 | `va-idle-no-mic` | idle window with zero `getUserMedia`, no lease or turn audit, and a `qa.chord_fifo` open audit (the watcher source is the FIFO) |
 | `va-short-hold-ignored` | a 120 ms hold: no `[data-voice-state]` element, no card, no lease |
 | `va-read-only-immediate` | `open Notes`: pill sequence exactly `listening > thinking > executing > done`, no card, one `desktop.open_notes` in the sink, the task store changed; release-to-done p50 recorded against the assumed 1.5 s warm budget |

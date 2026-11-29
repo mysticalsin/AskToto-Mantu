@@ -100,7 +100,7 @@ export interface DictationRuntimeDeps {
    * it is used at all: `type` promises the system's shared copy buffer is never touched.
    */
   rescue?: { copy(text: string): boolean }
-  /** A dictation turn begins before capture opens, so playback can stop at the boundary. */
+  /** Runs before capture opens, so a listener can react at the turn boundary. */
   onBegin?(): void
   /**
    * A fixed-copy failure sentence for a moment when Metis has no visible window to show it in (hidden to the tray, minimized).

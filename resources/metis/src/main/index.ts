@@ -603,7 +603,6 @@ import { portableShortcutIo, portableToastShortcut, toastAppUserModelId } from '
 import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
 import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-main'
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
-import { createSpokenRepliesWiring } from './spoken-replies-wiring'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
@@ -1379,12 +1378,10 @@ function publishRecoveredDraftCount(): void {
 let commandMicActivationLeaseId: string | null = null
 let commandSpeechCapture: CommandSpeechCapture | null = null
 let voiceActions: ReturnType<typeof createVoiceActionsRuntime> | null = null
-let revokeSpokenReplies: (() => void) | null = null
 const conversation = createConversationWiring()
 const { inputSessionAuthority, clearCommandMicLeaseTimer, armCommandMicLeaseTimeout } = createMainInputSessionWiring({
   voiceActions: () => voiceActions,
   conversation: () => conversation.runtime,
-  revokeSpokenReplies: () => revokeSpokenReplies?.(),
   commandMicActivationLeaseId: () => commandMicActivationLeaseId,
   clearCommandMicActivationLeaseId: () => {
     commandMicActivationLeaseId = null
@@ -1471,13 +1468,6 @@ commandSpeechCapture = new CommandSpeechCapture({
     inputSessionAuthority.activeLease?.sessionId === sessionId && inputSessionAuthority.hardStop('cancelled'),
   onFinished: (sessionId, result) => voiceActions?.onSpeechFinished(sessionId, result)
 })
-const spokenRepliesWiring = createSpokenRepliesWiring({
-  getSettings,
-  meetingLive: () => isMeetingListening(),
-  window: () => win,
-  onReplyLifecycle: conversation.onReplyLifecycle
-})
-revokeSpokenReplies = spokenRepliesWiring.onOwnerRevoked
 conversation.init({
   frameFromEvent: activationFrameFromEvent,
   mainFrame: currentMainActivationFrame,
@@ -1496,7 +1486,6 @@ conversation.init({
 })
 installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({
-  spokenReplies: spokenRepliesWiring.runtime,
   qaIdentity: QA_IDENTITY_BUILD,
   getSettings,
   requireAuth,
@@ -7219,7 +7208,7 @@ function registerIpc(): void {
     send: (channel, payload) => win?.webContents.send(channel, payload),
     streams,
     metrics: askMetrics,
-    observe: conversation.observeAsk(spokenRepliesWiring.runtime.observeAsk),
+    observe: (event) => conversation.observeAsk(event),
     quietAction: quietActionForAsk
   })
   conversation.bindAskTurns(askTurns)
@@ -8523,7 +8512,6 @@ function registerIpc(): void {
   })
   conversation.registerIpc(ipcMain, assertMainWindow)
   if (voiceActions) registerVoiceActionsIpc(ipcMain, assertMainWindow, voiceActions)
-  spokenRepliesWiring.registerIpc(ipcMain, assertMainWindow)
   registerCommandConfirmIpc(ipcMain, assertMainWindow, commandConfirm, () => win)
   registerMeetingMicIpc({
     ipcMain,

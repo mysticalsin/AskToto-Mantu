@@ -256,28 +256,22 @@
     },
     {
       "id": "CAP-17",
-      "title": "\"Hey Métis\" wake word",
+      "title": "Wake word removed",
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "Wake-word gate on reference hardware: M1 8 GB and a 4-core PC (false accepts, CPU, latency)",
-          "target": "MEASURED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. The app has no wake-word listener. Hold-to-talk remains the command path."
         }
       ]
     },
     {
       "id": "CAP-18",
-      "title": "Spoken replies and continuous conversation",
+      "title": "Continuous conversation",
       "rows": [
         {
           "kind": "ci-only",
-          "evidence": "reply generation cancel and mute tests (G27, G28, G30)",
+          "evidence": "continuous conversation session tests",
           "target": "LOCALLY_TESTED"
-        },
-        {
-          "kind": "owner-checklist",
-          "item": "Barge-in latency on real speakers and headphones",
-          "target": "LIVE_VERIFIED"
         }
       ]
     },

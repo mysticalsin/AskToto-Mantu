@@ -15,7 +15,6 @@ export const QUIET_MODE_FEATURE = defineSettingsFeature({ id: 'quiet-mode', shap
 export const QUIET_OUTPUT_CHANNELS = [
   'toast',
   'sound',
-  'spokenReply',
   'proactiveSuggestion',
   'autoAnswerCard',
   'coachCue'

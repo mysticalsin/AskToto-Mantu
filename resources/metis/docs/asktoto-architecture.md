@@ -1359,7 +1359,7 @@ OpenAI Realtime API is a WebSocket audio-in / audio-out channel designed to repl
 2. Replace the source-based speaker tracking (`mic = 'you'`, `system = 'them'`) with a cloud diarization model — a regression in cost, latency, and privacy simultaneously.
 3. Add a stateful WebSocket connection that must survive OS sleep/wake cycles, hotspot changes, and VPN interruptions.
 
-If a voice-output TTS path is ever added (reading answers aloud), revisit a WebSocket TTS stream at that point. Not now.
+Answers stay on screen. There is no voice-output path and no speech-synthesis stream.
 
 ---
 
