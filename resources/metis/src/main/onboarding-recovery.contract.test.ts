@@ -10,6 +10,7 @@ import { createQuitTrace } from './lifecycle/quit-trace'
 import { createFatalHandler } from './lifecycle/fatal-handler'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { applyOverlayChrome } from './features/overlay-state/overlay-state'
+import { withoutVerbatimPrefix } from './lifecycle/profile-path'
 
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
@@ -194,6 +195,7 @@ describe('render-process-gone reload budget wiring', () => {
       commandControl: { revokeForLifecycleEvent: vi.fn() },
       responsiveness: { markGone: vi.fn() },
       win,
+      withoutVerbatimPrefix,
       ...overrides
     }
     return { globals, win, loadURL, auditLog, mainLog }

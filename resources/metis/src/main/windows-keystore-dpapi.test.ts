@@ -115,18 +115,14 @@ describe('windows keystore — the forced local keystore is darwin-only', () => 
   const secrets = readModuleSource(__dirname, './secrets').text
 
   it('defaults the local keystore only for an isolated userData profile, not every macOS launch', () => {
-    const boot = source.split('\n').find((line) => line.includes('noteUserDataLocalKeystore(); app.setPath'))
-    expect(boot).toBeTruthy()
+    const boot = source.split('\n').find((line) => line.includes('noteUserDataLocalKeystore()'))
+    expect(boot).toBe('if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()')
     expect((boot ?? '').length).toBeLessThanOrEqual(120)
-    expect(boot).toContain('noteUserDataLocalKeystore()')
-    expect((boot ?? '').indexOf('noteUserDataLocalKeystore()')).toBeLessThan(
-      (boot ?? '').indexOf("app.setPath('userData'")
-    )
-    expect(source).toContain('const isolatedUserData = process.env.ASKTOTO_USERDATA')
-    const expectedBoot =
-      "if (isolatedUserData) { noteUserDataLocalKeystore(); " +
-      "app.setPath('userData', chromiumProfilePath(isolatedUserData)) }"
-    expect(source).toContain(expectedBoot)
+    const noteAt = source.indexOf('if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()')
+    const applyAt = source.indexOf('applyResolvedChromiumProfile(app, process.env.ASKTOTO_USERDATA)')
+    expect(noteAt).toBeGreaterThan(-1)
+    expect(applyAt).toBeGreaterThan(noteAt)
+    expect(source).not.toContain('chromiumProfilePath')
     expect(source).not.toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
     expect(secrets).toContain('if (!process.env.ASKTOTO_USERDATA) return')
     expect(secrets).toContain("process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
