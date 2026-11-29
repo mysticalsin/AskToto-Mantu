@@ -143,7 +143,7 @@ export async function fillStringSlabs(pieces: readonly string[]): Promise<Buffer
       used += written
       cursor = end
     }
-    if (index % 32 === 31) await turn()
+    if ((index & 3) === 3) await turn()
   }
   ;({ current, used } = flushSlab(slabs, current, used))
   return slabs

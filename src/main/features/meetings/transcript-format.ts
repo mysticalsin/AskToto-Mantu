@@ -75,8 +75,7 @@ export async function formatTranscriptWithClocksOffLoop(
   let prevLang: string | undefined
   for (const [index, line] of lines.entries()) {
     prevLang = appendTranscriptLine(parts, line, index, clocks, prevLang)
-    if (process.platform === 'win32') await new Promise<void>((resolve) => setImmediate(resolve))
-    else if (index % 4 === 3) await yieldForTurn()
+    await yieldForTurn()
   }
   return joinOffLoop(parts, '\n\n')
 }

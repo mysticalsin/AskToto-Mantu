@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto'
-import { setImmediate } from 'node:timers'
 import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, noteTurn, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
-import { safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
+import { lineOffLoopBatch, safeJsonValuesOffLoop } from '../../infra/process/line-off-loop'
 import {
   formatTranscriptWithClocks,
   formatTranscriptWithClocksOffLoop,
@@ -233,11 +232,12 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
     if (!parsed.success) refuse()
     claimCanonicalLine(state, parsed.data)
     pending.push(parsed.data)
-    if (pending.length === 4 || index === rows.length - 1) {
-      noteTurn('j' + index)
+    if (pending.length === lineOffLoopBatch || index === rows.length - 1) {
+      // Empty label closes the previous span and does not time the worker wait.
+      noteTurn('')
       await commit()
       noteTurn('jy')
-    } else await (process.platform === 'win32' ? new Promise<void>((resolve) => setImmediate(resolve)) : yieldNow())
+    } else if ((index & 3) === 3) await yieldNow()
   }
   return state.out
 }
@@ -317,8 +317,8 @@ export async function encodeSpeechTranscriptOffLoop(
     noteTurn('escape')
     const transcript = await stripCarriageReturns(escapeSpeechMarkers(formatted))
     const serialized: string[] = []
-    for (let index = 0; index < lines.length; index += 4) {
-      const jsons = await safeJsonValuesOffLoop(lines.slice(index, index + 4))
+    for (let index = 0; index < lines.length; index += lineOffLoopBatch) {
+      const jsons = await safeJsonValuesOffLoop(lines.slice(index, index + lineOffLoopBatch))
       for (let offset = 0; offset < jsons.length; offset++)
         serialized.push(index + offset === 0 ? jsons[offset] : ',' + jsons[offset])
     }

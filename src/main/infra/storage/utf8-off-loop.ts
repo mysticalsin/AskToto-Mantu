@@ -23,7 +23,7 @@ export function noteTurn(label: string): void {
   const now = performance.now()
   if (labelAt !== 0) rememberStall(now - labelAt)
   turnLabel = label
-  labelAt = now
+  labelAt = label.length === 0 ? 0 : now
 }
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
