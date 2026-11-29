@@ -82,4 +82,33 @@ describe('support wiring', () => {
     await drainFeedbackOnHeartbeat({ ok: true })
     expect(drain).toHaveBeenCalledOnce()
   })
+
+  it('strips a Windows verbatim prefix before ShellExecute and leaves short and device paths', async () => {
+    const { shell } = await import('electron')
+    vi.mocked(registerExportIpc).mockClear()
+    vi.mocked(shell.openPath).mockClear()
+    vi.mocked(shell.showItemInFolder).mockClear()
+    registerSupportIpc({
+      ipcMain: { handle: vi.fn() } as never,
+      assertMainWindow: vi.fn(),
+      requireAuth: () => true,
+      exporter: { exportDirectory: vi.fn(), exportFile: vi.fn() } as never,
+      receiptLogPath: () => '/tmp/receipts',
+      audit: vi.fn(),
+      overlay: (() => null) as never,
+      priorShutdown: () => 'unknown'
+    })
+    const exportDeps = vi.mocked(registerExportIpc).mock.calls.at(-1)?.[0]
+    expect(exportDeps).toBeDefined()
+    const drive = `\\\\?\\C:\\${'a'.repeat(160)}`
+    await exportDeps!.openPath(drive)
+    expect(shell.openPath).toHaveBeenCalledWith(drive.slice('\\\\?\\'.length))
+    const unc = `\\\\?\\UNC\\server\\share\\${'u'.repeat(140)}`
+    exportDeps!.showItemInFolder(unc)
+    expect(shell.showItemInFolder).toHaveBeenCalledWith(`\\\\${unc.slice('\\\\?\\UNC\\'.length)}`)
+    await exportDeps!.openPath('\\\\.\\C:\\device')
+    expect(shell.openPath).toHaveBeenCalledWith('\\\\.\\C:\\device')
+    await exportDeps!.openPath('C:\\short')
+    expect(shell.openPath).toHaveBeenCalledWith('C:\\short')
+  })
 })
