@@ -245,6 +245,10 @@ jobs:
             exit 1
           fi
           echo "ASKTOTO_MAC_SIGN_IDENTITY=$fingerprint" >> "$GITHUB_ENV"
+      - name: Build on-device OCR addons for both Mac architectures
+        run: |
+          bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+          bash scripts/ci/build-ocr-core-target.sh darwin-x64
       - name: Build the lean ${{ matrix.variant }} installers
         if: inputs.profile == 'lean'
         run: |
@@ -328,6 +332,9 @@ jobs:
             resources/local-llm
           key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
       # No signing secret reaches this job, so electron-builder leaves both installers unsigned.
+      - name: Build the on-device OCR addon for Windows x64
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
       - name: Build the lean win installers
         if: inputs.profile == 'lean'
         run: node scripts/lean-release.mjs win x64
@@ -368,7 +375,6 @@ jobs:
           path: candidate-win-portable/build-win-portable.json
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   provenance:
     name: Record provenance
     needs: [build-mac, build-win]
@@ -396,7 +402,6 @@ jobs:
           path: provenance/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   smoke-mac:
     name: Install and launch ${{ matrix.variant }} by sha256
     needs: provenance
@@ -490,7 +495,6 @@ jobs:
           path: launch-reports/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   smoke-win:
     name: Install and launch win by sha256
     needs: provenance
@@ -574,7 +578,6 @@ jobs:
           path: launch-reports/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   # Report-only per owner decision OD-24; M2-0433 makes it blocking again once ST-1 passes strictly (OD-21).
   st1-mac-fifo:
     name: ST-1 fifo stall row (macOS)
@@ -682,7 +685,6 @@ jobs:
           path: st1-report/
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   # OD-36: the candidate itself carries ST-1 with synthetic dataless fixtures. Hosted runners have no
   # cloud-file provider, so a kernel-blocking FIFO stands at every path a mostly-evicted cloud folder would
   # present, in the representative-profile shape. History stays idle for the five-minute measurement window,
@@ -825,7 +827,6 @@ jobs:
           path: stat-flags-report/stat-flags-macos.json
           if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   # Report-only: the same candidate and measurement with no fixture, so a block the fifo row shows can be
   # told apart from a block that happens at every launch. Its verdict never fails the run.
   st1-mac-control:
@@ -934,7 +935,6 @@ jobs:
           path: st1-report/
           if-no-files-found: warn
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
-
   # The History row (M2-0193): History open and search against the FIFO fixtures, each answering with a
   # usable degraded list within 2 s, the first call included, with main loop p99 < 50 ms; each History call
   # is also timed on its own and judged by historySummary (first recallList < 250 ms, M2-0512). Report-only per

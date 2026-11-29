@@ -13,6 +13,7 @@ import { parseLeanCheckerArgs } from './lib/lean-checker-args.mjs'
 import { leanAppIdentity } from './lib/lean-app-identity.mjs'
 import { constants as fsConstants } from 'node:fs'
 import { packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
+import { stageOcrAddon } from './lib/ocr-core-targets.mjs'
 import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
 import { leanMainBytecodeProblems } from './lib/bytecode-snapshot-policy.mjs'
 
@@ -180,17 +181,23 @@ const signedPayloads = new Set([
   `managed-node/${managedNodeFolder}/${managedNodeBinary}`,
   ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
 ])
-const ocrAddon = `ocr-core/ocr-core.${platform}-${arch}.node`
-let ocrStat = null
+const ocrTarget = `${platform}-${arch}`
+const ocrAddon = `ocr-core/ocr-core.${ocrTarget}.node`
+const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
 try {
-  ocrStat = await lstat(join(resourcesRoot, ocrAddon))
+  const ocrStat = await lstat(join(resourcesRoot, ocrAddon))
+  ocrProbe.isFile = ocrStat.isFile()
+  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
+  ocrProbe.size = ocrStat.size
+  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) {
+    ocrProbe.bytes = await readFile(join(resourcesRoot, ocrAddon))
+  }
 } catch {
-  ocrStat = null
+  // Missing fails below for every Rust target.
 }
-if (ocrStat && ocrStat.isFile() && !ocrStat.isSymbolicLink() && ocrStat.size > 0) signedPayloads.add(ocrAddon)
-else if (platform === 'darwin' && arch === 'arm64') {
-  throw new Error(`On-device OCR addon is missing: ${ocrAddon}`)
-}
+const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
+if (ocrDecision.action === 'fail') throw new Error(ocrDecision.message)
+signedPayloads.add(ocrAddon)
 const builderGeneratedResources = new Set([
   'app-update.yml',
   ...(platform === 'darwin' ? ['icon.icns'] : ['elevate.exe'])

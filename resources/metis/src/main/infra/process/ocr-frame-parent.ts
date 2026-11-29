@@ -3,6 +3,7 @@
  * Main receives text and a luma print, not pixels to keep.
  */
 import { join } from 'node:path'
+import { storeOcrEngineReason } from '../../../shared/ocr-engine'
 
 /** Local copies of the screen-ocr shapes. Infrastructure does not import a feature. */
 interface TilePrint {
@@ -63,7 +64,10 @@ interface FrameReply {
   pictures?: NormalizedBox[]
   flat?: string | null
   engine?: string
+  reason?: unknown
+  type?: string
 }
+
 
 type FrameChild = {
   postMessage(message: unknown): void
@@ -78,6 +82,8 @@ export interface OcrFrameParent {
   readLines(image: string): Promise<ScreenReading | null>
   /** Content-free: which engine served the last read. */
   lastEngine(): 'rust' | 'system' | 'unset'
+  /** Content-free: the engine and why it is the one in use. `reason` is null until a report arrives. */
+  engineReport(): { active: 'rust' | 'system' | 'unset'; reason: string | null }
   stop(): void
 }
 
@@ -114,10 +120,13 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   let child: FrameChild | null = null
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
+  let reason: string | null = null
   const pending = new Map<string, (reply: FrameReply | null) => void>()
 
   const noteEngine = (reply: FrameReply | null): void => {
-    if (reply?.engine === 'rust' || reply?.engine === 'system') engine = reply.engine
+    if (reply?.engine !== 'rust' && reply?.engine !== 'system') return
+    engine = reply.engine
+    reason = storeOcrEngineReason(reply.engine, reply.reason)
   }
 
   const failPending = (): void => {
@@ -135,7 +144,12 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     const current = child
     current.on('message', (message: unknown) => {
       const reply = message as FrameReply
-      if (!reply || typeof reply.id !== 'string') return
+      if (!reply || typeof reply !== 'object') return
+      if (reply.type === 'engine') {
+        noteEngine(reply)
+        if (typeof reply.id !== 'string') return
+      }
+      if (typeof reply.id !== 'string') return
       const done = pending.get(reply.id)
       if (!done) return
       pending.delete(reply.id)
@@ -200,6 +214,9 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     },
     lastEngine() {
       return engine
+    },
+    engineReport() {
+      return { active: engine, reason }
     },
     stop() {
       failPending()

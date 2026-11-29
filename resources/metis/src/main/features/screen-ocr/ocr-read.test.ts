@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createOcrRead, type OcrNativeModule, type OcrNativeResult, type OcrReadResult } from './ocr-read'
+import {
+  createOcrRead,
+  reportServedEngine,
+  type OcrNativeModule,
+  type OcrNativeResult,
+  type OcrReadResult
+} from './ocr-read'
 
 const LINE = { text: 'Hello', x: 1, y: 2, w: 3, h: 4, confidence: 0.95 }
 
@@ -254,5 +260,148 @@ describe('ocrRead', () => {
     })
     expect(await reader.ocrRead('aW1hZ2U=', 'fast')).toBeNull()
     expect(reader.status().reason).toBe('gate')
+  })
+
+  it('probe records a missing addon as the system engine before any image is read', () => {
+    let nativeCalls = 0
+    let fallbackCalls = 0
+    const reader = createOcrRead({
+      enabled: true,
+      loadNative: () => {
+        nativeCalls += 1
+        return null
+      },
+      decode: () => pixels(),
+      fallback: async () => {
+        fallbackCalls += 1
+        return system()
+      }
+    })
+    expect(reader.probe()).toEqual({ engine: 'system', reason: 'load' })
+    expect(reader.status()).toEqual({ engine: 'system', reason: 'load' })
+    expect(nativeCalls).toBe(1)
+    expect(fallbackCalls).toBe(0)
+    expect(reader.probe()).toEqual({ engine: 'system', reason: 'load' })
+    expect(nativeCalls).toBe(1)
+  })
+
+  it('probe records rust when the addon loads and does not read an image', () => {
+    let reads = 0
+    const reader = createOcrRead({
+      enabled: true,
+      loadNative: () =>
+        ({
+          ocrRead: () => {
+            reads += 1
+            return result()
+          }
+        }) as unknown as OcrNativeModule,
+      decode: () => {
+        throw new Error('decode should not run')
+      },
+      fallback: async () => {
+        throw new Error('fallback should not run')
+      }
+    })
+    expect(reader.probe()).toEqual({ engine: 'rust', reason: 'rust' })
+    expect(reads).toBe(0)
+  })
+
+  it('probe records the gate without loading the addon', () => {
+    let loaded = 0
+    const reader = createOcrRead({
+      enabled: false,
+      loadNative: () => {
+        loaded += 1
+        return { ocrRead: () => result() } as unknown as OcrNativeModule
+      },
+      decode: () => pixels(),
+      fallback: async () => system()
+    })
+    expect(reader.probe()).toEqual({ engine: 'system', reason: 'gate' })
+    expect(loaded).toBe(0)
+  })
+
+  it('probe turns a throwing loader into the system engine and keeps the error off the status', () => {
+    const reader = createOcrRead({
+      enabled: true,
+      loadNative: () => {
+        throw new Error('secret screen phrase')
+      },
+      decode: () => pixels(),
+      fallback: async () => system()
+    })
+    expect(reader.probe()).toEqual({ engine: 'system', reason: 'load' })
+    expect(JSON.stringify(reader.status())).not.toContain('secret')
+  })
+
+  it('reports the system engine when rust was loaded but the fallback served the read', async () => {
+    const reader = createOcrRead({
+      enabled: true,
+      loadNative: () =>
+        ({
+          ocrRead: () => result({ ok: false, code: 'vision-failed', lines: [], width: 0, height: 0 })
+        }) as unknown as OcrNativeModule,
+      decode: () => pixels(),
+      fallback: async () => system('Back')
+    })
+    const reading = await reader.ocrRead('aW1hZ2U=', 'fast')
+    expect(reading?.engine).toBe('system')
+    expect(reader.status()).toEqual({ engine: 'rust', reason: 'rust' })
+    expect(reportServedEngine(reading, reader.status())).toEqual({ engine: 'system', reason: 'fallback' })
+  })
+
+  it('reports fallback when the native call throws and the system engine returns text', async () => {
+    const reader = createOcrRead({
+      enabled: true,
+      loadNative: () =>
+        ({
+          ocrRead: () => {
+            throw new Error('secret screen phrase')
+          }
+        }) as unknown as OcrNativeModule,
+      decode: () => pixels(),
+      fallback: async () => system('Safe')
+    })
+    const reading = await reader.ocrRead('aW1hZ2U=', 'fast')
+    expect(reportServedEngine(reading, reader.status())).toEqual({ engine: 'system', reason: 'fallback' })
+    expect(JSON.stringify(reportServedEngine(reading, reader.status()))).not.toContain('secret')
+  })
+
+  it('keeps the gate and load reasons when rust never served the read', async () => {
+    const gated = createOcrRead({
+      enabled: false,
+      loadNative: () => null,
+      decode: () => pixels(),
+      fallback: async () => system('Gated')
+    })
+    const gatedReading = await gated.ocrRead('aW1hZ2U=', 'fast')
+    expect(reportServedEngine(gatedReading, gated.status())).toEqual({ engine: 'system', reason: 'gate' })
+
+    const missing = createOcrRead({
+      enabled: true,
+      loadNative: () => null,
+      decode: () => pixels(),
+      fallback: async () => system('Missing')
+    })
+    const missingReading = await missing.ocrRead('aW1hZ2U=', 'fast')
+    expect(reportServedEngine(missingReading, missing.status())).toEqual({ engine: 'system', reason: 'load' })
+  })
+
+  it('reports rust only when that read produced the text, and leaves a null read on the loaded module', () => {
+    expect(
+      reportServedEngine(
+        { width: 2, height: 2, lines: [], engine: 'rust', cache: 'full' },
+        { engine: 'rust', reason: 'rust' }
+      )
+    ).toEqual({ engine: 'rust', reason: 'rust' })
+    expect(reportServedEngine(null, { engine: 'rust', reason: 'rust' })).toEqual({
+      engine: 'rust',
+      reason: 'rust'
+    })
+    expect(reportServedEngine(null, { engine: 'unset', reason: 'unloaded' })).toEqual({
+      engine: 'unset',
+      reason: 'unloaded'
+    })
   })
 })
