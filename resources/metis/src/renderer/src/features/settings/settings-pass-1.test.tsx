@@ -172,6 +172,15 @@ describe('About', () => {
   })
 })
 
+describe('Brain history control', () => {
+  it('names the saved-meetings control History', () => {
+    const html = renderToStaticMarkup(<IntelligenceTab settings={settings()} patch={() => {}} />)
+    expect(html).not.toContain('Open full history')
+    expect(html).not.toContain('Open History')
+    expect(html).toMatch(/>\s*History\s*<\/button>/)
+  })
+})
+
 describe('dimmed search tabs', () => {
   it('uses a token colour instead of opacity', () => {
     const root = readModuleSource(__dirname, './SettingsRoot').text
