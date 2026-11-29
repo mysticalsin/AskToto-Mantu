@@ -1,3 +1,4 @@
+@import '../tokens.css';
 /* The dictation HUD: a small dark pill, always the same in light and dark mode (a system-style indicator). */
 :root {
   color-scheme: dark;
@@ -23,7 +24,7 @@ body {
   margin: 4px;
   padding: 0 16px;
   border-radius: 999px;
-  color: #f5f5f7;
+  color: var(--color-hud-ink);
   background: rgba(24, 24, 27, 0.92);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
   opacity: 0;
@@ -52,7 +53,7 @@ body {
   width: 3px;
   height: 100%;
   border-radius: 2px;
-  background: #f5f5f7;
+  background: var(--color-hud-ink);
   transform: scaleY(var(--h));
   transition: transform 60ms linear;
 }
@@ -62,7 +63,7 @@ body {
   opacity: 0.5;
 }
 .hud[data-state='failed'] .hud-bars i {
-  background: #ff9f0a;
+  background: var(--color-hud-warn);
 }
 .hud-label {
   min-width: 0;

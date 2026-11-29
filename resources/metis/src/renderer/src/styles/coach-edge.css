@@ -1,7 +1,8 @@
-/* The Métis Coach window on the display's right edge. The page stays transparent; the panel is the opaque surface. */
-html,
-body,
-#root {
+/* The Métis Coach window on the display's right edge. The page stays transparent; the panel is the opaque surface.
+   Scoped to a document that actually contains the coach, so the main stylesheet can import this file. */
+html:has(.coach-edge),
+html:has(.coach-edge) body,
+html:has(.coach-edge) #root {
   background: transparent;
 }
 .coach-edge {

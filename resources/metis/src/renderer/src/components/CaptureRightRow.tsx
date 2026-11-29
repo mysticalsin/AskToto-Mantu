@@ -81,6 +81,15 @@ export interface CaptureRightHelp {
 }
 const HELP_AFTER_TRIES = 2
 
+/** localStorage throws on an opaque document. That must not cancel the permission ask. */
+function pageStorage(): Pick<Storage, 'setItem' | 'removeItem'> | undefined {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
+}
+
 /** A meeting-audio self-test (the ready re-test or the needs-ok Test) must not run while Listen is on. */
 function meetingAudioHeld(row: CaptureRightRow, variant: Variant, live: boolean | undefined): boolean {
   if (live !== true && !meetingIsLive()) return false
@@ -332,6 +341,9 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const inflight = useRef<{ meetingAudio?: boolean; screen?: boolean }>({})
   const [meetingLive, setMeetingLiveState] = useState(meetingIsLive)
   useEffect(() => {
+    // Strict Mode replays this effect. The ref must be true again after the replay, or every later
+    // Allow / Open Settings click returns before it can ask.
+    alive.current = true
     return () => {
       alive.current = false
     }
@@ -425,7 +437,7 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
           if (row.fix === 'ask' && row.kind === 'microphone' && isWindows) await requestSetupMic(micPending)
           const { paneOpened, prompted } = await runRightFix(row.fix, row.kind, window.toto, {
             resumeOnboarding: opts.resumeOnboarding,
-            storage: window.localStorage
+            storage: pageStorage()
           })
           if (!alive.current) return
           if (paneOpened) {

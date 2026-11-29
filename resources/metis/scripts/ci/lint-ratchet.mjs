@@ -9,14 +9,24 @@
  *   format  `biome format` on the changed files. Report-only (exit 0) before FORMAT_BLOCKING_FROM, blocking on
  *           and after it, so the switch needs no workflow edit.
  *
- * Biome is fetched by exact version through npx rather than added as a dependency, so it touches neither
- * package-lock.json nor `npm ci`. Bump BIOME_VERSION here to upgrade it.
+ * Biome is pinned by exact version and is not an npm dependency, so it touches neither package-lock.json
+ * nor `npm ci`. A cache entry of that version is used when present; otherwise npx fetches it.
+ * Bump BIOME_VERSION here to upgrade it.
  *
  * Run: `node scripts/ci/lint-ratchet.mjs [lint|format] [--base <ref>]` (wired as `npm run lint:changed` and
  * `npm run format:changed`). Exit 0 = pass; 1 = regression or (once blocking) unformatted file, listed on stderr.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -86,8 +96,35 @@ function gitZ(args, cwd = REPO_ROOT) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 }
 
+/** A previously fetched binary of BIOME_VERSION. The hash under `_npx` is not stable, so match the version. */
+function cachedBiomeBin() {
+  const cache = process.env.npm_config_cache
+  if (!cache) return null
+  let entries
+  try {
+    entries = readdirSync(join(cache, '_npx'), { withFileTypes: true })
+  } catch {
+    return null
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const root = join(cache, '_npx', entry.name, 'node_modules', '@biomejs', 'biome')
+    try {
+      const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
+      const bin = join(root, 'bin', 'biome')
+      if (version === BIOME_VERSION && existsSync(bin)) return bin
+    } catch {
+      // a different npx tool lives in this cache entry
+    }
+  }
+  return null
+}
+
 function biome(args, cwd) {
-  return spawnSync('npx', ['--yes', `@biomejs/biome@${BIOME_VERSION}`, ...args], {
+  const bin = cachedBiomeBin()
+  const command = bin ?? 'npx'
+  const commandArgs = bin ? args : ['--yes', `@biomejs/biome@${BIOME_VERSION}`, ...args]
+  return spawnSync(command, commandArgs, {
     cwd,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024

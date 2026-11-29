@@ -485,11 +485,27 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/teams-meeting-notice']
   },
   {
+    id: 'cli-login-memory',
+    kind: 'app-component',
+    title: 'CLI login memory',
+    reads:
+      'Which CLI logins were already offered, plus a usage-cap reset time and plain limit text. No owner content.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Until you delete Métis app data.',
+    howToDelete: 'Delete Métis app data. The Trash does not remove it.',
+    userDataEntries: ['cli-autoselect.json', 'cli-limits.json'],
+    evidence: ['src/main/cli-autoselect-wiring', 'src/main/llm/cli-limit-store']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
     reads:
-      'Nothing personal: models, packs and tools, plus the on-device speech backup, downloaded automatically from huggingface.co (a file request only).',
+      'Nothing personal: models, packs and tools, plus the on-device speech backup, ' +
+      'downloaded automatically from huggingface.co (a file request only).',
     storedAt: `${ON_THIS_MAC} Backup off: Settings › Audio "Turn off", admin policy or egress allowlist.`,
     privacyClass: 'P0',
     leavesDevice: 'never',

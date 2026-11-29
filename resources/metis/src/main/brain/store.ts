@@ -946,6 +946,7 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
     throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
   }
   const load = classifyIndexBytes(indexBytes)
+  if (envelopeKeyKind(indexBytes) === 'keychain') assertRebuildKeyContextAllowsPreserve(indexBytes)
   if (load.kind !== 'unavailable') return
   if (load.cause === 'unsupported') throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.unsupportedVersion)
   if (load.cause === 'io') throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
@@ -983,8 +984,7 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps (the correction journal, the human marks, the deal decisions and the erasure
-// suppression list). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+// Human-authored root files a rebuild keeps, escrowed beside the brain root and restored after the wipe.
 const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, FORGOTTEN_FILE] as const
 
 /**
