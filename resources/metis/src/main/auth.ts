@@ -10,9 +10,9 @@ import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
-  azureFromManagedContent,
   leaseEnforced,
   lkgWriteAllowed,
+  managedRankFields,
   rankAzureConfig,
   readSettingsAzure,
   resolveLeaseConfig,
@@ -24,7 +24,8 @@ import {
   MAX_SESSION_AGE_MS,
   coarseSignInFailure,
   createSignInBackoffController,
-  expiryReasonAt,
+  emailOnAllowedDomain, expiryReasonAt, signInIdentity,
+  selfServeResetAllowed, ssoBootstrapDecision,
   tenantMatches,
   type AuthSession
 } from './auth-session-policy'
@@ -69,25 +70,21 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
 
 type Session = AuthSession
 
-function readManagedAzure(): Partial<AzureConfig> {
-  const admin = readTrustedAdminManaged()
-  if (admin) {
-    const azure = azureFromManagedContent(admin)
-    if (azure.clientId) return azure
-  }
+function readUserManagedRaw(): string | null {
   try {
-    return azureFromManagedContent(readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8'))
+    return readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8')
   } catch {
-    return {}
+    return null
   }
 }
 
+/** Admin azure occupies the slot. Keychain and Settings apply only when it claims none. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
     env: { clientId: process.env.AZURE_CLIENT_ID, tenantId: process.env.AZURE_TENANT_ID,
       allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN },
-    managed: readManagedAzure(),
+    ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
     keychain: readKeychainAzure,
     settings: readSettingsAzure(),
     sticky,
@@ -738,8 +735,8 @@ export async function signIn(): Promise<SignInResult> {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const claims = (result.idTokenClaims || {}) as any
-    const email = (result.account?.username || claims.preferred_username || claims.email || '').toLowerCase()
-    const tid = claims.tid || ''
+    // Non-string claims must not throw before the tenant and domain gates purge the cache.
+    const { email, tid } = signInIdentity(result.account?.username, claims)
 
     // The sign-in already persisted this account's Graph tokens to the encrypted cache. If we then REJECT the
     // account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
@@ -759,7 +756,7 @@ export async function signIn(): Promise<SignInResult> {
       })
       return { ok: false, configured: true, error: 'That account is outside your organization.' }
     }
-    if (!email.endsWith(`@${cfg.allowedDomain.toLowerCase()}`)) {
+    if (!emailOnAllowedDomain(email, cfg.allowedDomain)) {
       await purgeRejected()
       auditLog('auth.denied', { domain: cfg.allowedDomain, attemptedEmail: email, attemptedTenant: tid })
       return { ok: false, configured: true, error: `Use your @${cfg.allowedDomain} account.` }
@@ -815,12 +812,15 @@ export async function signIn(): Promise<SignInResult> {
  */
 export function resetSelfServeSso(): boolean {
   loadSession()
-  if (session) return false // must have NO live session
-  if (authEnforced()) return false // env/managed requireAuth stays locked
-  if (isAdminManagedEnforced()) return false // admin-trusted managed policy stays locked
-  if (isStickyConfigured()) return false // prior genuine sign-in → LKG recovery exists, not a brick
   const s = readSettingsAzure()
-  if (!s.clientId && !s.tenantId && !s.allowedDomain) return false // nothing self-serve to clear
+  const allowed = selfServeResetAllowed({
+    hasSession: !!session,
+    enforced: authEnforced(),
+    adminManaged: isAdminManagedEnforced(),
+    sticky: isStickyConfigured(),
+    hasSelfServeFields: Boolean(s.clientId || s.tenantId || s.allowedDomain)
+  })
+  if (!allowed) return false
   invalidateSpeechAuthLease()
   setSettings({ azureClientId: '', azureTenantId: '', azureAllowedDomain: '' })
   // This path writes settings directly (store.setSettings), bypassing the settingsSet IPC handler, so
@@ -866,9 +866,9 @@ export function resetSelfServeSso(): boolean {
  */
 export function ssoBootstrapAllowed(): boolean {
   loadSession()
-  if (session) return false
-  if (!authEnforced()) return false // a self-serve wall already has the MQA-107 reset escape hatch
-  return !isStickyConfigured()
+  return ssoBootstrapDecision({
+    hasSession: !!session, enforced: authEnforced(), sticky: isStickyConfigured()
+  })
 }
 
 export function signOut(): void {
