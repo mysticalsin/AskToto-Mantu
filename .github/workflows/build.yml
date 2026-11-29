@@ -25,6 +25,10 @@ on:
       - 'operator/**'
       - 'cloudflare-proxy/**'
       - 'meeting-bot/**'
+      # Meeting YAML durability is asserted by the quality suite. A change that only
+      # touches these files would otherwise never start the required checks.
+      - 'src/main/features/meetings/meeting-save-document.ts'
+      - 'src/main/features/meetings/meeting-save-document.yamlsafe.test.ts'
   workflow_dispatch:
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
