@@ -7,6 +7,7 @@ import { InlineOrb } from '../../components/AgentStatus'
 import { ctl } from '../../ui/ctl'
 import { Section } from '../../ui/Section'
 import { apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
+import { CustomEndpointField } from './CustomEndpointField'
 import { pickReadyProvider } from './provider-readiness'
 
 const MARK: Partial<Record<ProviderId, string>> = {
@@ -35,6 +36,15 @@ type Phase =
   | { kind: 'error'; message: string; provider?: ProviderId }
 
 const ENV_KEY = 'This provider’s key is set in the environment. Remove it there before pasting one here.'
+const CUSTOM_ENDPOINT_PLACEHOLDER = 'https://your-endpoint/v1'
+
+/** Custom is rejected unless customBaseUrl is already https. Seed the placeholder in that case only. */
+function activationPatch(provider: ProviderId, customBaseUrl: string): Partial<PublicSettings> {
+  if (provider === 'custom' && !/^https:\/\//i.test(customBaseUrl)) {
+    return { provider, customBaseUrl: CUSTOM_ENDPOINT_PLACEHOLDER }
+  }
+  return { provider }
+}
 
 function ProviderMark({ id }: { id: ProviderId }): JSX.Element {
   const letter = PROVIDERS[id].label.replace(/[^A-Za-z]/g, '').slice(0, 1) || '?'
@@ -63,6 +73,139 @@ function rowStatus(id: ProviderId, phase: Phase, unhealthy: PublicSettings['unhe
   return 'Saved'
 }
 
+/** Anthropic's models are a cost guardrail, not a choice. Empty model lists have nothing to pick. */
+function choosesModel(id: ProviderId): boolean {
+  return id !== 'anthropic' && PROVIDERS[id].models.length > 0
+}
+
+function modelOptions(id: ProviderId, current: string): string[] {
+  const known = PROVIDERS[id].models
+  if (current && !known.includes(current)) return [current, ...known]
+  return [...known]
+}
+
+const rowBtn = [
+  'no-drag cl-focus rounded-[8px] border border-[var(--cl-border)]',
+  'px-2 py-1 text-[11px] text-[color:var(--cl-foreground)]'
+].join(' ')
+
+function savedKeyRow(args: {
+  id: ProviderId
+  settings: PublicSettings
+  phase: Phase
+  providerLocked: boolean
+  modelsLocked: boolean
+  confirmRemove: ProviderId | null
+  onUse: (id: ProviderId) => void
+  onTest: (id: ProviderId) => Promise<void>
+  onRemove: (id: ProviderId) => Promise<void>
+  onArmRemove: (id: ProviderId) => void
+  onCancelRemove: () => void
+  patch: (p: Partial<PublicSettings>) => void
+}): JSX.Element {
+  const { id, settings, phase, providerLocked, modelsLocked, confirmRemove } = args
+  const label = PROVIDERS[id].label
+  const fromEnv = settings.envKeys.includes(id)
+  const allowed = !settings.allowedProviders || settings.allowedProviders.includes(id)
+  const active = settings.provider === id
+  const currentModel = settings.providerModels[id] ?? ''
+  const showMenu = choosesModel(id)
+  return (
+    <li key={id} data-provider={id} className="flex min-w-0 flex-col gap-1.5 text-[12px]">
+      <div className="flex min-w-0 items-center gap-2">
+        <ProviderMark id={id} />
+        <span className="min-w-0 flex-1 truncate text-[color:var(--cl-foreground)]">{label}</span>
+        <span className="shrink-0 text-[color:var(--cl-muted-foreground)]">{shownTail(settings.keyTails?.[id])}</span>
+        <span className="shrink-0 text-[color:var(--cl-muted-foreground)]">
+          {fromEnv ? 'Environment' : rowStatus(id, phase, settings.unhealthyProviders)}
+        </span>
+        {active ? (
+          <span className="shrink-0 text-[11px] font-medium text-[color:var(--cl-primary)]">In use</span>
+        ) : !allowed ? (
+          <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">Restricted</span>
+        ) : providerLocked ? null : (
+          <button type="button" className={rowBtn} onClick={() => args.onUse(id)}>
+            Use
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={`Test ${label} connection`}
+          disabled={phase.kind === 'checking'}
+          onClick={() => void args.onTest(id)}
+          className={rowBtn + ' disabled:opacity-50'}
+        >
+          Test
+        </button>
+        {fromEnv ? null : confirmRemove === id ? (
+          <>
+            <button
+              type="button"
+              onClick={() => void args.onRemove(id)}
+              className={
+                'no-drag cl-focus rounded-[8px] border border-[var(--cl-destructive)]/40 ' +
+                'px-2 py-1 text-[11px] text-[color:var(--cl-destructive)]'
+              }
+            >
+              Remove key
+            </button>
+            <button type="button" onClick={args.onCancelRemove} className={rowBtn}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            aria-label={`Remove ${label} key`}
+            onClick={() => args.onArmRemove(id)}
+            className={
+              'no-drag cl-focus rounded-[8px] border border-[var(--cl-destructive)]/30 ' +
+              'p-1.5 text-[color:var(--cl-destructive)]'
+            }
+          >
+            <Trash2 size={13} aria-hidden="true" />
+          </button>
+        )}
+        {phase.kind === 'works' && phase.provider === id ? <Check size={13} aria-hidden="true" /> : null}
+      </div>
+      {phase.kind === 'error' && phase.provider === id ? (
+        <p role="alert" className="m-0 text-[11px] text-[color:var(--cl-destructive)]">
+          {phase.message}
+        </p>
+      ) : null}
+      {showMenu ? (
+        <label className="flex min-w-0 items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          Model
+          <select
+            aria-label={`${label} model`}
+            value={currentModel}
+            disabled={modelsLocked}
+            onChange={(event) =>
+              args.patch({ providerModels: { ...settings.providerModels, [id]: event.target.value } })
+            }
+            className={'min-w-0 flex-1 ' + ctl + (modelsLocked ? ' opacity-60' : '')}
+          >
+            <option value="">Default</option>
+            {modelOptions(id, currentModel).map((model) => (
+              <option key={model} value={model}>
+                {model}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {id === 'custom' ? (
+        <CustomEndpointField
+          value={settings.customBaseUrl}
+          required={settings.provider === 'custom'}
+          disabled={settings.managedKeys.includes('customBaseUrl')}
+          patch={args.patch}
+        />
+      ) : null}
+    </li>
+  )
+}
+
 export function ApiKeyOne({
   settings,
   saveKey,
@@ -72,7 +215,8 @@ export function ApiKeyOne({
   recoverEncryptedProfile,
   confirmRemove,
   onArmRemove,
-  onCancelRemove
+  onCancelRemove,
+  onActivate
 }: {
   settings: PublicSettings
   saveKey: (provider: ProviderId, key: string) => Promise<void>
@@ -83,6 +227,8 @@ export function ApiKeyOne({
   confirmRemove: ProviderId | null
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
+  /** When set, Use asks the parent. Cloudflare login stays on that path. */
+  onActivate?: (id: ProviderId) => void
 }): JSX.Element {
   const [draft, setDraft] = useState('')
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
@@ -138,7 +284,7 @@ export function ApiKeyOne({
     const locked = settings.managedKeys.includes('provider') || !!settings.modelPolicyCapabilities.askChat
     if (!locked && (!allowed || allowed.includes(provider))) {
       try {
-        await patch({ provider })
+        await patch(activationPatch(provider, settings.customBaseUrl))
       } catch {
         // The key is already in the keystore. A failed switch must not look like a rejected key.
       }
@@ -219,6 +365,38 @@ export function ApiKeyOne({
         settings.allowedProviders
       )
     })
+  }
+
+  const providerLocked = settings.managedKeys.includes('provider') || !!settings.modelPolicyCapabilities.askChat
+  const modelsLocked = !!settings.modelPolicyCapabilities.askChat || settings.managedKeys.includes('providerModels')
+
+  const onUse = (id: ProviderId): void => {
+    if (providerLocked) return
+    const allowed = settings.allowedProviders
+    if (allowed && !allowed.includes(id)) return
+    if (onActivate) {
+      onActivate(id)
+      return
+    }
+    void patch(activationPatch(id, settings.customBaseUrl))
+  }
+
+  const onTest = async (id: ProviderId): Promise<void> => {
+    const ticket = nextTicket()
+    setPhase({ kind: 'checking', provider: id })
+    try {
+      const res = await testKey(id, '')
+      if (gen.current !== ticket) return
+      if (!res.ok) {
+        setPhase({ kind: 'error', provider: id, message: res.error || 'This key did not work.' })
+        return
+      }
+      setPhase({ kind: 'works', provider: id })
+    } catch (error) {
+      if (gen.current !== ticket) return
+      const message = error instanceof Error ? error.message : 'Could not verify this key.'
+      setPhase({ kind: 'error', provider: id, message })
+    }
   }
 
   const detected = phase.kind === 'checking' || phase.kind === 'works' || phase.kind === 'error' ? phase.provider : null
@@ -334,56 +512,22 @@ export function ApiKeyOne({
       </p>
       {saved.length > 0 && (
         <ul className="mt-3 flex flex-col gap-1.5 border-t border-[var(--cl-border)] pt-3">
-          {saved.map((id) => {
-            const label = PROVIDERS[id].label
-            const fromEnv = settings.envKeys.includes(id)
-            return (
-              <li key={id} className="flex min-w-0 items-center gap-2 text-[12px]">
-                <ProviderMark id={id} />
-                <span className="min-w-0 flex-1 truncate text-[color:var(--cl-foreground)]">{label}</span>
-                <span className="shrink-0 text-[color:var(--cl-muted-foreground)]">
-                  {shownTail(settings.keyTails?.[id])}
-                </span>
-                <span className="shrink-0 text-[color:var(--cl-muted-foreground)]">
-                  {fromEnv ? 'Environment' : rowStatus(id, phase, settings.unhealthyProviders)}
-                </span>
-                {fromEnv ? null : confirmRemove === id ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void onRemove(id)}
-                      className={
-                        'no-drag cl-focus rounded-[8px] border border-[var(--cl-destructive)]/40 ' +
-                        'px-2 py-1 text-[11px] text-[color:var(--cl-destructive)]'
-                      }
-                    >
-                      Remove key
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onCancelRemove}
-                      className="no-drag cl-focus rounded-[8px] border border-[var(--cl-border)] px-2 py-1 text-[11px]"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${label} key`}
-                    onClick={() => onArmRemove(id)}
-                    className={
-                      'no-drag cl-focus rounded-[8px] border border-[var(--cl-destructive)]/30 ' +
-                      'p-1.5 text-[color:var(--cl-destructive)]'
-                    }
-                  >
-                    <Trash2 size={13} aria-hidden="true" />
-                  </button>
-                )}
-                {phase.kind === 'works' && phase.provider === id ? <Check size={13} aria-hidden="true" /> : null}
-              </li>
-            )
-          })}
+          {saved.map((id) =>
+            savedKeyRow({
+              id,
+              settings,
+              phase,
+              providerLocked,
+              modelsLocked,
+              confirmRemove,
+              onUse,
+              onTest,
+              onRemove,
+              onArmRemove,
+              onCancelRemove,
+              patch
+            })
+          )}
         </ul>
       )}
     </Section>

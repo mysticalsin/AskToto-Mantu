@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Link2,
   Lightbulb,
-  Network,
   Search,
   ShieldCheck,
   X
@@ -38,7 +37,9 @@ import { DustSetup } from './DustSetup'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { effectiveProviderPriority, pickReadyProvider } from './provider-readiness'
 import { ApiKeyOne } from './ApiKeyOne'
+import { AccountSection } from './AccountSection'
 import { AskSourceNote } from './AskSourceNote'
+import { DustSignInCard } from '../dust-signin/DustSignInCard'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
@@ -137,7 +138,9 @@ export function AiSection({
   saveKey,
   recoverEncryptedProfile,
   clearKey,
-  testKey
+  testKey,
+  refresh,
+  onSignOut
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
@@ -145,6 +148,8 @@ export function AiSection({
   recoverEncryptedProfile: () => Promise<ProfileRecoveryResult>
   clearKey: (provider: ProviderId) => Promise<void>
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
+  refresh?: () => Promise<unknown>
+  onSignOut?: () => void | Promise<void>
 }): JSX.Element {
   const provider = settings.provider
   const def = PROVIDERS[provider]
@@ -370,6 +375,14 @@ export function AiSection({
       </Section>
     ) : null
 
+  const activateSaved = (id: ProviderId): void => {
+    if (id === 'custom' && !/^https:\/\//i.test(settings.customBaseUrl)) {
+      void patch({ provider: id, customBaseUrl: 'https://your-endpoint/v1' })
+      return
+    }
+    void patch({ provider: id })
+  }
+
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-5">
       {Object.keys(settings.modelPolicyCapabilities).length === 0 && (
@@ -394,6 +407,9 @@ export function AiSection({
       )}
 
       {/* AI from your CLI — Claude Code CLI and Codex CLI, first so auto-setup is the first thing offered */}
+      <AccountSection onSignOut={onSignOut} />
+
+      {/* API keys detect the provider. Saved rows enable a provider, pick its model, and recheck the key. */}
       <ApiKeyOne
         settings={settings}
         saveKey={saveKey}
@@ -407,7 +423,10 @@ export function AiSection({
           setConfirmRemove(true)
         }}
         onCancelRemove={() => setConfirmRemove(false)}
+        onActivate={(id) => (id === 'cloudflare' ? connectCloudflare() : activateSaved(id))}
       />
+
+      <DustSignInCard settings={settings} patch={patch} clearKey={clearKey} refresh={refresh} />
 
       <CliIntegration settings={settings} patch={patch} />
 
@@ -469,31 +488,8 @@ export function AiSection({
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
       <ResilienceSection settings={settings} patch={patch} />
 
-      {/* Featured API providers — same prominence as the CLI cards above, so picking GPT/Grok/Kimi/
-          Gemini doesn't require digging into a collapsed section. */}
-      <Section title="Other providers" icon={Network}>
-        <div className="grid min-w-0 grid-cols-2 gap-2">
-          {featured.map((id) => (
-            <ProviderTile
-              key={id}
-              id={id}
-              active={id === provider}
-              recommended={id === recommended}
-              hasKey={!!settings.hasKeys[id]}
-              locked={providerLocked}
-              onSelect={() => (id === 'cloudflare' ? connectCloudflare() : patch({ provider: id }))}
-            />
-          ))}
-        </div>
-        {providerLocked && (
-          <div className="mt-2">
-            <span className={managedChipCls}>Managed by your organization</span>
-          </div>
-        )}
-      </Section>
-
-      {provider === 'cloudflare' && (
-        <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>
+      {/* Cloudflare login stays on its own section, reachable without a provider tile. */}
+      <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>
           <button
             type="button"
             data-cf-aig-connect
@@ -574,7 +570,6 @@ export function AiSection({
             </p>
           </div>
         </Section>
-      )}
 
       {isFeatured && keyEntrySection}
 
