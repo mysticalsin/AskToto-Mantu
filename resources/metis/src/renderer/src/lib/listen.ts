@@ -150,7 +150,7 @@ export function useListen(
 ): ListenApi {
   const [state, setReactState] = useState({
     phase: 'idle' as MeetingPhase, admitted: false, listening: false, capturing: false, paused: false,
-    ready: false, loading: false, error: null as string | null, loadingPct: null as number | null,
+    ready: false, loading: false, crashed: false, error: null as string | null, loadingPct: null as number | null,
     qualityDegraded: false, captureDegraded: null as CaptureDegraded | null,
     captureHealth: null as CaptureHealth | null, noSpeechWarning: false,
     recognizerStatus: null as RecognizerStatus | null,
