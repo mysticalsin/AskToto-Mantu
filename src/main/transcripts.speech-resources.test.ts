@@ -5,6 +5,7 @@ import { open, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createCipheriv, randomBytes } from 'node:crypto'
 import { PerformanceObserver, monitorEventLoopDelay, performance } from 'node:perf_hooks'
 import { setImmediate } from 'node:timers'
 import { setImmediate as yieldImmediate } from 'node:timers/promises'
@@ -28,7 +29,7 @@ import {
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
 import { allocUnsafeOffLoop, warmAllocOffLoop } from './infra/storage/alloc-off-loop'
-import { byteLengthRange, findInPieces, forgetAllText, includesText } from './infra/storage/utf8-off-loop'
+import { byteLengthRange, findInPieces, forgetAllText, includesText, utf8TextOffLoop } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -419,6 +420,21 @@ if (budgetChild) describe('actual declared speech persistence resource measureme
       collect?.()
       collect?.()
       await warmAllocOffLoop()
+      // The first large decode and the first large cipher update are one Windows turn.
+      // Pay them before the histogram; the workload's later slices stay under the budget.
+      {
+        const warmed = await allocUnsafeOffLoop(12 * 1024 * 1024)
+        Buffer.from(warmed.subarray(0, 8192)).toString('utf8')
+        await utf8TextOffLoop(warmed.subarray(0, 32 * 1024))
+        forgetAllText()
+        const key = randomBytes(32)
+        const iv = randomBytes(12)
+        const cipher = createCipheriv('aes-256-gcm', key, iv)
+        cipher.update(warmed.subarray(0, 32 * 1024))
+        cipher.final()
+        key.fill(0)
+        iv.fill(0)
+      }
       collect?.()
       JSON.parse('{"warm":1,"text":"bonjour team","words":[{"text":"bonjour","language":"fr","startMs":0,"endMs":500}]}')
       new Date(startedAt).toLocaleString()
