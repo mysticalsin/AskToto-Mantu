@@ -137,9 +137,6 @@ import {
   getAdminLocalSpeechPackPolicy,
   getLocalModelProvisioningIdentity,
   readSettingsAtAuthorityBoundary,
-  getSonioxApiKey,
-  setSonioxApiKey,
-  clearSonioxApiKey,
   migrateSettingsFileOnBoot
 } from './store'
 import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
@@ -6974,7 +6971,7 @@ function registerIpc(): void {
   // M2-0412: every on-device readiness decision consults the fleet policy's `localModel` entry.
   setLocalModelGate((modelId) => localModelAllowedByPolicy(getActiveModelPolicy(getSettings()), modelId))
 
-  // --- Cloud STT live WebSocket (Nova-3 / Soniox): main holds Operator/CF credentials; the renderer streams PCM ---
+  // --- Cloud STT live WebSocket (Nova-3): main holds Operator/CF credentials; the renderer streams PCM ---
   ipcMain.handle(IPC.cloudSttStart, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Not signed in', code: 'AUTH' }
@@ -7015,7 +7012,6 @@ function registerIpc(): void {
             cloudflareBaseUrl: settings.cloudflareBaseUrl,
             cloudflareAccountId: settings.cloudflareAccountId,
             gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
-            sonioxApiKey: getSonioxApiKey() || null,
             egressAllowlist: getEgressAllowlist()
           },
           {
@@ -7076,26 +7072,6 @@ function registerIpc(): void {
     const p = (payload ?? {}) as { asrLanguage?: string; pinnedLang?: string | null; captureId?: unknown }
     if (!cloudSttRequestBelongsToOwner(owner.captureId, p.captureId)) return
     updateCloudSttLiveLanguage(p.asrLanguage, p.pinnedLang)
-  })
-  ipcMain.handle(IPC.cloudSttSetSonioxKey, (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    const key =
-      typeof payload === 'string'
-        ? payload
-        : typeof (payload as { key?: unknown })?.key === 'string'
-          ? (payload as { key: string }).key
-          : ''
-    setSonioxApiKey(key)
-    auditLog(key.trim() ? 'key.set' : 'key.removed', { provider: 'soniox' })
-    return { hasKeys: hasKeysMap() }
-  })
-  ipcMain.handle(IPC.cloudSttClearSonioxKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    clearSonioxApiKey()
-    auditLog('key.removed', { provider: 'soniox' })
-    return { hasKeys: hasKeysMap() }
   })
 
   // --- Métis Local (on-device LLM): model readiness metadata ---

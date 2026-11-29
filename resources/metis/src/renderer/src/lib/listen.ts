@@ -9,12 +9,7 @@ import type { TranscriptLine } from '@shared/ipc'
 
 import type { EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 
-import {
-  resolveNova3LanguageQuery,
-  resolveSonioxLanguageConfig,
-  type Nova3LanguageQuery,
-  type SonioxLanguageConfig
-} from '@shared/cloud-stt-language'
+import { resolveNova3LanguageQuery, type Nova3LanguageQuery } from '@shared/cloud-stt-language'
 
 import { cloudCaptureWorkletUrl, whisperWorkletUrl } from './cloud-capture-worklet-src'
 import { isWindows } from './keys'
@@ -142,7 +137,7 @@ export function useListen(
   asrQuality?: 'best' | 'fast',
   // Managed enterprise-live profile (CLOUD_ONLY blocks local Whisper/Parakeet/Apple with an honest error).
   enterpriseLive?: EnterpriseLiveProfile,
-  /** Settings.cloudSttProvider — Nova-3 / Soniox selection for managed cloud Listen. */
+  /** Settings.cloudSttProvider — Nova-3 selection for managed cloud Listen. */
   cloudSttProvider?: string,
   /** Settings.profile.name for mic-side cloud speaker labels. */
   micProfileName?: string,
@@ -171,9 +166,8 @@ export function useListen(
   // through a ref for the same reason as requestedQualityRef: fallback/retry re-inits fire long after
   // start() returned and must re-send the language the session was started with.
   const asrLanguageRef = useRef<string>('auto')
-  // Cloud STT (Nova-3 / Soniox) language query derived from Settings — never leave Deepgram on en default.
+  // Cloud STT (Nova-3) language query derived from Settings — never leave Deepgram on en default.
   const cloudSttNovaLangRef = useRef<Nova3LanguageQuery>(resolveNova3LanguageQuery('auto'))
-  const cloudSttSonioxLangRef = useRef<SonioxLanguageConfig>(resolveSonioxLanguageConfig('auto'))
   const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cloud'>('parakeet') // active ASR engine for this session
   // Trusted managed profile from Settings — ref so mid-session CLOUD_ONLY checks (fallback) see latest policy.
   const enterpriseLiveRef = useRef<EnterpriseLiveProfile | undefined>(enterpriseLive)
@@ -433,7 +427,7 @@ export function useListen(
   const host = hostRef.current
   Object.assign(host, {
     state, setReactState, sessionRef, viewRef, lines, setLines, workerRef, loadedQualityRef,
-    requestedQualityRef, asrLanguageRef, cloudSttNovaLangRef, cloudSttSonioxLangRef, engineRef,
+    requestedQualityRef, asrLanguageRef, cloudSttNovaLangRef, engineRef,
     enterpriseLiveRef, cloudSttProviderRef, brokerSpeechRef, micProfileNameRef, cloudSttUnsubRef,
     cloudCaptureIdRef, cloudSttPushesRef, cloudSttFinalizingRef, activeBrokerSpeechRef,
     brokerConsentRef, brokerRetainedStreamsRef, brokerPausedCompleteRef, brokerPausePromiseRef,

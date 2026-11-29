@@ -341,7 +341,7 @@ const api = {
     ipcRenderer.invoke(IPC.appleSpeechFeed, {
       samples, speaker, startedAt, ...(partial ? { partial: true } : {})
     }),
-  // Cloud STT live WS (main-side Nova-3 / Soniox). Credentials never enter the renderer.
+  // Cloud STT live WS (main-side Nova-3). Credentials never enter the renderer.
   cloudSttStart: (opts: {
     provider: string
     asrLanguage?: string
@@ -356,10 +356,6 @@ const api = {
     ipcRenderer.invoke(IPC.cloudSttPush, { samples, speaker, captureId }),
   cloudSttUpdateLang: (asrLanguage: string, pinnedLang?: string | null, captureId?: string): Promise<void> =>
     ipcRenderer.invoke(IPC.cloudSttUpdateLang, { asrLanguage, pinnedLang, captureId }),
-  cloudSttSetSonioxKey: (key: string): Promise<{ hasKeys: Record<string, boolean> }> =>
-    ipcRenderer.invoke(IPC.cloudSttSetSonioxKey, { key }),
-  cloudSttClearSonioxKey: (): Promise<{ hasKeys: Record<string, boolean> }> =>
-    ipcRenderer.invoke(IPC.cloudSttClearSonioxKey),
   onCloudSttFinal: (
     cb: (line: { speaker: 'you' | 'them'; text: string; name: string; language?: string; id: string }) => void
   ): (() => void) => {

@@ -105,7 +105,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      "The speech model runs on this device. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses the OS. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
+      [
+        'The speech model runs on this device. A cloud engine (Deepgram, Cloudflare, or the Operator',
+        'speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses',
+        'the OS. When cloud speech isn\'t available and the on-device backup is ready, the meeting',
+        'continues on this computer.'
+      ].join(' '),
     retention:
       'Temporary copy: deleted once the transcript is improved, within 24 hours or at the next launch after a crash. A cloud engine keeps audio under its own terms.',
     howToDelete:
