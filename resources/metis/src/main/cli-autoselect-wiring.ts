@@ -4,7 +4,7 @@
  * throttled: boot, onboarding and the Settings tab can all ask within seconds of each other.
  */
 import { app } from 'electron'
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CLI_PROVIDER_IDS, isCliProviderId, type CliProviderId } from '@shared/ask-routing'
 import { checkCliSession } from './cli'
@@ -16,29 +16,33 @@ let inflight: Promise<boolean> | null = null
 let checkedAt = 0
 
 export function fileOfferedStore(path: string): OfferedStore {
-  const read = (): Set<CliProviderId> => {
+  const read = async (): Promise<Set<CliProviderId>> => {
     try {
-      const raw: unknown = JSON.parse(readFileSync(path, 'utf8'))
+      const raw: unknown = JSON.parse(await readFile(path, 'utf8'))
       return new Set(Array.isArray(raw) ? raw.filter((x): x is CliProviderId => isCliProviderId(String(x))) : [])
     } catch {
       return new Set()
     }
   }
-  const save = (set: Set<CliProviderId>): void => {
+  const save = async (set: Set<CliProviderId>): Promise<void> => {
     try {
       const tmp = path + '.tmp'
-      writeFileSync(tmp, JSON.stringify(CLI_PROVIDER_IDS.filter((id) => set.has(id))))
-      renameSync(tmp, path)
+      await writeFile(tmp, JSON.stringify(CLI_PROVIDER_IDS.filter((id) => set.has(id))))
+      await rename(tmp, path)
     } catch {
       /* the offer is only a courtesy memory */
     }
   }
   return {
-    has: (id) => read().has(id),
-    add: (id) => save(read().add(id)),
-    delete: (id) => {
-      const set = read()
-      if (set.delete(id)) save(set)
+    has: async (id) => (await read()).has(id),
+    add: async (id) => {
+      const set = await read()
+      set.add(id)
+      await save(set)
+    },
+    delete: async (id) => {
+      const set = await read()
+      if (set.delete(id)) await save(set)
     }
   }
 }

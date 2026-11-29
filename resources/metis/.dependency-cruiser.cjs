@@ -18,6 +18,7 @@ const ENTRY_POINTS = [
   '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host)\\.ts$',
   '^src/main/(speaker-embedding-host|whisper-asr-host|ocr-frame-host)\\.ts$',
   '^src/preload/(index|intelligence|import-decoder|permission-helper|annotation|home|confirm-window|dictation-hud)\\.ts$',
+  '^src/preload/coach\\.ts$',
   '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx|coach/main\\.tsx|dictation-hud/main\\.ts)$',
   '^src/renderer/src/lib/whisper\\.worker\\.ts$',
 ]

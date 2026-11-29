@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { McpConnection } from '@shared/mcp-connections'
-import type { Registration } from '../custom-mcp/registry'
+import type { Registration } from '../custom-mcp'
 import { createCoachSources, type CoachSourcesDeps } from './coach-sources'
 
 const REG_ID = `cmcp-${'a'.repeat(24)}`
@@ -244,11 +244,11 @@ describe('untrusted results', () => {
   it('reads plain "title - why" lines, and strips hidden characters', async () => {
     const { sources } = setup({
       allowed: { 'spotlight-ref': true },
-      reply: text('Bank migration ‮- same sector\nSecond one: retail')
+      reply: text('Bank migration \u202E- same sector\nSecond one: retail')
     })
     const tips = await ask(sources)
     expect(tips.map((t) => t.title)).toEqual(['Bank migration', 'Second one'])
-    expect(JSON.stringify(tips)).not.toContain('‮')
+    expect(JSON.stringify(tips)).not.toContain('\u202E')
   })
   it('caps size: at most three tips, titles and reasons short', async () => {
     const many = Array.from({ length: 10 }, (_, i) => ({ title: `Project ${i} ${'x'.repeat(500)}`, why: 'y'.repeat(900) }))

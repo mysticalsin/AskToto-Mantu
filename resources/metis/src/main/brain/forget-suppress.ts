@@ -11,7 +11,7 @@
  * `.brain/`).
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
@@ -48,7 +48,7 @@ export class SuppressionListUnreadableError extends Error {
 /** Add the forms of an erased person. Returns how many new entries the list gained. A list that exists but cannot be
  *  read is never replaced (that would forget every earlier erasure): this throws and writes nothing. */
 export async function addSuppressedForms(s: Settings, forms: readonly string[]): Promise<number> {
-  if (suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
+  if (await suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
   const file = read(s) ?? { v: 1 as const, salt: randomBytes(16).toString('hex'), hashes: [] }
   const have = new Set(file.hashes)
   let added = 0
@@ -70,8 +70,14 @@ export function suppressionSalt(s: Settings): string | null {
 }
 
 /** The list exists on disk but cannot be read (undecryptable, a cloud placeholder, a torn write). */
-export function suppressionListUnreadable(s: Settings): boolean {
-  return read(s) === null && existsSync(join(brainDir(s), REL))
+export async function suppressionListUnreadable(s: Settings): Promise<boolean> {
+  if (read(s) !== null) return false
+  try {
+    await access(join(brainDir(s), REL))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** The list's salt, creating the (still empty) list first only when no erasure and no dismissal made one yet. A list
@@ -79,7 +85,7 @@ export function suppressionListUnreadable(s: Settings): boolean {
 export async function ensureSuppressionSalt(s: Settings): Promise<string> {
   const file = read(s)
   if (file) return file.salt
-  if (suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
+  if (await suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
   const salt = randomBytes(16).toString('hex')
   await writeJson(s, REL, { v: 1 as const, salt, hashes: [] })
   return salt

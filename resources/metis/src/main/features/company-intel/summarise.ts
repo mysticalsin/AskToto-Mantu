@@ -4,7 +4,7 @@
  * sent is public source text only (title, snippet, date, link); no transcript, title or address is ever part of it.
  */
 import { policyCapabilityFor } from '@shared/capability-router'
-import { coachRoute, type CoachCallDeps } from '../live-coach/coach-call'
+import { coachRoute, type CoachCallDeps } from '../live-coach'
 import { runTranscriptCompletion } from '../../import-recap'
 import { INTEL_SYSTEM_PROMPT, intelUserPrompt, type SummariseItem } from './compose'
 
