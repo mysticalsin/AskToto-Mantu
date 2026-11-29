@@ -9,6 +9,7 @@ import { NATIVE_WINDOW_MATRIX, surfacePolicy, UI_SURFACE_HOST } from '@shared/wi
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import { requiredContrast, textContrast } from '../../lib/right-edge/contrast'
 import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
+import { readModuleSource } from '../../../../test-helpers/module-source'
 import { CoachBriefCard } from './CoachBriefCard'
 import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachMount, type LiveCoachMountProps } from './LiveCoachMount'
@@ -45,8 +46,6 @@ function propsOf(over: Partial<LiveCoachMountProps> = {}): LiveCoachMountProps {
     listening: true,
     stopping: false,
     minimized: false,
-    contentProtection: true,
-    onOpenPrivacySettings: vi.fn(),
     ...over
   }
 }
@@ -218,22 +217,26 @@ describe('LiveCoachMount placement', () => {
 })
 
 describe('LiveCoachMount privacy line', () => {
+  it('does not take a share setting or a Hide it callback', () => {
+    const mount = readModuleSource(__dirname, './LiveCoachMount').text
+    const edge = readModuleSource(__dirname, '../../coach/CoachEdge').text
+    expect(mount).not.toMatch(/contentProtection/)
+    expect(mount).not.toMatch(/onOpenPrivacySettings/)
+    expect(edge).not.toMatch(/onOpenPrivacySettings/)
+    expect(edge).not.toMatch(/contentProtection=\{/)
+  })
+
   it('says only you can see it while content protection is on', () => {
-    const out = html({ contentProtection: true })
+    const out = html()
     expect(out).toContain('Only you can see this.')
     expect(out).not.toContain('Hide it')
   })
 
-  it('warns and offers Hide it when content protection is off', () => {
-    const onOpenPrivacySettings = vi.fn()
-    const over = { contentProtection: false, onOpenPrivacySettings }
-    const out = html(over)
-    expect(out).toContain('Others can see this if you share your screen.')
-    expect(out).not.toContain('Only you can see this.')
-    const hide = buttonsOf(over).find((b) => textOf(b).trim() === 'Hide it')
-    expect(hide).toBeDefined()
-    hide!.props.onClick()
-    expect(onOpenPrivacySettings).toHaveBeenCalledTimes(1)
+  it('stays on the lock line when the screen-share setting is off', () => {
+    const out = html()
+    expect(out).toContain(LIVE_COACH_COPY.lock)
+    expect(out).not.toContain(LIVE_COACH_COPY.unprotected.text)
+    expect(out).not.toContain(LIVE_COACH_COPY.unprotected.button)
   })
 })
 
@@ -256,10 +259,10 @@ describe('LiveCoachMount privacy and access rules', () => {
     for (const status of STATUSES) {
       for (const withCard of [false, true]) {
         const coach = coachOf({ status, ...(withCard ? withCue() : {}) })
-        expect(html({ coach }), status).toContain(LIVE_COACH_COPY.lock)
-        const open = html({ coach, contentProtection: false })
-        expect(open, `${status} open`).toContain(LIVE_COACH_COPY.unprotected.text)
-        expect(open).toContain(LIVE_COACH_COPY.unprotected.button)
+        const open = html({ coach })
+        expect(open, status).toContain(LIVE_COACH_COPY.lock)
+        expect(open).not.toContain(LIVE_COACH_COPY.unprotected.text)
+        expect(open).not.toContain(LIVE_COACH_COPY.unprotected.button)
       }
     }
   })
