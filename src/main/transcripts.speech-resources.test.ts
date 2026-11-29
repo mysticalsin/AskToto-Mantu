@@ -27,6 +27,7 @@ import {
 } from './infra/process/meeting-speech-host'
 import type { MeetingSpeechRequest } from './infra/process/meeting-speech-protocol'
 import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
+import { allocUnsafeOffLoop, warmAllocOffLoop } from './infra/storage/alloc-off-loop'
 import { byteLengthRange, findInPieces, forgetAllText, includesText } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
@@ -148,7 +149,7 @@ async function readFileOffLoop(file: string): Promise<Buffer> {
   const handle = await open(file, 'r')
   try {
     const size = (await handle.stat()).size
-    const out = Buffer.allocUnsafe(size)
+    const out = size < 1_048_576 ? Buffer.allocUnsafe(size) : await allocUnsafeOffLoop(size)
     let offset = 0
     while (offset < size) {
       const length = Math.min(64 * 1024, size - offset)
@@ -417,6 +418,9 @@ if (budgetChild) describe('actual declared speech persistence resource measureme
       // Tenure the fixture before the histogram. A later scavenge must not copy these lines.
       collect?.()
       collect?.()
+      await warmAllocOffLoop()
+      JSON.parse('{"warm":1}')
+      new Date(startedAt).toLocaleString()
       delay.enable()
       const turns = watchApplicationTurns()
       stopTurns = () => turns.stop()

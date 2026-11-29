@@ -1,12 +1,12 @@
 import { createCipheriv, createHash } from 'node:crypto'
 import { setImmediate } from 'node:timers'
+import { allocUnsafeOffLoop } from './alloc-off-loop'
 
 const CHUNK = 8_192
 const TURN_BUDGET_MS = 1.5
 const spun: Promise<void> = Promise.resolve()
 let sliceAt = 0
 let turnLabel = ''
-
 export function noteTurn(label: string): void {
   turnLabel = label
 }
@@ -18,10 +18,8 @@ export function yieldForTurn(): Promise<void> {
   const spent = now - sliceAt
   sliceAt = 0
   const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
-  if (stalls && spent >= 12 && spent <= 45 && (stalls.length === 0 || spent > stalls[0].ms)) {
-    const frame = process.platform === 'win32' ? (new Error().stack ?? '').split('\n').slice(2, 5).join(' ') : ''
-    stalls[0] = { ms: Math.round(spent * 10) / 10, at: `${turnLabel} ${frame}`.trim().slice(0, 420) }
-  }
+  if (stalls && spent >= 12 && spent <= 45 && (stalls.length === 0 || spent > stalls[0].ms))
+    stalls[0] = { ms: Math.round(spent * 10) / 10, at: turnLabel }
   return new Promise((resolve) => {
     setImmediate(() => {
       sliceAt = performance.now()
@@ -541,13 +539,14 @@ class PieceWindow {
   }
 }
 
-function scanPieceValue(chars: PieceWindow, text: string, start: number): number {
+async function scanPieceValue(chars: PieceWindow, text: string, start: number): Promise<number> {
   let index = start
   while (index < chars.length && chars.code(index) <= 32) index++
   const head = chars.at(index)
   if (head === '"') {
     index++
     while (index < chars.length) {
+      if ((index & 2047) === 0) await yieldNow()
       if (chars.at(index) === '\\') {
         index += 2
         continue
@@ -563,6 +562,7 @@ function scanPieceValue(chars: PieceWindow, text: string, start: number): number
     let depth = 0
     let inString = false
     for (; index < chars.length; index++) {
+      if ((index & 2047) === 0) await yieldNow()
       const char = chars.at(index)
       if (inString) {
         if (char === '\\') {
@@ -622,7 +622,7 @@ async function parsePiecesNow(
     index = skip(index)
     if (chars.at(index) === '}') return result
     for (;;) {
-      const keyEnd = scanPieceValue(chars, text, index)
+      const keyEnd = await scanPieceValue(chars, text, index)
       const key = JSON.parse(pieceSpan(text, skip(index), keyEnd) ?? '') as string
       index = skip(keyEnd)
       if (chars.at(index) !== ':') return undefined
@@ -632,7 +632,7 @@ async function parsePiecesNow(
         const lines: unknown[] = []
         if (chars.at(index) !== ']') {
           for (;;) {
-            const valueEnd = scanPieceValue(chars, text, index)
+            const valueEnd = await scanPieceValue(chars, text, index)
             lines.push(JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? ''))
             index = skip(valueEnd)
             await yieldNow()
@@ -647,7 +647,7 @@ async function parsePiecesNow(
         result[key] = lines
         index = index + 1
       } else {
-        const valueEnd = scanPieceValue(chars, text, index)
+        const valueEnd = await scanPieceValue(chars, text, index)
         result[key] = JSON.parse(pieceSpan(text, skip(index), valueEnd) ?? '')
         index = valueEnd
       }
@@ -689,7 +689,7 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
     size += Buffer.byteLength(pieces[index])
     if (index % 2 === 1) await yieldNow()
   }
-  const data = Buffer.allocUnsafe(size)
+  const data = size < 1_048_576 ? Buffer.allocUnsafe(size) : await allocUnsafeOffLoop(size)
   await yieldNow()
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
@@ -747,7 +747,7 @@ export async function utf8TextOffLoop(bytes: Uint8Array): Promise<string> {
 async function concatYield(parts: Buffer[]): Promise<Buffer> {
   let length = 0
   for (const part of parts) length += part.length
-  const out = Buffer.allocUnsafe(length)
+  const out = length < 1_048_576 ? Buffer.allocUnsafe(length) : await allocUnsafeOffLoop(length)
   let offset = 0
   for (const part of parts) {
     for (let index = 0; index < part.length; index += 8_192) {
@@ -789,7 +789,8 @@ export async function encryptUtf8Envelope(
   const suffix = Buffer.from(`","kLocal":${JSON.stringify(kLocal)}${typeof kEscrow === 'string' ? `,"kEscrow":${JSON.stringify(kEscrow)}` : ''}}`, 'utf8')
   const body = await concatYield([prefix, ct, suffix])
   const marker = Buffer.from('ATKENC2\n')
-  const output = Buffer.allocUnsafe(marker.length + body.length)
+  const outputBytes = marker.length + body.length
+  const output = outputBytes < 1_048_576 ? Buffer.allocUnsafe(outputBytes) : await allocUnsafeOffLoop(outputBytes)
   marker.copy(output, 0)
   for (let index = 0; index < body.length; index += 8_192) {
     body.copy(output, marker.length + index, index, Math.min(body.length, index + 8_192))

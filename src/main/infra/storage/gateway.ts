@@ -44,6 +44,7 @@ import {
   type StreamOptions
 } from './gateway-stream'
 import { isLocalWrite } from './local-writes'
+import { allocUnsafeOffLoop } from './alloc-off-loop'
 import { yieldForTurn } from './utf8-off-loop'
 
 export type {
@@ -249,7 +250,7 @@ async function readFileBounded(path: string, maxBytes: number): Promise<Buffer> 
       chunks.push(buffer.subarray(0, bytesRead))
     }
     // One concat of the whole meeting copies every byte on the event loop.
-    const out = Buffer.allocUnsafe(total)
+    const out = total < 1_048_576 ? Buffer.allocUnsafe(total) : await allocUnsafeOffLoop(total)
     let offset = 0
     for (let index = 0; index < chunks.length; index++) {
       const chunk = chunks[index]
