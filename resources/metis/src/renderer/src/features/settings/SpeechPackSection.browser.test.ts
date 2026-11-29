@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { releaseLaunchedBrowser } from './speech-pack-browser-release.test'
 import type {
   SpeechPackActionRequest,
   SpeechPackActionResult,
@@ -428,7 +429,7 @@ describe('SpeechPackSection browser behavior', () => {
   afterAll(async () => {
     recordLifecycle('browser-close-start')
     try {
-      await browser?.close()
+      await releaseLaunchedBrowser(browser)
       recordLifecycle('browser-close-settled')
     } catch (error) {
       recordLifecycle('browser-close-rejected')
@@ -447,7 +448,9 @@ describe('SpeechPackSection browser behavior', () => {
 
   const inspect = (): Promise<HarnessStats> => page.evaluate(() => window.__speechPack.inspect())
 
-  it('reads and subscribes without starting a download, follows progress, and requires review plus confirmation', async () => {
+  it(
+    'reads and subscribes without starting a download, follows progress, and requires review plus confirmation',
+    async () => {
     await mount({ snapshot: snapshot(), selectedEngine: 'whisper' })
     await page.getByText('Whisper base · Model needed').waitFor({ state: 'visible' })
     expect(await inspect()).toMatchObject({ statusCalls: 1, listenerCount: 1, actionRequests: [] })
@@ -527,7 +530,9 @@ describe('SpeechPackSection browser behavior', () => {
     ])
   })
 
-  it('shows engine runtime readiness and only reviews a model-bound plan when the engine can be provisioned', async () => {
+  it(
+    'shows engine runtime readiness and only reviews a model-bound plan when the engine can be provisioned',
+    async () => {
     await mount({
       snapshot: snapshot({ whisperState: 'ready', readiness: 'runtime-needed' }),
       selectedEngine: 'whisper'
