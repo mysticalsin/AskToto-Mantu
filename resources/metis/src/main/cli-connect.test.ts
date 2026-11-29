@@ -54,7 +54,11 @@ describe('correctCliDetect', () => {
       },
       dustSignedIn: async () => false
     })
-    expect(missing.find((f) => f.key === 'gemini-cli')).toMatchObject({ installed: false, signedIn: false })
+    expect(missing.find((f) => f.key === 'gemini-cli')).toMatchObject({
+      installed: false,
+      signedIn: false,
+      version: null
+    })
     expect(reads.some((path) => path.includes('.gemini'))).toBe(false)
 
     const present = await correctCliDetect(base, {

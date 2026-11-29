@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AiCliFound } from '@shared/ai-clis'
 import { AiConnectCard, rowsToShow } from './AiConnectCard'
+import { installRendererDom } from './AiConnectCard.dom.test'
 
 const f = (key: AiCliFound['key'], over: Partial<AiCliFound> = {}): AiCliFound => ({
   key,
@@ -17,13 +18,13 @@ const f = (key: AiCliFound['key'], over: Partial<AiCliFound> = {}): AiCliFound =
 const settings = { lastClickedCli: null, cliConnected: {}, allowedProviders: null, managedKeys: [] }
 
 describe('AiConnectCard', () => {
-  it('is ONE "Connect CLI" button, and never separate Claude Code or Codex connect buttons', () => {
+  it('is ONE connect button, and never separate Claude Code or Codex connect buttons', () => {
     for (const variant of ['settings', 'onboarding'] as const) {
       const html = renderToStaticMarkup(
         createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant })
       )
       expect([...html.matchAll(/<button/g)]).toHaveLength(1)
-      expect(html).toContain('Connect CLI')
+      expect(html).toContain(variant === 'settings' ? 'Connect your AI CLIs' : 'Connect CLI')
       expect(html).not.toMatch(/Connect (Claude Code|Codex)/)
     }
   })
@@ -70,328 +71,6 @@ describe('AiConnectCard', () => {
 
 const AI_DETECT_TIMEOUT_COPY = 'Could not check local AI tools. Press Connect CLI to try again.'
 
-class MiniEvent {
-  type: string
-  target: MiniNode
-  currentTarget: MiniNode
-  bubbles = true
-  cancelable = true
-  defaultPrevented = false
-  stopped = false
-  key = ''
-  nativeEvent: MiniEvent
-  timeStamp = 0
-
-  constructor(type: string, target: MiniNode) {
-    this.type = type
-    this.target = target
-    this.currentTarget = target
-    this.nativeEvent = this
-  }
-
-  preventDefault(): void {
-    this.defaultPrevented = true
-  }
-
-  stopPropagation(): void {
-    this.stopped = true
-  }
-}
-
-class MiniNode {
-  nodeType = 1
-  nodeName: string
-  tagName: string
-  childNodes: MiniNode[] = []
-  parentNode: MiniNode | null = null
-  ownerDocument: MiniDoc
-  namespaceURI: string | null
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
-  attributes = new Map<string, string>()
-  className = ''
-  classList: {
-    add: (...tokens: string[]) => void
-    remove: (...tokens: string[]) => void
-    contains: (token: string) => boolean
-  }
-  text = ''
-  value = ''
-  checked = false
-  disabled = false
-  scrollTop = 0
-  private listeners = new Map<string, Set<(event: MiniEvent) => void>>()
-
-  constructor(doc: MiniDoc, name: string, namespace: string | null = null) {
-    this.ownerDocument = doc
-    this.nodeName = name.toUpperCase()
-    this.tagName = this.nodeName
-    this.namespaceURI = namespace
-    const style: Record<string, string> = {}
-    this.style = Object.assign(style, {
-      setProperty: (prop: string, val: string) => {
-        style[prop] = val
-      },
-      getPropertyValue: (prop: string) => style[prop] ?? ''
-    })
-    this.classList = {
-      add: (...tokens: string[]) => {
-        const have = new Set(this.className.split(/\s+/).filter(Boolean))
-        for (const token of tokens) have.add(token)
-        this.className = [...have].join(' ')
-      },
-      remove: (...tokens: string[]) => {
-        const drop = new Set(tokens)
-        this.className = this.className.split(/\s+/).filter((token) => token && !drop.has(token)).join(' ')
-      },
-      contains: (token: string) => this.className.split(/\s+/).includes(token)
-    }
-  }
-
-  get textContent(): string {
-    if (this.nodeType === 3 || this.nodeType === 8) return this.text
-    return this.childNodes.map((child) => child.textContent).join('')
-  }
-
-  set textContent(value: string) {
-    this.childNodes = []
-    if (value) {
-      const text = this.ownerDocument.createTextNode(value)
-      text.parentNode = this
-      this.childNodes.push(text)
-    }
-  }
-
-  appendChild<T extends MiniNode>(child: T): T {
-    child.parentNode?.removeChild(child)
-    child.parentNode = this
-    this.childNodes.push(child)
-    return child
-  }
-
-  insertBefore<T extends MiniNode>(child: T, before: MiniNode | null): T {
-    child.parentNode?.removeChild(child)
-    child.parentNode = this
-    const at = before ? this.childNodes.indexOf(before) : -1
-    if (at < 0) this.childNodes.push(child)
-    else this.childNodes.splice(at, 0, child)
-    return child
-  }
-
-  removeChild<T extends MiniNode>(child: T): T {
-    const at = this.childNodes.indexOf(child)
-    if (at >= 0) this.childNodes.splice(at, 1)
-    child.parentNode = null
-    return child
-  }
-
-  remove(): void {
-    this.parentNode?.removeChild(this)
-  }
-
-  setAttribute(name: string, value: string): void {
-    this.attributes.set(name, String(value))
-    if (name === 'class') this.className = String(value)
-  }
-
-  getAttribute(name: string): string | null {
-    return this.attributes.get(name) ?? null
-  }
-
-  removeAttribute(name: string): void {
-    this.attributes.delete(name)
-  }
-
-  hasAttribute(name: string): boolean {
-    return this.attributes.has(name)
-  }
-
-  addEventListener(type: string, fn: (event: MiniEvent) => void): void {
-    const set = this.listeners.get(type) ?? new Set()
-    set.add(fn)
-    this.listeners.set(type, set)
-  }
-
-  removeEventListener(type: string, fn: (event: MiniEvent) => void): void {
-    this.listeners.get(type)?.delete(fn)
-  }
-
-  focus(): void {
-    this.ownerDocument.activeElement = this
-  }
-
-  getContext(): null {
-    return null
-  }
-
-  querySelector(selector: string): MiniNode | null {
-    return this.querySelectorAll(selector)[0] ?? null
-  }
-
-  querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
-    const found: MiniNode[] = []
-    const visit = (node: MiniNode): void => {
-      if (parts.some((part) => matches(node, part))) found.push(node)
-      for (const child of node.childNodes) visit(child)
-    }
-    for (const child of this.childNodes) visit(child)
-    return found
-  }
-
-  click(): void {
-    if (this.disabled) return
-    if (this.tagName === 'INPUT' && this.getAttribute('type') === 'checkbox') this.checked = !this.checked
-    this.dispatch('click')
-    if (this.tagName === 'INPUT') this.dispatch('input')
-    if (this.tagName === 'INPUT' || this.tagName === 'BUTTON') this.dispatch('change')
-  }
-
-  dispatch(type: string): void {
-    const event = new MiniEvent(type, this)
-    let node: MiniNode | null = this
-    while (node) {
-      event.currentTarget = node
-      for (const fn of [...(node.listeners.get(type) ?? [])]) fn(event)
-      if (event.stopped) break
-      node = node.parentNode
-    }
-  }
-}
-
-class MiniDoc extends MiniNode {
-  nodeType = 9
-  nodeName = '#document'
-  documentElement: MiniNode
-  body: MiniNode
-  activeElement: MiniNode | null = null
-  visibilityState: DocumentVisibilityState = 'hidden'
-  hidden = true
-
-  constructor() {
-    super(null as unknown as MiniDoc, '#document')
-    this.ownerDocument = this
-    this.documentElement = new MiniNode(this, 'html')
-    this.body = new MiniNode(this, 'body')
-    this.appendChild(this.documentElement)
-    this.documentElement.appendChild(this.body)
-  }
-
-  createElement(name: string): MiniNode {
-    return new MiniNode(this, name)
-  }
-
-  createElementNS(namespace: string, name: string): MiniNode {
-    return new MiniNode(this, name, namespace)
-  }
-
-  createTextNode(text: string): MiniNode {
-    const node = new MiniNode(this, '#text')
-    node.nodeType = 3
-    node.text = text
-    return node
-  }
-
-  createComment(text: string): MiniNode {
-    const node = new MiniNode(this, '#comment')
-    node.nodeType = 8
-    node.text = text
-    return node
-  }
-
-  getElementById(id: string): MiniNode | null {
-    return this.querySelector(`#${id}`)
-  }
-
-  hasFocus(): boolean {
-    return false
-  }
-
-  querySelector(selector: string): MiniNode | null {
-    return this.querySelectorAll(selector)[0] ?? null
-  }
-
-  querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
-    const found: MiniNode[] = []
-    const visit = (node: MiniNode): void => {
-      if (parts.some((part) => matches(node, part))) found.push(node)
-      for (const child of node.childNodes) visit(child)
-    }
-    visit(this)
-    return found
-  }
-}
-
-function matches(node: MiniNode, selector: string): boolean {
-  if (node.nodeType !== 1) return false
-  if (selector.startsWith('#')) return node.getAttribute('id') === selector.slice(1)
-  if (selector.startsWith('.')) return node.classList.contains(selector.slice(1))
-  if (selector.startsWith('[') && selector.endsWith(']')) {
-    const body = selector.slice(1, -1)
-    const [name, raw] = body.split('=')
-    if (!raw) return node.hasAttribute(name)
-    return node.getAttribute(name) === raw.replace(/^["']|["']$/g, '')
-  }
-  return node.tagName === selector.toUpperCase()
-}
-
-function installRendererDom(): MiniDoc {
-  const doc = new MiniDoc()
-  const windowLike = {
-    document: doc,
-    HTMLElement: MiniNode,
-    HTMLIFrameElement: class HTMLIFrameElement {},
-    Element: MiniNode,
-    Node: MiniNode,
-    SVGElement: MiniNode,
-    localStorage: memoryStorage(),
-    location: { href: 'http://127.0.0.1/', search: '' },
-    navigator: { platform: 'MacIntel', userAgent: 'test' },
-    getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    requestAnimationFrame: (fn: () => void) => setTimeout(fn, 0),
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
-    matchMedia: () => ({
-      matches: true,
-      media: '',
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-      addListener: () => undefined,
-      removeListener: () => undefined,
-      dispatchEvent: () => false
-    }),
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval
-  }
-  Object.assign(doc, { defaultView: windowLike })
-  vi.stubGlobal('document', doc)
-  vi.stubGlobal('window', windowLike)
-  vi.stubGlobal('HTMLElement', MiniNode)
-  vi.stubGlobal('Element', MiniNode)
-  vi.stubGlobal('Node', MiniNode)
-  vi.stubGlobal('SVGElement', MiniNode)
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('localStorage', windowLike.localStorage)
-  return doc
-}
-
-function memoryStorage(): Storage {
-  const map = new Map<string, string>()
-  return {
-    get length() {
-      return map.size
-    },
-    clear: () => map.clear(),
-    getItem: (key: string) => map.get(key) ?? null,
-    key: (index: number) => [...map.keys()][index] ?? null,
-    removeItem: (key: string) => void map.delete(key),
-    setItem: (key: string, value: string) => void map.set(key, String(value))
-  }
-}
 
 describe('AiConnectCard detect timeout', () => {
   let root: Root | null = null
@@ -405,7 +84,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('a hung aiClisDetect leaves loading for an inline retry status within 8s', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     const detect = vi.fn(() => new Promise<AiCliFound[]>(() => undefined))
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
@@ -434,7 +113,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('unmounting clears the detect timer before it can settle', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
       toto: { aiClisDetect: () => new Promise<AiCliFound[]>(() => undefined), aiClisConnect: vi.fn() }
@@ -458,7 +137,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('a detect that resolves before the deadline shows the tool and drops the timer', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     let resolveDetect: (found: AiCliFound[]) => void = () => undefined
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
@@ -489,7 +168,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('Connect CLI replaces the timeout notice when the sweep returns a tool', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     const connect = vi.fn(async () => ({ found: [f('codex-cli')], selected: 'codex-cli' as const }))
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
@@ -517,7 +196,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('a failed connect shows one failure line and returns the button', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     const connect = vi.fn(async () => {
       throw new Error('boom')
     })
@@ -535,7 +214,7 @@ describe('AiConnectCard detect timeout', () => {
     await act(async () => {
       root?.render(createElement(AiConnectCard, { settings, patch: async () => ({}) as never, variant: 'settings' }))
     })
-    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect CLI'))
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Connect your AI CLIs'))
     await act(async () => {
       button?.click()
       await Promise.resolve()
@@ -548,14 +227,14 @@ describe('AiConnectCard detect timeout', () => {
       await Promise.resolve()
     })
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Could not connect.')
-    expect(host.textContent).toContain('Connect CLI')
+    expect(host.textContent).toContain('Connect your AI CLIs')
     expect(host.textContent).not.toContain('Connecting…')
     expect(button?.getAttribute('aria-busy')).toBe('false')
   })
 
   it('Connect CLI shows Connecting, then Connected on the status line', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     let release: (value: { found: AiCliFound[]; selected: null }) => void = () => undefined
     let resolveDetect: (found: AiCliFound[]) => void = () => undefined
     const connect = vi.fn(
@@ -608,7 +287,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('an empty sweep passed after mount cancels the detect timeout', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     const detect = vi.fn(() => new Promise<AiCliFound[]>(() => undefined))
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
@@ -640,7 +319,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('a new initialFound array with the same tools does not restart detection', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     const detect = vi.fn(() => new Promise<AiCliFound[]>(() => undefined))
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
@@ -681,7 +360,7 @@ describe('AiConnectCard detect timeout', () => {
 
   it('Connect before the deadline is not replaced by the detect timeout', async () => {
     vi.useFakeTimers()
-    const doc = installRendererDom()
+    const doc = installRendererDom(vi.stubGlobal)
     const connect = vi.fn(async () => ({ found: [f('gemini-cli')], selected: 'gemini-cli' as const }))
     vi.stubGlobal('window', {
       ...(window as unknown as Record<string, unknown>),
