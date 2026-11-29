@@ -7,7 +7,7 @@
  * the field (or pressing Return) checks it, and a valid address saves at once.
  */
 import { useEffect, useId, useState } from 'react'
-import { DEFAULT_OPERATOR_URL } from '@shared/operator'
+import { DEFAULT_OPERATOR_URL, resolveOperatorBaseUrl } from '@shared/operator'
 import type { PublicSettings } from '@shared/ipc'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { ctl } from '../../ui/ctl'
@@ -55,11 +55,21 @@ export function OperatorUrlField({
     if (!result.ok) setError(result.message)
   }
 
+  const usingDefault = value.trim() === ''
+  const effectiveUrl = resolveOperatorBaseUrl({ operatorUrl: value })
+
   return (
     <div className="flex flex-col gap-1 px-1 py-2">
-      <label htmlFor={inputId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-        Operator URL
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={inputId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+          Operator URL
+        </label>
+        {usingDefault && (
+          <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+            Built-in default in use
+          </span>
+        )}
+      </div>
       <input
         id={inputId}
         value={draft}
@@ -79,6 +89,9 @@ export function OperatorUrlField({
         }}
         className={`${ctl} w-full`}
       />
+      {usingDefault && effectiveUrl && (
+        <span className="text-[11px] text-[color:var(--cl-foreground)]">Active address: {effectiveUrl}</span>
+      )}
       {error && (
         <p id={errorId} role="alert" className="m-0 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
           {error}
