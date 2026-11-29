@@ -9,6 +9,12 @@
  */
 import { vadWindowsFromPcm } from '@shared/vad'
 import type { CarefulWindow } from '@shared/careful-pass'
+import {
+  dropRepeatedBoundary,
+  dropTrailingEcho,
+  isPhantomWindow,
+  restoreEchoMark
+} from '@shared/transcript-filter'
 
 export interface PowerSnapshot {
   onBattery: boolean
@@ -23,8 +29,12 @@ export type CarefulStopReason = 'aborted' | 'battery-low' | 'battery-unknown' | 
 /** Below this charge, on battery, the pass waits for AC power. */
 export const CAREFUL_MIN_BATTERY_PERCENT = 30
 
-export function carefulPassAllowed(power: PowerSnapshot): { ok: true } | { ok: false; reason: Exclude<CarefulStopReason, 'aborted'> } {
-  if (power.thermalPressure === 'serious' || power.thermalPressure === 'critical') return { ok: false, reason: 'thermal' }
+export function carefulPassAllowed(
+  power: PowerSnapshot
+): { ok: true } | { ok: false; reason: Exclude<CarefulStopReason, 'aborted'> } {
+  if (power.thermalPressure === 'serious' || power.thermalPressure === 'critical') {
+    return { ok: false, reason: 'thermal' }
+  }
   if (power.lowPowerMode) return { ok: false, reason: 'low-power-mode' }
   if (power.onBattery) {
     if (power.batteryPercent === undefined) return { ok: false, reason: 'battery-unknown' }
@@ -40,6 +50,28 @@ export function carefulPassAllowed(power: PowerSnapshot): { ok: true } | { ok: f
  * 12 s 7.8% / 8.8%, 15 s 7.0% / 12.9%, 25 s 6.7% / 16.1%. 10 s beats live on both.
  */
 export const CAREFUL_WINDOW_SEC = 10
+
+function settleWindows(windows: CarefulWindow[]): CarefulWindow[] {
+  const kept: CarefulWindow[] = []
+  for (const window of windows) {
+    const cleaned = dropTrailingEcho(window.text)
+    if (isPhantomWindow(cleaned)) continue
+    const previous = kept[kept.length - 1]
+    if (!previous) {
+      const text = cleaned.trim()
+      if (text) kept.push({ ...window, text })
+      continue
+    }
+    const text = dropRepeatedBoundary(previous.text, cleaned)
+    if (!text) {
+      const marked = restoreEchoMark(previous.text, cleaned)
+      if (marked !== previous.text) kept[kept.length - 1] = { ...previous, text: marked }
+      continue
+    }
+    kept.push({ ...window, text })
+  }
+  return kept
+}
 
 export interface CarefulPassOptions {
   pcm: Float32Array
@@ -69,9 +101,23 @@ export async function runCarefulPass(options: CarefulPassOptions): Promise<Caref
   const spans = vadWindowsFromPcm(pcm, sampleRate, { maxWindowSec: options.maxWindowSec ?? CAREFUL_WINDOW_SEC })
   const result: CarefulPassResult = { windows: [], completed: true, failedWindows: 0, decodeMs: 0 }
   for (let i = 0; i < spans.length; i++) {
-    if (signal?.aborted) return { ...result, completed: false, stoppedBecause: 'aborted' }
+    if (signal?.aborted) {
+      return {
+        ...result,
+        windows: settleWindows(result.windows),
+        completed: false,
+        stoppedBecause: 'aborted'
+      }
+    }
     const verdict = carefulPassAllowed(power())
-    if (!verdict.ok) return { ...result, completed: false, stoppedBecause: verdict.reason }
+    if (!verdict.ok) {
+      return {
+        ...result,
+        windows: settleWindows(result.windows),
+        completed: false,
+        stoppedBecause: verdict.reason
+      }
+    }
     const span = spans[i]
     const began = now()
     try {
@@ -89,5 +135,5 @@ export async function runCarefulPass(options: CarefulPassOptions): Promise<Caref
     result.decodeMs += now() - began
     if (i < spans.length - 1) await yieldToUi()
   }
-  return result
+  return { ...result, windows: settleWindows(result.windows) }
 }
