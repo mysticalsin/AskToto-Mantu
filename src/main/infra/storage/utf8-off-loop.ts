@@ -189,8 +189,10 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
   const offsets = new Array<number>(flat.length)
   const marked = new Set<number>()
   let size = 0
+  let widest = 0
   for (let index = 0; index < flat.length; index++) {
     const piece = flat[index]
+    if (piece.length > widest) widest = piece.length
     offsets[index] = size
     size += piece.length
     if (piece.includes('\r') || piece.includes('<!--') || piece.includes('metis-speech-')) marked.add(index)
@@ -204,6 +206,8 @@ async function storePieces(text: string, flat: string[]): Promise<void> {
     if (process.env.METIS_LOOP_DEBUG === '1') console.log('pieces-bail', flat.length, size, text.length)
     return
   }
+  if (process.env.METIS_LOOP_DEBUG === '1' && text.length > 1_000_000)
+    console.log('pieces-ok', flat.length, text.length, widest)
   piecesOf.set(text, {
     pieces: flat,
     offsets,
@@ -513,6 +517,14 @@ export async function parsePiecesPayload(
   start: number,
   end: number
 ): Promise<Record<string, unknown> | undefined> {
+  return traceLoop('parse', () => parsePiecesNow(text, start, end))
+}
+
+async function parsePiecesNow(
+  text: string,
+  start: number,
+  end: number
+): Promise<Record<string, unknown> | undefined> {
   const rem = recall(text)
   if (!rem || end < start) return undefined
   const chars = new PieceWindow(rem, text.length)
@@ -565,7 +577,8 @@ export async function parsePiecesPayload(
       if (chars.at(index) === '}') return result
       return undefined
     }
-  } catch {
+  } catch (error) {
+    if (process.env.METIS_LOOP_DEBUG === '1') console.log('parse-throw', error instanceof Error ? error.message : String(error))
     return undefined
   }
 }

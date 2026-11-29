@@ -441,7 +441,9 @@ async function sealEnvelopeOffLoop(
 ): Promise<Uint8Array> {
   const cipher = createCipheriv('aes-256-gcm', contentKey, iv)
   const parts: Buffer[] = []
-  for (const block of flatPieces(content) ?? [content]) {
+  const blocks = flatPieces(content)
+  if (process.env.METIS_LOOP_DEBUG === '1' && content.length > 1_000_000) console.log('encrypt-pieces', blocks?.length ?? 0, content.length)
+  for (const block of blocks ?? [content]) {
     for (let index = 0; index < block.length; index += 32_768) {
       parts.push(cipher.update(block.slice(index, index + 32_768), 'utf8'))
       await yieldNow()
