@@ -23,7 +23,7 @@ export function yieldForTurn(): Promise<void> {
   const spent = now - sliceAt
   sliceAt = 0
   const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
-  if (stalls && spent >= 12 && spent <= 45 && (stalls.length === 0 || spent > stalls[0].ms))
+  if (stalls && spent >= 12 && spent <= 200 && (stalls.length === 0 || spent > stalls[0].ms))
     stalls[0] = { ms: Math.round(spent * 10) / 10, at: turnLabel }
   return new Promise((resolve) => {
     setImmediate(() => {

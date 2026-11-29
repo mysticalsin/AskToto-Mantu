@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { setImmediate } from 'node:timers'
 import { byteLengthRange, countSpeechMarkers, forgetText, hashRemembered, includesRemembered, includesText, joinTextOffLoop, noteTurn, parsePiecesPayload, pieceRopeOrSlice, pieceSpan, sameRemembered, yieldForTurn } from '../../infra/storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
@@ -217,7 +218,8 @@ async function canonicalLinesOffLoop(input: unknown, limits: SpeechProvenanceLim
   for (let index = 0; index < rows.length; index++) {
     acceptCanonicalLine(state, rows[index], limits)
     rows[index] = undefined
-    await yieldNow()
+    if (process.platform !== 'win32' || (index & 3) === 3)
+      await (process.platform === 'win32' ? new Promise<void>((resolve) => setImmediate(resolve)) : yieldNow())
   }
   return state.out
 }

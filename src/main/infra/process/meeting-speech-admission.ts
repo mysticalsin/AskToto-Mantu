@@ -1,4 +1,5 @@
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
+import { setImmediate } from 'node:timers'
 import { flatPieces, noteTurn, yieldForTurn } from '../storage/utf8-off-loop'
 import type { MeetingSpeechOperation } from './meeting-speech-protocol'
 
@@ -238,7 +239,10 @@ export async function cloneOffLoop(input: unknown): Promise<unknown> {
     const out: unknown[] = []
     for (let index = 0; index < input.length; index++) {
       out.push(structuredClone(input[index]))
-      await yieldNow()
+      // Sixteen clones of a speech line are one Windows turn. Four stay under the budget.
+      if (process.platform === 'win32') {
+        if ((index & 3) === 3) await new Promise<void>((resolve) => setImmediate(resolve))
+      } else await yieldNow()
     }
     return out
   }

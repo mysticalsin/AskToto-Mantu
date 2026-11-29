@@ -76,10 +76,18 @@ function decodeScalar(raw: string): string {
   return quoted ? quoted[1].replace(/\\(["\\])/g, '$1') : raw.replace(/^["[]|["\]]$/g, '').trim()
 }
 
+/** Frontmatter lines only. The full body is not concatenated; that copy is one multi-megabyte turn. */
+function frontmatterLines(text: string): string[] {
+  const source = hasPieces(text) ? (pieceSpan(text, 0, Math.min(text.length, 65_536)) ?? '') : text
+  const match = FRONTMATTER.exec(source)
+  if (!match || match.index !== 0) return []
+  return match[2].split(/\r?\n/)
+}
+
 /** The frontmatter's `key: value` pairs, decoded; empty when the file has no complete block. */
 export function readMeetingFields(text: string): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const line of parse(text)?.lines ?? []) {
+  for (const line of frontmatterLines(text)) {
     const kv = line.match(/^([a-z_]+):\s*(.*)$/i)
     if (kv) out[kv[1]] = decodeScalar(kv[2])
   }
@@ -90,7 +98,7 @@ export function readMeetingFields(text: string): Record<string, string> {
  *  never let a later value override an earlier `true`; false when there is no complete block. */
 export function hasMeetingFlag(text: string, key: string): boolean {
   const wanted = key.toLowerCase()
-  return (parse(text)?.lines ?? []).some((line) => {
+  return frontmatterLines(text).some((line) => {
     const kv = line.match(/^([a-z_]+):\s*(.*)$/i)
     return kv !== null && kv[1].toLowerCase() === wanted && /^true$/i.test(decodeScalar(kv[2]))
   })

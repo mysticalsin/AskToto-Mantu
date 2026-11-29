@@ -142,7 +142,7 @@ async function sameLines(actual: TranscriptLine[], expected: TranscriptLine[]): 
   expect(actual).toHaveLength(expected.length)
   for (let index = 0; index < actual.length; index++) {
     expect(actual[index]).toEqual(expected[index])
-    if (index % 24 === 23) await yieldImmediate()
+    if (process.platform === 'win32' ? (index & 7) === 7 : index % 24 === 23) await yieldImmediate()
   }
 }
 
