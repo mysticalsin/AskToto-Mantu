@@ -19,11 +19,10 @@ import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
 import { classifyTurn } from './listen-question'
 import {
   applyTranscriptSurface,
-  isLoopbackBleed,
+  isLiveThemEcho,
   lineContextFrom,
   polishCommittedLine,
-  sameSpokenLine,
-  themEchoIsLive
+  sameSpokenLine
 } from '@shared/transcript-quality'
 
 /** Next line identity. A repeated millisecond stays unique and strictly after `last`. */
@@ -181,10 +180,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
         const spoken = corrected
         const ctx = lineContextFrom(linesRef.current, speaker || 'you')
         let polished = polishCommittedLine(spoken, linesRef.current, speaker || 'you', !!provisional)
-        const themEcho =
-          (speaker || 'you') === 'them' &&
-          isLoopbackBleed(ctx.other, spoken) &&
-          themEchoIsLive(ctx.otherAt)
+        const themEcho = (speaker || 'you') === 'them' && isLiveThemEcho(spoken, ctx)
         // A full copy of the previous line stays, so the head's two-copy repeat guard still counts it.
         // A live them echo stays empty even when it also repeats that speaker's previous line.
         if (!polished.trim() && sameSpokenLine(ctx.boundary, spoken) && !themEcho) {

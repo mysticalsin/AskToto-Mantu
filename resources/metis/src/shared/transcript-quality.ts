@@ -287,18 +287,26 @@ export function lineContextFrom(lines: readonly ContextLine[], speaker: string):
   return { partial, boundary, other, otherAt }
 }
 
-export function finishTranscriptLine(text: string, ctx: LineContext, opts: FinishOptions): string {
-  let next = text.trim()
-  if (!next) return ''
-  if (ctx.partial && ctx.partial !== '…' && ctx.partial !== next) next = mergePartialFinal(ctx.partial, next)
-  let continuation = false
+function mergeAndStitch(text: string, ctx: LineContext): { text: string; merged: string; continuation: boolean } {
+  let merged = text.trim()
+  if (!merged) return { text: '', merged: '', continuation: false }
+  if (ctx.partial && ctx.partial !== '…' && ctx.partial !== merged) merged = mergePartialFinal(ctx.partial, merged)
   if (ctx.boundary) {
-    const stitched = stitchBoundary(ctx.boundary, next)
-    if (stitched.continuation) {
-      next = stitched.text
-      continuation = true
-    }
+    const stitched = stitchBoundary(ctx.boundary, merged)
+    if (stitched.continuation) return { text: stitched.text, merged, continuation: true }
   }
+  return { text: merged, merged, continuation: false }
+}
+
+export function isLiveThemEcho(text: string, ctx: LineContext): boolean {
+  if (!themEchoIsLive(ctx.otherAt)) return false
+  const { text: stitched, merged } = mergeAndStitch(text, ctx)
+  return isLoopbackBleed(ctx.other, stitched.trim() ? stitched : merged)
+}
+
+export function finishTranscriptLine(text: string, ctx: LineContext, opts: FinishOptions): string {
+  const { text: stitched, continuation } = mergeAndStitch(text, ctx)
+  let next = stitched
   if (!next.trim()) return ''
   if (opts.speaker === 'them' && isLoopbackBleed(ctx.other, next) && themEchoIsLive(ctx.otherAt)) return ''
   next = inverseNormalize(next)

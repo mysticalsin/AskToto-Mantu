@@ -65,8 +65,7 @@ export function mergeCarefulWindows(
       .map((w) => ({ ...w, text: w.text.trim() }))
       .filter((w) => w.text !== '' && w.endMs > w.startMs)
       .sort((a, b) => a.startMs - b.startMs)
-      .filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
-  )
+  ).filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
 
   const groups = new Map<number, number[]>()
   lines.forEach((line, index) => {
