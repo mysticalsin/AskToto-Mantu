@@ -325,9 +325,10 @@ export async function encodeSpeechTranscriptOffLoop(
       PRIVATE_END
     ])
     // The caller keeps `encoded`. Intermediate ropes would stay pinned until a later collection.
-    if (payload !== encoded) forgetText(payload)
-    if (transcript !== encoded && transcript !== payload) forgetText(transcript)
-    if (formatted !== transcript && formatted !== encoded) forgetText(formatted)
+    // Length is enough. `!==` on two equal long ropes scans every byte in one turn.
+    if (payload.length !== encoded.length) forgetText(payload)
+    if (transcript.length !== encoded.length && transcript.length !== payload.length) forgetText(transcript)
+    if (formatted.length !== transcript.length && formatted.length !== encoded.length) forgetText(formatted)
     return encoded
   } catch {
     return refuse()

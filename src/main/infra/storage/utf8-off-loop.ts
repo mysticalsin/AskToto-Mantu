@@ -4,24 +4,17 @@ import { setImmediate, setTimeout } from 'node:timers'
 /** Bytes decoded or encoded before the event loop gets another turn. */
 const CHUNK = 8_192
 /** A run of setImmediate stays in the check phase, so timers and I/O see it as one stall. */
-const TURN_BUDGET_MS = 8
+const TURN_BUDGET_MS = 2
 let turnStartedAt = 0
-
-let resumedAt = 0
 
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
-  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && resumedAt !== 0 && now - resumedAt >= 8)
-    console.log('sync-turn', (now - resumedAt).toFixed(2), new Error().stack?.split('\n').slice(2, 5).join(' << '))
-  const resume = (): void => {
-    resumedAt = performance.now()
-  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(() => { resume(); resolve() }, 0))
+    return new Promise((resolve) => setTimeout(resolve, 0))
   }
-  return new Promise((resolve) => setImmediate(() => { resume(); resolve() }))
+  return new Promise((resolve) => setImmediate(resolve))
 }
 
 function yieldNow(): Promise<void> {
@@ -79,7 +72,16 @@ function retain(text: string, rem: Remembered): void {
 }
 
 function recall(text: string): Remembered | undefined {
-  if (text === lastText) return lastRem
+  // A miss must not replace the cached rope. The next lookup is often the meeting
+  // itself, and a failed lookup of a short shell used to drop that fast path.
+  if (lastText !== undefined && text.length === lastText.length && text.length > CHUNK) {
+    const started = performance.now()
+    const hit = lastText === text
+    const elapsed = performance.now() - started
+    if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && elapsed >= 5)
+      console.log('slow-eq', elapsed.toFixed(2), hit, text.length)
+    if (hit) return lastRem
+  } else if (lastText === text) return lastRem
   let rem: Remembered | undefined
   for (let index = piecesOf.length - 1; index >= 0; index--) {
     const candidate = piecesOf[index].text
@@ -91,8 +93,6 @@ function recall(text: string): Remembered | undefined {
   }
   if (!rem || pieceTotal(rem) !== text.length) {
     if (rem) dropEntry(text)
-    lastText = text
-    lastRem = undefined
     return undefined
   }
   lastText = text
@@ -676,10 +676,7 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
     size += Buffer.byteLength(pieces[index])
     if (index % 8 === 7) await yieldNow()
   }
-  const allocAt = performance.now()
   const data = Buffer.allocUnsafe(size)
-  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && performance.now() - allocAt >= 5)
-    console.log('span-alloc', (performance.now() - allocAt).toFixed(2), size)
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
@@ -701,8 +698,6 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
 /** Same bytes as `Buffer.from(content, 'utf8')`. A long meeting returns between slices. */
 export async function utf8Buffer(content: string): Promise<Buffer> {
   const pieces = flatPieces(content)
-  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && !pieces && content.length > CHUNK)
-    console.log('no-pieces', content.length)
   if (pieces) return bufferFromPieces(pieces)
   if (content.length <= CHUNK) return Buffer.from(content, 'utf8')
   const parts: Buffer[] = []
