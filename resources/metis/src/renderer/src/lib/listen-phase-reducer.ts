@@ -143,6 +143,7 @@ export function projectListenView<T extends Record<string, unknown>>(view: T, se
     listening: pub.listening,
     capturing: pub.capturing,
     paused: pub.paused,
+    crashed: session.crashed,
     ready: session.ready,
     loading: session.loading,
     loadingPct: session.loadingPct,

@@ -80,7 +80,10 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const captureAdmissionIsOpen = (...args: any[]): any => getHost().captureAdmissionIsOpen(...args)
   const updateCaptureEngine = (...args: any[]): any => getHost().updateCaptureEngine(...args)
   const themDegradedRef = getHost().themDegradedRef
-  const provisionalRef = getHost().provisionalRef as { current: { t: number; speaker: Speaker } | null }
+  const linesRef = getHost().linesRef as { current: Array<{ provisional?: boolean }> }
+  const setLines = (next: Array<{ provisional?: boolean }>): void => {
+    getHost().setLines(next)
+  }
   const pendingWhisperEmbedRef = getHost().pendingWhisperEmbedRef
   const pendingWhisperEpochRef = getHost().pendingWhisperEpochRef
   const pendingWhisperStartedAtRef = getHost().pendingWhisperStartedAtRef
@@ -99,6 +102,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const text = (...args: any[]): any => getHost().text(...args)
   const pump = (...args: any[]): any => getHost().pump(...args)
   const failAdmittedCapture = (...args: any[]): any => getHost().failAdmittedCapture(...args)
+  const notifyMeetingPhase = (...args: any[]): any => getHost().notifyMeetingPhase(...args)
   const releaseMeetingAdmission = (...args: any[]): any => getHost().releaseMeetingAdmission(...args)
   const onDevice = new Proxy({} as Record<string, any>, {
     get(_target, prop) {
@@ -217,6 +221,8 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       // AudioContexts stay hot and the tray stays in 'recording' while the UI reads 'not listening',
       // an unrecoverable dead end. Mirror stop()'s teardown so a crash returns to a clean idle state.
       const activeStop = stopDrainRef.current
+      // A live crash is a Stop. An in-flight Stop already told main, so it must not be told again.
+      if (ownedSession && !activeStop) notifyMeetingPhase('stopping')
       if (activeStop) {
         if (activeStop.ackTimer) clearTimeout(activeStop.ackTimer)
         if (drainTimerRef.current) clearTimeout(drainTimerRef.current)
@@ -226,7 +232,12 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         stopDrainRef.current = null
       }
       queue.current = []
-      provisionalRef.current = null // no decode is ever coming back to replace it now
+      clearProvisional() // drop the in-flight "…" and forget its ref
+      const kept = linesRef.current.filter((line) => line.provisional !== true)
+      if (kept.length !== linesRef.current.length) {
+        linesRef.current = kept
+        setLines(kept)
+      }
       pendingWhisperEmbedRef.current = null
       pendingWhisperStartedAtRef.current = undefined
       themRunRef.current = '' // crash wipes the in-progress 'them' question turn (parity with stop()/start())
@@ -239,7 +250,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       busy.current = false
       workerRef.current?.terminate()
       workerRef.current = null
-      commitSession({ type: 'WORKER_CRASH', error: err.message || 'transcription worker error' })
+      commitSession({ type: 'WORKER_CRASH', error: err.message?.trim() || 'transcription worker error' })
       if (activeStop) settleStopCallbacks(activeStop, 'aborted')
     }
     workerRef.current = w
