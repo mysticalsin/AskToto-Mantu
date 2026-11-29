@@ -41,7 +41,7 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
     }
   })
   const level = windowPolicy('coach').alwaysOnTop
-  if (level) coachWin.setAlwaysOnTop(true, level)
+  if (level) coachWin.setAlwaysOnTop(true, level, windowPolicy('coach').relativeLevel ?? 0)
   coachWin.setContentProtection(opts.contentProtection)
   coachWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   coachWin.webContents.on('will-navigate', (event) => event.preventDefault())

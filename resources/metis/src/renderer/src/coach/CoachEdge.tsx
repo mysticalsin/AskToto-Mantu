@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -24,6 +24,7 @@ import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
+import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
 
 const act = (action: CoachEdgeAction): void => void window.toto.coachEdge.act(action)
 
@@ -49,6 +50,7 @@ export function CoachEdge(): JSX.Element | null {
   const lastRaw = useRef<number | null>(null)
   const lastSent = useRef<number | null>(null)
   const frame = useRef(0)
+  const coachEdgeRef = useRef<{ park: () => void }>({ park: () => undefined })
 
   const clearTimer = (key: TimerKey): void => {
     const id = timers.current[key]
@@ -123,6 +125,7 @@ export function CoachEdge(): JSX.Element | null {
     const root = rootRef.current
     const inside =
       mayClose &&
+      !machineRef.current.folded &&
       !machineRef.current.hovered &&
       root !== null &&
       typeof root.matches === 'function' &&
@@ -131,6 +134,12 @@ export function CoachEdge(): JSX.Element | null {
     commit(event)
   }
   dispatchRef.current = dispatch
+  coachEdgeRef.current.park = () => dispatchRef.current({ type: 'fold' })
+  const { onCoachKey, foldCoach } = useCoachPanel(
+    coachEdgeRef.current,
+    true,
+    machine.phase === 'shut' && machine.folded
+  )
 
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return
@@ -242,6 +251,8 @@ export function CoachEdge(): JSX.Element | null {
       hasUnreadCue={machine.hasUnreadCue}
       rootRef={rootRef}
       surfaceRef={surfaceRef}
+      onKeyDown={onCoachKey}
+      foldCoach={foldCoach}
       onEnter={() => {
         void window.toto.coachEdge.hit(true)
         dispatch({ type: 'pointer-enter' })
@@ -271,6 +282,8 @@ export function CoachEdgeSurface({
   surfaceRef,
   onEnter,
   onLeave,
+  onKeyDown,
+  foldCoach,
   onFocus,
   onBlur,
   onAnimationEnd
@@ -284,6 +297,8 @@ export function CoachEdgeSurface({
   surfaceRef?: Ref<HTMLDivElement>
   onEnter(): void
   onLeave(): void
+  onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void
+  foldCoach(dock: ParentNode): void
   onFocus?(): void
   onBlur?(): void
   onAnimationEnd?(name: string): void
@@ -294,8 +309,11 @@ export function CoachEdgeSurface({
     <div
       ref={rootRef}
       className="coach-edge"
+      data-coach-dock="screen-right"
       data-coach-edge="right"
       data-coach-phase={phase}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
       data-coach-open={open ? 'true' : 'false'}
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
@@ -315,6 +333,19 @@ export function CoachEdgeSurface({
           }}
         >
           <div className="coach-edge__surface live-coach-surface" ref={surfaceRef}>
+            <button
+              type="button"
+              data-coach-fold
+              aria-label="Fold"
+              className="no-drag focus-ring"
+              onClick={(event) => {
+                event.stopPropagation()
+                const dock = event.currentTarget.closest('[data-coach-dock]')
+                foldCoach(dock instanceof HTMLElement ? dock : document)
+              }}
+            >
+              Fold
+            </button>
             {waiting && (
               <p data-coach-waiting className="coach-edge__waiting">
                 {LIVE_COACH_COPY.edgeWaiting}
@@ -337,6 +368,7 @@ export function CoachEdgeSurface({
           className="coach-edge__tab"
           aria-label="Show the coach"
           data-coach-affordance="right"
+          data-coach-toggle
           onClick={onEnter}
         >
           <span

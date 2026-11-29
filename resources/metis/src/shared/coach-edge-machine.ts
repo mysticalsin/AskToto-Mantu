@@ -21,6 +21,8 @@ export interface CoachEdgeMachineState {
   cueOpenId: string | null
   hasUnreadCue: boolean
   reducedMotion: boolean
+  /** The person parked the panel. A cue does not reopen it; a pointer enter does. */
+  folded: boolean
   /** Latest live view. Null when the coach is off. */
   view: CoachEdgeView | null
   /** True after hold-on until hold-off, so the pair is emitted once. */
@@ -37,6 +39,7 @@ export type CoachEdgeMachineEvent =
   | { type: 'first-open-elapsed' }
   | { type: 'enter-done' }
   | { type: 'exit-done' }
+  | { type: 'fold' }
   | { type: 'reduced-motion'; value: boolean }
 
 export type CoachEdgeEffect =
@@ -68,6 +71,7 @@ export function initialCoachEdgeMachine(): CoachEdgeMachineState {
     cueOpenId: null,
     hasUnreadCue: false,
     reducedMotion: false,
+    folded: false,
     view: null,
     holding: false
   }
@@ -91,6 +95,7 @@ const anchored = (state: CoachEdgeMachineState): boolean => {
 }
 
 const wantsOpen = (state: CoachEdgeMachineState): boolean => {
+  if (state.folded) return false
   const view = state.view
   if (!view?.enabled) return false
   if (state.hovered || state.focused || state.graceActive || state.firstOpenActive) return true
@@ -164,7 +169,23 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
       return applyPhase({ ...state, firstOpenActive: false }, [{ type: 'cancel-first-open' }])
     case 'pointer-enter': {
       const effects: CoachEdgeEffect[] = state.graceActive ? [{ type: 'cancel-grace' }] : []
-      return applyPhase({ ...state, hovered: true, graceActive: false }, effects)
+      return applyPhase({ ...state, hovered: true, graceActive: false, folded: false }, effects)
+    }
+    case 'fold': {
+      const effects: CoachEdgeEffect[] = []
+      if (state.graceActive) effects.push({ type: 'cancel-grace' })
+      if (state.firstOpenActive) effects.push({ type: 'cancel-first-open' })
+      return applyPhase(
+        {
+          ...state,
+          folded: true,
+          hovered: false,
+          focused: false,
+          graceActive: false,
+          firstOpenActive: false
+        },
+        effects
+      )
     }
     case 'focus-in':
       return applyPhase({ ...state, focused: true }, [])
@@ -181,12 +202,14 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
     }
     case 'view': {
       const effects: CoachEdgeEffect[] = []
-      if (!event.view?.enabled) return finish(forceShut({ ...state, view: event.view }, effects), effects)
+      if (!event.view?.enabled) {
+        return finish(forceShut({ ...state, view: event.view, folded: false }, effects), effects)
+      }
       const prev = state.view
       const callEnded = callLive(prev) && !callLive(event.view)
       const consentAnswered = prev !== null && prev.enabled && prev.consentNeeded && !event.view.consentNeeded
       let next: CoachEdgeMachineState = { ...state, view: event.view }
-      if (coachRevealTrigger(state.view, event.view)) {
+      if (!next.folded && coachRevealTrigger(state.view, event.view)) {
         next = { ...next, firstOpenActive: true }
         effects.push({ type: 'cancel-first-open' }, { type: 'start-first-open' })
       }
