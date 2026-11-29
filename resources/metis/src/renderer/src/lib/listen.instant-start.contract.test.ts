@@ -141,12 +141,12 @@ describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
 })
 
 describe('enterprise-live cloud STT language (FR Listen)', () => {
-  it('wires Settings asrLanguage into Nova/Soniox resolvers at start and setLanguage', () => {
+  it('wires Settings asrLanguage into the Nova resolver at start and setLanguage', () => {
     expect(SRC).toMatch(/resolveNova3LanguageQuery/)
-    expect(SRC).toMatch(/resolveSonioxLanguageConfig/)
+    expect(SRC).not.toMatch(/resolveSonioxLanguageConfig/)
     expect(SRC).toMatch(/cloudSttLanguageForListen/)
     expect(startBody).toMatch(/resolveNova3LanguageQuery\(language\)/)
-    expect(startBody).toMatch(/resolveSonioxLanguageConfig\(language\)/)
+    expect(startBody).not.toMatch(/resolveSonioxLanguageConfig/)
   })
 
   it('does not hardcode English-only for cloud STT language', () => {

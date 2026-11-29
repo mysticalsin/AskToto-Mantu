@@ -1081,14 +1081,14 @@ describe('live audio transport identity', () => {
     })
     vi.mocked(window.toto.cloudSttStart).mockResolvedValue({
       ok: true,
-      provider: 'soniox'
+      provider: 'cloudflare-nova3'
     } as Awaited<ReturnType<typeof window.toto.cloudSttStart>>)
     try {
       const api = render('cloud')
       await api.start('mic', 'fast', 'cloud', 'English', 123)
       await settle()
 
-      expect(parsedEngines).toContain('soniox')
+      expect(parsedEngines).toContain('cloudflare-nova3')
       expect(render('cloud').ready).toBe(true)
     } finally {
       parse.mockRestore()
