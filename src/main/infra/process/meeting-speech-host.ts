@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { performance } from 'node:perf_hooks'
 import { join } from 'node:path'
 import { admissionYields, cloneOffLoop, estimatedBytes, estimatedBytesOffLoop } from './meeting-speech-admission'
-import { traceLoop } from '../storage/utf8-off-loop'
+import { byteLengthRange, traceLoop } from '../storage/utf8-off-loop'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { IncrementalMeetingIdentitySchema, type CanonicalIncrementalRecord } from '@shared/incremental-meeting'
@@ -173,17 +173,24 @@ function exactOwnedUint8Length(value: unknown): number | null {
   }
 }
 
-function validValue(
+async function withinOutputBytes(text: string, maxOutputBytes: number): Promise<boolean> {
+  // Buffer.byteLength flattens a multi-megabyte rope in one turn. Pieces are already flat.
+  const known = await byteLengthRange(text, 0, text.length)
+  if (known !== undefined) return known <= maxOutputBytes
+  return Buffer.byteLength(text, 'utf8') <= maxOutputBytes
+}
+
+async function validValue(
   operation: MeetingSpeechOperation,
   value: unknown,
   maxOutputBytes: number,
   maxWords: number,
   maxRecordBytes: number
-): boolean {
+): Promise<boolean> {
   if (operation === 'render' || operation === 'project' || operation === 'decrypt-v2')
-    return typeof value === 'string' && Buffer.byteLength(value, 'utf8') <= maxOutputBytes
+    return typeof value === 'string' && (await withinOutputBytes(value, maxOutputBytes))
   if (operation === 'rewrite')
-    return value === null || (typeof value === 'string' && Buffer.byteLength(value, 'utf8') <= maxOutputBytes)
+    return value === null || (typeof value === 'string' && (await withinOutputBytes(value, maxOutputBytes)))
   if (operation === 'encrypt-v2')
     return value instanceof Uint8Array && value.byteLength >= 8 && value.byteLength <= maxOutputBytes
   if (operation === 'rewrap-v2')
@@ -241,7 +248,7 @@ function validValue(
     Object.keys(decoded).sort().join(',') === 'clocks,lines,ok,publicMarkdown,status' &&
     Array.isArray(decoded.lines) &&
     Array.isArray(decoded.clocks) &&
-    Buffer.byteLength(decoded.publicMarkdown, 'utf8') <= maxOutputBytes
+    (await withinOutputBytes(decoded.publicMarkdown, maxOutputBytes))
   )
 }
 
@@ -299,7 +306,10 @@ export function createMeetingSpeechPersistenceService(
     }
     child = state
     state.port.on('message', (message) => {
-      if (child !== state || !active || !isMeetingSpeechReply(message)) return
+      void onWorkerMessage(state, message)
+    })
+    async function onWorkerMessage(workerState: WorkerState, message: unknown): Promise<void> {
+      if (child !== workerState || !active || !isMeetingSpeechReply(message)) return
       const reply = message as MeetingSpeechReply
       if (reply.id !== active.request.id || reply.generation !== active.request.generation) return
       const completed = active
@@ -327,20 +337,20 @@ export function createMeetingSpeechPersistenceService(
       } else if (!reply.result.ok) {
         settle(completed, failure(reply.result.code === 'RESOURCE_LIMIT' ? 'RESOURCE_LIMIT' : 'WORKER_FAILED'))
       } else if (
-        !validValue(
+        !(await validValue(
           completed.request.operation,
           reply.result.value,
           completed.request.policy.maxOutputBytes,
           completed.request.policy.limits.maxWords,
           completed.request.policy.limits.maxRecordBytes
-        )
+        ))
       ) {
         wipeCanonicalOutput()
         settle(completed, failure('WORKER_FAILED'))
-        stopAfterFailure(state)
+        stopAfterFailure(workerState)
       } else settle(completed, undefined, reply.result.value)
       dispatchQueued()
-    })
+    }
     state.port.on('error', () => stopAfterFailure(state))
     state.port.on('exit', () => {
       if (child === state) child = null
