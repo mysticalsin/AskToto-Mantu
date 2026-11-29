@@ -17,6 +17,10 @@ concurrency:
   group: metis-speaker-window-red
   cancel-in-progress: false
 
+env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   observe-red:
     if: github.event_name == 'workflow_dispatch'
