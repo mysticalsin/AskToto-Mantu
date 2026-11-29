@@ -1133,10 +1133,10 @@ const readMainSettings = (page) =>
 async function openPrivacyPane(page) {
   await dispatchKeyEvents(page, settingsShortcutEvents())
   await page.getByRole('tablist', { name: 'Settings sections' }).waitFor({ state: 'visible', timeout: 10_000 })
-  await page.locator('#settings-tab-privacy').click({ timeout: 10_000 })
+  await page.locator('#settings-tab-profile').click({ timeout: 10_000 })
   await waitFor(
-    async () => (await page.locator('#settings-tab-privacy').getAttribute('aria-selected')) === 'true',
-    'the Privacy tab did not select',
+    async () => (await page.locator('#settings-tab-profile').getAttribute('aria-selected')) === 'true',
+    'the Account tab did not select',
     8_000
   )
   await sleep(500)
@@ -1153,7 +1153,7 @@ async function caseS6(env) {
     if (missing.length)
       return {
         status: 'NOT_SUPPORTED',
-        reason: `Settings > Privacy has no switch for ${missing.join(', ')} in this build`,
+        reason: `Settings > Account has no switch for ${missing.join(', ')} in this build`,
         evidence: { missing }
       }
     const disabled = SETTINGS.filter((_, index) => initialSwitches[index].disabled).map((setting) => setting.key)

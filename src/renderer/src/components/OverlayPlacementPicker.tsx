@@ -1,8 +1,4 @@
-import {
-  OVERLAY_PLACEMENTS,
-  parseOverlayPlacement,
-  type OverlayPlacement
-} from '@shared/overlay-placement'
+import { OVERLAY_PLACEMENTS, parseOverlayPlacement, type OverlayPlacement } from '@shared/overlay-placement'
 
 const OVERLAY_PLACEMENT_COPY: Record<OverlayPlacement, { title: string; desc: string }> = {
   'top-center': {
@@ -32,11 +28,14 @@ function PlacementDiagram({ id }: { id: OverlayPlacement }): JSX.Element {
 export function OverlayPlacementPicker({
   value,
   locked,
-  onChange
+  onChange,
+  captions = true
 }: {
   value: unknown
   locked: boolean
   onChange: (id: OverlayPlacement) => void
+  /** Onboarding keeps the card captions. Settings passes false. */
+  captions?: boolean
 }): JSX.Element {
   const selected = parseOverlayPlacement(value)
   return (
@@ -62,7 +61,7 @@ export function OverlayPlacementPicker({
               {OVERLAY_PLACEMENT_COPY[id].title}
               {id === 'top-center' ? <span className="overlay-chrome-card__default">Default</span> : null}
             </span>
-            <span className="overlay-chrome-card__desc">{OVERLAY_PLACEMENT_COPY[id].desc}</span>
+            {captions ? <span className="overlay-chrome-card__desc">{OVERLAY_PLACEMENT_COPY[id].desc}</span> : null}
           </button>
         )
       })}

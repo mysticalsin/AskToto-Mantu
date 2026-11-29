@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { serializeAsrCorrections, parseAsrCorrections, sameAsrCorrections, searchSettingsTabs } from './Settings'
+import { allowedOverlayLayouts } from '@shared/overlay-presentation'
+import { OVERLAY_LAYOUTS } from '@shared/overlay-chrome'
+import {
+  serializeAsrCorrections,
+  parseAsrCorrections,
+  sameAsrCorrections,
+  searchSettingsTabs,
+  resolveSettingsTab,
+  settingsTabBar
+} from './Settings'
 
 describe('vocabulary-corrections helpers', () => {
   it('serializes one "heard => correct" line per correction, in order', () => {
@@ -61,20 +70,48 @@ describe('vocabulary-corrections helpers', () => {
   })
 })
 
-describe('searchSettingsTabs — settings search must find real section titles, not just tab labels', () => {
-  it('finds the Operator section (Privacy tab) by its exact title', () => {
-    expect(searchSettingsTabs('Operator').map((m) => m.id)).toContain('privacy')
-    expect(searchSettingsTabs('Operator URL').map((m) => m.id)).toContain('privacy')
+describe('settings tab bar', () => {
+  it('shows five tabs', () => {
+    expect(settingsTabBar()).toEqual([
+      { id: 'personalize', label: 'Display' },
+      { id: 'ai', label: 'AI' },
+      { id: 'audio', label: 'Speech' },
+      { id: 'meetings', label: 'Meetings' },
+      { id: 'profile', label: 'Account' }
+    ])
   })
 
-  it('finds the "Conversation memory" section (Privacy tab) by its exact title', () => {
+  it('resolves retired panes onto the tab that now holds them', () => {
+    expect(resolveSettingsTab('calendar')).toBe('meetings')
+    expect(resolveSettingsTab('intelligence')).toBe('meetings')
+    expect(resolveSettingsTab('privacy')).toBe('profile')
+    expect(resolveSettingsTab('about')).toBe('profile')
+    expect(resolveSettingsTab('ai')).toBe('ai')
+    expect(resolveSettingsTab('nope')).toBe('personalize')
+  })
+
+  it('keeps overlay shapes at two or three', () => {
+    expect(OVERLAY_LAYOUTS).toEqual(['hide', 'island', 'bar'])
+    expect(allowedOverlayLayouts('top-center')).toEqual(['hide', 'island', 'bar'])
+    expect(allowedOverlayLayouts('right-edge')).toEqual(['hide', 'island'])
+  })
+})
+
+describe('searchSettingsTabs — settings search must find real section titles, not just tab labels', () => {
+  it('finds the Operator section (Account tab) by its exact title', () => {
+    expect(searchSettingsTabs('Operator').map((m) => m.id)).toContain('profile')
+    expect(searchSettingsTabs('Operator URL').map((m) => m.id)).toContain('profile')
+  })
+
+  it('finds the "Conversation memory" section (Account tab) by its exact title', () => {
     const matches = searchSettingsTabs('Conversation memory')
-    expect(matches.map((m) => m.id)).toContain('privacy')
+    expect(matches.map((m) => m.id)).toContain('profile')
   })
 
   it('finds Conversation memory by its follow-up-question toggle wording too', () => {
-    expect(searchSettingsTabs('follow-up').map((m) => m.id)).toContain('privacy')
-    expect(searchSettingsTabs('memory').map((m) => m.id)).toContain('privacy')
+    expect(searchSettingsTabs('follow-up').map((m) => m.id)).toContain('profile')
+    expect(searchSettingsTabs('memory').map((m) => m.id)).toContain('profile')
+    expect(searchSettingsTabs('privacy').map((m) => m.id)).toContain('profile')
   })
 
   it('finds the "CLI Integration" section (AI tab) by its exact title', () => {
@@ -82,8 +119,8 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   })
 
   it('is case- and diacritic-insensitive, and empty for no match', () => {
-    expect(searchSettingsTabs('CONVERSATION MEMORY').map((m) => m.id)).toContain('privacy')
-    expect(searchSettingsTabs('metis').map((m) => m.id)).toContain('about') // "why métis" keyword
+    expect(searchSettingsTabs('CONVERSATION MEMORY').map((m) => m.id)).toContain('profile')
+    expect(searchSettingsTabs('metis').map((m) => m.id)).toContain('profile') // "why métis" keyword
     expect(searchSettingsTabs('')).toEqual([])
     expect(searchSettingsTabs('zzz-not-a-real-setting')).toEqual([])
   })
@@ -91,21 +128,21 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   // MQA-131: caught by driving the real app — a `<Section title="…">` added without its title landing
   // in the owning tab's `keywords` is invisible to settings search (the INVARIANT documented above
   // TABS). Both task-manager connectors and the resilience card shipped that way.
-  it('MQA-131: finds every connector section on the Intelligence tab by its exact title', () => {
+  it('MQA-131: finds every connector section on the Meetings tab by its exact title', () => {
     for (const title of ['Polo Pre-Sales', 'Plane', 'ClickUp']) {
       expect(
         searchSettingsTabs(title).map((m) => m.id),
         `search "${title}"`
-      ).toContain('intelligence')
+      ).toContain('meetings')
     }
   })
 
   it('Wave 5 — Speech / Brain labels and routing / consolidation search', () => {
     expect(searchSettingsTabs('Speech').map((m) => m.id)).toContain('audio')
-    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('intelligence')
+    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('meetings')
     expect(searchSettingsTabs('routing mode').map((m) => m.id)).toContain('ai')
-    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('intelligence')
-    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('intelligence')
+    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('meetings')
+    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('meetings')
   })
 
   it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {

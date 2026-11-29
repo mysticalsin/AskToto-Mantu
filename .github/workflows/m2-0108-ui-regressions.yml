@@ -18,6 +18,10 @@ concurrency:
   group: ui-regressions-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   rendered-behavior:
     name: Rendered UI behavior (${{ matrix.os }})
