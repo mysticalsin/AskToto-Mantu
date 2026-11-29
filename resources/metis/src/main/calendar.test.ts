@@ -172,7 +172,8 @@ describe('calendarUpcomingForCoach', () => {
         endMs: Date.parse('2026-11-19T15:38:00Z'),
         allDay: false,
         sensitivity: 'confidential',
-        attendeeOrgs: ['acme']
+        attendeeOrgs: ['acme'],
+        attendeeDomains: ['mail.acme.com', 'gmail.com', 'acme.com']
       }
     ])
     expect(JSON.stringify(events)).not.toMatch(/dana|reyes|@/i)

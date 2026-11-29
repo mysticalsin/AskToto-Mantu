@@ -9,7 +9,7 @@ const LEAN_MAC_ARM64_CORE_FILES = 4835
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5 })))
 })
 
 function inventory(profile: Buffer): PackageInventoryV1 {
@@ -56,12 +56,20 @@ describe('lean mac arm64 runtime package contract', () => {
     roots.push(root)
     await writeFile(join(root, 'speech-pack-profile.json'), profile, { mode: 0o644 })
     await writeFile(join(root, 'package-inventory.json'), JSON.stringify(doc), { mode: 0o644 })
+    const pending: { full: string; body: Buffer }[] = []
+    const dirs = new Set<string>()
     for (const file of doc.coreFiles) {
       if (file.path === 'speech-pack-profile.json') continue
       const n = Number(file.path.match(/-(\d+)\.js$/)?.[1])
       const full = join(root, ...file.path.split('/'))
-      await mkdir(dirname(full), { recursive: true })
-      await writeFile(full, Buffer.from(String(n)))
+      dirs.add(dirname(full))
+      pending.push({ full, body: Buffer.from(String(n)) })
+    }
+    await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })))
+    const width = 64
+    for (let i = 0; i < pending.length; i += width) {
+      const slice = pending.slice(i, i + width)
+      await Promise.all(slice.map((item) => writeFile(item.full, item.body)))
     }
     const contract = await readPackageRuntimeContract({
       resourcesRoot: root,

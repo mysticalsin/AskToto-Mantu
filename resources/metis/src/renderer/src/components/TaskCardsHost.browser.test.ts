@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -126,7 +127,7 @@ describe('TaskCardsHost owner-state synchronization', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser)
   })
 
   it('renders a healthy initial main-process list', async () => {

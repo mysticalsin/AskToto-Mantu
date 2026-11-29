@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { closeChromium } from '../../src/test-helpers/launch-chromium'
 import {
   bestNonTextContrastCandidate,
   compositeColors,
@@ -164,7 +165,7 @@ describe('in-page collector', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   /** Load `body` in a fresh page and install the collector the way capture-states.mjs does. */

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import type { Browser, Page } from 'playwright'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -159,7 +160,7 @@ describe('Act 1 welcome rendered behavior', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser)
   })
 
   it('shows the poster and Next first, opens the portal, and consumes queued Next once', async () => {

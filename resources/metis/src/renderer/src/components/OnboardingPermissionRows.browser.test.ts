@@ -174,15 +174,28 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
   })
 
   afterAll(async () => {
-    await browser?.close()
+    const { closeChromium } = await import('../../../test-helpers/launch-chromium')
+    await closeChromium(browser)
   })
+
+  const PAGE = '<!doctype html><html><body><div id="root"></div></body></html>'
 
   async function mount(
     microphone: RowsState['microphone'],
     screen: RowsState['screen'],
-    platform: 'MacIntel' | 'Win32' = 'MacIntel'
+    platform: 'MacIntel' | 'Win32' = 'MacIntel',
+    storage: 'page' | 'opaque' = 'page'
   ): Promise<void> {
-    await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
+    // setContent is an opaque document: reading localStorage throws and used to cancel Allow.
+    // The resume marker needs a real origin. The opaque mode is the denial case.
+    if (storage === 'opaque') {
+      await page.setContent(PAGE)
+    } else {
+      await page.route('http://127.0.0.1/onboarding-rows', (route) =>
+        route.fulfill({ status: 200, contentType: 'text/html', body: PAGE })
+      )
+      await page.goto('http://127.0.0.1/onboarding-rows')
+    }
     // Pin the platform before the bundle evaluates lib/keys' isWindows, so both run on any host.
     await page.evaluate(
       ({ mic, scr, plat }) => {
@@ -225,15 +238,23 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
 
   it('Allow makes the real system request (not just a Settings pane) and a grant that needs a reopen says so once', async () => {
     await mount('granted', 'not-asked')
-    await row('Meeting audio & screen').getByRole('button', { name: 'Allow', exact: true }).click()
+    const screenRow = row('Meeting audio & screen')
+    await screenRow.getByRole('button', { name: 'Allow', exact: true }).click()
     await page.waitForFunction(() => window.__rowsState.asked.length === 1)
     expect(await state()).toMatchObject({ requests: [], opened: [], asked: ['meetingAudio'] })
-    await row('Meeting audio & screen').getByText('Métis needs to reopen to finish.', { exact: false }).waitFor()
-    expect(await row('Meeting audio & screen').getByRole('button').count()).toBe(1)
-    await row('Meeting audio & screen').getByRole('button', { name: 'Reopen now', exact: true }).click()
+    await screenRow.getByText('Métis needs to reopen to finish.', { exact: false }).waitFor()
+    expect(await screenRow.getByRole('button').count()).toBe(1)
+    await screenRow.getByRole('button', { name: 'Reopen now', exact: true }).click()
     await page.waitForFunction(() => window.__rowsState.relaunched === 1)
     // The relaunch resumes setup at this step.
     expect(await page.evaluate(() => window.localStorage.getItem('metis.onboarding.resumeSetup'))).toBe('1')
+  })
+
+  it('Allow still asks when the document denies localStorage', async () => {
+    await mount('granted', 'not-asked', 'MacIntel', 'opaque')
+    await row('Meeting audio & screen').getByRole('button', { name: 'Allow', exact: true }).click()
+    await page.waitForFunction(() => window.__rowsState.asked.length === 1)
+    expect((await state()).asked).toEqual(['meetingAudio'])
   })
 
   it('a denied screen right opens System Settings and says it is waiting; after two tries it says what to check', async () => {

@@ -116,7 +116,8 @@ describe('OptionalComponentsSection browser behavior (G87)', () => {
     await page?.close()
   })
   afterAll(async () => {
-    await browser?.close()
+    const { closeChromium } = await import('../../../../test-helpers/launch-chromium')
+    await closeChromium(browser)
   })
 
   async function mount(): Promise<void> {

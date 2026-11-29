@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 
 const HARNESS_ID = '\0import-queue-actions-harness'
 const rendererSrc = resolve(__dirname, '..')
@@ -115,7 +116,7 @@ describe('import picker and drop use native-safe tokens', () => {
   }, 120_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   it('sends only tokens for picker and drop, and blocks both routes under summary-only policy', async () => {

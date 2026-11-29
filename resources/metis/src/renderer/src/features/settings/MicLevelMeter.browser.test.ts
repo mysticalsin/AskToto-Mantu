@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../../test-helpers/launch-chromium'
 
 /**
  * C26 (HIG P1/P5) — Settings → Audio must not open the microphone just because the tab mounted. The meter opens
@@ -176,7 +177,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   async function mount(

@@ -12,9 +12,13 @@ const experienceSrc = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 
 const settingsSrc = readFileSync(join(__dirname, '../features/settings/SettingsRoot.tsx'), 'utf8')
 
 describe('MQA-283 — the narrative experience now ends at Ready, not a legacy provider handoff', () => {
-  it('persists right-edge position, Island chrome, and auto-hide in one save', () => {
-    expect(experienceSrc).toMatch(/persistOverlayPlacement\(id, appearance, patch\)/)
-    expect(settingsSrc).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
+  it('persists chrome and auto-hide in one save, with placement fixed at the top', () => {
+    expect(experienceSrc).toMatch(/appearanceSettingsPatch\(id\)/)
+    expect(experienceSrc).toMatch(/saveOnboardingAppearanceChoice/)
+    expect(experienceSrc).not.toMatch(/persistOverlayPlacement\(id, appearance, patch\)/)
+    expect(settingsSrc).toMatch(
+      /reportedPatch\(\{\s*overlayLayout: id,\s*autoHideOverlay: autoHideOverlayForLayout\(id\)\s*\}\)/
+    )
   })
 
   it('OnboardingV2 no longer has a provider or legacy-full phase', () => {

@@ -21,6 +21,31 @@ const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.L
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
+function recoveryGlobals(
+  exitExclusiveOnboardingStage: ReturnType<typeof vi.fn>,
+  overlay: { isDestroyed: () => boolean },
+  extra: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    ONBOARDING_EXIT_FALLBACK_MS: 5_000,
+    completedOnboardingExitFallback: null,
+    shouldRecoverCompletedOnboardingExit,
+    win: overlay,
+    overlayWindowTransparent: false,
+    listeningActive: false,
+    audioArmed: false,
+    cloudSttIpcOwner: null,
+    onboardingExclusiveLive: () => false,
+    postOnboardingDestination: 'settings',
+    mainLog: { warn: vi.fn() },
+    auditLog: vi.fn(),
+    exitExclusiveOnboardingStage,
+    isMeetingListening: () => false,
+    speechCaptureGrants: { isArmed: () => false },
+    ...extra
+  }
+}
+
 function actualFallbackFunctions(globals: Record<string, unknown>): {
   armCompletedOnboardingExitFallback: (overlay: unknown) => void
   clearCompletedOnboardingExitFallback: (overlay?: unknown) => void
@@ -66,21 +91,7 @@ describe('completed onboarding exit fallback', () => {
   it('runs the actual bounded main-process recovery when the renderer never sends onboarding:exit', async () => {
     const exitExclusiveOnboardingStage = vi.fn()
     const overlay = { isDestroyed: () => false }
-    const fallback = actualFallbackFunctions({
-      ONBOARDING_EXIT_FALLBACK_MS: 5_000,
-      completedOnboardingExitFallback: null,
-      shouldRecoverCompletedOnboardingExit,
-      win: overlay,
-      overlayWindowTransparent: false,
-      listeningActive: false,
-      audioArmed: false,
-      cloudSttIpcOwner: null,
-      onboardingExclusiveLive: () => false,
-      postOnboardingDestination: 'settings',
-      mainLog: { warn: vi.fn() },
-      auditLog: vi.fn(),
-      exitExclusiveOnboardingStage
-    })
+    const fallback = actualFallbackFunctions(recoveryGlobals(exitExclusiveOnboardingStage, overlay))
 
     fallback.armCompletedOnboardingExitFallback(overlay)
     await vi.advanceTimersByTimeAsync(4_999)
@@ -89,24 +100,22 @@ describe('completed onboarding exit fallback', () => {
     expect(exitExclusiveOnboardingStage).toHaveBeenCalledOnce()
   })
 
+  it('does not recover when a meeting is already listening', async () => {
+    const exitExclusiveOnboardingStage = vi.fn()
+    const overlay = { isDestroyed: () => false }
+    const fallback = actualFallbackFunctions(
+      recoveryGlobals(exitExclusiveOnboardingStage, overlay, { isMeetingListening: () => true })
+    )
+
+    fallback.armCompletedOnboardingExitFallback(overlay)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(exitExclusiveOnboardingStage).not.toHaveBeenCalled()
+  })
+
   it('cancels the actual fallback when the normal renderer handoff arrives', async () => {
     const exitExclusiveOnboardingStage = vi.fn()
     const overlay = { isDestroyed: () => false }
-    const fallback = actualFallbackFunctions({
-      ONBOARDING_EXIT_FALLBACK_MS: 5_000,
-      completedOnboardingExitFallback: null,
-      shouldRecoverCompletedOnboardingExit,
-      win: overlay,
-      overlayWindowTransparent: false,
-      listeningActive: false,
-      audioArmed: false,
-      cloudSttIpcOwner: null,
-      onboardingExclusiveLive: () => false,
-      postOnboardingDestination: 'settings',
-      mainLog: { warn: vi.fn() },
-      auditLog: vi.fn(),
-      exitExclusiveOnboardingStage
-    })
+    const fallback = actualFallbackFunctions(recoveryGlobals(exitExclusiveOnboardingStage, overlay))
 
     fallback.armCompletedOnboardingExitFallback(overlay)
     fallback.clearCompletedOnboardingExitFallback(overlay)

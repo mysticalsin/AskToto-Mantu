@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 
 const HARNESS_ID = '\0brain-record-page-harness'
 const rendererSrc = resolve(__dirname, '..')
@@ -124,7 +125,7 @@ describe('BrainRecordPage after a rejected correction invoke', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   it('a rejected rename re-enables Save and Cancel and shows the error', async () => {

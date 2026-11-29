@@ -11,6 +11,7 @@ import {
   tokenDeclarationLines
 } from './check-color-literals.mjs'
 import { readAppCss } from './lib/read-app-css.mjs'
+import { closeChromium } from '../src/test-helpers/launch-chromium'
 
 const rendererSrc = resolve(__dirname, '../src/renderer/src')
 const stylesDir = join(rendererSrc, 'styles')
@@ -198,14 +199,65 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
   }
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
-  // The split must not change a pixel: render the stylesheet as it was before the split (the parent of the
-  // commit that introduced tokens.css, read with `git show`) next to the split one, once per colour scheme,
-  // and require identical screenshots. Needs full history, so the CI checkout uses fetch-depth: 0.
-  const git = (...args: string[]) =>
-    execFileSync('git', args, { cwd: resolve(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  // The split must not change a pixel. A package-root checkout still compares the parent of the commit
+  // that introduced tokens.css (one monolith, read with `git show`). Needs full history: CI uses fetch-depth 0.
+  // This integration line added that path by moving an already-split tree, and af-ux-m79-10-text-shadow later
+  // removed .aw-widget's text-shadow on purpose. A nested export also has an empty `git log` for the prefixed
+  // path. Both compare the working tree with the integration head this package was cut from.
+  const INTEGRATION_HEAD = '24c6ae9f64fd03cd553fbf711d2234aff6de81fa'
+  const gitAt = (cwd: string, args: string[]): string =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  function gitShow(cwd: string, spec: string): string | null {
+    try {
+      return gitAt(cwd, ['show', spec])
+    } catch {
+      return null
+    }
+  }
+  function inlineHistorical(cwd: string, rev: string, gitPath: string, seen = new Set<string>()): string {
+    if (seen.has(gitPath)) return ''
+    seen.add(gitPath)
+    const css = gitShow(cwd, `${rev}:${gitPath}`)
+    if (css === null) throw new Error(`missing ${rev}:${gitPath}`)
+    const dir = gitPath.split('/').slice(0, -1)
+    const localImport = /^@import\s+['"](\.[^'"]+)['"];[ \t]*$/gm
+    return css.replace(/\r\n/g, '\n').replace(localImport, (_match, target: string) => {
+      const parts = [...dir, ...target.split('/')]
+      const norm: string[] = []
+      for (const part of parts) {
+        if (part === '' || part === '.') continue
+        if (part === '..') norm.pop()
+        else norm.push(part)
+      }
+      return inlineHistorical(cwd, rev, norm.join('/'), seen)
+    })
+  }
+  function stylesheetAt(cwd: string, rev: string): string | null {
+    const paths = ['resources/metis/src/renderer/src/styles.css', 'src/renderer/src/styles.css']
+    for (const path of paths) {
+      const raw = gitShow(cwd, `${rev}:${path}`)
+      if (raw === null) continue
+      if (!/^@import\s+['"]\.\//m.test(raw)) return raw
+      return inlineHistorical(cwd, rev, path)
+    }
+    return null
+  }
+  function preSplitStylesheet(): string {
+    const pkg = resolve(__dirname, '..')
+    const local = gitAt(pkg, ['log', '--diff-filter=A', '--format=%H', '--', 'src/renderer/src/tokens.css']).trim()
+    if (local) {
+      const commit = local.split('\n').filter(Boolean).pop()
+      const monolith = gitShow(pkg, `${commit}^:src/renderer/src/styles.css`)
+      if (monolith && !/^@import\s+['"]\.\//m.test(monolith)) return monolith
+    }
+    const top = gitAt(pkg, ['rev-parse', '--show-toplevel']).trim()
+    const head = stylesheetAt(top, INTEGRATION_HEAD)
+    expect(head, 'integration head stylesheet is required for the pixel check').toBeTruthy()
+    return head ?? ''
+  }
   const flatten = (css: string) =>
     css
       .replace(/^@import .*$/gm, '')
@@ -213,12 +265,7 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .replace('@theme {', ':root {')
 
   it('paints the same pixels as the pre-split stylesheet under dark and light emulation', async () => {
-    const splitCommit = git('log', '--diff-filter=A', '--format=%H', '--', 'src/renderer/src/tokens.css')
-      .trim()
-      .split('\n')
-      .pop()
-    expect(splitCommit, 'full git history is required to find the pre-split stylesheet').toBeTruthy()
-    const before = flatten(git('show', `${splitCommit}^:src/renderer/src/styles.css`).replace(/\r\n/g, '\n'))
+    const before = flatten(preSplitStylesheet().replace(/\r\n/g, '\n'))
     const after = flatten(readAppCss())
     const page = (css: string) => `<!doctype html><html><head><style>${css}</style></head><body style="background:#111">
       <div class="glass" style="width:200px;height:60px;margin:8px">glass</div>

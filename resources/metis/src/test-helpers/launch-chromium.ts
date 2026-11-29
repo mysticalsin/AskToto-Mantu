@@ -47,10 +47,13 @@ async function defaultLaunch(): Promise<ChromiumLaunch> {
   return (options) => chromium.launch(options)
 }
 
+type BrowserProcess = { kill: (signal: NodeJS.Signals) => boolean }
+type BrowserWithProcess = Browser & { process?: () => BrowserProcess | null }
+
 /** Close a launched browser. A stuck Chrome channel is killed so the suite hook cannot hang. */
 export async function closeChromium(browser: Browser | undefined, killAfterMs = 5_000): Promise<void> {
   if (!browser) return
-  const proc = browser.process?.() ?? null
+  const proc = (browser as BrowserWithProcess).process?.() ?? null
   let killed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const closing = Promise.resolve()

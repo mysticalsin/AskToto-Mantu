@@ -78,11 +78,11 @@ describe('ShortcutFailureToast (D10-5)', () => {
 
   it('names the destination in source, and the click still opens the Identity tab', () => {
     const toast = readModuleSource(__dirname, './ShortcutFailureToast').text
-    const app = readModuleSource(__dirname, '../App').text
+    const bar = readModuleSource(__dirname, '../features/bar/BarContainer').text
     expect(toast).not.toContain('Open Shortcuts')
     expect(toast).not.toContain('Settings → Shortcuts')
     expect(toast).toContain('SHORTCUT_FAILURE_DESTINATION')
     expect(toast).toMatch(/onOpenShortcuts\(\)\s*\n\s*onDismiss\(\)/)
-    expect(app).toMatch(/onOpenShortcuts=\{\(\) => openSettings\('profile'\)\}/)
+    expect(bar).toMatch(/onOpenShortcuts=\{\(\) => openSettings\('profile'\)\}/)
   })
 })

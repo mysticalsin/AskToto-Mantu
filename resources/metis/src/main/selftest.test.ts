@@ -162,6 +162,7 @@ describe('redirectSelfTestUserData — the boot-time isolation gate (M2-0004)', 
 
   it('sets ASKTOTO_USERDATA to a newly created directory on an unpackaged run, leaving userData for the caller to apply', () => {
     process.env.ASKTOTO_SELFTEST = '/tmp/selftest-out.json'
+    delete process.env.ASKTOTO_USERDATA
 
     redirectSelfTestUserData()
 
@@ -172,6 +173,7 @@ describe('redirectSelfTestUserData — the boot-time isolation gate (M2-0004)', 
       expect(callOrder).toEqual([])
       expect(redirected).toBeTruthy()
       expect(redirected).not.toBe(priorUd)
+      expect(redirected).not.toBe(inheritedUserData.value)
       expect(existsSync(redirected!)).toBe(true)
       expect(app.getPath('userData')).toBe(priorUd)
 
@@ -188,6 +190,7 @@ describe('redirectSelfTestUserData — the boot-time isolation gate (M2-0004)', 
 describe('redirectSelfTestUserData — implicit meetings store isolation (M2-0004)', () => {
   it("keeps the implicit meetings store under the self-test throwaway directory, never the owner's real profile", async () => {
     process.env.ASKTOTO_SELFTEST = '/tmp/selftest-out.json'
+    delete process.env.ASKTOTO_USERDATA
 
     redirectSelfTestUserData()
     const redirected = process.env.ASKTOTO_USERDATA
@@ -227,7 +230,7 @@ describe('runSelfTest — borrowed profile state', () => {
 
   afterEach(() => {
     rmSync(ud, { recursive: true, force: true })
-    if (redirected) rmSync(redirected, { recursive: true, force: true })
+    if (redirected && redirected !== inheritedUserData.value) rmSync(redirected, { recursive: true, force: true })
   })
 
   it('MQA-167 — restores encryptTranscripts and the meetings folder when a suite throws mid-way', async () => {
@@ -274,7 +277,7 @@ describe('runSelfTest — dedicated throwaway userData (M2-0004)', () => {
   afterEach(() => {
     rmSync(realProfileDir, { recursive: true, force: true })
     rmSync(outDir, { recursive: true, force: true })
-    if (redirected) rmSync(redirected, { recursive: true, force: true })
+    if (redirected && redirected !== inheritedUserData.value) rmSync(redirected, { recursive: true, force: true })
   })
 
   it('refuses to run when userData does not match the redirect (stale or never redirected), and touches nothing', async () => {

@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -63,10 +63,49 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   'meeting.detect.degraded'
 ])
 
+const SKIP_DIR = new Set(['node_modules', 'dist', 'out', 'coverage'])
+
+/**
+ * Tracked sources when `git ls-files` returns files that exist here. A factory export sits inside another
+ * repo whose index does not list this tree, so an empty listing walks the same non-test files. Symlinks
+ * and scratch directories are skipped. On a real checkout the index wins, so untracked files stay ignored.
+ */
+function sourceFiles(dirs: string[], accept: (file: string) => boolean): string[] {
+  let listed: string[] = []
+  try {
+    listed = execSync(`git ls-files -- ${dirs.join(' ')}`, { cwd: root, encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => file.length > 0 && accept(file) && existsSync(join(root, file)))
+  } catch {
+    listed = []
+  }
+  if (listed.length > 0) return listed
+  const out: string[] = []
+  const visit = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (!SKIP_DIR.has(entry.name)) visit(full)
+        continue
+      }
+      if (accept(entry.name)) out.push(relative(root, full))
+    }
+  }
+  for (const dir of dirs) {
+    const abs = join(root, dir)
+    if (existsSync(abs)) visit(abs)
+  }
+  return out
+}
+
+function isMainSource(file: string): boolean {
+  return file.endsWith('.ts') && !file.endsWith('.test.ts')
+}
+
 /** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */
 function mainSourceFiles(): string[] {
-  const git = execSync('git ls-files -- src/main', { cwd: root, encoding: 'utf8' })
-  return git.split('\n').filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+  return sourceFiles(['src/main'], isMainSource)
 }
 
 const combinedSource = mainSourceFiles()
@@ -83,6 +122,10 @@ function hasCallSite(event: string): boolean {
 describe('AuditEvent coverage — every declared event has a real call site', () => {
   it('parsed at least the events this test was written against (regression guard on the parser itself)', () => {
     expect(DECLARED_EVENTS.length).toBeGreaterThanOrEqual(73)
+  })
+
+  it('scans production sources even when this checkout is not the git root', () => {
+    expect(mainSourceFiles().length).toBeGreaterThan(50)
   })
 
   // qa-capture-source.test.ts proves the event fires with { active: true } once the app is ready.

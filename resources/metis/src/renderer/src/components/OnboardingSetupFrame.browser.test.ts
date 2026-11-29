@@ -4,6 +4,7 @@ import { chromium, type Browser } from 'playwright'
 import { createServer, type ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 
 /**
  * "Your setup" must fit without scrolling: at 1280x720 and up Continue is fully inside the viewport, the rows
@@ -86,7 +87,7 @@ describe('onboarding setup scene layout', () => {
   }, 60_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
     await server?.close()
   }, 30_000)
 

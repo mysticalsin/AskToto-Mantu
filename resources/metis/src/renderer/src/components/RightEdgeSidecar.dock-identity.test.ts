@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import type { Browser, JSHandle, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 
 // M2-0431: the right-edge dock is one element. Opening and parking it flips `open` on the same mounted dock;
 // it never re-mounts the drawer or the answer inside it, so a reveal cannot replay the answer's entrance
@@ -99,7 +100,7 @@ describe('right-edge dock renders as one element (M2-0431)', () => {
   }, 120_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   const setDock = (patch: { open?: boolean; answer?: boolean; liveNotice?: string | null }): Promise<void> =>

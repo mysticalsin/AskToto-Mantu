@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -29,9 +29,10 @@ import { describe, expect, it } from 'vitest'
  *   - /sentiment of (the|each) (speaker|participant)/i — per-person sentiment, distinct from the meeting-
  *                                                       level `sentiment` field described above
  *
- * Source is read as tracked files (git ls-files), not walked with fs, so untracked scratch files can
- * never make this test spuriously pass or fail. Tests themselves are excluded — a test fixture that
- * exercises redaction/rejection of banned language is not itself banned language in a shipped prompt.
+ * Source is the git index when this directory is the checkout, so untracked scratch cannot change the
+ * result. A factory export whose index does not list these trees walks the same non-test files instead,
+ * skipping symlinks. Tests themselves are excluded — a fixture that rejects banned language is not
+ * banned language in a shipped prompt.
  */
 
 const root = join(__dirname, '..', '..')
@@ -39,11 +40,40 @@ const root = join(__dirname, '..', '..')
 const BANNED_PATTERN =
   /emotion(al)? (state|score|analysis)|engagement (score|level)|sentiment of (the|each) (speaker|participant)/i
 
+const SKIP_DIR = new Set(['node_modules', 'dist', 'out', 'coverage'])
+
+function isPromptSource(file: string): boolean {
+  return (file.endsWith('.ts') || file.endsWith('.tsx')) && !file.endsWith('.test.ts') && !file.endsWith('.test.tsx')
+}
+
+/** Tracked prompt sources, or a walk when this export's git index does not list them. */
 function promptSourceFiles(): string[] {
-  const git = execSync('git ls-files -- src/main src/shared', { cwd: root, encoding: 'utf8' })
-  return git
-    .split('\n')
-    .filter((f) => (f.endsWith('.ts') || f.endsWith('.tsx')) && !f.endsWith('.test.ts') && !f.endsWith('.test.tsx'))
+  let listed: string[] = []
+  try {
+    listed = execSync('git ls-files -- src/main src/shared', { cwd: root, encoding: 'utf8' })
+      .split('\n')
+      .filter((file) => file.length > 0 && isPromptSource(file) && existsSync(join(root, file)))
+  } catch {
+    listed = []
+  }
+  if (listed.length > 0) return listed
+  const out: string[] = []
+  const visit = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (!SKIP_DIR.has(entry.name)) visit(full)
+        continue
+      }
+      if (isPromptSource(entry.name)) out.push(relative(root, full))
+    }
+  }
+  for (const dir of ['src/main', 'src/shared']) {
+    const abs = join(root, dir)
+    if (existsSync(abs)) visit(abs)
+  }
+  return out
 }
 
 describe('AI Act Art. 5(1)(f) — no per-person emotion/engagement inference in prompt-building source', () => {

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import type { Browser, Page } from 'playwright'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -94,7 +95,7 @@ describe('summary-only import UI follows trusted settings changes', () => {
   }, 120_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser)
   })
 
   it('refreshes the held import and enables Resume after settings report policy restoration', async () => {

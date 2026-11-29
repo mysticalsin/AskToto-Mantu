@@ -1,12 +1,8 @@
 import { readdirSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
-
-// batch-D-8 owns the one bare void shell.openExternal in intelligence.ts (line 158). That batch switches
-// the line to openExternalLink, which already catches. This contract leaves that single call alone.
-const BATCH_D8 = 'intelligence.ts'
 
 interface OpenSite {
   file: string
@@ -91,28 +87,21 @@ function bareVoidOpens(text: string, fileName: string): number[] {
   return lines
 }
 
-function openSites(): { bare: OpenSite[]; excluded: OpenSite[] } {
+function openSites(): OpenSite[] {
   const bare: OpenSite[] = []
-  const excluded: OpenSite[] = []
   for (const file of productionSources(__dirname)) {
     const { path, text } = readModuleSource(__dirname, specifierFor(file))
     const rel = relative(__dirname, path).replace(/\\/g, '/')
-    for (const line of bareVoidOpens(text, path)) {
-      const site = { file: rel, line }
-      if (basename(path) === BATCH_D8) excluded.push(site)
-      else bare.push(site)
-    }
+    for (const line of bareVoidOpens(text, path)) bare.push({ file: rel, line })
   }
-  return { bare, excluded }
+  return bare
 }
 
 describe('shell.openExternal rejections settle', () => {
   it(
-    'leaves no bare void shell.openExternal in main except the batch-D-8 intelligence.ts line',
+    'leaves no bare void shell.openExternal in main',
     () => {
-      const { bare, excluded } = openSites()
-      expect(excluded).toEqual([{ file: BATCH_D8, line: 158 }])
-      expect(bare).toEqual([])
+      expect(openSites()).toEqual([])
     },
     120_000
   )

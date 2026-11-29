@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 
 const HARNESS_ID = '\0review-entity-strip-harness'
 const rendererSrc = resolve(__dirname, '..')
@@ -155,7 +156,7 @@ describe('ReviewEntityStrip rename ownership across meetings', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   it("a rename that resolves after the user opened another meeting leaves the new meeting's chips alone", async () => {

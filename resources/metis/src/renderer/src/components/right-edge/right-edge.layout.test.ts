@@ -4,6 +4,7 @@ import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Browser, Page } from 'playwright'
+import { closeChromium } from '../../../../test-helpers/launch-chromium'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 import type { MetisCommandState, TranscriptLine } from '@shared/ipc'
@@ -22,9 +23,9 @@ import {
   type RightEdgeReaderTone
 } from './RightEdgeReader'
 
-// M2-0202 S3 (spec v3 §6, §13 RE-L01 Reader rows, RE-L05): the Reader rendered at readerRect with the app's
-// compiled stylesheet (out/renderer/assets/index-*.css, written by `npm run build`, which CI runs before
-// `npm test`) in Chromium. A missing stylesheet fails the suite: these rows never run unstyled.
+// M2-0202 S3 (spec v3 §6, §13 RE-L01 Reader rows, RE-L05): the Reader rendered at readerRect with the
+// overlay's compiled stylesheets (the same <link> order as out/renderer/index.html). CI runs
+// `npm run build` before `npm test`. A missing stylesheet fails the suite: these rows never run unstyled.
 //
 // Each row passes:
 //   (c) nothing is clipped: no element hides overflow it has, nothing leaves the window sideways;
@@ -38,10 +39,31 @@ const REPO = resolve(__dirname, '../../../../..')
 const ASSETS = join(REPO, 'out', 'renderer', 'assets')
 const RENDERER_SRC = resolve(__dirname, '../..')
 
+/** Stylesheet hrefs from the built overlay document, in document order. */
+function overlayStylesheetNames(): string[] {
+  const htmlPath = join(REPO, 'out', 'renderer', 'index.html')
+  if (!existsSync(htmlPath)) return []
+  const names: string[] = []
+  for (const tag of readFileSync(htmlPath, 'utf8').matchAll(/<link\b[^>]*>/gi)) {
+    const text = tag[0]
+    if (!/\brel=["']stylesheet["']/i.test(text)) continue
+    const href = text.match(/\bhref=["']\.\/assets\/([^"']+\.css)["']/i)
+    if (href) names.push(href[1])
+  }
+  return names
+}
+
 function compiledAppCss(): string {
-  const files = existsSync(ASSETS) ? readdirSync(ASSETS).filter((name) => /^index-.*\.css$/.test(name)) : []
-  if (files.length === 0)
-    throw new Error(`no compiled index-*.css under ${ASSETS}: run \`npm run build\` before the layout tests`)
+  const linked = overlayStylesheetNames()
+  const files =
+    linked.length > 0
+      ? linked
+      : existsSync(ASSETS)
+        ? readdirSync(ASSETS).filter((name) => /^index-.*\.css$/.test(name))
+        : []
+  if (files.length === 0) {
+    throw new Error(`no compiled overlay stylesheet under ${ASSETS}: run \`npm run build\` before the layout tests`)
+  }
   return files.map((name) => readFileSync(join(ASSETS, name), 'utf8')).join('\n')
 }
 
@@ -413,12 +435,14 @@ describe('right-edge Reader layout at readerRect on the compiled stylesheet (M2-
   }, 120_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser)
   })
 
   it('the compiled stylesheet carries the Reader rules', () => {
     expect(css).toMatch(/\.re-reader__scroll\s*\{[^}]*overflow/)
     expect(css).toMatch(/\[data-re-reader-scroll\]|\.re-reader__scroll/)
+    // The ink token is in the overlay entry sheet. The index chunk only references it.
+    expect(css).toMatch(/--color-ink\s*:/)
   })
 
   for (const area of WORK_AREAS) {
@@ -549,7 +573,7 @@ describe('right-edge Reader behaviour (M2-0202 S3)', () => {
   }, 120_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser)
   })
 
   const set = (patch: { mounted?: boolean; kind?: string; count?: number }): Promise<void> =>

@@ -144,7 +144,8 @@ describe('Settings › Speech › Spoken replies (G27)', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    const { closeChromium } = await import('../../../../test-helpers/launch-chromium')
+    await closeChromium(browser)
   })
 
   async function mount(): Promise<void> {

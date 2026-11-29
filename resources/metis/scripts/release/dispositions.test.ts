@@ -219,7 +219,8 @@ describe('G92 requirement disposition ledger', () => {
       if (/DICTATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'dictation-options'))) off.push('CAP-21')
       if (/CONVERSATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'conversation', 'conversation-options')))
         off.push('CAP-18')
-      expect(off).toEqual(['CAP-15', 'CAP-16', 'CAP-21', 'CAP-18'])
+      // Voice actions and dictation default on; their boundary contracts pin that. Spoken replies stay off.
+      expect(off).toEqual(['CAP-18'])
       for (const id of off) {
         const entry = ledger.entries.find((e) => e.id === id)
         expect(entry?.status, id).not.toBe('shipped')
@@ -242,13 +243,15 @@ describe('G92 requirement disposition ledger', () => {
       const src = (...parts: string[]): string =>
         read(join('src', ...parts.slice(0, -1), parts[parts.length - 1] + ext))
       const facts: [string, RegExp, string][] = [
-        ['CAP-09', /classify: noClassifier, enabled: false/, src('renderer', 'src', 'lib', 'intervention-gate')],
+        // Classifier channel removed (rm-hedging-intervention). The seam stays unbound, so this stays unshipped.
+        ['CAP-09', /classifier seam is deliberately unbound/, src('main', 'voice', 'voice-turns-main')],
         ['CAP-08', /LiveTranslationTarget = 'off'/, src('shared', 'live-translation-settings')],
+        // Follow-up memory defaults on (ask-freshness). A false default would put CAP-26 back in this list.
         ['CAP-26', /askFollowUpMemory: z\.boolean\(\)\.default\(false\)/, src('shared', 'ipc')],
         ['CAP-25', /walkthroughEnabled\(\) : QA_IDENTITY_BUILD/, src('main', 'voice', 'voice-turns-main')]
       ]
       const notAvailable = facts.filter(([, pattern, text]) => pattern.test(text)).map(([id]) => id)
-      expect(notAvailable).toEqual(['CAP-09', 'CAP-08', 'CAP-26', 'CAP-25'])
+      expect(notAvailable).toEqual(['CAP-09', 'CAP-08', 'CAP-25'])
       for (const id of notAvailable) {
         expect(ledger.entries.find((e) => e.id === id)?.status, id).not.toBe('shipped')
       }

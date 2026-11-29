@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
@@ -233,9 +235,33 @@ describe('a valid speech frame ignores forged offset_ms', () => {
   })
 })
 
+const HISTORY_BLOB = '514c24b9:resources/metis/src/main/features/meetings/meeting-document.ts'
+
+/** CI keeps this history at /agent/repos/Metis. A factory export finds the same blob by walking up. */
+function historyCwd(): string {
+  const candidates: string[] = []
+  if (existsSync('/agent/repos/Metis')) candidates.push('/agent/repos/Metis')
+  let dir = __dirname
+  for (let i = 0; i < 12; i += 1) {
+    candidates.push(dir)
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  for (const cwd of candidates) {
+    try {
+      execFileSync('git', ['cat-file', '-e', HISTORY_BLOB], { cwd, stdio: 'ignore' })
+      return cwd
+    } catch {
+      /* this directory cannot see the historical blob */
+    }
+  }
+  throw new Error(`git cannot see ${HISTORY_BLOB} from this tree`)
+}
+
 function sourceAt(path: string): string {
   return execFileSync('git', ['show', `514c24b9:${path}`], {
-    cwd: '/agent/repos/Metis',
+    cwd: historyCwd(),
     encoding: 'utf8'
   })
 }

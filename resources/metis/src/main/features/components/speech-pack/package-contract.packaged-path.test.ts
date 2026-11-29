@@ -23,7 +23,7 @@ const OLD_RUNTIME_FILE_CAP = 4096
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5 })))
 })
 
 function profileBytes(): Buffer {
@@ -78,6 +78,8 @@ async function writeInventory(inventory: PackageInventoryV1, profile: Buffer): P
   roots.push(root)
   await writeFile(join(root, 'speech-pack-profile.json'), profile)
   await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory))
+  const pending: { full: string; seed: number }[] = []
+  const dirs = new Set<string>()
   for (const file of inventory.coreFiles) {
     if (file.path === 'speech-pack-profile.json') continue
     if (file.path.split('/').some((part) => !part || part === '.' || part === '..')) continue
@@ -85,8 +87,14 @@ async function writeInventory(inventory: PackageInventoryV1, profile: Buffer): P
     const rel = relative(root, full)
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
     const seed = Number(file.path.match(/-(\d+)\.(?:js|md)$/)?.[1])
-    await mkdir(dirname(full), { recursive: true })
-    await writeFile(full, coreBody(seed))
+    dirs.add(dirname(full))
+    pending.push({ full, seed })
+  }
+  await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })))
+  const width = 64
+  for (let i = 0; i < pending.length; i += width) {
+    const slice = pending.slice(i, i + width)
+    await Promise.all(slice.map((item) => writeFile(item.full, coreBody(item.seed))))
   }
   return root
 }

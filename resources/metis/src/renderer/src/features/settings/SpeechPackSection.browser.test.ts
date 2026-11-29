@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../../test-helpers/launch-chromium'
 import type {
   SpeechPackActionRequest,
   SpeechPackActionResult,
@@ -428,7 +429,7 @@ describe('SpeechPackSection browser behavior', () => {
   afterAll(async () => {
     recordLifecycle('browser-close-start')
     try {
-      await browser?.close()
+      await closeChromium(browser ?? undefined)
       recordLifecycle('browser-close-settled')
     } catch (error) {
       recordLifecycle('browser-close-rejected')

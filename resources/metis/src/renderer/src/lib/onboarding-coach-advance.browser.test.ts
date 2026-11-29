@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Browser, Page } from 'playwright'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 import { exclusiveOnboardingBounds } from '../../../main/island/geometry'
 import { resolveOverlayPresentation } from '../../../shared/overlay-presentation'
 
@@ -150,7 +151,7 @@ describe('H5 Next is fully in view on the exclusive coach surface', () => {
   }, 120_000)
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser)
   })
 
   it('places Next fully inside the 420×120 coach stage and hit-tests the button', async () => {

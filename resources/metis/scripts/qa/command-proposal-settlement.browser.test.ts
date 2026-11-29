@@ -16,6 +16,7 @@ import {
   type DesktopActionTaskBridgeDeps
 } from '../../src/main/tasks/desktop-action-task-bridge'
 import type { TaskStateReadResult } from '../../src/main/tasks/task-persistence'
+import { closeChromium } from '../../src/test-helpers/launch-chromium'
 
 const HARNESS_ID = '\0command-proposal-settlement-harness'
 const rendererSrc = resolve(__dirname, '../../src/renderer/src')
@@ -389,7 +390,7 @@ describe('CommandProposalHost late detached settlement', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   it('shows the unverified sentence and auto-acknowledges an ordinary mounted settlement', async () => {

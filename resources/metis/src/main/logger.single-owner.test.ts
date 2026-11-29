@@ -50,8 +50,12 @@ function mainSourceFiles(dir = resolve(__dirname)): string[] {
 describe('MQA-177 — logger.ts is the single owner of the electron-log singleton', () => {
   it('MQA-177: a module that logs resolves main.log outside the installed app profile, without importing ./logger', () => {
     const resolved = log.transports.file.getFile().path
+    const isolated = process.env.ASKTOTO_USERDATA?.trim()
+    const expected = isolated
+      ? resolve(join(isolated, 'logs', 'main.log'))
+      : resolve(join(tmpdir(), 'asktoto-nonapp-logs', 'main.log'))
 
-    expect(resolved).toBe(resolve(join(tmpdir(), 'asktoto-nonapp-logs', 'main.log')))
+    expect(resolved).toBe(expected)
     expect(resolved.startsWith(installedAppLogDir())).toBe(false)
   })
 

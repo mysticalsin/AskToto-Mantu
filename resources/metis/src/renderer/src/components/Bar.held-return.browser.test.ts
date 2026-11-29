@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import type { Browser, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../test-helpers/launch-chromium'
 
 const HARNESS_ID = '\0bar-held-return-harness'
 const rendererSrc = resolve(__dirname, '..')
@@ -105,7 +106,7 @@ describe('Ask bar Return (held key)', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   const log = (): Promise<string[]> => page.evaluate(() => window.__bar.log())

@@ -17,6 +17,7 @@ import {
   sha256Hex
 } from './capture-manifest.mjs'
 import { AUDIT_STANDARD, contrastRatio } from './capture-audit.mjs'
+import { closeChromium } from '../../src/test-helpers/launch-chromium'
 import {
   AUDIT_NEGATIVE_CONTROL_STATE,
   DESIGN_STATES,
@@ -136,7 +137,7 @@ describe('audit negative-control CSS', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   it('keeps the low-contrast text color active in both capture themes', async () => {

@@ -8,9 +8,16 @@ describe('translation queue meter', () => {
     expect(waits.every((wait) => wait === 0)).toBe(true)
   })
 
-  it('records a positive wait when 8 finals arrive every 500 ms', async () => {
+  it('stays inside the two-wide channel when 8 finals arrive every 500 ms', async () => {
     const waits = await translationWaits(120, 8)
-    expect(waits).toEqual([0, 300, 600, 900, 1200, 1500, 1800, 2100])
+    expect(waits).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+  })
+
+  it('records the two-wide queue when 8 finals arrive every 100 ms', async () => {
+    const waits = await translationWaits(600, 8)
+    // One wait per translate() call. A batch that returns a single ok is retried alone, so the
+    // series is longer than the eight finals: two immediate starts, then 600 ms steps, then the retries.
+    expect(waits).toEqual([0, 0, 600, 600, 1200, 1200, 1800, 1800, 0, 0])
   })
 
   it('keeps the one-minute harness sample at 10 and 25 per minute on zero wait', async () => {

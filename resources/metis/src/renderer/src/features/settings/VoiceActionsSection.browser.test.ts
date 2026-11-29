@@ -9,6 +9,7 @@ import { resolve } from 'node:path'
 import type { Browser, Locator, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { closeChromium } from '../../../../test-helpers/launch-chromium'
 
 const HARNESS_ID = '\0voice-actions-harness'
 const rendererSrc = resolve(__dirname, '../..')
@@ -159,7 +160,7 @@ describe('Settings › Speech › Voice actions (V06)', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    await closeChromium(browser ?? undefined)
   })
 
   async function mount(config: Record<string, unknown>): Promise<void> {

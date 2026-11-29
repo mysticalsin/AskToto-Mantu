@@ -30,6 +30,13 @@ vi.mock('electron', () => ({
       on: (event: string, fn: () => void) => {
         listeners.set(event, fn)
       },
+      once: (event: string, fn: () => void) => {
+        listeners.set(event, fn)
+      },
+      removeListener: (event: string, fn: () => void) => {
+        if (listeners.get(event) === fn) listeners.delete(event)
+      },
+      show: () => {},
       setContentProtection: vi.fn(),
       setTitle: vi.fn(),
       webContents: { setWindowOpenHandler: vi.fn(), on: vi.fn(), loadURL: vi.fn(() => Promise.resolve()) }
