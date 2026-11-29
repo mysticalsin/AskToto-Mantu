@@ -168,9 +168,11 @@ export class CloudSttLiveSession {
     const hints = this.currentLanguageHints()
     if (this.languageHintKey(hints) === this.appliedHints && this.desiredHints === null) return
     this.desiredHints = hints
-    this.retargetQueue = this.retargetQueue.then(() => this.retargetOpenTracks()).catch(() => {
-      /* retargetOpenTracks reports its own failure */
-    })
+    this.retargetQueue = this.retargetQueue
+      .then(() => this.retargetOpenTracks())
+      .catch(() => {
+        /* retargetOpenTracks reports its own failure */
+      })
   }
 
   private currentLanguageHints(): string[] {

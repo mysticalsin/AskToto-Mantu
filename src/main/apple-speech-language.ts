@@ -1,6 +1,10 @@
 import { detectLanguages } from '@shared/lang-id'
 import { appleSpeechLocale } from './apple-speech'
-import { meetingLanguageState, observeMeetingLanguage, type MeetingLanguageState } from '@shared/meeting-language-adaptation'
+import {
+  meetingLanguageState,
+  observeMeetingLanguage,
+  type MeetingLanguageState
+} from '@shared/meeting-language-adaptation'
 
 let state: MeetingLanguageState = meetingLanguageState(null)
 

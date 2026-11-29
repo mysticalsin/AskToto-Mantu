@@ -101,9 +101,10 @@ export class OutlookDraftLifecycle {
       } catch {
         result = { ok: false, error: AMBIGUOUS_DRAFT_ERROR }
       }
-      publish(intent.key, result.ok
-        ? { phase: 'saved', error: null }
-        : { phase: 'error', error: result.error || AMBIGUOUS_DRAFT_ERROR })
+      publish(
+        intent.key,
+        result.ok ? { phase: 'saved', error: null } : { phase: 'error', error: result.error || AMBIGUOUS_DRAFT_ERROR }
+      )
       return {
         current: this.currentKey === intent.key && this.generation === generation,
         selected: this.currentKey === intent.key,

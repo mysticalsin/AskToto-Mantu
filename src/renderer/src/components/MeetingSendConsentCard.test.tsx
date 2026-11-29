@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { MeetingSendConsentCard } from './MeetingSendConsentCard'
 
 describe('meeting send consent card', () => {
-  it('renders the right-edge Agree and Don\'t send actions', () => {
+  it("renders the right-edge Agree and Don't send actions", () => {
     const html = renderToStaticMarkup(<MeetingSendConsentCard onAgree={vi.fn()} onDecline={vi.fn()} />)
     expect(html).toContain('role="dialog"')
     expect(html).toContain('Send this meeting?')

@@ -484,9 +484,7 @@ export async function reprobeForSwitch(samples: Float32Array, probe?: LanguagePr
   )
   const previous = activeLang
   activeLang = next.state.language
-  reprobeRun = next.state.pending
-    ? { lang: next.state.pending.language, count: next.state.pending.count }
-    : null
+  reprobeRun = next.state.pending ? { lang: next.state.pending.language, count: next.state.pending.count } : null
   if (next.changed && activeLang && activeLang !== previous) {
     mainLog.info(`[whisper-import] language switch: '${previous}' -> '${activeLang}' at window ${windowCount}`)
   }
