@@ -62,8 +62,12 @@ vi.mock('../windows/coach-window', () => ({
     return win
   })
 }))
+const env = vi.hoisted(() => ({ disableCp: undefined as string | undefined }))
 vi.mock('../store', () => ({ getSettings: () => settings }))
-vi.mock('../dev-env', () => ({ devEnv: () => undefined, devToolsEnabled: () => false }))
+vi.mock('../dev-env', () => ({
+  devEnv: (name: string) => (name === 'ASKTOTO_DISABLE_CP' ? env.disableCp : undefined),
+  devToolsEnabled: () => false
+}))
 
 import { coachEdgeRect } from '@shared/coach-edge'
 import { createCoachWindow } from '../windows/coach-window'
@@ -83,6 +87,7 @@ const live = { enabled: true, contentProtection: true, listening: true }
 beforeEach(() => {
   created.length = 0
   fakeScreenForElectron = new FakeScreen()
+  env.disableCp = undefined
   settings = { contentProtection: true, onboardingDone: true }
   overlayEvent.sender.send.mockClear()
   authorize = vi.fn()
@@ -106,7 +111,7 @@ describe('coach edge window in main', () => {
     )
   })
 
-  it('creates the window only on a live view, with capture protection following the setting, and feeds it', () => {
+  it('creates the window only on a live view, keeps capture protection on, and feeds it', () => {
     handler(overlayEvent, 'state', live)
     expect(created).toHaveLength(1)
     expect(created[0]!.protection).toBe(true)
@@ -118,11 +123,19 @@ describe('coach edge window in main', () => {
     expect(created).toHaveLength(1)
   })
 
-  it('re-asserts protection on every publish, so turning Hide off and on is followed', () => {
-    handler(overlayEvent, 'state', live)
+  it('protects the coach window when Hide from screen capture is off, unless the dev hatch is set', () => {
     settings = { ...settings, contentProtection: false }
     handler(overlayEvent, 'state', live)
+    expect(created).toHaveLength(1)
+    expect(created[0]!.protection).toBe(true)
+    expect(vi.mocked(createCoachWindow).mock.calls.at(-1)![0].contentProtection).toBe(true)
+    env.disableCp = '1'
+    handler(overlayEvent, 'state', live)
     expect(created[0]!.protection).toBe(false)
+    env.disableCp = ''
+    handler(overlayEvent, 'state', live)
+    expect(created[0]!.protection).toBe(true)
+    env.disableCp = undefined
     settings = { ...settings, contentProtection: true }
     handler(overlayEvent, 'state', live)
     expect(created[0]!.protection).toBe(true)

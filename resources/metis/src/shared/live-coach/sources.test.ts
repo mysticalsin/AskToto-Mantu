@@ -107,12 +107,12 @@ describe('coachSourceTerms', () => {
     expect(coachSourceTerms({ company: null, captures: [] })).toBeNull()
     expect(coachSourceTerms({ company: '   ', captures: [] })).toBeNull()
   })
-
   it('returns the company and short tags, and has no transcript input', () => {
     type TermsInput = Parameters<typeof coachSourceTerms>[0]
     type LinesAllowed = 'lines' extends keyof TermsInput ? true : false
     const linesAllowed: LinesAllowed = false
     expect(linesAllowed).toBe(false)
+    const token = 'zxq-transcript-token'
     const sneaky = {
       company: '  Northwind   Example  ',
       captures: [
@@ -123,13 +123,48 @@ describe('coachSourceTerms', () => {
           t: 2,
           by: 'you' as const,
           source: 'local' as const
-        }
+        },
+        { kind: 'tool' as const, text: 'SAP', t: 3, by: 'them' as const, source: 'model' as const }
       ],
-      lines: [{ t: 2, speaker: 'them', text: 'the zebra quartet ships on the ninth of fog', provisional: false }]
+      lines: [
+        { t: 2, speaker: 'them', text: `the zebra quartet said ${token} on the ninth of fog`, provisional: false }
+      ]
     }
     const terms = coachSourceTerms(sneaky)
-    expect(terms).toEqual({ company: 'Northwind Example', topics: ['onboarding approvals take'] })
-    expect(JSON.stringify(terms)).not.toMatch(/zebra|pricing floor/)
+    expect(terms).toEqual({
+      company: 'Northwind Example',
+      topics: ['sap', 'onboarding approvals take']
+    })
+    const encoded = JSON.stringify(terms)
+    expect(encoded).not.toMatch(/zebra|pricing floor|ninth of fog/)
+    expect(encoded).not.toContain(token)
+  })
+
+  it('keeps a topic tag and drops every other word of a transcript line', () => {
+    const token = 'zxq-shared-token'
+    const terms = coachSourceTerms({
+      company: 'Globex',
+      captures: [{ kind: 'tool', text: token, t: 1, by: 'them', source: 'model' }],
+      lines: [{ t: 2, speaker: 'them', text: `they said ${token} in the room`, provisional: false }]
+    } as Parameters<typeof coachSourceTerms>[0])
+    expect(terms).toEqual({ company: 'Globex', topics: [token] })
+    expect(JSON.stringify(terms)).not.toContain('in the room')
+  })
+
+  it('is null when the only words are a transcript line or the tags are blank', () => {
+    expect(
+      coachSourceTerms({
+        company: null,
+        captures: [],
+        lines: [{ t: 1, speaker: 'them', text: 'zxq-only-transcript', provisional: false }]
+      } as Parameters<typeof coachSourceTerms>[0])
+    ).toBeNull()
+    expect(
+      coachSourceTerms({
+        company: '   ',
+        captures: [{ kind: 'tool', text: '  ', t: 1, by: 'them', source: 'model' }]
+      })
+    ).toBeNull()
   })
 
   it('caps the company at 120 characters and keeps a tag-only request', () => {
