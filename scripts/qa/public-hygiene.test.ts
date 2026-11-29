@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 // fixtures and QA data. (Only data files are read here: the architecture ratchet FF-07 forbids tests that read
 // TypeScript sources by path.)
 const ROOT = join(__dirname, '..', '..')
-const FILES = ['scripts/qa/packaged-budgets.json', 'scripts/qa/sandbox-acceptance/capability-map.json']
+const FILES = ['scripts/qa/packaged-budgets.json']
 const FORBIDDEN: Array<[string, RegExp]> = [
   ['the owner first name', /\bTony\b/],
   ['the owner surname', /Walteur/],

@@ -2,9 +2,9 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertAttachedAppIsSandboxed, assertSandboxedMeetingsFolder } from './sandbox-guard.mjs'
 
-// W0-HERMETIC (M2-0190) — e2e-workflows.mjs and exhaustion-sim.mjs both call
+// W0-HERMETIC (M2-0190) — e2e-workflows.mjs calls
 // assertAttachedAppIsSandboxed() (the async wrapper below around the pure check in this describe block)
-// right after connecting to the CDP-attached app, before either touches its settings/brain/API-keys on
+// right after connecting to the CDP-attached app, before it touches its settings/brain/API-keys on
 // disk. This is an allow-list (under the OS temp dir), not a deny-list, so it accepts exactly one shape —
 // resolving under `tmpDir` — and every other case, including one that resolves anywhere inside the real
 // home directory and one that resolves outside the home directory entirely (which is not proof of
