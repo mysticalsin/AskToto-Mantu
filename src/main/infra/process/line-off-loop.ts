@@ -400,7 +400,9 @@ async function callBatch(op: 'json' | 'clone', values: readonly unknown[]): Prom
   const id = ++nextId
   const packed = await packArray(values)
   const ab = await ownedArrayBuffer(packed)
+  noteTurn('')
   const returned = await enqueue(op, ab, id)
+  noteTurn('unpack')
   return unpackArray(returned.buf as ArrayBuffer, values.length)
 }
 

@@ -1,5 +1,4 @@
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
-import { setImmediate } from 'node:timers'
 import { structuredCloneValuesOffLoop } from './line-off-loop'
 import { flatPieces, noteTurn, yieldForTurn } from '../storage/utf8-off-loop'
 import type { MeetingSpeechOperation } from './meeting-speech-protocol'
@@ -219,7 +218,7 @@ export async function estimatedBytesOffLoop(
     if (++batch === 4) {
       batch = 0
       noteTurn('ey')
-      await new Promise<void>((resolve) => setImmediate(resolve))
+      await yieldForTurn(true)
     }
   }
   return state.size

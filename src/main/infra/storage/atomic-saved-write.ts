@@ -358,7 +358,9 @@ async function writePartsOffLoop(handle: FileHandle, parts: readonly Buffer[]): 
   for (const part of parts) {
     let written = 0
     while (written < part.length) {
+      noteTurn('')
       const { bytesWritten } = await handle.write(part, written, part.length - written, position + written)
+      noteTurn('write')
       if (bytesWritten <= 0) throw new Error('Saved write made no progress.')
       written += bytesWritten
     }
@@ -372,6 +374,7 @@ async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<voi
   // A short note stays one writeFile. Receipt and replacement tests admit the rename
   // against that call. A whole meeting is larger than one turn, so it returns between slices.
   if (data.length <= 64 * 1024) {
+    noteTurn('')
     await handle.writeFile(data)
     return
   }
@@ -382,7 +385,9 @@ async function writeBufferOffLoop(handle: FileHandle, data: Buffer): Promise<voi
     const piece = data.subarray(offset, end)
     let written = 0
     while (written < piece.length) {
+      noteTurn('')
       const { bytesWritten } = await handle.write(piece, written, piece.length - written, offset + written)
+      noteTurn('write')
       if (bytesWritten <= 0) throw new Error('Saved write made no progress.')
       written += bytesWritten
     }

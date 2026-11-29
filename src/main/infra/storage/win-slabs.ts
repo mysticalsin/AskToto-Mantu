@@ -6,9 +6,8 @@ const SLAB = 64 * 1024
 const MARKER = Buffer.from('ATKENC2\n')
 
 function turn(): Promise<void> {
-  return new Promise((resolve) => {
-    setImmediate(resolve)
-  })
+  const pause = (globalThis as { __metisPause?: (force?: boolean) => Promise<void> }).__metisPause
+  return pause ? pause(true) : new Promise((resolve) => setImmediate(resolve))
 }
 
 export function slabParts(value: unknown): readonly Buffer[] | undefined {

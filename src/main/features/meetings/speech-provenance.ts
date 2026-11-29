@@ -8,7 +8,6 @@ import {
   formatTranscriptWithClocksOffLoop,
   sanitizeSpeakerName
 } from './transcript-format'
-
 export type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 
 const PRIVATE_BEGIN = '<!-- metis-speech-provenance:v1 -->'
@@ -27,7 +26,6 @@ function trustedLimits(limits: SpeechProvenanceLimits): void {
   const keys = ['maxRecords', 'maxWords', 'maxFieldBytes', 'maxRecordBytes', 'maxPayloadBytes'] as const
   if (!limits || keys.some((key) => !Number.isSafeInteger(limits[key]) || limits[key] <= 0)) refuse()
 }
-
 function preflight(value: unknown, limits: SpeechProvenanceLimits, depth = 0, nodes = { count: 0, bytes: 0 }): void {
   const charge = (size: number): void => {
     nodes.bytes += size
@@ -116,11 +114,9 @@ function canonicalLines(input: unknown, limits: SpeechProvenanceLimits): Transcr
   for (const raw of input as unknown[]) acceptCanonicalLine(state, raw, limits)
   return state.out
 }
-
 function yieldNow(): Promise<void> {
   return yieldForTurn()
 }
-
 const LOOP_CHUNK = 8_192
 
 function textSliceEnd(text: string, start: number): number {
@@ -179,6 +175,7 @@ async function utf8BytesRange(text: string, start: number, end: number): Promise
 }
 
 async function stripCarriageReturns(text: string): Promise<string> {
+  noteTurn('cr')
   if (includesRemembered(text, '\r') === false) return text
   for (let index = 0; index < text.length; ) {
     const end = textSliceEnd(text, index)
@@ -316,6 +313,7 @@ export async function encodeSpeechTranscriptOffLoop(
     const formatted = await formatTranscriptWithClocksOffLoop(lines, clocks)
     noteTurn('escape')
     const transcript = await stripCarriageReturns(escapeSpeechMarkers(formatted))
+    noteTurn('ser')
     const serialized: string[] = []
     for (let index = 0; index < lines.length; index += lineOffLoopBatch) {
       const jsons = await safeJsonValuesOffLoop(lines.slice(index, index + lineOffLoopBatch))
@@ -714,7 +712,9 @@ export async function decodeMeetingSpeechOffLoop(
     while (payloadEnd > payloadStart && (pieceSpan(located.normalized, payloadEnd - 1, payloadEnd)?.charCodeAt(0) ?? located.normalized.charCodeAt(payloadEnd - 1)) <= 32) payloadEnd--
     if ((await utf8BytesRange(located.normalized, payloadStart, payloadEnd)) > limits.maxPayloadBytes) return unavailable
     await yieldNow()
+    noteTurn('parse')
     const payload = (await parsePiecesPayload(located.normalized, payloadStart, payloadEnd)) ?? (await parseSpeechPayloadOffLoop(located.normalized, payloadStart))
+    noteTurn('')
     if (
       Object.keys(payload).sort().join(',') !== 'clocks,lines,transcriptSha256,version' ||
       payload.version !== 1 ||

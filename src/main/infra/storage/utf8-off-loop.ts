@@ -11,10 +11,10 @@ let labelAt = 0
 let spins = 0
 let turnLabel = ''
 function rememberStall(spent: number): void {
-  const stalls = (globalThis as { __metisStalls?: { ms: number; at: string }[] }).__metisStalls
-  if (!stalls || spent < 12 || spent > 80) return
-  const row = { ms: Math.round(spent * 10) / 10, at: turnLabel }
-  if (stalls.length < 4) return void stalls.push(row)
+  const stalls = (globalThis as { __metisStalls?: { ms: number; at: string; t0: number }[] }).__metisStalls
+  if (!stalls || spent < 8 || spent > 120 || turnLabel.length === 0) return
+  const row = { ms: Math.round(spent * 10) / 10, at: turnLabel, t0: labelAt }
+  if (stalls.length < 16) return void stalls.push(row)
   let slot = 0
   for (let index = 1; index < stalls.length; index++) if (stalls[index].ms < stalls[slot].ms) slot = index
   if (row.ms > stalls[slot].ms) stalls[slot] = row
@@ -25,10 +25,10 @@ export function noteTurn(label: string): void {
   turnLabel = label
   labelAt = label.length === 0 ? 0 : now
 }
-export function yieldForTurn(): Promise<void> {
+export function yieldForTurn(force = false): Promise<void> {
   const now = performance.now()
   if (sliceAt === 0) sliceAt = now
-  const due = process.platform === 'win32' && ++spins >= 16
+  const due = force || (process.platform === 'win32' && ++spins >= 16)
   if (!due && now - sliceAt < TURN_BUDGET_MS) return spun
   spins = 0
   if (labelAt !== 0) rememberStall(now - labelAt)
@@ -36,16 +36,17 @@ export function yieldForTurn(): Promise<void> {
   labelAt = 0
   return new Promise((resolve) =>
     setImmediate(() => {
-      sliceAt = labelAt = performance.now()
+      sliceAt = performance.now()
+      labelAt = turnLabel.length === 0 ? 0 : sliceAt
       resolve()
     })
   )
 }
-
+export function openTurn(): { at: string; t0: number } | undefined { return labelAt === 0 || turnLabel.length === 0 ? undefined : { at: turnLabel, t0: labelAt } }
+;(globalThis as { __metisPause?: (force?: boolean) => Promise<void> }).__metisPause = yieldForTurn
 function yieldNow(): Promise<void> {
   return yieldForTurn()
 }
-
 interface Remembered {
   pieces: readonly string[]
   offsets: number[]

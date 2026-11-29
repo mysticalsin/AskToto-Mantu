@@ -34,6 +34,7 @@ import {
   recapBodyOf,
   recapEditedAfterWrite
 } from './features/meetings/meeting-markers'
+import { noteTurn } from './infra/storage/utf8-off-loop'
 import { storageAt } from './infra/storage/meetings-storage'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { writeWithAdmission } from './infra/storage/write-with-admission'
@@ -221,7 +222,9 @@ export async function recallRead(
   const text = speech.publicMarkdown
   if (!text) return { ok: false, error: 'Meeting file could not be decrypted on this device.' }
 
+  noteTurn('fm')
   const fm = frontmatter(text)
+  noteTurn('')
   if (!isMeetingDocumentType(fm.type)) {
     return { ok: false, error: 'This does not look like a meeting file.' }
   }
@@ -249,12 +252,14 @@ export async function recallRead(
     return { ok: false, error: 'Meeting text could not be projected safely.' }
   }
   let recap = ''
+  noteTurn('re')
   const startMatch = recapText.match(/^## Notes & follow-ups[\r\n]+/m)
   if (startMatch) {
     const afterStart = recapText.slice(startMatch.index! + startMatch[0].length)
     const endIdx = recapSectionEndIndex(afterStart, fm.type)
     recap = (endIdx === -1 ? afterStart : afterStart.slice(0, endIdx)).trim()
   }
+  noteTurn('')
 
   const lines = speech.status === 'valid' ? speech.lines : readLegacyTranscript(text, startedAt)
 

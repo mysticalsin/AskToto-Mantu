@@ -31,7 +31,7 @@ import { processMeetingSpeechRequestOffLoop } from './meeting-speech-worker'
 import { warmLineOffLoop } from './infra/process/line-off-loop'
 import { allocUnsafeOffLoop, warmAllocOffLoop } from './infra/storage/alloc-off-loop'
 import { slabBuffer } from './infra/storage/win-slabs'
-import { byteLengthRange, findInPieces, forgetAllText, includesText } from './infra/storage/utf8-off-loop'
+import { byteLengthRange, findInPieces, forgetAllText, includesText, openTurn } from './infra/storage/utf8-off-loop'
 import { decodeSavedMeetingAsync, saveMeeting, saveDraftTranscript } from './transcripts'
 import { recallRead } from './recall'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -252,6 +252,29 @@ interface ApplicationTurns {
   maxGcMs: number
   maxWallMs: number
   gapsMs: number[]
+  gapOwners: string[]
+}
+
+function gapOwner(
+  start: number,
+  end: number,
+  open: { at: string; t0: number } | undefined,
+  stalls: { ms: number; at: string; t0?: number }[]
+): string {
+  const wall = end - start
+  const candidates: { at: string; ms: number; t0: number }[] = []
+  for (const span of stalls) if (typeof span.t0 === 'number') candidates.push({ at: span.at, ms: span.ms, t0: span.t0 })
+  if (open) candidates.push({ at: open.at, ms: end - open.t0, t0: open.t0 })
+  let best: { at: string; ms: number; delta: number } | undefined
+  for (const span of candidates) {
+    const overlap = Math.min(span.t0 + span.ms, end) - Math.max(span.t0, start)
+    if (overlap <= 0) continue
+    const delta = Math.abs(span.ms - wall)
+    if (!best || delta < best.delta) best = { at: span.at, ms: Math.round(span.ms * 10) / 10, delta }
+  }
+  if (!best) return 'none'
+  const name = best.at.length === 0 ? '(empty)' : best.at
+  return `${best.delta <= 3 ? '' : 'near:'}${name}=${best.ms}`
 }
 
 /**
@@ -260,7 +283,7 @@ interface ApplicationTurns {
  * collections. A recorded gap keeps only the time that does not overlap a GC entry.
  */
 function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
-  const gaps: { start: number; end: number }[] = []
+  const gaps: { start: number; end: number; openAt: string; openT0: number }[] = []
   const gcEntries: { startTime: number; duration: number }[] = []
   let unstoredMax = 0
   let watching = true
@@ -275,7 +298,8 @@ function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
     setImmediate(() => {
       const end = performance.now()
       const wall = end - start
-      if (wall > 8) gaps.push({ start, end })
+      const open = openTurn()
+      if (wall > 8) gaps.push({ start, end, openAt: open?.at ?? '', openT0: open?.t0 ?? 0 })
       else if (wall > unstoredMax) unstoredMax = wall
       if (watching) arm()
     })
@@ -321,11 +345,16 @@ function watchApplicationTurns(): { stop: () => Promise<ApplicationTurns> } {
       // One gap may be this case's first commit of multi-megabyte pages. Steady state
       // is every other gap. When nothing exceeds 15ms, steady state is the longest gap.
       const steadyApplicationMs = maxApplicationMs > 15 ? secondMs : maxApplicationMs
-      const gapsMs = ranked
-        .filter((value) => value > 12)
-        .slice(0, 8)
-        .map((value) => Math.round(value * 10) / 10)
-      result = { maxApplicationMs, steadyApplicationMs, maxGcMs, maxWallMs, gapsMs }
+      const stalls = (globalThis as { __metisStalls?: { ms: number; at: string; t0?: number }[] }).__metisStalls ?? []
+      const paired = applications.map((ms, index) => ({ ms, gap: gaps[index] }))
+      paired.sort((left, right) => right.ms - left.ms)
+      const largest = paired.filter((item) => item.ms > 12).slice(0, 8)
+      const gapsMs = largest.map((item) => Math.round(item.ms * 10) / 10)
+      const gapOwners = largest.map((item) => {
+        const open = item.gap.openAt.length === 0 ? undefined : { at: item.gap.openAt, t0: item.gap.openT0 }
+        return `${Math.round(item.ms * 10) / 10}:${gapOwner(item.gap.start, item.gap.end, open, stalls)}`
+      })
+      result = { maxApplicationMs, steadyApplicationMs, maxGcMs, maxWallMs, gapsMs, gapOwners }
       return result
     }
   }
@@ -594,6 +623,7 @@ if (budgetChild) describe('actual declared speech persistence resource measureme
         eventLoopMaxMs: applicationTurns.maxApplicationMs,
         eventLoopSteadyMs: applicationTurns.steadyApplicationMs,
         eventLoopGapsMs: applicationTurns.gapsMs,
+        eventLoopOwners: applicationTurns.gapOwners,
         eventLoopWallMaxMs: applicationTurns.maxWallMs,
         eventLoopGcMaxMs: applicationTurns.maxGcMs,
         eventLoopP99Ms: delay.percentile(99) / 1e6,
