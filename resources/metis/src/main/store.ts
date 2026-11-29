@@ -225,9 +225,7 @@ export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
 /** Providers whose key currently comes from an environment variable — for those, in-app 'Remove' is a
  *  no-op (the env still resolves), so the UI shows a 'set via environment variable' chip instead. */
 export function getEnvKeyProviders(): string[] {
-  const ids: string[] = PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
-  if ((process.env.SONIOX_API_KEY || '').trim()) ids.push('soniox')
-  return ids
+  return PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
 }
 
 // Sensitive user data (context docs = pasted reference material, profile = resume/JD/notes) lives in
@@ -443,15 +441,16 @@ function serializeUserRaw(obj: Record<string, unknown>): Buffer {
 }
 
 /** Boot step: index.ts awaits this first thing in whenReady, before any window or IPC handler can save. */
-export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof migrateSettingsFile>[0]>) =>
-  migrateSettingsFile({
+export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof migrateSettingsFile>[0]>) => {
+  try { clearSonioxApiKey() } catch { /* a locked leftover speech-key file must not block migration */ }
+  return migrateSettingsFile({
     path: settingsPath(),
     ...settingsCodec(tryParseSettingsBuffer, [ENC_MARKER_V1, ENC_MARKER_V2], serializeUserRaw),
     log: mainLog,
     onWritten: () => (_settingsCache = null),
     ...tuning
   })
-
+}
 // ─── Settings memoisation ────────────────────────────────────────────────────────
 // getSettings() is called on every IPC handler and every /ask. The full parse path includes an AES
 // decrypt of settings.json + JSON parse + Zod validation — expensive at conversation pace.
@@ -613,6 +612,7 @@ export function getSettings(): Settings {
   // Layering: DEFAULT < managed (org policy, live) < user overrides.
   const managed = validatedManaged()
   applyOverlayMigrations(managed)
+  if (managed.cloudSttProvider === 'soniox') managed.cloudSttProvider = 'unconfigured'
   const base = { ...DEFAULT_SETTINGS, ...managed }
   // null = settings.json is there but could not be read right now (see readUserRaw). Serve DEFAULT+managed
   // so the app still starts and every IPC handler still answers, but never memoise that snapshot below:
@@ -626,6 +626,7 @@ export function getSettings(): Settings {
   // through validKeysOnly() above, via validatedManaged(), so it can't carry a stale provider through.)
   // Any saved key file for that provider is left untouched on disk; it's simply never surfaced again.
   if (raw.provider === 'together' || raw.provider === 'fireworks') raw.provider = DEFAULT_SETTINGS.provider
+  if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
   // DeepSeek's 'deepseek-chat'/'deepseek-reasoner', discontinued 2026-07-24). A persisted per-provider
   // model override beats every registry default in resolveModelTier, so without this a user who once
@@ -797,6 +798,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
   const next = stampSettingsVersion(prev, { ...prev, ...allowed })
+  if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
   const managed = validatedManaged()
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
   const previousCompleted = isSettingsSetupComplete(prev, managed)
@@ -1246,8 +1248,6 @@ export function clearDustRefreshToken(): boolean {
 export function hasKeysMap(): Record<string, boolean> {
   const m: Record<string, boolean> = {}
   for (const p of PROVIDER_IDS) m[p] = hasApiKey(p)
-  // Synthetic: Soniox is STT-only (not a ProviderId). Surfaced so Settings → Speech can show seated state.
-  m.soniox = hasSonioxApiKey()
   return m
 }
 
@@ -1324,15 +1324,4 @@ export function getSonioxApiKeyStored(): string {
   }
   _sonioxKeyCache = key
   return key
-}
-
-/** Seated Soniox key from Settings, or SONIOX_API_KEY env. Env wins (same honesty as getApiKey). */
-export function getSonioxApiKey(): string {
-  const env = (process.env.SONIOX_API_KEY || '').trim()
-  if (env) return env
-  return getSonioxApiKeyStored()
-}
-
-export function hasSonioxApiKey(): boolean {
-  return getSonioxApiKey().length > 0
 }

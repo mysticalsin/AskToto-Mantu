@@ -1,8 +1,8 @@
 /**
  * Live WebSocket STT session (Métis 1.9.1 enterprise-live).
  *
- * Opens authorized Nova-3 (AI Gateway) and/or Soniox WS using adapter URL/start builders +
- * credentials from the main-side keystore/env. Streams PCM16 frames; normalizes finals and maps
+ * Opens authorized Nova-3 (AI Gateway) using adapter URL builders and credentials from the
+ * main-side keystore/env. Streams PCM16 frames; normalizes finals and maps
  * them to Listen lines (mic profile / remote diarization clusters).
  *
  * CLOUD_ONLY callers must not fall back to local Whisper/Parakeet when this fails — surface the
@@ -12,8 +12,6 @@ import WebSocket from 'ws'
 import {
   buildNova3GatewayWsUrl,
   normalizeNova3ResultsMessage,
-  normalizeSonioxMessage,
-  sonioxStartMessage,
   type CloudSttScope
 } from './adapter'
 import {
@@ -46,7 +44,6 @@ export type CloudSttLiveStartOpts = {
   cloudflareBaseUrl?: string | null
   cloudflareAccountId?: string | null
   gatewayId?: string | null
-  sonioxApiKey?: string | null
   /** Trusted enterprise profile flag: a managed profile never opens the direct Cloudflare token path. */
   managedProfile?: boolean
   /** Managed host policy; null/undefined preserves the un-managed no-policy behavior. */
@@ -161,8 +158,7 @@ export class CloudSttLiveSession {
       cloudflareToken: this.opts.cloudflareToken,
       cloudflareBaseUrl: this.opts.cloudflareBaseUrl,
       cloudflareAccountId: this.opts.cloudflareAccountId,
-      gatewayId: this.opts.gatewayId,
-      sonioxApiKey: this.opts.sonioxApiKey
+      gatewayId: this.opts.gatewayId
     })
     if (!resolved.ok) {
       return { ok: false, error: resolved.error, code: resolved.code }
@@ -313,10 +309,9 @@ export class CloudSttLiveSession {
   }
 
   /**
-   * Stop accepting PCM, ask the provider to flush its tail, and only then close sockets.
-   * Soniox documents an empty final frame plus `finished:true`; Deepgram/Nova documents
-   * `CloseStream` followed by its final response and connection close. A bounded timeout
-   * prevents a broken provider connection from keeping capture shutdown alive indefinitely.
+   * Stop accepting PCM, ask Nova to flush its tail, and only then close sockets.
+   * Deepgram/Nova documents CloseStream followed by its final response and connection close.
+   * A bounded timeout prevents a broken provider connection from keeping shutdown alive.
    */
   closeGracefully(timeoutMs = 5_000): Promise<CloudSttLiveStopResult> {
     if (this.closed) return Promise.resolve({ timedOut: this.outboundQueueOverflow })
@@ -356,8 +351,7 @@ export class CloudSttLiveSession {
     for (const track of tracks) {
       if (track.ws.readyState === this.Ws.OPEN) {
         try {
-          if (this.creds?.provider === 'soniox') track.ws.send('')
-          else track.ws.send(JSON.stringify({ type: 'CloseStream' }))
+          track.ws.send(JSON.stringify({ type: 'CloseStream' }))
         } catch {
           // Sending the protocol end-frame failed, so a bare transport close cannot honestly certify
           // that the final provider transcript was delivered.
@@ -389,38 +383,25 @@ export class CloudSttLiveSession {
     const creds = this.creds
     if (!creds) throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
 
-    if (creds.provider === 'cloudflare-nova3') {
-      const url = buildNova3GatewayWsUrl({
-        accountId: creds.accountId,
-        gatewayId: creds.gatewayId,
-        asrLanguage: this.opts.asrLanguage,
-        pinnedLang: this.opts.pinnedLang,
-        diarize,
-        interimResults: true,
-        encoding: 'linear16',
-        sampleRate: 16000
-      })
-      if (!url) throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
-      this.assertEgressAllowed(url)
-      const ws = new this.Ws(url, {
-        // gateway.ai.cloudflare.com reserves Authorization for an upstream provider credential. This
-        // Workers AI socket is authenticated to AI Gateway itself, so use its dedicated header.
-        headers: { 'cf-aig-authorization': `Bearer ${creds.token}` }
-      })
-      await this.attachWs(channel, ws, diarize, 'nova')
-      this.flushOpenTrack(channel)
-      return
-    }
-
-    this.assertEgressAllowed(creds.wsUrl)
-    const ws = new this.Ws(creds.wsUrl)
-    await this.attachWs(channel, ws, diarize, 'soniox', () => {
-      ws.send(sonioxStartMessage(creds.apiKey, {
-        asrLanguage: this.opts.asrLanguage,
-        pinnedLang: this.opts.pinnedLang,
-        enableSpeakerDiarization: diarize
-      }))
+    if (creds.provider !== 'cloudflare-nova3') throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
+    const url = buildNova3GatewayWsUrl({
+      accountId: creds.accountId,
+      gatewayId: creds.gatewayId,
+      asrLanguage: this.opts.asrLanguage,
+      pinnedLang: this.opts.pinnedLang,
+      diarize,
+      interimResults: true,
+      encoding: 'linear16',
+      sampleRate: 16000
     })
+    if (!url) throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
+    this.assertEgressAllowed(url)
+    const ws = new this.Ws(url, {
+      // gateway.ai.cloudflare.com reserves Authorization for an upstream provider credential. This
+      // Workers AI socket is authenticated to AI Gateway itself, so use its dedicated header.
+      headers: { 'cf-aig-authorization': `Bearer ${creds.token}` }
+    })
+    await this.attachWs(channel, ws, diarize, 'nova')
     this.flushOpenTrack(channel)
   }
 
@@ -439,7 +420,7 @@ export class CloudSttLiveSession {
     channel: CloudSttLineSpeaker,
     ws: WebSocket,
     diarize: boolean,
-    kind: 'nova' | 'soniox',
+    kind: 'nova',
     beforeReady?: () => void
   ): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -486,7 +467,7 @@ export class CloudSttLiveSession {
       })
 
       ws.on('message', (data: WebSocket.RawData) => {
-        void this.onMessage(channel, kind, data)
+        void this.onMessage(channel, data)
       })
 
       ws.once('error', (err: Error) => {
@@ -576,7 +557,7 @@ export class CloudSttLiveSession {
     }
   }
 
-  private onMessage(channel: CloudSttLineSpeaker, kind: 'nova' | 'soniox', data: WebSocket.RawData): void {
+  private onMessage(channel: CloudSttLineSpeaker, data: WebSocket.RawData): void {
     if (this.closed) return
     const text =
       typeof data === 'string'
@@ -597,28 +578,7 @@ export class CloudSttLiveSession {
     const seq = ++this.msgSeq
     const scope = this.scope(channel)
     try {
-      if (kind === 'nova') {
-        const norm = normalizeNova3ResultsMessage(parsed as Parameters<typeof normalizeNova3ResultsMessage>[0], {
-          scope,
-          messageSequence: seq
-        })
-        if (norm.interimText || norm.finals.length) this.firstPartial.textSeen()
-        if (norm.interimText) this.handlers.onInterim?.(channel, norm.interimText)
-        for (const line of mapCloudFinalsToLines(norm.finals, channel, {
-          profile: this.opts.profile
-        })) {
-          this.handlers.onFinal(line)
-        }
-        // Deepgram's CloseStream response ends with completion Metadata followed by close. A final Results
-        // message can belong to an earlier utterance, so only the Metadata proves the provider flushed the
-        // stream; the close handler resolves the track after that proof arrives.
-        if (this.closing && novaTerminalEvidence(parsed)) {
-          const track = this.tracks.get(channel)
-          if (track) track.terminalReceived = true
-        }
-        return
-      }
-      const norm = normalizeSonioxMessage(parsed as Parameters<typeof normalizeSonioxMessage>[0], {
+      const norm = normalizeNova3ResultsMessage(parsed as Parameters<typeof normalizeNova3ResultsMessage>[0], {
         scope,
         messageSequence: seq
       })
@@ -629,17 +589,14 @@ export class CloudSttLiveSession {
       })) {
         this.handlers.onFinal(line)
       }
-      if (this.closing && norm.finished) {
+      // Deepgram's CloseStream response ends with completion Metadata followed by close. A final Results
+      // message can belong to an earlier utterance, so only the Metadata proves the provider flushed the
+      // stream; the close handler resolves the track after that proof arrives.
+      if (this.closing && novaTerminalEvidence(parsed)) {
         const track = this.tracks.get(channel)
-        if (track) {
-          track.terminalReceived = true
-          try {
-            track.ws.close()
-          } catch {
-            /* ignore */
-          }
-        }
+        if (track) track.terminalReceived = true
       }
+      return
     } catch (e) {
       mainLog.warn('[cloud-stt] normalize skipped', e instanceof Error ? e.message : e)
       // A provider error frame during the end-of-stream handshake is not a clean terminal response.

@@ -57,7 +57,7 @@
     "src/main/cli.ts": 1649,
     "src/main/import-jobs.ts": 999,
     "src/main/index.ts": 9233,
-    "src/main/store.ts": 1357,
+    "src/main/store.ts": 1327,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 2381,
     "src/renderer/src/components/Bar.tsx": 941,
@@ -68,7 +68,7 @@
     "src/renderer/src/components/Review.tsx": 1742,
     "src/renderer/src/features/settings/AiSection.tsx": 1313,
     "src/renderer/src/features/settings/DustSetup.tsx": 865,
-    "src/shared/ipc.ts": 2062
+    "src/shared/ipc.ts": 2060
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
@@ -340,7 +340,7 @@
     "src/shared/sso-onboarding.profile-name.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 95
+    "src/main/index.ts": 93
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,

@@ -52,7 +52,8 @@ describe('first partial seam in the live session', () => {
     const sendAt = liveSessionSrc.indexOf('track.ws.send(pcm)')
     expect(sendAt).toBeGreaterThan(-1)
     expect(liveSessionSrc.indexOf('this.firstPartial.audioSent()', sendAt)).toBeGreaterThan(sendAt)
-    expect(liveSessionSrc.match(/this\.firstPartial\.textSeen\(\)/g)).toHaveLength(2)
+    expect(liveSessionSrc.match(/this\.firstPartial\.textSeen\(\)/g)).toHaveLength(1)
+    expect(liveSessionSrc).toMatch(/normalizeNova3ResultsMessage[\s\S]*this\.firstPartial\.textSeen\(\)/)
   })
 })
 

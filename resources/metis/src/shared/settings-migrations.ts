@@ -21,7 +21,7 @@
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 5
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 6
 
 export interface SettingsMigration {
   readonly id: string
@@ -60,6 +60,12 @@ function teamsNoticeDefaultOn(raw: Readonly<Record<string, unknown>>): Record<st
   const next = { ...raw }
   delete next.teamsChatNotice
   return next
+}
+
+/** Exact stored id this build no longer starts. Any other value, including a near miss, is left untouched. */
+function dropRetiredSonioxProvider(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (raw.cloudSttProvider !== 'soniox') return { ...raw }
+  return { ...raw, cloudSttProvider: 'unconfigured' }
 }
 
 export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
@@ -102,7 +108,10 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     to: 5,
     up: teamsNoticeDefaultOn,
     removes: ['teamsChatNotice']
-  }
+  },
+  // Exact cloudSttProvider `soniox` becomes unconfigured. The key stays so rollback can still read the file.
+  // Versions 4 and 5 are the participant drop and the Teams notice default. This step is 5 to 6.
+  { id: 'drop-retired-soniox-provider', from: 5, to: 6, up: dropRetiredSonioxProvider }
 ]
 
 export type SettingsMigrationPlan =

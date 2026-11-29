@@ -2,7 +2,7 @@
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { mayDispatchCompanionAsrHost } from './asr-companion-host'
 import { detectLanguages } from '@shared/lang-id'
-import { resolveNova3LanguageQueryPinned, resolveSonioxLanguageConfigPinned } from '@shared/cloud-stt-language'
+import { resolveNova3LanguageQueryPinned } from '@shared/cloud-stt-language'
 import { isWindows } from './keys'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
 import {
@@ -65,7 +65,6 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const cloudSttSonioxLangRef = getHost().cloudSttSonioxLangRef
   const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudCaptureIdRef = getHost().cloudCaptureIdRef
@@ -192,9 +191,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
                     }
                 : recognizerStatusFor(engineRef.current, null, asrLanguageRef.current, next.pinnedLang)
           }))
-          // Sticky + mid-meeting switch for cloud Nova/Soniox path (applies when WS attaches).
+          // Sticky + mid-meeting switch for the cloud Nova path (applies when the socket attaches).
           cloudSttNovaLangRef.current = resolveNova3LanguageQueryPinned(asrLanguageRef.current, next.pinnedLang)
-          cloudSttSonioxLangRef.current = resolveSonioxLanguageConfigPinned(asrLanguageRef.current, next.pinnedLang)
           if (engineRef.current === 'cloud') {
             const cloudCaptureId = cloudCaptureIdRef.current ?? undefined
             void window.toto.cloudSttUpdateLang(asrLanguageRef.current, next.pinnedLang, cloudCaptureId).catch(() => {})
@@ -216,7 +214,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
 
   const pump = (): void => {
     if (engineRef.current === 'cloud') {
-      // Live cloud WS: drain capture queue into main-side Nova/Soniox PCM stream (no local decode).
+      // Live cloud WS: drain capture queue into the main-side Nova PCM stream (no local decode).
       // Parked admitted windows are the tail of the same capture order, so they join before the walk.
       syncAdmittedEpoch(queue, sessionEpochRef.current)
       if (readyNow()) drainAdmittedOverflow(queue.current, admittedOverflow(queue))
@@ -443,7 +441,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       // audible mic frame clears the no-speech cue. Neither path runs per render quantum.
       if (sp === 'you' && frameIsAudible(audio)) markMicSpeechAdmitted()
       // Cloud STT: pump() does not locally decode, but sticky language still needs the same
-      // whisper/parakeet probe cadence so Nova/Soniox refs pin + follow mid-meeting switches
+      // whisper/parakeet probe cadence so the Nova ref pins and follows mid-meeting switches
       // before / when the live WS attaches.
       // Cloud pump() does not decode locally. The companion gate still refuses this call: a cloud
       // session's probe result is discarded unless the engine is Whisper, so it must not spawn Parakeet.

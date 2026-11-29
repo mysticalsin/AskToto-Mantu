@@ -201,8 +201,7 @@ export function micSpeakerLabel(
 /**
  * Map a cloud diarization cluster id to a session label ("Speaker N").
  * Provider ids are opaque clusters, not people — never invent a confirmed name here.
- * Numeric ids are shown 1-based (Deepgram 0 → Speaker 1; Soniox 1 → Speaker 2) so 0- and
- * 1-based providers never collide when both appear in one meeting timeline.
+ * Numeric ids are shown 1-based (a provider cluster of 0 is Speaker 1).
  */
 export function sessionLabelFromCloudCluster(cluster: string | null | undefined): string {
   const raw = (cluster ?? '').trim()

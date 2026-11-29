@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { BROKERED_STT_PROVIDER_IDS, DIRECT_STT_PROVIDER_IDS } from './contracts/stt-provider'
+import { BROKERED_STT_PROVIDER_IDS, DIRECT_STT_PROVIDER_IDS, RETIRED_STT_PROVIDER_IDS } from './contracts/stt-provider'
 import { defineSettingsFeature } from './settings-feature-module'
 
 /** Independent transport selector. Legacy settings keep using today's existing speech facade. */
@@ -61,7 +61,9 @@ export const CloudSpeechSettingsSchema = z.object({
     })
     .default({ managed: false, inferenceMode: 'legacy', summaryOnly: false }),
   /** Existing provider selection remains in place for legacy cloud speech. */
-  cloudSttProvider: z.enum([...DIRECT_STT_PROVIDER_IDS, 'unconfigured']).default('unconfigured'),
+  cloudSttProvider: z
+    .enum([...DIRECT_STT_PROVIDER_IDS, ...RETIRED_STT_PROVIDER_IDS, 'unconfigured'])
+    .default('unconfigured'),
   /** A finite load union preserves refusal without retaining arbitrary malformed user data. */
   brokerSpeech: BrokerSpeechSettingsLoadSchema,
   /** A meeting continued on the on-device backup because cloud speech failed (LS-2). Same checkable-in-Settings contract as `asrLastFallbackAt`. */
