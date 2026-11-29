@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import type { LicenseGateVerdict } from '@shared/ipc'
 
 // License enforcement master switch lives in App as LICENSE_ENFORCEMENT. While it is off, every copy is
-// treated as valid and the activation gate never renders, including a managed-config that sets
-// licenseGateEnabled. Flipping that constant alone ships a brick: Settings LICENSE_UI_ENABLED gates the
+// treated as valid and the activation gate never renders. A managed-config licenseGateEnabled is inert
+// while this switch is off. Flipping that constant alone ships a brick: Settings LICENSE_UI_ENABLED gates the
 // only activation form, and main's 12h heartbeat is gated on licenseValid. Both switches move together.
 
 export function useLicenseGate(
