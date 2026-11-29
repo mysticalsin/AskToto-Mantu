@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { FIRST_PARTIAL_SAMPLES } from '@shared/asr-latency'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 
 const SR = 16_000
@@ -8,12 +9,12 @@ interface Proc {
   port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage: ReturnType<typeof vi.fn> }
 }
 
-function instantiate(processorOptions: Record<string, unknown> = {}): Proc {
+function instantiate(processorOptions: Record<string, unknown> = {}, source = WHISPER_WORKLET_SRC): Proc {
   let ctor: (new (options?: unknown) => unknown) | null = null
   class FakeAudioWorkletProcessor {
     port = { onmessage: null as ((event: { data: unknown }) => void) | null, postMessage: vi.fn() }
   }
-  new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', WHISPER_WORKLET_SRC)(
+  new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', source)(
     FakeAudioWorkletProcessor,
     (_name: string, klass: new (options?: unknown) => unknown) => {
       ctor = klass
@@ -256,5 +257,45 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
     let peak = 0
     for (const chunk of chunks) for (const sample of chunk) peak = Math.max(peak, Math.abs(sample))
     expect(peak).toBeGreaterThanOrEqual(0.1)
+  })
+})
+
+describe('noisy-bed partial re-check', () => {
+  const callsOf = (): number => Number((globalThis as { __speechLikeCalls?: number }).__speechLikeCalls ?? 0)
+
+  function counted(): Proc {
+    ;(globalThis as { __speechLikeCalls?: number }).__speechLikeCalls = 0
+    const needle = 'if (!isSpeechLikeWindow(this.buf, n)) return false'
+    const source = WHISPER_WORKLET_SRC.replace(
+      needle,
+      `globalThis.__speechLikeCalls = (globalThis.__speechLikeCalls || 0) + 1; ${needle}`
+    )
+    return instantiate({}, source)
+  }
+
+  function audioPosts(proc: Proc): Array<{ audio: Float32Array; partial?: boolean }> {
+    return proc.port.postMessage.mock.calls
+      .map(([message]) => message as { audio?: Float32Array; partial?: boolean })
+      .filter((message): message is { audio: Float32Array; partial?: boolean } => message.audio instanceof Float32Array)
+  }
+
+  it('rechecks a steady bed at most once per 800 new samples and keeps the same emitted windows', () => {
+    expect(WHISPER_WORKLET_SRC).toContain('const PARTIAL_RECHECK_SAMPLES = 800')
+    const bed = lcg(2, 0.02)
+    const proc = counted()
+    feed(proc, bed)
+    const after = bed.length - FIRST_PARTIAL_SAMPLES
+    const cap = 1 + Math.floor(after / 800)
+    expect(callsOf()).toBeGreaterThan(0)
+    expect(callsOf()).toBeLessThanOrEqual(cap)
+    expect(audioPosts(proc)).toEqual([])
+
+    const speech = signal(0.7, [])
+    const voiced = instantiate()
+    feed(voiced, speech)
+    const partials = audioPosts(voiced).filter((message) => message.partial === true)
+    expect(partials).toHaveLength(1)
+    expect(partials[0].audio.length).toBe(FIRST_PARTIAL_SAMPLES)
+    expect(partials[0].audio[100]).toBeCloseTo(speech[100], 5)
   })
 })

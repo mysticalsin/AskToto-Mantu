@@ -16,6 +16,7 @@ import {
 } from './listen-audio-channels'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { RecognizerStatus } from './listen-recognizer-status'
+import { unheldLength } from './listen-queue-policy'
 import {
   beginListenPauseEffects,
   createListenPauseController,
@@ -402,10 +403,15 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         // 2. Once the producer frontier is sealed, drain the finite queue/busy state. Healthy serial work can
         //    take longer than one decode window in aggregate, so bound *lack of progress*, not total elapsed
         //    time. Only a strict decrease in queue + in-flight work earns a fresh engine-specific interval.
-        const outstandingWork = (): number =>
-          queue.current.length +
-          Number(busy.current) +
-          (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
+        const outstandingWork = (): number => {
+          const slot = getHost().themDegradedRef
+          const queued = slot ? unheldLength(queue.current, slot) : queue.current.length
+          return (
+            queued +
+            Number(busy.current) +
+            (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
+          )
+        }
         const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current, NATIVE_STOP_DRAIN_NO_PROGRESS_MS)
         let leastOutstanding = outstandingWork()
         let lastProgressAt = Date.now()

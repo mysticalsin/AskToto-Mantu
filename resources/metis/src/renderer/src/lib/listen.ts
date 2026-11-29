@@ -522,6 +522,8 @@ export function useListen(
           isStopping: () => stoppingNow(),
           isPaused: () => pausedNow() || (pauseCtlRef.current?.hold() ?? false),
           isBrokerCapture: () => activeBrokerSpeechRef.current?.transport === 'broker-v1',
+          usesCloudFrames: () =>
+            engineRef.current === 'cloud' && activeBrokerSpeechRef.current?.transport !== 'broker-v1',
           currentEpoch: () => sessionEpochRef.current,
           startedAt: () => sessionStartedAtRef.current,
           updateCaptureTrack,
