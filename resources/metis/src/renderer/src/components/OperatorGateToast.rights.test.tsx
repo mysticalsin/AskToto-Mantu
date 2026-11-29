@@ -6,7 +6,10 @@ vi.mock('./CaptureRightRow', () => ({
   useCaptureRights: () => ({ rows: [], busyKind: null, fix: vi.fn(), helpFor: () => null }),
   CaptureRightRowView: () => null
 }))
-vi.mock('../lib/keys', () => ({ isWindows: false }))
+vi.mock('../lib/keys', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/keys')>()
+  return { ...actual, isWindows: false }
+})
 
 import { OperatorGateToast, RightsToastClose } from './OperatorGateToast'
 

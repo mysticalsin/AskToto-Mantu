@@ -1,11 +1,13 @@
 import {
   OVERLAY_ORB_COPY,
   OVERLAY_ORB_PICKER_CARDS,
+  orbCardDesc,
   overlayOrbPickerSelected,
   parseOverlayOrbStyle,
   type OverlayOrbPickerCard,
   type OverlayOrbStyle
 } from '@shared/overlay-orb'
+import { webglCanStart } from '../lib/webgl-available'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { ObsidianOrb } from './ObsidianOrb'
 
@@ -36,30 +38,41 @@ export function OverlayOrbPicker({
   onChange: (id: OverlayOrbStyle) => void
 }): JSX.Element {
   const selected = overlayOrbPickerSelected(parseOverlayOrbStyle(value))
+  const canDrawDots = webglCanStart()
   return (
     <div role="radiogroup" aria-label="Minimized bar look" className="overlay-chrome-grid overlay-chrome-grid--two">
       {OVERLAY_ORB_PICKER_CARDS.map((id) => {
         const on = selected === id
+        const dotsOff = id === 'obsidian' && !canDrawDots
+        const desc = orbCardDesc(id, canDrawDots)
         return (
           <button
             key={id}
             type="button"
             role="radio"
             aria-checked={on}
-            disabled={locked}
-            onClick={() => onChange(id)}
+            aria-label={`${OVERLAY_ORB_COPY[id].title}. ${desc}`}
+            disabled={locked || dotsOff}
+            onClick={() => {
+              if (dotsOff) return
+              onChange(id)
+            }}
             className={
               'overlay-chrome-card no-drag focus-ring ' +
               (on ? 'overlay-chrome-card--selected' : '') +
-              (locked ? ' opacity-60' : '')
+              (locked || dotsOff ? ' opacity-60' : '')
             }
           >
             <OrbDiagram id={id} animate={on} />
             <span className="overlay-chrome-card__title">
               {OVERLAY_ORB_COPY[id].title}
-              {id === 'jakub' ? <span className="overlay-chrome-card__default">Default</span> : null}
+              {id === 'jakub' ? (
+                <span className="overlay-chrome-card__default" aria-hidden="true">
+                  Default
+                </span>
+              ) : null}
             </span>
-            <span className="overlay-chrome-card__desc">{OVERLAY_ORB_COPY[id].desc}</span>
+            <span className="overlay-chrome-card__desc">{desc}</span>
           </button>
         )
       })}

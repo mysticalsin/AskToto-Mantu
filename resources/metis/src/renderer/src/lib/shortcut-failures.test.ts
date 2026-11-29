@@ -6,15 +6,15 @@ const hide = { action: 'hide', accel: 'CommandOrControl+Shift+H' }
 const listen = { action: 'toggle-listen', accel: 'Control+Alt+L' }
 
 describe('shortcutFailureMessage (D10-5)', () => {
-  it('names the action and keys and points at Settings → Shortcuts', () => {
+  it('names the action and keys and points at Settings → Identity', () => {
     expect(shortcutFailureMessage([hide], plain)).toBe(
-      'Show / hide shortcut CommandOrControl+Shift+H is used by another app. Choose a different one in Settings → Shortcuts.'
+      'Show / hide shortcut CommandOrControl+Shift+H is used by another app. Choose a different one in Settings → Identity.'
     )
   })
 
   it('names the first failure and counts the rest', () => {
     expect(shortcutFailureMessage([hide, listen], plain)).toBe(
-      'Show / hide shortcut CommandOrControl+Shift+H and 1 more are used by another app. Choose different ones in Settings → Shortcuts.'
+      'Show / hide shortcut CommandOrControl+Shift+H and 1 more are used by another app. Choose different ones in Settings → Identity.'
     )
   })
 

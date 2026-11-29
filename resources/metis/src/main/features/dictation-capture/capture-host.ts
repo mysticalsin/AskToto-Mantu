@@ -31,6 +31,8 @@ import type {
   DictationCaptureHost,
   DictationCaptureSink
 } from '../dictation'
+import type { DictationBrokerHandle, DictationCloudBroker } from './dictation-broker'
+import { holdToTalkText } from './hold-to-talk-text'
 import { PcmTurnBuffer } from './pcm-turn'
 
 /** The HUD window as the host sees it. */
@@ -81,6 +83,11 @@ export interface DictationCaptureHostDeps {
   /** How long to wait for the HUD to confirm a seal before sealing with what arrived. */
   sealTimeoutMs?: number
   openDeadlineMs?: number
+  /**
+   * Dictation turns (`cloud: true`) stream the HUD frames here instead of waiting for one batch transcription.
+   * Absent, a cloud turn is not configured. Voice turns never use it.
+   */
+  broker?: DictationCloudBroker
 }
 
 type Phase = 'opening' | 'recording' | 'sealing' | 'recognizing'
@@ -100,6 +107,12 @@ interface Turn {
   sealRequested: boolean
   /** Stops the permission-wait arm renewal. Called before any cancel, so a late tick cannot reopen the microphone. */
   stopArmRenew: (() => void) | null
+  readonly cloud: boolean
+  brokerHandle: DictationBrokerHandle | null
+  brokerQueue: Float32Array[]
+  brokerSettled: boolean
+  resolveBroker: (handle: DictationBrokerHandle | null) => void
+  readonly brokerGate: Promise<DictationBrokerHandle | null>
 }
 
 const SEAL_TIMEOUT_MS = 1_500
@@ -151,6 +164,17 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     t.sealTimer = null
   }
 
+  const settleBroker = (t: Turn, handle: DictationBrokerHandle | null): void => {
+    if (t.brokerSettled) return
+    t.brokerSettled = true
+    t.resolveBroker(handle)
+  }
+
+  const dropBrokerAudio = (t: Turn): void => {
+    for (const samples of t.brokerQueue) samples.fill(0)
+    t.brokerQueue = []
+  }
+
   /** Free everything the turn owns. The caller decides what the HUD is told. */
   const finish = (t: Turn): void => {
     if (turn !== t) return
@@ -159,8 +183,61 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     clearTimers(t)
     t.stopFocus?.()
     t.stopFocus = null
+    t.brokerHandle?.cancel()
+    t.brokerHandle = null
+    dropBrokerAudio(t)
+    settleBroker(t, null)
     t.buffer.dispose()
     turn = null
+  }
+
+  let lastPartial = ''
+  const sendPartial = (text: string): void => {
+    const trimmed = text.replace(/\s+/g, ' ').trim().slice(0, 240)
+    if (!trimmed || trimmed === lastPartial) return
+    lastPartial = trimmed
+    deps.hud.send({ type: 'partial', text: trimmed })
+  }
+
+  const startBroker = (t: Turn): void => {
+    const broker = deps.broker
+    if (!broker) {
+      settleBroker(t, null)
+      fail(t, 'broker_unconfigured')
+      return
+    }
+    void broker.open().then(
+      (opened) => {
+        if (turn !== t) {
+          if (opened.ok) opened.handle.cancel()
+          settleBroker(t, null)
+          return
+        }
+        if (!opened.ok) {
+          settleBroker(t, null)
+          fail(t, opened.reason === 'not_configured' ? 'broker_unconfigured' : 'recognition_unavailable')
+          return
+        }
+        const handle = opened.handle
+        t.brokerHandle = handle
+        handle.onLine((line) => {
+          if (turn === t) sendPartial(line)
+        })
+        const queued = t.brokerQueue
+        t.brokerQueue = []
+        for (const samples of queued) handle.push(samples)
+        settleBroker(t, handle)
+        const line = handle.line()
+        if (line) sendPartial(line)
+      },
+      () => {
+        if (turn !== t) {
+          settleBroker(t, null)
+          return
+        }
+        fail(t, 'recognition_unavailable')
+      }
+    )
   }
 
   /** An arm that is still only a key-down (no `open` yet). `cancel` does not close that microphone; `disarm` does. */
@@ -188,12 +265,32 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     let text: string | null = null
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      text = await Promise.race([
-        deps.transcribe(sealed.pcm),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), RECOGNIZE_TIMEOUT_MS)
-        })
-      ])
+      if (t.cloud) {
+        const handle = t.brokerHandle ?? (await t.brokerGate)
+        if (turn !== t) return
+        if (!handle) return
+        const done = await Promise.race([
+          handle.finish(),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), RECOGNIZE_TIMEOUT_MS)
+          })
+        ])
+        if (turn !== t) return
+        if (done === null) {
+          const line = handle.line()
+          text = line || null
+          if (!line) handle.cancel()
+        } else if (done.ok) text = holdToTalkText(done.text)
+        else text = done.reason === 'no_speech' ? '' : null
+      } else {
+        const heard = await Promise.race([
+          deps.transcribe(sealed.pcm),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), RECOGNIZE_TIMEOUT_MS)
+          })
+        ])
+        text = heard === null ? null : holdToTalkText(heard)
+      }
     } catch {
       text = null
     } finally {
@@ -228,6 +325,11 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         if (t.phase !== 'opening' && t.phase !== 'recording' && t.phase !== 'sealing') return
         if (event.samples.length > HUD_FRAME_MAX_SAMPLES) return
         if (t.buffer.push(event.sequence, event.samples) !== 'invalid') t.frames = event.sequence + 1
+        if (t.cloud) {
+          const copy = event.samples.slice()
+          if (t.brokerHandle) t.brokerHandle.push(copy)
+          else t.brokerQueue.push(copy)
+        }
         return
       case 'sealed':
         if (t.phase !== 'sealing') return
@@ -284,12 +386,20 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
 
     armed: () => armTimer !== null,
 
-    begin({ turnId, maxMs, warm }) {
+    begin({ turnId, maxMs, warm, cloud }) {
       if (disposed || turn) return
+      if (cloud === true && deps.broker?.configured() !== true) {
+        sink?.failed(turnId, 'broker_unconfigured')
+        return
+      }
       // The turn's own `open` takes the early arm over. If one was running, keep telling the HUD until `open`.
       const renewArm = dropArm()
-      warmRecognizer()
+      if (cloud !== true) warmRecognizer()
       const cap = Math.min(HUD_MAX_TURN_MS, Math.max(1, Math.floor(maxMs)))
+      let resolveBroker: (handle: DictationBrokerHandle | null) => void = () => undefined
+      const brokerGate = new Promise<DictationBrokerHandle | null>((resolve) => {
+        resolveBroker = resolve
+      })
       const t: Turn = {
         id: turnId,
         phase: 'opening',
@@ -301,9 +411,16 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         frames: 0,
         openSent: false,
         sealRequested: false,
-        stopArmRenew: null
+        stopArmRenew: null,
+        cloud: cloud === true,
+        brokerHandle: null,
+        brokerQueue: [],
+        brokerSettled: false,
+        resolveBroker,
+        brokerGate
       }
       turn = t
+      if (!t.cloud) settleBroker(t, null)
       if (renewArm) {
         const refresh = (): void => {
           if (turn !== t || t.openSent) {
@@ -348,6 +465,8 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         t.openSent = true
         t.stopArmRenew?.()
         t.stopArmRenew = null
+        lastPartial = ''
+        if (t.cloud) startBroker(t)
         deps.hud.send({ type: 'open', turnId, maxMs: cap, warmMs: warm === false ? 0 : warmMs })
         if (t.sealRequested) deps.hud.send({ type: 'seal', turnId })
       })()

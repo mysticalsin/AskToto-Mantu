@@ -73,6 +73,54 @@ const LABEL: Record<CaptureRightKind, string> = {
   accessibility: 'Accessibility'
 }
 const TURN_ON = 'Turn on Métis, then come back.'
+/** Shown under the permission line when this computer has no microphone plugged in. */
+export const MICROPHONE_MISSING_HINT = 'No microphone was found. Connect one and try again.'
+/** Shown when this computer has no speaker, so the meeting-audio self-test cannot run. */
+export const SPEAKER_MISSING_HINT = 'This computer has no speaker output, so meeting audio cannot be tested.'
+
+/**
+ * No microphone is the reason this row cannot be used. Do not also say permission is fine.
+ * A null count means the list is still unknown, so the permission line stays.
+ */
+export function withMicrophoneDevices(row: CaptureRightRow, deviceCount: number | null): CaptureRightRow {
+  if (row.kind !== 'microphone' || deviceCount !== 0) return row
+  return {
+    ...row,
+    status: 'needs-ok',
+    statusText: 'No microphone',
+    hint: MICROPHONE_MISSING_HINT,
+    fix: 'none',
+    buttonLabel: null
+  }
+}
+
+/** A meeting-audio row cannot be tested when this computer lists no speakers. A null count is still unknown. */
+export function withSpeakerDevices(row: CaptureRightRow, deviceCount: number | null): CaptureRightRow {
+  if (row.kind !== 'meetingAudio' || deviceCount !== 0) return row
+  return {
+    ...row,
+    status: 'needs-ok',
+    statusText: 'No speaker',
+    hint: SPEAKER_MISSING_HINT,
+    fix: 'none',
+    buttonLabel: null
+  }
+}
+
+/** A screen row cannot be read when this computer has no screen reader. Unknown keeps the test. */
+export const SCREEN_READER_MISSING_HINT = 'The screen reader is not on this computer, so the screen cannot be read.'
+
+export function withScreenReader(row: CaptureRightRow, readerOff: boolean): CaptureRightRow {
+  if (row.kind !== 'screen' || !readerOff) return row
+  return {
+    ...row,
+    status: 'needs-ok',
+    statusText: 'No screen reader',
+    hint: SCREEN_READER_MISSING_HINT,
+    fix: 'none',
+    buttonLabel: null
+  }
+}
 const WAITING_TEXT = 'Waiting for you in System Settings'
 const WAITING_HINT = 'Switch on Métis in the list. This page updates by itself.'
 const REOPEN_HINT = 'Métis needs to reopen to finish.'
@@ -157,7 +205,11 @@ function row(
 type Perm = RightsInput['perms']
 
 function microphoneRow(perms: Perm, windows: boolean): CaptureRightRow {
-  if (perms.microphone === 'granted' || perms.microphone === 'not-required') return row('microphone', 'ready', 'none', windows)
+  // No OS prompt is not the same as a microphone that works. "Ready" is reserved for a grant.
+  if (perms.microphone === 'not-required') {
+    return { ...row('microphone', 'ready', 'none', windows), statusText: 'No permission needed' }
+  }
+  if (perms.microphone === 'granted') return row('microphone', 'ready', 'none', windows)
   if (perms.microphoneRestricted) return row('microphone', 'blocked', 'none', windows, 'Managed by your organisation.')
   if (perms.microphone === 'denied') return row('microphone', 'needs-ok', 'open-settings', windows, TURN_ON)
   return row('microphone', 'needs-ok', 'ask', windows, 'Lets Métis hear your side of the call.')
@@ -208,9 +260,9 @@ function blockedRow(
       : reason === 'not-armed'
         ? 'Audio capture was not switched on, so nothing was tested. Stop Listening if it is running, then test again.'
         : reason === 'unavailable'
-          ? `Métis could not start capturing ${what}, so nothing was tested. Close apps that may be using it, then test again.`
+          ? `Métis could not start capturing ${what}, so nothing was tested. Try again.`
           : 'The test could not run. Try again.'
-  return row(kind, 'needs-ok', 'test', windows, hint)
+  return { ...row(kind, 'needs-ok', 'test', windows, hint), statusText: 'Could not test' }
 }
 
 function publishedPhase(test: CaptureTestState | undefined): CaptureRowTestPhase {
@@ -249,7 +301,7 @@ function afterGrant(
       }
       return stamp(row(kind, 'needs-ok', 'open-settings', windows, TURN_ON))
     default:
-      return stamp(row(kind, 'needs-ok', 'test', windows))
+      return stamp({ ...row(kind, 'needs-ok', 'test', windows), statusText: 'Not tested' })
   }
 }
 
@@ -275,7 +327,20 @@ export function deriveCaptureRights(input: RightsInput): CaptureRightRow[] {
       ? row('accessibility', 'ready', 'none', false)
       : row('accessibility', 'needs-ok', 'open-settings', false, TURN_ON)
   )
+  if (input.platform !== 'linux') return rows
+  // Accessibility is a macOS permission. Linux has no pane for it, so the row is not shown.
   return rows
+    .filter((item) => item.kind !== 'accessibility')
+    .map((item) =>
+      item.buttonLabel === 'Open System Settings'
+        ? {
+            ...item,
+            fix: 'none',
+            buttonLabel: null,
+            hint: 'There is no settings page for this on this computer.'
+          }
+        : item
+    )
 }
 
 /**

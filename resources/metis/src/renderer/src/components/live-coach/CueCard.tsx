@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Plus, X } from 'lucide-react'
-import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { coachCueLabel, LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { CUE_TTL_MS, type CoachCue } from '@shared/live-coach/types'
 
 const BUTTON =
@@ -66,7 +66,7 @@ function liveCueCard({ cue, paused = false, onDone, onNotUseful, onAction }: Cue
   return card({ cue, onDone, onNotUseful, onAction }, bindHairline)
 }
 
-/** A chip, the line to say, a short why, and two buttons. Enter on the card is Used it. Escape is Skip. */
+/** One recommendation: a priority word, the line, why it appeared, and Skip to dismiss. Enter on the card is Used it. Escape is Skip. The card does not take focus on its own. */
 export function CueCard(props: CueCardProps): JSX.Element {
   try {
     return liveCueCard(props)
@@ -97,25 +97,25 @@ function card(
           onDone()
         }
       }}
-      className="no-drag cl-focus fade-up glass-strong relative flex flex-col gap-3 overflow-hidden rounded-[14px] px-4 py-3.5"
+      className="no-drag cl-focus relative flex flex-col gap-2 overflow-hidden"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className={
-            'w-fit shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium ' +
-            'tracking-wide text-[color:var(--color-ink-2)]'
-          }
-        >
-          {cue.chip}
-        </span>
-        {cue.citation ? (
-          <span data-cue-citation className="max-w-[180px] truncate text-[11px] text-[color:var(--color-ink-2)]">
-            {cue.citation}
-          </span>
-        ) : null}
-      </div>
-      <p className="font-serif text-[15px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
-      <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
+      <p
+        data-cue-priority
+        className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]"
+      >
+        {coachCueLabel(cue.type)}
+      </p>
+      <p data-cue-say className="text-[15px] leading-snug text-[color:var(--color-ink)]">
+        {cue.say}
+      </p>
+      <p data-cue-why className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">
+        {cue.why}
+      </p>
+      {cue.citation ? (
+        <p data-cue-citation className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">
+          {cue.citation}
+        </p>
+      ) : null}
       {action && (
         <p className="text-[13px] leading-snug text-[color:var(--color-ink)]" data-cue-action-preview>
           {action.preview}

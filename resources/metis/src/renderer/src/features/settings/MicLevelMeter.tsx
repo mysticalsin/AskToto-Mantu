@@ -11,10 +11,11 @@ import {
   isTransientLeaseEnd,
   onInteractiveLeaseEnded
 } from '../../lib/input-mic-admission'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from '../../lib/keys'
 import { micMeterMode } from '../../lib/permission-ask'
 import { usePermissions } from '../../state'
-import { openSettingsTitle, osSettingsWhere } from '../../lib/os-settings-copy'
+import { micMeterDeniedNote } from '../../lib/os-settings-copy'
 
 // Full-scale RMS for the level meter below. Well above the VAD's own "is speaking" threshold
 // (lib/vad.ts ON = 0.012) so normal close-mic speech visibly moves the bar without pegging it on
@@ -37,7 +38,8 @@ const LINK_BUTTON =
  *
  *  C26 (Apple HIG, moment of need): it opens the microphone on mount ONLY when access is already granted.
  *  A not-determined microphone shows "Test Microphone", which asks, then meters; a denied one shows the
- *  System Settings deep link and never asks. The status re-reads when Métis becomes active again
+ *  System Settings link and never asks. Linux has no such page, so it shows that sentence and no link.
+ *  The status re-reads when Métis becomes active again
  *  (usePermissions), so a grant made in System Settings starts the meter without a click.
  *
  *  RMS math mirrors lib/vad.ts / whisper-worklet-src.ts (sum of squares over the buffer, then sqrt) so
@@ -74,7 +76,7 @@ export function MicLevelMeter({
   const metering = mode === 'meter'
   // null = not blocked. Otherwise the getUserMedia failure kind, so the hint below can name the actual
   // cause instead of always saying "allow microphone access" (wrong for a disconnected/OverconstrainedError device).
-  const [blockedReason, setBlockedReason] = useState<'permission' | 'device' | 'other' | null>(null)
+  const [blockedReason, setBlockedReason] = useState<'permission' | 'device' | 'missing' | 'other' | null>(null)
   // Bumped by the effect itself when its lease ended or was refused for a transient reason, so the effect runs again.
   const [restarts, setRestarts] = useState(0)
   const barRef = useRef<HTMLDivElement>(null)
@@ -213,7 +215,8 @@ export function MicLevelMeter({
         }
         const name = e instanceof Error ? e.name : ''
         if (name === 'NotAllowedError') setBlockedReason('permission')
-        else if (name === 'OverconstrainedError' || name === 'NotFoundError') setBlockedReason('device')
+        else if (name === 'NotFoundError') setBlockedReason('missing')
+        else if (name === 'OverconstrainedError') setBlockedReason('device')
         else setBlockedReason('other')
       }
     })()
@@ -246,10 +249,15 @@ export function MicLevelMeter({
   }
 
   if (mode === 'denied') {
-    const hint = `${isWindows ? 'Windows is blocking the microphone.' : "Microphone access is off for Métis, and macOS won't ask again."} ${osSettingsWhere('microphone')}`
+    const denied = micMeterDeniedNote(settingsCopyPlatform())
+    if (!denied.button) {
+      return (
+        <span className="min-w-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{denied.text}</span>
+      )
+    }
     return (
       <span className="flex shrink-0 items-center gap-1.5">
-        <FieldHint text={hint}>
+        <FieldHint text={denied.text}>
           <span className="flex h-2 items-center text-[color:var(--cl-muted-foreground)]">
             <AlertCircle size={12} />
           </span>
@@ -259,7 +267,7 @@ export function MicLevelMeter({
           onClick={() => void window.toto.openPermissionHelper('microphone')}
           className={LINK_BUTTON}
         >
-          {openSettingsTitle()}
+          {denied.button}
         </button>
       </span>
     )
@@ -269,9 +277,11 @@ export function MicLevelMeter({
     const hint =
       blockedReason === 'permission'
         ? 'No signal. Allow microphone access to test this device.'
-        : blockedReason === 'device'
-          ? 'Device unavailable, choose another mic, or reconnect it and retry.'
-          : 'No signal from this microphone.'
+        : blockedReason === 'missing'
+          ? 'No microphone was found. Connect one and try again.'
+          : blockedReason === 'device'
+            ? 'That microphone is not available. Choose another, or reconnect it and try again.'
+            : 'No signal from this microphone.'
     return (
       <FieldHint text={hint}>
         <span className="flex h-2 w-16 shrink-0 items-center justify-center text-[color:var(--cl-muted-foreground)]">

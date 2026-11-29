@@ -353,6 +353,31 @@ describe('source specifics', () => {
     expect(t.calls.some((c) => c.url.includes('insecure.example'))).toBe(false)
   })
 
+  it('items() is the published headline, not a model rewrite, and is empty when intel is off or the company is unsure', async () => {
+    const gdeltRoutes = [{ match: 'api.gdeltproject.org', body: GDELT([gdeltRow('Acme unveils Q3 cost-cutting plan', 'reuters.com'), gdeltRow('Acme stock jumps', 'randomblog.example'), gdeltRow('Acme CEO steps down', 'ft.com', '20260601')]) }]
+    const hanging = make({
+      on: ['gdelt-news'],
+      routes: gdeltRoutes,
+      summarise: async () => JSON.stringify({ bullets: [{ ref: 1, text: 'New CFO in place', tip: '' }] })
+    })
+    const items = await hanging.pipeline.items(ACME)
+    expect(items.map((i) => i.title)).toEqual(['Acme unveils Q3 cost-cutting plan'])
+    expect(items.some((i) => /steps down|randomblog/i.test(`${i.title} ${i.snippet}`))).toBe(false)
+    expect((await hanging.pipeline.lookup(ACME))?.bullets[0]?.text).toBe('New CFO in place')
+    expect((await hanging.pipeline.items(ACME)).map((i) => i.title)).toEqual(['Acme unveils Q3 cost-cutting plan'])
+    expect(hanging.fn).toHaveBeenCalledTimes(1)
+
+    const off = make({ on: ['gdelt-news'], coach: false, routes: gdeltRoutes })
+    expect(await off.pipeline.items(ACME)).toEqual([])
+    const slots = make({ on: ['crunchbase', 'companies-house', 'pitchbook', 'exchange-announcements'], routes: gdeltRoutes })
+    expect(await slots.pipeline.items(ACME)).toEqual([])
+    const unsure = make({ on: ['gdelt-news'], routes: gdeltRoutes })
+    expect(await unsure.pipeline.items({ ...ACME, confidence: 0.4 })).toEqual([])
+    expect(off.fn).not.toHaveBeenCalled()
+    expect(slots.fn).not.toHaveBeenCalled()
+    expect(unsure.fn).not.toHaveBeenCalled()
+  })
+
   it('the profile only counts when the page is a company, not a person or a place', async () => {
     const page = (description: string, extract: string) => JSON.stringify({ type: 'standard', title: 'Acme', description, extract, content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Acme' } } })
     expect(await make({ on: ['wikipedia'], routes: [{ match: 'wikipedia', body: page('American actor', 'Acme is an actor born in 1970.') }] }).pipeline.lookup(ACME)).toBeNull()

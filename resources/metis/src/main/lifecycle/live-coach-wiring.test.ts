@@ -198,6 +198,68 @@ describe('bootstrapLiveCoach', () => {
       production.createProductionBrief.mockClear()
     })
 
+    it('reads pre-call headlines from company intel and copies the published title', async () => {
+      const headlines = vi.fn(async () => [
+        {
+          sourceId: 'gdelt-news',
+          sourceName: 'Reuters',
+          tier: 'B' as const,
+          kind: 'news' as const,
+          title: 'Acme opens Lyon office',
+          snippet: '',
+          url: 'https://www.reuters.com/a',
+          date: '2026-11-12'
+        },
+        {
+          sourceId: 'crunchbase',
+          sourceName: 'Crunchbase',
+          tier: 'B' as const,
+          kind: 'news' as const,
+          title: 'Invented round',
+          snippet: '',
+          url: 'https://www.crunchbase.com/a',
+          date: '2026-11-12'
+        }
+      ])
+      bootstrapLiveCoach({
+        intel: {
+          sources: vi.fn(() => []),
+          test: vi.fn(),
+          cues: vi.fn(() => null),
+          held: vi.fn(() => null),
+          prefetch: vi.fn(async () => null),
+          headlines,
+          reset: vi.fn(),
+          end: vi.fn()
+        } as never,
+        ipcMain: { handle: vi.fn() },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({}) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => 'synthetic-user-data', isPackaged: true },
+          ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null }
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: {}
+      })
+      const host = production.createProductionBrief.mock.calls.at(-1)?.[0] as {
+        news?: (meeting: { startMs: number; endMs?: number; title: string; domains?: string[] }) => Promise<{ text: string; source: string; date: string }[]>
+      }
+      await expect(
+        host.news?.({ startMs: 1400, endMs: 1700, title: 'Acme weekly', domains: ['acme.com'] })
+      ).resolves.toEqual([{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }])
+      expect(headlines).toHaveBeenCalledWith({
+        startMs: 1400,
+        endMs: 1700,
+        title: 'Acme weekly',
+        attendeeDomains: ['acme.com']
+      })
+      production.createProductionBrief.mockClear()
+    })
+
     it('asks the production brief for the calendar end on the in-progress channel', async () => {
       const info = vi.fn(async () => ({ inProgress: true, plannedEndMs: 1700 }))
       production.createProductionBrief.mockImplementationOnce(() => ({

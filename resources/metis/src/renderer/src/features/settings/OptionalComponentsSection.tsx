@@ -59,6 +59,20 @@ export type OptionalComponentsViewProps = {
   onRemove: (id: OptionalComponentId) => void
   onConfirm: () => void
   onKeep: () => void
+  /** Null until the voice list is read. Zero means this computer has no system voice. */
+  systemVoiceCount?: number | null
+}
+
+/** The system-voice row must not say a voice is installed until one is listed. */
+export function systemVoiceProvider(voiceCount: number | null | undefined): string {
+  if (voiceCount === 0) return 'No system voice is installed on this computer'
+  if (voiceCount != null && voiceCount > 0) return 'A voice from your operating system'
+  return 'A voice from your operating system, when one is installed'
+}
+
+/** Speaking answers is not a control on this page, whether or not a system voice is installed. */
+export function systemVoiceNote(_voiceCount: number | null | undefined): string {
+  return 'Answers stay on screen.'
 }
 
 function ReceiptCard({ receipt }: { receipt: OffloadReceipt }): JSX.Element {
@@ -88,6 +102,20 @@ export function optionalConfirmKey(key: string): 'keep' | null {
   return key === 'Escape' ? 'keep' : null
 }
 
+/** The macOS helper is part of the Mac app. Other computers should not be told it is on this device. */
+export function nonRemovableForPlatform(platform: string) {
+  const name = platform.toLowerCase()
+  if (name.includes('linux') || name.includes('win')) {
+    return NON_REMOVABLE_COMPONENTS.filter((item) => item.id !== 'mac-helper')
+  }
+  return NON_REMOVABLE_COMPONENTS
+}
+
+function fixedComponents() {
+  const platform = typeof navigator === 'undefined' ? '' : navigator.platform
+  return nonRemovableForPlatform(platform)
+}
+
 /** Presentational: one row per optional component with size, provider, privacy, failure and a two-step Remove. */
 export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.Element {
   const { components, plan, receipt, receipts, message, busy } = props
@@ -101,23 +129,35 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
       lastPlanned.current = null
     }
   }, [plan])
+  const shown = components.filter(
+    (item) =>
+      item.presence !== 'absent' ||
+      item.failure != null ||
+      plan?.componentId === item.id ||
+      receipt?.componentId === item.id
+  )
   return (
     <section
       aria-label="Optional on-device components"
       className="rounded-xl border border-[var(--cl-border)] bg-white/[0.02] p-3"
     >
-      <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Optional components</h3>
-      <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        What each one is, who supplies it, what it costs on disk and what keeps working without it. Removing one frees
-        its space and never touches your meetings or notes.
-      </p>
+      {shown.length > 0 && (
+        <>
+          <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Optional components</h3>
+          <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Extra downloads. Listen works without them. Removing one frees disk space and never touches your meetings or
+            notes.
+          </p>
+        </>
+      )}
       {message && (
         <p role="alert" className="mt-2 text-[11px] text-amber-300">
           {message}
         </p>
       )}
+      {shown.length > 0 && (
       <ul className="mt-2 flex flex-col gap-2 p-0" style={{ listStyle: 'none' }}>
-        {components.map((item) => {
+        {shown.map((item) => {
           const failure = item.failure ? matrixRowFor(item.id, item.failure) : null
           const planned = plan?.componentId === item.id ? plan : null
           const rowReceipt = receipt?.componentId === item.id ? receipt : null
@@ -134,7 +174,9 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
                 <dd className="m-0">{item.sourceHost}</dd>
                 <dt>Size</dt>
                 <dd className="m-0">
-                  {formatBytes(item.downloadBytes)} download · {formatBytes(item.installedBytes)} on disk
+                  {item.presence === 'absent'
+                    ? `${formatBytes(item.downloadBytes)} download`
+                    : `${formatBytes(item.downloadBytes)} download · ${formatBytes(item.installedBytes)} on disk`}
                 </dd>
                 <dt>Privacy</dt>
                 <dd className="m-0">{item.privacyNote}</dd>
@@ -211,13 +253,15 @@ export function OptionalComponentsView(props: OptionalComponentsViewProps): JSX.
           )
         })}
       </ul>
+      )}
       <h4 className="mt-3 text-[12px] font-medium text-[color:var(--cl-foreground)]">Also on this device</h4>
       <ul className="mt-1 flex flex-col gap-1.5 p-0 text-[11px]" style={{ listStyle: 'none' }}>
-        {NON_REMOVABLE_COMPONENTS.map((item) => (
+        {fixedComponents().map((item) => (
           <li key={item.id} data-component={item.id} className="text-[color:var(--cl-muted-foreground)]">
-            <span className="font-medium text-[color:var(--cl-foreground)]">{item.label}</span> · {item.provider}.{' '}
-            {item.privacyNote} Not removable.
-            {item.failures.map((failure) => (
+            <span className="font-medium text-[color:var(--cl-foreground)]">{item.label}</span> ·{' '}
+            {item.id === 'system-voices' ? systemVoiceProvider(props.systemVoiceCount) : item.provider}.{' '}
+            {item.id === 'system-voices' ? systemVoiceNote(props.systemVoiceCount) : item.privacyNote} Not removable.
+            {(item.id === 'system-voices' && props.systemVoiceCount === 0 ? [] : item.failures).map((failure) => (
               <span key={failure.seam}> If it fails: {failure.stillWorks}</span>
             ))}
           </li>
@@ -247,7 +291,16 @@ export function OptionalComponentsSection({ bridge }: { bridge: OptionalComponen
   const [receipts, setReceipts] = useState<readonly OffloadReceipt[]>([])
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [systemVoiceCount, setSystemVoiceCount] = useState<number | null>(null)
   const mounted = useRef(true)
+  useEffect(() => {
+    const synth = window.speechSynthesis
+    if (!synth?.getVoices) return
+    const read = (): void => setSystemVoiceCount(synth.getVoices().length)
+    read()
+    synth.addEventListener('voiceschanged', read)
+    return () => synth.removeEventListener('voiceschanged', read)
+  }, [])
 
   const refresh = useCallback(async (): Promise<void> => {
     const [snapshot, history] = await Promise.all([
@@ -317,6 +370,7 @@ export function OptionalComponentsSection({ bridge }: { bridge: OptionalComponen
       onRemove={(id) => void onRemove(id)}
       onConfirm={() => void onConfirm()}
       onKeep={() => setPlan(null)}
+      systemVoiceCount={systemVoiceCount}
     />
   )
 }

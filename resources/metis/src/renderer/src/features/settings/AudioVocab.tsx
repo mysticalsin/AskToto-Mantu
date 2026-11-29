@@ -7,7 +7,8 @@ import {
   sameAsrCorrections,
   serializeAsrCorrections,
   splitAsrCorrections,
-  suggestedAsrNames
+  suggestedAsrNames,
+  vocabSuggestionEmptyCopy
 } from '../../lib/asr-corrections'
 
 type AsrCorrection = PublicSettings['asrCorrections'][number]
@@ -80,7 +81,7 @@ export function VocabCorrectionsTextarea({
   )
 }
 /**
- * "Suggest names from your meetings" — one-click seeding of the vocabulary-corrections list from the
+ * "Suggest names" — one-click seeding of the vocabulary-corrections list from the
  * brain's known people/account names (brain:entityNames). Fetches lazily on first click (not on every
  * Settings open), then shows names not already covered by an existing correction (same `from`, folded to
  * lowercase) or already present byte-identical as a correction's `to`. Clicking a chip appends
@@ -96,7 +97,23 @@ export function VocabSuggestions({
 }): JSX.Element {
   const [names, setNames] = useState<string[] | null>(null)
   const [loading, setLoading] = useState(false)
+  const [savedMeetings, setSavedMeetings] = useState<number | null>(null)
   const locked = settings.managedKeys.includes('asrCorrections')
+  useEffect(() => {
+    let alive = true
+    const read = typeof window === 'undefined' ? undefined : window.toto?.recallList
+    if (typeof read !== 'function') return
+    void Promise.resolve(read())
+      .then((list) => {
+        if (alive) setSavedMeetings(Array.isArray(list) ? list.length : null)
+      })
+      .catch(() => {
+        if (alive) setSavedMeetings(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
 
   const load = useCallback((): void => {
     setLoading(true)
@@ -108,10 +125,24 @@ export function VocabSuggestions({
   }, [])
 
   if (names === null) {
+    if (savedMeetings == null) {
+      return (
+        <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          Checking whether any meeting is saved.
+        </div>
+      )
+    }
+    if (savedMeetings === 0) {
+      return (
+        <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          {vocabSuggestionEmptyCopy(0)}
+        </div>
+      )
+    }
     return (
       <div className="mt-0.5">
         <TextButton onClick={load} disabled={loading || locked}>
-          {loading ? 'Looking…' : 'Suggest names from your meetings'}
+          {loading ? 'Looking…' : 'Suggest names'}
         </TextButton>
       </div>
     )
@@ -123,7 +154,7 @@ export function VocabSuggestions({
   if (suggestions.length === 0) {
     return (
       <div className="mt-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        No new names to suggest from your meetings.
+        {vocabSuggestionEmptyCopy(names.length)}
       </div>
     )
   }

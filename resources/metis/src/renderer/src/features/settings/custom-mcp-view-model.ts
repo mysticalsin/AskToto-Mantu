@@ -121,6 +121,15 @@ export function serverActions(v: CustomMcpView): ServerActions {
   }
 }
 
+const CUSTOM_MCP_INTRO =
+  'Research sources you add yourself. Nothing is used until you look at what the server can do and turn it on. Your organisation can block a server.'
+
+/** The Servers you add notice. With no server, it does not say a question is already sent. */
+export function customMcpSectionDesc(serverCount: number): string {
+  if (serverCount === 0) return `${CUSTOM_MCP_INTRO} Nothing is sent until you add a server.`
+  return `${CUSTOM_MCP_INTRO} Only the question you type is sent.`
+}
+
 /**
  * What "Use for Ask" sends, said before the owner ticks it: data leaves the device, to this server, on every typed Ask.
  * Null when the row has no tool that can take the opt-in.
@@ -157,7 +166,7 @@ export function buildHttpsDraft(
   if (url.protocol !== 'https:' || url.username || url.password) {
     return { ok: false, message: 'Only https:// addresses without a username or password are accepted.' }
   }
-  if (input.auth === 'bearer' && !input.secret) return { ok: false, message: 'Enter the access token.' }
+  if (input.auth === 'bearer' && !input.secret) return { ok: false, message: 'Paste the token.' }
   return {
     ok: true,
     payload: {
@@ -169,21 +178,25 @@ export function buildHttpsDraft(
   }
 }
 
+/** Shown on the add-a-server form. The form accepts a web address. A local program is not added here. */
+export const LOCAL_PROGRAM_FORM_NOTE =
+  'Add a web address here. A program on this computer is not added from this form.'
+
 type Failure = Extract<CustomMcpResponse, { ok: false }>
 
 const ERROR_COPY: Record<CustomMcpRefusal, string> = {
-  auth_required: 'This server needs a valid credential.',
-  invalid_input: 'That input was not accepted.',
+  auth_required: 'This server needs a token that works.',
+  invalid_input: 'Check the name and the address.',
   not_found: 'This server no longer exists.',
   policy_blocked: 'Blocked by your organisation.',
   endpoint_refused: 'This address is not allowed.',
   too_many_servers: 'You have reached the maximum number of servers.',
   probe_failed: 'Could not reach the server.',
-  schema_invalid: 'The server returned a tool list that could not be used.',
-  review_required: 'Review the tools before turning this on.',
-  review_expired: 'The review expired. Try again.',
-  catalog_changed: 'The tool list changed. Review it again.',
-  tool_not_allowed: 'That tool cannot be used this way.',
+  schema_invalid: 'The server did not say what it can do.',
+  review_required: 'Look at what the server can do before turning it on.',
+  review_expired: 'That look expired. Try again.',
+  catalog_changed: 'What the server can do changed. Look again.',
+  tool_not_allowed: 'That action cannot be used this way.',
   not_approved: 'Not approved.',
   call_failed: 'The server call failed.',
   effect_uncertain: 'The request may have been sent. Check before trying again.',

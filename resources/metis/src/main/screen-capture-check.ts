@@ -71,7 +71,10 @@ export async function runScreenCaptureCheck(
       pass: 'probe',
       backend: 'probe',
       backendLabel: 'OS probe',
-      message: formatProbeMessage(ok)
+      message: formatProbeMessage(
+        ok,
+        process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'mac' : 'linux'
+      )
     }
   }
 

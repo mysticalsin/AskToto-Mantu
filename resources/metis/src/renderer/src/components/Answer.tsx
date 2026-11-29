@@ -15,18 +15,30 @@ import {
 } from 'lucide-react'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
-import { LinkFailureNotice } from './LinkFailureNotice'
 import { KeepOpenButton } from './KeepOpenButton'
 import { copyText, markdownToPlainText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
 import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
 import { isOnboardingDemoActive } from '../lib/onboarding-demo-guard'
+
+/** The empty answer card. A missing screen reader must not invite a capture. */
+export function emptyAnswerInvitation(input: {
+  stopped: boolean
+  captureAccel?: string
+  readerOff?: boolean
+}): string {
+  if (input.stopped) return 'Stopped before an answer.'
+  if (input.readerOff) return 'Ask a question.'
+  if (input.captureAccel) return `Ask a question or press ${accelLabel(input.captureAccel)} to capture your screen.`
+  return 'Ask a question, or use the camera button in the bar to capture your screen.'
+}
 
 /** A fact-check verdict: parse a leading "VERDICT: <X>" line; the rest is the bulleted reasoning. */
 const VERDICTS: Record<string, { label: string; chip: string }> = {
@@ -53,8 +65,8 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
   return { key: m[1].toUpperCase(), rest: text.slice((m.index ?? 0) + m[0].length).replace(/^[\s:.-]*/, '') }
 }
 
-/** What fixes an error: a visit to Settings, or simply trying again. */
-type ErrorFix = 'settings' | 'retry' | 'dust'
+/** What fixes an error: a visit to Settings, or simply trying again. `none` has no action. */
+type ErrorFix = 'settings' | 'retry' | 'dust' | 'none'
 
 /** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
  *  states). The raw message is kept so it can sit behind a Details disclosure. */
@@ -83,6 +95,8 @@ function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
 /** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
  *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
 function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  // A missing reader is not a failed answer, and Settings cannot add one.
+  if (error === SCREEN_READER_ABSENT) return { sentence: error, detail: null, fix: 'none', setup: true }
   // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.
   if (/ is at its cap \(| is out of credit:| hit its usage limit| is rate-limited right now/.test(error))
     return { sentence: error, detail: null, fix: 'settings', setup: true }
@@ -268,6 +282,7 @@ export const Answer = memo(function Answer({
   onSignInDust,
   onGoDeeper,
   captureAccel,
+  readerOff = false,
   askId,
   variant = 'default'
 }: {
@@ -307,6 +322,8 @@ export const Answer = memo(function Answer({
    *  rebinds or clears it in Settings → Shortcuts. Falls back to the shipped default when omitted (demo
    *  seeding / callers that don't thread it through). */
   captureAccel?: string
+  /** The screen reader is not on this computer, so the empty card must not invite a capture. */
+  readerOff?: boolean
   /** This answer's real id (App.tsx's ask.answer.id) — threaded into the rating so Operator attaches it
    *  to the exact answer, not whatever this process last happened to send. */
   askId?: string
@@ -552,7 +569,6 @@ export const Answer = memo(function Answer({
           )}
         </div>
         <ArtifactChips turnId={askId} settled={!streaming} refreshKey={artifactRefresh} />
-        <LinkFailureNotice />
         {saveError && (
           <div
             role="alert"
@@ -575,7 +591,8 @@ export const Answer = memo(function Answer({
 
   if (error) {
     const { sentence, detail, fix, setup } = describeError(error)
-    const run = fix === 'dust' ? (onSignInDust ?? onOpenSettings) : fix === 'settings' ? onOpenSettings : onRetry
+    const run =
+      fix === 'none' ? undefined : fix === 'dust' ? (onSignInDust ?? onOpenSettings) : fix === 'settings' ? onOpenSettings : onRetry
     const actionLabel = fix === 'dust' ? (onSignInDust ? 'Sign in to Dust' : 'Open Settings')
       : fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
@@ -644,14 +661,14 @@ export const Answer = memo(function Answer({
       <div className={containerClass}>
         {header}
         {notice}
+        {captureNotice === SCREEN_READER_ABSENT ? null : (
         <div className="rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-6 text-center text-[13px] text-[color:var(--color-ink-2)]">
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
-          {stopped ? 'Stopped before an answer.' : captureAccel
-            ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-            : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+          {emptyAnswerInvitation({ stopped, captureAccel, readerOff })}
         </div>
+        )}
       </div>
     )
   }

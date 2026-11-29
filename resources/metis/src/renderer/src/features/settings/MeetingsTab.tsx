@@ -1,9 +1,10 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucide-react'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
-import { encryptionAtRestCopy } from '@shared/encryption-at-rest-copy'
+import { encryptionAtRestCopy, settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import type { PublicSettings } from '@shared/ipc'
-import { isWindows } from '../../lib/keys'
+import { MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -12,7 +13,7 @@ import { CalendarTab } from './CalendarTab'
 import { DangerZoneSection } from './DangerZoneSection'
 import { DataRightsSection } from './DataRightsSection'
 import { meetingsFolderOutcome } from './meetings-folder'
-import { loginItemView, useSettingsOsState } from './os-state'
+import { LINUX_LOGIN_UNSUPPORTED, loginItemView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 
 /** Inline reason for a refused meetings-folder choice; null when nothing needs saying (saved or cancelled). */
@@ -21,12 +22,92 @@ export function meetingsFolderPickError(result: MeetingsFolderPickResult): strin
   if (result.reason === 'not-writable') {
     return "Métis can't save meetings in that folder. Choose a folder you can write to. The current folder is unchanged."
   }
-  return 'Sign in with your Mantu account first.'
+  return MEETINGS_FOLDER_SIGN_IN
 }
 
 /** Inline reason a picked team folder was refused; null for a settings snapshot (added, cancelled, signed out). */
 export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): string | null {
   return 'ok' in result && result.ok === false ? result.message : null
+}
+
+/** The always-saved card. A check means a meeting can be written. With no audio, there is nothing to write. */
+export function meetingsAlwaysSaved(noAudio: boolean | null): { title: string; body: string; marked: boolean } {
+  if (noAudio == null) {
+    return {
+      title: 'Meetings',
+      body: 'Checking whether a microphone or speaker is connected.',
+      marked: false
+    }
+  }
+  if (noAudio) {
+    return {
+      title: 'No meeting to save',
+      body: 'No microphone or speaker was found, so there is no meeting to write to the folder above.',
+      marked: false
+    }
+  }
+  return {
+    title: 'Meetings are always saved',
+    body: 'Every meeting’s transcript and notes are written to the folder above when it ends. Remove any you don’t want from History.',
+    marked: true
+  }
+}
+
+export const NEW_MEETINGS_ENCRYPTED =
+  'New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.'
+
+/** The success line under encryption. A check means a new meeting can be written. */
+export function encryptionCoverageNote(
+  noAudio: boolean | null,
+  savedMeetings?: number | null
+): { text: string; marked: boolean } {
+  if (noAudio == null) {
+    return { text: 'Checking whether a microphone or speaker is connected.', marked: false }
+  }
+  if (noAudio) {
+    const none = 'No microphone or speaker was found, so there is no new meeting to encrypt.'
+    if (savedMeetings === 0 || savedMeetings === null) return { text: none, marked: false }
+    return {
+      text: `${none} Meetings saved before you turned this on stay as they were.`,
+      marked: false
+    }
+  }
+  return { text: NEW_MEETINGS_ENCRYPTED, marked: true }
+}
+
+/** Dust reads the published copy, not the saved files while they are encrypted or unpublished. */
+export function meetingsFolderNotice(
+  encrypted: boolean,
+  published: boolean,
+  noAudio: boolean | null = false
+): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
+  if (noAudio) {
+    const dust = published
+      ? 'Dust reads the published copy from Settings → Brain.'
+      : 'Dust cannot read this folder until you publish a copy in Settings → Brain.'
+    return `No microphone or speaker was found, so there is no meeting to save here. ${dust}`
+  }
+  if (published && encrypted) {
+    return 'Meetings are saved here and stay encrypted. Dust reads the published copy from Settings → Brain.'
+  }
+  if (published) {
+    return 'Meetings are saved here as notes. Dust reads the published copy from Settings → Brain.'
+  }
+  if (encrypted) {
+    return 'Meetings are saved here and stay encrypted. Dust cannot read them until you publish a copy in Settings → Brain.'
+  }
+  return 'Meetings are saved here as notes. Dust cannot read them until you publish a copy in Settings → Brain.'
+}
+
+/** The team-folder card. It does not say your own meetings are in the folder above when none can be saved. */
+export function teamFolderIntro(noAudio: boolean | null, folderCount?: number | null): string {
+  const reads =
+    folderCount === 0
+      ? "Add a folder of someone else's meetings. Nothing is read until a folder is added."
+      : "Add a folder of someone else's meetings. Métis reads those transcripts and labels them with the folder name."
+  if (noAudio !== false) return reads
+  return `${reads} Your own meetings stay in the folder above.`
 }
 
 export const FOLDER_CHANGED_NOTE =
@@ -62,13 +143,34 @@ export function MeetingsTab({
   // goes around the reporting wrapper: its failure is not "couldn't save this change".
   const refreshSettings = (): void => void unreportedPatch(patch)({}).catch(() => undefined)
   const { osState, refreshOsState } = useSettingsOsState()
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
+  const alwaysSaved = meetingsAlwaysSaved(noAudio)
+  const [savedMeetings, setSavedMeetings] = useState<number | null>(null)
+  useEffect(() => {
+    let alive = true
+    const read = window.toto?.recallList
+    if (typeof read !== 'function') return
+    void Promise.resolve(read())
+      .then((list) => {
+        if (alive) setSavedMeetings(Array.isArray(list) ? list.length : null)
+      })
+      .catch(() => {
+        if (alive) setSavedMeetings(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+  const encryptionNote = encryptionCoverageNote(noAudio, savedMeetings)
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
     <>
       <CalendarTab settings={settings} patch={patch} onSignOut={onSignOut} />
       <Section
         title="Meetings & transcripts"
-        desc="Meetings are saved here as notes your Dust agents can read."
+        desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages, noAudio)}
         notice="privacy"
         icon={FolderOpen}
       >
@@ -159,8 +261,7 @@ export function MeetingsTab({
             <ManagedChip keys={settings.managedKeys} k="teamTranscriptFolders" />
           </div>
           <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Shared folders whose meeting transcripts also feed this brain, attributed by folder name. Point one at a
-            teammate&apos;s synced meetings folder to centralize the team&apos;s calls automatically.
+            {teamFolderIntro(noAudio, (settings.teamTranscriptFolders ?? []).length)}
           </p>
           {(settings.teamTranscriptFolders ?? []).length > 0 && (
             <div className="mt-2 flex flex-col gap-1">
@@ -180,8 +281,8 @@ export function MeetingsTab({
                       await window.toto.removeTeamTranscriptFolder(folder)
                       refreshSettings()
                     }}
-                    title="Stop ingesting this folder"
-                    aria-label={`Stop ingesting ${folder}`}
+                    title="Remove this folder"
+                    aria-label={`Remove ${folder}`}
                     className="no-drag cl-focus rounded-md p-1 text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.08] hover:text-[color:var(--cl-foreground)] disabled:opacity-60"
                   >
                     <X size={12} aria-hidden="true" />
@@ -220,12 +321,11 @@ export function MeetingsTab({
         <div className="mt-2">
           <div className="rounded-lg bg-white/[0.03] px-3 py-2">
             <div className="flex items-center gap-2 text-[13px] font-medium text-[color:var(--cl-foreground)]">
-              <Check size={14} className="text-[var(--color-accent-text)]" />
-              Meetings are always saved
+              {alwaysSaved.marked ? <Check size={14} className="text-[var(--color-accent-text)]" /> : null}
+              {alwaysSaved.title}
             </div>
             <div className="mt-0.5 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Every meeting&rsquo;s transcript and notes are written to the folder above when it ends. Remove any you
-              don&rsquo;t want from History.
+              {alwaysSaved.body}
             </div>
           </div>
           {!settings.encryptTranscripts && (
@@ -237,15 +337,25 @@ export function MeetingsTab({
           )}
           <ToggleRow
             label="Encrypt transcripts at rest"
-            desc={encryptionAtRestCopy(isWindows ? 'windows' : 'mac', settings.masterKeyInKeychain)}
             on={settings.encryptTranscripts}
             onChange={(v) => patch({ encryptTranscripts: v })}
             disabled={settings.managedKeys.includes('encryptTranscripts')}
+            managedChip={settings.managedKeys.includes('encryptTranscripts')}
           >
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {encryptionAtRestCopy(settingsCopyPlatform(), settings.masterKeyInKeychain, noAudio)}
+            </p>
             {settings.encryptTranscripts && (
-              <div className="mt-1 flex items-start gap-1.5 px-1 text-[11px] leading-snug text-[color:var(--cl-success)]">
-                <CircleCheck size={12} className="mt-0.5 shrink-0" />
-                New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.
+              <div
+                className={[
+                  'mt-1 flex items-start gap-1.5 px-1 text-[11px] leading-snug',
+                  encryptionNote.marked
+                    ? 'text-[color:var(--cl-success)]'
+                    : 'text-[color:var(--cl-muted-foreground)]'
+                ].join(' ')}
+              >
+                {encryptionNote.marked ? <CircleCheck size={12} className="mt-0.5 shrink-0" /> : null}
+                {encryptionNote.text}
               </div>
             )}
           </ToggleRow>
@@ -260,14 +370,17 @@ export function MeetingsTab({
                 .catch(() => undefined)
                 .finally(() => void refreshOsState())
             }
-            disabled={settings.managedKeys.includes('launchAtLogin')}
+            disabled={
+              settings.managedKeys.includes('launchAtLogin') || loginItem.hint === LINUX_LOGIN_UNSUPPORTED
+            }
+            managedChip={settings.managedKeys.includes('launchAtLogin')}
             describedBy={loginItem.hint ? loginHintId : undefined}
           />
           {loginItem.hint && <OsSettingsHint id={loginHintId} text={loginItem.hint} pane="loginItems" />}
         </div>
       </Section>
-      <DangerZoneSection settings={settings} patch={patch} />
-      <DataRightsSection />
+      <DangerZoneSection settings={settings} patch={patch} savedMeetings={savedMeetings} />
+      <DataRightsSection savedMeetings={savedMeetings} />
     </>
   )
 }

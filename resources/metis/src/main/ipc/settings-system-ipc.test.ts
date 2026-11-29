@@ -113,6 +113,20 @@ describe('settings system IPC', () => {
     })
   })
 
+  it('reports Linux login items as unsupported even when a read returns a value', async () => {
+    const { os, call } = setup({
+      os: {
+        platform: 'linux',
+        getLoginItemSettings: vi.fn(() => ({ openAtLogin: true }))
+      },
+      refresh: () => true
+    })
+    expect(await call(SETTINGS_OS_STATE_IPC.osState)).toMatchObject({
+      loginItem: { supported: false, enabled: false, requiresApproval: false }
+    })
+    expect(os.getLoginItemSettings).not.toHaveBeenCalled()
+  })
+
   it('reports an unreadable login item as unsupported rather than guessing', async () => {
     const { call } = setup({ refresh: () => null, os: { notificationsSupported: () => false } })
     expect(await call(SETTINGS_OS_STATE_IPC.osState)).toEqual({
@@ -191,6 +205,14 @@ describe('C32: Windows panes and Startup apps', () => {
 })
 
 describe('applyLoginItem', () => {
+  it('does not write a login item on Linux', () => {
+    const refresh = vi.fn(() => false)
+    const os = { platform: 'linux' as const, setLoginItemSettings: vi.fn() } as unknown as SettingsSystemOs
+    applyLoginItem(true, refresh, os)
+    expect(os.setLoginItemSettings).not.toHaveBeenCalled()
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('re-reads the OS after writing, so a refused login item is never cached as on', () => {
     const refresh = vi.fn(() => false)
     const os = { setLoginItemSettings: vi.fn() } as unknown as SettingsSystemOs

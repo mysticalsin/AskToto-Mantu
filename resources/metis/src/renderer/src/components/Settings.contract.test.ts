@@ -114,20 +114,25 @@ describe('disconnectDust() clears dustTokenMintedAt (finding 4)', () => {
   })
 })
 
-describe('the Custom provider tile can actually be selected (finding 5)', () => {
-  const block = blockAfter('{shown.map((id) => (', '))}\n          </div>')
-
-  it(
-    "seeds a valid https:// customBaseUrl alongside provider:'custom' so SettingsSchema's refine " +
-      "(provider !== 'custom' || /^https:\\/\\//i.test(customBaseUrl)) does not revert the write",
-    () => {
-      expect(block).toMatch(/id === 'custom'/)
-      expect(block).toMatch(/customBaseUrl:\s*'https:\/\//)
-    }
+describe('extra providers are one paste field (finding 5)', () => {
+  // The extra-model tile grid was removed. Those providers are the one API key field in AiSection.
+  const block = blockAfter(
+    'Paste a key. Métis detects the provider.',
+    '{/* A pasted key already selects the detected providers.'
   )
 
-  it('does not touch customBaseUrl when one is already a valid https:// URL (no clobbering a real endpoint)', () => {
-    expect(block).toMatch(/!\/\^https:\\\/\\\/\/i\.test\(settings\.customBaseUrl\)/)
+  it('detects the provider from one key field instead of a tile list', () => {
+    expect(block).toMatch(/You do not pick from a list/)
+    expect(block).toMatch(/aria-label="API key"/)
+    expect(block).toMatch(/placeholder="Paste an API key"/)
+    expect(block).toMatch(/void saveDetectedKey\(\)/)
+  })
+
+  it('saveDetectedKey selects the detected provider from that field', () => {
+    const save = blockAfter('const saveDetectedKey = async', "setDetectedKey('')")
+    expect(save).toMatch(/detectProvider\(trimmed\)/)
+    expect(save).toMatch(/AUTO_DETECTED_PROVIDERS\.has\(id\)/)
+    expect(save).toMatch(/patch\(\{ provider: id \}\)/)
   })
 })
 
@@ -309,7 +314,7 @@ describe('Connect your AI: Settings hosts the one shared card', () => {
 // with its own download-page fallback ("Always reachable so the user is never stranded") hidden, because
 // that link renders only in phase 'blocked' or 'idle'.
 describe('MQA-164 — a failed update download leaves the Settings row with a way out', () => {
-  const block = (): string => blockAfter('function UpdatesSection(', '\n// FILE: features/settings/TapControlCard.tsx')
+  const block = (): string => blockAfter('function UpdatesSection(', '\n// FILE: features/settings/UserMemorySection.tsx')
 
   it('tells the user only tested releases are offered, without release-channel jargon (P4)', () => {
     expect(block()).toMatch(/Métis only offers tested releases/)
@@ -328,6 +333,7 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
     expect(handler).toMatch(/setDownloadError\(/)
     expect(body).not.toMatch(/setPhase\(/)
     expect(body).toMatch(/updateRowView\(lifecycle, result, refused\)/)
+    expect(body).toMatch(/\{noFeed \? null : \(/)
     expect(body).toMatch(/view\.link === 'fallback'/)
   })
 
@@ -349,7 +355,7 @@ describe('Set up Dust installs the managed CLI, then signs in', () => {
   })
 
   it('the Set up Dust button copy is install, not reconnect / No CLI', () => {
-    const block = blockAfter("title={active ? 'Dust CLI · Your agents (active)'", '\n// FILE: ')
+    const block = blockAfter('Installing Dust CLI', '\n// FILE: ')
     const copy = block.replace(/^\s*\/\/.*$/gm, '')
     expect(copy).toMatch(/Installing Dust CLI/)
     expect(copy).toMatch(/Installs the Dust CLI, then opens your browser/)
@@ -476,12 +482,14 @@ describe('Dust instant validate proves a live connection', () => {
 })
 
 describe('Settings overlay controls', () => {
-  it('offers no position picker (the right edge is the Coach) and resolves Bar rest from the migrated placement', () => {
+  it('offers the Coach dock as the right-edge position and resolves Bar rest from the saved placement', () => {
     expect(source).toMatch(/overlayShowsBarRestPicker/)
     expect(source).toMatch(
       /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
     )
-    expect(source).not.toMatch(/OverlayPlacementPicker|persistOverlayPlacement/)
+    expect(source).toMatch(/<OverlayPlacementPicker/)
+    expect(source).toMatch(/overlayPlacementSettingsPatch/)
+    expect(source).not.toMatch(/persistOverlayPlacement/)
     expect(source).toMatch(/OverlayOrbPicker/)
     expect(source).toMatch(/overlayOrbStyle: id/)
     expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)
@@ -545,7 +553,7 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
     expect(source).toMatch(/title="Organisation reporting"/)
     expect(source).toMatch(/\{OPERATOR_REPORTING_DISCLOSURE\}/)
     expect(source).toMatch(/\{OPERATOR_REPORTING_DETAIL\}/)
-    expect(source).toMatch(/operatorReportingStatusLine\(settings\.operatorReporting\)/)
+    expect(source).toMatch(/operatorReportingStatusLine\(settings\.operatorReporting, reportingView\)/)
     expect(source).not.toMatch(/reportingOptOut|Turn off reporting|Stop reporting/i)
     expect(source).toMatch(/Advanced: use a licence from IT/)
     expect(source).toMatch(/Operator URL/)

@@ -129,7 +129,7 @@ describe('Check screen capture', () => {
     expect(m.text()).toContain('probe failed')
     let resolve: (value: { ok: boolean; pass: string; message: string }) => void = () => undefined
     screenCaptureCheck.mockImplementation(() => new Promise((res) => { resolve = res }))
-    buttons(m, 'Check again with AI')[0]!.props.onClick()
+    buttons(m, 'Check screen capture')[0]!.props.onClick()
     await m.settle()
     expect(checkLine(m).props['data-check-state']).toBe('checking')
     m.unmount()

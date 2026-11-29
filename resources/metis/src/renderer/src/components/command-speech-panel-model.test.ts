@@ -97,6 +97,31 @@ describe('command panel view uses the one voice failure taxonomy (G18)', () => {
     expect(lean.unavailable).toBe(true)
   })
 
+  it('does not offer Start before the microphone list is read', () => {
+    const view = commandSpeechPanelView({
+      engineSelected: true,
+      availability: ok,
+      status: 'idle',
+      noMicrophone: null
+    })
+    expect(view.message).toBe('Checking whether a microphone is connected.')
+    expect(view.message).not.toMatch(/press Start/)
+    expect(view.unavailable).toBe(true)
+  })
+
+  it('says there is no microphone before Start is pressed', () => {
+    const view = commandSpeechPanelView({
+      engineSelected: true,
+      availability: ok,
+      status: 'idle',
+      noMicrophone: true
+    })
+    expect(view.message).toBe(voiceReasonCopy('device_missing'))
+    expect(view.message).not.toMatch(/press Start/)
+    expect(view.unavailable).toBe(true)
+    expect(view.recovery).toBeNull()
+  })
+
   it('keeps the click-to-start copy for a missing activation and the in-progress copy', () => {
     expect(
       commandSpeechPanelView({ engineSelected: true, availability: ok, status: 'error', reason: 'activation_required' })

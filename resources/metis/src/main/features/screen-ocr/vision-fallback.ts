@@ -1,11 +1,11 @@
 /**
- * vision-fallback.ts: a screenshot ask for a provider that cannot read images (the Claude Code and Codex CLIs, text-only
- * models, most Dust agents) is answered from what the on-device OCR read off the frame instead of failing.
+ * vision-fallback.ts: a screenshot ask is answered from what the on-device OCR read off the frame.
  *
- * The frame itself is never sent anywhere. The text is main-assembled screen context, redacted like the ambient screen
- * path when redaction is on, wrapped by the same untrusted-data guard as every other screen context, and lives only in
- * this one request: nothing here stores it, and it is never logged. When OCR reads nothing (no engine, empty screen,
- * helper down) the request is left exactly as it was, so the existing failover and "can't read screenshots" paths run.
+ * The frame itself is never sent to Dust, a cloud vision model, or an LLM to be read. The text is main-assembled
+ * screen context, redacted like the ambient screen path when redaction is on, wrapped by the same untrusted-data
+ * guard as every other screen context, and lives only in this one request: nothing here stores it, and it is never
+ * logged. `answerFromScreenText` leaves a failed read untouched. `groundScreenshotAsk` is the ask gate: no reader
+ * or an empty read drops the frame so nothing later can send it.
  */
 import { redactSecrets } from '@shared/redact'
 
@@ -46,6 +46,29 @@ export async function answerFromScreenText(req: VisionFallbackRequest, deps: Vis
   req.image = undefined
   if (!req.prompt.trim()) req.prompt = DEFAULT_SCREEN_PROMPT
   return true
+}
+
+export type ScreenGrounding = 'skip' | 'grounded' | 'empty' | 'no-engine'
+
+/**
+ * Every screenshot ask. A missing reader or an empty read drops the frame. Neither case leaves an image a provider
+ * could be asked to look at.
+ */
+export async function groundScreenshotAsk(
+  req: VisionFallbackRequest,
+  deps: VisionFallbackDeps & { hasReader: boolean }
+): Promise<ScreenGrounding> {
+  if (req.mode !== 'vision' || !req.image) return 'skip'
+  if (!deps.hasReader) {
+    req.image = undefined
+    return 'no-engine'
+  }
+  const grounded = await answerFromScreenText(req, deps)
+  if (!grounded) {
+    req.image = undefined
+    return 'empty'
+  }
+  return 'grounded'
 }
 
 const OCR_COPY_TTL_MS = 60_000

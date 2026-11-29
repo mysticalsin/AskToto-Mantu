@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { serializeAsrCorrections, parseAsrCorrections, sameAsrCorrections, searchSettingsTabs } from './Settings'
-import { splitAsrCorrections, suggestedAsrNames } from '../lib/asr-corrections'
+import { splitAsrCorrections, suggestedAsrNames, vocabSuggestionEmptyCopy } from '../lib/asr-corrections'
 import { AsrCorrectionPairSchema, BaseSettingsSchema } from '@shared/ipc'
 
 describe('vocabulary-corrections helpers', () => {
@@ -87,6 +87,8 @@ describe('vocabulary-corrections helpers', () => {
     const names = ['Acme', long, edge, 'Mantu']
     const out = suggestedAsrNames(names, [{ from: 'mantu', to: 'Mantu' }])
     expect(out).toEqual(['Acme', edge])
+    expect(vocabSuggestionEmptyCopy(0)).toBe('No meeting names to suggest.')
+    expect(vocabSuggestionEmptyCopy(2)).toBe('No new names to suggest from your meetings.')
     for (const n of out) expect(AsrCorrectionPairSchema.safeParse({ from: n.toLowerCase(), to: n }).success).toBe(true)
   })
 })
@@ -139,29 +141,29 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   })
 
   it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {
-    for (const query of [
-      'Voice actions',
-      'hold to talk',
-      'talk shortcut',
-      'Hey Métis',
-      'hey metis',
-      'wake word',
-      'dictation'
-    ]) {
+    for (const query of ['Voice actions', 'hold to talk', 'talk shortcut', 'dictation']) {
       expect(
         searchSettingsTabs(query).map((m) => m.id),
         `search "${query}"`
       ).toContain('audio')
     }
+    for (const query of ['Hey Métis', 'hey metis', 'wake word', 'test dictation', 'when métis speaks up']) {
+      expect(
+        searchSettingsTabs(query).map((m) => m.id),
+        `search "${query}"`
+      ).not.toContain('audio')
+    }
   })
 
-  it('MQA-131: finds "Backups & limits" (AI tab) and the hedge toggle that lives inside it', () => {
+  it('MQA-131: finds "Backups & limits" on the AI tab', () => {
     expect(searchSettingsTabs('Backups & limits').map((m) => m.id)).toContain('ai')
-    expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('Failover order')).toEqual([])
+    expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).not.toContain('ai')
   })
 
-  it('finds the default NVIDIA NIM provider by name', () => {
-    expect(searchSettingsTabs('NVIDIA').map((m) => m.id)).toContain('ai')
+  it('does not promise NVIDIA when that name is not on the page', () => {
+    expect(searchSettingsTabs('NVIDIA')).toEqual([])
+    expect(searchSettingsTabs('nim')).toEqual([])
   })
 
   it('finds the Identity tab by member pass, serial, and license', () => {

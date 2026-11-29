@@ -27,6 +27,12 @@ export const OVERLAY_ORB_COPY: Record<OverlayOrbStyle, { title: string; desc: st
 export const OVERLAY_ORB_PICKER_CARDS = ['jakub', 'obsidian'] as const
 export type OverlayOrbPickerCard = (typeof OVERLAY_ORB_PICKER_CARDS)[number]
 
+/** The Sparkle card. Without WebGL it does not promise a cloud of moving dots. */
+export function orbCardDesc(id: OverlayOrbStyle, canDrawDots: boolean): string {
+  if (id === 'obsidian' && !canDrawDots) return 'This computer cannot draw the moving dots.'
+  return OVERLAY_ORB_COPY[id].desc
+}
+
 export function overlayOrbPickerSelected(style: OverlayOrbStyle): OverlayOrbPickerCard {
   return style === 'obsidian' ? 'obsidian' : 'jakub'
 }

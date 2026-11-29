@@ -7,9 +7,11 @@ import {
   buildHttpsDraft,
   describeError,
   serverActions,
+  customMcpSectionDesc,
   researchDisclosure,
   toggleResearchTool,
   toServerRow,
+  LOCAL_PROGRAM_FORM_NOTE,
   type ChipTone
 } from './custom-mcp-view-model'
 
@@ -75,14 +77,14 @@ export function CustomMcpSection(): JSX.Element {
 
   return (
     <Section
-      title="Custom MCP servers"
-      desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server. A tool you tick for Ask receives the question you type; it is the only thing sent."
+      title="Servers you add"
+      desc={customMcpSectionDesc(servers.length)}
       notice="privacy"
       icon={Plug}
     >
       <div className="flex flex-col gap-2">
         {servers.length === 0 && (
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No custom servers yet.</p>
+          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No servers yet.</p>
         )}
         {servers.map((v) => {
           const row = toServerRow(v)
@@ -192,41 +194,55 @@ export function CustomMcpSection(): JSX.Element {
         })}
 
         <div className="flex flex-col gap-2 rounded-[10px] border border-dashed border-[var(--cl-border)] p-3">
-          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add an https server</span>
+          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add a server address</span>
           <input
             className={ctl}
+            aria-label="Server name"
             placeholder="Name"
             maxLength={60}
             value={label}
-            onChange={(e) => setLabel(e.target.value)}
+            onChange={(e) => {
+              setLabel(e.target.value)
+              setMessage(null)
+            }}
           />
           <input
             className={ctl}
-            placeholder="https://example.com/mcp"
+            aria-label="Server address"
+            placeholder="https://example.com/server"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              setUrl(e.target.value)
+              setMessage(null)
+            }}
           />
           <select
             className={ctl}
+            aria-label="Sign-in"
             value={auth}
-            onChange={(e) => setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')}
+            onChange={(e) => {
+              setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')
+              setMessage(null)
+            }}
           >
-            <option value="none">No authentication</option>
-            <option value="bearer">Access token</option>
+            <option value="none">No sign-in</option>
+            <option value="bearer">Needs a token</option>
           </select>
           {auth === 'bearer' && (
             <input
               className={ctl}
               type="password"
               autoComplete="off"
-              placeholder="Access token"
+              aria-label="Token"
+              placeholder="Paste the token"
               value={secret}
-              onChange={(e) => setSecret(e.target.value)}
+              onChange={(e) => {
+                setSecret(e.target.value)
+                setMessage(null)
+              }}
             />
           )}
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Local-program (stdio) servers can only be set up by your organisation.
-          </p>
+          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{LOCAL_PROGRAM_FORM_NOTE}</p>
           <div>
             <button type="button" className={btn} disabled={busy} onClick={() => void add()}>
               Add server

@@ -41,6 +41,13 @@ describe('detectAiClis (read-only)', () => {
     expect(none.find((f) => f.key === 'cursor-cli')).toMatchObject({ installed: false, signedIn: null })
   })
 
+  it('does not say Gemini is installed when the program is not on this computer', async () => {
+    const missing = await detectWith({ 'gemini-cli': 'unknown' }, [])
+    expect(missing.find((f) => f.key === 'gemini-cli')).toMatchObject({ installed: false, signedIn: null })
+    const present = await detectWith({ 'gemini-cli': 'unknown' }, ['gemini'])
+    expect(present.find((f) => f.key === 'gemini-cli')).toMatchObject({ installed: true, signedIn: null })
+  })
+
   it('a weekly cap still counts as signed in, and a throwing probe is just not found', async () => {
     const found = await detectAiClis({
       resolveBin: async () => null,

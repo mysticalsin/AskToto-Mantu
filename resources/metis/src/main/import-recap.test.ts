@@ -49,9 +49,10 @@ describe('import recap prefix and tier', () => {
     expect(
       importedTranscriptText([
         { name: 'Jane Doe', text: 'ship Friday' },
+        { name: 'Speaker 1', text: 'I can help' },
         { name: '', text: 'agreed' }
       ])
-    ).toBe('Jane Doe: ship Friday\nSPEAKER: agreed')
+    ).toBe('Jane Doe: ship Friday\nSPEAKER: I can help\nSPEAKER: agreed')
   })
 })
 

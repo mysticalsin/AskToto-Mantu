@@ -85,6 +85,8 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-23**: Dictated text MUST be inserted only into the exact target that was focused when dictation began
   (same process instance, window, element, selection and document revision), never into a secure or non-editable
   field, at most once per prepared insertion; a refused or superseded draft is kept for the user.
+- **PLATFORM-FR-24**: Settings → Identity MUST show the Microsoft seat, Dust sign-in, and today's agenda. Dust uses the
+  existing device sign-in. The agenda is the Meetings read (`calendarToday`) and loads when Identity opens.
 
 ## Acceptance criteria
 
@@ -110,6 +112,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-18 | A verified update is ready and a meeting is running | The user chooses Install and relaunch | Nothing relaunches and no install receipt is written | test `src/main/updater.lifecycle.test.ts` |
 | PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
+| PLATFORM-AC-21 | Settings → Identity | The tab is opened | Microsoft, Dust, and today's agenda are on that tab; the agenda is `AgendaView` | test `src/renderer/src/lib/microsoft-account-shared.contract.test.ts` |
 
 ## Out of scope
 
@@ -132,3 +135,4 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | Identity shows Microsoft, Dust, and today's agenda from the Entra session | — |

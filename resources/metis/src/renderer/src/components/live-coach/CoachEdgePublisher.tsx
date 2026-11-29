@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
+import { applyCoachEdgeAction, coachEdgeQuiet, coachEdgeRecap, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
 import { useCoachBrief } from '../../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 
@@ -41,15 +41,35 @@ export function CoachEdgeLivePublisher({
 }
 
 /**
- * The overlay's side of the right-edge coach. It runs nothing and sends nothing while the coach is off: the one message
- * it ever sends then is the single "off" after the switch goes from on to off, which closes the edge window.
+ * The overlay's side of the right-edge coach. While the switch is off it does not publish a live view.
+ * A due recap publishes the recap card. Otherwise it publishes the quiet payload, which draws no card.
+ * Turning the switch on publishes the live view through the same window.
  */
 export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
   const on = props.coach.enabled === true
-  const wasOn = useRef(false)
+  const brief = useCoachBrief()
+  const latest = useRef(brief)
+  latest.current = brief
   useEffect(() => {
-    if (!on && wasOn.current) void window.toto?.coachEdge?.publish(coachEdgeOff())
-    wasOn.current = on
-  }, [on])
+    if (on) return
+    const api = window.toto?.coachEdge
+    if (!api) return
+    void api.publish(brief.shown ? coachEdgeRecap(brief) : coachEdgeQuiet())
+  }, [on, brief.shown, brief.loading, brief.result, brief.intel])
+  useEffect(() => {
+    if (on || !brief.shown) return
+    return window.toto?.coachEdge?.onAct((action) => {
+      applyCoachEdgeAction(action, {
+        coach: {
+          done() {},
+          notUseful() {},
+          togglePause() {},
+          answerConsent() {}
+        },
+        brief: latest.current,
+        hideIt() {}
+      })
+    })
+  }, [on, brief.shown])
   return on ? <CoachEdgeLivePublisher {...props} /> : null
 }

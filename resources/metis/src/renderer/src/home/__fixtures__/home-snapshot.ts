@@ -57,7 +57,11 @@ export function syntheticSnapshot(over: Partial<HomeSnapshotOk> = {}): HomeSnaps
       { assistantId: 'sys-sales', name: 'Sales', base: 'sales', system: true, archived: false },
       { assistantId: USER_ASSISTANT, name: 'Synthetic Analyst', base: 'general', system: false, archived: false }
     ],
-    cues: { role: { assistantId: 'sys-sales', name: 'Sales' }, meeting: 'idle', quiet: { mode: 'off', active: false } },
+    cues: {
+      role: { assistantId: 'sys-sales', name: 'Sales' },
+      meeting: 'idle',
+      quiet: { mode: 'off', active: false, share: 'unknown' }
+    },
     ...over
   }
 }

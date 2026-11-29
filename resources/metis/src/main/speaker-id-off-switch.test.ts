@@ -9,6 +9,7 @@ import { app } from 'electron'
 import { getSettings, setSettings } from './store'
 import { createSpeakerId, type SpeakerId, type SpeakerIdDeps, type SpeakerLabel } from './speaker-id'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
+import { personNameForMeeting, spokenSpeakerName } from '@shared/speaker-names'
 
 vi.mock('electron')
 
@@ -30,7 +31,14 @@ function actualFunction(name: string, globals: Record<string, unknown>): (...arg
   const compiled = ts.transpileModule(`${declaration.getText(source)}\nglobalThis.result = ${name};`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
   }).outputText
-  const context = vm.createContext(globals)
+  const context = vm.createContext({
+    prepareSpeakerIdentification: () => Promise.resolve(),
+    speakerEmbeddingIsWarm: () => true,
+    speakerModelPath: () => '/synthetic-speaker-model',
+    personNameForMeeting,
+    spokenSpeakerName,
+    ...globals
+  })
   vm.runInContext(compiled, context, { timeout: 1_000 })
   return context.result
 }

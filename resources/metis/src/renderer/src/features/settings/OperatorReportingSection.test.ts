@@ -5,7 +5,13 @@ import { describe, expect, it } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { OPERATOR_REPORTING_DETAIL, OPERATOR_REPORTING_DISCLOSURE } from '@shared/operator'
 import { readModuleSource } from '../../../../test-helpers/module-source'
-import { OperatorReportingCaption, operatorReportingStatusLine, operatorSourceLine } from './OperatorReportingSection'
+import {
+  OperatorReportingCaption,
+  operatorReportingStatusLine,
+  operatorSettingsLead,
+  organisationReportingDesc,
+  operatorSourceLine
+} from './OperatorReportingSection'
 
 describe('Organisation reporting copy (O12)', () => {
   it('pins the owner-approved disclosure sentence verbatim', () => {
@@ -29,6 +35,29 @@ describe('Organisation reporting copy (O12)', () => {
     expect(operatorReportingStatusLine('off-by-policy')).toBe('Turned off by your IT administrator')
     expect(operatorReportingStatusLine('not-configured')).toBe('No Operator connected')
     expect(operatorReportingStatusLine('revoked')).toBe('This device was removed by your administrator')
+    expect(operatorSettingsLead('pending')).toBe(
+      'Nothing is reported until this computer is online. Then Métis reports usage and health, never meeting content.'
+    )
+    expect(operatorSettingsLead('pending')).not.toContain("organisation's Métis Operator")
+    expect(operatorSettingsLead(undefined)).toBe(operatorSettingsLead('pending'))
+    expect(operatorSettingsLead('enrolled')).toBe(OPERATOR_REPORTING_DISCLOSURE)
+    expect(operatorSettingsLead('off-by-policy')).toBeNull()
+    expect(operatorSettingsLead('not-configured')).toBeNull()
+    expect(organisationReportingDesc('pending')).toBe('Reporting waits until this computer is online.')
+    expect(organisationReportingDesc('pending')).not.toContain('reports to your organisation')
+    expect(organisationReportingDesc('enrolled')).toBe('What this device reports to your organisation.')
+    const signedOut = { signedIn: false, online: true }
+    expect(organisationReportingDesc('pending', signedOut)).toBe('Reporting waits until you sign in.')
+    expect(organisationReportingDesc('pending', signedOut)).not.toContain('online')
+    expect(operatorSettingsLead('pending', signedOut)).toBe(
+      'Nothing is reported until you sign in. Then Métis reports usage and health, never meeting content.'
+    )
+    expect(operatorReportingStatusLine('pending', signedOut)).toBe('Connects after you sign in')
+    const connecting = { signedIn: true, online: true }
+    expect(operatorReportingStatusLine('pending', connecting)).toBe('Still connecting')
+    expect(operatorReportingStatusLine('pending', { signedIn: true, online: false })).toBe(
+      'Connects automatically when online'
+    )
   })
 
   it('labels where the seat came from, and shows nothing before enrolment', () => {

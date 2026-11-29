@@ -1,6 +1,6 @@
 # Computer
 
-**Area id**: `COMPUTER` · **Status**: Draft · **Last updated**: 2026-11-12
+**Area id**: `COMPUTER` · **Status**: Draft · **Last updated**: 2026-11-28
 **Code** (under `resources/metis/`): `src/main/computer-control/`, `src/main/command-control.ts`,
 `src/main/metis-command-*.ts`, `src/shared/metis-command-contract.ts`, `src/main/task-browser/`, `src/main/tasks/`,
 `src/main/features/{routines,assistants,screen-observation,screen-ocr,screen-marks}/`,
@@ -85,11 +85,20 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 **Screen observation, OCR, marks**
 
 - **COMPUTER-FR-20**: The screen MUST be captured only for an Ask/explicit capture, an opted-in hover prewarm, the Settings
-  self-check, or the opted-in background reader; nothing is captured on a timer.
+  self-check, or the opted-in background reader. That reader is the only timer. With an on-device OCR engine it samples
+  on the short OCR watch (`OCR_WATCH_INTERVAL_MS`, 1s); otherwise it keeps its slower describe interval.
 - **COMPUTER-FR-21**: Lock, sleep, Private View, losing Screen Recording permission or removing a display MUST drop pending
   captures, and a frame from before that MUST NOT be sent.
-- **COMPUTER-FR-22**: Screen text recognition MUST use macOS Vision via the helper (macOS); on Windows it is unavailable
-  and treated as "no OCR", never empty text.
+- **COMPUTER-FR-22**: Screen text recognition MUST stay on the on-device engine already selected for the platform: macOS
+  Vision via the helper, Windows OCR via the bundled helper. No other platform has a reader. A missing reader is
+  "no OCR", never empty text, and never a cloud vision call. A screen question uses that text. The frame is not sent
+  to Dust, a cloud vision model, or an LLM to be read. When the reader is missing, the ask box says the screen reader
+  is not on this computer.
+- **COMPUTER-FR-25**: Settings → Speech "Preload screen context" MUST show off when the screen reader is missing, with the sentence "This stays off. The screen reader is not on this computer." The saved choice MUST be left as it is. "Managed by your organization" MUST show only when `backgroundScreenContext` is managed.
+- **COMPUTER-FR-24**: While the opted-in background reader is running and an on-device OCR engine is present, it MUST
+  sample through the existing screen-observation capture (no second capture stack). An unchanged frame MUST NOT be read
+  again. Private View, or the existing screen-permission gate when it is closed, MUST skip the sample. A failed capture
+  or read MUST yield nothing and MUST NOT throw, and MUST NOT send the frame or the OCR text to a cloud vision model.
 - **COMPUTER-FR-23**: A screen mark MUST be placed only on the live Ask screenshot, be removed when a newer screenshot
   is taken, and all marks cleared on Stop, lock, sign-out, Private View or permission loss; marks are drawn in a
   click-through, non-focusing, capture-hidden window per display, with a step number and no text.
@@ -116,8 +125,12 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 | COMPUTER-AC-16 | Assistant proposal | It is not confirmed within the TTL | Nothing is created | test `resources/metis/src/main/features/assistants/assistant-service.test.ts` |
 | COMPUTER-AC-17 | Background reader off | A background capture is requested | Refused, no frame | test `resources/metis/src/main/features/screen-observation/screen-observation.test.ts` |
 | COMPUTER-AC-18 | A captured frame | A revocation (e.g. lock) happens before send | Frame is refused | test `resources/metis/src/main/features/screen-observation/screen-observation.test.ts` |
-| COMPUTER-AC-19 | Windows host | OCR is requested | Unavailable, extract never called | test `resources/metis/src/main/features/screen-ocr/engine.win32.test.ts` |
+| COMPUTER-AC-19 | Windows host | OCR is requested | The Windows reader is selected; the macOS extract is never called | test `resources/metis/src/main/features/screen-ocr/engine.win32.test.ts` |
+| COMPUTER-AC-21 | On-device OCR, Private View off, screen access on | The watch samples the same frame twice | The second sample captures but does not read | test `resources/metis/src/main/features/screen-ocr/ocr-watch.test.ts` |
+| COMPUTER-AC-22 | Private View on, or screen access off | A sample is due | No capture and no read | test `resources/metis/src/main/features/screen-ocr/ocr-watch.test.ts` |
+| COMPUTER-AC-23 | The capture or the on-device read throws | The watch samples | It resolves with nothing read and does not throw | test `resources/metis/src/main/features/screen-ocr/ocr-watch.test.ts` |
 | COMPUTER-AC-20 | Marks on a screenshot | A newer screenshot is noted | Older marks are deleted, not re-projected | test `resources/metis/src/main/features/screen-marks/screen-marks.test.ts` |
+| COMPUTER-AC-24 | Screen reader missing, preload saved on | The Speech switch is derived | It shows off, does not save, and shows the managed chip only when `backgroundScreenContext` is managed | test `resources/metis/src/renderer/src/features/settings/AudioTab.audio-choice.test.ts` |
 
 ## Out of scope
 
@@ -138,3 +151,6 @@ voice/typed commands, desktop tasks, a sandboxed task browser, routines, assista
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | On-device OCR watch: 1s sample on the existing capture, skip unchanged frames, Private View and the screen gate still block it, failures yield nothing. No cloud vision reader. | — |
+| 2026-11-27 | A screen question is grounded in that OCR text. A missing reader is named in the ask box. The frame is not sent to a model to be read. | — |
+| 2026-11-28 | Preload screen context stays off when the reader is missing, and that lock is not an organisation chip (COMPUTER-FR-25, COMPUTER-AC-24) | — |

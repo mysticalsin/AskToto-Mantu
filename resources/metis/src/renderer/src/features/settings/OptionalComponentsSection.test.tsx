@@ -7,7 +7,9 @@ import type { OptionalComponentStatus } from '@shared/speech-pack'
 import {
   OptionalComponentsView,
   formatBytes,
+  nonRemovableForPlatform,
   optionalConfirmKey,
+  systemVoiceNote,
   type OptionalComponentsViewProps
 } from './OptionalComponentsSection'
 
@@ -87,10 +89,39 @@ function render(over: Partial<OptionalComponentsViewProps> = {}): { html: string
   }
 }
 
+describe('system voice row', () => {
+  it('does not say a missing voice is what starts spoken answers', () => {
+    expect(systemVoiceNote(0)).toBe('Answers stay on screen.')
+    expect(systemVoiceNote(1)).toBe('Answers stay on screen.')
+    expect(systemVoiceNote(null)).toBe('Answers stay on screen.')
+    expect(systemVoiceNote(0)).not.toMatch(/until a system voice/)
+    const { text } = render({ systemVoiceCount: 0 })
+    expect(text).toContain('System voices')
+    expect(text).toContain('Answers stay on screen.')
+    expect(text).not.toContain('spoken replies')
+  })
+})
+
+describe('non-removable components follow the computer', () => {
+  it('hides the macOS helper on Linux and Windows', () => {
+    expect(nonRemovableForPlatform('Linux x86_64').map((item) => item.id)).not.toContain('mac-helper')
+    expect(nonRemovableForPlatform('Win32').map((item) => item.id)).not.toContain('mac-helper')
+    expect(nonRemovableForPlatform('MacIntel').map((item) => item.id)).toContain('mac-helper')
+  })
+})
+
 describe('OptionalComponentsSection (G87)', () => {
+  it('leaves out an extra copy that is not on this computer', () => {
+    const { text } = render({ components: [status('parakeet', { presence: 'absent' })] })
+    expect(text).not.toContain('Parakeet (fast offline speech)')
+    expect(text).not.toContain('150 MB download')
+    expect(text).toContain('Also on this device')
+  })
+
   it('shows size, provider, source host and privacy for each component', () => {
     const { text } = render()
-    for (const id of ['local-llm', 'whisper', 'parakeet']) {
+    expect(text).not.toContain('Provider of local-llm')
+    for (const id of ['whisper', 'parakeet']) {
       expect(text).toContain(`Provider of ${id}`)
       expect(text).toContain(`Privacy note of ${id}`)
     }
@@ -102,9 +133,11 @@ describe('OptionalComponentsSection (G87)', () => {
   it('lists the components that are not removable, with provider and privacy', () => {
     const { text } = render()
     expect(text).toContain('Also on this device')
-    expect(text).toContain('macOS helper')
+    const platform = typeof navigator === 'undefined' ? '' : navigator.platform.toLowerCase()
+    if (platform.includes('linux') || platform.includes('win')) expect(text).not.toContain('macOS helper')
+    else expect(text).toContain('macOS helper')
     expect(text).toContain('System voices')
-    expect(text).toContain('MCP servers')
+    expect(text).toContain('Servers you add')
     expect(text).toContain('Not removable.')
   })
 

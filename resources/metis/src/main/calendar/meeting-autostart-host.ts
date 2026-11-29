@@ -8,6 +8,13 @@ import { createMeetingAutoStart } from './meeting-autostart'
 
 type QuietNotification = Parameters<typeof showQuietNotification>[0]
 
+/** What to say when auto record cannot use the microphone. Linux has no System Settings page for it. */
+export function autoRecordBlockedBody(platform = process.platform): string {
+  if (platform === 'darwin') return 'Allow microphone access in System Settings to record meetings automatically.'
+  if (platform === 'win32') return 'Allow microphone access in Settings to record meetings automatically.'
+  return 'Allow microphone access on this computer to record meetings automatically.'
+}
+
 export interface MeetingAutoStartHost {
   isRecording: () => boolean
   isSpeechLeaseActive: () => boolean
@@ -60,10 +67,7 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
         onAction: stop
       }),
     notifyBlocked: () =>
-      notify(
-        'Métis could not auto record',
-        'Allow microphone access in System Settings to record meetings automatically.'
-      )
+      notify('Métis could not auto record', autoRecordBlockedBody(process.platform))
   })
   return {
     enabled,

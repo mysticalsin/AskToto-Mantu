@@ -79,9 +79,13 @@ export async function asrMetadataStatusReady(options: AsrMetadataReadinessOption
   if (options.packaged) {
     return (await parakeetReady(options, options.bundledParakeetDir)) && options.manifestComplete(options.bundledRoot)
   }
-  const bundledParakeet = await parakeetReady(options, options.bundledParakeetDir)
-  const parakeetDir = bundledParakeet ? options.bundledParakeetDir : options.userDataParakeetDir
-  const bundledWhisper = await whisperFloorReady(options, options.bundledModelsRoot)
-  const whisperRoot = bundledWhisper ? options.bundledModelsRoot : options.userDataModelsRoot
-  return (await parakeetReady(options, parakeetDir)) && whisperFloorReady(options, whisperRoot)
+  // A development install is ready when the engine this computer will use is on disk. The other model
+  // downloads if the user switches to it, or when an import asks for it.
+  if (options.selectedEngine === 'apple') return true
+  if (options.selectedEngine === 'whisper') {
+    if (await whisperFloorReady(options, options.bundledModelsRoot)) return true
+    return whisperFloorReady(options, options.userDataModelsRoot)
+  }
+  if (await parakeetReady(options, options.bundledParakeetDir)) return true
+  return parakeetReady(options, options.userDataParakeetDir)
 }

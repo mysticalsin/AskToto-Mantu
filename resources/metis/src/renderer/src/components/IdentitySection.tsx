@@ -16,8 +16,12 @@ const LOADING: IdentitySnapshot = {
 }
 
 /** The pass is identity only. The adjacent Operator card owns the single verified activation flow. */
-export function IdentitySection({ managedTier = null }: {
+export function IdentitySection({
+  managedTier = null,
+  managedAi
+}: {
   managedTier?: 'metis' | 'metis-light' | null
+  managedAi?: boolean
 }): JSX.Element {
   const reduced = prefersReducedMotion()
   const [snap, setSnap] = useState<IdentitySnapshot>(LOADING)
@@ -34,7 +38,12 @@ export function IdentitySection({ managedTier = null }: {
 
   return (
     <div className="metis-identity">
-      <IdentityCard snapshot={passSnapshot(snap)} managedTier={managedTier} reducedMotion={reduced} />
+      <IdentityCard
+        snapshot={passSnapshot(snap)}
+        managedTier={managedTier}
+        managedAi={managedAi}
+        reducedMotion={reduced}
+      />
     </div>
   )
 }

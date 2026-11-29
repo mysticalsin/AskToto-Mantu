@@ -61,15 +61,22 @@ export interface ProductionDataRightsParts {
 /** The G58 export receipt log shares its file with every other export: the path comes from the inventory row. */
 const EXPORT_RECEIPTS = DATA_STORES.find((entry) => entry.id === 'export-receipts')?.paths?.[0] ?? ''
 
+/** The overlay sits above other windows, which hides a file dialog on Linux and leaves Export spinning. */
+async function withOverlayLowered<T>(run: () => Promise<T>): Promise<T> {
+  const tops = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isAlwaysOnTop())
+  for (const w of tops) w.setAlwaysOnTop(false)
+  try {
+    return await run()
+  } finally {
+    for (const w of tops) {
+      if (!w.isDestroyed()) w.setAlwaysOnTop(true, 'screen-saver')
+    }
+  }
+}
+
 const exportService: ExportService = createExportService({
-  showSaveDialog: (options) => {
-    const window = BrowserWindow.getFocusedWindow()
-    return window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options)
-  },
-  showMessageBox: (options) => {
-    const window = BrowserWindow.getFocusedWindow()
-    return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
-  },
+  showSaveDialog: (options) => withOverlayLowered(() => dialog.showSaveDialog(options)),
+  showMessageBox: (options) => withOverlayLowered(() => dialog.showMessageBox(options)),
   receiptLogPath: () => join(app.getPath('userData'), EXPORT_RECEIPTS)
 })
 

@@ -3,7 +3,7 @@ import vm from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '../../src/shared/ipc'
 import { HISTORY_DEGRADED_MS as RENDERER_DEGRADED_MS } from '../../src/renderer/src/components/history/list-status'
-import { NOT_DOWNLOADED_TEXT, UNAVAILABLE_TEXT } from '../../src/renderer/src/components/history/hydration'
+import { UNAVAILABLE_TEXT } from '../../src/renderer/src/components/history/hydration'
 import {
   captureReachedState,
   driveState,
@@ -118,7 +118,7 @@ describe('History design matrix (M2-0032)', () => {
     ])
     const names = (id: string) =>
       HISTORY_DESIGN_STATES.find((s) => s.id === id)!.roles.map((r) => ('name' in r ? r.name : undefined))
-    expect(names('not-downloaded')).toContain(NOT_DOWNLOADED_TEXT)
+    expect(names('not-downloaded')).toContain('not downloaded')
     expect(names('unavailable')).toContain(UNAVAILABLE_TEXT)
   })
 
@@ -199,7 +199,7 @@ describe('History design matrix (M2-0032)', () => {
   it('keeps every pending answer of every capture in matrix order (incl. motion -> first reduced-motion pass) alive through main-process GCs', async () => {
     // Models Electron's ipcMain.handle: an async frame awaits the handler's answer and is the only holder of
     // the invoke's reply channel; if the channel is collected unanswered, the renderer's invoke rejects with
-    // 'reply was never sent' and History shows 'failed' instead of 'OneDrive is slow to answer'. CI saw that
+    // 'reply was never sent' and History shows 'failed' instead of 'is slow to answer'. CI saw that
     // miss on whichever pending capture met a main GC (slow in run 37443712731, slow-with-rows in run
     // 37444948019, both light-1x-reduced-motion), so this drives the whole matrix in the harness's order and
     // forces a GC inside every capture instead of pinning one state or variant.
@@ -297,7 +297,7 @@ describe('History design matrix (M2-0032)', () => {
         filter: ({ hasText }: { hasText: string }) => ({
           first: () => ({
             waitFor: vi.fn(async () => {
-              expect(hasText).toBe('OneDrive is slow to answer')
+              expect(hasText).toBe('is slow to answer')
               expect(collectedBeforeCue).toBe(true)
             })
           })
@@ -410,7 +410,7 @@ describe('History design matrix (M2-0032)', () => {
       searchRequestToCue: HISTORY_DEGRADED_MS
     })
     expect(collectGarbage).toHaveBeenCalledTimes(1)
-    expect(calls).toContain(`role:status:OneDrive is slow to answer:${STATE_TIMEOUT_MS}`)
+    expect(calls).toContain(`role:status:is slow to answer:${STATE_TIMEOUT_MS}`)
   })
 
   it('warms the first fixture-driven open and screenshot before the judged matrix starts', async () => {
@@ -600,7 +600,7 @@ describe('History design matrix (M2-0032)', () => {
       'fill-search',
       'search-request',
       'gc',
-      'role:status:OneDrive is slow to answer'
+      'role:status:is slow to answer'
     ])
     expect(drive.closedBeforeArm).toBe(true)
     expect(drive.timingsMs).toEqual(
@@ -1001,7 +1001,7 @@ describe('one capture (judgeCapture) and the report verdict (designVerdict)', ()
     const noIcon = roles.map((role) => (role.role === 'img' ? { ...role, found: false } : role))
     expect(
       judgeCapture({ state: notDownloaded, variant: dark, collected, roles: noIcon, tabOrder, drive: {} }).missingRoles
-    ).toEqual([{ role: 'img', name: NOT_DOWNLOADED_TEXT, text: undefined }])
+    ).toEqual([{ role: 'img', name: 'not downloaded', text: undefined }])
     const unreachable = judgeCapture({ state: notDownloaded, variant: dark, collected, roles, tabOrder: [], drive: {} })
     expect(unreachable.verdict).toBe('FAIL')
     expect(unreachable.missingKeyboard).toHaveLength(1)

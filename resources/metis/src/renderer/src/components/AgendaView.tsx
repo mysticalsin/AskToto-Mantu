@@ -57,7 +57,7 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
 
 /** Today's Outlook / Microsoft 365 agenda. Pulls on mount; offers a one-click connect when not yet
  *  consented; degrades gracefully when SSO isn't configured or the calendar is unreachable. */
-export function AgendaView(): JSX.Element {
+export function AgendaView({ heading = true }: { heading?: boolean } = {}): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [connecting, setConnecting] = useState(false)
@@ -66,11 +66,21 @@ export function AgendaView(): JSX.Element {
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
     setNotConfigured(false)
-    const settings = await window.toto.getSettings().catch(() => null)
+    const settings =
+      typeof window.toto.getSettings === 'function' ? await window.toto.getSettings().catch(() => null) : null
     if (settings?.microsoftAuth === 'skipped') {
       setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
       setLoading(false)
       return
+    }
+    const readAuth = window.toto.authStatus
+    if (typeof readAuth === 'function') {
+      const auth = await readAuth().catch(() => null)
+      if (auth && auth.configured === false && auth.signedIn !== true) {
+        setNotConfigured(true)
+        setLoading(false)
+        return
+      }
     }
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
@@ -128,7 +138,7 @@ export function AgendaView(): JSX.Element {
   if (loading) {
     body = (
       <div className="flex items-center gap-2 px-1 py-6 text-[12px] text-[color:var(--color-ink-2)]">
-        <AgentStatus kind="searching" size="inline" caption />
+        <AgentStatus kind="searching" size="inline" caption="Checking today's agenda." />
       </div>
     )
   } else if (res?.ok && res.events && res.events.length > 0) {
@@ -144,7 +154,7 @@ export function AgendaView(): JSX.Element {
   } else if (notConfigured) {
     body = (
       <div className="px-1 py-5 text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">
-        This needs your org’s Microsoft sign-in configured first.
+        Add your organization’s IDs in Settings → Meetings first.
       </div>
     )
   } else if (res?.needsConsent) {
@@ -198,7 +208,7 @@ export function AgendaView(): JSX.Element {
     // tabpanel (main.cl-content, flex-1 min-h-0 overflow-y-auto) is the ONE scroll container. A
     // taller nested scroll box trapped the wheel and clipped the bottom of the section.
     <div className="no-drag">
-      {header}
+      {heading ? header : null}
       {body}
     </div>
   )

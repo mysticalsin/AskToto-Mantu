@@ -48,10 +48,12 @@ function setup() {
 }
 
 describe('CueCard', () => {
-  it('renders the say line, the why and the chip once each', () => {
+  it('renders the say line, the why and the priority word once each', () => {
     const mounted = mountComponent(CueCard, { cue, onDone: () => {}, onNotUseful: () => {} })
     const text = mounted.text()
-    for (const part of [cue.say, cue.why, cue.chip]) expect(text.split(part).length - 1, part).toBe(1)
+    for (const part of [cue.say, cue.why, 'ACT NOW']) expect(text.split(part).length - 1, part).toBe(1)
+    expect(text).not.toContain(cue.chip)
+    expect(mounted.all().some((node) => String(node.props.className).includes('glass-strong'))).toBe(false)
     mounted.unmount()
   })
 
@@ -125,10 +127,9 @@ describe('CueCard', () => {
     const html = mountComponent(CueCard, { cue: cited, onDone: () => {}, onNotUseful: () => {} })
     const text = html.text()
     expect(text).toContain('[Reuters, 12 Nov]')
-    expect(text).toContain(cue.chip)
+    expect(text).toContain('ACT NOW')
     const pill = html.all().find((node) => node.props['data-cue-citation'] !== undefined)
     expect(pill).toBeDefined()
-    expect(String(pill?.props.className)).toContain('max-w-[180px]')
     html.unmount()
   })
 

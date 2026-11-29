@@ -30,6 +30,7 @@ import { crashDetail } from './infra/observability/crash-taxonomy'
 import { applyOverlayChrome } from './features/overlay-state/overlay-state'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { readModuleSource } from '../test-helpers/module-source'
+import { personNameForMeeting, spokenSpeakerName } from '@shared/speaker-names'
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
 const meetingPhaseIpcText = readModuleSource(__dirname, './ipc/meeting-phase-ipc').text
@@ -52,6 +53,11 @@ function runSource(sourceText: string, globals: Record<string, unknown>): any {
     Float32Array,
     Object,
     console,
+    speakerEmbeddingIsWarm: () => true,
+    prepareSpeakerIdentification: () => Promise.resolve(),
+    speakerModelPath: () => '/synthetic-speaker-model',
+    personNameForMeeting,
+    spokenSpeakerName,
     ...globals
   })
   vm.runInContext(compiled, context, { timeout: 2_000 })
@@ -70,6 +76,11 @@ function runSourceContext(sourceText: string, globals: Record<string, unknown>):
     Float32Array,
     Object,
     console,
+    speakerEmbeddingIsWarm: () => true,
+    prepareSpeakerIdentification: () => Promise.resolve(),
+    speakerModelPath: () => '/synthetic-speaker-model',
+    personNameForMeeting,
+    spokenSpeakerName,
     ...globals
   })
   vm.runInContext(compiled, context, { timeout: 2_000 })

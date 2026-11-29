@@ -10,6 +10,7 @@ import type { HomeOpenReason } from '@shared/home'
 import type { HomeDisplay } from '@shared/home-geometry'
 import { clampToDisplays } from '@shared/display-target'
 import { devEnv } from '../../dev-env'
+import { readScreenShareSignal } from '../../quiet-policy'
 import { readQuietPolicy } from '../../quiet-output'
 import { getPublishedSettingsObservation } from '../../settings-observation'
 import { getSettings, setSettings } from '../../store'
@@ -86,6 +87,7 @@ export function bootstrapHome(deps: HomeWiringDeps): HomeRuntime {
       mode: () => published()?.mode ?? null,
       quietMode: () => published()?.quietMode ?? 'calls-and-screen-sharing',
       quietPolicy: () => readQuietPolicy(),
+      screenShare: () => readScreenShareSignal(),
       listening: deps.listening
     },
     workspace: deps.workspace,

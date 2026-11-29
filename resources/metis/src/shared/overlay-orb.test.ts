@@ -7,6 +7,7 @@ import {
   CIRCLE_REST_VIEWPORT_MAX_PX,
   DEFAULT_OVERLAY_ORB_STYLE,
   OVERLAY_ORB_COPY,
+  orbCardDesc,
   OVERLAY_ORB_STYLES,
   circleRestWindowPx,
   decideCircleRestMinimize,
@@ -81,6 +82,9 @@ describe('orb selection persist + Bar-only law', () => {
     expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Sparkle')
     expect(OVERLAY_ORB_COPY.jakub.desc).toMatch(/glowing circle/)
     expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/moving dots/)
+    expect(orbCardDesc('obsidian', true)).toMatch(/moving dots/)
+    expect(orbCardDesc('obsidian', false)).toBe('This computer cannot draw the moving dots.')
+    expect(orbCardDesc('jakub', false)).toMatch(/glowing circle/)
     expect(all).not.toMatch(/Obsidian/)
     expect(all).not.toMatch(/Jarvis \/ Obsidian/)
   })

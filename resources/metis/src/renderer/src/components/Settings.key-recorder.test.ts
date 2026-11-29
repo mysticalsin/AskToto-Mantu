@@ -90,6 +90,10 @@ describe('the recorder keeps Control and Command apart (Q10, D6-2)', () => {
     expect(keyEventToAccelerator(keydown('k', { ctrl: true, meta: true }), false)).toBe('CommandOrControl+Control+K')
   })
 
+  it('records a Linux Ctrl shortcut the same way as Windows', () => {
+    expect(handler).toContain("keyEventToAccelerator(e, settingsCopyPlatform() !== 'mac')")
+  })
+
   it('records the Windows key as Super and Ctrl as CommandOrControl on Windows', () => {
     expect(keyEventToAccelerator(keydown('s', { meta: true, shift: true }), true)).toBe('Super+Shift+S')
     expect(keyEventToAccelerator(keydown('s', { ctrl: true, shift: true }), true)).toBe('CommandOrControl+Shift+S')

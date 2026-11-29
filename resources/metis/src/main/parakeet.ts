@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
-import { resolveAsrVocabulary } from './asr-vocabulary'
+import { liveAsrVocabulary, resolveAsrVocabulary } from './asr-vocabulary'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import {
   ASR_ASSETS_MISSING,
@@ -77,9 +77,18 @@ let nextRequest = 1
 let admittedPcmBytes = 0
 let admittedRequests = 0
 let operationRevision = 0
+let cachedModelDir: { revision: number; dir: string } | null = null
 
-function modelDir(): Promise<string> {
-  return resolveParakeetDir()
+/** The model directory for this helper generation. A ready directory is reused so a live window does not reopen the model files. */
+async function modelDir(revision: number): Promise<string> {
+  if (cachedModelDir?.revision === revision) return cachedModelDir.dir
+  const dir = await resolveParakeetDir()
+  assertCurrentOperation(revision)
+  if (await parakeetFilesReady(dir)) {
+    assertCurrentOperation(revision)
+    cachedModelDir = { revision, dir }
+  }
+  return dir
 }
 
 function modelFiles(dir: string): ModelFiles {
@@ -237,7 +246,14 @@ async function requestHost(
   request:
     | { type: 'probe' }
     | { type: 'warmup'; files: ModelFiles }
-    | { type: 'transcribe'; files: ModelFiles; pcm: ArrayBuffer; vocabulary?: string[] },
+    | {
+        type: 'transcribe'
+        files: ModelFiles
+        pcm: ArrayBuffer
+        vocabulary?: string[]
+        lane?: 'dictation'
+        preview?: boolean
+      },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
@@ -246,7 +262,7 @@ async function requestHost(
     request.type === 'probe'
       ? undefined
       : async (): Promise<void> => {
-          const dir = await modelDir()
+          const dir = await modelDir(revision)
           assertCurrentOperation(revision)
           requestForHost = { ...request, files: modelFiles(dir) }
         }
@@ -325,7 +341,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
   return admitted(0, async (revision) => {
     await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
-    const initialDir = await modelDir()
+    const initialDir = await modelDir(revision)
     assertCurrentOperation(revision)
     const initiallyReady = await parakeetFilesReady(initialDir)
     assertCurrentOperation(revision)
@@ -333,7 +349,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
       await ensureParakeetAssets(onProgress)
       assertCurrentOperation(revision)
     }
-    const dir = await modelDir()
+    const dir = await modelDir(revision)
     assertCurrentOperation(revision)
     const ready = await parakeetFilesReady(dir)
     assertCurrentOperation(revision)
@@ -354,7 +370,7 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
 export async function parakeetTranscribe(
   samples: Float32Array,
-  options?: { vocabulary?: readonly string[] }
+  options?: { vocabulary?: readonly string[]; waitForVocabulary?: boolean; lane?: 'dictation'; preview?: boolean }
 ): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
@@ -375,22 +391,39 @@ export async function parakeetTranscribe(
     const pcm = new Float32Array(samples).buffer
     await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
-    const dir = await modelDir()
+    const dir = await modelDir(revision)
     assertCurrentOperation(revision)
     const files = modelFiles(dir)
-    const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+    // A live caption must not wait on the brain-name scan. Import and probes still wait.
+    const vocabulary =
+      options?.waitForVocabulary === false
+        ? liveAsrVocabulary(options?.vocabulary)
+        : await resolveAsrVocabulary(options?.vocabulary)
     assertCurrentOperation(revision)
     const response = await requestHost(
-      { type: 'transcribe', files, pcm, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+      {
+        type: 'transcribe',
+        files,
+        pcm,
+        ...(vocabulary.length > 0 ? { vocabulary } : {}),
+        ...(options?.lane === 'dictation' ? { lane: 'dictation' as const } : {}),
+        ...(options?.preview ? { preview: true as const } : {})
+      },
       revision
     )
     return String(response.text ?? '').trim()
   })
 }
 
+/** A dictation or spoken command. It does not wait on the brain scan, and the helper runs it before queued meeting windows. */
+export function parakeetTranscribeDictation(samples: Float32Array): Promise<string> {
+  return parakeetTranscribe(samples, { lane: 'dictation', waitForVocabulary: false })
+}
+
 /** Kill the exact helper generation and resolve only after Electron reports its exit. */
 export async function parakeetRelease(): Promise<void> {
   operationRevision += 1
+  cachedModelDir = null
   if (blockedRelease) throw blockedRelease.error
   if (releaseGate) return releaseGate
   if (!current) return
@@ -402,6 +435,7 @@ export async function parakeetRelease(): Promise<void> {
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1
+  cachedModelDir = null
   try {
     current?.child.kill()
   } catch (error) {

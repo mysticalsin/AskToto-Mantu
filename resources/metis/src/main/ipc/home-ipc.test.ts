@@ -63,6 +63,7 @@ function readModel(over: Partial<HomeReadModelDeps> = {}): HomeReadModelDeps {
       coachCue: 'allow'
     }),
     listening: () => false,
+    screenShare: () => ({ state: 'unknown' }),
     ...over
   }
 }
@@ -75,7 +76,7 @@ describe('Home read model (G51)', () => {
     expect(snap.ok && snap.cues).toEqual({
       role: { assistantId: 'sys-sales', name: 'Sales' },
       meeting: 'idle',
-      quiet: { mode: 'calls-and-screen-sharing', active: false }
+      quiet: { mode: 'calls-and-screen-sharing', active: false, share: 'unknown' }
     })
     expect(JSON.stringify(snap)).not.toContain('SECRET-INSTRUCTIONS-SENTINEL')
   })
@@ -123,7 +124,11 @@ describe('Home read model (G51)', () => {
       }),
       []
     )
-    expect(cues).toEqual({ role: null, meeting: 'recording', quiet: { mode: 'always', active: true } })
+    expect(cues).toEqual({
+      role: null,
+      meeting: 'recording',
+      quiet: { mode: 'always', active: true, share: 'unknown' }
+    })
   })
 
   it('a throwing cue source degrades only that cue', () => {

@@ -422,7 +422,8 @@ describe('standalone dictation: one-sentence reasons', () => {
     ['device_missing', 'No microphone was found.'],
     ['device_busy', 'The microphone is in use by another app.'],
     ['device_lost', 'The microphone was disconnected.'],
-    ['microphone_unavailable', 'The microphone is not available.']
+    ['microphone_unavailable', 'The microphone is not available.'],
+    ['broker_unconfigured', 'Cloud speech is not set up, so dictation cannot hear you.']
   ] as const)('a capture failure "%s" says so', async (reason, copy) => {
     const h = setupStandalone()
     h.runtime.start()

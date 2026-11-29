@@ -21,6 +21,26 @@ export const LIVE_COACH_COPY = {
     'next-move': 'Next move',
     recap: 'Wrap up'
   } satisfies Record<CueType, string>,
+  /**
+   * The three words on a cue the engine already produced. Each kind maps to one word.
+   * Nothing here asks a model.
+   */
+  priorityLabel: {
+    objection: 'ACT NOW',
+    risk: 'ACT NOW',
+    pace: 'ACT NOW',
+    close: 'ACT NOW',
+    commitment: 'ACT NOW',
+    action: 'ACT NOW',
+    discovery: 'CONSIDER',
+    clarity: 'CONSIDER',
+    next: 'CONSIDER',
+    'next-move': 'CONSIDER',
+    reference: 'CONSIDER',
+    context: 'CONSIDER',
+    answer: 'REMEMBER',
+    recap: 'REMEMBER'
+  } satisfies Record<CueType, 'ACT NOW' | 'CONSIDER' | 'REMEMBER'>,
   /** The question for each checklist item: the say line of a discovery cue and the standing "Then ask" line. */
   ask: {
     context: 'Tell me about your team and what you do day to day.',
@@ -81,22 +101,27 @@ export const LIVE_COACH_COPY = {
     actionSay: 'Add this to {label}?',
     actionWhy: 'You promised it on this call. Nothing is added until you confirm.',
     actionButton: 'Add to {label}',
-    actionAsked: 'Waiting for your confirm.',
+    actionAsked: 'Waiting for you to confirm.',
     actionFailed: 'That did not go through. Nothing was added.',
     settingsTitle: 'Connections',
     settingsHelp:
-      'Let the coach read from a connection and suggest what to do next. Everything is off until you switch it on. Nothing is written or sent without your confirm.',
+      'Each connection stays off until you switch it on. The coach can read it and suggest a next step. A search sends the company name and up to three short topics, never the transcript. Nothing is written until you confirm.',
+    coachOff: 'The coach is off. A connection you switch on here is not read until the coach is on.',
+    coachOffNoAudio:
+      'The coach is off. No microphone or speaker was found, so it cannot be turned on, and these connections are not read.',
     switchLabel: 'Let the coach use this',
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
     actionOnly: 'The coach may suggest adding a task here. You confirm each one.',
-    none: 'No other connections yet. Connect one in Settings, under Brain, then switch it on here.',
+    none: 'No other connections yet. Connect one in Settings → Brain, under Connections, then switch it on here.',
     loading: 'Loading connections.'
   },
   intel: {
     title: 'Company intel',
-    help: 'Before a call with an outside company, and during it, the coach can use what trusted sources say about that company. Every source is off until you switch it on. Only the company name leaves this device, never your meeting, your attendees or what is said.',
+    help: 'The coach can use these sources before a call with an outside company, and during it. Every source stays off until you switch it on. Only the company name leaves this device, never your meeting, your attendees or what is said.',
     coachOff: 'The coach is off. Switch it on above, then choose sources.',
+    coachOffNoAudio:
+      'The coach is off. No microphone or speaker was found, so it cannot be turned on, and these sources are not read.',
     switchLabel: 'Let the coach use this source',
     slot: 'Set up by your company. Not available yet.',
     loading: 'Loading sources.',
@@ -128,12 +153,15 @@ export const LIVE_COACH_COPY = {
   /** Placeholder wording until the owner approves the legal text. */
   consent: {
     text: 'Use the live coach for this meeting?',
-    settingsText: 'Turn on the live coach? It listens to your calls and shows short private cues.',
+    settingsText:
+      'Turn on the live coach? You get a short private tip during a call, only for you, never shown to the other people. Short parts of the transcript go to your company AI to check things off.',
     accept: 'Accept',
     refuse: 'Refuse'
   },
-  /** The right-edge window while no call is live: never an empty panel. */
-  edgeWaiting: 'Waiting for a call. Cues appear here when you start listening.',
+  /** The right-edge card while no recommendation is live. Never an empty panel, never a made-up tip. */
+  edgeWaiting: 'The coach is quiet until a call gives it something worth saying.',
+  /** Beside one real tip: who the card is for. */
+  forYou: 'This is only for the person using Métis, never shown to the other people on the call.',
   /** The short name of each state's icon, for people who cannot see it. The words beside the icon say the rest. */
   statusIcon: {
     on: 'Listening',
@@ -151,16 +179,18 @@ export const LIVE_COACH_COPY = {
   settings: {
     title: 'Live coach',
     description:
-      'Off until you turn it on, every call still asks first, short parts of the transcript go to your ' +
-      'company AI to check things off, and nothing is shown to other people on the call.',
+      'During a call you get a short private tip, only for you, never shown to the other people, and only after you allow it. ' +
+      'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
     descriptionOn:
-      'On, every call still asks first, short parts of the transcript go to your company AI to check ' +
-      'things off, and nothing is shown to other people on the call.',
+      'During a call you get a short private tip, only for you, never shown to the other people. ' +
+      'Every call still asks first. Short parts of the transcript go to your company AI to check things off.',
+    /** Shown only once the device list is known and this computer has no input and no output. */
+    noAudio: 'No microphone or speaker was found, so no transcript is sent.',
     toggle: 'Live coach',
     intensityLabel: 'How often',
-    calm: 'Gentle: a tip every 15 to 60 seconds',
-    standard: 'Standard: a tip every 10 to 30 seconds',
-    hard: 'Strict: a tip every 5 to 10 seconds'
+    calm: 'Gentle: a tip every 15 to 60 seconds.',
+    standard: 'Standard: a tip every 10 to 30 seconds.',
+    hard: 'Strict: a tip every 5 to 10 seconds.'
   },
   /** The pre-call brief: what was said and promised last time, from your own meeting notes. */
   brief: {
@@ -177,11 +207,22 @@ export const LIVE_COACH_COPY = {
     othersOwe: 'Also promised',
     people: 'People',
     objections: 'Concerns they raised',
+    news: 'Recent news',
     questions: 'Questions to ask',
     undated: 'undated',
     companyIntel: 'Company intel',
     empty: 'Nothing on file for this meeting yet.',
+    emptyRest: 'Nothing else is on file.',
     unavailable: 'The brief is not available right now.'
+  },
+  /** Settings → Coach. External is on by default. Internal is off until the person turns it on. */
+  recapSettings: {
+    title: 'Before a meeting',
+    external: 'External meetings',
+    externalHint:
+      'On by default. Shows five minutes before a meeting with someone outside your company. Outside means an attendee domain is not the allowed email domain in Settings → Meetings. If that domain is empty, a meeting is treated as external until you save a domain there.',
+    internal: 'Internal meetings',
+    internalHint: 'Off until you turn it on. A meeting is internal when every attendee domain is that same domain.'
   },
   scorecard: {
     title: 'Call scorecard',
@@ -273,6 +314,26 @@ export interface CueDetail {
   /** The ready words of a source cue (reference, context, action). */
   say?: string
   why?: string
+}
+
+/**
+ * The Settings → Coach disclosure. Unknown devices, or any listed input or output, keep the call disclosure.
+ * Zero inputs and zero outputs cannot produce a live listen, and an imported meeting does not feed this check,
+ * so the line must not promise that a transcript is sent.
+ */
+export function coachSettingsDescription(
+  on: boolean,
+  devices: { input: number; output: number } | null | undefined
+): string {
+  if (devices != null && devices.input === 0 && devices.output === 0) return LIVE_COACH_COPY.settings.noAudio
+  return on ? LIVE_COACH_COPY.settings.descriptionOn : LIVE_COACH_COPY.settings.description
+}
+
+export type CoachPriorityLabel = (typeof LIVE_COACH_COPY.priorityLabel)[CueType]
+
+/** The priority word for a cue kind the engine already stored. */
+export function coachCueLabel(type: CueType): CoachPriorityLabel {
+  return LIVE_COACH_COPY.priorityLabel[type]
 }
 
 const MAX_CUE_CHARS = 90

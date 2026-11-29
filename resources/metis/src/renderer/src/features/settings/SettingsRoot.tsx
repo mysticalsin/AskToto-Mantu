@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
-import { isWindows } from '../../lib/keys'
+import { isLinux, isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { hideFromCaptureHint, privateViewDesc, screenAskHint, screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import {
+  privateViewEyeNote,
+  SCREEN_SHARE_HIDE_UNAVAILABLE,
+  screenShareHideSupported
+} from '@shared/screen-share-visibility'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
+import { consentReminderDesc, recordingAcknowledgement, recordingConsentSectionDesc } from './consent-reminder-copy'
+import { settingsTabAfterRequest } from './settings-tab-request'
+import { followUpMemoryDesc, keepChatsDesc } from './follow-up-memory-copy'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import { IntelligenceTab } from './IntelligenceTab'
@@ -9,13 +20,12 @@ import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { SupportBundleSection } from './SupportBundleSection'
 import { Shortcuts } from './Shortcuts'
 import { ProfileEditor } from './ProfileEditor'
-import { MicrosoftAccountSection } from './MicrosoftAccountSection'
-import { LicenseSection } from './LicenseSection'
+import { IdentityAccount } from './IdentityAccount'
 import {
   AlignLeft,
   Camera,
   Eye,
-  FileSearch,
+  LogIn,
   LogOut,
   MessageSquare,
   Power,
@@ -28,11 +38,13 @@ import {
   X,
   Search
 } from 'lucide-react'
-import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
+import { autoHideOverlayForLayout, keepAnswersOpenDesc, keepOnTopDesc, overlayLayoutCopy, parseOverlayLayout } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
-import { CHAT_PLACEMENT } from '@shared/overlay-placement'
+import { parseOverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
+import { overlayPlacementSettingsPatch } from '../../lib/overlay-placement-save'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
+import { OverlayPlacementPicker } from '../../components/OverlayPlacementPicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
 import { formatResetPhrase } from '@shared/reset-time'
@@ -64,7 +76,7 @@ import { PrivacyObservationSections } from './PrivacyObservationSections'
 import { MeetingAudioSection } from './MeetingAudioSection'
 import { SensitiveDataSection } from './SensitiveDataSection'
 import { UserMemorySection } from './UserMemorySection'
-import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
+import { OperatorReportingSection, OperatorSourceLine, organisationReportingDesc } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { CoachTab } from './CoachTab'
 import { AboutTab } from './AboutTab'
@@ -73,7 +85,7 @@ import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { AudioTab } from './AudioTab'
 import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
-import { AiSection } from './AiSection'
+import { AiSection, aiIsConnected, answerLanguageNote, customInstructionsNote } from './AiSection'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
@@ -116,10 +128,6 @@ export function settingsScrollClipsOverflowX(className: string): boolean {
   return allowsY && clipsX && !allowsX
 }
 
-// Phase 1: license activation is OFF (licenseGateEnabled defaults off, nothing enforces a license), so this
-// only hides the Profile section until licensing ships. Flip to true to bring the UI back unchanged.
-const LICENSE_UI_ENABLED: boolean = false
-
 export function Settings({
   settings,
   refreshSettings,
@@ -130,6 +138,7 @@ export function Settings({
   testKey,
   onClose,
   initialTab,
+  tabRequest = 0,
   notice,
   onQuit,
   onLogout,
@@ -148,6 +157,8 @@ export function Settings({
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
   onClose?: () => void
   initialTab?: TabId
+  /** Bumps on every open, including a repeat of the same tab. Settings stays mounted. */
+  tabRequest?: number
   // Mantu Intelligence tab navigation — routed through the parent because the dashboard (BrainView),
   // meeting History, and a past meeting's Review are top-level views, not children of Settings.
   onOpenIntelligence?: () => void
@@ -166,12 +177,41 @@ export function Settings({
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
   // A moved tab id (the old 'calendar') is mapped before the saved pane is validated, so it never falls back.
   const initialTarget = resolveSettingsTab(initialTab)
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   const [tab, setTab] = useState<TabId>(
     () => initialTarget ?? resolveSettingsTab(readLastSettingsPane(SAVED_PANE_IDS)) ?? 'personalize'
   )
+  const seenTabRequest = useRef(tabRequest)
   // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
   // as soon as exactly one matches.
   const [query, setQuery] = useState('')
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
+  const [microsoftConfigured, setMicrosoftConfigured] = useState<boolean | null>(null)
+  const [signInNote, setSignInNote] = useState<string | null>(null)
+  const screenReader = screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform())
+  const reportingView = {
+    signedIn,
+    online: typeof navigator === 'undefined' ? null : navigator.onLine
+  }
+  useEffect(() => {
+    const read = window.toto.authStatus
+    if (typeof read !== 'function') return
+    let cancelled = false
+    void read()
+      .then((status) => {
+        if (cancelled) return
+        setSignedIn(status?.signedIn === true)
+        setMicrosoftConfigured(status?.configured === true)
+      })
+      .catch(() => {
+        if (!cancelled) setSignedIn(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
   const reportedPatch = useMemo(() => reportingPatch(patch, setSaveError), [patch])
@@ -183,6 +223,16 @@ export function Settings({
     setTab(id)
     setQuery('')
   }
+  const [privacyAnchor, setPrivacyAnchor] = useState<string | null>(null)
+  useEffect(() => {
+    if (tab !== 'privacy' || !privacyAnchor) return
+    const el = document.getElementById(privacyAnchor)
+    const panel = document.getElementById('settings-panel')
+    if (!el || !panel) return
+    const top = el.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop
+    panel.scrollTop = top
+    setPrivacyAnchor(null)
+  }, [tab, privacyAnchor])
   const replayOnboarding = async (): Promise<void> => {
     if (replayState.busy || listening) return
     // A deliberately chosen, reversible action: two buttons (Cancel, Replay), Replay is the default.
@@ -204,12 +254,22 @@ export function Settings({
     }
     setReplayState({ busy: false, error: null })
   }
-  // App reuses the same Settings instance across opens (no remount), so a later requireProvider redirect
-  // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
-  // before — re-sync whenever the caller hands us a fresh target tab.
+  // Settings stays mounted, so a second open of the same tab must still win after the person
+  // has moved to another tab. The request number is that second open. A local tab click does not
+  // change the number, so it does not run this effect.
   useEffect(() => {
-    if (initialTarget) setTab(initialTarget)
-  }, [initialTarget])
+    const next = settingsTabAfterRequest({
+      current: tab,
+      requested: initialTarget,
+      request: tabRequest,
+      seen: seenTabRequest.current
+    })
+    seenTabRequest.current = next.seen
+    if (next.tab !== tab) setTab(next.tab)
+    if (next.clearSearch) setQuery('')
+    // `tab` is the pane at the moment of the request. Listing it would jump back on every local click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTarget, tabRequest])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
@@ -297,7 +357,7 @@ export function Settings({
                 e.preventDefault()
                 const dir = e.key === 'ArrowRight' ? 1 : -1
                 const next = TABS[(i + dir + TABS.length) % TABS.length]
-                setTab(next.id)
+                jumpTo(next.id)
                 document.getElementById(`settings-tab-${next.id}`)?.focus()
               }}
               className={[
@@ -372,7 +432,7 @@ export function Settings({
                 <Section title="Appearance" icon={Sparkles}>
                   <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                     <span className="flex items-center gap-2">
-                      {opacityStatus}
+                      Transparency · {opacityStatus}
                       <ManagedChip keys={settings.managedKeys} k="overlayOpacity" />
                     </span>
                     <input
@@ -394,17 +454,29 @@ export function Settings({
                   <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                     <MetisMark size={16} />
                     <span className="text-[12px] text-[color:var(--color-ink)]">
-                      This is how the overlay bar will look.
+                      This is how the bar looks when it is open.
                     </span>
                   </div>
                   <div className="mt-3 px-1">
+                    <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                      Where Métis sits
+                    </p>
+                    <OverlayPlacementPicker
+                      value={settings.overlayPlacement}
+                      locked={settings.managedKeys.includes('overlayPlacement')}
+                      onChange={(id) =>
+                        reportedPatch(
+                          overlayPlacementSettingsPatch(id, parseOverlayLayout(settings.overlayLayout))
+                        )
+                      }
+                    />
                     <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                       How Métis rests
                     </p>
                     <OverlayChromePicker
                       value={settings.overlayLayout}
-                      placement={CHAT_PLACEMENT}
-                      copy={overlayLayoutCopy(CHAT_PLACEMENT)}
+                      placement={parseOverlayPlacement(settings.overlayPlacement)}
+                      copy={overlayLayoutCopy(parseOverlayPlacement(settings.overlayPlacement))}
                       locked={settings.managedKeys.includes('overlayLayout')}
                       onChange={(id) =>
                         reportedPatch({
@@ -420,7 +492,7 @@ export function Settings({
                     />
                     <ToggleRow
                       label="Always keep answers open"
-                      desc="An answer stays on screen when the pointer moves away, instead of resting. Esc or Close still closes it."
+                      desc={keepAnswersOpenDesc(settings.keepAnswersOpen)}
                       disabled={settings.managedKeys.includes('keepAnswersOpen')}
                       on={settings.keepAnswersOpen}
                       onChange={(v) => reportedPatch({ keepAnswersOpen: v })}
@@ -442,10 +514,10 @@ export function Settings({
                         />
                       </>
                     ) : null}
-                    {isWindows ? (
+                    {isWindows || isLinux ? (
                       <ToggleRow
                         label="Keep Métis above other windows"
-                        desc="On: Métis floats over every app, like a copilot during calls. Off: an ordinary window you can minimize from the taskbar."
+                        desc={keepOnTopDesc(noAudio)}
                         on={settings.keepOnTop === true}
                         onChange={(v) => reportedPatch({ keepOnTop: v })}
                         disabled={settings.managedKeys.includes('keepOnTop')}
@@ -455,6 +527,11 @@ export function Settings({
                   </div>
                 </Section>
                 <Section title="Language" icon={MessageSquare}>
+                  {answerLanguageNote(aiIsConnected(settings)) ? (
+                    <p className="m-0 mb-2 px-1 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+                      {answerLanguageNote(aiIsConnected(settings))}
+                    </p>
+                  ) : null}
                   <label className="mb-1 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                     Live answers
                   </label>
@@ -465,7 +542,9 @@ export function Settings({
                     aria-label="Answers and live assist language"
                     className={'w-full ' + ctl}
                   >
-                    <option value="auto">Auto · match the conversation</option>
+                    <option value="auto">
+                      {aiIsConnected(settings) ? 'Auto · match the conversation' : 'Auto'}
+                    </option>
                     {LANGUAGE_OPTIONS.map((l) => (
                       <option key={l} value={l}>
                         {l}
@@ -491,15 +570,36 @@ export function Settings({
                   </select>
                 </Section>
                 <Section title="Custom instructions" icon={AlignLeft}>
-                  <LazyTextarea
-                    value={settings.systemPrompt}
-                    onCommit={(v) => reportedPatch({ systemPrompt: v })}
-                    disabled={settings.managedKeys.includes('systemPrompt')}
-                    rows={3}
-                    spellCheck={false}
-                    placeholder="Blank uses the defaults"
-                    className={'w-full resize-y ' + ctl}
-                  />
+                  <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                    {customInstructionsNote(aiIsConnected(settings))}
+                  </p>
+                  {aiIsConnected(settings) || settings.managedKeys.includes('systemPrompt') ? (
+                    <LazyTextarea
+                      value={settings.systemPrompt}
+                      onCommit={(v) => reportedPatch({ systemPrompt: v })}
+                      disabled={settings.managedKeys.includes('systemPrompt')}
+                      rows={3}
+                      spellCheck={false}
+                      aria-label="Custom instructions"
+                      placeholder="Nothing extra is added"
+                      className={'mt-1.5 w-full resize-y ' + ctl}
+                    />
+                  ) : (
+                    <details className="mode-instructions mt-1.5">
+                      <summary className="cursor-pointer text-[12px] text-[color:var(--cl-muted-foreground)]">
+                        Edit the instructions
+                      </summary>
+                      <LazyTextarea
+                        value={settings.systemPrompt}
+                        onCommit={(v) => reportedPatch({ systemPrompt: v })}
+                        rows={3}
+                        spellCheck={false}
+                        aria-label="Custom instructions"
+                        placeholder="Nothing extra is added"
+                        className={'mt-1.5 w-full resize-y ' + ctl}
+                      />
+                    </details>
+                  )}
                 </Section>
                 {/* ProfileEditor moved to the Profile tab */}
               </div>
@@ -512,38 +612,51 @@ export function Settings({
             {tab === 'privacy' && (
               <div className="flex flex-col gap-6">
                 <Section title="Screen capture" icon={Camera}>
-                  <ToggleRow
-                    label="Hide from screen capture"
-                    desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
-                    on={settings.contentProtection}
-                    onChange={(v) => reportedPatch({ contentProtection: v })}
-                    disabled={settings.managedKeys.includes('contentProtection')}
-                    icon={Camera}
-                  />
+                  {screenShareHideSupported(settingsCopyPlatform()) ? (
+                    <ToggleRow
+                      label="Hide from screen capture"
+                      desc={hideFromCaptureHint(screenReader)}
+                      on={settings.contentProtection}
+                      onChange={(v) => reportedPatch({ contentProtection: v })}
+                      disabled={settings.managedKeys.includes('contentProtection')}
+                      icon={Camera}
+                    />
+                  ) : (
+                    <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+                      Hide from screen capture. {SCREEN_SHARE_HIDE_UNAVAILABLE}
+                    </p>
+                  )}
                   <ToggleRow
                     label="Private View"
                     // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
                     // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
                     // the same switch is what made the eye button read as a privacy control.
-                    desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
+                    desc={privateViewDesc(screenReader)}
                     on={settings.privateView}
                     onChange={(v) => reportedPatch({ privateView: v })}
                     disabled={settings.managedKeys.includes('privateView')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Separate from the eye button on the bar, which only hides Métis in a screen share.
+                      {privateViewEyeNote(settingsCopyPlatform())}
                     </div>
                   </ToggleRow>
                 </Section>
                 <Section title="Screen access" icon={Eye}>
+                  {screenReader === 'off' ? (
+                    <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+                      Let Métis see your screen on request. {screenAskHint('off')}
+                    </p>
+                  ) : (
                   <ToggleRow
                     label="Let Métis see your screen on request"
-                    desc="Covers the Capture button, its shortcut, quick actions and Enter on an empty box. Typed questions never capture your screen."
+                    desc={screenAskHint(screenReader)}
                     on={settings.screenAsk}
                     onChange={(v) => reportedPatch({ screenAsk: v })}
                     disabled={settings.managedKeys.includes('screenAsk')}
+                    managedChip={settings.managedKeys.includes('screenAsk')}
                     icon={Eye}
                   />
+                  )}
                 </Section>
                 <PrivacyObservationSections />
                 <MeetingAudioSection settings={settings} patch={reportedPatch} />
@@ -555,8 +668,7 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      On by default. Follow-ups can refer back to the recent answers of this chat and expire after 10 idle minutes.
-                      During a live meeting, the meeting context is always kept.
+                      {followUpMemoryDesc(noAudio)}
                     </div>
                   </ToggleRow>
                   <ToggleRow
@@ -566,53 +678,58 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askSaveConversations')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. When on, your questions and answers are saved on this computer and come back after you restart.
-                      When off, nothing from your chats is saved. Needs the follow-up setting above to be on.
+                      {keepChatsDesc(settings.askSaveConversations)}
                     </div>
                   </ToggleRow>
-                  <UserMemorySection />
+                  <UserMemorySection
+                    canAsk={
+                      settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
+                    }
+                  />
                 </Section>
                 <Section
                   title="Recording consent"
-                  desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                  desc={recordingConsentSectionDesc(noAudio)}
                   notice="consent"
                   icon={ShieldCheck}
                 >
                   <ToggleRow
                     label="I will inform participants before recording"
-                    desc="Your acknowledgement that you follow company policy and the law when recording."
                     on={settings.recordingConsent}
                     onChange={(v) => reportedPatch({ recordingConsent: v })}
                     disabled={settings.managedKeys.includes('recordingConsent')}
-                  />
+                    managedChip={settings.managedKeys.includes('recordingConsent')}
+                  >
+                    <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      {recordingAcknowledgement(noAudio)}
+                    </p>
+                  </ToggleRow>
                   <ToggleRow
                     label="Require consent reminder"
-                    desc='Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
                     on={settings.requireConsentIndicator}
                     onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
                     disabled={settings.managedKeys.includes('requireConsentIndicator')}
+                    managedChip={settings.managedKeys.includes('requireConsentIndicator')}
                   >
-                    <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed the
-                      same way.
-                    </div>
+                    <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      {consentReminderDesc(noAudio)}
+                    </p>
                   </ToggleRow>
                 </Section>
-                <SensitiveDataSection settings={settings} patch={reportedPatch} />
+                <div id="settings-data-handling">
+                  <SensitiveDataSection
+                    settings={settings}
+                    patch={reportedPatch}
+                    readerOff={screenReader === 'off'}
+                  />
+                </div>
                 <Section title="Permissions" icon={ShieldCheck}>
                   <PermissionsSection />
                 </Section>
-                <Section
-                  title="Usage"
-                  desc="On-device performance and quality. Never leaves this device."
-                  notice="privacy"
-                  icon={FileSearch}
-                >
-                  <SupportBundleSection />
-                </Section>
+                <SupportBundleSection />
                 <Section
                   title="Organisation reporting"
-                  desc="What this device reports to your organisation."
+                  desc={organisationReportingDesc(settings.operatorReporting, reportingView)}
                   notice="privacy"
                   icon={Settings2}
                 >
@@ -621,6 +738,7 @@ export function Settings({
                     patch={patch}
                     reportedPatch={reportedPatch}
                     refreshSettings={refreshSettings}
+                    reportingView={reportingView}
                   />
                 </Section>
               </div>
@@ -646,30 +764,46 @@ export function Settings({
               <div className="flex flex-col gap-6">
                 <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
                 <OperatorSourceLine />
-                <MicrosoftAccountSection onSignOut={onLogout} />
+                <IdentityAccount
+                  settings={settings}
+                  patch={reportedPatch}
+                  clearKey={clearKey}
+                  refresh={refreshSettings}
+                  onSignOut={onLogout}
+                />
                 <Section title="About you" icon={User}>
                   <ProfileEditor
                     profile={settings.profile}
                     onChange={(p) => reportedPatch({ profile: p })}
                     disabled={settings.managedKeys.includes('profile')}
+                    answersReady={aiIsConnected(settings)}
                   />
                 </Section>
-                {/* License activation follows the profile — the last setup step once you're set up as you.
-                    OFF for phase 1 (LICENSE_UI_ENABLED); the section + LicenseSection component stay in
-                    source and reappear here the moment the flag flips. */}
-                {LICENSE_UI_ENABLED && (
-                  <Section title="License" icon={ShieldCheck}>
-                    <LicenseSection settings={settings} patch={reportedPatch} />
-                  </Section>
-                )}
                 {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
-                <Section title="Keyboard shortcuts" icon={Settings2}>
+                <ExpandableSection title="Keyboard shortcuts">
                   <Shortcuts settings={settings} patch={reportedPatch} />
-                </Section>
+                </ExpandableSection>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => {
+                      if (signedIn === false && microsoftConfigured === false) {
+                        jumpTo('meetings')
+                        return
+                      }
+                      if (signedIn === false) {
+                        void (async () => {
+                          const result = await window.toto.signIn()
+                          if (result?.ok === true && result.configured !== false) {
+                            setSignedIn(true)
+                            setMicrosoftConfigured(true)
+                            setSignInNote(null)
+                            return
+                          }
+                          setSignInNote(result?.error || 'Add your organization’s IDs in Settings → Meetings first.')
+                        })()
+                        return
+                      }
                       void (async () => {
                         const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
                         if (logOut) onLogout ? onLogout() : void window.toto.signOut()
@@ -681,9 +815,25 @@ export function Settings({
                       'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
                     ].join(' ')}
                   >
-                    <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-                    Sign out of Métis
+                    {signedIn === false ? (
+                      <LogIn size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                    ) : (
+                      <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                    )}
+                    {signedIn === false
+                      ? microsoftConfigured === false
+                        ? 'Open Meetings'
+                        : 'Sign in with Microsoft'
+                      : 'Sign out of Métis'}
                   </button>
+                  {signedIn === false && microsoftConfigured === false ? (
+                    <p className="w-full text-[11px] text-[color:var(--cl-muted-foreground)]">
+                      Add your organization’s IDs in Settings → Meetings first.
+                    </p>
+                  ) : null}
+                  {signInNote && (
+                    <p className="w-full text-[11px] text-[color:var(--cl-muted-foreground)]">{signInNote}</p>
+                  )}
                   <button
                     type="button"
                     onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
@@ -700,7 +850,15 @@ export function Settings({
               </div>
             )}
 
-            {tab === 'about' && <AboutTab />}
+            {tab === 'about' && (
+              <AboutTab
+                onOpenPrivacy={() => jumpTo('privacy')}
+                onOpenDataHandling={() => {
+                  setPrivacyAnchor('settings-data-handling')
+                  jumpTo('privacy')
+                }}
+              />
+            )}
           </div>
         </TabIconContext.Provider>
       </main>

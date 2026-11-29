@@ -3,6 +3,7 @@ import type { DictationStatus } from '@shared/dictation-status'
 import type { DictationHudCommand, DictationHudEvent } from '@shared/dictation-hud'
 import type { DictationCaptureSink } from '../dictation'
 import { RECOGNIZE_TIMEOUT_MS, createDictationCaptureHost, type HudPort } from './capture-host'
+import type { DictationCloudBroker } from './dictation-broker'
 
 const status = (state: DictationStatus['state'], message: string | null = null): DictationStatus => ({
   revision: 1,
@@ -24,6 +25,7 @@ function setup(
     text?: string | Error
     escapeOk?: boolean
     transcribe?: (pcm: Float32Array) => Promise<string>
+    broker?: DictationCloudBroker
   } = {}
 ) {
   const sent: DictationHudCommand[] = []
@@ -84,7 +86,8 @@ function setup(
     micAccess: async () => over.mic ?? 'granted',
     escape,
     focus,
-    now: () => Date.now()
+    now: () => Date.now(),
+    broker: over.broker
   })
   host.attach(sink)
   return {
@@ -111,6 +114,56 @@ async function openTurn(t: ReturnType<typeof setup>, turnId = 'turn-1'): Promise
   await flush()
   t.emit({ type: 'opened', turnId, warm: false })
 }
+
+describe('dictation cloud broker', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('does not open the microphone or invent speech when the broker is not configured', async () => {
+    const t = setup()
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000, cloud: true })
+    await flush()
+    expect(t.sink.failed).toHaveBeenCalledWith('turn-1', 'broker_unconfigured')
+    expect(t.sent.some((command) => command.type === 'open')).toBe(false)
+    expect(t.transcribe).not.toHaveBeenCalled()
+    expect(t.sink.transcript).not.toHaveBeenCalled()
+  })
+
+  it('shows a partial as soon as it arrives and commits the final line without a second recognizer', async () => {
+    const pushes: number[] = []
+    let onLine: (line: string) => void = () => undefined
+    const handle = {
+      push(samples: Float32Array) {
+        pushes.push(samples.length)
+        onLine('hel')
+        onLine('hello there')
+      },
+      line: () => 'hello there',
+      onLine(listener: (line: string) => void) {
+        onLine = listener
+      },
+      finish: async () => ({ ok: true as const, text: 'hello there' }),
+      cancel() {}
+    }
+    const t = setup({
+      broker: {
+        configured: () => true,
+        open: async () => ({ ok: true, handle })
+      }
+    })
+    t.host.begin({ turnId: 'turn-1', maxMs: 15_000, cloud: true })
+    await flush()
+    t.emit({ type: 'opened', turnId: 'turn-1', warm: false })
+    t.emit({ type: 'frame', turnId: 'turn-1', sequence: 0, samples: frame() })
+    expect(pushes).toEqual([4096])
+    expect(t.sent.some((command) => command.type === 'partial' && command.text === 'hello there')).toBe(true)
+    t.host.end({ turnId: 'turn-1', cancelled: false })
+    t.emit({ type: 'sealed', turnId: 'turn-1', frameCount: 1 })
+    await flush()
+    expect(t.transcribe).not.toHaveBeenCalled()
+    expect(t.sink.transcript).toHaveBeenCalledWith('turn-1', 'hello there')
+  })
+})
 
 describe('standalone capture host', () => {
   beforeEach(() => vi.useFakeTimers())

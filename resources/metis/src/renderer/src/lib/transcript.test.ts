@@ -52,7 +52,7 @@ describe('transcriptToText', () => {
       { speaker: 'unknown', name: '  ', text: 'Another voice.', t: 2 }
     ]
     expect(transcriptToText(lines)).toBe(
-      'Alice: The report is mine.\nSpeaker 2: I can help.\nSPEAKER: Another voice.'
+      'Alice: The report is mine.\nSPEAKER: I can help.\nSPEAKER: Another voice.'
     )
   })
 

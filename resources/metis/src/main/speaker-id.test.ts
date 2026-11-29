@@ -562,26 +562,37 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // Echo must surface as echo:true so the renderer can drop the already-committed Whisper THEM line
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
-    expect(body).toMatch(/if \(label\) return \{ name: label\.name \}/)
+    expect(body).toMatch(/const spoken = spokenSpeakerName\(label\)/)
+    expect(body).toMatch(/personNameForMeeting\(spoken, getSettings\(\)\.profile, 'them'\)/)
+    expect(body).toMatch(/if \(name\) return \{ name \}/)
     expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
 
-  it('awaits every live native-dependent speaker call and marks the import owner', () => {
-    for (const marker of [
-      'ipcMain.handle(IPC.parakeetFeed',
-      'ipcMain.handle(IPC.appleSpeechFeed',
-      'ipcMain.handle(IPC.speakerEmbed'
-    ]) {
+  it('starts speaker labeling beside the live transcript and still awaits it', () => {
+    for (const marker of ['ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed']) {
       const start = sourceIndexOf(indexSrc, marker)
       expect(start, marker).toBeGreaterThan(-1)
       const body = indexSrc.slice(start, start + 2500)
+      const labelAt = body.indexOf("labelThemAudio(p.samples, speakerKey, 'live')")
+      const transcriptAwait = body.indexOf('await transcript')
       expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
-      expect(body).toMatch(/await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
-      expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+      expect(body).toMatch(/speakerEmbeddingIsWarm\(\)/)
+      expect(body).toMatch(/speakerWarm && p\.speaker === 'them' \? labelThemAudio/)
+      expect(labelAt).toBeGreaterThan(-1)
+      expect(transcriptAwait).toBeGreaterThan(labelAt)
+      expect(body).toMatch(/const label = await them/)
+      expect(body).toMatch(/if \(operator\) await operator/)
+      expect(body).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
+      expect(body).toMatch(/spokenSpeakerName\(label\)/)
+      expect(body).toMatch(/personNameForMeeting\(spoken, getSettings\(\)\.profile, 'them'\)/)
     }
+    const embedStart = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.speakerEmbed')
+    const embed = indexSrc.slice(embedStart, embedStart + 2500)
+    expect(embed).toMatch(/const label = await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
+    expect(embed).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(indexSrc).toMatch(
-      /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)\?\.name \?\? null/
+      /personNameForMeeting\(\s*spokenSpeakerName\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\),\s*getSettings\(\)\.profile,\s*'them'\s*\)/
     )
   })
 

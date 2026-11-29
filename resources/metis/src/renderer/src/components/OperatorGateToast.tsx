@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { ShieldAlert, X } from 'lucide-react'
 import { isOnDeviceWaitNotice } from '../lib/on-device-speech-wait'
 import { isListenRightsNotice } from '../lib/listen-preflight'
+import { isListenDeviceNotice } from '../lib/listen-tool-hint'
 import { ListenRightsFix } from './ListenRightsFix'
 
 const AUTO_DISMISS_MS = 4200
@@ -41,6 +42,7 @@ export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: O
   onDismissRef.current = onDismiss
   // A held Listen start says what it is waiting for and stays until the start goes ahead; it is not a refusal.
   const rights = isListenRightsNotice(message)
+  const device = isListenDeviceNotice(message)
   const waiting = isOnDeviceWaitNotice(message) || rights
   useEffect(() => {
     if (!message || waiting) return
@@ -57,8 +59,10 @@ export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: O
           <ShieldAlert size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{rights ? 'Meeting audio' : waiting ? 'On-device speech' : 'Not available'}</div>
-          <div className={`${rights ? '' : 'truncate '}text-[11px] leading-snug text-[color:var(--color-ink-2)]`}>{message}</div>
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
+            {rights ? 'Meeting audio' : waiting ? 'On-device speech' : device ? 'No audio' : 'Not available'}
+          </div>
+          <div className={`${rights || device ? '' : 'truncate '}text-[11px] leading-snug text-[color:var(--color-ink-2)]`}>{message}</div>
           {rights && (
             <ListenRightsFix
               onReady={() => {

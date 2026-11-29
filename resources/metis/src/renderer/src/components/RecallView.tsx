@@ -12,8 +12,10 @@ import {
   Lock
 } from 'lucide-react'
 import { TextButton } from './ui'
+import { useAudioDeviceCounts } from './CaptureRightRow'
 import { AgentStatus } from './AgentStatus'
 import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
+import { DEFAULT_SHORTCUTS } from '@shared/ipc'
 import { accelLabel } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
@@ -30,8 +32,9 @@ import { tabStopFile } from './history/list-keyboard'
 import { useRelistOnFocus } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
 import {
-  armSlowNotice, degradedBanner, emptyHistoryCopy, listBody, nextListPhase, type ListPhase
+  armSlowNotice, degradedBanner, emptyHistoryCopy, historyListWait, listBody, nextListPhase, type ListPhase
 } from './history/list-status'
+import { historyFolderOpenedNote } from '../features/settings/meetings-folder'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
@@ -74,6 +77,7 @@ export const MeetingRow = memo(function MeetingRow({
   indexStatus,
   indexError,
   hydration,
+  meetingsFolder = null,
   onSelect,
   onOpen,
   onDownload,
@@ -107,6 +111,8 @@ export const MeetingRow = memo(function MeetingRow({
    *  ingestStatus above), shown as the failed dot's tooltip. Null when unknown/not failed. */
   indexError: string | null
   hydration: RowHydration | undefined // this row's explicit-open download (useRecallHydration), if any
+  /** The folder this list is reading. OneDrive is named only when the path is one. */
+  meetingsFolder?: string | null
   onSelect: (file: string) => void
   onOpen: (file: string) => void
   /** The explicit open of a cloud-only row (its Download/Retry action or a double-click) — see openOnRow. */
@@ -175,7 +181,7 @@ export const MeetingRow = memo(function MeetingRow({
               onDoubleClick={() => (m.notDownloaded ? onDownload : onOpen)(m.file)}
               className="no-drag focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
             >
-              <RowIcon meeting={m} />
+              <RowIcon meeting={m} meetingsFolder={meetingsFolder} />
               {/* T6 6d: smallest-possible Mantu Intelligence indicator — a dot, color is state (never
                   color alone; title carries the text for pointer users, aria-label for assistive tech —
                   it must exist in the accessibility tree, not be aria-hidden decoration). */}
@@ -208,7 +214,7 @@ export const MeetingRow = memo(function MeetingRow({
                 </span>
               )}
 
-              <RowStatusChip meeting={m} hydration={hydration} />
+              <RowStatusChip meeting={m} hydration={hydration} meetingsFolder={meetingsFolder} />
 
               {/* Analyzing badge */}
               {isActive && (
@@ -341,18 +347,21 @@ export function RecallView({
   onConnectCalendar,
   activeFile,
   onNewChat,
+  newChatAccel,
   onOpenMeeting,
   onIntelligence
 }: {
-  onOpenFolder: () => void
+  onOpenFolder: () => void | Promise<void | string | null>
   /** Optional: ← back button in the header. */
   onBack?: () => void
   /** Optional: called when the user clicks "Connect your calendar". */
   onConnectCalendar?: () => void
   /** Optional: any row whose file === activeFile shows a purple "Just saved" badge. */
   activeFile?: string
-  /** Optional: called by the "New chat ⌘R" footer button. */
+  /** Optional: called by the New chat footer button. */
   onNewChat?: () => void
+  /** The live New chat shortcut. Empty means the person cleared it, so no keys are shown. */
+  newChatAccel?: string
   /** Optional: open a meeting's recap in-app (Cluely recap detail). Falls back to OS-open when absent.
    *  `reportError`, when given, receives the failure instead of the app's window-wide notice. */
   onOpenMeeting?: (file: string, reportError?: (message: string) => void) => void
@@ -363,6 +372,10 @@ export function RecallView({
   onDashboardOpen?: () => void
 }): JSX.Element {
   const [q, setQ] = useState('')
+  const [folderOpenedNote, setFolderOpenedNote] = useState<string | null>(null)
+  const audioDevices = useAudioDeviceCounts()
+  const canListen = audioDevices == null ? null : audioDevices.input > 0
+  const noSpeaker = audioDevices != null && audioDevices.output === 0
   // Always the LATEST typed query, readable from a stable (empty-deps) callback — refreshList (below)
   // reads this instead of closing over `q` directly, so a call issued from an already-in-flight async
   // import always searches by what's currently in the box, not whatever was typed when import started.
@@ -382,6 +395,23 @@ export function RecallView({
   const [items, setItems] = useState<HistoryItem[]>([])
   /** How many meetings the current search matched in all (main returns at most the top few). */
   const [matchTotal, setMatchTotal] = useState(0)
+  /** The folder the list is reading. Null until settings answer. OneDrive is named only when the path is one. */
+  const [meetingsFolder, setMeetingsFolder] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    const read = window.toto?.getSettings
+    if (typeof read !== 'function') return
+    void read()
+      .then((settings) => {
+        if (live) setMeetingsFolder(settings?.resolvedMeetingsFolder ?? '')
+      })
+      .catch(() => {
+        if (live) setMeetingsFolder('')
+      })
+    return () => {
+      live = false
+    }
+  }, [])
   /** The list request's phase (list-status.ts): bounded loading, slow, failed or answered. */
   const [phase, setPhase] = useState<ListPhase>('loading')
   /** Bumped by the degraded banner's Retry to re-run the fetch effect below for the same query. */
@@ -484,6 +514,13 @@ export function RecallView({
     [clearRowError, flagRowError, openMeeting]
   )
   const selectFile = useCallback((file: string): void => setSelectedFile(file), [])
+  const openFolder = useCallback((): void => {
+    void Promise.resolve(onOpenFolder()).then((result) => {
+      const opened = historyFolderOpenedNote(result)
+      if (opened) setFolderOpenedNote(opened)
+      else if (typeof result === 'string' && result) setFolderOpenedNote(null)
+    })
+  }, [onOpenFolder])
   const { rowKeyDown, focusAfterRemoval } = useRowKeyboard(listRef, selectFile, (file, notDownloaded) =>
     (notDownloaded ? downloadMeeting : openMeeting)(file)
   )
@@ -738,7 +775,7 @@ export function RecallView({
   // A search answer holds only the best matches: say so when more meetings matched than are shown.
   const capNotice = debouncedQ ? searchCapNotice(items.length, matchTotal) : null
   const body = listBody(phase, totalCount)
-  const banner = useMemo(() => degradedBanner(phase, items), [phase, items])
+  const banner = useMemo(() => degradedBanner(phase, items, meetingsFolder), [phase, items, meetingsFolder])
 
   return (
     <div
@@ -830,10 +867,10 @@ export function RecallView({
       >
         {body === 'spinner' ? (
           <div className="py-2">
-            <AgentStatus kind="searching" size="inline" caption />
+            <AgentStatus kind="searching" size="inline" caption={historyListWait(q)} />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
-          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q)}</div>
+          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q, canListen, noSpeaker)}</div>
         ) : (
           <>
             {capNotice && <div className="px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">{capNotice}</div>}
@@ -859,6 +896,7 @@ export function RecallView({
                     indexStatus={meetingIndexStatus(m.file, ingestStatus)}
                     indexError={ingestStatus?.errors.get(m.file) ?? null}
                     hydration={hydrations[m.file]}
+                    meetingsFolder={meetingsFolder}
                     onSelect={selectFile}
                     onOpen={openMeeting}
                     onDownload={downloadMeeting}
@@ -887,15 +925,18 @@ export function RecallView({
       </div>
 
       {/* ── BOTTOM ACTION BAR ───────────────────────────────────────────── */}
-      <div className="mt-2 flex items-center justify-between border-t border-[var(--color-hair-soft)] pt-2">
+      <div className="mt-2 flex flex-col gap-1 border-t border-[var(--color-hair-soft)] pt-2">
+        <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5">
-          <TextButton onClick={openSelected} disabled={items.length === 0}>
-            Open
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-              {accelLabel('Return')}
-            </kbd>
-          </TextButton>
-          <TextButton icon={FolderOpen} onClick={onOpenFolder}>
+          {items.length > 0 ? (
+            <TextButton onClick={openSelected}>
+              Open
+              <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+                {accelLabel('Return')}
+              </kbd>
+            </TextButton>
+          ) : null}
+          <TextButton icon={FolderOpen} onClick={openFolder}>
             Open folder
           </TextButton>
           {onIntelligence && (
@@ -908,11 +949,19 @@ export function RecallView({
         {onNewChat && (
           <TextButton onClick={onNewChat}>
             New chat
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-              {accelLabel('CommandOrControl+R')}
-            </kbd>
+            {(newChatAccel ?? DEFAULT_SHORTCUTS.reset).trim() ? (
+              <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+                {accelLabel(newChatAccel ?? DEFAULT_SHORTCUTS.reset)}
+              </kbd>
+            ) : null}
           </TextButton>
         )}
+        </div>
+        {folderOpenedNote ? (
+          <p role="status" className="m-0 text-[11px] leading-snug text-[color:var(--color-ink-2)]">
+            {folderOpenedNote}
+          </p>
+        ) : null}
       </div>
     </div>
   )

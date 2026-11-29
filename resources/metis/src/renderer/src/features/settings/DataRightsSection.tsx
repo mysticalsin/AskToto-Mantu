@@ -20,10 +20,46 @@ import {
 const BUTTON =
   'no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border px-3 py-2 text-[12px] font-medium disabled:opacity-50'
 
-export function DataRightsSection(): JSX.Element {
+/** Export needs Microsoft sign-in. Say that before the click, using the same sentence the click would show. */
+export function exportDataNote(signedIn: boolean | null): string | null {
+  if (signedIn === false) return refusalText('signed-out')
+  return null
+}
+
+/** What Erase would remove. An empty meeting list does not say meetings are removed. */
+export function eraseDataDesc(savedMeetings?: number | null): string {
+  if (savedMeetings === null) return 'Checking whether any meeting is saved.'
+  if (savedMeetings === 0) {
+    return 'There is no saved meeting. This still removes notes, memory, assistants and caches from this device and gives you a receipt.'
+  }
+  return 'Removes your meetings, notes, memory, assistants and caches from this device and gives you a receipt.'
+}
+
+export function DataRightsSection({
+  savedMeetings = null
+}: {
+  savedMeetings?: number | null
+} = {}): JSX.Element {
   const askToConfirm = useConfirm()
   const [busy, setBusy] = useState<'erase' | 'export' | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [signedIn, setSignedIn] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    const read = typeof window === 'undefined' ? undefined : window.toto?.authStatus
+    if (typeof read !== 'function') return
+    void read()
+      .then((status) => {
+        if (live) setSignedIn(status?.signedIn === true)
+      })
+      .catch(() => {
+        if (live) setSignedIn(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+  const exportNote = exportDataNote(signedIn)
   const [receipt, setReceipt] = useState<ErasureReceipt | null>(null)
 
   useEffect(() => {
@@ -43,14 +79,18 @@ export function DataRightsSection(): JSX.Element {
       const preview = await window.toto.dataRights.preview()
       if (!preview.ok && preview.reason === 'signed-out') {
         // The sheet is a question, so it speaks in the present. The line left behind is the past result.
-        const sheet = signedOutEraseConfirmation()
+        const sheet = signedOutEraseConfirmation(savedMeetings)
         const signIn = await askToConfirm(sheet)
         if (!signIn) {
-          setMessage(signedOutEraseAudit().summary)
+          setMessage(signedOutEraseAudit(savedMeetings).summary)
           return
         }
-        setMessage(null)
-        await window.toto.signIn()
+        const result = await window.toto.signIn()
+        if (!result?.ok || result.configured === false) {
+          setMessage(result?.error || 'Add your organization\u2019s IDs in Settings → Meetings first.')
+          return
+        }
+        setMessage('Signed in. Select Erase again.')
         return
       }
       if (!preview.ok) return setMessage(refusalText(preview.reason))
@@ -85,6 +125,7 @@ export function DataRightsSection(): JSX.Element {
       <div className="flex items-start justify-between gap-3 px-1">
         <div className="min-w-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Export my data</div>
+          {exportNote ? <p className="m-0 mt-1">{exportNote}</p> : null}
         </div>
         <button
           type="button"
@@ -98,7 +139,7 @@ export function DataRightsSection(): JSX.Element {
       <div className="mt-3 flex items-start justify-between gap-3 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
         <div className="min-w-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Erase my Métis data</div>
-          Removes your meetings, notes, memory, assistants and caches from this device and gives you a receipt.
+          {eraseDataDesc(savedMeetings)}
         </div>
         <button
           type="button"

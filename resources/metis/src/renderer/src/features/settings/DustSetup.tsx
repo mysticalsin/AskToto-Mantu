@@ -48,6 +48,17 @@ import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './se
 import { dustDisconnectPatch } from './dust-disconnect'
 import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
 
+/** The Dust card title. Agents are named only after a workspace is connected. */
+export function dustSectionTitle(active: boolean, connected: boolean): string {
+  if (!connected) return 'Dust CLI'
+  return active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'
+}
+
+/** Import is for a Dust CLI that is already on this computer. Unknown stays offered. A check starts hidden. */
+export function dustCliImportVisible(installed: boolean | null): boolean {
+  return installed !== false
+}
+
 export function DustSetup({
   settings,
   patch,
@@ -99,6 +110,26 @@ export function DustSetup({
   const thinkSel = useId()
   // The manual API-key path is collapsed by default: "Set up Dust automatically" is the obvious choice.
   const [showKeyPath, setShowKeyPath] = useState(false)
+  const [dustCliInstalled, setDustCliInstalled] = useState<boolean | null>(() =>
+    typeof window !== 'undefined' && typeof window.toto?.aiClisDetect === 'function' ? false : null
+  )
+  useEffect(() => {
+    let live = true
+    const read = typeof window === 'undefined' ? undefined : window.toto?.aiClisDetect
+    if (typeof read !== 'function') return
+    void read()
+      .then((found) => {
+        if (!live) return
+        const dust = found.find((tool) => tool.key === 'dust-cli')
+        setDustCliInstalled(dust ? dust.installed : false)
+      })
+      .catch(() => {
+        if (live) setDustCliInstalled(null)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
 
   const isEu = /eu\.dust\.tt/i.test(settings.dustBaseUrl)
   // The one-click CLI setup (dustImportCli/dustSetupCli) is cross-platform now (dust-secret-store reads
@@ -408,7 +439,7 @@ export function DustSetup({
     ].join(' ')
 
   return (
-    <Section title={active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'} icon={Link2}>
+    <Section title={dustSectionTitle(active, connected)} icon={Link2}>
       <div className="flex flex-col gap-4">
         {/* PRIMARY — install the managed Dust CLI, then native OAuth (main/dust-oauth.ts). One
             click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}
@@ -426,14 +457,9 @@ export function DustSetup({
                 </span>
               )}
               {oauth.verificationUri && (
-                <a
-                  href={oauth.verificationUri}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[11px] text-[color:var(--cl-primary)] underline"
-                >
-                  Browser didn&apos;t open? Click here
-                </a>
+                <p className="m-0 max-w-full break-all text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  If the browser did not open the page, copy this address: {oauth.verificationUri}
+                </p>
               )}
               <button type="button" onClick={() => setOauth(oauthIdle)} className={cancelCls}>
                 Cancel
@@ -543,6 +569,7 @@ export function DustSetup({
                 Installs the Dust CLI, then opens your browser to sign in and pick your workspace.
                 {locked && <span className={'ml-1 ' + managedChipCls}>Managed by your organization</span>}
               </span>
+              {dustCliImportVisible(dustCliInstalled) ? (
               <button
                 type="button"
                 onClick={() => void connectCli()}
@@ -552,6 +579,7 @@ export function DustSetup({
                 {cli.busy && <InlineOrb kind="connecting" />}
                 Already signed in with the Dust CLI? Import that session
               </button>
+              ) : null}
             </>
           )}
           {oauth.error && (
@@ -722,14 +750,15 @@ export function DustSetup({
                 </div>
               )}
               <span className="pl-7 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Get one at dust.tt → Settings → API Keys (admin). Or use “Set up Dust automatically” above, no key
-                needed.
+                Get one from API Keys on dust.tt. An admin creates it. Or use Set up Dust automatically above. No
+                key is needed for that.
               </span>
             </div>
           </div>
         )}
 
-        {/* Step 4 — pick the agent from a live list (no ids to copy) */}
+        {/* Step 4 — pick the agent from a live list once Dust can be asked. */}
+        {(keySaved && hasWs) || agents !== null ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
@@ -750,7 +779,7 @@ export function DustSetup({
                 })()
               }
               disabled={loading || !keySaved || !hasWs}
-              title={!keySaved || !hasWs ? 'Save your key + workspace first' : 'Load your Dust agents'}
+              title={!keySaved || !hasWs ? 'Set up Dust automatically above first.' : 'Load your Dust agents'}
               className="no-drag cl-focus flex items-center gap-1 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-40"
             >
               {loading ? <InlineOrb kind="searching" /> : <RefreshCw size={13} />}
@@ -837,7 +866,7 @@ export function DustSetup({
           <div className="mt-1 flex flex-col gap-1">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
               Past deals agent · finds similar past deals for this meeting
-              <span className={managedChipCls}>Managed by your organization</span>
+              {agentsLocked ? <span className={managedChipCls}>Managed by your organization</span> : null}
             </span>
             {spotlightAgentMissing && (
               <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
@@ -847,11 +876,12 @@ export function DustSetup({
             )}
             <div className={'w-full opacity-60 ' + ctl}>
               {spotlightAgent
-                ? dustAgentLabel(agents, spotlightAgent, 'Set by your organization')
+                ? dustAgentLabel(agents, spotlightAgent, agentsLocked ? 'Set by your organization' : 'Built in')
                 : 'Not configured yet'}
             </div>
           </div>
         </div>
+        ) : null}
 
         {/* Live status + activation */}
         <div
@@ -884,7 +914,7 @@ export function DustSetup({
                     ? 'Checking Dust connection…'
                     : 'Not connected yet. Select Set up Dust automatically above.'}
           </span>
-          {storedAgentMissing ? null : active ? (
+          {storedAgentMissing ? null : active && connected ? (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
               <CircleCheck size={12} /> Ready
             </span>

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { answerFromScreenText, createOcrCopyMemory, type VisionFallbackRequest } from './vision-fallback'
+import {
+  answerFromScreenText,
+  createOcrCopyMemory,
+  groundScreenshotAsk,
+  type VisionFallbackRequest
+} from './vision-fallback'
 
 const SCREEN_TEXT = "Text visible on the user's screen:\nQuarterly review\nRevenue grew 12 % in Europe"
 
@@ -72,6 +77,60 @@ describe('answerFromScreenText: a screenshot ask for a provider that cannot read
     const req = ask({ screenContext: 'stale ambient text' })
     await answerFromScreenText(req, deps())
     expect(req.screenContext).toBe(SCREEN_TEXT)
+  })
+})
+
+describe('groundScreenshotAsk: the frame never stays for a model to read', () => {
+  it('drops the frame when this computer has no reader and does not call the reader', async () => {
+    const req = ask()
+    const d = deps()
+    expect(await groundScreenshotAsk(req, { ...d, hasReader: false })).toBe('no-engine')
+    expect(d.read).not.toHaveBeenCalled()
+    expect(req.image).toBeUndefined()
+    expect(req.mode).toBe('vision')
+  })
+
+  it('turns a readable frame into answer context and drops the image', async () => {
+    const req = ask()
+    const d = deps()
+    expect(await groundScreenshotAsk(req, { ...d, hasReader: true })).toBe('grounded')
+    expect(req.mode).toBe('answer')
+    expect(req.image).toBeUndefined()
+    expect(req.screenContext).toBe(SCREEN_TEXT)
+  })
+
+  it('drops the frame when the reader finds nothing, so Dust is not asked to look', async () => {
+    const req = ask()
+    expect(await groundScreenshotAsk(req, { ...deps({ read: async () => null }), hasReader: true })).toBe('empty')
+    expect(req.image).toBeUndefined()
+    expect(req.screenContext).toBeUndefined()
+  })
+})
+
+describe('groundScreenshotAsk: the frame never stays for a model to read', () => {
+  it('drops the frame when this computer has no reader and does not call the reader', async () => {
+    const req = ask()
+    const d = deps()
+    expect(await groundScreenshotAsk(req, { ...d, hasReader: false })).toBe('no-engine')
+    expect(d.read).not.toHaveBeenCalled()
+    expect(req.image).toBeUndefined()
+    expect(req.mode).toBe('vision')
+  })
+
+  it('turns a readable frame into answer context and drops the image', async () => {
+    const req = ask()
+    const d = deps()
+    expect(await groundScreenshotAsk(req, { ...d, hasReader: true })).toBe('grounded')
+    expect(req.mode).toBe('answer')
+    expect(req.image).toBeUndefined()
+    expect(req.screenContext).toBe(SCREEN_TEXT)
+  })
+
+  it('drops the frame when the reader finds nothing, so Dust is not asked to look', async () => {
+    const req = ask()
+    expect(await groundScreenshotAsk(req, { ...deps({ read: async () => null }), hasReader: true })).toBe('empty')
+    expect(req.image).toBeUndefined()
+    expect(req.screenContext).toBeUndefined()
   })
 })
 

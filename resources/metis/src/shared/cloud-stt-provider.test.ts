@@ -12,7 +12,7 @@ import type { ModelPolicyDocument } from './model-policy'
 describe('resolveCloudSttProvider', () => {
   it('accepts approved ids only', () => {
     expect(resolveCloudSttProvider('cloudflare-nova3')).toBe('cloudflare-nova3')
-    expect(resolveCloudSttProvider('soniox')).toBe('soniox')
+    expect(resolveCloudSttProvider('soniox')).toBe('cloudflare-nova3')
     expect(resolveCloudSttProvider('whisper')).toBe('unconfigured')
     expect(resolveCloudSttProvider(undefined)).toBe('unconfigured')
   })
@@ -31,8 +31,8 @@ describe('effectiveCloudSttProvider', () => {
     expect(effectiveCloudSttProvider(cloud, undefined)).toBe('cloudflare-nova3')
   })
 
-  it('keeps explicit Soniox under CLOUD_ONLY', () => {
-    expect(effectiveCloudSttProvider(cloud, 'soniox')).toBe('soniox')
+  it('uses Nova-3 when a stored choice is Soniox', () => {
+    expect(effectiveCloudSttProvider(cloud, 'soniox')).toBe('cloudflare-nova3')
   })
 
   it('does not invent a cloud default for legacy profiles', () => {
@@ -63,7 +63,7 @@ describe('enforceSttPolicy (M2-0412)', () => {
   })
 
   it('leaves the choice alone when there is no policy', () => {
-    expect(enforceSttPolicy(null, 'soniox')).toBe('soniox')
+    expect(enforceSttPolicy(null, 'soniox')).toBe('cloudflare-nova3')
   })
 
   it('a policy pinning nova3 turns a user setting of soniox into nova3', () => {
@@ -72,12 +72,12 @@ describe('enforceSttPolicy (M2-0412)', () => {
 
   it('keeps a user choice the policy permits as primary or fallback', () => {
     const policy = policyWithStt(entry('cloudflare-nova3', [{ provider: 'soniox', model: 'm' }]))
-    expect(enforceSttPolicy(policy, 'soniox')).toBe('soniox')
+    expect(enforceSttPolicy(policy, 'soniox')).toBe('cloudflare-nova3')
     expect(enforceSttPolicy(policy, 'cloudflare-nova3')).toBe('cloudflare-nova3')
   })
 
   it('refuses (unconfigured) when the policy names a provider this app cannot start', () => {
-    expect(enforceSttPolicy(policyWithStt(entry('some-other-stt')), 'soniox')).toBe('unconfigured')
+    expect(enforceSttPolicy(policyWithStt(entry('some-other-stt')), 'cloudflare-nova3')).toBe('unconfigured')
   })
 
   it('never turns cloud speech on by itself', () => {

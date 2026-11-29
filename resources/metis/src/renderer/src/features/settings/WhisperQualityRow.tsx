@@ -53,13 +53,15 @@ export function asrImportModelDescription(state: AsrImportModelState, engine: Pu
   }
   const availability = state.ready
     ? `Whisper large-v3-turbo import model installed (${gb} GB).`
-    : `Optional Whisper large-v3-turbo import model: ${gb} GB download. ` +
-      'Whisper imports use the compact base model until it is available.'
+    : engine === 'parakeet'
+      ? `The optional Whisper import model is ${gb} GB.`
+      : `Optional Whisper large-v3-turbo import model: ${gb} GB download. ` +
+        'Whisper imports use the compact base model until it is available.'
   const selection =
     engine === 'parakeet'
       ? ' Parakeet is selected, so imports still use Parakeet. Select Whisper to use this model for imports.'
       : ' Available larger models are used for Whisper imports.'
-  return `${availability}${selection} This does not upgrade live transcription.`
+  return `${availability}${selection} The larger model does not upgrade live transcription.`
 }
 
 /** Optional import-only model; state its download size before the user starts the transfer. */
@@ -117,6 +119,8 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
 
   if (!state || state.available === false) return null // a lean install cannot run this import-only model
   const gb = (state.bytes / 1e9).toFixed(2)
+  // Parakeet imports do not use this file. Do not start a large download until Whisper is selected.
+  const offerTransfer = engine !== 'parakeet' || state.ready || state.status === 'downloading'
 
   return (
     <div className="-mt-1 flex flex-col gap-1 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
@@ -125,7 +129,7 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
           {asrImportModelDescription(state, engine)}
           {state.status === 'error' && state.error ? ` ${state.error}` : ''}
         </span>
-        {state.status !== 'downloading' && (
+        {offerTransfer && state.status !== 'downloading' && (
           <TextButton
             disabled={busy}
             onClick={async () => {

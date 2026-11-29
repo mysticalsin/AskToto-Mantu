@@ -64,7 +64,8 @@ describe('MQA-209 — arming at boot must not raise the macOS Screen Recording p
     // asserted the other one as fact. Same rule as MQA-179: never describe a state the engine isn't in.
     const toggle = sliceBetween(settingsSrc, 'label="Preload screen context (on-device)"', '</Section>')
     expect(toggle).toContain('Screen Recording')
-    expect(toggle).toMatch(/isWindows[\s\S]{0,400}can't tell when you switch windows/)
+    expect(toggle).toMatch(/host === 'windows'[\s\S]{0,400}can't tell when you switch windows/)
+    expect(toggle).toMatch(/host === 'linux'[\s\S]{0,200}Screen questions capture live instead/)
   })
 
   it('MQA-209 — onboarding reconciles the engine right after it asks for the grant', () => {

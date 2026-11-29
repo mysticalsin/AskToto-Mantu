@@ -116,6 +116,7 @@ import {
   SIGN_IN_TO_ENABLE,
   skippedSeatOnboardingCompletionPatch
 } from '@shared/sso-onboarding'
+import { publishIntelligenceFolderMessage } from '@shared/meetings-folder-open'
 import {
   getSettings,
   leaseSettingsMtimes,
@@ -145,6 +146,7 @@ import {
 import { encryptionView, localKeystoreEnabled } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { NO_SCREEN_TEXT_MESSAGE, visionSwitchAdvice as visionAdviceText } from './vision-advice'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
@@ -222,8 +224,21 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
-import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
+import { personNameForMeeting, spokenSpeakerName } from '@shared/speaker-names'
+import {
+  createSpeakerId,
+  speakerModelLocations,
+  speakerModelPath,
+  type SpeakerEnrollmentSnapshot,
+  type SpeakerId,
+  type SpeakerLabel
+} from './speaker-id'
+import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit, speakerEmbeddingIsWarm } from './speaker-embedding-client'
+import {
+  ensurePinnedSpeakerModel,
+  speakerPrepareRetryAt as nextSpeakerPrepareRetry,
+  type SpeakerModelFetch
+} from './speaker-model'
 import {
   clampAxis,
   clampHeight as islandClampHeight,
@@ -231,6 +246,8 @@ import {
   recenterXForWidth,
   refitToDisplay as islandRefitToDisplay,
   exclusiveOnboardingBounds,
+  clampOnboardingToWorkArea,
+  onboardingNativeBoundsCover,
   exclusiveMayUseSimpleFullScreen,
   exclusiveOsFullscreenAllowed,
   EXCLUSIVE_ONBOARDING_BACKGROUND,
@@ -255,7 +272,7 @@ import {
 } from './island/geometry'
 import { circleRestActive, circleRestAt, createUserAnchor, resizeTopY, resolveDragBounds } from './island/orb-placement'
 import { createOrbDrag } from './island/orb-drag'
-import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
+import { observeExclusiveBounds } from './island/exclusive-bounds-repair'
 import {
   applyRestChrome,
   applySettingsSurfaceChrome,
@@ -283,6 +300,7 @@ import {
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
+import { linuxCursorLatest, linuxCursorPoke, overlayCursorPoint } from './island/x11-cursor'
 import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
@@ -519,6 +537,8 @@ function applySpeakerIdPolicy(enabled: boolean): boolean {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
     speakerIdInstance?.discardSession()
+  } else {
+    prepareSpeakerIdentification()
   }
   return enabled
 }
@@ -540,6 +560,34 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
+let speakerPrepare: Promise<void> | null = null
+let speakerPrepareRetryAt = 0
+
+/** Fetch and warm the pinned speaker model off the caption path. A missing file must not hold a line. */
+function prepareSpeakerIdentification(): Promise<void> {
+  if (!getSettings().speakerId.enabled) return Promise.resolve()
+  if (speakerEmbeddingIsWarm()) return Promise.resolve()
+  if (speakerPrepare) return speakerPrepare
+  if (Date.now() < speakerPrepareRetryAt) return Promise.resolve()
+  const run = (async () => {
+    const path = await ensurePinnedSpeakerModel(speakerModelLocations(), {
+      fetchImpl: net.fetch as unknown as SpeakerModelFetch
+    })
+    if (!path || !getSettings().speakerId.enabled || speakerEmbeddingIsWarm()) return
+    await getSpeakerId().available('live')
+    if (!speakerEmbeddingIsWarm()) speakerPrepareRetryAt = Date.now() + 30_000
+  })()
+    .catch((error) => {
+      speakerPrepareRetryAt = nextSpeakerPrepareRetry(error)
+      warnSpeakerFailure('speaker model prepare failed', error)
+    })
+    .finally(() => {
+      speakerPrepare = null
+    })
+  speakerPrepare = run
+  return run
+}
+
 /** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
  *  work, and every failure degrades to no name so transcription remains authoritative. */
 async function labelThemAudio(
@@ -549,6 +597,12 @@ async function labelThemAudio(
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
   try {
+    // The live feed calls this only once the helper is warm. A later upgrade may be the first caller,
+    // and that one can wait for the download because the caption is already on screen.
+    if (!speakerModelPath()) {
+      await prepareSpeakerIdentification()
+      if (!speakerModelPath() || !speakerIdProcessingEnabled()) return null
+    }
     const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
     return speakerIdProcessingEnabled() ? label : null
   } catch (error) {
@@ -691,6 +745,8 @@ import {
   createSingleFlight,
   formatTrayAccelerator,
   trayListenBase,
+  traySettingsAccelerator,
+  traySettingsLabel,
   loadPresizedTrayIcon,
   scheduleTrayAfterFirstPaint,
   trayIconPaths,
@@ -720,6 +776,7 @@ import { registerRecallIpc } from './ipc/recall-ipc'
 import { createExportService } from './features/export/export-service'
 import { registerExportIpc } from './ipc/export-ipc'
 import { registerHistoryIpc } from './ipc/history-ipc'
+import { openUserPath } from './ipc/open-linux-path'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
 import { RecoveredDraftCount } from './recovered-draft-count'
@@ -778,6 +835,7 @@ import {
   parakeetModelReady,
   ensureParakeetModel,
   parakeetTranscribe,
+  parakeetTranscribeDictation,
   parakeetRelease,
   peekParakeetHostFault,
   killParakeetHostForQuit
@@ -1472,7 +1530,7 @@ commandSpeechCapture = new CommandSpeechCapture({
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
     await ensureParakeetModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples)
+    return parakeetTranscribeDictation(samples)
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1503,7 +1561,7 @@ conversation.init({
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
   ensureParakeet: ensureParakeetModel,
-  transcribe: parakeetTranscribe
+  transcribe: parakeetTranscribeDictation
 })
 voiceActions = createVoiceActionsRuntime({
   spokenReplies: spokenRepliesWiring.runtime,
@@ -2256,7 +2314,11 @@ function initializeImportJobs(): void {
     // finalize, or dispose a replacement attempt that happens to reuse the same durable job ID.
     beginSpeakers: beginImportSpeakers,
     speakerFor: async (samples, attempt) =>
-      (await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import'))?.name ?? null,
+      personNameForMeeting(
+        spokenSpeakerName(await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import')),
+        getSettings().profile,
+        'them'
+      ),
     finalizeSpeakers: finalizeImportSpeakers,
     disposeSpeakers: disposeImportSpeakers,
     // Polish is skipped on import: sequential batches of 8 with a 120s idle made one meeting take
@@ -2510,7 +2572,7 @@ function publicSettings(): PublicSettings {
     // ORs localVisionReady for the same local-only-setup reason as visionReady above.
     // Dust's vision capability depends on the selected agent's underlying model, not the static
     // PROVIDERS.dust.vision flag (same distinction askStart's providerVisionOk makes) — consult
-    // dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
+    //     dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
     visionAvailable:
       (Object.keys(PROVIDERS) as ProviderId[]).some(
         (p) =>
@@ -2538,6 +2600,7 @@ function publicSettings(): PublicSettings {
     // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
     // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
     backgroundScreenReady: screenPreprocess.canRun(),
+    ocrAvailable: screenOcr.availability().state === 'available',
     // Live sidecar process state (distinct from localReady's eligibility check) — drives the Local AI
     // card's status line only. localRuntimeState is the precise tri-state (stopped/starting/running/
     // unavailable) so the card can distinguish a normal idle stop from a session-long 'unavailable'
@@ -2819,7 +2882,17 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+      const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+      // Linux: a frame already inside the work area is settled. Forcing the exact inset only
+      // feeds the compositor's 1px growth and walks the bottom off the screen.
+      if (process.platform !== 'linux') return stage
+      try {
+        const actual = w.getBounds()
+        if (onboardingNativeBoundsCover(actual, stage, display.workArea, 'linux')) return actual
+        return clampOnboardingToWorkArea(actual, display.workArea)
+      } catch {
+        return stage
+      }
     },
     ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
@@ -2832,18 +2905,26 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+    return onboardingNativeBoundsCover(bounds, stage, display.workArea, process.platform)
   } catch {
     return false
   }
 }
 
-/** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
+/** Reapply the stage when Electron has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
-    w.setBounds(stage, false)
-    if (!sameRect(w.getBounds(), stage)) {
+    const actual = w.getBounds()
+    if (onboardingNativeBoundsCover(actual, stage, display.workArea, process.platform)) return
+    // Linux: shorten a frame taller than the work area. Another exact setBounds is what the
+    // compositor refuses (it parks y at the panel and keeps the fullscreen height).
+    const next = process.platform === 'linux' ? clampOnboardingToWorkArea(actual, display.workArea) : stage
+    w.setBounds(next, false)
+    if (process.platform === 'linux') return
+    const after = w.getBounds()
+    if (!onboardingNativeBoundsCover(after, stage, display.workArea, process.platform)) {
       w.setBounds(stage, false)
       w.setPosition(stage.x, stage.y, false)
     }
@@ -2852,7 +2933,7 @@ function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.
   }
 }
 
-/** Keep the opaque onboarding window edge-to-edge only while it owns the display. */
+/** Keep the opaque onboarding window on its stage only while it owns the display. */
 function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
   stopExclusiveBoundsWatch()
   const expiresAt = Date.now() + EXCLUSIVE_BOUNDS_WATCH_DURATION_MS
@@ -2867,7 +2948,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
     const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
-      if (sameRect(w.getBounds(), stage)) {
+      if (onboardingNativeBoundsCover(w.getBounds(), stage, display.workArea, process.platform)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
         return
       }
@@ -3024,17 +3105,20 @@ function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
   timer.unref?.()
 }
 
-/** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
+/** Windows and Linux: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome. */
 function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
   const keepOnTop = getSettings().keepOnTop === true
   return overlayAppWindow({ platform: process.platform, onboardingLive: onboardingExclusiveLive(), transparent, keepOnTop })
 }
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
-  if (!currentOverlayAppWindow().pinnedOnTop) return void w.setAlwaysOnTop(false)
+  const pinned = currentOverlayAppWindow().pinnedOnTop
   try {
-    w.setAlwaysOnTop(true, 'screen-saver')
-    pinWindowOnAllWorkspaces(w)
+    if (pinned) w.setAlwaysOnTop(true, 'screen-saver')
+    else w.setAlwaysOnTop(false)
+    // Linux can turn the pin off again. Leaving the window on every workspace would keep it stuck there.
+    if (process.platform === 'linux') w.setVisibleOnAllWorkspaces(pinned, { visibleOnFullScreen: pinned })
+    else if (pinned) pinWindowOnAllWorkspaces(w)
   } catch {
     /* headless / already destroyed */
   }
@@ -3193,8 +3277,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows re-evaluates skipTaskbar on show. Keep the taskbar button; restoring a parked overlay reveals the bar.
-    if (process.platform === 'win32') {
+    // Windows re-evaluates skipTaskbar on show. Linux uses the same ordinary window, so keep its taskbar button too.
+    if (process.platform === 'win32' || process.platform === 'linux') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
       const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
       overlay.on('restore', () => islandResting() && overlay === win && reveal('activate', { focus: true }))
@@ -3390,12 +3474,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
         {
           reload: () => reloadOverlay(self),
           quit: () => app.quit(),
-          // Mirrors the openPath IPC handler's requireAuth() gate for the same
-          // shell.openPath(resolveMeetingsFolder(...)) call, so a locked session gets no button rather
+          // Same auth gate and opener as History. A locked session gets no button rather
           // than one whose click silently does nothing.
           openMeetingsFolder: requireAuth()
             ? async () => {
-                const openError = await shell.openPath(resolveMeetingsFolder(getSettings()))
+                const folder = resolveMeetingsFolder(getSettings())
+                // Same opener as History. On Linux it waits for the hand-off, not for the folder window.
+                const openError = await openUserPath(folder, (target) => shell.openPath(target))
                 if (openError) mainLog.warn('[render-loop-halted] open meetings folder failed:', openError)
               }
             : undefined,
@@ -3764,6 +3849,12 @@ function applyRightEdgeBounds(
   return rect
 }
 
+/** Electron's Linux cursor stays at the first point it read. The display pointer is live; the Electron point is the fallback. */
+function watchCursor(): { x: number; y: number } {
+  linuxCursorPoke()
+  return overlayCursorPoint(screen.getCursorScreenPoint(), linuxCursorLatest())
+}
+
 function overlayCursorWatchWanted(): boolean {
   if (onboardingExclusiveLive()) return false
   try {
@@ -3795,7 +3886,7 @@ function sampleOverlayCursorWatch(): number | null {
   }
   let cursor: { x: number; y: number }
   try {
-    cursor = screen.getCursorScreenPoint()
+    cursor = watchCursor()
   } catch {
     return CURSOR_WATCH_INTERVAL_MS
   }
@@ -3868,7 +3959,7 @@ function tickOverlayCursorWatch(): void {
   const rest = overlayHoverRestRect(layout, display)
   const windowVisible = win.isVisible()
   const bounds = win.getBounds()
-  const cursor = screen.getCursorScreenPoint()
+  const cursor = watchCursor()
   // An explicit Hide parks under the pointer. Reopening from the zone it is still in would undo the Hide.
   if (overlayParkLatched() && islandResting() && pointInRect(cursor, rest)) return
   applyOverlayChrome({ type: 'clear-latch' })
@@ -3974,7 +4065,7 @@ function pointerInIslandOrBar(opts?: { ignoreWindow?: boolean }): boolean {
   const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
   const rest = overlayHoverRestRect(layout, display)
-  const cursor = screen.getCursorScreenPoint()
+  const cursor = watchCursor()
   if (pointInRect(cursor, rest)) return true
   // The pill window is not the bar. Expanding it must not count as "pointer in bar".
   if (opts?.ignoreWindow || isMinimized() || islandResting()) return false
@@ -4051,7 +4142,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   rightEdgeUnhoveredRevealAt = null
   applyOverlayChrome({
     type: 'latch-park',
-    latched: force && pointInRect(screen.getCursorScreenPoint(), overlayHoverRestRect(layout, display))
+    latched: force && pointInRect(watchCursor(), overlayHoverRestRect(layout, display))
   })
   applyHideClickThrough()
   // Hide rest is an always-on invisible hairline. Tray hide() must not leave
@@ -4138,8 +4229,11 @@ function restoreBarWidth(): void {
   cancelOverlayLeavePark()
   applyOverlayChrome({ type: 'reveal' })
   applyHideClickThrough()
+  // macOS stays pinned. Windows and Linux float only when Settings asks, so a reveal does not cover other apps.
+  const pinReveal = process.platform === 'darwin' || getSettings().keepOnTop === true
   try {
-    win.setAlwaysOnTop(true, 'screen-saver')
+    if (pinReveal) win.setAlwaysOnTop(true, 'screen-saver')
+    else win.setAlwaysOnTop(false)
   } catch {
     /* headless */
   }
@@ -5302,9 +5396,10 @@ function buildTrayMenu(): Menu {
     // sendHotkey() already reveals the window itself (non-activating — see showForAsk's doc comment)
     // when it isn't visible, so no separate show call is needed (or wanted) here.
     {
-      label: 'Settings…',
+      label: traySettingsLabel(process.platform),
       // Shown as the platform's Settings shortcut; the overlay itself handles Command-Comma while it has focus.
-      accelerator: 'CommandOrControl+,',
+      // Linux puts the same words in the label. A menu accelerator there asks GTK for a group this window does not have.
+      accelerator: traySettingsAccelerator(process.platform),
       registerAccelerator: false,
       click: () => {
         sendHotkey('settings')
@@ -5863,7 +5958,7 @@ function registerIpc(): void {
       const dialogOpts = {
         type: 'warning' as const,
         title: 'Publish meeting intelligence?',
-        message: 'This publishes readable meeting intelligence to your OneDrive folder.',
+        message: publishIntelligenceFolderMessage(resolveMeetingsFolder(cur)),
         detail:
           'Plain-text account/people/deal pages and meeting note cards will be written to your meetings folder (wiki/) so Dust and other tools can read them, even though transcript encryption stays on. Meetings flagged confidential are excluded.',
         buttons: ['Publish', 'Cancel'],
@@ -6538,7 +6633,8 @@ function registerIpc(): void {
   const MCP_KIND_LABELS: Record<McpConnectionKind, string> = {
     bidstack: 'Polo Pre-Sales',
     clickup: 'ClickUp',
-    plane: 'Plane'
+    plane: 'Plane',
+    odoo: 'Odoo'
   }
   function mcpLabelFor(connectionId: string): string {
     const existing = getSettings().mcpConnections.find((c) => c.id === connectionId)
@@ -6792,7 +6888,7 @@ function registerIpc(): void {
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
         ok: false,
-        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Mantu Intelligence first.`
+        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Brain, under Connections.`
       }
     }
     let clickupList: ClickupList | undefined
@@ -6933,7 +7029,7 @@ function registerIpc(): void {
     const s = getSettings()
     const conn = s.mcpConnections.find((c) => c.id === 'clickup')
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey('clickup')) {
-      return { ok: false, error: 'ClickUp is not connected. Set it up in Settings → Mantu Intelligence first.' }
+      return { ok: false, error: 'ClickUp is not connected. Set it up in Settings → Brain, under Connections.' }
     }
     const dest = await discoverListForClickup(conn)
     if (!dest.ok) return dest
@@ -7096,7 +7192,7 @@ function registerIpc(): void {
       arch: process.arch,
       packaged: app.isPackaged
     }),
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => openUserPath(path, (target) => shell.openPath(target)),
     showItemInFolder: (path) => shell.showItemInFolder(path),
     audit: auditLog
   })
@@ -7138,7 +7234,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     if (!requireAuth()) return ''
     if (!takeHotPath('asr-feed')) return ''
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
+    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown; preview?: unknown }
     if (!(p?.samples instanceof Float32Array)) return ''
     // Cap a single feed chunk generously above the renderer's real ~6s windows (WINDOW_SEC in listen.ts) at
     // 16kHz mono — every other renderer-supplied blob in this file is bounded the same way (debriefSave,
@@ -7146,19 +7242,31 @@ function registerIpc(): void {
     // synchronous decode of an arbitrarily large buffer and hang or OOM the whole app.
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    const text = await parakeetTranscribe(p.samples)
-    // Speaker Intelligence (SPEAKER-INTELLIGENCE-PLAN §3): label THEM windows with a voice-derived name
-    // ("Jane Doe" from an enrolled profile, else a stable "Speaker N" session label). Same PCM buffer the
-    // ASR just consumed — no extra capture. Strictly additive and best-effort: any failure or the feature
-    // being off/unprovisioned attaches no name and the line renders exactly as before.
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
+    const preview = p.preview === true
+    // A preview skips labeling. A cold helper or a model download must not hold a finished window.
+    // Once the helper is warm, labeling still starts beside the decode and is awaited so echo can drop the line.
+    const transcript = parakeetTranscribe(p.samples, {
+      waitForVocabulary: false,
+      ...(preview ? { preview: true } : {})
+    })
+    if (!speakerEmbeddingIsWarm()) prepareSpeakerIdentification()
+    const speakerWarm = !preview && speakerEmbeddingIsWarm()
+    const them = speakerWarm && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = speakerWarm && p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    const text = await transcript
+    if (them) {
+      const label = await them
       // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
       // drop the transcribed text rather than mislabel the operator's words as THEM.
       if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const spoken = spokenSpeakerName(label)
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them') ?? spoken
+      if (text && name) return { text, name }
+    }
+    if (operator) await operator
+    if (p.speaker === 'you' && text) {
+      const name = personNameForMeeting(null, getSettings().profile, 'you')
+      if (name) return { text, name }
     }
     return { text }
   })
@@ -7177,13 +7285,24 @@ function registerIpc(): void {
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     // Spoken-language hint (Settings → Audio) pins the recognizer locale; 'auto' keeps system locale.
-    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
+    // A warm label still starts beside the decode and is awaited so echo can drop the line. A cold helper does not.
+    const transcript = appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
+    if (!speakerEmbeddingIsWarm()) prepareSpeakerIdentification()
+    const speakerWarm = speakerEmbeddingIsWarm()
+    const them = speakerWarm && p.speaker === 'them' ? labelThemAudio(p.samples, speakerKey, 'live') : null
+    const operator = speakerWarm && p.speaker === 'you' ? observeOperatorAudio(p.samples, speakerKey) : null
+    const text = await transcript
+    if (them) {
+      const label = await them
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
+      const spoken = spokenSpeakerName(label)
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them') ?? spoken
+      if (text && name) return { text, name }
+    }
+    if (operator) await operator
+    if (p.speaker === 'you' && text) {
+      const name = personNameForMeeting(null, getSettings().profile, 'you')
+      if (name) return { text, name }
     }
     return { text }
   })
@@ -7332,9 +7451,13 @@ function registerIpc(): void {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
       if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
+      const spoken = spokenSpeakerName(label)
+      const name = personNameForMeeting(spoken, getSettings().profile, 'them') ?? spoken
+      if (name) return { name }
     } else if (p.speaker === 'you') {
       await observeOperatorAudio(p.samples, speakerKey)
+      const name = personNameForMeeting(null, getSettings().profile, 'you')
+      if (name) return { name }
     }
     return {}
   })
@@ -7609,7 +7732,40 @@ function registerIpc(): void {
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
       }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
-      let screenTextEmpty = false // the on-device text reader found nothing on a frame a text-only provider was handed
+      // A screenshot is read here, on device, before any provider is chosen. Private View and a withdrawn
+      // screen grant skip the read. No OCR engine drops the frame and says so; it is not handed to Dust.
+      if (req.mode === 'vision' && req.image) {
+        const frame = req.image
+        if (privateViewOn()) {
+          req.image = undefined
+          ocrCapture.forget()
+          auditLog('capture.blocked', { reason: 'private_view', at: 'ask-ocr' })
+          conversation.failAsk(req.id)
+          turn.send(IPC.streamError, { id: req.id, message: PRIVATE_VIEW_BLOCKED_MESSAGE })
+          return
+        }
+        const verdict = screenObservation.checkSend(frame)
+        if (!verdict.ok) {
+          req.image = undefined
+          ocrCapture.forget()
+          auditLog('capture.dropped', { reason: 'stale_generation', at: 'ask-ocr' })
+          conversation.failAsk(req.id)
+          turn.send(IPC.streamError, { id: req.id, message: verdict.message })
+          return
+        }
+        const grounded = await ocrCapture.groundAsk(req, s.redactSensitive)
+        if (grounded !== 'grounded') {
+          req.image = undefined
+          if (grounded === 'no-engine') ocrCapture.forget()
+          conversation.failAsk(req.id)
+          turn.send(IPC.streamError, {
+            id: req.id,
+            message: grounded === 'no-engine' ? SCREEN_READER_ABSENT : NO_SCREEN_TEXT_MESSAGE
+          })
+          return
+        }
+        screenGrounded = true
+      }
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
       const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
@@ -7913,29 +8069,27 @@ function registerIpc(): void {
               localAnswerFloorEligibleFor(req, s, allowed)
               ? ''
               : localVisionRequired
-                ? 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI → Local AI to see whether the on-device model is ready.'
+                ? 'Métis could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI and connect a provider that can read images.'
                 : 'Métis Local handles live suggestions, summaries and screenshots — this request type uses your cloud provider.'
             : def.kind === 'cli' && !s.cliConnected[provider]
-              ? `${def.label} is not connected. Open Settings → CLI Integration to set it up.`
+              ? `${def.label} is not connected. Open Settings → AI to set it up.`
               : viaOperator && !operatorTransport
                 ? 'Operator is not reachable. Check Operator URL in Settings.'
                 : def.kind !== 'cli' && !key && !viaOperator
                   ? `No API key for ${def.label}. Open Settings (gear) and add it.`
                   : def.kind !== 'cli' && !model
                     ? provider === 'dust'
-                      ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → Connect Dust and pick your agents.`
+                      ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → AI and pick your agents.`
                       : `No model set for ${def.label}. Pick a model in Settings.`
                     : // Endpoint-is-yours providers (Custom, Cloudflare's operator-deployed Worker) cannot be
                       // reached without a URL. Say so HERE, where the message is actionable and the flow can
                       // still fail over, rather than letting streamOpenAI's own guard surface it mid-stream.
                       !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
-                      ? `No endpoint URL set for ${def.label}. Open Settings → Advanced and add it.`
+                      ? `No endpoint URL set for ${def.label}. Open Settings → AI and add it.`
                       : req.mode === 'vision' && !providerVisionOk(provider)
-                        ? def.kind === 'cli' && screenTextEmpty
-                          ? NO_SCREEN_TEXT_MESSAGE
-                          : `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
+                        ? `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
                         : provider === 'dust' && !s.dustWorkspaceId
-                          ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
+                          ? 'Add your Dust workspace ID in Settings → AI, under Dust CLI.'
                           : ''
         // A provider known to be capped (usage limit or credit, reset on record) is never asked again until the reset.
         const ineligible = (provider !== 'local' && cappedNotice(provider, def.label)) || ineligibleBase
@@ -8197,7 +8351,7 @@ function registerIpc(): void {
                     // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
                     // the CLI back in and reconnect it (retireCli has already retired the stale flag).
                     def.kind === 'cli' && isAuthFailure(message)
-                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
+                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → AI.`
                     : // MQA-005: a credential rejection used to fall through as the provider's raw string —
                       // users saw literally "403 status code (no body)", which names neither the problem nor
                       // the fix. Say which provider failed and where to go, matching the no-key path's copy.
@@ -8417,9 +8571,6 @@ function registerIpc(): void {
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
       // the walk never circles back to it. pickFailover returns null for a pinned Dust-agent request, so a
       // pinned ask is never silently substituted.
-      // A screenshot ask for a primary that cannot read images is answered from the frame's on-device text instead.
-      if (req.mode === 'vision' && primary !== 'local' && !providerVisionOk(primary))
-        screenTextEmpty = !(await ocrCapture.textOnlyAsk(req, s.redactSensitive).then((ok) => (screenGrounded ||= ok)))
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
@@ -8429,6 +8580,7 @@ function registerIpc(): void {
       // (never a preempted-primary substitution) and to requests that could actually fail over at all
       // (a pinned Dust-agent ask has nothing valid to race against).
       const hedgeEligible =
+        false &&
         s.resilience.hedge &&
         !skipDeadPrimary &&
         // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
@@ -8811,7 +8963,7 @@ function registerIpc(): void {
     requireAuth,
     publicSettings,
     showOpenDialog: (options) => (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options)),
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => openUserPath(path, (target) => shell.openPath(target)),
     pathExists: existsSync
   })
 
@@ -8861,7 +9013,7 @@ function registerIpc(): void {
 
   // --- Recall (meeting history): list/search/open ---
   const history = createHistoryTracer({ audit: auditLog })
-  registerHistoryIpc({ ipcMain, assertMainWindow, requireAuth, history, openPath: (path) => shell.openPath(path) })
+  registerHistoryIpc({ ipcMain, assertMainWindow, requireAuth, history, openPath: (path) => openUserPath(path, (target) => shell.openPath(target)) })
   registerHistoryTraceIpc(assertMainWindow, requireAuth, history)
 
   // --- Listening state (tray icon + Dust conversation reset + power-save block) ---

@@ -13,8 +13,12 @@ import {
 
 type ManagedTier = 'metis' | 'metis-light' | null
 
+function spokenClause(text: string): string {
+  return text.trim().replace(/[.!?]+$/, '')
+}
+
 export function passAriaLabel(snap: IdentitySnapshot, managedTier: ManagedTier = null): string {
-  return `Métis member pass. Member ${snap.memberNumberLabel}. ${snap.deviceName}. License ${licenseWord(snap, managedTier)}.`
+  return `Métis member pass. Member ${spokenClause(snap.memberNumberLabel)}. ${spokenClause(snap.deviceName)}. License ${spokenClause(licenseWord(snap, managedTier))}.`
 }
 
 function licenseWord(snap: IdentitySnapshot, managedTier: ManagedTier = null): string {
@@ -29,10 +33,13 @@ function licenseWord(snap: IdentitySnapshot, managedTier: ManagedTier = null): s
 export function IdentityCard({
   snapshot,
   managedTier = null,
+  managedAi,
   reducedMotion: reducedMotionProp
 }: {
   snapshot: IdentitySnapshot
   managedTier?: ManagedTier
+  /** False when this computer has no managed-AI connection. Omitted leaves the licence prompt. */
+  managedAi?: boolean
   reducedMotion?: boolean
 }): JSX.Element {
   const reduced = reducedMotionProp ?? prefersReducedMotion()
@@ -240,7 +247,9 @@ export function IdentityCard({
           <p className="metis-pass-copy">
             {managedTier
               ? 'Managed licence verified. Features and AI readiness are shown below.'
-              : 'Activate your Métis licence below to connect this device to managed AI.'}
+              : managedAi === false
+                ? 'Managed AI turns on after you activate the licence below.'
+                : 'Activate your Métis licence below to connect this device to managed AI.'}
           </p>
           {snapshot.license.managedFilePresent && (
             <p className="metis-pass-copy metis-pass-copy--soft">An offline licence file is on this device. Managed AI uses the Métis licence below.</p>
@@ -265,7 +274,7 @@ export function IdentityCard({
           flip()
         }}
       >
-        Turn over
+        {flipped ? 'Show the front' : 'Show the licence'}
       </button>
     </div>
   )

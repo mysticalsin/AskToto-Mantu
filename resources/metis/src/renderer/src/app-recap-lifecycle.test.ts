@@ -19,6 +19,7 @@ import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { readModuleSource } from '../../test-helpers/module-source'
+import { listenDeviceBlock } from './lib/listen-tool-hint'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -365,6 +366,8 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     clearedRetryIds.push(timer as unknown as number)
   })
   const context = vm.createContext({
+    listenDeviceBlock,
+    audioDevices: null,
     Error,
     Promise,
     Set,

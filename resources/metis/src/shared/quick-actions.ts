@@ -97,7 +97,7 @@ export function buildSpotlightRefPrompt(transcript: string, typed: string): stri
 }
 
 export function spotlightRefUnavailableMessage(): string {
-  return 'Set up Dust in Settings to find similar past deals.'
+  return 'Set up Dust in Settings → AI to find similar past deals.'
 }
 
 // Shown when a Dust ask fails because the mentioned agent sId no longer resolves in the connected

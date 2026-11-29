@@ -79,6 +79,58 @@ describe('parakeet-asr-host native boundary', () => {
     ])
   })
 
+  it('runs a dictation window before meeting windows that are only waiting', async () => {
+    const port = new FakePort()
+    const events: string[] = []
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    class Recognizer {
+      createStream() {
+        const stream: { samples: Float32Array; acceptWaveform: (input: { samples: Float32Array }) => void } = {
+          samples: new Float32Array(),
+          acceptWaveform: ({ samples }) => {
+            stream.samples = samples
+          }
+        }
+        return stream
+      }
+      async decodeAsync(stream: { samples: Float32Array }) {
+        events.push(`start:${stream.samples[0]}`)
+        if (stream.samples[0] === 1) await firstGate
+        events.push(`end:${stream.samples[0]}`)
+      }
+      getResult(stream: { samples: Float32Array }) {
+        return { text: String(stream.samples[0]) }
+      }
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: Recognizer }), logError: vi.fn() })
+
+    const send = (id: string, sample: number, lane?: 'dictation') => {
+      port.emit('message', {
+        data: {
+          type: 'transcribe',
+          id,
+          files,
+          pcm: Float32Array.from([sample]).buffer,
+          ...(lane ? { lane } : {})
+        }
+      })
+    }
+    send('live-1', 1)
+    send('live-2', 2)
+    send('live-3', 3)
+    for (let i = 0; i < 50 && events.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(events).toEqual(['start:1'])
+    send('dictate', 9, 'dictation')
+    releaseFirst()
+    await waitForCount(port, 4)
+
+    expect(events).toEqual(['start:1', 'end:1', 'start:9', 'end:9', 'start:2', 'end:2', 'start:3', 'end:3'])
+    expect(port.sent.map((message) => message.id)).toEqual(['live-1', 'dictate', 'live-2', 'live-3'])
+  })
+
   it('reports native construction and decode failures per request instead of returning false silence', async () => {
     const constructPort = new FakePort()
     attachParakeetHost(constructPort, {

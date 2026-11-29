@@ -12,7 +12,7 @@ const agendaSource = readFileSync(join(__dirname, 'AgendaView.tsx'), 'utf8')
 const READ_ONLY_DISCLOSURE = 'Read-only. Métis never changes your calendar.'
 
 /** Main's not-configured sentence, without the Azure AD parenthetical or the ask-IT sentence. */
-const NOT_CONFIGURED = 'This needs your org\u2019s Microsoft sign-in configured first.'
+const NOT_CONFIGURED = 'Add your organization\u2019s IDs in Settings → Meetings first.'
 
 describe('AgendaView today agenda copy (METIS-SIMPLE-02)', () => {
   it('does not name Azure AD', () => {

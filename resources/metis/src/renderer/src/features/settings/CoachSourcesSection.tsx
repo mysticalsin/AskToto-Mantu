@@ -35,29 +35,45 @@ export function withSpotlightSlot(sources: readonly CoachSourceStatus[] | null):
 
 /**
  * Settings, Coach: which connections the coach may use. Every switch starts off. The coach reads from a connection you
- * switch on and suggests what to do; anything that would write goes through your confirm first. The Spotlight Ref slot
+ * switch on and suggests what to do; anything that would write waits until you confirm. The Spotlight Ref slot
  * is always listed, and says "Not connected yet" until a connection by that name is set up.
  */
 export function CoachSourcesSection({
   sources,
   settings,
-  patch
+  patch,
+  noAudio = false
 }: {
   /** Null while main has not answered yet. */
   sources: readonly CoachSourceStatus[] | null
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void | Promise<unknown>
+  /** True when this computer has no microphone and no speaker. Null until that list is read. */
+  noAudio?: boolean | null
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.sources
   const managed = settings.managedKeys.includes('liveCoachSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.liveCoachSources })
+  const offLine =
+    noAudio == null
+      ? 'Checking whether a microphone or speaker is connected.'
+      : noAudio
+        ? copy.coachOffNoAudio
+        : copy.coachOff
   return (
-    <Section title={copy.settingsTitle} desc={copy.settingsHelp} notice="consent" icon={Plug}>
-      {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
-      {sources !== null && sources.every((s) => s.slot) && (
+    <Section
+      title={copy.settingsTitle}
+      desc={settings.liveCoach ? copy.settingsHelp : offLine}
+      notice="consent"
+      icon={Plug}
+    >
+      {settings.liveCoach && sources === null && (
+        <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>
+      )}
+      {settings.liveCoach && sources !== null && sources.every((s) => s.slot) && (
         <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.none}</p>
       )}
-      {withSpotlightSlot(sources).map((s) => {
+      {settings.liveCoach && withSpotlightSlot(sources).map((s) => {
         const status = statusOf(s)
         const usable = s.role === 'action' ? s.connected : s.connected && s.note !== 'no-read-tool'
         return (

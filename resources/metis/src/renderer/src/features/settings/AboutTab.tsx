@@ -11,7 +11,14 @@ declare const __METIS_FEEDBACK_EMAIL__: string
 export const METIS_FEEDBACK_EMAIL = typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__.trim() : ''
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
-export function AboutTab(): JSX.Element {
+export function AboutTab({
+  onOpenPrivacy,
+  onOpenDataHandling
+}: {
+  onOpenPrivacy?: () => void
+  /** Opens Privacy at the section that says what happens to data. */
+  onOpenDataHandling?: () => void
+}): JSX.Element {
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">
@@ -84,23 +91,21 @@ export function AboutTab(): JSX.Element {
           Métis {appPackage.version} · Mantu
         </div>
         <div className="flex items-center gap-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-          <a
-            href="https://www.mantu.com/legal/privacy-policy"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="transition-colors hover:text-[color:var(--cl-foreground)]"
+          <button
+            type="button"
+            onClick={onOpenPrivacy}
+            className="no-drag transition-colors hover:text-[color:var(--cl-foreground)]"
           >
             Privacy
-          </a>
+          </button>
           <span aria-hidden>·</span>
-          <a
-            href="https://www.mantu.com/legal/data-handling"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="transition-colors hover:text-[color:var(--cl-foreground)]"
+          <button
+            type="button"
+            onClick={onOpenDataHandling ?? onOpenPrivacy}
+            className="no-drag transition-colors hover:text-[color:var(--cl-foreground)]"
           >
             Data handling
-          </a>
+          </button>
           {METIS_FEEDBACK_EMAIL ? (
             <>
               <span aria-hidden>·</span>

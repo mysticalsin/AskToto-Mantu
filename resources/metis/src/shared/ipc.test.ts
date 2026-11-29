@@ -1029,6 +1029,26 @@ describe('DEFAULT_SHORTCUTS scroll defaults', () => {
     expect(DEFAULT_SHORTCUTS['scroll-left']).toBe('CommandOrControl+Alt+Left')
     expect(DEFAULT_SHORTCUTS['scroll-right']).toBe('CommandOrControl+Alt+Right')
   })
+
+  // OVERLAY-AC-20: Ctrl+Alt+Arrow is the workspace switcher on Linux, so globalShortcut.register
+  // returns false (seen at boot: "failed to register scroll-up: CommandOrControl+Alt+Up").
+  it('uses Alt+Shift+Arrow on Linux so the move shortcuts can register', async () => {
+    setPlatform('linux')
+    vi.resetModules()
+    const { DEFAULT_SHORTCUTS } = await import('./ipc')
+    expect(DEFAULT_SHORTCUTS['scroll-up']).toBe('Alt+Shift+Up')
+    expect(DEFAULT_SHORTCUTS['scroll-down']).toBe('Alt+Shift+Down')
+    expect(DEFAULT_SHORTCUTS['scroll-left']).toBe('Alt+Shift+Left')
+    expect(DEFAULT_SHORTCUTS['scroll-right']).toBe('Alt+Shift+Right')
+    for (const accel of [
+      DEFAULT_SHORTCUTS['scroll-up'],
+      DEFAULT_SHORTCUTS['scroll-down'],
+      DEFAULT_SHORTCUTS['scroll-left'],
+      DEFAULT_SHORTCUTS['scroll-right']
+    ]) {
+      expect(accel).not.toMatch(/Control|Command/)
+    }
+  })
 })
 
 describe('IPC channel names', () => {

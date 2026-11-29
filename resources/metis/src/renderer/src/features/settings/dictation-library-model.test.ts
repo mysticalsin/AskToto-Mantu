@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
   LIBRARY_COPY,
+  myWordsEmpty,
+  historyLead,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
   pasteAppsToText,
   validateWordInput
 } from './dictation-library-model'
+
+describe('My words empty line', () => {
+  it('does not claim misspellings when no microphone is connected', () => {
+    expect(myWordsEmpty(true)).toBe('No words yet. Add names or terms for when a microphone is connected.')
+    expect(myWordsEmpty(true)).not.toMatch(/gets wrong/)
+    expect(myWordsEmpty(false)).toBe(LIBRARY_COPY.wordsEmpty)
+  })
+})
 
 describe('My words input', () => {
   it('accepts a word or short phrase, trimmed', () => {
@@ -24,6 +34,18 @@ describe('My words input', () => {
 describe('History notice', () => {
   it('explains the opt-in when remembering is off and nothing is kept', () => {
     expect(historyNotice({ remember: false, status: 'ok', count: 0 })).toBe(LIBRARY_COPY.historyOff)
+  })
+
+  it('does not ask you to turn history on when no microphone can dictate', () => {
+    expect(historyNotice({ remember: false, status: 'ok', count: 0, noMic: true })).toBe('Nothing is kept now.')
+    expect(historyNotice({ remember: false, status: 'ok', count: 0, noMic: true })).not.toMatch(/Turn on/)
+    expect(historyLead({ noMic: true, status: 'ok', count: 0 })).toBe('Nothing is kept now.')
+    expect(historyLead({ noMic: true, status: 'ok', count: 0 })).not.toMatch(/typed/)
+  })
+
+  it('keeps the typed-history line when earlier entries are still listed', () => {
+    expect(historyLead({ noMic: true, status: 'ok', count: 2 })).toBe(LIBRARY_COPY.historyDesc)
+    expect(historyLead({ noMic: false, status: 'ok', count: 0 })).toBe(LIBRARY_COPY.historyDesc)
   })
 
   it('still lists old entries when remembering was turned off, with the off hint', () => {

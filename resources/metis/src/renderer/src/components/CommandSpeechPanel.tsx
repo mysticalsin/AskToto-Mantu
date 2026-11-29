@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CommandMicAvailabilityResult } from '@shared/ipc'
+import { useAudioDeviceCounts } from './CaptureRightRow'
 import { useCommandMic } from '../lib/use-command-mic'
 import { commandSpeechPanelView } from './command-speech-panel-model'
 
@@ -11,6 +12,8 @@ export function CommandSpeechPanel({
   onClose: () => void
 }): JSX.Element {
   const mic = useCommandMic()
+  const devices = useAudioDeviceCounts()
+  const noMicrophone = devices == null ? null : devices.input === 0
   const [availability, setAvailability] = useState<CommandMicAvailabilityResult | null>(null)
   const refreshAvailability = useCallback(() => {
     return window.toto
@@ -30,13 +33,15 @@ export function CommandSpeechPanel({
     engineSelected,
     availability,
     status: mic.status,
-    reason: mic.reason
+    reason: mic.reason,
+    noMicrophone
   })
 
   return (
     <section
       role="region"
       aria-label="Local voice command"
+      data-overlay
       className="no-drag fixed right-3 top-3 z-[80] w-[min(320px,calc(100vw-24px))] rounded-2xl border border-white/15 bg-[var(--color-surface)] p-3 text-[var(--color-ink)] shadow-2xl backdrop-blur-xl"
     >
       <div className="flex items-center justify-between gap-3">
@@ -49,7 +54,7 @@ export function CommandSpeechPanel({
         {message}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {!listening ? (
+        {!listening && !(unavailable && !busy) ? (
           <button
             id="metis-command-mic-start"
             data-metis-command-mic-start=""
@@ -62,7 +67,7 @@ export function CommandSpeechPanel({
           >
             {busy ? 'Please wait…' : recovery?.kind === 'try_again' ? recovery.label : 'Start voice command'}
           </button>
-        ) : (
+        ) : listening ? (
           <button
             type="button"
             className="no-drag focus-ring rounded-xl bg-[var(--color-accent)] px-3 py-2 text-[12px] font-medium text-white"
@@ -72,7 +77,7 @@ export function CommandSpeechPanel({
           >
             Stop and review
           </button>
-        )}
+        ) : null}
         {recovery?.kind === 'open_settings' && (
           <button
             type="button"

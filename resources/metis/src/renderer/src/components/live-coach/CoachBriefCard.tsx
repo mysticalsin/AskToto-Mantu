@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { citation, type BriefFact, type CoachBrief } from '@shared/live-coach/brief'
+import { citation, type BriefEmpty, type BriefFact, type CoachBrief } from '@shared/live-coach/brief'
 import { citationOf, type IntelBrief } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { useCoachBrief, type CoachBriefApi } from '../../lib/live-coach/use-coach-brief'
@@ -99,6 +99,10 @@ function briefBody(brief: CoachBrief): JSX.Element {
         brief.objections.map((o, i) => factRow(`o${i}`, o))
       )}
       {section(
+        copy.news,
+        brief.news.map((n, i) => factRow(`n${i}`, n))
+      )}
+      {section(
         copy.questions,
         brief.questions.map((q, i) => (
           <li key={`q${i}`} className={LINE}>
@@ -110,9 +114,22 @@ function briefBody(brief: CoachBrief): JSX.Element {
   )
 }
 
+/** An empty brief says the title, time and company when those are known, and nothing invented. */
+function emptyLine(result: BriefEmpty): string {
+  const title = result.title?.trim() ?? ''
+  const company = result.company?.trim() ?? ''
+  const when =
+    typeof result.startMs === 'number' && Number.isFinite(result.startMs)
+      ? new Date(result.startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : ''
+  const head = [title, company && company !== title ? company : '', when].filter((part) => part.length > 0)
+  if (head.length === 0) return copy.empty
+  return `${head.join('. ')}. ${copy.emptyRest}`
+}
+
 /**
- * The pre-call brief. Closed it is one small button; it opens on a click or ten minutes before the next meeting. The
- * mount renders it only while no call is live, so it never shows during one.
+ * The pre-meeting recap. Closed it is one small button; it opens on a click or five minutes before the next meeting.
+ * The mount renders it only while no call is live, so it never shows during one.
  */
 export function CoachBriefCard(): JSX.Element {
   return CoachBriefView({ brief: useCoachBrief() })
@@ -151,7 +168,7 @@ export function CoachBriefView({ brief }: { brief: CoachBriefApi }): JSX.Element
       ) : result.kind === 'ready' ? (
         briefBody(result.brief)
       ) : (
-        <p className={`${LINE} ${QUIET}`}>{result.kind === 'empty' ? copy.empty : copy.unavailable}</p>
+        <p className={`${LINE} ${QUIET}`}>{result.kind === 'empty' ? emptyLine(result) : copy.unavailable}</p>
       )}
       {intelSection(brief.intel)}
     </section>

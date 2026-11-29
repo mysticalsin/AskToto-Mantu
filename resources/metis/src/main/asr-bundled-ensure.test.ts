@@ -152,7 +152,7 @@ describe('asr-bundled-ensure', () => {
     await expect(
       parakeetFilesReady(join(paths.userData, 'asr-models', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'))
     ).resolves.toBe(true)
-    await expect(whisperFloorReady(join(paths.userData, 'asr-models'))).resolves.toBe(true)
+    await expect(whisperFloorReady(join(paths.userData, 'asr-models'))).resolves.toBe(false)
     await expect(importAsrAssetsReady()).resolves.toBe(true)
     expect(progress.some((n) => n > 0)).toBe(true)
     expect(ASR_ASSETS_MISSING).not.toMatch(/[Rr]einstall/)
@@ -160,6 +160,29 @@ describe('asr-bundled-ensure', () => {
     expect(snap.ready).toBe(true)
     expect(snap.status).toBe('ready')
     expect(JSON.stringify(snap)).not.toMatch(/[Rr]einstall/)
+  })
+
+  it('installs Whisper alone when that is the engine for this computer', async () => {
+    const fetchParakeet = vi.fn()
+    setAsrEnsureTestHooks(
+      withTestResources({
+        fetchParakeet,
+        selectedAsrEngine: () => 'whisper',
+        fetchWhisperFloor: async (dest, onProgress) => {
+          const dir = join(dest, ...WHISPER_FLOOR_ID.split('/'))
+          for (const rel of WHISPER_FLOOR_REQUIRED_FILES) {
+            const file = join(dir, rel)
+            mkdirSync(join(file, '..'), { recursive: true })
+            writeFileSync(file, 'w')
+          }
+          onProgress?.(100)
+        }
+      })
+    )
+    await ensureImportAsrAssets()
+    expect(fetchParakeet).not.toHaveBeenCalled()
+    await expect(whisperFloorReady(join(paths.userData, 'asr-models'))).resolves.toBe(true)
+    await expect(importAsrAssetsReady()).resolves.toBe(true)
   })
 
   it('fails closed when an installed app is missing built-in ASR files, even if an old userData fallback exists', async () => {
@@ -384,7 +407,7 @@ describe('asr-bundled-ensure', () => {
       status: 'downloading',
       label: 'Preparing transcription files…'
     })
-    expect(duringExtraction?.progress).toBeCloseTo(0.69)
+    expect(duringExtraction?.progress).toBeCloseTo(0.92)
   })
 
   it('single-flights Parakeet recovery across direct and aggregate callers', async () => {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { packStateLabel } from './speech-pack-section-state'
+import { displayedPackState, packStateLabel } from './speech-pack-section-state'
 
 const src = readFileSync(join(__dirname, 'SpeechPackSection.tsx'), 'utf8')
 
@@ -16,6 +16,11 @@ describe('SpeechPackSection on-device speech model copy', () => {
 
   it('keeps the could-not-finish error label', () => {
     expect(packStateLabel('error')).toBe('Could not finish')
+  })
+
+  it('says Ready when the engine can already run', () => {
+    expect(displayedPackState('not-installed', 'ready')).toBe('Ready')
+    expect(displayedPackState('not-installed', 'model-needed')).toBe('Model needed')
   })
 
   it('cuts only the intro under the heading and leaves the status block in place', () => {

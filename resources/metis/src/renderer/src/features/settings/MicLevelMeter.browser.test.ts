@@ -183,13 +183,14 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     microphone: MicStatus,
     answer: MicStatus = 'granted',
     refuse = 0,
-    refusal: MicState['refusal'] = null
+    refusal: MicState['refusal'] = null,
+    platform = 'MacIntel'
   ): Promise<void> {
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
     // Pin a non-Windows platform: the Windows branch is covered by the pure micMeterMode table.
     await page.evaluate(
-      ({ mic, ans, refuse: refusals, refusal: refused }) => {
-        Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
+      ({ mic, ans, refuse: refusals, refusal: refused, platform: host }) => {
+        Object.defineProperty(navigator, 'platform', { get: () => host })
         window.__micState = {
           microphone: mic,
           answer: ans,
@@ -205,7 +206,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
           refusal: refused
         }
       },
-      { mic: microphone, ans: answer, refuse, refusal }
+      { mic: microphone, ans: answer, refuse, refusal, platform }
     )
     await page.addScriptTag({ content: bundle })
     await page.waitForFunction(() => window.__micState.reads > 0)
@@ -267,7 +268,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
   it('a test the person declines opens nothing and turns into the System Settings deep link', async () => {
     await mount('unknown', 'denied')
     await page.getByRole('button', { name: 'Test Microphone' }).click()
-    await page.getByRole('button', { name: 'Open System Settings' }).waitFor()
+    await page.getByRole('button', { name: /Open (System )?Settings/ }).waitFor()
     const s = await state()
     expect(s.requests).toEqual(['microphone'])
     expect(s.opens).toEqual([])
@@ -284,14 +285,21 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
 
   it('denied: no open, no prompt, and the deep link opens the Microphone privacy pane', async () => {
     await mount('denied')
-    await page.getByRole('button', { name: 'Open System Settings' }).click()
+    await page.getByRole('button', { name: /Open (System )?Settings/ }).click()
     await page.waitForFunction(() => window.__micState.opened.length === 1)
     expect(await state()).toMatchObject({ opens: [], requests: [], opened: ['microphone'] })
   })
 
+  it('denied on Linux shows the missing settings page and does not offer to open one', async () => {
+    await mount('denied', 'granted', 0, null, 'Linux x86_64')
+    await page.getByText('There is no settings page for this on this computer.').waitFor()
+    expect(await page.getByRole('button', { name: /Open (System )?Settings/ }).count()).toBe(0)
+    expect(await state()).toMatchObject({ opens: [], requests: [], opened: [] })
+  })
+
   it('a grant made in System Settings is picked up when Métis becomes active again', async () => {
     await mount('denied')
-    await page.getByRole('button', { name: 'Open System Settings' }).waitFor()
+    await page.getByRole('button', { name: /Open (System )?Settings/ }).waitFor()
     await page.evaluate(() => {
       window.__micState.microphone = 'granted'
       window.dispatchEvent(new Event('focus'))
@@ -440,7 +448,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     await mount('granted', 'granted', 1, { message: 'Requested device not found', name: 'NotFoundError' })
     await page.waitForFunction(() => window.__micState.opens.length === 1)
     await page
-      .getByText('Device unavailable, choose another mic, or reconnect it and retry.')
+      .getByText('No microphone was found. Connect one and try again.')
       .waitFor({ state: 'attached' })
     await page.evaluate(() => {
       window.__micState.refuse = 1
@@ -453,7 +461,7 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
       .waitFor({ state: 'attached', timeout: 2_500 })
       .catch(() => undefined)
     expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
-    expect(await page.getByText('Device unavailable, choose another mic, or reconnect it and retry.').count()).toBe(0)
+    expect(await page.getByText('No microphone was found. Connect one and try again.').count()).toBe(0)
     expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(1)
   })
 

@@ -27,7 +27,7 @@ describe('unassigned member pass', () => {
     expect(html).not.toMatch(/metis-pass-num--body">\s*pending</)
     expect(html).not.toContain('Drag to turn it over')
     expect(html).not.toContain('Tap the pass to turn it over')
-    expect(html).toMatch(/<button[^>]*class="[^"]*metis-pass-flip[^"]*"[^>]*>\s*Turn over\s*<\/button>/)
+    expect(html).toMatch(/<button[^>]*class="[^"]*metis-pass-flip[^"]*"[^>]*>\s*Show the licence\s*<\/button>/)
     const flipTag = html.match(/<button\b[^>]*metis-pass-flip[^>]*>/)
     expect(flipTag?.[0] ?? '').not.toMatch(/aria-label/)
     expect(html.match(/aria-pressed="false"/g)).toHaveLength(2)

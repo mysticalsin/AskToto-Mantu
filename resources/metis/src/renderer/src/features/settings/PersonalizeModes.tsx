@@ -22,6 +22,7 @@ import {
 import type { BuiltinMode, ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS, MODE_GROUPS, modeLabel } from '@shared/ipc'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
+import { aiIsConnected, customInstructionsNote } from './AiSection'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
@@ -62,20 +63,24 @@ function ModePromptEditor({
     patch({ modePrompts: m })
   }
   return (
-    <div className="flex flex-col gap-1.5">
-      <label className="text-[12px] font-medium text-[color:var(--cl-muted-foreground)]">Prompt</label>
+    <>
+    <details className="mode-instructions">
+      <summary className="cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
+        Instructions for this mode
+      </summary>
       <LazyTextarea
         value={value}
         disabled={locked}
+        aria-label="Instructions for this mode"
         placeholder={isBuiltin ? 'Customize this mode’s system prompt…' : 'Write a system prompt for this mode…'}
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
         className={[
           ctl,
-          'min-h-24 w-full resize-y overflow-y-auto text-[12px] leading-relaxed [field-sizing:content]',
+          'mt-1.5 min-h-[140px] max-h-[220px] w-full resize-y overflow-y-auto rounded-2xl border-[var(--cl-border)] bg-white/[0.03] px-4 py-3 text-[13px] leading-relaxed',
           locked ? 'opacity-60' : ''
         ].join(' ')}
       />
-      <div className="flex items-center gap-3">
+      <div className="mt-1.5 flex items-center gap-3">
         {isBuiltin && isModified && (
           <button
             type="button"
@@ -88,11 +93,29 @@ function ModePromptEditor({
         )}
         <ManagedChip keys={settings.managedKeys} k="modePrompts" />
       </div>
-    </div>
+    </details>
+    {!aiIsConnected(settings) ? (
+      <p className="m-0 mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        {customInstructionsNote(false)}
+      </p>
+    ) : null}
+    </>
   )
 }
 
 const TEXT_FILE_RE = /\.(txt|md|markdown|csv|tsv|json|log|ya?ml|xml|html?|css|tsx?|jsx?|py|rb|go|rs|java|sql|sh)$/i
+
+/** A short file must not read as 0.0k. Thousands keep the compact form. */
+export function contextDocSize(chars: number): string {
+  if (chars < 1000) return `${chars} ${chars === 1 ? 'character' : 'characters'}`
+  return `${(chars / 1000).toFixed(1)}k chars`
+}
+
+/** Context documents. An empty mode does not say a document is already kept. */
+export function contextDocumentsDesc(count: number): string {
+  if (count === 0) return 'Nothing is kept for this mode yet. A document you add is read on this device.'
+  return 'Kept per mode and read on this device.'
+}
 
 /** Cluely-style "add files for context" — reads text on-device and folds it into every answer. */
 function ContextDocs({
@@ -108,6 +131,10 @@ function ContextDocs({
   const [drag, setDrag] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const inputId = useId()
+  // The add note belongs to the mode that was just changed. Another mode, or a removal, must not keep it.
+  useEffect(() => {
+    setNote(null)
+  }, [mode])
   const writeDocs = (next: { name: string; text: string }[]): void =>
     patch({ contextDocs: { ...settings.contextDocs, [mode]: next } })
 
@@ -143,10 +170,13 @@ function ContextDocs({
     setNote(bits.join(' '))
   }
 
-  const remove = (i: number): void => writeDocs(docs.filter((_, idx) => idx !== i))
+  const remove = (i: number): void => {
+    setNote(null)
+    writeDocs(docs.filter((_, idx) => idx !== i))
+  }
 
   return (
-    <Section title="Context documents" desc="Kept per mode and read on this device." notice="privacy">
+    <Section title="Context documents" desc={contextDocumentsDesc(docs.length)} notice="privacy">
       <label
         htmlFor={inputId}
         onDragOver={(e) => {
@@ -192,7 +222,13 @@ function ContextDocs({
           type="file"
           multiple
           className="hidden"
-          onChange={(e) => e.target.files && void ingest(e.target.files)}
+          onChange={(e) => {
+            // Copy first. Clearing the input empties its FileList, and leaving the name set makes
+            // choosing that same file again do nothing.
+            const files = e.target.files ? Array.from(e.target.files) : []
+            e.target.value = ''
+            if (files.length) void ingest(files)
+          }}
         />
       </label>
 
@@ -207,7 +243,7 @@ function ContextDocs({
                 {d.name}
               </span>
               <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-                {(d.text.length / 1000).toFixed(1)}k chars
+                {contextDocSize(d.text.length)}
               </span>
               <button
                 type="button"
@@ -460,8 +496,11 @@ export function PersonalizeModes({
         {/* Built-in groups */}
         {MODE_GROUPS.map((group, index) => (
           <div key={group.label} className={['flex flex-col gap-0.5', index > 0 ? 'mt-2' : ''].join(' ')}>
-            {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
-              <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            {group.modes.length > 1 && (
+              <div
+                className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+                style={{ textTransform: 'none', letterSpacing: '0' }}
+              >
                 {group.label}
               </div>
             )}
@@ -472,7 +511,10 @@ export function PersonalizeModes({
         {/* Custom modes group */}
         {customModes.length > 0 && (
           <div className="mt-1 flex flex-col gap-0.5">
-            <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div
+              className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+              style={{ textTransform: 'none', letterSpacing: '0' }}
+            >
               Custom
             </div>
             {customModes.map((c) => renderModeButton(c.id, c.label))}
@@ -481,7 +523,7 @@ export function PersonalizeModes({
       </div>
 
       {/* Right — selected mode's prompt + files + sticky footer */}
-      <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -524,7 +566,14 @@ export function PersonalizeModes({
             {overflowOpen && (
               <div className="absolute right-0 top-8 z-20 min-w-[180px] rounded-[10px] border border-[var(--cl-border)] bg-[var(--settings-sheet-bg)] shadow-lg">
                 {isBuiltinSelected ? (
+                  (settings.modePrompts[safeSelected] ?? '').trim() === '' &&
+                  (settings.contextDocs[safeSelected]?.length ?? 0) === 0 ? (
+                    <p className="m-0 px-3 py-2 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Nothing to change for this mode.
+                    </p>
+                  ) : (
                   <>
+                    {(settings.modePrompts[safeSelected] ?? '').trim() !== '' ? (
                     <button
                       type="button"
                       onClick={resetBuiltinPrompt}
@@ -534,7 +583,9 @@ export function PersonalizeModes({
                       <RotateCcw size={12} className="mr-2 inline" />
                       Reset prompt to default
                     </button>
-                    {confirmClear ? (
+                    ) : null}
+                    {(settings.contextDocs[safeSelected]?.length ?? 0) > 0 ? (
+                      confirmClear ? (
                       <div className="flex items-center gap-1 px-3 py-2 rounded-b-[10px]">
                         <button
                           type="button"
@@ -551,7 +602,7 @@ export function PersonalizeModes({
                           Cancel
                         </button>
                       </div>
-                    ) : (
+                      ) : (
                       <button
                         type="button"
                         onClick={() => setConfirmClear(true)}
@@ -561,8 +612,10 @@ export function PersonalizeModes({
                         <Trash size={12} className="mr-2 inline" />
                         Clear context files
                       </button>
-                    )}
+                      )
+                    ) : null}
                   </>
+                  )
                 ) : (
                   <>
                     <button
@@ -608,9 +661,10 @@ export function PersonalizeModes({
           </div>
         </div>
 
-        {/* Prompt editor + context docs */}
-        <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
-        <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
+        <div className="flex min-h-0 flex-1 flex-col gap-4">
+          <ModePromptEditor settings={settings} patch={patch} mode={safeSelected} />
+          <ContextDocs settings={settings} patch={patch} mode={safeSelected} />
+        </div>
 
         {/* Sticky footer: Set active */}
         {active !== safeSelected && (

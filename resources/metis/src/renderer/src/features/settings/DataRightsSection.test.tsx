@@ -45,8 +45,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function pressErase(): ReturnType<typeof mountComponent> {
-  const mounted = mountComponent(DataRightsSection, {})
+function pressErase(props: { savedMeetings?: number | null } = {}): ReturnType<typeof mountComponent> {
+  const mounted = mountComponent(DataRightsSection, props)
   const button = mounted.one((element: El) => {
     const label = textOf(element)
     return element.type === 'button' && label.includes('Erase') && !label.includes('Erasing')
@@ -67,13 +67,23 @@ describe('DataRightsSection export while signed out', () => {
     const mounted = pressExport()
     await mounted.settle()
     expect(asked).toEqual([])
-    expect(mounted.text()).toContain('Sign in first.')
+    expect(mounted.text()).toContain('Sign in with Microsoft in Settings → Meetings first.')
     expect(mounted.text()).not.toContain('Nothing was erased.')
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
   })
 })
 
 describe('DataRightsSection erase while signed out', () => {
+  it('an empty meeting list is not named on the signed-out sheet', async () => {
+    const mounted = pressErase({ savedMeetings: 0 })
+    await mounted.settle()
+    expect(asked).toEqual([signedOutEraseConfirmation(0)])
+    expect(asked[0]?.message).not.toContain('Meetings, notes')
+    expect(mounted.text()).toContain(signedOutEraseAudit(0).summary)
+    expect(mounted.text()).toContain('There is no saved meeting.')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+  })
+
   it('asks with a non-destructive sheet, then reports the cancelled attempt in the past tense', async () => {
     const mounted = pressErase()
     await mounted.settle()
@@ -94,8 +104,28 @@ describe('DataRightsSection erase while signed out', () => {
     await mounted.settle()
     expect(toto.signIn).toHaveBeenCalledTimes(1)
     expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Signed in. Select Erase again.')
     expect(mounted.text()).not.toContain('Nothing was erased.')
     expect(mounted.text()).not.toContain('will be erased')
+  })
+
+  it('says what is missing when sign-in cannot start', async () => {
+    decide = true
+    toto.signIn.mockResolvedValue({ ok: true, configured: false })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
+    expect(mounted.text()).toContain('Add your organization\u2019s IDs in Settings → Meetings first.')
+    expect(mounted.text()).not.toContain('Nothing was erased.')
+  })
+
+  it('shows the sign-in error instead of going quiet', async () => {
+    decide = true
+    toto.signIn.mockResolvedValue({ ok: false, error: 'A sign-in is already in progress.' })
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(mounted.text()).toContain('A sign-in is already in progress.')
+    expect(toto.dataRights.confirm).not.toHaveBeenCalled()
   })
 
   it('any other refusal stays a plain message and does not open the sheet', async () => {

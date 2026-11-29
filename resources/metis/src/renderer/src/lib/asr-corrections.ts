@@ -37,6 +37,12 @@ export function parseAsrCorrections(raw: string): AsrCorrection[] {
   return splitAsrCorrections(raw).kept
 }
 
+/** Nothing to add. An empty brain list is not "no new names" — there were no names. */
+export function vocabSuggestionEmptyCopy(nameCount: number): string {
+  if (nameCount === 0) return 'No meeting names to suggest.'
+  return 'No new names to suggest from your meetings.'
+}
+
 /** Brain names not yet covered by a correction (same `from`, folded) or present byte-identical as a `to`. */
 export function suggestedAsrNames(names: string[], corrections: AsrCorrection[]): string[] {
   const covered = new Set(corrections.flatMap((c) => [c.from.trim().toLowerCase(), c.to.trim()]))

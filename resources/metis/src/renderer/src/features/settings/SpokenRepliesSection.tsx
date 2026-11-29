@@ -31,6 +31,7 @@ export const SPOKEN_REPLIES_COPY = {
   meeting: 'Spoken replies are paused while Métis records a meeting. Answers stay on screen.',
   voiceLabel: 'Voice',
   systemVoice: 'Automatic · approved installed voice',
+  noVoice: 'No system voice',
   speedLabel: 'Speed',
   previewButton: 'Preview voice',
   stopPreviewButton: 'Stop preview',
@@ -182,7 +183,7 @@ export function SpokenRepliesSection({
       <div data-pending={pendingOn !== null ? 'true' : undefined}>
         <ToggleRow
           label={SPOKEN_REPLIES_COPY.toggleLabel}
-          on={shownOn}
+          on={unavailable ? false : shownOn}
           onChange={(value) => {
             const gen = ++writeGen.current
             setPendingOn(value)
@@ -199,10 +200,10 @@ export function SpokenRepliesSection({
               rollback()
             }
           }}
-          disabled={settings.managedKeys.includes('spokenReplies') || managed}
+          disabled={settings.managedKeys.includes('spokenReplies') || managed || unavailable}
           managedChip={managed}
         >
-          {!shownOn && !managed && (
+          {!shownOn && !managed && !unavailable && (
             <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
               <span className={managedChipCls}>Preview</span>
               <span>{SPOKEN_REPLIES_COPY.preview}</span>
@@ -239,7 +240,7 @@ export function SpokenRepliesSection({
             aria-label={SPOKEN_REPLIES_COPY.voiceLabel}
             className={'min-w-0 flex-1 ' + ctl}
           >
-            <option value="">{SPOKEN_REPLIES_COPY.systemVoice}</option>
+            <option value="">{unavailable ? SPOKEN_REPLIES_COPY.noVoice : SPOKEN_REPLIES_COPY.systemVoice}</option>
             {voices.map((voice) => (
               <option key={voice.id} value={voice.id}>
                 {voice.name} · {voice.language}

@@ -1,7 +1,7 @@
 import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shared/dictation-hud'
 import { HudCapture } from './capture'
 import { cueForView, playCue } from './hud-cues'
-import { METER_BARS, meterBars, viewLabel } from './hud-model'
+import { METER_BARS, meterBars, partialLabel, viewLabel } from './hud-model'
 import './hud.css'
 
 interface HudBridge {
@@ -24,6 +24,9 @@ if (bridge && host) {
   let cuesOn = false
   let cueContext: AudioContext | null = null
   let lastView: HudViewState | null = null
+  let partial = ''
+  const labelText = (state: HudViewState, message: string | null): string =>
+    state === 'listening' && partial ? partial : viewLabel({ state, message })
   const sound = (view: HudViewState): void => {
     const cue = cueForView(lastView, view)
     lastView = view
@@ -79,10 +82,16 @@ if (bridge && host) {
           }
         }
         return
+      case 'partial': {
+        partial = partialLabel(command.text)
+        if (host.dataset.state === 'listening' && label && partial && label.textContent !== partial) label.textContent = partial
+        return
+      }
       case 'view': {
+        if (command.view.state !== 'listening') partial = ''
         sound(command.view.state)
         host.dataset.state = command.view.state
-        const text = viewLabel(command.view)
+        const text = labelText(command.view.state, command.view.message)
         // Rewriting the same sentence would make a live region announce it again.
         if (label && label.textContent !== text) label.textContent = text
         return

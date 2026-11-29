@@ -1,27 +1,42 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import {
   Image,
   CornerDownLeft,
   X,
   Eye,
+  EyeOff,
   ChevronUp,
   ChevronDown,
   ChevronLeft,
   AudioLines,
+  LayoutGrid,
   FileText,
   Pause,
   Play,
-  Square
+  Square,
+  Brain,
+  FileSearch
 } from 'lucide-react'
 import { MantuMark } from './MantuMark'
-import { MoreMenu, moreMenuItems } from './MoreMenu'
+import { ModePicker } from './ModePicker'
 import { InlineOrb } from './AgentStatus'
-import type { ConversationMode, CustomMode } from '@shared/ipc'
+import { modeLabel, type ConversationMode, type CustomMode } from '@shared/ipc'
 import { formatScreenFreshness } from '@shared/perception'
 import { accelLabel } from '../lib/keys'
-import { liveChipTitle } from '../lib/live-chip-title'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
-import { CaptureRightFix } from './CaptureRightRow'
+import { CaptureRightFix, useAudioDeviceCounts } from './CaptureRightRow'
+import { listenToolVisibleHint, START_LISTENING_LABEL } from '../lib/listen-tool-hint'
+import {
+  askPlaceholder,
+  blankAskNotice,
+  captureControlHint,
+  captureReaderHint,
+  thinkingControlHint,
+  type AskReadiness,
+  type ScreenReader
+} from '../lib/ask-placeholder'
+import { END_MEETING_LABEL } from '@shared/meeting-labels'
+import { SCREEN_SHARE_HIDE_UNAVAILABLE } from '@shared/screen-share-visibility'
 import { ObsidianOrb } from './ObsidianOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
@@ -132,6 +147,8 @@ export interface BarProps {
   onStop: () => void
   busy: boolean
   listening: boolean
+  /** Which side Listen uses. Omitted means both, the saved default. */
+  audioSource?: 'mic' | 'system' | 'both'
   onToggleListen: () => void
   /** True while a listening session is suspended mid-meeting (audio capture paused, nothing torn down). */
   paused: boolean
@@ -153,8 +170,6 @@ export interface BarProps {
   captureAccel: string
   onSettings: () => void
   onHistory: () => void
-  /** Feature 003: Today's agenda from the More menu (omit where the agenda cannot open). */
-  onAgenda?: () => void
   /** Collapse the widget down to the floating control mini-pill. Bar layout only. */
   onMinimize: () => void
   /** Hide and Island must not show minimize-to-circle. Default true for isolated Bar tests. */
@@ -170,6 +185,8 @@ export interface BarProps {
   /** True when IT has locked `contentProtection` (Settings' managedKeys) — the Private-view icon renders
    *  inert (disabled + a "managed" tooltip) instead of a click that silently does nothing. */
   stealthLocked?: boolean
+  /** False on Linux, where the window cannot be excluded from a screen share. Defaults to supported. */
+  screenShareHideSupported?: boolean
   /** Wall-clock start time of the current meeting (Date.now() at startListen) — ElapsedClock derives the
    *  ticking display from this instead of App owning a 1 Hz `seconds` counter. Ignored while !listening. */
   startedAt: number
@@ -211,6 +228,14 @@ export interface BarProps {
   /** True only when the Spotlight Ref Dust agent is configured. The control stays visible when false
    *  so the feature remains discoverable; its label and existing unavailable path explain setup. */
   spotlightReady?: boolean
+  /** The Ask box invitation. App supplies it so a missing AI says so before the person types. */
+  askPlaceholder?: string
+  /** Whether an answer can be sent. Deep thinking says it is waiting when one cannot. Capture does not. */
+  askReadiness?: AskReadiness
+  /** True when Private View is hiding the screen from Métis. */
+  privateView?: boolean
+  /** On-device screen reader. Off: this computer cannot read the screen, and Dust is not a substitute. */
+  screenReader?: ScreenReader
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -220,6 +245,7 @@ export interface BarProps {
  *  than the native `title` attribute; `aria-label` keeps it accessible to screen readers. */
 function IconTool({
   title,
+  hint,
   onClick,
   onMouseEnter,
   onMouseDown,
@@ -232,14 +258,14 @@ function IconTool({
   edgeRight,
   edgeLeft,
   disabled,
+  onBlocked,
   meetingStart,
   ariaPressed,
-  label,
   children
 }: {
   title: string
-  /** Short visible label beside the icon. The listening row stays icon-only. */
-  label?: string
+  /** Hover text when it should say more than the button name. */
+  hint?: string
   onClick: () => void
   /** Optional hover hook — used by the Capture tool to pre-warm the OS capture pipeline at the one
    *  moment screen intent is actually signalled (MQA-236: never on text-input focus). */
@@ -263,20 +289,23 @@ function IconTool({
   // can run long), so the tooltip anchors from its left side and grows rightward instead of centering
   // off the trigger and getting clipped by the widget's overflow:hidden on the opposite side.
   edgeLeft?: boolean
-  // Locked by managed config (e.g. IT-enforced Private view) — native `disabled` makes the click an inert
-  // no-op; the tooltip (on the surrounding .group div, not the button itself) still shows on hover so the
-  // "managed" reason stays visible instead of the control just silently doing nothing.
+  // Locked or unavailable. Native `disabled` keeps the control from doing the action. `onBlocked` is a
+  // click on top of that control so the reason is a visible sentence, not only the hover tooltip.
   disabled?: boolean
+  onBlocked?: () => void
   meetingStart?: boolean
   /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
   ariaPressed?: boolean
   children: ReactNode
 }): JSX.Element {
+  const hintId = useId()
+  const described = hint != null && hint !== title
   return (
     <div className="group relative inline-flex">
       <button
         type="button"
         aria-label={title}
+        aria-describedby={described ? hintId : undefined}
         aria-haspopup={ariaHasPopup ? 'menu' : undefined}
         aria-expanded={ariaExpanded}
         aria-pressed={ariaPressed}
@@ -286,9 +315,7 @@ function IconTool({
         onMouseEnter={onMouseEnter}
         onMouseDown={onMouseDown}
         className={[
-          'no-drag focus-ring peer rounded-[10px] p-1 transition-colors',
-          'duration-[var(--duration-hover)] active:scale-[0.92]',
-          label ? 'flex items-center gap-1.5 px-2 text-[13px] font-semibold' : 'grid place-items-center',
+          'no-drag focus-ring peer grid place-items-center rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.92]',
           rainbow ? 'rainbow-ring' : '',
           disabled ? 'cursor-not-allowed opacity-40' : '',
           danger && active
@@ -301,8 +328,17 @@ function IconTool({
         ].join(' ')}
       >
         {children}
-        {label && <span data-bar-tool-label>{label}</span>}
       </button>
+      {disabled && onBlocked ? (
+        <button
+          type="button"
+          data-blocked-control={title}
+          aria-hidden="true"
+          tabIndex={-1}
+          className="absolute inset-0 z-10 cursor-not-allowed"
+          onClick={onBlocked}
+        />
+      ) : null}
       {/* Toolbar row sits directly under the input row with only a hairline border between them (no
           reserved gap) — a negative offset large enough to clear the input row's placeholder text would
           push the tooltip above the widget's own top edge, where the window (hugged tight to content)
@@ -310,12 +346,13 @@ function IconTool({
           on-screen and clear of "Ask anything…" above, at the cost of a couple of px tucked over the
           icon's own padding — invisible in practice since the cursor is already on the icon on hover. */}
       <span
+        id={described ? hintId : undefined}
         className={[
           'pointer-events-none absolute top-1.5 z-20 -translate-y-full whitespace-nowrap rounded-lg bg-black/90 px-2.5 py-0.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 peer-focus-visible:opacity-100',
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
         ].join(' ')}
       >
-        {title}
+        {hint ?? title}
       </span>
     </div>
   )
@@ -323,6 +360,20 @@ function IconTool({
 
 export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
+  const audioDevices = useAudioDeviceCounts()
+  const listenHint = listenToolVisibleHint(
+    props.listening,
+    audioDevices == null ? null : audioDevices.input,
+    props.audioSource ?? 'both',
+    audioDevices
+  )
+  const listenBlocked = !props.listening && listenHint !== START_LISTENING_LABEL
+  const captureBlockedReason =
+    props.screenReader === 'off'
+      ? captureReaderHint('off')
+      : props.privateView
+        ? captureControlHint({ accelLabel: '', privateView: true, screenReader: props.screenReader })
+        : undefined
 
   useEffect(() => {
     if (props.focusSignal > 0) inputRef.current?.focus()
@@ -334,12 +385,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const [modeOpen, setModeOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement>(null)
   const modePopoverRef = useRef<HTMLDivElement>(null)
-  // The outer wrapper is the popover's actual positioned ancestor (it renders as a sibling of
-  // .aw-widget, not inside it) — modeAnchorLeft is computed against this, not the viewport.
   const wrapRef = useRef<HTMLDivElement>(null)
-  // Horizontal anchor (px from wrapRef's left edge) for the popover below, measured off modeRef's real
-  // position so it originates from the icon that opens it instead of centering under the whole bar.
-  const [modeAnchorLeft, setModeAnchorLeft] = useState<number | null>(null)
   useEffect(() => {
     if (!modeOpen) return
     const onDown = (e: MouseEvent): void => {
@@ -398,29 +444,25 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     modePopoverRef.current?.querySelector('button')?.focus()
   }, [modeOpen])
 
-  // Anchor the popover horizontally to the Mode icon's real position rather than the bar's center —
-  // useLayoutEffect so this lands before paint (no visible snap from a fallback center position).
-  // Clamped against the popover's own measured width so a long custom-mode list can never push it past
-  // the bar's edges even though modeRef itself sits well left of center.
-  useLayoutEffect(() => {
-    if (!modeOpen) return
-    const place = (): void => {
-      const iconRect = modeRef.current?.getBoundingClientRect()
-      const wrapRect = wrapRef.current?.getBoundingClientRect()
-      if (!iconRect || !wrapRect) return
-      const iconCenter = iconRect.left + iconRect.width / 2 - wrapRect.left
-      const half = (modePopoverRef.current?.offsetWidth ?? 0) / 2
-      const margin = 8
-      setModeAnchorLeft(Math.min(Math.max(iconCenter, half + margin), wrapRect.width - half - margin))
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [modeOpen])
-
   // When a body is present the bar EXPANDS into one surface (big input → body → toolbar at the bottom).
   const expanded = !!props.body
   const hasAnswer = props.hasAnswer ?? expanded
+  const [blockedNote, setBlockedNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!blockedNote) return
+    const timer = setTimeout(() => setBlockedNote(null), 4200)
+    return () => clearTimeout(timer)
+  }, [blockedNote])
+  const askBlockedReason =
+    props.value.trim() || props.listening
+      ? undefined
+      : props.screenReader === 'off' || props.privateView
+        ? blankAskNotice({
+            ocrAvailable: props.screenReader === 'off' ? false : true,
+            screenAsk: !props.privateView,
+            visionAvailable: true
+          })
+        : undefined
 
   // Row 1 and the toolbar row are memoized ELEMENTS: `body` gets a fresh reference on every RAF-batched
   // stream flush (up to 60/sec while an answer streams), which defeats Bar's outer memo — without these,
@@ -464,12 +506,21 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             // deliberate no-live-banner design stays (nothing new appears, nothing interrupts), but the
             // one piece of persistent chrome that said "Heard live" stops claiming a side it isn't
             // capturing. Tooltip carries the full platform-aware cause + fix (e.g. Screen Recording).
-            title={liveChipTitle({
-              paused: !!props.paused,
-              degradedNote: props.captureDegraded?.note,
-              selectionOutcome: props.captureHealth?.selectionOutcome,
-              recognizer: props.recognizerStatus
-            })}
+            title={
+              !props.paused
+                ? [
+                    props.captureDegraded?.note ?? null,
+                    props.captureHealth
+                      ? `Live microphone: ${props.captureHealth.selectionOutcome}; input ${props.captureHealth.inputSampleRate ?? 'unknown'} Hz, ${props.captureHealth.inputChannelCount ?? 'unknown'} channel(s) → 16 kHz processing. Settings meter is preflight only.`
+                      : null,
+                    props.recognizerStatus
+                      ? `Transcription: ${props.recognizerStatus.model ?? `${props.recognizerStatus.engine} starting`}; language ${props.recognizerStatus.languageMode}${props.recognizerStatus.language ? ` (${props.recognizerStatus.language})` : ''}${props.recognizerStatus.requestedLanguage ? `; requested (${props.recognizerStatus.requestedLanguage})` : ''}.`
+                      : null
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                : undefined
+            }
             className={[
               'flex flex-none items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px]',
               !props.paused &&
@@ -535,14 +586,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             }
           }}
           placeholder={
-            // State-driven: a live meeting reframes it around the conversation; after an answer it invites a follow-up; idle it points at the screen.
-            props.listening
-              ? hasAnswer
-                ? 'Ask a follow-up about the meeting…'
-                : 'Ask anything about the meeting'
-              : hasAnswer
-                ? 'Ask a follow-up…'
-                : 'Ask anything about your screen'
+            props.askPlaceholder ??
+            askPlaceholder({ listening: props.listening, hasAnswer, readiness: 'ready' })
           }
           spellCheck={false}
           aria-label="Ask Métis anything"
@@ -571,15 +616,29 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </button>
         ) : (
           // Hero submit — accent-filled, ~38px. The only aw-fill control in the bar row.
-          <button
-            type="button"
-            title={`Ask (${accelLabel('Return')})`}
-            aria-label="Ask"
-            onClick={() => { inputRef.current?.focus(); props.onSubmit() }}
-            className="aw-fill no-drag focus-ring flex-none grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]"
-          >
-            <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />
-          </button>
+          <span className="relative flex-none">
+            <button
+              type="button"
+              title={`Ask (${accelLabel('Return')})`}
+              aria-label="Ask"
+              disabled={!!askBlockedReason}
+              onClick={() => { inputRef.current?.focus(); props.onSubmit() }}
+              className={[
+                'aw-fill no-drag focus-ring grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]',
+                askBlockedReason ? 'opacity-40' : ''
+              ].join(' ')}
+            >
+              <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />
+            </button>
+            {askBlockedReason ? (
+              <button
+                type="button"
+                aria-label={askBlockedReason}
+                onClick={() => setBlockedNote(askBlockedReason)}
+                className="absolute inset-0 cursor-not-allowed rounded-[10px]"
+              />
+            ) : null}
+          </span>
         )}
       </div>
     ),
@@ -598,12 +657,25 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onChange,
       props.canPrewarm,
       props.onSubmit,
+      props.askPlaceholder,
+      askBlockedReason,
       props.busy,
       props.onToggleListen,
       props.onStop
     ]
   )
 
+  const shareHidden = props.screenShareHideSupported !== false && props.stealth
+  const thinkingBlocked = props.askReadiness === 'dust' || props.askReadiness === 'connect'
+  const thinkingTitle = thinkingControlHint(props.thinkingOn === true, props.askReadiness ?? 'ready')
+  const shareHideTitle =
+    props.screenShareHideSupported === false
+      ? SCREEN_SHARE_HIDE_UNAVAILABLE
+      : props.stealthLocked
+        ? 'Hidden from screen share: managed by your organization'
+        : shareHidden
+          ? 'Hidden from screen share. Click to make Métis visible.'
+          : 'Visible in screen share. Click to hide Métis.'
   const toolbarRow = useMemo(
     () => (
       <div
@@ -630,24 +702,108 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               right reserved slots at production overlay width. Tools flex in leftover space. */}
         <div className="aw-toolbar__tools" data-bar-tools>
           <IconTool
-            title={props.captureAccel ? `Capture screen (${accelLabel(props.captureAccel)})` : 'Capture screen'}
-            label={props.listening ? undefined : 'Capture'}
+            title={captureControlHint({
+              accelLabel: props.captureAccel ? accelLabel(props.captureAccel) : '',
+              readiness: props.askReadiness ?? 'ready',
+              privateView: props.privateView,
+              screenReader: props.screenReader
+            })}
+            hint={captureReaderHint(props.screenReader)}
             onClick={props.onCapture}
+            disabled={!!captureBlockedReason && !props.capturing}
+            onBlocked={
+              captureBlockedReason && !props.capturing
+                ? () => setBlockedNote(captureBlockedReason)
+                : undefined
+            }
             onMouseEnter={() => {
-              if (props.canPrewarm) void window.toto.prewarmCapture()
+              if (!captureBlockedReason && props.canPrewarm) void window.toto.prewarmCapture()
             }}
             onMouseDown={() => {
-              if (props.canPrewarm) void window.toto.prewarmCapture()
+              if (!captureBlockedReason && props.canPrewarm) void window.toto.prewarmCapture()
             }}
           >
             {props.capturing ? <InlineOrb kind="working" /> : <Image size={19} strokeWidth={ICON_STROKE} />}
           </IconTool>
-
+          {/* Stays visible so users can find it before Dust is set up; the title names the setup needed. */}
+          <IconTool
+            title={
+              props.spotlightReady ? 'Find similar past deals' : 'Find similar past deals · Connect Dust in Settings → AI'
+            }
+            onClick={() => props.onSpotlightRef?.()}
+            disabled={!props.spotlightReady}
+            onBlocked={
+              props.spotlightReady
+                ? undefined
+                : () => setBlockedNote('Find similar past deals · Connect Dust in Settings → AI')
+            }
+          >
+            <FileSearch size={19} strokeWidth={ICON_STROKE} />
+          </IconTool>
+          {/* Mode: click opens the ModePicker popover. It renders OUTSIDE .aw-widget (see its closing tag)
+                because the widget has overflow:hidden for the rounded blur backdrop, which would clip it.
+                The tooltip shows the CURRENT mode name. */}
+          <div ref={modeRef}>
+            <IconTool
+              title={modeLabel(props.mode, props.customModes)}
+              onClick={() => setModeOpen((o) => !o)}
+              active={modeOpen}
+              ariaHasPopup
+              ariaExpanded={modeOpen}
+              edgeLeft
+            >
+              <LayoutGrid size={19} strokeWidth={ICON_STROKE} />
+            </IconTool>
+          </div>
+          {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
+          <IconTool
+            title={thinkingTitle}
+            onClick={() => {
+              if (thinkingBlocked) return
+              props.onToggleThinking?.()
+            }}
+            onBlocked={thinkingBlocked ? () => setBlockedNote(thinkingTitle) : undefined}
+            active={props.thinkingOn === true && !thinkingBlocked}
+            rainbow={props.thinkingOn === true && !thinkingBlocked}
+            disabled={thinkingBlocked}
+          >
+            <Brain size={19} strokeWidth={ICON_STROKE} />
+          </IconTool>
+          {/* Window visibility on a shared/recorded screen (contentProtection). The eye defaults off:
+                onboarding and the bar stay in the share, with no hide rainbow. Pressing it on hides the
+                window and lights the control. Separate from Private View (whether Métis captures YOUR
+                screen), which lives in Settings → Privacy. */}
+          {/* MQA-036: this button toggles contentProtection ("can other people see the Métis overlay in
+                a screen share"), NOT privateView ("can Métis see YOUR screen") — two different settings
+                keys. It was labelled "Private view", the exact name of the OTHER control in
+                Settings → Privacy, and its tooltip showed the inverse state, so a user protecting a live
+                screen share clicked it believing it hid something and instead REVEALED the overlay to
+                everyone on the call. The label now states what it actually does. */}
+          <IconTool
+            title={shareHideTitle}
+            onClick={props.screenShareHideSupported === false ? () => undefined : props.onToggleStealth}
+            onBlocked={
+              props.screenShareHideSupported === false || props.stealthLocked
+                ? () => setBlockedNote(shareHideTitle)
+                : undefined
+            }
+            active={shareHidden}
+            ariaPressed={shareHidden}
+            disabled={props.stealthLocked || props.screenShareHideSupported === false}
+          >
+            {shareHidden ? (
+              <EyeOff size={19} strokeWidth={ICON_STROKE} />
+            ) : (
+              <Eye size={19} strokeWidth={ICON_STROKE} />
+            )}
+          </IconTool>
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
           <IconTool
-            title={props.listening ? 'End meeting & get summary' : 'Start listening'}
-            label={props.listening ? undefined : 'Listen'}
+            title={props.listening ? END_MEETING_LABEL : START_LISTENING_LABEL}
+            hint={listenHint}
             onClick={props.onToggleListen}
+            onBlocked={listenBlocked ? () => setBlockedNote(listenHint) : undefined}
+            disabled={listenBlocked}
             active={props.listening}
             danger
             cyanIdle
@@ -666,27 +822,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <AudioLines size={19} strokeWidth={ICON_STROKE} />
             )}
           </IconTool>
-          {/* Feature 003 (owner 2026-11-19): Mode, Deep thinking, Spotlight Ref, screen-share visibility, History,
-                agenda and Settings live in this labelled menu (MoreMenu.tsx); the popover below reuses the Mode
-                popover's anchor, outside-click and Escape handling. */}
-          <div ref={modeRef}>
-            <button
-              type="button"
-              data-bar-more
-              aria-haspopup="menu"
-              aria-expanded={modeOpen}
-              onClick={() => setModeOpen((o) => !o)}
-              className={[
-                'no-drag focus-ring flex items-center gap-1.5 rounded-full bg-white/[0.05]',
-                'px-3 py-1.5 text-[13px] font-semibold text-[color:var(--color-ink-2)]',
-                'transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1]',
-                'hover:text-[color:var(--color-ink)]'
-              ].join(' ')}
-            >
-              More
-              <ChevronDown size={13} strokeWidth={ICON_STROKE} />
-            </button>
-          </div>
         </div>
 
         {/* Right reserved slots. Listening is already a meeting: no "+ New meeting" here
@@ -738,7 +873,17 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <FileText size={13} strokeWidth={ICON_STROKE} />
               <span className="aw-toolbar__transcript-copy">Transcript</span>
             </button>
-          ) : null}
+          ) : (
+            <button
+              type="button"
+              data-bar-history
+              onClick={props.onHistory}
+              className="no-drag focus-ring flex items-center gap-1.5 rounded-full bg-white/[0.05] px-3 py-1.5 text-[13px] font-semibold text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
+            >
+              History
+              <ChevronDown size={13} strokeWidth={ICON_STROKE} />
+            </button>
+          )}
           {props.canMinimize !== false ? (
             overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
@@ -764,8 +909,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           <button
             type="button"
             data-bar-chevron
-            title={!props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-label={props.panelOpen ? 'Collapse' : 'Expand'}
+            title={
+              !props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'
+            }
+            aria-label={
+              !props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'
+            }
             aria-disabled={!props.canTogglePanel}
             disabled={!props.canTogglePanel}
             onClick={props.onTogglePanel}
@@ -789,6 +938,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onCapture,
       props.capturing,
       props.captureAccel,
+      props.askReadiness,
+      props.privateView,
+      props.screenReader,
+      captureBlockedReason,
       props.spotlightReady,
       props.onSpotlightRef,
       props.mode,
@@ -796,10 +949,16 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       modeOpen,
       props.thinkingOn,
       props.onToggleThinking,
-      props.stealth,
+      thinkingBlocked,
+      thinkingTitle,
+      shareHideTitle,
+      shareHidden,
+      props.screenShareHideSupported,
       props.onToggleStealth,
       props.stealthLocked,
       props.onToggleListen,
+      listenHint,
+      listenBlocked,
       props.paused,
       props.startedAt,
       props.pausedMs,
@@ -825,7 +984,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         className={[
           'aw-widget w-full',
           // Working → fast rainbow ring; hide-from-share on → calm slow rainbow contour as the indicator.
-          props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
+          props.busy ? 'rainbow-ring' : shareHidden ? 'aw-hidden-rainbow' : ''
         ].join(' ')}
       >
         {/* Row 1 — hero input + ↵ submit (memoized element above). */}
@@ -858,44 +1017,40 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         {/* Row 2 — toolbar (memoized element above, same rationale as Row 1). */}
         {toolbarRow}
       </div>
+      {blockedNote ? (
+        <p
+          role="status"
+          className="m-0 flex items-start gap-2 px-2 text-[12px] leading-snug text-[color:var(--color-ink-2)]"
+        >
+          <span className="min-w-0 flex-1">{blockedNote}</span>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setBlockedNote(null)}
+            className="no-drag focus-ring shrink-0 rounded-full p-1 text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+          >
+            <X size={13} aria-hidden="true" />
+          </button>
+        </p>
+      ) : null}
 
-      {/* Mode popover — deliberately a SIBLING of .aw-widget (not nested inside it), because .aw-widget
-          has overflow:hidden for its rounded-corner blur backdrop, which would otherwise clip this.
-          Anchored to modeAnchorLeft (the Mode icon's own measured position, see the layout effect
-          above) rather than centering under the whole bar, so it opens directly under its trigger. */}
+      {/* Mode row sits in the bar's own flow, under the toolbar and above whatever panel is open.
+          An absolute menu covered History's search. .aw-widget clips overflow, so the row stays its sibling. */}
       {modeOpen && (
         <div
           ref={modePopoverRef}
           data-overlay
-          className="glass-strong absolute top-full z-20 mt-1.5 -translate-x-1/2 rounded-[14px] p-1.5"
-          style={{ left: modeAnchorLeft ?? '50%' }}
+          className="glass-strong w-full rounded-[14px] p-1.5"
         >
-          <MoreMenu
-            items={moreMenuItems({
-              mode: props.mode,
-              customModes: props.customModes,
-              thinkingOn: !!props.thinkingOn,
-              spotlightReady: !!props.spotlightReady,
-              stealth: props.stealth,
-              stealthLocked: !!props.stealthLocked,
-              canOpenAgenda: !!props.onAgenda
-            })}
+          <ModePicker
             mode={props.mode}
-            customModes={props.customModes}
-            onSetMode={(m) => {
+            onChange={(m) => {
               props.onSetMode(m)
               setModeOpen(false)
               modeRef.current?.querySelector('button')?.focus()
             }}
-            onPick={(id) => {
-              setModeOpen(false)
-              if (id === 'thinking') props.onToggleThinking?.()
-              else if (id === 'spotlight') props.onSpotlightRef?.()
-              else if (id === 'share') props.onToggleStealth()
-              else if (id === 'history') props.onHistory()
-              else if (id === 'agenda') props.onAgenda?.()
-              else props.onSettings()
-            }}
+            customModes={props.customModes}
+            size="sm"
           />
         </div>
       )}

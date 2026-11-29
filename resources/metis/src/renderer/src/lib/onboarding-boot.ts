@@ -34,9 +34,12 @@ export function isOnboardingBoot(
   settings: PublicSettings | null | undefined,
   search: string = typeof location !== 'undefined' ? location.search : ''
 ): boolean {
-  if (settings?.onboardingDone === true && !exclusiveOnboardingFlag(search)) return false
+  // A finished tour must not keep painting Act 1 inside the top bar if the exclusive URL flag
+  // is still on the window. The flag only covers the gap before settings exist, or while the tour is open.
+  if (settings?.onboardingDone === true) return false
   if (exclusiveOnboardingFlag(search)) return true
-  return settings == null || settings.onboardingDone !== true
+  // Settings still missing, or the tour is not finished. onboardingDone is boolean, so this is the rest.
+  return settings == null || settings.onboardingDone === false
 }
 
 /**

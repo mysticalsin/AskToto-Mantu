@@ -6,7 +6,7 @@
  * action. Nothing is ever installed from here: a missing tool only offers "How to install".
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { aiCliStatusText, isUsableAiCli, type AiCliFound, type AiCliKey } from '@shared/ai-clis'
+import { aiCliStatusText, aiConnectEmptyNote, isUsableAiCli, type AiCliFound, type AiCliKey } from '@shared/ai-clis'
 import { GEMINI_CLI_UNAVAILABLE, geminiCliAskState, geminiCliHeld } from '@shared/cli-extra-providers'
 import type { CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
@@ -174,9 +174,11 @@ export function AiConnectCard({
             ? 'Managed by your organization.'
             : notice
               ? notice
-              : found && !anyUsable
-                ? 'No signed-in AI tool found. Sign in to one, then press again.'
-                : null}
+              : found == null
+                ? 'Checking whether an AI tool is installed on this computer.'
+                : !anyUsable
+                  ? aiConnectEmptyNote(found, geminiHeld)
+                  : null}
         </span>
       </div>
       {found && (
@@ -213,11 +215,9 @@ export function AiConnectCard({
                         ? GEMINI_CLI_UNAVAILABLE
                         : blocked
                           ? 'Restricted by your organization'
-                          : isSel
-                            ? limitRow
-                              ? 'Limit reached'
-                              : 'Ready'
-                            : aiCliStatusText(f, false)}
+                          : isSel && limitRow
+                            ? 'Limit reached'
+                            : aiCliStatusText(f, isSel)}
                     </span>
                     {held ? null : !f.installed ? (
                       <button
@@ -251,7 +251,11 @@ export function AiConnectCard({
                   />
                 )}
                 {howOpen === f.key && (
-                  <span className={`select-text break-all text-[11px] ${st.muted}`}>{f.installHow}</span>
+                  <span className={`select-text break-all text-[11px] ${st.muted}`}>
+                    {f.installHow.startsWith('npm ') || f.installHow.startsWith('curl ')
+                      ? `In a terminal, run ${f.installHow}`
+                      : f.installHow}
+                  </span>
                 )}
               </li>
             )

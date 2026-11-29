@@ -42,7 +42,9 @@ export const DictationStatusSchema = z
     state: z.enum(DICTATION_STATUS_STATES),
     message: z.string().min(1).max(DICTATION_STATUS_MESSAGE_MAX).nullable(),
     enabled: z.boolean(),
-    shortcut: z.enum(DICTATION_SHORTCUT_STATES)
+    shortcut: z.enum(DICTATION_SHORTCUT_STATES),
+    /** Handy is installed, so this hold is transcribed on this computer when the key is released. */
+    handy: z.boolean().optional()
   })
   .strict()
 export type DictationStatus = z.infer<typeof DictationStatusSchema>

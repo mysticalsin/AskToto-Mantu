@@ -108,7 +108,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     const measure = (): { height: number; width?: number } => {
       const rect = el.getBoundingClientRect()
       let bottom = rect.bottom
-      // data-overlay is only ever mounted by the (usually-closed) mode popover — querySelectorAll always
+      // data-overlay is the mode popover or the voice command panel — querySelectorAll always
       // walks the full subtree even when nothing matches, and this runs on every MutationObserver firing,
       // which during a streaming answer is roughly every animation frame (Streamdown/CodeBlock mutate the
       // DOM continuously as tokens arrive). querySelector (singular) short-circuits at the first match, so

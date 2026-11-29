@@ -71,6 +71,15 @@ describe('DustConnectionView', () => {
     expect(code).toBeTruthy()
     view.button(/Cancel/).props.onClick?.({} as never)
     expect(view.props.onCancel).toHaveBeenCalledTimes(1)
+    expect(view.text).not.toContain('copy this address')
+  })
+
+  it('shows the page address when the browser may not have opened it', () => {
+    const view = render({
+      phase: { phase: 'waiting', userCode: 'ABCD-1234', verificationUri: 'https://signin.example/device' }
+    })
+    expect(view.text).toContain('If the browser did not open the page, copy this address:')
+    expect(view.text).toContain('https://signin.example/device')
   })
 
   it('names each workspace and passes the chosen one', () => {

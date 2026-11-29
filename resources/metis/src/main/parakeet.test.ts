@@ -83,7 +83,8 @@ describe('bundled Parakeet runtime', () => {
     setAsrEnsureTestHooks(withTestResources())
   })
 
-  afterEach(() => {
+  afterEach(async () => {
+    await parakeetRelease().catch(() => undefined)
     setAsrEnsureTestHooks(null)
     rmSync(paths.resources, { recursive: true, force: true })
     rmSync(paths.userData, { recursive: true, force: true })
@@ -180,6 +181,21 @@ describe('bundled Parakeet runtime', () => {
     } finally {
       ready.mockRestore()
       ensure.mockRestore()
+    }
+  })
+
+  it('checks the model files once while the same helper generation is running', async () => {
+    writeParakeet(join(paths.resources, 'asr', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'))
+    const resolvePath = vi.spyOn(AsrEnsure, 'resolveParakeetDir')
+    try {
+      await ensureParakeetModel()
+      const checks = resolvePath.mock.calls.length
+      expect(checks).toBeGreaterThan(0)
+      await ensureParakeetModel()
+      expect(resolvePath.mock.calls.length).toBe(checks)
+    } finally {
+      resolvePath.mockRestore()
+      await parakeetRelease()
     }
   })
 

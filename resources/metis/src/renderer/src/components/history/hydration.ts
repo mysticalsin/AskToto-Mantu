@@ -10,6 +10,7 @@
  */
 import type { MeetingSummary } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
+import { meetingsFolderIsOneDrive } from '@shared/meetings-folder-open'
 
 export type RowHydration = { state: 'hydrating' } | { state: 'failed'; error: string }
 /** Keyed by meeting basename, the same key as the History row. */
@@ -35,16 +36,31 @@ export interface RowStatus {
 export type RowFlags = Pick<MeetingSummary, 'locked' | 'notDownloaded' | 'unavailable'>
 
 export const NOT_DOWNLOADED_TEXT = 'In OneDrive, not downloaded'
+export const NOT_ON_DEVICE_TEXT = 'Not on this computer, not downloaded'
 export const UNAVAILABLE_TEXT = 'Unavailable'
 
-export function rowStatus(meeting: RowFlags, hydration: RowHydration | undefined): RowStatus | null {
+/** The cloud-only row name. OneDrive is named only when the meetings folder is a OneDrive path. */
+export function notDownloadedLabel(folder: string | null | undefined): string {
+  return meetingsFolderIsOneDrive(folder) ? NOT_DOWNLOADED_TEXT : NOT_ON_DEVICE_TEXT
+}
+
+export function rowStatus(
+  meeting: RowFlags,
+  hydration: RowHydration | undefined,
+  folder: string | null | undefined = null
+): RowStatus | null {
   if (hydration?.state === 'hydrating') {
     return { label: 'Downloading…', title: 'Downloading this meeting from the cloud', tone: 'accent', live: true }
   }
   if (hydration?.state === 'failed') return { label: 'Download failed', title: hydration.error, tone: 'danger', live: true }
   // Main also marks both of the rows below `locked` (they share its stub), so they are checked first.
   if (meeting.notDownloaded) {
-    return { label: 'Not downloaded', title: `${NOT_DOWNLOADED_TEXT}. Select Download to open it on this device.`, tone: 'muted', live: false }
+    return {
+      label: 'Not downloaded',
+      title: `${notDownloadedLabel(folder)}. Select Download to open it on this device.`,
+      tone: 'muted',
+      live: false
+    }
   }
   if (meeting.unavailable) {
     return { label: UNAVAILABLE_TEXT, title: 'Could not be read right now. History tries again the next time it loads.', tone: 'muted', live: false }

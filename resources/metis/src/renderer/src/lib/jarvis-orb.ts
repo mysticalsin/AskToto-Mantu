@@ -25,6 +25,7 @@ import {
   Scene,
   WebGLRenderer
 } from 'three'
+import { webglCanStart } from './webgl-available'
 
 export const JARVIS_ORB_COLOR = 0x4ca8e8
 import {
@@ -248,6 +249,7 @@ export function createJarvisOrb(
   canvas: HTMLCanvasElement,
   opts: JarvisOrbOptions = {}
 ): JarvisOrbHandle | null {
+  if (!webglCanStart()) return null
   let renderer: WebGLRenderer
   try {
     renderer = new WebGLRenderer({

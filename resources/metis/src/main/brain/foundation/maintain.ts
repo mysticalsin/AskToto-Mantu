@@ -8,21 +8,38 @@ import { foundationRoot } from './paths'
 let running = false
 let progress = ''
 
+async function previousLayoutExists(root: string): Promise<boolean> {
+  const raw = await readText(join(root, '.metis/migration-map.json'))
+  if (!raw) return false
+  try {
+    const map = JSON.parse(raw) as { moves?: unknown[]; backup?: unknown }
+    return Array.isArray(map.moves) && map.moves.length > 0 && typeof map.backup === 'string' && map.backup !== ''
+  } catch {
+    return false
+  }
+}
+
 export async function foundationStatus(settings: { meetingsFolder?: string }): Promise<BrainStructureView> {
   const root = foundationRoot(settings)
   const present = !!root && (await exists(root))
   if (present && root && (await cloudSyncActive(root))) {
     const line = 'Waiting for cloud sync.'
-    return { line, items: [], progress: line, ok: true }
+    return { line, items: [], progress: line, ok: true, canRestore: false }
   }
   if (running) {
     const line = progress || 'Reorganizing the brain.'
-    return { line, items: [], progress: line, ok: true }
+    return { line, items: [], progress: line, ok: true, canRestore: false }
   }
-  if (!present || !root) return { line: 'Organized', items: [], progress: '', ok: true }
+  if (!present || !root) return { line: 'Organized', items: [], progress: '', ok: true, canRestore: false }
   const report = await checkBrainHealth(root, { fix: false }).catch(() => ({ items: [] }))
   const items = report.items.slice(0, 30).map((item) => `${item.path}: ${item.rule}`)
-  return { line: healthStatusLine(report.items.length), items, progress: '', ok: true }
+  return {
+    line: healthStatusLine(report.items.length),
+    items,
+    progress: '',
+    ok: true,
+    canRestore: await previousLayoutExists(root)
+  }
 }
 
 function syncedRoot(root: string): boolean {

@@ -3,6 +3,7 @@ import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-
 import { mainLog } from '../../logger'
 import { extractScreenLines, extractScreenText, macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
+import { createOcrReadCache } from './ocr-cache'
 import { findPictureRegions, type Bitmap, type NormalizedBox } from './picture-regions'
 import type { ScreenReading } from './screen-layout'
 import { createWinOcrReader, winOcrHelperPresent } from './win-ocr'
@@ -10,7 +11,9 @@ import {
   answerFromScreenText,
   createCaptureFollowUp,
   createOcrCopyMemory,
+  groundScreenshotAsk,
   type CaptureFollowUpRequest,
+  type ScreenGrounding,
   type VisionFallbackRequest
 } from './vision-fallback'
 
@@ -31,9 +34,9 @@ export const screenOcr = createScreenOcr({
 })
 
 /**
- * OCR reads a sharper copy of the frame than the vision model gets. Measured on Windows' engine: at 1280 px a
- * 1080p screen's small text loses accents and symbols (€ read as E); at its native 1920 px they come back, for
- * about 20 ms more per read. 1920 keeps the capture cost modest on 4K screens too.
+ * The screen grab stays at the vision size. A second 1920 lanczos JPEG on every capture kept the GPU and the
+ * main process busy even when nothing asked for text. OCR reads the frame it is given, and a region that is
+ * already larger is capped here. 'good' is the resize; 'best' is lanczos and is not worth it on this path.
  */
 export const OCR_MAX_EDGE = 1920
 const OCR_JPEG_QUALITY = 90
@@ -45,7 +48,7 @@ export type OcrCopy = { ocrImage?: string }
 
 /** The edge a capture's thumbnail should render at: OCR's when an OCR engine will read the frame. */
 export function captureMaxEdge(visionMaxEdge: number): number {
-  return screenOcr.read ? Math.max(visionMaxEdge, OCR_MAX_EDGE) : visionMaxEdge
+  return visionMaxEdge
 }
 
 /**
@@ -59,7 +62,7 @@ export function ocrCopyOf(img: NativeImage, visionMaxEdge: number): string | und
   if (edge <= visionMaxEdge) return undefined
   const scale = Math.min(1, OCR_MAX_EDGE / edge)
   const size = { width: Math.round(width * scale), height: Math.round(height * scale) }
-  const copy = scale < 1 ? img.resize({ ...size, quality: 'best' }) : img
+  const copy = scale < 1 ? img.resize({ ...size, quality: 'good' }) : img
   return copy.toJPEG(OCR_JPEG_QUALITY).toString('base64')
 }
 
@@ -88,7 +91,7 @@ function bitmapOf(imageB64: string): Bitmap | null {
 export async function readScreen(shot: { image: string; ocrImage?: string }): Promise<ScreenReading | null> {
   const readLines = screenOcr.readLines
   if (!readLines) return null
-  const text = await readLines(shot.ocrImage ?? shot.image)
+  const text = await lineReads.read(shot.ocrImage ?? shot.image, (frame) => readLines(frame))
   if (!text || !(text.width > 0 && text.height > 0)) return null
   const boxes = text.lines.map((l) => ({
     x: l.x / text.width,
@@ -120,13 +123,20 @@ export function cropImage(imageB64: string, box: NormalizedBox): string | null {
   const edge = Math.max(w, h)
   if (edge > CROP_MAX_EDGE) {
     const scale = CROP_MAX_EDGE / edge
-    crop = crop.resize({ width: Math.round(w * scale), height: Math.round(h * scale), quality: 'best' })
+    crop = crop.resize({ width: Math.round(w * scale), height: Math.round(h * scale), quality: 'good' })
   }
   return crop.toJPEG(85).toString('base64')
 }
 
 const ocrCopies = createOcrCopyMemory()
 const captureFollowUp = createCaptureFollowUp()
+const textReads = createOcrReadCache<string>()
+const lineReads = createOcrReadCache<ScreenReading['text']>()
+
+function readText(image: string): Promise<string | null> {
+  if (!screenOcr.read) return Promise.resolve(null)
+  return textReads.read(image, (frame) => screenOcr.read!(frame))
+}
 
 /** The capture and screen-preprocess hooks index.ts wires, in one place so its capture code stays short. */
 export const ocrCapture = {
@@ -144,7 +154,18 @@ export const ocrCapture = {
    */
   textOnlyAsk: (req: VisionFallbackRequest, redact: boolean): Promise<boolean> =>
     answerFromScreenText(req, {
-      read: async (image) => (screenOcr.read ? screenOcr.read(ocrCopies.take(image) ?? image) : null),
+      read: async (image) => readText(ocrCopies.take(image) ?? image),
+      redact,
+      log: (m) => mainLog.warn(m)
+    }),
+  /**
+   * Every screenshot ask: on-device OCR text becomes the screen context, and the frame is dropped.
+   * No reader, or a read that finds nothing, also drops the frame so it cannot be sent to a model.
+   */
+  groundAsk: (req: VisionFallbackRequest, redact: boolean): Promise<ScreenGrounding> =>
+    groundScreenshotAsk(req, {
+      hasReader: !!screenOcr.read,
+      read: async (image) => readText(ocrCopies.take(image) ?? image),
       redact,
       log: (m) => mainLog.warn(m)
     }),
@@ -157,7 +178,7 @@ export const ocrCapture = {
     if (opts.blocked) captureFollowUp.forget()
     else if (req.image) captureFollowUp.record(req, ocrCopies.peek(req.image))
     return captureFollowUp.apply(req, {
-      read: async (image) => (screenOcr.read ? screenOcr.read(image) : null),
+      read: (image) => readText(image),
       redact: opts.redact,
       blocked: opts.blocked,
       log: (m) => mainLog.warn(m)

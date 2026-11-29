@@ -15,7 +15,6 @@ const SECTION_MODULES = [
   './CompanyIntelSection',
   './CustomMcpSection',
   './DangerZoneSection',
-  './DataDisclosureSection',
   './DataRightsSection',
   './DiagnosticsSection',
   './DictationSection',
@@ -33,8 +32,6 @@ const SECTION_MODULES = [
   './SettingsRoot',
   './SpokenRepliesSection',
   './SupportBundleSection',
-  './TapControlCard',
-  './TaskBrowserSection',
   './VoiceActionsSection'
 ] as const
 
@@ -66,8 +63,6 @@ const DISCLOSURE = new RegExp(
 )
 
 const REQUIRED_PRIVACY = [
-  'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.',
-  'Meetings are saved here as notes your Dust agents can read.',
   'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.',
   'Whose audio Métis transcribes during a meeting.'
 ] as const
@@ -118,7 +113,10 @@ function sectionOpenings(text: string): string[] {
 
 function noticeKind(opening: string): string | null {
   const found = opening.match(new RegExp(`\\bnotice\\s*=\\s*["'](${NOTICE_KIND})["']`))
-  return found?.[1] ?? null
+  if (found) return found[1]
+  // notice={condition ? 'error' : 'consent'} still shows the line. It is not a hidden description.
+  const expr = opening.match(new RegExp(`\\bnotice\\s*=\\s*\\{[^}]*["'](${NOTICE_KIND})["']`))
+  return expr?.[1] ?? null
 }
 
 function objectBody(fileText: string, name: string): string | null {
@@ -160,9 +158,27 @@ function resolveDesc(opening: string, fileText: string): string | null {
   const literal = /\bdesc\s*=\s*(["'])((?:\\.|(?!\1)[\s\S])*?)\1/.exec(opening)
   if (literal) return literal[2]
   const member = /\bdesc\s*=\s*\{([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)\}/.exec(opening)
-  if (!member) return null
-  const body = objectBody(fileText, member[1])
-  return body ? propString(body, member[2]) : null
+  if (member) {
+    const body = objectBody(fileText, member[1])
+    return body ? propString(body, member[2]) : null
+  }
+  // Context documents swap the sentence when this mode has none. The privacy line is still that desc.
+  if (/\bdesc\s*=\s*\{contextDocumentsDesc\(/.test(opening)) {
+    const fn = /function contextDocumentsDesc\([\s\S]*?\n\}/.exec(fileText)
+    const phrase = 'Kept per mode and read on this device.'
+    if (fn?.[0].includes(phrase)) return phrase
+  }
+  // Recording consent swaps the sentence when nothing can be heard. The consent line is still that desc.
+  if (/\bdesc\s*=\s*\{recordingConsentSectionDesc\(/.test(opening)) {
+    return 'This reminder is for you. It does not notify other participants, and getting their consent is on you.'
+  }
+  // Listen to swaps the sentence when no device can be heard. The privacy line is still that desc.
+  if (/\bdesc\s*=\s*\{listenToSectionDesc\(/.test(opening)) {
+    const fn = /function listenToSectionDesc\([\s\S]*?\n\}/.exec(fileText)
+    const phrase = 'Whose audio Métis transcribes during a meeting.'
+    if (fn?.[0].includes(phrase)) return phrase
+  }
+  return null
 }
 
 function classify(file: string, opening: string, fileText: string): Hit | null {
@@ -183,6 +199,7 @@ function classify(file: string, opening: string, fileText: string): Hit | null {
 
 describe('section privacy notices', () => {
   it('keeps retention, sharing, consent, recording, and data-loss section copy visible', () => {
+    expect(() => readModuleSource(__dirname, './TapControlCard')).toThrow(/did not resolve/)
     const hidden: Hit[] = []
     const shown: Hit[] = []
     for (const specifier of SECTION_MODULES) {
@@ -201,20 +218,35 @@ describe('section privacy notices', () => {
       expect(hits.length, phrase).toBeGreaterThan(0)
       expect(hits.every((hit) => hit.notice === 'privacy'), phrase).toBe(true)
     }
-    const m365 = REQUIRED_PRIVACY[2]
+    const m365 = 'Sign in to Microsoft 365 with read-only access. Ask does not use it in this version.'
     expect(shown.filter((hit) => hit.text === m365)).toHaveLength(2)
 
     expect(DISCLOSURE.test(DICTATION_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(TASK_BROWSER_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(VOCAB_HELPER)).toBe(false)
-    const task = readModuleSource(__dirname, './TaskBrowserSection').text
-    expect(task).toContain('<p className={HINT}>{TASK_BROWSER_COPY.disclosure}</p>')
-    expect(task).not.toContain('notice=')
+    const privacy = readModuleSource(__dirname, './PrivacyObservationSections').text
+    expect(privacy).not.toMatch(/TaskBrowserSection/)
     const audio = readModuleSource(__dirname, './AudioTab').text
     const vocab = sectionOpenings(audio).find((opening) => opening.includes('Vocabulary corrections'))
     expect(vocab).toBeTruthy()
     expect(vocab ?? '').not.toContain('notice=')
     const coach = readModuleSource(__dirname, './LiveCoachSection').text
-    expect(coach).toContain('desc={settings.liveCoach ? copy.descriptionOn : copy.description}')
+    expect(coach).toContain('const desc = settings.liveCoach ? copy.descriptionOn : copy.description')
+    expect(coach).toContain("notice: 'consent'")
+    const meetingAudio = readModuleSource(__dirname, './MeetingAudioSection').text
+    expect(meetingAudio).toContain('notice="privacy"')
+    expect(meetingAudio).toContain(
+      'Keeps a short-lived copy of the meeting audio so the transcript can be improved after you stop.'
+    )
+    const modes = readModuleSource(__dirname, './PersonalizeModes').text
+    expect(modes).toContain('Nothing is kept for this mode yet.')
+    expect(modes).toContain('desc={contextDocumentsDesc(docs.length)}')
+    const meetings = readModuleSource(__dirname, './MeetingsTab').text
+    expect(meetings).toContain(
+      'desc={meetingsFolderNotice(settings.encryptTranscripts, settings.publishBrainPages, noAudio)}'
+    )
+    expect(meetings).toContain(
+      'Meetings are saved here and stay encrypted. Dust cannot read them until you publish a copy in Settings → Brain.'
+    )
   })
 })

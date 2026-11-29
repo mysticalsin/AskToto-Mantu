@@ -86,6 +86,25 @@ describe('dust-oauth', () => {
       expect(mockOpenExternal).toHaveBeenCalledWith('https://signin.dust.tt/device?user_code=ABCD-EFGH')
     })
 
+    it('still returns the code when the browser does not open', async () => {
+      mockOpenExternal.mockRejectedValueOnce(new Error('no browser'))
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          jsonResponse({
+            device_code: 'dc-1',
+            user_code: 'ABCD-EFGH',
+            verification_uri_complete: 'https://signin.dust.tt/device?user_code=ABCD-EFGH',
+            expires_in: 300,
+            interval: 5
+          })
+        )
+      )
+      const r = await beginDustDeviceLogin()
+      expect(r.ok).toBe(true)
+      if (r.ok) expect(r.userCode).toBe('ABCD-EFGH')
+    })
+
     it('reports a clean error on a non-ok HTTP response, never throws', async () => {
       vi.stubGlobal(
         'fetch',

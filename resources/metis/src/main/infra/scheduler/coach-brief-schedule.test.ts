@@ -18,10 +18,10 @@ function fake(options: { meetingStartMs: number | null; enabled?: boolean }) {
     next,
     onDue,
     now: () => clock.now,
-    setIntervalFn: ((handler: () => void) => {
+    setIntervalFn: (handler: () => void) => {
       tick = handler
       return { unref() {} } as unknown as ReturnType<typeof setInterval>
-    }) as never,
+    },
     clearIntervalFn: cleared
   })
   /** Advances the fake clock by one tick period and lets the async tick finish. */
@@ -34,16 +34,17 @@ function fake(options: { meetingStartMs: number | null; enabled?: boolean }) {
 }
 
 describe('pre-call brief schedule', () => {
-  it('fires once at T-10 and never again for the same meeting', async () => {
-    const meetingStartMs = START + 12 * 60_000
+  it('fires once at T-5 and never again for the same meeting', async () => {
+    const meetingStartMs = START + 7 * 60_000
     const { advance, onDue } = fake({ meetingStartMs })
-    await advance() // T-11
+    await advance() // T-6
     expect(onDue).not.toHaveBeenCalled()
-    await advance() // T-10
+    await advance() // T-5
     expect(onDue).toHaveBeenCalledTimes(1)
     expect(onDue).toHaveBeenCalledWith(String(meetingStartMs))
-    for (let minute = 0; minute < 9; minute++) await advance()
+    for (let minute = 0; minute < 4; minute++) await advance()
     expect(onDue).toHaveBeenCalledTimes(1)
+    expect(COACH_BRIEF_LEAD_MS).toBe(5 * 60_000)
   })
 
   it('does not fire for a meeting that already started', async () => {
@@ -52,10 +53,39 @@ describe('pre-call brief schedule', () => {
     expect(onDue).not.toHaveBeenCalled()
   })
 
-  it('does not fire when the meeting is more than ten minutes away', async () => {
+  it('does not fire when the meeting is more than five minutes away', async () => {
     const { advance, onDue } = fake({ meetingStartMs: START + COACH_BRIEF_LEAD_MS + 5 * COACH_BRIEF_TICK_MS })
     await advance()
     expect(onDue).not.toHaveBeenCalled()
+  })
+
+  it('does not remember a meeting the reminder skipped, so a later yes still fires once', async () => {
+    const clock = { now: START }
+    const ticks: Array<() => void> = []
+    const onDue = vi.fn()
+    let allow = false
+    startCoachBriefSchedule({
+      enabled: () => true,
+      next: async () => ({ meetingKey: 'meet-1', startMs: START + 4 * 60_000, external: false }),
+      remind: () => allow,
+      onDue,
+      now: () => clock.now,
+      setIntervalFn: (handler: () => void) => {
+        ticks.push(handler)
+        return { unref() {} } as unknown as ReturnType<typeof setInterval>
+      },
+      clearIntervalFn: () => undefined
+    })
+    clock.now += COACH_BRIEF_TICK_MS
+    ticks[0]?.()
+    for (let n = 0; n < 5; n++) await Promise.resolve()
+    expect(onDue).not.toHaveBeenCalled()
+    allow = true
+    clock.now += COACH_BRIEF_TICK_MS
+    ticks[0]?.()
+    for (let n = 0; n < 5; n++) await Promise.resolve()
+    expect(onDue).toHaveBeenCalledTimes(1)
+    expect(onDue).toHaveBeenCalledWith('meet-1')
   })
 
   it('asks nothing while coaching is off', async () => {

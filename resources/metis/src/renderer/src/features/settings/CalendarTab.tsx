@@ -9,12 +9,15 @@ import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { useConfirm } from '../../ui/confirm-context'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
+import { autoRecordMeetingsControl } from './auto-record-copy'
+import { meetingAlertsControl } from './meeting-alerts-copy'
 import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
 import { microsoftAccountFromStatus } from '../../lib/microsoft-account'
-import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { teamsChatNoticeDesc } from './teams-notice-copy'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
@@ -49,6 +52,8 @@ export function CalendarTab({
   // user can switch to another Settings tab (unmounting this tab) before it resolves.
   const mountedRef = useRef(true)
   useEffect(() => {
+    // StrictMode runs cleanup once on mount. Reset the flag or the first status read is dropped and the card stays a spinner.
+    mountedRef.current = true
     return () => {
       mountedRef.current = false
     }
@@ -189,8 +194,23 @@ export function CalendarTab({
   const isOutlookConnected = account?.signedIn === true
   const accountSurface = accountSurfaceForMicrosoftAuth(settings.microsoftAuth)
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
+  // Without Microsoft sign-in there is no calendar to alert on, so the row stays off and does not write.
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
+  const alertsManaged = settings.managedKeys.includes('meetingNotifications')
+  const audioDevices = useAudioDeviceCounts()
+  const autoRecord = autoRecordMeetingsControl({
+    signedIn: authStatus === null ? null : authStatus.signedIn === true,
+    savedOn: settings.meetingAutoRecord === true,
+    managed: settings.managedKeys.includes('meetingAutoRecord'),
+    noAudio: audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
+  })
+  const alertsControl = meetingAlertsControl({
+    savedOn: settings.meetingNotifications === true,
+    signedIn: authStatus === null ? null : authStatus.signedIn === true,
+    osOn: alerts.on,
+    managed: alertsManaged
+  })
   const alertsHintId = useId()
 
   return (
@@ -199,33 +219,58 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          on={alerts.on}
-          onChange={(v) => void patch({ meetingNotifications: v })}
-          disabled={settings.managedKeys.includes('meetingNotifications')}
+          on={alertsControl.on}
+          onChange={(v) => {
+            if (!alertsControl.writes) return
+            void patch({ meetingNotifications: v })
+          }}
+          disabled={alertsControl.disabled}
+          managedChip={alertsControl.managedChip}
           icon={Bell}
-          describedBy={alerts.hint ? alertsHintId : undefined}
-        />
-        {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+          describedBy={!alertsControl.desc && alerts.hint ? alertsHintId : undefined}
+        >
+          {alertsControl.desc ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {alertsControl.desc}
+            </p>
+          ) : null}
+        </ToggleRow>
+        {!alertsControl.desc && alerts.hint && (
+          <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />
+        )}
         <ToggleRow
           label="Auto record meetings"
-          desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
-          on={settings.meetingAutoRecord ?? false}
-          onChange={(v) => void patch({ meetingAutoRecord: v })}
-          disabled={settings.managedKeys.includes('meetingAutoRecord')}
+          desc={!autoRecord.writes && !autoRecord.managedChip ? undefined : autoRecord.desc}
+          on={autoRecord.on}
+          onChange={(v) => {
+            if (!autoRecord.writes) return
+            void patch({ meetingAutoRecord: v })
+          }}
+          disabled={autoRecord.disabled}
+          managedChip={autoRecord.managedChip}
           icon={Video}
-        />
+        >
+          {!autoRecord.writes && !autoRecord.managedChip ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {autoRecord.desc}
+            </p>
+          ) : null}
+        </ToggleRow>
         <ToggleRow
           label="Tell the Teams meeting chat"
-          desc={
-            'On by default. When you start Listen in a Teams meeting from your calendar, Métis posts ' +
-            `this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" Once per meeting. ` +
-            'Needs the ChatMessage.Send permission for the Métis app.'
-          }
           on={settings.teamsChatNotice === true}
           onChange={(v) => void patch({ teamsChatNotice: v })}
           disabled={settings.managedKeys.includes('teamsChatNotice')}
+          managedChip={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
-        />
+        >
+          <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {teamsChatNoticeDesc({
+              signedIn: authStatus === null ? null : authStatus.signedIn === true,
+              noAudio: audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
+            })}
+          </p>
+        </ToggleRow>
       </Section>
 
       {/* Microsoft / Outlook */}
@@ -283,18 +328,17 @@ export function CalendarTab({
               <div className="flex items-start gap-2">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Register an app in{' '}
+                  Paste the application ID, the directory ID, and the allowed email domain from your organization’s{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
                   >
-                    Microsoft Entra <ExternalLink size={10} />
+                    Microsoft sign-in setup. <ExternalLink size={10} />
                   </a>{' '}
-                  (platform: Mobile &amp; desktop, redirect:{' '}
-                  <code className="rounded bg-white/[0.06] px-1">http://localhost</code>). These are public IDs. No
-                  secret needed.
+                  No secret is needed. The sign-in page must return to{' '}
+                  <code className="rounded bg-white/[0.06] px-1">http://localhost</code>.
                 </p>
               </div>
               {azureLocked && (
@@ -318,17 +362,33 @@ export function CalendarTab({
                 '00000000-0000-0000-0000-000000000000',
                 'azureTenantId'
               )}
-              {idField('Allowed email domain', domain, setDomain, 'mantu.com', 'azureAllowedDomain')}
+              {idField('Allowed email domain', domain, setDomain, 'company.com', 'azureAllowedDomain')}
               {outlookErr && (
                 <span role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
                   {outlookErr}
                 </span>
               )}
+              {!azureLocked && (!clientId.trim() || !tenantId.trim() || !domain.trim()) && (
+                <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  Fill in all three first.
+                </p>
+              )}
               <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => void saveOutlookIds()}
-                  disabled={savingOutlook || azureLocked}
+                  disabled={
+                    savingOutlook ||
+                    azureLocked ||
+                    !clientId.trim() ||
+                    !tenantId.trim() ||
+                    !domain.trim()
+                  }
+                  title={
+                    !clientId.trim() || !tenantId.trim() || !domain.trim()
+                      ? 'Fill in all three first.'
+                      : undefined
+                  }
                   className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
                 >
                   {savingOutlook ? <InlineOrb kind="loading" /> : null}

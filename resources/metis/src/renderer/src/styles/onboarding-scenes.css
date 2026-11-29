@@ -117,7 +117,7 @@
 .onboard-act4 {
   position: relative;
   width: min(100%, 920px);
-  gap: 22px;
+  gap: 12px;
 }
 .onboard-act4 > * {
   position: relative;
@@ -157,7 +157,7 @@
 }
 .onboard-act4-title {
   margin: 0;
-  font-size: 28px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.03em;
   color: #ffffff;
@@ -165,9 +165,9 @@
 .onboard-act4-lead {
   margin: 0;
   max-width: 420px;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 1.45;
+  line-height: 1.35;
   color: rgba(255, 255, 255, 0.92);
 }
 .onboard-persona-row {
@@ -175,7 +175,11 @@
   max-width: 720px;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
+}
+.onboard-persona--choice {
+  width: auto;
+  padding: 6px 10px;
 }
 .onboard-persona {
   position: relative;
@@ -184,7 +188,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: rgba(255, 255, 255, 0.06);
   padding: 10px 12px 11px;
   text-align: left;
   color: #f4f4f5;
@@ -194,12 +198,12 @@
     background 160ms ease;
 }
 .onboard-persona:hover {
-  background: #342050;
+  background: rgba(255, 255, 255, 0.1);
   transform: scale(1.02);
 }
 .onboard-persona.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: rgba(255, 255, 255, 0.14);
 }
 .onboard-persona-label {
   margin: 0;
@@ -230,8 +234,8 @@
   max-width: 540px;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
-  padding: 32px 30px 26px;
+  gap: 8px;
+  padding: 14px 20px 12px;
   border: none;
   border-radius: 22px;
   text-align: center;
@@ -239,23 +243,23 @@
 }
 .onboard-tell-card h3 {
   margin: 0;
-  font-size: 26px;
+  font-size: 18px;
   font-weight: 650;
   letter-spacing: -0.03em;
   color: #ffffff;
 }
 .onboard-tell-card p {
   margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.35;
   color: rgba(255, 255, 255, 0.92);
 }
 .onboard-tell-quote {
   margin: 0;
   border-radius: 999px;
-  padding: 12px 18px;
+  padding: 8px 14px;
   background: rgba(255, 255, 255, 0.2);
-  font-size: 14px;
+  font-size: 13px;
   font-style: italic;
   font-weight: 500;
   line-height: 1.45;
@@ -526,7 +530,7 @@ button.onboard-cta {
   padding: 0 18px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
-  background: #2a1840;
+  background: rgba(255, 255, 255, 0.06);
   color: var(--color-ink);
   font-size: 14px;
   font-weight: 500;
@@ -539,23 +543,42 @@ button.onboard-cta {
 }
 .onboard-interview-chip.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: rgba(255, 255, 255, 0.14);
 }
-.onboard-interview-input,
-.onboard-interview-name {
+.onboard-interview-input {
   width: min(100%, 320px);
   min-height: 40px;
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.24);
+  background: transparent;
   color: var(--color-ink);
   font-size: 14px;
+}
+.onboard-team-list {
+  display: flex;
+  width: min(100%, 320px);
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.onboard-team-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .onboard-interview-name {
   width: 100%;
   min-height: 32px;
-  font-size: 13px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 15px;
   font-weight: 600;
 }
 .onboard-interview-card {
@@ -567,7 +590,7 @@ button.onboard-cta {
   gap: 2px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: rgba(255, 255, 255, 0.06);
   padding: 10px 12px 11px;
   text-align: left;
   color: var(--color-ink);
@@ -637,10 +660,7 @@ button.onboard-cta {
   }
 }
 
-/* Scene cards sit on an opaque fill so the kinetic bed cannot paint through them. */
-.onboard-root .onboard-tell-card {
-  background-color: #2a1840;
-}
+/* Tell-the-room keeps the shared glass from .onboard-tell-card. No second purple plate. */
 .onboard-tell-stack {
   display: flex;
   width: min(100%, 560px);
@@ -664,31 +684,31 @@ button.onboard-cta {
   text-align: center;
   line-height: 1.35;
 }
-/* Scene content sits on one opaque plate so the kinetic bed cannot show through a title,
-   a card or a privacy line. Setup cards do not blur that bed. */
+/* Sections sit on the kinetic bed. Cards and fields use the overlay glass, not a darker purple plate. */
 .onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
 [data-setup-scene] {
   isolation: isolate;
-  background-color: #1a1028;
+  background-color: transparent;
 }
 [data-setup-scene] .glass-strong {
-  background-image: none;
-  background-color: rgb(36 22 47);
+  background: none;
+  box-shadow: none;
+  border-color: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 .onboard-tour-slot input:not([type='checkbox']) {
-  background-color: #24162f;
+  background-color: transparent;
 }
 .onboard-coach [data-testid='coach-edge-preview'] {
   position: relative;
   z-index: 1;
-  height: 96px;
+  height: 88px;
   overflow: hidden;
-  background-color: #24162f;
+  background-color: transparent;
 }
 .onboard-coach-choice {
   position: relative;
   z-index: 3;
-  background-color: #24162f;
+  background-color: transparent;
 }

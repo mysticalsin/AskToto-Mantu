@@ -4,14 +4,23 @@ import type { Profile } from '@shared/ipc'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
 
+/** The résumé line. The fields still save. Interview answers wait until an AI is connected. */
+export function profileAnswersNote(connected: boolean): string {
+  if (!connected) return 'No AI is connected, so this is not used in an interview answer yet.'
+  return 'Paste your résumé and the job post for better interview answers.'
+}
+
 export function ProfileEditor({
   profile,
   onChange,
-  disabled = false
+  disabled = false,
+  answersReady = true
 }: {
   profile: Profile
   onChange: (p: Profile) => void
   disabled?: boolean
+  /** False when no AI can use this profile in an answer. */
+  answersReady?: boolean
 }): JSX.Element {
   const set = (k: keyof Profile, v: string): void => {
     if (disabled) return
@@ -69,7 +78,7 @@ export function ProfileEditor({
       />
       <div className="flex items-center gap-1.5 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
         <Sparkles size={11} className="text-[color:var(--cl-primary)]" />
-        Paste your résumé and the job post for better interview answers.
+        {profileAnswersNote(answersReady)}
       </div>
     </div>
   )

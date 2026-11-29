@@ -94,10 +94,14 @@ class WhisperWorklet extends AudioWorkletProcessor {
     return isSpeechLikeWindow(this.buf, n)
   }
   emitPartial() {
-    if (this.partialSent || this.fill < PARTIAL_SAMPLES) return
+    // Count speech, not the quiet lead-in. A 0.5 s pre-roll plus a short burst used to go out as the
+    // first caption, so the model mostly heard silence.
+    if (this.partialSent || this.speechAt < 0) return
+    if (this.fill - this.speechAt < PARTIAL_SAMPLES) return
     if (!this.keepable(this.fill)) return
     this.partialSent = true
-    const chunk = this.buf.slice(0, this.fill)
+    const start = Math.max(0, this.speechAt - Math.round(SAMPLE_RATE * 0.08))
+    const chunk = this.buf.slice(start, this.fill)
     this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: true }, [chunk.buffer])
   }
   emit() {
@@ -206,7 +210,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
         this.partialSent = false
       }
     }
-    if (this.vad.hasSpeech() && !this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
+    if (this.vad.hasSpeech() && !this.partialSent && this.speechAt >= 0 && this.fill - this.speechAt >= PARTIAL_SAMPLES) this.emitPartial()
     return true
   }
 }

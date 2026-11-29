@@ -2,7 +2,7 @@ import type { SaveMeeting } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { speechRouteFor } from './speech-route-store'
-import { speakerLabel } from './transcript-format'
+import { meetingParticipants } from './speaker-notes'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
 
 const IN_PROGRESS_SUFFIX = ' (in progress — autosaved draft)'
@@ -18,7 +18,7 @@ export function draftSummaryFields(
 ): { durMin: number; participants: string[] } {
   const last = lines.length ? lines[lines.length - 1].t : started
   const durMin = lines.length ? Math.max(1, Math.round((last - started) / 60000)) : 0
-  return { durMin, participants: Array.from(new Set(lines.map((l) => speakerLabel(l.speaker)))) }
+  return { durMin, participants: meetingParticipants(lines) }
 }
 
 export function buildDraftTranscriptDocument(

@@ -155,7 +155,7 @@ describe('start flow: cloud speech unavailable before the meeting', () => {
     const { flow, onNotice } = await begin({ capability: refused('NOT_READY') })
     expect(flow.deferredStart).toBeNull()
     expect(onNotice).toHaveBeenCalledExactlyOnceWith(
-      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Speech."
     )
   })
 
@@ -163,7 +163,7 @@ describe('start flow: cloud speech unavailable before the meeting', () => {
     const { flow, onNotice } = await begin({ capability: refused(refusal), snapshot: backup('ready') })
     expect(flow.deferredStart).toBeNull()
     expect(onNotice).toHaveBeenCalledExactlyOnceWith(
-      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Speech."
     )
     expect(onNotice.mock.calls[0][0]).not.toContain(refusal)
   })

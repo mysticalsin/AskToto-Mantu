@@ -6,8 +6,9 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { DEFAULT_DICTATION_SETTINGS, DICTATION_LANGUAGE_AUTO, type DictationSettings } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS, type VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { chordChips } from '@shared/voice/chord-recorder'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { usePermissions } from '../../state'
-import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { pickBridge, totoMembers, useBridgeState, type StateBridge } from '../../components/voice/use-bridge-state'
 import { ctl } from '../../ui/ctl'
 import { managedChipCls } from '../../ui/ManagedChip'
@@ -21,8 +22,11 @@ import {
   DICTATION_LANGUAGE_CHOICES,
   accessibilityCardView,
   chordsClash,
+  dictationBrokerConfigured,
   dictationLiveLine,
-  dictationShortcutNotice
+  dictationShortcutNotice,
+  dictationTestHint,
+  type DictationTestBlock
 } from './dictation-section-model'
 
 const HINT = 'text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
@@ -47,16 +51,24 @@ function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }): J
 export function DictationSection({
   settings,
   patch,
-  windows = isWindows
+  windows,
+  audioInputs,
+  audioOutputs
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
   windows?: boolean
+  /** Set in tests. The live app counts devices itself. */
+  audioInputs?: number
+  audioOutputs?: number
 }): JSX.Element {
   const voice: VoiceActionsSettings = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
   const dictation: DictationSettings = voice.dictation ?? DEFAULT_DICTATION_SETTINGS
-  const platform = windows ? 'win32' : 'darwin'
-  const chordKey = windows ? 'win' : 'mac'
+  // An explicit windows flag is for tests. The live app omits it and follows this computer.
+  const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+  const platform = host === 'mac' ? 'darwin' : 'win32'
+  const chordKey = host === 'mac' ? 'mac' : 'win'
+  const mac = host === 'mac'
   const chord = dictation.chord[chordKey]
   const holdChord = voice.holdChord[chordKey]
   const bridge = pickBridge<StateBridge<DictationStatus>>(totoMembers().dictationStatus)
@@ -64,6 +76,16 @@ export function DictationSection({
   const { permissions } = usePermissions()
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive))
   const managed = settings.managedKeys?.includes('voiceActions') === true
+  const audioDevices = useAudioDeviceCounts()
+  const inputs = audioInputs ?? (audioDevices == null ? undefined : audioDevices.input)
+  const micKnown = audioInputs != null || audioDevices != null
+  const noMic = micKnown && inputs === 0
+  const micUnknown = !micKnown
+  const quiet = noMic || micUnknown
+  const brokerReady = dictationBrokerConfigured(settings.brokerSpeech)
+  const handy = status?.handy === true
+  const outputs = audioOutputs ?? audioDevices?.output
+  const noSpeaker = outputs === 0
   const testRef = useRef<HTMLTextAreaElement>(null)
   const [testing, setTesting] = useState(false)
 
@@ -73,8 +95,21 @@ export function DictationSection({
   const preview = !chosen && status !== null && !status.enabled && !cloudOnly
   const subDisabled = managed || !on
   const dictationOff = !on && !managed && !cloudOnly
-  const dictationOffReasonId = dictationOff ? 'dictation-off-reason' : undefined
+  // A missing microphone is already the section error. The off-reason line is for a choice the person can make.
+  const dictationOffReasonId = dictationOff && !quiet ? 'dictation-off-reason' : undefined
   const clash = chordsClash(chord, holdChord)
+  const testBlock: DictationTestBlock = noMic
+    ? 'microphone'
+    : !brokerReady && !handy
+      ? 'broker'
+      : cloudOnly
+        ? 'cloud'
+        : managed && !on
+          ? 'managed'
+          : !on
+            ? 'off'
+            : null
+  const testDisabled = subDisabled || noMic || (!brokerReady && !handy)
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
   const micStatus = permissions?.microphone
@@ -99,17 +134,17 @@ export function DictationSection({
     box?.focus()
   }, [testing])
 
-  return (
-    <Section title={DICTATION_COPY.title} desc={DICTATION_COPY.desc} icon={Keyboard}>
+  const controls = (
+    <>
       <ToggleRow
         label={DICTATION_COPY.toggleLabel}
-        desc={DICTATION_COPY.toggleDesc}
-        on={on}
+        desc={quiet ? undefined : handy ? DICTATION_COPY.handyDesc : DICTATION_COPY.toggleDesc}
+        on={quiet ? false : on}
         onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, enabled: v } } })}
-        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly}
+        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || quiet}
         managedChip={managed}
       >
-        {preview && (
+        {preview && !quiet && (
           <div className={`mt-1 flex flex-wrap items-center gap-2 ${HINT}`}>
             <span className={managedChipCls}>Preview</span>
             <span>{DICTATION_COPY.preview}</span>
@@ -118,6 +153,11 @@ export function DictationSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{DICTATION_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.cloudOnly}</Notice>}
+      {!brokerReady && !quiet && !handy && (
+        <div data-dictation-broker="missing">
+          <Notice icon={<Info size={12} aria-hidden />}>{DICTATION_COPY.brokerMissing}</Notice>
+        </div>
+      )}
       {notice && (
         <div data-dictation-shortcut-notice={status?.shortcut}>
           <Notice icon={<AlertCircle size={12} aria-hidden />}>{notice}</Notice>
@@ -132,11 +172,12 @@ export function DictationSection({
         data-dictation-sub-rows={subDisabled ? 'disabled' : 'enabled'}
         aria-describedby={dictationOffReasonId}
       >
-        {dictationOff ? (
+        {dictationOffReasonId ? (
           <p id="dictation-off-reason" className={HINT}>
             {DICTATION_OFF_REASON}
           </p>
         ) : null}
+        {quiet ? null : (
         <HoldChordRecorder
           tokens={chord}
           defaultTokens={DEFAULT_DICTATION_SETTINGS.chord[chordKey]}
@@ -147,8 +188,10 @@ export function DictationSection({
           onCommit={(tokens) => change({ chord: { ...dictation.chord, [chordKey]: tokens } })}
           onRecordingChange={notifyRecorder}
         />
+        )}
         {clash && on && <Notice icon={<AlertCircle size={12} aria-hidden />}>{DICTATION_COPY.clash}</Notice>}
 
+        {quiet ? null : (
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label htmlFor="dictation-language" className="text-[13px] text-[color:var(--cl-foreground)]">
             {DICTATION_COPY.languageLabel}
@@ -173,25 +216,31 @@ export function DictationSection({
             {DICTATION_COPY.languageDesc}
           </span>
         </div>
+        )}
 
-        <ToggleRow
-          label={DICTATION_COPY.toggleModeLabel}
-          desc={DICTATION_COPY.toggleModeDesc}
-          on={dictation.toggleMode === true}
-          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
-          describedBy={dictationOffReasonId}
-          managedChip={managed}
-        />
-        <ToggleRow
-          label={DICTATION_COPY.keepWarmLabel}
-          desc={DICTATION_COPY.keepWarmDesc}
-          on={dictation.keepMicWarm === true}
-          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
-          describedBy={dictationOffReasonId}
-          managedChip={managed}
-        />
+        {quiet ? null : (
+          <ToggleRow
+            label={DICTATION_COPY.toggleModeLabel}
+            desc={DICTATION_COPY.toggleModeDesc}
+            on={dictation.toggleMode === true}
+            onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, toggleMode: v } } })}
+            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            describedBy={dictationOffReasonId}
+            managedChip={managed}
+          />
+        )}
+        {quiet ? null : (
+          <ToggleRow
+            label={DICTATION_COPY.keepWarmLabel}
+            desc={DICTATION_COPY.keepWarmDesc}
+            on={dictation.keepMicWarm === true}
+            onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, keepMicWarm: v } } })}
+            disabled={settings.managedKeys.includes('voiceActions') || !on}
+            describedBy={dictationOffReasonId}
+            managedChip={managed}
+          />
+        )}
+        {noSpeaker ? null : (
         <ToggleRow
           label={DICTATION_COPY.soundsLabel}
           desc={DICTATION_COPY.soundsDesc}
@@ -201,24 +250,35 @@ export function DictationSection({
           describedBy={dictationOffReasonId}
           managedChip={managed}
         />
+        )}
         <ToggleRow
           label={DICTATION_COPY.rememberLabel}
-          desc={DICTATION_COPY.rememberDesc}
-          on={dictation.rememberText === true}
-          onChange={(v) => void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })}
-          disabled={settings.managedKeys.includes('voiceActions') || !on}
-          describedBy={dictationOffReasonId}
+          desc={quiet ? undefined : DICTATION_COPY.rememberDesc}
+          on={quiet ? false : dictation.rememberText === true}
+          onChange={(v) => {
+            if (quiet) return
+            void patch({ voiceActions: { ...voice, dictation: { ...dictation, rememberText: v } } })
+          }}
+          disabled={settings.managedKeys.includes('voiceActions') || !on || quiet}
+          describedBy={noMic ? undefined : dictationOffReasonId}
           managedChip={managed}
-        />
+        >
+          {noMic ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              No microphone was found, so nothing new can be dictated.
+            </p>
+          ) : null}
+        </ToggleRow>
 
-        <MyWords disabled={false} />
+        {micUnknown ? null : <MyWords disabled={false} noMic={noMic} />}
         <DictationHistory
           remember={dictation.rememberText === true}
           refreshKey={status?.state ?? ''}
           disabled={false}
+          noMic={quiet}
         />
 
-        {!windows && (
+        {mac && !quiet && (
           <div className="flex flex-col gap-1.5 px-1 py-1">
             <label htmlFor="dictation-insert-mode" className="text-[13px] text-[color:var(--cl-foreground)]">
               {DICTATION_COPY.insertLabel}
@@ -242,7 +302,7 @@ export function DictationSection({
           </div>
         )}
 
-        {!windows && (
+        {mac && !quiet && (
           <PasteInApps
             apps={dictation.pasteInApps ?? []}
             disabled={subDisabled}
@@ -251,6 +311,7 @@ export function DictationSection({
           />
         )}
 
+        {testBlock === 'microphone' ? null : (
         <div className="flex flex-col gap-1.5 px-1 py-1" data-dictation-test={testing ? 'active' : 'idle'}>
           <div className="flex items-center justify-between gap-3">
             <label htmlFor="dictation-test-box" className="text-[13px] text-[color:var(--cl-foreground)]">
@@ -258,7 +319,7 @@ export function DictationSection({
             </label>
             <button
               type="button"
-              disabled={subDisabled}
+              disabled={testDisabled}
               aria-describedby={dictationOffReasonId}
               onClick={() => setTesting(true)}
               className="no-drag cl-focus rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -270,8 +331,8 @@ export function DictationSection({
             id="dictation-test-box"
             ref={testRef}
             rows={3}
-            disabled={subDisabled}
-            placeholder={DICTATION_COPY.testPlaceholder}
+            disabled={testDisabled}
+            placeholder={testBlock ? DICTATION_COPY.testBlockedPlaceholder : DICTATION_COPY.testPlaceholder}
             onBlur={() => setTesting(false)}
             aria-describedby={
               dictationOffReasonId
@@ -281,15 +342,16 @@ export function DictationSection({
             className={'w-full resize-none ' + ctl}
           />
           <span id="dictation-test-hint" className={HINT}>
-            {DICTATION_COPY.testHint(chordChips(chord, platform).join(' '))}
+            {dictationTestHint(chordChips(chord, platform).join(' '), testBlock)}
           </span>
           <span id="dictation-test-live" aria-live="polite" className={`min-h-[14px] ${HINT}`}>
             {live}
           </span>
         </div>
+        )}
       </div>
 
-      {on && !windows && (
+      {on && mac && (
         <div className="cl-card mt-2 flex items-start gap-2 px-2.5 py-2" data-dictation-accessibility>
           <div className="flex-1">
             <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Accessibility</div>
@@ -312,11 +374,42 @@ export function DictationSection({
             kind="microphone"
             label="Microphone"
             status={permissions.microphone}
-            windows={windows}
+            windows={host === 'windows'}
+            linux={host === 'linux'}
             why={DICTATION_COPY.micWhy}
           />
         </div>
       )}
+    </>
+  )
+
+  // A missing microphone is an error, so that sentence stays visible. The hold-to-talk line is how-to copy, so it is not a notice.
+  if (micUnknown) {
+    return (
+      <Section title={DICTATION_COPY.title} icon={Keyboard}>
+        <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+          Checking whether a microphone is connected.
+        </p>
+      </Section>
+    )
+  }
+
+  if (noMic) {
+    return (
+      <Section
+        title={DICTATION_COPY.title}
+        desc="No microphone was found, so dictation cannot hear you."
+        notice="error"
+        icon={Keyboard}
+      >
+        {controls}
+      </Section>
+    )
+  }
+
+  return (
+    <Section title={DICTATION_COPY.title} desc={DICTATION_COPY.desc} icon={Keyboard}>
+      {controls}
     </Section>
   )
 }

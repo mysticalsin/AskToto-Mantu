@@ -6,13 +6,14 @@
  * Pane names: macOS 15 calls Screen Recording "Screen & System Audio Recording" and Login Items "Login Items &
  * Extensions" (macOS 13/14: "Screen Recording", "Login Items"); the copy names the shared start of each.
  */
-import { isWindows } from './keys'
+import { settingsCopyPlatform, type CopyPlatform } from '@shared/encryption-at-rest-copy'
 
 export type OsSettingsTarget = 'microphone' | 'screenRecording' | 'notifications' | 'loginItems'
 
-/** The one button that opens the OS pane: macOS says System Settings, Windows says Settings. */
-export function openSettingsTitle(windows: boolean = isWindows): 'Open System Settings' | 'Open Settings' {
-  return windows ? 'Open Settings' : 'Open System Settings'
+/** The one button that opens the OS pane. macOS says System Settings. Other computers say Settings. */
+export function openSettingsTitle(windows?: boolean): 'Open System Settings' | 'Open Settings' {
+  const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+  return host === 'mac' ? 'Open System Settings' : 'Open Settings'
 }
 
 /** The one action when a change only applies to the next process (macOS Screen Recording). */
@@ -38,7 +39,29 @@ const WHERE: Record<OsSettingsTarget, { mac: string; windows: string }> = {
   }
 }
 
-/** Where to click in the pane the action opens. */
-export function osSettingsWhere(target: OsSettingsTarget, windows: boolean = isWindows): string {
-  return windows ? WHERE[target].windows : WHERE[target].mac
+/** The level meter's denied state. Linux has no microphone pane, so it shows the sentence and no button. */
+export function micMeterDeniedNote(platform: CopyPlatform): {
+  button: 'Open System Settings' | 'Open Settings' | null
+  text: string
+} {
+  if (platform === 'linux') {
+    return {
+      button: null,
+      text: `Microphone access is off for Métis. ${osSettingsWhere('microphone', 'linux')}`
+    }
+  }
+  const windows = platform === 'windows'
+  const lead = windows
+    ? 'Windows is blocking the microphone.'
+    : "Microphone access is off for Métis, and macOS won't ask again."
+  return { button: openSettingsTitle(windows), text: `${lead} ${osSettingsWhere('microphone', windows)}` }
+}
+
+/** Where to click in the pane the action opens. An omitted platform follows this computer. */
+export function osSettingsWhere(target: OsSettingsTarget, windows?: boolean | 'linux'): string {
+  const host =
+    windows === 'linux' ? 'linux' : windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+  if (host === 'windows') return WHERE[target].windows
+  if (host === 'linux') return 'There is no settings page for this on this computer.'
+  return WHERE[target].mac
 }

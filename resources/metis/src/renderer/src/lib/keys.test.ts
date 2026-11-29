@@ -49,6 +49,16 @@ describe('keys — Windows', () => {
   })
 })
 
+describe('keys — Linux', () => {
+  it('renders word tokens and does not use Mac glyphs or the Windows key', async () => {
+    const { displayAccelerator, accelLabel } = await loadKeys('Linux x86_64')
+    expect(displayAccelerator('CommandOrControl+Shift+S')).toBe('Ctrl+Shift+S')
+    expect(displayAccelerator('Meta+Alt+Delete')).toBe('Super+Alt+Delete')
+    expect(accelLabel('CommandOrControl+Shift+S')).toBe('Ctrl+Shift+S')
+    expect(displayAccelerator('CommandOrControl+Shift+S')).not.toMatch(/⌘|Win/)
+  })
+})
+
 describe('keys — edge cases', () => {
   it('empty accelerator returns empty string on both helpers', async () => {
     const { displayAccelerator, accelLabel } = await loadKeys('Win32')

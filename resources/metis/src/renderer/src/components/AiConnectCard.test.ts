@@ -24,6 +24,8 @@ describe('AiConnectCard', () => {
       )
       expect([...html.matchAll(/<button/g)]).toHaveLength(1)
       expect(html).toContain('Connect your AI')
+      expect(html).toContain('Checking whether an AI tool is installed on this computer.')
+      expect(html).not.toContain('No AI tool is installed')
       expect(html).not.toMatch(/Connect (Claude Code|Codex)/)
     }
   })
@@ -632,6 +634,21 @@ describe('Gemini CLI row while the lockdown check is unrecorded', () => {
     expect(html).toContain('Not available yet')
     expect(html).not.toContain('How to install')
     expect(html).not.toContain('Not installed')
+  })
+
+  it('does not call a missing tool Ready because it was selected before', () => {
+    const html = renderToStaticMarkup(
+      createElement(AiConnectCard, {
+        settings: { ...settings, lastClickedCli: 'claude-cli', cliConnected: { 'claude-cli': true } },
+        patch: async () => ({}) as never,
+        variant: 'settings',
+        initialFound: [f('claude-cli', { label: 'Claude Code', installed: false, signedIn: false })]
+      })
+    )
+    const row = html.slice(html.indexOf('data-ai-cli="claude-cli"'))
+    expect(row).toContain('Not installed')
+    expect(row).toContain('How to install')
+    expect(row).not.toContain('Ready')
   })
 
   it('stays Not available yet when Gemini was already selected', () => {

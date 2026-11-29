@@ -97,6 +97,15 @@ const LABELS: Readonly<Record<HudViewState, string>> = {
   failed: 'Not typed'
 }
 
+/** How much of the running line fits in the pill. The newest words stay. */
+export const HUD_PARTIAL_CHARS = 42
+
+export function partialLabel(text: string): string {
+  const trimmed = text.replace(/\s+/g, ' ').trim()
+  if (trimmed.length <= HUD_PARTIAL_CHARS) return trimmed
+  return trimmed.slice(trimmed.length - HUD_PARTIAL_CHARS).trimStart()
+}
+
 /** The words next to the meter. A failure shows its own sentence; every other state a fixed word. */
 export function viewLabel(view: DictationHudView): string {
   if (view.state === 'failed' && view.message) return view.message

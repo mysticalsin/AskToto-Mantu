@@ -13,6 +13,12 @@ describe('Brain consolidation copy says local time', () => {
     expect(text).toContain('The named 06:00 / 12:00 / 18:00 local-time index still runs.')
   })
 
+  it('does not claim indexed meetings before the list has loaded', () => {
+    expect(text).toContain('Checking saved meetings.')
+    expect(text).toContain('No meetings indexed yet.')
+    expect(text).not.toContain('Graphs and insights from your indexed meetings.')
+  })
+
   it('finds the Brain tab by "local time" and no longer by the old zone', () => {
     expect(searchSettingsTabs('local time').map((t) => t.id)).toContain('intelligence')
     expect(searchSettingsTabs('america/toronto')).toEqual([])

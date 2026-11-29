@@ -9,17 +9,16 @@
 import { cpus, totalmem } from 'node:os'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
-import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { parakeetOfflineConfig, PARAKEET_SAMPLE_RATE } from '../shared/parakeet-session'
 
-const SAMPLE_RATE = 16_000
+const SAMPLE_RATE = PARAKEET_SAMPLE_RATE
 const MAX_SAMPLES = SAMPLE_RATE * 30
 /** A chunk at or above this RMS holds audible sound, so an empty decode of it is suspect. */
 const AUDIBLE_RMS = 0.005
 /** Shorter chunks are not retried: too little audio for padding to change the outcome. */
 const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
 const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
-/** Silence appended to every window so the last word has trailing context. Head padding measured worse. */
-const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
 /**
  * Some windows that start mid-word decode to nothing even with padding (about 4% of live windows on read speech),
  * and removing the first 0.1 to 0.4 s brings the words back. Only a window this long that is audible and empty
@@ -28,15 +27,32 @@ const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
 const HEAD_TRIM_MIN_SAMPLES = Math.round(SAMPLE_RATE * 2.5)
 const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
 
-/** Decode threads: three quarters of the cores, at least 1 and at most 4, so capture and UI keep headroom. */
-export function parakeetThreadCount(cpuCount: number = cpus().length): number {
-  return asrThreadsForCpu(cpuCount)
-}
-
 function rmsOf(samples: Float32Array): number {
   let sum = 0
   for (const sample of samples) sum += sample * sample
   return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
+}
+
+/** Drop a quiet lead-in, keeping a short onset so the first consonant is not cut. */
+function dropLeadingQuiet(samples: Float32Array): Float32Array {
+  const hop = Math.round(SAMPLE_RATE * 0.02)
+  if (samples.length < hop * 2) return samples
+  let heard = -1
+  for (let i = 0; i + hop <= samples.length; i += hop) {
+    let sum = 0
+    for (let j = 0; j < hop; j++) {
+      const value = samples[i + j]
+      sum += value * value
+    }
+    if (Math.sqrt(sum / hop) >= AUDIBLE_RMS) {
+      heard = i
+      break
+    }
+  }
+  if (heard < 0) return samples
+  const start = Math.max(0, heard - Math.round(SAMPLE_RATE * 0.08))
+  if (start === 0 || samples.length - start < RETRY_MIN_SAMPLES) return samples
+  return samples.subarray(start)
 }
 
 interface ModelFiles {
@@ -55,6 +71,10 @@ type HostRequest =
       files: ModelFiles
       pcm: ArrayBuffer
       vocabulary?: string[]
+      /** A dictation or spoken command. It runs before queued meeting windows, never instead of the one already decoding. */
+      lane?: 'dictation'
+      /** A caption preview. One decode, no padding and no retry. The finished window still gets both. */
+      preview?: boolean
     }
 
 export interface ParakeetHostPort {
@@ -95,7 +115,37 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   let recognizerKey: string | null = null
   let correctorKey = ''
   let corrector: TermCorrector | null = null
-  let queue = Promise.resolve()
+  const waiting: Array<{ raw: unknown; lane: 'live' | 'dictation' }> = []
+  let pumping = false
+
+  function laneOf(raw: unknown): 'live' | 'dictation' {
+    if (!raw || typeof raw !== 'object') return 'live'
+    return (raw as { lane?: unknown }).lane === 'dictation' ? 'dictation' : 'live'
+  }
+
+  function enqueue(raw: unknown): void {
+    waiting.push({ raw, lane: laneOf(raw) })
+    void pump()
+  }
+
+  async function pump(): Promise<void> {
+    if (pumping) return
+    pumping = true
+    try {
+      while (waiting.length > 0) {
+        const dictation = waiting.findIndex((job) => job.lane === 'dictation')
+        const job = waiting.splice(dictation === -1 ? 0 : dictation, 1)[0]
+        try {
+          await handle(job.raw)
+        } catch {
+          // handle reports its own failure; one throw must not freeze the lane
+        }
+      }
+    } finally {
+      pumping = false
+      if (waiting.length > 0) void pump()
+    }
+  }
 
   function getTermCorrector(vocabulary: readonly string[]): TermCorrector {
     const key = vocabulary.join('\u0000')
@@ -117,18 +167,9 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       return recognizer
     }
     const native = addon()
-    recognizer = new native.OfflineRecognizer({
-      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-      modelConfig: {
-        transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
-        tokens: files.tokens,
-        numThreads: listeningAsrThreads(cpus().length, marketedRamGB(totalmem())),
-        provider: 'cpu',
-        modelType: 'nemo_transducer',
-        debug: 0
-      },
-      decodingMethod: 'greedy_search'
-    })
+    recognizer = new native.OfflineRecognizer(
+      parakeetOfflineConfig(files, listeningAsrThreads(cpus().length, marketedRamGB(totalmem())))
+    )
     recognizerKey = key
     return recognizer
   }
@@ -168,22 +209,25 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         return String(rec.getResult(stream)?.text ?? '').trim()
       }
       const level = rmsOf(samples)
-      const withTail = new Float32Array(samples.length + TAIL_PAD_SAMPLES)
-      withTail.set(samples)
-      let text = await decode(withTail)
-      if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
-        // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
-        const padded = new Float32Array(samples.length + RETRY_PAD_SAMPLES)
-        padded.set(samples)
-        text = await decode(padded)
-      }
-      if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
-        for (const seconds of HEAD_TRIMS_SEC) {
-          const trimmed = samples.subarray(Math.round(SAMPLE_RATE * seconds))
-          const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)
-          padded.set(trimmed)
+      const preview = (request as { preview?: unknown }).preview === true
+      let text: string
+      if (preview) {
+        text = await decode(samples)
+      } else {
+        const body = dropLeadingQuiet(samples)
+        text = await decode(body)
+        if (text === '' && level >= AUDIBLE_RMS && body.length >= RETRY_MIN_SAMPLES) {
+          // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
+          const padded = new Float32Array(body.length + RETRY_PAD_SAMPLES)
+          padded.set(body)
           text = await decode(padded)
-          if (text !== '') break
+        }
+        if (text === '' && level >= AUDIBLE_RMS && body.length >= HEAD_TRIM_MIN_SAMPLES) {
+          for (const seconds of HEAD_TRIMS_SEC) {
+            // Decode the trimmed audio itself. Added silence changed Spanish and German words.
+            text = await decode(body.subarray(Math.round(SAMPLE_RATE * seconds)))
+            if (text !== '') break
+          }
         }
       }
       const rawVocab = (request as Partial<{ vocabulary?: unknown }>).vocabulary
@@ -204,7 +248,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
 
   port.on('message', (event) => {
     const raw = event && typeof event === 'object' && 'data' in event ? (event as { data: unknown }).data : event
-    queue = queue.then(() => handle(raw), () => handle(raw))
+    enqueue(raw)
   })
   port.start?.()
 }

@@ -103,22 +103,45 @@ export function trayListenBase(listening: boolean): string {
   return listening ? 'Stop Listening' : 'Start Listening'
 }
 
-/** The tray menu's label for an Electron accelerator: Windows key names on win32, macOS modifier symbols
- *  elsewhere; an unbound shortcut ('') gives ''. */
+/** The tray menu's label for an Electron accelerator. Windows and Linux use the same words as Settings.
+ *  macOS uses modifier symbols with no separators. An unbound shortcut ('') gives ''. */
 export function formatTrayAccelerator(accelerator: string, platform: NodeJS.Platform): string {
   if (!accelerator) return ''
-  return platform === 'win32'
-    ? accelerator
-        .replace(/CommandOrControl|CmdOrCtrl|Control/g, 'Ctrl')
-        .replace(/Command|Meta|Super/g, 'Win')
-        .replace(/Return/g, 'Enter')
-    : accelerator
-        .replace(/CommandOrControl|CmdOrCtrl|Command|Meta/g, '⌘')
-        .replace(/Shift/g, '⇧')
-        .replace(/Alt/g, '⌥')
-        .replace(/Control/g, 'Ctrl')
-        .replace(/Return/g, '↵')
-        .replace(/\+/g, '')
+  if (platform === 'linux') {
+    return accelerator
+      .replace(/CommandOrControl/g, 'Ctrl')
+      .replace(/CmdOrCtrl/g, 'Ctrl')
+      .replace(/Command/g, 'Ctrl')
+      .replace(/Meta/g, 'Super')
+      .replace(/Super/g, 'Super')
+      .replace(/Control/g, 'Ctrl')
+      .replace(/Return/g, 'Enter')
+  }
+  if (platform === 'win32') {
+    return accelerator
+      .replace(/CommandOrControl|CmdOrCtrl|Control/g, 'Ctrl')
+      .replace(/Command|Meta|Super/g, 'Win')
+      .replace(/Return/g, 'Enter')
+  }
+  return accelerator
+    .replace(/CommandOrControl|CmdOrCtrl|Command|Meta/g, '⌘')
+    .replace(/Shift/g, '⇧')
+    .replace(/Alt/g, '⌥')
+    .replace(/Control/g, 'Ctrl')
+    .replace(/Return/g, '↵')
+    .replace(/\+/g, '')
+}
+
+/** Settings stays a plain menu title on macOS and Windows, where the accelerator is drawn by the OS. */
+export function traySettingsLabel(platform: NodeJS.Platform): string {
+  if (platform !== 'linux') return 'Settings…'
+  const keys = formatTrayAccelerator('CommandOrControl+,', platform)
+  return keys ? `Settings…  (${keys})` : 'Settings…'
+}
+
+/** Linux has no accelerator group for this menu item, so the shortcut is only in the label. */
+export function traySettingsAccelerator(platform: NodeJS.Platform): string | undefined {
+  return platform === 'linux' ? undefined : 'CommandOrControl+,'
 }
 
 export interface TraySize {

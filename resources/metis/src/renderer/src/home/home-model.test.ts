@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { CONV_A, CONV_B, CONV_C, syntheticSnapshot, USER_ASSISTANT } from './__fixtures__/home-snapshot'
-import { cueViews, endedSentence, homeSections, listKeyTarget, rowLabel, rowsInOrder } from './home-model'
+import {
+  cueViews,
+  endedSentence,
+  homeDetailPlaceholder,
+  homeSections,
+  listKeyTarget,
+  rowLabel,
+  rowsInOrder
+} from './home-model'
 
 const NOW = new Date(2026, 9, 25, 12, 0).getTime()
 
@@ -29,6 +37,11 @@ describe('Home view model (G51)', () => {
     expect(s.assistants.map((a) => a.assistantId)).toEqual([USER_ASSISTANT, 'sys-sales'])
     const only = homeSections(syntheticSnapshot(), { showArchived: false, assistantId: USER_ASSISTANT })
     expect(rowsInOrder(only).map((r) => r.id)).toEqual([CONV_B])
+  })
+
+  it('an empty conversation list does not ask for a pick', () => {
+    expect(homeDetailPlaceholder(false)).toBe('No conversation to read yet.')
+    expect(homeDetailPlaceholder(true)).toBe('Pick a conversation to read it here.')
   })
 
   it('names come from the assistant list; an unknown assistant reads as a neutral word, never a guess', () => {
@@ -65,11 +78,22 @@ describe('Home view model (G51)', () => {
     const live = cueViews({
       role: { assistantId: 'sys-sales', name: null },
       meeting: 'recording',
-      quiet: { mode: 'calls-and-screen-sharing', active: true }
+      quiet: { mode: 'calls-and-screen-sharing', active: true, share: 'sharing' }
     })
     expect(live.map((c) => c.text)).toEqual(['Role unknown', 'Recording', 'Quiet now'])
     expect(live.map((c) => c.tone)).toEqual(['neutral', 'live', 'quiet'])
-    expect(cueViews({ role: null, meeting: 'idle', quiet: { mode: 'always', active: false } })[0].text).toBe('No role')
+    expect(cueViews({ role: null, meeting: 'idle', quiet: { mode: 'always', active: false, share: 'unknown' } })[0].text).toBe(
+      'No role'
+    )
+    const unknownShare = cueViews({
+      role: null,
+      meeting: 'idle',
+      quiet: { mode: 'calls-and-screen-sharing', active: true, share: 'unknown' }
+    }).find((cue) => cue.key === 'quiet')
+    expect(unknownShare?.text).toBe("Can't see sharing")
+    expect(unknownShare?.label).toBe(
+      'Quiet mode is on. This computer cannot tell when a screen is being shared, so it stays on until that can be ruled out.'
+    )
     for (const cue of live) expect(cue.label).toMatch(/\.$/)
   })
 
@@ -86,7 +110,7 @@ describe('Home view model (G51)', () => {
 
   it('copy has no em dash', () => {
     const texts = [
-      ...cueViews({ role: null, meeting: 'recording', quiet: { mode: 'always', active: true } }).flatMap((c) => [
+      ...cueViews({ role: null, meeting: 'recording', quiet: { mode: 'always', active: true, share: 'unknown' } }).flatMap((c) => [
         c.text,
         c.label
       ]),

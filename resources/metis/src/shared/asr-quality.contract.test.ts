@@ -67,10 +67,11 @@ describe('ASR quality ship — languages, switch, echo, meaning', () => {
     expect(read('src/main/index.ts')).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
   })
 
-  it('documents actual packaged models and RAM-based fresh setup, not the development-only quality switch (MQA-311)', () => {
+  it('documents actual packaged models and a Parakeet fresh setup, not the development-only quality switch (MQA-311)', () => {
     const doc = read('docs/asr/QUALITY.md')
-    expect(doc).toMatch(/8 GiB or less[^\n]*Parakeet/i)
-    expect(doc).toMatch(/more than 8 GiB[^\n]*Whisper/i)
+    expect(doc).toMatch(/fits the machine/i)
+    expect(doc).toMatch(/8 GiB and above with at least 4 cores/i)
+    expect(doc).not.toMatch(/more than 8 GiB[^\n]*Whisper/i)
     expect(doc).toMatch(/existing[^\n]*preferences[^\n]*preserved/i)
     expect(doc).toMatch(/packaged[^\n]*live[^\n]*Whisper base/i)
     expect(doc).toMatch(/larger[^\n]*imported recordings only/i)

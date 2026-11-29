@@ -32,7 +32,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const TOLD_TTL_MS = 7 * DAY_MS
 const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
-const NOTICE = 'Métis is recording this call.'
+const NOTICE = TEAMS_NOTICE_TEXT
 const NOTICE_HTML =
   '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis"> ' + NOTICE
 const LOGO = fileURLToPath(new URL('../../build/teams-notice-logo.png', import.meta.url))

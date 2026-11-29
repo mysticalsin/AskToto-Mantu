@@ -25,6 +25,7 @@ import type { AnswerState } from '../state'
 import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
+import { historyFolderOpenedNote } from '../features/settings/meetings-folder'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { Markdown } from './Markdown'
 import { Chip, TextButton, Spinner } from './ui'
@@ -188,7 +189,7 @@ export const Review = memo(function Review({
   summaryOnly?: boolean
   /** Draft follow-up email from the locked follow-up Dust agent — null until Generate is clicked. */
   followupDraft?: AnswerState | null
-  onOpenFolder: () => void
+  onOpenFolder: () => void | Promise<void | string | null | undefined>
   onSave?: () => void
   /** Discard this meeting: deletes the saved file (main confirms; an empty meeting confirms here), then leaves. */
   onDiscard?: () => void
@@ -245,6 +246,7 @@ export const Review = memo(function Review({
   const [transcriptOpen, setTranscriptOpen] = useState(!!showTranscript)
   useEffect(() => setTranscriptOpen(!!showTranscript), [showTranscript])
   // Task MI-5 — confidential flag (excludes the meeting from published wiki surfaces), seeded from the `confidential` prop.
+  const [folderOpenedNote, setFolderOpenedNote] = useState<string | null>(null)
   const [confidentialFlag, setConfidentialFlag] = useState(!!confidential)
   const [confidentialBusy, setConfidentialBusy] = useState(false)
   // Q07 (D4-1): why the last change did not fully take, and the value a retry should aim for.
@@ -875,7 +877,7 @@ export const Review = memo(function Review({
       setOutlookDraftLocalError(
         outlook?.signedIn
           ? 'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail.'
-          : 'Connect Outlook in Settings → Calendar. Métis will not send mail.'
+          : 'Connect Outlook in Settings → Meetings. Métis will not send mail.'
       )
       return
     }
@@ -930,18 +932,29 @@ export const Review = memo(function Review({
         </div>
       )}
       {savedPath && !meetingMeta && (
-        <button
-          type="button"
-          aria-label="Open saved transcript folder"
-          onClick={onOpenFolder}
-          className="no-drag focus-ring flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-3 py-2 text-left text-[12px] hover:bg-[var(--color-success)]/16"
-        >
-          <FolderOpen size={14} className="text-[var(--color-success)]" />
-          <span className="flex-1 text-[color:var(--color-ink-2)]">
-            Saved to your meetings folder for Dust follow-up.
-          </span>
-          <span className="font-medium text-[var(--color-success)]">Open</span>
-        </button>
+        <>
+          <button
+            type="button"
+            aria-label="Open saved transcript folder"
+            onClick={() => {
+              void Promise.resolve(onOpenFolder()).then((result) => {
+                const opened = historyFolderOpenedNote(result)
+                if (opened) setFolderOpenedNote(opened)
+                else if (typeof result === 'string' && result) setFolderOpenedNote(null)
+              })
+            }}
+            className="no-drag focus-ring flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-3 py-2 text-left text-[12px] hover:bg-[var(--color-success)]/16"
+          >
+            <FolderOpen size={14} className="text-[var(--color-success)]" />
+            <span className="flex-1 text-[color:var(--color-ink-2)]">Saved to your meetings folder.</span>
+            <span className="font-medium text-[var(--color-success)]">Open</span>
+          </button>
+          {folderOpenedNote ? (
+            <p role="status" className="m-0 text-[11px] leading-snug text-[color:var(--color-ink-2)]">
+              {folderOpenedNote}
+            </p>
+          ) : null}
+        </>
       )}
 
       {/* Task MI-5 — confidential flag: excludes this meeting from every published wiki page (note
@@ -1371,7 +1384,7 @@ export const Review = memo(function Review({
                 ) : (
                   <TextButton
                     onClick={() =>
-                      setOutlookDraftLocalError('Connect Outlook in Settings → Calendar. Métis will not send mail.')
+                      setOutlookDraftLocalError('Connect Outlook in Settings → Meetings. Métis will not send mail.')
                     }
                   >
                     <Mail size={11} /> Connect Outlook

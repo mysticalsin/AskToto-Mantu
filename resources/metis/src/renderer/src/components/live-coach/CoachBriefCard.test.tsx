@@ -116,6 +116,33 @@ describe('CoachBriefCard', () => {
     expect(m.text()).not.toContain('They promised')
   })
 
+  it('omits news and does not invent a spotlight proof when none was stored', async () => {
+    const m = mountCard()
+    await press(m, 'Pre-call brief')
+    const text = m.text()
+    expect((READY as Extract<BriefResult, { kind: 'ready' }>).brief.news).toEqual([])
+    expect(text).not.toContain('Recent news')
+    expect(text).not.toContain('Spotlight')
+    expect(text).not.toContain('case study')
+    expect(text).not.toContain('Nothing was found')
+  })
+
+  it('shows a fetched headline with its source and date', async () => {
+    const withNews: BriefResult = {
+      kind: 'ready',
+      brief: {
+        ...(READY as Extract<BriefResult, { kind: 'ready' }>).brief,
+        news: [{ text: 'Acme opens Lyon office', source: 'Reuters', date: '2026-11-12' }]
+      }
+    }
+    const m = mountCard(withNews)
+    await press(m, 'Pre-call brief')
+    expect(m.text()).toContain('Recent news')
+    expect(m.text()).toContain('Acme opens Lyon office [Reuters, 2026-11-12]')
+    expect(m.text()).not.toContain('steps down')
+    expect(m.text()).not.toContain('Crunchbase')
+  })
+
   it('shows when the brief was last refreshed', async () => {
     const m = mountCard()
     await press(m, 'Pre-call brief')
@@ -152,10 +179,20 @@ describe('CoachBriefCard', () => {
     const empty = mountCard({ kind: 'empty' })
     await press(empty, 'Pre-call brief')
     expect(empty.text()).toContain('Nothing on file for this meeting yet.')
+    expect(empty.text()).not.toMatch(/Spotlight|headline|attendee/i)
     empty.unmount()
     const unavailable = mountCard({ kind: 'unavailable' })
     await press(unavailable, 'Pre-call brief')
     expect(unavailable.text()).toContain('The brief is not available right now.')
+  })
+
+  it('an empty brief says the meeting that is known and does not invent people or news', async () => {
+    const known = mountCard({ kind: 'empty', title: 'Acme weekly sync', startMs: REFRESHED, company: 'Acme Corp' })
+    await press(known, 'Pre-call brief')
+    expect(known.text()).toContain('Acme weekly sync')
+    expect(known.text()).toContain('Acme Corp')
+    expect(known.text()).toContain('Nothing else is on file.')
+    expect(known.text()).not.toMatch(/Dana|Spotlight|headline|attendee/i)
   })
 
   it('says it is unavailable when the page has no bridge', async () => {

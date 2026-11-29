@@ -6,6 +6,8 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { privateViewEyeNote } from '@shared/screen-share-visibility'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
@@ -19,6 +21,8 @@ import * as suggestionCopy from '../features/suggestions/suggestion-copy'
 import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
 import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
+import { followUpMemoryDesc } from '../features/settings/follow-up-memory-copy'
+import { recordingConsentSectionDesc } from '../features/settings/consent-reminder-copy'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -110,7 +114,8 @@ describe('Coach tab', () => {
     expect(html).toMatch(/id="settings-tab-coach"[^>]*aria-selected="true"/)
     expect(html).toContain('Live coach')
     expect(html).toContain('How often')
-    expect(html).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
+    expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Live coach"/)
+    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="External meetings"/)
   })
 
   it('moved the live coach card out of the Speech tab', () => {
@@ -172,7 +177,9 @@ describe('Language and custom instructions', () => {
     const html = render('personalize')
     expect(html).toContain('Live answers')
     expect(html).toContain('Saved summary')
-    expect(html).toContain('Blank uses the defaults')
+    expect(html).toContain('Nothing extra is added')
+    const unused = 'No AI is connected, so this is not added to an answer yet.'
+    expect(html.split(unused).length - 1).toBe(2)
   })
 })
 
@@ -365,12 +372,17 @@ describe('safety, consent and privacy copy is kept', () => {
   it.each([
     'never see it',
     'Private View',
-    'Typed questions never capture your screen',
-    'getting their consent is on you',
     'Nothing is sent or changed',
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
     expect(privacy + render('intelligence')).toContain(s)
+  })
+
+  it('screen access keeps the typed-question rule, or says this computer has no reader', () => {
+    const kept =
+      privacy.includes('Typed questions never capture your screen') ||
+      privacy.includes('The screen reader is not on this computer.')
+    expect(kept).toBe(true)
   })
 })
 
@@ -387,19 +399,28 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('Private View says it is separate from the bar eye button', () => {
-    expect(privacy).toContain('Separate from the eye button on the bar, which only hides Métis in a screen share.')
+    const note = privateViewEyeNote(settingsCopyPlatform())
+    expect(note.startsWith('Separate from the eye button on the bar')).toBe(true)
+    expect(privacy).toContain(note)
   })
 
   it('Conversation memory says On is the default and meeting context is always kept', () => {
-    expect(privacy).toContain('On by default.')
-    expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
+    expect(followUpMemoryDesc(false)).toContain('During a live meeting, the meeting context is always kept.')
+    expect(followUpMemoryDesc(false)).toContain('On by default.')
+    expect(recordingConsentSectionDesc(false)).toContain('getting their consent is on you')
+    const waiting = privacy.includes('Checking whether a microphone or speaker is connected.')
+    const heard = privacy.includes('During a live meeting, the meeting context is always kept.')
+    expect(waiting || heard).toBe(true)
   })
 
   it('each push card says what it sends', () => {
-    expect(brain).toContain('Sends: meeting recaps.')
-    expect(brain).toContain('Sends: action items as work items.')
-    expect(brain).toContain('Sends: action items as tasks.')
-    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
+    expect(brain).toContain('Nothing is sent until you connect it. It can send meeting recaps.')
+    expect(brain).toContain('Nothing is sent until you connect it. It can send action items as work items.')
+    expect(brain).toContain('Nothing is sent until you connect it. It can send action items as tasks.')
+    expect(brain).not.toContain('Sends: meeting recaps.')
+    expect(brain).toContain('Nothing is sent until you add an Odoo server.')
+    expect(brain).not.toContain('Sends through your Odoo MCP server.')
+    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(4)
   })
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {

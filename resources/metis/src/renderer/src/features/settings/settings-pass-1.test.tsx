@@ -62,6 +62,7 @@ describe('Modes prompt field', () => {
     const lastLine = DEFAULT_MODE_PROMPTS.sales.trim().split('\n').pop() ?? ''
     expect(lastLine.length).toBeGreaterThan(40)
     expect(html).toContain(lastLine)
+    expect(html).toContain('class="mode-instructions"')
     const field = html.match(/<textarea[^>]*>/)?.[0] ?? ''
     expect(field).not.toMatch(/\bh-44\b/)
     expect(field).not.toMatch(/resize-none/)
@@ -88,6 +89,15 @@ describe('Quit and Sign out', () => {
       expect(html, tab).not.toContain('Sign out of Métis')
       expect(html, tab).not.toMatch(/>\s*Quit\s*</)
     }
+  })
+})
+
+describe('Identity account', () => {
+  it('shows Dust sign-in and today\'s agenda on Identity', () => {
+    const html = renderTab('profile')
+    expect(html).toContain('Sign in to Dust')
+    expect(html).toContain('Today&#x27;s agenda')
+    expect(html).toContain('data-agent-status="searching"')
   })
 })
 

@@ -1,0 +1,70 @@
+name: Build & Test
+
+# GitHub Actions only reads workflows at the repository root. The app lives in resources/metis,
+# so this job runs the Linux quality gate there. pull_request includes the 2.20 integration base
+# as well as main, otherwise a PR onto that base never starts a check.
+on:
+  push:
+    branches:
+      - '**'
+    tags-ignore:
+      - 'v*'
+      - 'ffmpeg-sidecar-*'
+  pull_request:
+    branches: [main, master, metis-2.20.0-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality checks (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # ubuntu-latest has no CUDA toolkit. onnxruntime-node otherwise downloads a GPU
+      # package that returns 404 and fails npm ci. The CPU runtime still installs.
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+    defaults:
+      run:
+        working-directory: resources/metis
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+          cache-dependency-path: resources/metis/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check:bugs
+      - run: npm run build
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run complete test pipeline
+        id: complete_tests
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}.json
+        run: |
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test
+      - name: Audit declared skips from root report
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}.json
+        run: npm run check:skips -- "${{ env.METIS_CI_ROOT_REPORT }}"
+      - name: Architecture layering
+        if: ${{ !cancelled() && steps.complete_tests.outcome == 'success' }}
+        run: npm run check:layering
+      - name: Architecture ratchet
+        if: ${{ !cancelled() && steps.complete_tests.outcome == 'success' }}
+        run: npm run check:architecture
+      - name: Colour literals
+        if: ${{ !cancelled() && steps.complete_tests.outcome == 'success' }}
+        run: npm run check:colors

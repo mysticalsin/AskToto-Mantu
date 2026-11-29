@@ -11,6 +11,7 @@ import {
   quickActionUnavailableMessage,
   spotlightRefUnavailableMessage
 } from '@shared/quick-actions'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import type { QuickKind } from '../../components/QuickActions'
 import { buildFactCheckRequest } from '../../lib/fact-check-request'
 import {
@@ -27,6 +28,18 @@ import type { useAskController } from './useAskController'
 
 type AskHandle = ReturnType<typeof import('../../state').useAsk>
 type AskController = ReturnType<typeof useAskController>
+
+/** A screen route needs the on-device reader. Unknown stays allowed; off does not. */
+function screenRouteAllowed(
+  settings: { screenAsk?: boolean; ocrAvailable?: boolean | null } | null | undefined,
+  visionReady: boolean
+): boolean {
+  return Boolean((settings?.screenAsk ?? true) && visionReady && settings?.ocrAvailable !== false)
+}
+
+function blockedQuickAction(kind: QuickKind, readerOff: boolean): string {
+  return readerOff ? SCREEN_READER_ABSENT : quickActionUnavailableMessage(kind)
+}
 
 export interface QuickActionDeps {
   ask: AskHandle
@@ -52,16 +65,22 @@ export function useQuickActions(deps: QuickActionDeps) {
     requireProvider, askScreen, tryAdoptSpeculative, historyRef, copilotHistoryRef, pendingUserRef
   } = deps
   const factCheck = useCallback(() => {
-    if (!requireProvider()) return
     const claim = input.trim()
     const transcript = listen.text()
-    const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
+    if (settings?.ocrAvailable === false && !claim && !transcript.trim()) {
+      setView('answer')
+      setCollapsed(false)
+      ask.fail(SCREEN_READER_ABSENT, 'Fact-check')
+      return
+    }
+    if (!requireProvider()) return
+    const canUseScreen = screenRouteAllowed(settings, !!settings?.visionAvailable)
     const route = chooseQuickActionRoute({ kind: 'factcheck', input: claim, transcript, canUseScreen })
     setCaptureError(null)
     setView('answer')
     setCollapsed(false)
     if (route.transport === 'local-error') {
-      ask.fail(quickActionUnavailableMessage('factcheck'), 'Fact-check')
+      ask.fail(blockedQuickAction('factcheck', settings?.ocrAvailable === false), 'Fact-check')
       return
     }
     if (route.transport === 'screen') {
@@ -101,6 +120,7 @@ export function useQuickActions(deps: QuickActionDeps) {
     askScreen,
     settings?.screenAsk,
     settings?.visionAvailable,
+    settings?.ocrAvailable,
     requireProvider
   ])
   const answerNow = useCallback(() => {
@@ -113,16 +133,22 @@ export function useQuickActions(deps: QuickActionDeps) {
   const whatNext = useCallback(() => {
     // Gate on the suggest task: the dominant live-meeting route fires mode 'suggest', which Métis Local
     // serves. The rarer no-transcript text route fires mode 'answer' (cloud-only) and re-gates bare below.
-    if (!requireProvider('suggest')) return
     const typed = input.trim()
     const transcript = listen.text()
-    const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
+    if (settings?.ocrAvailable === false && !typed && !transcript.trim()) {
+      setView('answer')
+      setCollapsed(false)
+      ask.fail(SCREEN_READER_ABSENT, 'What to say next')
+      return
+    }
+    if (!requireProvider('suggest')) return
+    const canUseScreen = screenRouteAllowed(settings, !!settings?.visionAvailable)
     const route = chooseQuickActionRoute({ kind: 'whatnext', input: typed, transcript, canUseScreen })
     setView(route.target)
     setCollapsed(false)
     setCaptureError(null)
     if (route.transport === 'local-error') {
-      ask.fail(quickActionUnavailableMessage('whatnext'), 'What to say next')
+      ask.fail(blockedQuickAction('whatnext', settings?.ocrAvailable === false), 'What to say next')
       return
     }
     if (route.transport === 'screen') {
@@ -172,6 +198,7 @@ export function useQuickActions(deps: QuickActionDeps) {
     askScreen,
     settings?.screenAsk,
     settings?.visionAvailable,
+    settings?.ocrAvailable,
     requireProvider,
     tryAdoptSpeculative
   ])
@@ -229,10 +256,16 @@ export function useQuickActions(deps: QuickActionDeps) {
       if (kind === 'factcheck') factCheck()
       else if (kind === 'whatnext') whatNext()
       else if (kind === 'explain') {
-        if (!requireProvider()) return
         const typed = input.trim()
         const transcript = listen.text()
-        const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
+        if (settings?.ocrAvailable === false && !typed && !transcript.trim()) {
+          setView('answer')
+          setCollapsed(false)
+          ask.fail(SCREEN_READER_ABSENT, 'Explain')
+          return
+        }
+        if (!requireProvider()) return
+        const canUseScreen = screenRouteAllowed(settings, !!settings?.visionAvailable)
         const route = chooseQuickActionRoute({ kind, input: typed, transcript, canUseScreen })
         setCaptureError(null)
         if (route.transport === 'screen') {
@@ -271,8 +304,14 @@ export function useQuickActions(deps: QuickActionDeps) {
         // Fired mode is always 'summary' here: 'local-error' bails with no run, 'screen' routes through
         // askScreen (its own 'vision' gate), and the remaining branch below always calls
         // ask.run({ mode: 'summary' }) — so a local-summary-only setup must pass this gate too.
-        if (!requireProvider('summary')) return
         const transcript = listen.text()
+        if (settings?.ocrAvailable === false && !transcript.trim()) {
+          setView('answer')
+          setCollapsed(false)
+          ask.fail(SCREEN_READER_ABSENT, 'Summarize')
+          return
+        }
+        if (!requireProvider('summary')) return
         // Mirror askScreen's OWN requireProvider('vision') gate (providerReady || localVisionReady) —
         // not the broader settings.visionAvailable (any provider with a stored key, active or not).
         // Using the broader flag here could route to 'screen' and then dead-end into Settings via
@@ -281,9 +320,9 @@ export function useQuickActions(deps: QuickActionDeps) {
         // Mirror requireProvider('vision')'s readiness exactly: localVisionReady OR the default-on local
         // safety net (localFallbackReady). Without the latter, a zero-cloud user on Local AI fallback is
         // wrongly told it can't read the screen even though the on-device model can.
-        const canUseScreen = Boolean(
-          (settings?.screenAsk ?? true) &&
-            (settings?.providerReady || settings?.localVisionReady || settings?.localFallbackReady)
+        const canUseScreen = screenRouteAllowed(
+          settings,
+          !!(settings?.providerReady || settings?.localVisionReady || settings?.localFallbackReady)
         )
         // route.transport is the single source of truth for vision-vs-text — it already prioritizes the
         // screen over a merely-present transcript (see chooseQuickActionRoute); don't re-decide below.
@@ -292,7 +331,7 @@ export function useQuickActions(deps: QuickActionDeps) {
         setView('answer')
         setCollapsed(false)
         if (route.transport === 'local-error') {
-          ask.fail(quickActionUnavailableMessage('summarize'), 'Summarize')
+          ask.fail(blockedQuickAction('summarize', settings?.ocrAvailable === false), 'Summarize')
           return
         }
         if (route.transport === 'screen') {
@@ -340,8 +379,10 @@ export function useQuickActions(deps: QuickActionDeps) {
       listen.text,
       settings?.screenAsk,
       settings?.visionAvailable,
+      settings?.ocrAvailable,
       settings?.providerReady,
       settings?.localVisionReady,
+      settings?.localFallbackReady,
       settings?.hasKeys,
       settings?.dustWorkspaceId,
       settings?.providerModels,

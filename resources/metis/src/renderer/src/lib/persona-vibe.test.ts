@@ -1,11 +1,33 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
 import { CONVERSATION_MODES } from '@shared/ipc'
-import { ONBOARDING_PERSONAS, personaVibe } from './persona-vibe'
+import { ONBOARDING_MODE_CHOICES, ONBOARDING_PERSONAS, onboardingModeChoices, personaVibe } from './persona-vibe'
 
 describe('persona-vibe', () => {
   it('offers every built-in mode, so each role has a summary to demo', () => {
     expect(ONBOARDING_PERSONAS.map((p) => p.id).sort()).toEqual([...CONVERSATION_MODES].sort())
+  })
+
+  it('the show-up page offers all nine modes in bar order; an unknown saved id adds nothing', () => {
+    expect([...ONBOARDING_MODE_CHOICES]).toEqual([
+      'general',
+      'meeting',
+      'sales',
+      'cold-call',
+      'interview',
+      'recruiting',
+      'negotiation',
+      'presentation',
+      'support'
+    ])
+    expect(onboardingModeChoices('general').map((p) => p.id)).toEqual([...ONBOARDING_MODE_CHOICES])
+    expect(onboardingModeChoices('support').map((p) => p.id)).toEqual([...ONBOARDING_MODE_CHOICES])
+    expect(onboardingModeChoices('not-a-mode').map((p) => p.id)).toEqual([...ONBOARDING_MODE_CHOICES])
+    expect(new Set(onboardingModeChoices().map((p) => p.id))).toEqual(new Set(CONVERSATION_MODES))
+    const picker = readFileSync(join(__dirname, '../components/ModePicker.tsx'), 'utf8')
+    expect(picker).toContain('ONBOARDING_MODE_CHOICES.map')
   })
 
   it('every persona resolves to a real, non-empty label/vibe/changes line', () => {

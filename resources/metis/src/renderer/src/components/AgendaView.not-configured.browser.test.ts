@@ -13,7 +13,7 @@ const rendererSrc = resolve(__dirname, '..')
 const modulePath = (path: string): string => JSON.stringify(resolve(rendererSrc, path).replace(/\\/g, '/'))
 
 const READ_ONLY_DISCLOSURE = 'Read-only. Métis never changes your calendar.'
-const NOT_CONFIGURED = 'This needs your org\u2019s Microsoft sign-in configured first.'
+const NOT_CONFIGURED = 'Add your organization\u2019s IDs in Settings → Meetings first.'
 
 const HARNESS = `
 import { createElement } from 'react'
@@ -23,6 +23,7 @@ import { AgendaView } from ${modulePath('components/AgendaView.tsx')}
 
 const calls = { calendar: 0, signIn: 0 }
 window.toto = {
+  getSettings: async () => ({}),
   calendarToday: async () => {
     calls.calendar += 1
     return { ok: false, needsConsent: true }

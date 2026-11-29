@@ -22,8 +22,9 @@ describe('MQA-304 — one working licence activation surface', () => {
     expect(profile).toContain('<OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />')
     // G79: while the plan is still being checked the last confirmed tier is shown, never a blank Free.
     expect(source).toContain(
-      '<IdentitySection managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)} />'
+      'managedTier={checking ? (plan?.lastKnownTier ?? null) : (status?.tier ?? null)}'
     )
+    expect(source).toContain('managedAi={status ? status.configured : undefined}')
     expect(source).toContain('aria-label="Métis licence key"')
     const identity = readFileSync(join(__dirname, 'IdentitySection.tsx'), 'utf8')
     expect(identity).not.toMatch(/memberLicenseActivate|memberLicenseImportFile/)

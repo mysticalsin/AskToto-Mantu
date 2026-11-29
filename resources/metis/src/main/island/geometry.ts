@@ -501,15 +501,95 @@ export function slideWithinMargin(anchorY: number, height: number, workArea: Rec
 }
 
 /**
- * Exclusive onboarding stage: cover the display. Width/height are never smaller than the work
- * area (Tony live fail: 880×816 card at Y=39). `bounds.y = 0` is correct HERE — the stage owns
- * the display. After `onboardingDone`, hide/island also rest at `bounds.y` (the notch strip)
- * so the hardware island can hit them — never as an 880×816 card.
+ * Linux panel clearance. Electron's work-area top is the panel (y≈29 on this desktop) but a
+ * fullscreen `setBounds` is then parked on that line without shrinking, and the compositor grows
+ * the frame by a pixel or two. This inset keeps the bottom inside the work area after that growth,
+ * so the onboarding footer stays on screen.
+ */
+export const ONBOARDING_WORK_AREA_MARGIN_PX = 8
+
+/** Work area inset on every edge. The margin shrinks before it can invert a tiny area. */
+export function insetOnboardingWorkArea(workArea: Rect, margin = ONBOARDING_WORK_AREA_MARGIN_PX): Rect {
+  const mx = Math.min(Math.max(0, margin), Math.max(0, Math.floor((workArea.width - 1) / 2)))
+  const my = Math.min(Math.max(0, margin), Math.max(0, Math.floor((workArea.height - 1) / 2)))
+  return {
+    x: workArea.x + mx,
+    y: workArea.y + my,
+    width: Math.max(1, workArea.width - mx * 2),
+    height: Math.max(1, workArea.height - my * 2)
+  }
+}
+
+/**
+ * A frame taller than the work area (Linux: parked at the panel line, y≈29, with a fullscreen
+ * height) is shortened and moved so its bottom lies inside the work area. The top offset is the
+ * margin below the work-area top, so the frame is not left at y=29 with a height the compositor's
+ * extra pixels push off-screen.
+ */
+export function clampOnboardingToWorkArea(win: Rect, workArea: Rect, margin = ONBOARDING_WORK_AREA_MARGIN_PX): Rect {
+  const box = insetOnboardingWorkArea(workArea, margin)
+  const width = Math.min(Math.max(1, win.width), box.width)
+  const height = Math.min(Math.max(1, win.height), box.height)
+  return {
+    x: clampAxis(win.x, width, box.x, box.width),
+    y: clampAxis(win.y, height, box.y, box.height),
+    width,
+    height
+  }
+}
+
+/** Linux onboarding stage: the work area, inset so the panel line cannot shove the bottom off-screen. */
+export function linuxOnboardingBounds(workArea: Rect): Rect {
+  return clampOnboardingToWorkArea(workArea, workArea)
+}
+
+/** Whole frame inside the work area (edges included). */
+export function onboardingWithinWorkArea(win: Rect, workArea: Rect): boolean {
+  return (
+    win.width > 0 &&
+    win.height > 0 &&
+    win.x >= workArea.x &&
+    win.y >= workArea.y &&
+    win.x + win.width <= workArea.x + workArea.width &&
+    win.y + win.height <= workArea.y + workArea.height
+  )
+}
+
+/**
+ * Native onboarding frame has settled. macOS and Windows still require the exact stage.
+ * Linux accepts the compositor's pixel or two of slack when the frame is still the stage
+ * and its bottom is inside the work area — an exact match never lands, and retrying
+ * `setBounds` is what walks the frame off the screen.
+ */
+export function onboardingNativeBoundsCover(
+  actual: Rect,
+  stage: Rect,
+  workArea: Rect,
+  platform?: NodeJS.Platform
+): boolean {
+  if (platform !== 'linux') {
+    return actual.x === stage.x && actual.y === stage.y && actual.width === stage.width && actual.height === stage.height
+  }
+  return (
+    onboardingWithinWorkArea(actual, workArea) &&
+    actual.width >= stage.width - 4 &&
+    actual.height >= stage.height - 4
+  )
+}
+
+/**
+ * Exclusive onboarding stage.
+ * macOS (and an unspecified platform): cover the display. Width/height are never smaller than
+ * the work area (Tony live fail: 880×816 card at Y=39). `bounds.y = 0` is correct HERE — the
+ * stage owns the display. After `onboardingDone`, hide/island also rest at `bounds.y`.
+ * Windows: a centred window inside the work area (`windowsOnboardingBounds`).
+ * Linux: the work area inset by `ONBOARDING_WORK_AREA_MARGIN_PX`.
  */
 export { windowsOnboardingBounds }
 
 export function exclusiveOnboardingBounds(bounds: Rect, workArea: Rect, platform?: NodeJS.Platform): Rect {
   if (platform === 'win32') return windowsOnboardingBounds(workArea)
+  if (platform === 'linux') return linuxOnboardingBounds(workArea)
   return {
     x: bounds.x,
     y: bounds.y,

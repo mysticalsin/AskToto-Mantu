@@ -161,7 +161,7 @@ export function RoutinesListView({
   )
 }
 
-export function RoutinesSection(): JSX.Element {
+export function RoutinesSection({ onRunsChange }: { onRunsChange?: (runs: boolean) => void } = {}): JSX.Element {
   const api: RoutinesApi = window.toto.routines
   const confirm = useConfirm()
   const [state, setState] = useState<RoutinesListState>({ kind: 'loading' })
@@ -174,7 +174,10 @@ export function RoutinesSection(): JSX.Element {
     const result = await api.list()
     setNow(Date.now())
     setState(result.ok ? { kind: 'ready', routines: result.routines } : { kind: 'refused', reason: result.reason })
-  }, [api])
+    const runs =
+      result.ok && result.routines.some((view) => view.status === 'active' && view.pauseReasons.length === 0)
+    onRunsChange?.(runs)
+  }, [api, onRunsChange])
 
   useEffect(() => {
     void refresh()

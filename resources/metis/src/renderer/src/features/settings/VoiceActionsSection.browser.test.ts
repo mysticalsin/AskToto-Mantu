@@ -23,6 +23,12 @@ import { Shortcuts } from ${modulePath('features/settings/Shortcuts.tsx')}
 import { DEFAULT_SETTINGS, PublicSettingsSchema } from ${modulePath('../../shared/ipc.ts')}
 
 const config = window.__voiceConfig
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.enumerateDevices = () => Promise.resolve([
+    { kind: 'audioinput', deviceId: 'mic', label: 'Mic', groupId: 'g' },
+    { kind: 'audiooutput', deviceId: 'spk', label: 'Speaker', groupId: 'g' }
+  ])
+}
 const calls = []
 const record = (name, value) => (...args) => {
   calls.push({ name, args })
@@ -513,7 +519,7 @@ describe('Settings › Speech › Voice actions (V06)', () => {
     await row.waitFor()
     const text = (await row.textContent()) ?? ''
     expect(text).toContain('Voice actions')
-    expect(text).toContain('Change it in Settings › Speech.')
+    expect(text).toContain('Change it in Settings → Speech.')
     expect(await row.locator('input, button').count()).toBe(0)
   })
 })

@@ -92,6 +92,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         autosaveWarning={autosaveWarn}
         showTranscript={transcriptShown}
         youLabel={micSpeakerLabel(settings?.profile)}
+        audioSource={settings?.audioSource}
         onEnd={endReview}
       />
     ),
@@ -111,6 +112,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
       autosaveWarn,
       settings?.showLiveTranscript,
       settings?.profile,
+      settings?.audioSource,
       endReview,
       transcriptShown
     ]
@@ -150,12 +152,21 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         onSignInDust={onSignInDust}
         onGoDeeper={capturing ? undefined : goDeeper}
         captureAccel={captureAccel}
+        readerOff={settings?.ocrAvailable === false}
         askId={capturing ? undefined : ask.answer?.id}
         variant={rightEdgePresentation ? 'sidecar' : 'default'}
       />
     )
   }, [
-    capturing, captureError, ask.answer, retryAnswer, goDeeper, captureAccel, rightEdgePresentation, onSignInDust
+    capturing,
+    captureError,
+    ask.answer,
+    retryAnswer,
+    goDeeper,
+    captureAccel,
+    settings?.ocrAvailable,
+    rightEdgePresentation,
+    onSignInDust
   ])
   // Demo overrides (DEMO is a build/query-time constant, so these memos are inert in real sessions).
   const demoBody = useMemo(() => {

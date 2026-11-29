@@ -24,7 +24,10 @@ export interface SharedCapture {
 type Client = 'dictation' | 'voice'
 type Options = Parameters<DictationCaptureHost['configure']>[0]
 
-export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
+export function shareCaptureHost(
+  host: DictationCaptureHost,
+  options?: { localDictation?: () => boolean }
+): SharedCapture {
   const sinks: Record<Client, DictationCaptureSink | null> = { dictation: null, voice: null }
   const owners = new Map<string, Client>()
   const configured: Record<Client, Options> = {
@@ -91,7 +94,10 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       owners.set(turn.turnId, client)
       current = { turnId: turn.turnId, client }
       armedBy = null // the turn takes an early arm over
-      host.begin(turn)
+      // Hold to talk types the user's words. It never labels who spoke. A meeting transcript does that
+      // on its own path. Cloud dictation stays on the broker until a local hold-to-talk tool is installed.
+      const cloud = client === 'dictation' && options?.localDictation?.() !== true
+      host.begin(cloud ? { ...turn, cloud: true } : turn)
     },
     end(turn) {
       if (owners.get(turn.turnId) !== client) return

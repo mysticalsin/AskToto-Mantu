@@ -5,6 +5,9 @@ import { totoMembers } from '../../components/voice/use-bridge-state'
 import { ctl } from '../../ui/ctl'
 import {
   LIBRARY_COPY,
+  myWordsDesc,
+  myWordsEmpty,
+  historyLead,
   historyNotice,
   historyWhen,
   pasteAppsFromText,
@@ -41,7 +44,7 @@ const EMPTY_WORDS: DictionaryList = { status: 'unavailable', entries: [] }
 const EMPTY_HISTORY: DictationHistoryList = { status: 'unavailable', entries: [] }
 
 /** "My words": add, list and remove the terms Métis should spell your way. */
-export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
+export function MyWords({ disabled, noMic = false }: { disabled: boolean; noMic?: boolean }): JSX.Element {
   const [words, setWords] = useState<DictionaryList>(EMPTY_WORDS)
   const [text, setText] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
@@ -76,7 +79,7 @@ export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
       <label htmlFor="dictation-word" className="text-[13px] text-[color:var(--cl-foreground)]">
         {LIBRARY_COPY.wordsTitle}
       </label>
-      <span className={HINT}>{LIBRARY_COPY.wordsDesc}</span>
+      <span className={HINT}>{myWordsDesc(noMic)}</span>
       <div className="flex items-center gap-2">
         <input
           id="dictation-word"
@@ -85,7 +88,10 @@ export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
           disabled={disabled}
           maxLength={80}
           placeholder={LIBRARY_COPY.wordPlaceholder}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            setProblem(null)
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') add()
           }}
@@ -100,7 +106,7 @@ export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
         {problem}
       </span>
       {words.status === 'unavailable' && <span className={HINT}>{LIBRARY_COPY.wordsUnavailable}</span>}
-      {words.status === 'ok' && words.entries.length === 0 && <span className={HINT}>{LIBRARY_COPY.wordsEmpty}</span>}
+      {words.status === 'ok' && words.entries.length === 0 && <span className={HINT}>{myWordsEmpty(noMic)}</span>}
       {words.entries.length > 0 && (
         <ul className="flex flex-col gap-1" aria-label={LIBRARY_COPY.wordsTitle}>
           {words.entries.map((entry) => (
@@ -133,12 +139,14 @@ export function MyWords({ disabled }: { disabled: boolean }): JSX.Element {
 export function DictationHistory({
   remember,
   refreshKey,
-  disabled
+  disabled,
+  noMic = false
 }: {
   remember: boolean
   /** Changes when a dictation finishes, so a new entry appears without reopening Settings. */
   refreshKey: string
   disabled: boolean
+  noMic?: boolean
 }): JSX.Element {
   const [history, setHistory] = useState<DictationHistoryList>(EMPTY_HISTORY)
   const reload = useCallback(() => {
@@ -151,15 +159,16 @@ export function DictationHistory({
   }, [])
   useEffect(reload, [reload, remember, refreshKey])
 
-  const notice = historyNotice({ remember, status: history.status, count: history.entries.length })
+  const lead = historyLead({ noMic, status: history.status, count: history.entries.length })
+  const notice = historyNotice({ remember, status: history.status, count: history.entries.length, noMic })
   const now = Date.now()
   const copy = (text: string): void => void navigator.clipboard?.writeText(text).catch(() => undefined)
 
   return (
     <div className="flex flex-col gap-1.5 px-1 py-1" data-dictation-history>
       <div className="text-[13px] text-[color:var(--cl-foreground)]">{LIBRARY_COPY.historyTitle}</div>
-      <span className={HINT}>{LIBRARY_COPY.historyDesc}</span>
-      {notice && <span className={HINT}>{notice}</span>}
+      <span className={HINT}>{lead}</span>
+      {notice && notice !== lead ? <span className={HINT}>{notice}</span> : null}
       {history.entries.length > 0 && (
         <ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto" aria-label={LIBRARY_COPY.historyTitle}>
           {history.entries.map((entry) => (

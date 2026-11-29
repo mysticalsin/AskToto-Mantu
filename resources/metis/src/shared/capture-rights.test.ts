@@ -8,6 +8,9 @@ import {
   combineCaptureRows,
   deriveCaptureRights,
   macAtLeast,
+  withMicrophoneDevices,
+  withScreenReader,
+  withSpeakerDevices,
   type CaptureRightRow,
   type RightsInput
 } from './capture-rights'
@@ -193,7 +196,10 @@ describe('deriveCaptureRights on macOS', () => {
     expect(row('screen', 'permission')).toMatchObject({ fix: 'open-settings', buttonLabel: 'Open System Settings' })
     expect(row('meetingAudio', 'not-armed').hint).toContain('Stop Listening')
     expect(row('meetingAudio', 'not-armed')).toMatchObject({ fix: 'test' })
-    expect(row('screen', 'unavailable').hint).toContain('could not start capturing your screen')
+    expect(row('screen', 'unavailable')).toMatchObject({
+      statusText: 'Could not test',
+      hint: expect.stringContaining('could not start capturing your screen')
+    })
     const hints = new Set(
       (['permission', 'not-armed', 'unavailable'] as const).map((r) => row('meetingAudio', r).hint)
     )
@@ -350,5 +356,66 @@ describe('F9: app path helpers and pane fallbacks', () => {
     ])
     expect(captureRightPaneUrls('darwin', '12.6', 'screen')).toHaveLength(2)
     expect(captureRightPaneUrls('linux', '1', 'screen')).toEqual([])
+  })
+
+  it('Linux does not call the settings button System Settings', () => {
+    const rows = deriveCaptureRights(mac({ accessibility: 'denied' }, {}))
+    const linux = deriveCaptureRights({ ...mac({ accessibility: 'denied' }), platform: 'linux' })
+    expect(by(rows, 'accessibility').buttonLabel).toBe('Open System Settings')
+    expect(linux.some((row) => row.kind === 'accessibility')).toBe(false)
+    expect(linux.some((row) => row.buttonLabel === 'Open System Settings')).toBe(false)
+  })
+
+  it('does not call a microphone Ready when this computer never asks for permission', () => {
+    const linux = deriveCaptureRights({
+      platform: 'linux',
+      perms: { microphone: 'not-required', screenRecording: 'not-required' },
+      tests: {}
+    })
+    expect(by(linux, 'microphone').statusText).toBe('No permission needed')
+    expect(by(linux, 'microphone').statusText).not.toBe('Ready')
+    expect(withMicrophoneDevices(by(linux, 'microphone'), 0)).toMatchObject({
+      status: 'needs-ok',
+      statusText: 'No microphone',
+      hint: 'No microphone was found. Connect one and try again.',
+      buttonLabel: null
+    })
+    expect(withMicrophoneDevices(by(linux, 'microphone'), 0).statusText).not.toBe('No permission needed')
+    expect(withMicrophoneDevices(by(linux, 'microphone'), null).hint).toBeNull()
+    expect(withMicrophoneDevices(by(linux, 'microphone'), 1).hint).toBeNull()
+    const audio = by(linux, 'meetingAudio')
+    expect(withSpeakerDevices(audio, 0)).toMatchObject({
+      status: 'needs-ok',
+      statusText: 'No speaker',
+      hint: 'This computer has no speaker output, so meeting audio cannot be tested.',
+      buttonLabel: null
+    })
+    expect(withSpeakerDevices(audio, null)).toEqual(audio)
+    const screen = by(linux, 'screen')
+    expect(withScreenReader(screen, true)).toMatchObject({
+      status: 'needs-ok',
+      statusText: 'No screen reader',
+      hint: 'The screen reader is not on this computer, so the screen cannot be read.',
+      buttonLabel: null
+    })
+    expect(withScreenReader(screen, false)).toEqual(screen)
+  })
+
+  it('an unrun capture test says it has not been tested', () => {
+    const linux = deriveCaptureRights({
+      platform: 'linux',
+      perms: {
+        microphone: 'not-required',
+        screenRecording: 'not-required',
+        screenDiagnosis: diag('granted')
+      },
+      tests: {}
+    })
+    expect(by(linux, 'screen')).toMatchObject({ statusText: 'Not tested', fix: 'test', buttonLabel: 'Test screen' })
+    expect(by(linux, 'meetingAudio')).toMatchObject({
+      statusText: 'Not tested',
+      fix: 'test',
+      buttonLabel: 'Test meeting audio'
+    })
   })
 })

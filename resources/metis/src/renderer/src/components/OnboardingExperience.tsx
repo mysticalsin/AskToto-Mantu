@@ -44,11 +44,11 @@ import { OnboardingPersonaCard } from './OnboardingPersonaCard'
 import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
-import { isWindows } from '../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { onAppActive } from '../lib/permission-ask'
-import { ONBOARDING_PERSONAS, type OnboardingPersonaId } from '../lib/persona-vibe'
+import { ONBOARDING_PERSONAS, onboardingModeChoices, type OnboardingPersonaId } from '../lib/persona-vibe'
 import {
-  canContinueFromPersonalize, canMarkOnboardingDone,
+  canContinueFromPersonalize, canMarkOnboardingDone, onboardingBrainHome,
   operatorNameIsTyped,
   sceneAfterAppearance,
   sceneAfterCoach,
@@ -867,7 +867,7 @@ export function OnboardingExperience({
         set('asr', 'checking', 'Checking the installed package profile…')
       }
       await delay(450)
-      set('brain', 'ready', isWindows ? 'stays on this PC' : 'stays on this Mac')
+      set('brain', 'ready', onboardingBrainHome(settingsCopyPlatform()))
       await delay(450)
       const perms = await Promise.race([
         window.toto.getPermissions().catch(() => null),
@@ -1235,17 +1235,17 @@ export function OnboardingExperience({
                     )}
                     {r.state === 'action' && (
                       <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
-                        needed
+                        Needs setup
                       </span>
                     )}
                     {r.state === 'blocked' && (
                       <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
-                        blocked
+                        Blocked
                       </span>
                     )}
                     {r.state === 'restart' && (
                       <span className="mt-0.5 shrink-0 text-[11px] font-medium text-[color:var(--color-accent-2)]">
-                        restart
+                        Restart Métis
                       </span>
                     )}
                   </div>
@@ -1287,9 +1287,14 @@ export function OnboardingExperience({
                 </p>
               </div>
               <div className="onboard-persona-row">
-                {/* Act 4 persona cards: see ONBOARDING-FLOW.md "Component notes". */}
-                {ONBOARDING_PERSONAS.map((p) => (
-                  <OnboardingPersonaCard key={p.id} persona={p} selected={mode === p.id} onPick={() => pickMode(p.id)} />
+                {onboardingModeChoices(mode).map((p) => (
+                  <OnboardingPersonaCard
+                    key={p.id}
+                    persona={p}
+                    selected={mode === p.id}
+                    choice
+                    onPick={() => pickMode(p.id)}
+                  />
                 ))}
               </div>
               <div className="onboard-tell-stack flex flex-col items-center gap-4">

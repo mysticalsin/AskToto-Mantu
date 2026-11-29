@@ -37,7 +37,13 @@ function actualFallbackFunctions(globals: Record<string, unknown>): {
     `${declarations.join('\n')}\nglobalThis.result = { armCompletedOnboardingExitFallback, clearCompletedOnboardingExitFallback };`,
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }
   ).outputText
-  const context = vm.createContext({ setTimeout, clearTimeout, ...globals })
+  const context = vm.createContext({
+    setTimeout,
+    clearTimeout,
+    isMeetingListening: () => false,
+    speechCaptureGrants: { isArmed: () => false },
+    ...globals
+  })
   vm.runInContext(compiled, context, { timeout: 2_000 })
   return context.result as ReturnType<typeof actualFallbackFunctions>
 }

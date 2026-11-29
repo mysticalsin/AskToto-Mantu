@@ -19,9 +19,11 @@ import {
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 import { CLOUD_CAPTURE_WORKLET_SRC } from './cloud-capture-worklet-src'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { isWindows } from './keys'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
+import { withoutProvisionalCaptions, withoutSettledDraft, withoutUnstablePartialTail } from './listen-captions'
 import { evictOldest } from './bounded-map'
 import { journalCommittedLine, labelCommittedLine, retractCommittedLine } from './meeting-journal-seam'
 import { shouldUseBundledAsr } from './asr-offline'
@@ -100,8 +102,8 @@ import {
 import {
   admissionDeniedMessage,
   CLOUD_LANGUAGE_NEXT_START_MSG,
-  DROPPED_MSG,
   LOADING_DROPPED_MSG,
+  transcriptionBehindNote,
   MIC_LOST_MSG,
   MIC_RECOVERY_FAILED_MSG,
   OFFLINE_MSG,
@@ -132,7 +134,7 @@ import {
   type ListenSessionState
 } from './listen-phase-reducer'
 export type { AudioSource, ListenApi } from './listen-api-types'
-import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+import { dropSupersededPartials, feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 import { classifyTurn, type TurnTrigger } from './listen-question'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 export {
@@ -142,7 +144,7 @@ export {
   shouldProbeLanguageWindow
 } from './listen-language-probe'
 export { looksLikeNetworkError, noteAfterDecodedWindow } from './listen-notes'
-export { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+export { dropSupersededPartials, feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 export { isQuestion } from './listen-question'
 export { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 
@@ -552,6 +554,21 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
+  // A finished window that produced no line retires that speaker's draft. The draft is not saved, so
+  // leaving it on screen would show words the meeting record does not contain.
+  const retireUncommittedDraft = useCallback((speaker: Speaker, partial: boolean, committed: boolean): void => {
+    const next = withoutSettledDraft(linesRef.current, speaker, partial, committed)
+    if (next === linesRef.current) return
+    linesRef.current = next
+    setLines(next)
+  }, [])
+  const dropDraftsAtMeetingEnd = useCallback((): void => {
+    provisionalRef.current = null
+    const next = withoutProvisionalCaptions(linesRef.current)
+    if (next === linesRef.current) return
+    linesRef.current = next
+    setLines(next)
+  }, [])
   // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
   // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
   const attachSpeakerName = useCallback((t: number, name: string): void => {
@@ -570,6 +587,24 @@ export function useListen(
     linesRef.current = next
     setLines(next)
   }, [])
+  // A finished on-device window returns text before a cold embedding load. The name, or an echo drop,
+  // follows on the same upgrade Whisper already uses once the helper can answer.
+  const upgradeThemSpeaker = useCallback(
+    (audio: Float32Array, startedAt: number | undefined, epoch: number, committedAt: number): void => {
+      void window.toto
+        .speakerEmbed(audio.slice(), 'them', startedAt)
+        .then((res) => {
+          if (speakerEmbedResultIsStale(epoch, sessionEpochRef.current)) return
+          if (res?.echo) {
+            dropCommittedLine(committedAt)
+            return
+          }
+          if (res?.name) attachSpeakerName(committedAt, res.name)
+        })
+        .catch(() => {})
+    },
+    [attachSpeakerName, dropCommittedLine]
+  )
 
   // Add a transcribed line + fire the auto-answer hook. Shared by the Whisper worker and Parakeet paths.
   // `name` is the optional Speaker Intelligence label (main-side voice embedding on THEM windows) — the
@@ -601,6 +636,13 @@ export function useListen(
         corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
         // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
         if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
+        if (provisional) {
+          const side = speaker || 'you'
+          const hadDraft = linesRef.current.some(
+            (line) => line.provisional && line.speaker === side && line.text !== '…' && line.text.trim() !== ''
+          )
+          corrected = withoutUnstablePartialTail(corrected, hadDraft)
+        }
       }
       // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
       // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay
@@ -793,7 +835,10 @@ export function useListen(
       // weaker Whisper path is never entered mid-session). An empty string is genuine silence (phantom-filtered
       // in commitLine), never a failure.
       void feedParakeetWindow(
-        () => window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
+        () =>
+          job.partial
+            ? window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt, true)
+            : window.toto.parakeetFeed(job.audio, job.speaker, job.startedAt),
         PARAKEET_FEED_TIMEOUT_MS
       )
         .then((out) => {
@@ -812,7 +857,15 @@ export function useListen(
           const speakerName = typeof res === 'string' ? undefined : res.name
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
-          if (text !== '') commitLine(text, job.speaker, speakerName, !!job.partial)
+          if (text !== '') {
+            const committedAt = commitLine(text, job.speaker, speakerName, !!job.partial)
+            if (committedAt !== null && !job.partial && job.speaker === 'them' && !speakerName) {
+              upgradeThemSpeaker(job.audio, job.startedAt, jobEpoch, committedAt)
+            }
+            retireUncommittedDraft(job.speaker, !!job.partial, committedAt !== null)
+          } else {
+            retireUncommittedDraft(job.speaker, !!job.partial, false)
+          }
         })
         .finally(() => {
           if (sessionEpochRef.current !== jobEpoch) return // a replacement session owns busy/placeholder/queue
@@ -848,9 +901,14 @@ export function useListen(
                 fallBackToWhisper()
               }
             }
+            retireUncommittedDraft(job.speaker, !!job.partial, false)
           } else {
             parakeetEmptyRunRef.current = 0
-            commitLine(text, job.speaker, speakerName, !!job.partial)
+            const committedAt = commitLine(text, job.speaker, speakerName, !!job.partial)
+            if (committedAt !== null && !job.partial && job.speaker === 'them' && !speakerName) {
+              upgradeThemSpeaker(job.audio, job.startedAt, jobEpoch, committedAt)
+            }
+            retireUncommittedDraft(job.speaker, !!job.partial, committedAt !== null)
           }
         })
         .catch((err) => {
@@ -914,7 +972,7 @@ export function useListen(
     )
     // fallBackToWhisper (Apple path) and parakeetStalled are forward-declared below and omitted from deps:
     // pump → fallBackToWhisper → ensureWorker → pump is a cycle (TDZ at render). All are stable (created once).
-  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional])
+  }, [commitLine, probeLanguageWindow, beginProvisional, clearProvisional, retireUncommittedDraft, upgradeThemSpeaker])
 
   const ensureWorker = useCallback((): Worker => {
     if (workerRef.current) return workerRef.current
@@ -985,7 +1043,9 @@ export function useListen(
         const speakerStartedAt = pendingWhisperStartedAtRef.current
         pendingWhisperEmbedRef.current = null
         pendingWhisperStartedAtRef.current = undefined
-        const committedAt = commitLine(m.text || '', (m.speaker as Speaker) || 'you', undefined, !!m.partial)
+        const whisperSpeaker = (m.speaker as Speaker) || 'you'
+        const committedAt = commitLine(m.text || '', whisperSpeaker, undefined, !!m.partial)
+        retireUncommittedDraft(whisperSpeaker, !!m.partial, committedAt !== null)
         // Speaker Intelligence (1C.2) — fire-and-forget AFTER the line already committed: never blocks
         // the live decode, and a slow/failed round trip just leaves the line unlabeled (the pre-P2
         // outcome). Only for 'them' windows that actually produced a line — nothing to attach a name to
@@ -1035,7 +1095,7 @@ export function useListen(
         stopDrainRef.current = null
       }
       queue.current = []
-      provisionalRef.current = null // no decode is ever coming back to replace it now
+      dropDraftsAtMeetingEnd() // no decode is ever coming back to replace a draft now
       pendingWhisperEmbedRef.current = null
       pendingWhisperStartedAtRef.current = undefined
       themRunRef.current = '' // crash wipes the in-progress 'them' question turn (parity with stop()/start())
@@ -1053,7 +1113,7 @@ export function useListen(
     }
     workerRef.current = w
     return w
-  }, [pump])
+  }, [pump, retireUncommittedDraft, dropDraftsAtMeetingEnd])
 
   // Repeated local-engine failures switch the rest of this session to Whisper.
   const fallBackToWhisper = useCallback((): void => {
@@ -1181,18 +1241,24 @@ export function useListen(
         }
       }
       queue.current.push({ audio, speaker: sp, partial, startedAt })
+      // A preview is covered by the later window from that speaker. Drop it before it delays that line.
+      queue.current = dropSupersededPartials(queue.current)
       if (queue.current.length > MAX_QUEUE) {
-        const before = queue.current.length
-        // bound memory; drop oldest, but never the newest window of either speaker — see trimQueue.
-        queue.current = trimQueue(queue.current, MAX_QUEUE)
-        const dropped = before - queue.current.length
-        // Backpressure: transcription is falling behind capture, so audio windows are being lost (corrupts
-        // the recap). Logged rather than silently swallowed so it's diagnosable instead of an invisible gap.
-        console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
-        // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
-        // clobber a more specific note already showing (offline, device-lost, them-silent).
-        const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
-        setState((s) => (s.error == null ? { ...s, error: note } : s))
+        const before = queue.current
+        const finalsBefore = before.filter((job) => !job.partial).length
+        // Bound memory. Previews go first. The newest window of each speaker stays — see trimQueue.
+        queue.current = trimQueue(before, MAX_QUEUE)
+        const droppedFinals = finalsBefore - queue.current.filter((job) => !job.partial).length
+        if (droppedFinals > 0) {
+          // A finished window was lost, so the recap can have a gap. A dropped preview is not that gap.
+          console.warn(`[listen] audio backpressure: dropped ${droppedFinals} window(s) (queue > ${MAX_QUEUE})`)
+          // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
+          // clobber a more specific note already showing (offline, device-lost, them-silent).
+          const broker = brokerSpeechRef.current
+          const brokerAvailable = !!broker && broker.transport === 'broker-v1' && broker.engine === 'deepgram-nova3'
+          const note = readyNow() ? transcriptionBehindNote(brokerAvailable) : LOADING_DROPPED_MSG
+          setState((s) => (s.error == null ? { ...s, error: note } : s))
+        }
       }
       pump()
     },
@@ -1988,7 +2054,8 @@ export function useListen(
             source,
             micErrorName: micErrName,
             sysPermDenied: isSysPermDenied,
-            windows: isWindows
+            windows: isWindows,
+            platform: settingsCopyPlatform()
           })
           failAdmittedCapture(msg, {
             forceCloudStop: engineRef.current === 'cloud',
@@ -2007,7 +2074,8 @@ export function useListen(
         }
 
         // One side is live. Windows keeps the Mic only chip and sends no Copilot banner.
-        const { note, banner } = missingSideCapture(source, micCaptured, sysCaptured, isSysPermDenied, isWindows)
+        const sideHost = settingsCopyPlatform() === 'linux' ? 'linux' : isWindows
+        const { note, banner } = missingSideCapture(source, micCaptured, sysCaptured, isSysPermDenied, sideHost)
         const captureDegraded: CaptureDegraded | null = note
           ? { side: micCaptured ? 'them' : 'you', note, permission: micCaptured && isSysPermDenied }
           : null
@@ -2592,7 +2660,7 @@ export function useListen(
           clearNoSpeechWarning()
           disarmNetworkRetry()
           queue.current = [] // drop anything still undispatched once the bounded drain ends
-          clearProvisional()
+          dropDraftsAtMeetingEnd()
           pendingWhisperEmbedRef.current = null
           pendingWhisperStartedAtRef.current = undefined
           themRunRef.current = ''
@@ -2732,7 +2800,7 @@ export function useListen(
       }
       if (operation.pendingAcks.size === 0) beginDrain()
     },
-    [closeChannel, disarmNetworkRetry]
+    [closeChannel, disarmNetworkRetry, dropDraftsAtMeetingEnd]
   )
 
   useEffect(
@@ -2822,7 +2890,7 @@ export function useListen(
   // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it after first paint so Listen
   // finds ASR already running. No 4s delay, requestIdleCallback, or idle-unload of that hot worker.
   // Unknown must not guess: App's first render has settings=null, and guessing Whisper there used to
-  // load it before a <=8 GiB fresh profile resolved to Parakeet. Parakeet is intentionally cold until
+  // load it before a fresh profile resolved to Parakeet. Parakeet is intentionally cold until
   // capture starts: its isolated recognizer is a large native allocation, while start() already begins
   // capture before engine readiness and queues bounded worklet windows until pump() can consume them.
   //

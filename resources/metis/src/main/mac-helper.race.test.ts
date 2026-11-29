@@ -74,7 +74,7 @@ describe('extractScreenText stdio drain (close vs exit)', () => {
   it("negative control: closing after only half the JSON yields null (the race isn't masked)", async () => {
     const proc = fakeProc()
     spawnMock.spawn.mockReturnValue(proc)
-    const pending = extractScreenText('aW1n')
+    const pending = extractScreenText('aW1n-half')
     proc.stdout.emit('data', Buffer.from(OCR_JSON.slice(0, 40)))
     proc.emit('exit', 0, null)
     proc.emit('close', 0)

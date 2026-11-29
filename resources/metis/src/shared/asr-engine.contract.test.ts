@@ -209,15 +209,15 @@ describe('ASR engine fallback and fresh-setup contracts', () => {
     expect(IPC.asrAssetsEnsure).toBe('asr:assets-ensure')
   })
 
-  it('keeps Parakeet as the fresh default at every RAM class (Whisper only by explicit choice)', () => {
+  it('installs Parakeet on a machine that can keep up and Whisper on a smaller one', () => {
     const { asrEngine: _omit, ...legacy } = DEFAULT_SETTINGS
     expect(SettingsSchema.parse(legacy).asrEngine).toBe('parakeet')
-    expect(SettingsSchema.parse({ ...legacy, asrEngine: preferredFreshAsrEngine(8 * 1024 ** 3) }).asrEngine).toBe(
+    expect(SettingsSchema.parse({ ...legacy, asrEngine: preferredFreshAsrEngine(8 * 1024 ** 3, 4) }).asrEngine).toBe(
       'parakeet'
     )
-    expect(SettingsSchema.parse({ ...legacy, asrEngine: preferredFreshAsrEngine(16 * 1024 ** 3) }).asrEngine).toBe(
-      'parakeet'
+    expect(SettingsSchema.parse({ ...legacy, asrEngine: preferredFreshAsrEngine(4 * 1024 ** 3, 8) }).asrEngine).toBe(
+      'whisper'
     )
-    // Settings.speech-models.test.tsx renders the real Speech UI and checks both device classes.
+    // Settings.speech-models.test.tsx renders the real Speech UI and checks the install sentence.
   })
 })

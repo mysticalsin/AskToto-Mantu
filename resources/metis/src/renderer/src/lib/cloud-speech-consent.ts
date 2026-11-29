@@ -188,7 +188,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
       settings?: StartSettings
     ): boolean => {
       if (transport === 'refused') {
-        onNotice('Cloud speech settings are invalid. Review the Audio settings before starting Listen.')
+        onNotice('Cloud speech settings are invalid. Review Speech in Settings before starting Listen.')
         return false
       }
       if (consent && transport !== 'broker-v1') {

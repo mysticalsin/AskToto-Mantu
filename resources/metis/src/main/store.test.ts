@@ -634,7 +634,7 @@ describe('store', () => {
     expect(readPersisted(settingsFile)).toEqual({ onboardingDone: true, onboardingDoneAt: 123 })
   })
 
-  describe('RAM-aware fresh ASR default', () => {
+  describe('fresh ASR default', () => {
     it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
       const settingsFile = join(userData, 'settings.json')
 
@@ -653,6 +653,21 @@ describe('store', () => {
 
       expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    })
+
+    it('installs Whisper for a fresh machine under 8 GiB and keeps that choice', () => {
+      hardware.totalmem.mockReturnValue(4 * 1024 ** 3)
+      resetAsrHardwarePreferenceForTests()
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe('whisper')
+      const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 5 })
+      expect(completed.asrEngine).toBe('whisper')
+      expect(readPersisted(join(userData, 'settings.json'))).toMatchObject({
+        asrEngine: 'whisper',
+        onboardingDone: true,
+        onboardingDoneAt: 5
+      })
     })
 
     it.each(['parakeet', 'whisper', 'apple'] as const)('keeps an explicit %s choice', (asrEngine) => {

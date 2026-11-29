@@ -9,6 +9,7 @@
 import type { IpcMain, IpcMainInvokeEvent, OpenDialogOptions } from 'electron'
 import { IPC, type PublicSettings } from '@shared/ipc'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
+import { graphOpenRefusal, MEETINGS_FOLDER_SIGN_IN } from '@shared/meetings-folder-open'
 import { getLockedKeys, getSettings, setSettings } from '../store'
 import { readEvalMetrics, aggregateMetrics } from '../metrics'
 import { RESPONSIVENESS_IPC } from '@shared/responsiveness-ipc'
@@ -23,6 +24,7 @@ import {
 import { parseRecapMarkdown, resolveMeetingsFolder } from '../transcripts'
 import { graphifyStatus, buildGraph, relatedNotes, graphHtml } from '../graphify'
 import { wikiDir } from '../brain/publish'
+import { openPathWithDeadline } from './open-path-deadline'
 import { probeFolderWritable } from '../infra/storage/folder-writable'
 import { checkTeamFolder, teamFolderRefusal } from '../infra/storage/team-folder-check'
 
@@ -124,10 +126,11 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.graphifyOpenGraph, async (e) => {
     assertMainWindow(e)
-    if (!requireAuth()) return ''
+    if (!requireAuth()) return graphOpenRefusal(MEETINGS_FOLDER_SIGN_IN)
     const html = graphHtml()
     if (!html) return ''
-    await openPath(html)
+    const failed = await openPathWithDeadline(openPath, html)
+    if (failed) return `open-failed:${failed}`
     return html
   })
 
@@ -162,7 +165,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     if (!requireAuth()) return publicSettings() // adds a folder to the brain's ingestion set — gate it like every other settings write
     const openDialogOpts: Electron.OpenDialogOptions = {
       properties: ['openDirectory'],
-      message: "Choose a shared folder whose transcripts feed this brain (e.g. a teammate's meetings folder)"
+      message: "Choose a folder of someone else's meetings. Your own meetings stay where they are."
     }
     const r = await showOpenDialog(openDialogOpts)
     if (!r.canceled && r.filePaths[0]) {
@@ -193,7 +196,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.openPath, (e) => {
     assertMainWindow(e)
-    return requireAuth() ? openPath(resolveMeetingsFolder(getSettings())) : ''
+    if (!requireAuth()) return MEETINGS_FOLDER_SIGN_IN
+    return openPathWithDeadline(openPath, resolveMeetingsFolder(getSettings()))
   })
 
   // "Open brain folder for Claude" (the handshake): reveal the published wiki — a plaintext, self-describing
@@ -206,7 +210,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     const s = getSettings()
     const dir = wikiDir(s)
     if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: dir }
-    await openPath(dir)
+    const failed = await openPathWithDeadline(openPath, dir)
+    if (failed) return { ok: false, path: dir, error: failed }
     return { ok: true, path: dir }
   })
 }

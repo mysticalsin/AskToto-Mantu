@@ -43,12 +43,23 @@ export function UpcomingSection({
 }): JSX.Element {
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const [needsIds, setNeedsIds] = useState(false)
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
     const settings = await window.toto.getSettings().catch(() => null)
     if (settings?.microsoftAuth === 'skipped') {
+      setNeedsIds(false)
       setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
+      setLoading(false)
+      return
+    }
+    const auth =
+      typeof window.toto.authStatus === 'function' ? await window.toto.authStatus().catch(() => null) : null
+    const idsFirst = !!auth && auth.configured === false && auth.signedIn !== true
+    setNeedsIds(idsFirst)
+    if (idsFirst) {
+      setRes({ ok: false })
       setLoading(false)
       return
     }
@@ -72,7 +83,10 @@ export function UpcomingSection({
   return (
     <div className="mb-1.5">
       <div className="mb-1 flex items-center justify-between px-1">
-        <div className="cl-eyebrow flex items-center gap-1.5 text-[color:var(--color-ink-3)]">
+        <div
+          className="cl-eyebrow flex items-center gap-1.5 text-[color:var(--color-ink-3)]"
+          style={{ textTransform: 'none', letterSpacing: '0' }}
+        >
           {loading ? <InlineOrb kind="searching" /> : <RefreshCw size={10} />}
           Upcoming
         </div>
@@ -96,7 +110,11 @@ export function UpcomingSection({
           className="no-drag focus-ring flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
         >
           <Calendar size={13} className="shrink-0 text-[color:var(--color-ink-3)]" />
-          <span className="text-[12px] text-[color:var(--color-ink-2)]">Connect your calendar</span>
+          <span className="text-[12px] text-[color:var(--color-ink-2)]">
+            {needsIds
+              ? 'Add your organization’s IDs in Settings → Meetings first.'
+              : 'Connect your calendar in Settings → Meetings'}
+          </span>
         </button>
       ) : events.length === 0 && !loading ? (
         <div className="px-2 py-1 text-[12px] text-[color:var(--color-ink-3)]">

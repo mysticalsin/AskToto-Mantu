@@ -20,7 +20,7 @@
  */
 import { Suspense, lazy, useEffect, useId, useRef, useState, type RefObject } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
-import { CONVERSATION_MODES, BUILTIN_MODE_LABELS, type BuiltinMode } from '@shared/ipc'
+import { type BuiltinMode } from '@shared/ipc'
 import type { AnswerState } from '../state'
 import { Bar } from './Bar'
 import { QuickActions } from './QuickActions'
@@ -269,7 +269,6 @@ function DemoRecapCard({ mode }: { mode: string }): JSX.Element {
 
 export function OnboardingDemoScene({
   mode,
-  onSetMode,
   onContinue,
   onPlayVideo: playOptionalVideo,
   part = 0
@@ -360,26 +359,8 @@ export function OnboardingDemoScene({
           Step {beat + 1} of {DEMO_STAGE_VIDEOS.length}: {DEMO_STAGE_LABELS[frame.stage]}. {status}
         </p>
         <p className="m-0 max-w-[880px] text-center text-[12px] text-[color:var(--color-ink-2)]">
-          Scripted example. No recording or desktop actions.
+          Scripted example. No recording or desktop actions. The role is chosen on How should Métis show up.
         </p>
-        <div role="group" aria-label="Example role" className="flex max-w-[880px] flex-wrap justify-center gap-1.5">
-          {CONVERSATION_MODES.map((id) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSetMode(id)}
-              aria-pressed={mode === id}
-              className={
-                'onboard-role-chip no-drag focus-ring rounded-full px-3 py-1.5 text-[11px] font-semibold ' +
-                (mode === id
-                  ? 'bg-[#f4f4f5] text-[#09090b]'
-                  : 'bg-white/10 text-[color:var(--color-ink-2)] hover:bg-white/16')
-              }
-            >
-              {BUILTIN_MODE_LABELS[id]}
-            </button>
-          ))}
-        </div>
 
         {/* Illustrative only: the real Bar and QuickActions run with no-op handlers, so the whole preview is
       inert (no focus, no pointer, hidden from assistive tech). Playback and Continue stay outside it.

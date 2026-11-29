@@ -1,6 +1,10 @@
 import { cloneElement, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../components/CaptureRightRow', () => ({
+  useAudioDeviceCounts: () => ({ input: 1, output: 0 })
+}))
 import type { PublicSettings } from '@shared/ipc'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { VoiceActionsSection } from './VoiceActionsSection'

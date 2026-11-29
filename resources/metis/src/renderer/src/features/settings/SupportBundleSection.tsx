@@ -2,14 +2,26 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, ExternalLink, RefreshCw } from 'lucide-react'
 import type { DiagnosticsPreviewResult } from '@shared/export-types'
 import type { DiagnosticsExportResult, UpdateCheckResult } from '@shared/ipc'
-import { UPDATE_DEFERRED_COPY, UPDATE_QUARANTINE_COPY, type UpdateLifecycleState } from '@shared/update-lifecycle'
+import {
+  UPDATE_DEFERRED_COPY,
+  UPDATE_NO_FEED_COPY,
+  UPDATE_QUARANTINE_COPY,
+  type UpdateLifecycleState
+} from '@shared/update-lifecycle'
 import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
 import { followLifecycle, updateRowView } from './update-row-view'
 import { TextButton } from '../../components/ui'
 import { Section } from '../../ui/Section'
 import { AgentStatus } from '../../components/AgentStatus'
 
-/** Settings → About → Diagnostics. Nothing in this app uploads anywhere (zero telemetry, crash upload
+function readableBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${Math.round(kb)} KB`
+  return `${(kb / 1024).toFixed(1)} MB`
+}
+
+/** Settings → Privacy → Diagnostics. Nothing in this app uploads anywhere (zero telemetry, crash upload
  *  off), so when support needs the log trail the user exports it themselves: main + audit logs, crash
  *  dumps and the boot sentinel into a folder they choose — never meetings, the brain, or settings. */
 export function SupportBundleSection(): JSX.Element {
@@ -46,13 +58,17 @@ export function SupportBundleSection(): JSX.Element {
         {preview?.ok && (
           <div className="flex w-full flex-col gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
             <span>
-              {preview.files.length} files, {preview.totalBytes.toLocaleString()} bytes, {preview.totalRedactions}{' '}
-              values redacted. Nothing is uploaded; you choose where the folder is saved.
+              {preview.files.length} files, {readableBytes(preview.totalBytes)}.
+              {preview.totalRedactions === 0
+                ? ' Nothing was redacted.'
+                : ` ${preview.totalRedactions} values redacted.`}{' '}
+              Nothing is uploaded; you choose where the folder is saved.
             </span>
             {preview.files.map((file) => (
               <details key={file.name}>
                 <summary>
-                  {file.name} · {file.bytes.toLocaleString()} bytes · {file.redactions.total} redacted
+                  {file.name} · {readableBytes(file.bytes)}
+                  {file.redactions.total === 0 ? '' : ` · ${file.redactions.total} redacted`}
                 </summary>
                 <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all text-[11px]">
                   {file.text}
@@ -144,6 +160,7 @@ export function UpdatesSection(): JSX.Element {
 
   const view = updateRowView(lifecycle, result, refused)
   const showError = view.primary === 'download' || view.primary === 'none'
+  const noFeed = result?.ok === false && result.error === UPDATE_NO_FEED_COPY
 
   return (
     <Section title="Updates" desc="Métis only offers tested releases." notice="safety" icon={RefreshCw}>
@@ -221,10 +238,26 @@ export function UpdatesSection(): JSX.Element {
             You&apos;re on the latest version.
           </span>
         )}
-        {result && !result.ok && <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>}
-        <TextButton onClick={check} disabled={checking}>
-          {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
-        </TextButton>
+        {result && !result.ok && (
+          <span
+            className={
+              noFeed
+                ? 'text-[12px] text-[color:var(--cl-muted-foreground)]'
+                : 'text-[12px] text-[var(--color-danger)]'
+            }
+          >
+            {result.error}
+          </span>
+        )}
+        {noFeed ? null : (
+          <TextButton onClick={check} disabled={checking}>
+            {checking ? (
+              <AgentStatus kind="searching" size="inline" caption="Checking for an update." />
+            ) : (
+              'Check for updates'
+            )}
+          </TextButton>
+        )}
       </div>
     </Section>
   )

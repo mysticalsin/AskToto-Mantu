@@ -74,7 +74,7 @@ export const HISTORY_DESIGN_STATES = Object.freeze([
     id: 'slow',
     title: 'Source slow past 2 s: degraded banner, no spinner, no claim of an empty list',
     list: 'pending',
-    roles: [{ role: 'status', text: 'OneDrive is slow to answer' }],
+    roles: [{ role: 'status', text: 'is slow to answer' }],
     keyboard: []
   },
   {
@@ -82,7 +82,7 @@ export const HISTORY_DESIGN_STATES = Object.freeze([
     title: 'Search slow past 2 s: degraded banner over the rows already shown',
     list: 'rows',
     search: 'pending',
-    roles: [{ role: 'status', text: 'OneDrive is slow to answer' }],
+    roles: [{ role: 'status', text: 'is slow to answer' }],
     keyboard: []
   },
   {
@@ -107,7 +107,7 @@ export const HISTORY_DESIGN_STATES = Object.freeze([
     title: "Row 'In OneDrive, not downloaded' with its explicit Download action",
     list: 'rows+notDownloaded',
     roles: [
-      { role: 'img', name: 'In OneDrive, not downloaded' },
+      { role: 'img', name: 'not downloaded' },
       { role: 'button', name: DOWNLOAD_ACTION }
     ],
     keyboard: [DOWNLOAD_ACTION]

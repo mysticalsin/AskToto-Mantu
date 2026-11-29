@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
 import sharp from 'sharp'
 import { createServer, type ViteDevServer } from 'vite'
@@ -12,7 +13,7 @@ import tailwindcss from '@tailwindcss/vite'
  * privacy line, the meeting-audio card split its status off the hint, and on-device speech
  * ellipsized. Proved at 1280x720, the size the onboarding fit suite already treats as the window.
  */
-const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
+const SHOTS = join(tmpdir(), 'onboarding-setup-visual', 'screenshots')
 const VIEW = { width: 1280, height: 720 }
 const PLATES = [
   'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
@@ -298,6 +299,17 @@ function speechProblems(): string[] {
     const card = el.closest('[data-row]')
     if (card && el.getBoundingClientRect().right > card.getBoundingClientRect().right + 1) {
       problems.push(`overflows the card ${text.slice(0, 32)}`)
+    }
+    const badge = card?.lastElementChild
+    if (badge && badge !== el) {
+      const statusBox = el.getBoundingClientRect()
+      const badgeBox = badge.getBoundingClientRect()
+      const crosses =
+        statusBox.right > badgeBox.left + 1 &&
+        statusBox.left < badgeBox.right - 1 &&
+        statusBox.top < badgeBox.bottom - 1 &&
+        statusBox.bottom > badgeBox.top + 1
+      if (crosses) problems.push(`runs under the badge ${text.slice(0, 32)}`)
     }
   }
   const short = nodes.find((el) => (el.textContent || '').trim() === 'ready')

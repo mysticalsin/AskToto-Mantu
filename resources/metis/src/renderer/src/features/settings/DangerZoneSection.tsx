@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertCircle, RotateCcw, Trash2 } from 'lucide-react'
 import type { PreservedBrainIndexCopy, PublicSettings } from '@shared/ipc'
 import type { RecallDeleteAllOutcome, RecallDeleteAllRun } from '@shared/contracts/recall-delete-all'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { Section } from '../../ui/Section'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
 import { useConfirm, type ConfirmFn } from '../../ui/confirm-context'
+import { deleteAllMeetingsDialog } from '@shared/recall-delete-all-dialog'
 import { retentionDeleteConfirmation, retentionDeleteUnknownConfirmation } from './settings-confirmations'
 
 const RETENTION_OPTIONS: { days: number; label: string }[] = [
@@ -15,6 +17,19 @@ const RETENTION_OPTIONS: { days: number; label: string }[] = [
   { days: 180, label: '180 days' },
   { days: 365, label: '1 year' }
 ]
+
+/** The off choice. An empty list does not say meetings are kept forever. */
+export function retentionZeroLabel(savedMeetings?: number | null): string {
+  if (savedMeetings === null) return 'Checking whether any meeting is saved.'
+  if (savedMeetings === 0) return 'Off. There is no saved meeting yet.'
+  return 'Keep forever (default)'
+}
+
+/** The field name. An empty list does not talk about meetings that are not saved. */
+export function retentionFieldLabel(savedMeetings?: number | null): string {
+  if (savedMeetings === 0 || savedMeetings === null) return 'Auto-delete'
+  return 'Auto-delete meetings older than'
+}
 
 /** The label for a window: one of the five by name, any other value main can enforce by its day count. */
 export function retentionLabel(days: number): string {
@@ -47,6 +62,29 @@ export async function confirmRetentionChange(
   return askToConfirm(retentionDeleteConfirmation(counted.expired, label))
 }
 
+const RECORDINGS_CAPTURE_OTHERS =
+  "Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
+
+/** The delete-meetings line. An empty list does not say meetings are removed. */
+export function deleteMeetingsDesc(savedMeetings?: number | null): string {
+  if (savedMeetings === null) return 'Checking whether any meeting is saved.'
+  if (savedMeetings === 0) return 'There is no saved meeting to delete.'
+  return 'Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.'
+}
+
+/** The danger-zone notice. With no audio, it does not say a recording is capturing anyone. */
+export function dangerZoneNotice(noAudio: boolean | null, savedMeetings?: number | null): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
+  if (noAudio && savedMeetings === null) return 'Checking whether any meeting is saved.'
+  if (noAudio && savedMeetings === 0) {
+    return 'No microphone or speaker was found, so this computer has no new recording. There is no saved meeting for these controls to erase.'
+  }
+  if (noAudio) {
+    return 'No microphone or speaker was found, so this computer has no new recording. These controls still erase meetings, notes, and the knowledge graph already stored on this device.'
+  }
+  return RECORDINGS_CAPTURE_OTHERS
+}
+
 /** What delete-all left alone: files in the folder that are not Métis meetings. */
 export function skippedFilesNote(count: number): string {
   return `${count} file${count === 1 ? '' : 's'} that aren't Métis meetings ${count === 1 ? 'was' : 'were'} left in place.`
@@ -65,10 +103,13 @@ function formatPreservedIndexSize(bytes: number): string {
  *  Settings that lets that be bounded or fully erased on demand, not just left to manual per-file cleanup. */
 export function DangerZoneSection({
   settings,
-  patch
+  patch,
+  savedMeetings = null
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
+  /** Known meeting count. Zero drops the claim that meetings are already stored. */
+  savedMeetings?: number | null
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<RecallDeleteAllOutcome | null>(null)
@@ -77,6 +118,9 @@ export function DangerZoneSection({
   const [preservedMsg, setPreservedMsg] = useState<string | null>(null)
   const [preservedCopies, setPreservedCopies] = useState<PreservedBrainIndexCopy[]>([])
   const askToConfirm = useConfirm()
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
   // A shorter window deletes saved meetings at the next sweep: say how many and ask first. Cancel leaves the
   // controlled select on the current window.
   const changeRetention = async (days: number): Promise<void> => {
@@ -152,32 +196,34 @@ export function DangerZoneSection({
   return (
     <Section
       title="Danger zone"
-      desc="Meeting recordings capture other people's speech too, not just yours, so these controls bound or fully erase what's stored on this device."
+      desc={dangerZoneNotice(noAudio, savedMeetings)}
       notice="data-loss"
       icon={AlertCircle}
     >
       <label className="mb-1 flex items-center gap-2 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-        Auto-delete meetings older than
+        {retentionFieldLabel(savedMeetings)}
         <ManagedChip keys={settings.managedKeys} k="transcriptRetentionDays" />
       </label>
       <select
         value={settings.transcriptRetentionDays}
         onChange={(e) => void changeRetention(Number(e.target.value))}
         disabled={settings.managedKeys.includes('transcriptRetentionDays')}
-        aria-label="Auto-delete meetings older than"
+        aria-label={retentionFieldLabel(savedMeetings)}
         className={'w-full ' + ctl}
       >
         {retentionOptions(settings.transcriptRetentionDays).map((o) => (
           <option key={o.days} value={o.days}>
-            {o.label}
+            {o.days === 0 ? retentionZeroLabel(savedMeetings) : o.label}
           </option>
         ))}
       </select>
       <div className="mt-4 flex items-start justify-between gap-3 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
         <div className="min-w-0">
-          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Delete all my data</div>
+          <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">
+            {savedMeetings == null ? 'Saved data' : deleteAllMeetingsDialog(savedMeetings).title}
+          </div>
           <div className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Permanently removes every saved meeting, note, and the knowledge graph from this device. Cannot be undone.
+            {deleteMeetingsDesc(savedMeetings)}
           </div>
         </div>
         <button
@@ -186,7 +232,8 @@ export function DangerZoneSection({
           disabled={busy}
           className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/40 bg-[var(--cl-destructive)]/15 px-3 py-2 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/25 disabled:opacity-50"
         >
-          <Trash2 size={13} /> {busy ? 'Deleting…' : 'Delete everything'}
+          <Trash2 size={13} />{' '}
+          {busy ? 'Deleting…' : savedMeetings === 0 ? deleteAllMeetingsDialog(0).confirm : 'Delete meetings'}
         </button>
       </div>
       {preservedCopies.length > 0 && (

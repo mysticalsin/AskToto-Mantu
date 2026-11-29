@@ -145,7 +145,7 @@ function sceneProblems(scene: string): string[] {
     }
   }
   const wanted =
-    scene === 'coach' ? ['Turn on later', 'Turn on now', 'Continue'] : scene === 'surfaces' ? [] : ['Continue']
+    scene === 'coach' ? ['Turn on later', 'Turn on now', 'Continue'] : ['Continue']
   for (const label of wanted) {
     const button = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === label)
     if (!button) {
@@ -162,30 +162,55 @@ function sceneProblems(scene: string): string[] {
     ...document.querySelectorAll(
       [
         '.onboard-persona',
-        '.onboard-tell-card',
         '.overlay-chrome-card',
         '.onboard-interview-card',
         '.onboard-interview-chip',
-        '[data-testid="coach-edge-preview"]',
-        '[data-setup-scene]',
         '.onboard-coach-choice'
       ].join(',')
     )
   ]
-  for (const label of ['Turn on later', 'Turn on now']) {
-    const choice = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === label)
-    if (choice && alphaOf(choice) < 0.92) problems.push(`${scene}: ${label} alpha ${alphaOf(choice)}`)
+  if (scene === 'coach') {
+    for (const label of ['Turn on later', 'Turn on now']) {
+      const choice = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === label)
+      if (!choice) problems.push(`${scene}: missing ${label}`)
+    }
   }
   for (const el of opaque) {
+    const name = String(el.className)
     const rect = el.getBoundingClientRect()
+    if (rect.width === 0 || rect.height === 0) continue
     if (rect.left < pad - 1 || rect.right > viewW - pad + 1) {
-      problems.push(`${scene}: ${el.className} escapes scene padding`)
+      problems.push(`${scene}: ${name} escapes scene padding`)
     }
-    if (alphaOf(el) < 0.92) problems.push(`${scene}: ${el.className} alpha ${alphaOf(el)}`)
+    const frost =
+      name.includes('onboard-persona--choice') ||
+      name.includes('onboard-tell-card') ||
+      name.includes('overlay-chrome-card') ||
+      name.includes('onboard-coach-choice') ||
+      name.includes('onboard-interview-chip')
+    if (!frost && alphaOf(el) < 0.92) problems.push(`${scene}: ${name} alpha ${alphaOf(el)}`)
   }
-  const input = document.querySelector('input')
-  if (scene === 'surfaces' && input && alphaOf(input) < 0.92) {
-    problems.push(`${scene}: name input alpha ${alphaOf(input)}`)
+  if (scene === 'surfaces') {
+    const slot = document.querySelector('.onboard-tour-slot')
+    if (slot && slot.scrollHeight > slot.clientHeight + 1) problems.push(`${scene}: tour scrolls`)
+    const labels = [...document.querySelectorAll('.onboard-persona-label')].map((el) => (el.textContent || '').trim())
+    const expected = [
+      'General',
+      'Meeting',
+      'Sales',
+      'Cold Calling',
+      'Interview',
+      'Recruiting',
+      'Negotiation',
+      'Presentation',
+      'Support'
+    ]
+    if (labels.join(',') !== expected.join(',')) problems.push(`${scene}: choices ${labels.join(',')}`)
+    const cont = [...document.querySelectorAll('button')].find((el) => (el.textContent || '').trim() === 'Continue')
+    if (cont) {
+      const rect = cont.getBoundingClientRect()
+      if (rect.bottom > viewH + 1 || rect.top < -1) problems.push(`${scene}: Continue outside viewport`)
+    }
   }
   const row = document.querySelector('.onboard-persona-row')
   const tell = document.querySelector('.onboard-tell-card')
@@ -226,7 +251,8 @@ function scenePage(): string {
     const { OnboardingAppearance } = await import('/src/components/OnboardingAppearance.tsx')
     const { OnboardingOperatorName } = await import('/src/components/OnboardingOperatorName.tsx')
     const { OnboardingPersonaCard } = await import('/src/components/OnboardingPersonaCard.tsx')
-    const { ONBOARDING_PERSONAS } = await import('/src/lib/persona-vibe.ts')
+    const { onboardingModeChoices } = await import('/src/lib/persona-vibe.ts')
+    const tell = await import('/src/lib/onboarding-tell-the-room.ts')
     const { KineticGrid } = await import('/src/components/onboarding/KineticGrid.tsx')
     const setup = await import('/src/components/OnboardingSetupFrame.tsx')
     const { SetupFrame, SetupRows, SetupFooter } = setup
@@ -256,17 +282,25 @@ function scenePage(): string {
         h(SetupFooter, null, h('button', { type: 'button', className: 'onboard-cta no-drag focus-ring' }, 'Continue')))
     }
     if (scene === 'surfaces') {
-      child = h('div', { className: 'onboard-act4 flex flex-col items-center' },
+      child = h(React.Fragment, null,
         h(OnboardingOperatorName, { name: 'Ada', onName: () => {} }),
-        h('div', { className: 'onboard-persona-row' }, ONBOARDING_PERSONAS.map((persona) =>
-          h(OnboardingPersonaCard, {
-            key: persona.id, persona, selected: persona.id === 'general', onPick: () => {}
-          }))),
-        h('div', { className: 'onboard-tell-stack flex flex-col items-center gap-4' },
-          h('div', { className: 'onboard-glass onboard-tell-card' }, h('h3', null, 'Tell the room')),
-          h('button', { type: 'button', className: 'onboard-cta' }, 'Continue')),
-        h('button', { type: 'button', className: 'onboard-interview-chip' }, 'Consulting'),
-        h('div', { className: 'onboard-interview-card' }, 'Workshop lead'))
+        h('div', { className: 'onboard-act4 flex flex-col items-center' },
+          h('div', { className: 'onboard-act4-heading flex flex-col items-center gap-2' },
+            h('p', { className: 'onboard-act4-kicker' }, 'Last one'),
+            h('h2', { className: 'onboard-act4-title' }, 'How should Métis show up?'),
+            h('p', { className: 'onboard-act4-lead' }, 'One pick shapes how it listens and what it says next.')),
+          h('div', { className: 'onboard-persona-row' }, onboardingModeChoices('general').map((persona) =>
+            h(OnboardingPersonaCard, {
+              key: persona.id, persona, selected: persona.id === 'general', choice: true, onPick: () => {}
+            }))),
+          h('div', { className: 'onboard-tell-stack flex flex-col items-center gap-4' },
+            h('div', { className: 'onboard-glass onboard-tell-card' },
+              h('h3', null, tell.TELL_THE_ROOM_TITLE),
+              h('p', null, tell.TELL_THE_ROOM_LEAD),
+              h('p', { className: 'onboard-tell-quote' }, tell.TELL_THE_ROOM_QUOTE),
+              h('p', { className: 'onboard-tell-why' }, tell.TELL_THE_ROOM_WHY),
+              h('label', { className: 'onboard-tell-check' }, tell.TELL_THE_ROOM_CHECKBOX)),
+            h('button', { type: 'button', className: 'onboard-cta no-drag focus-ring' }, 'Continue'))))
     }
     createRoot(document.getElementById('root')).render(shell(child))
     document.body.dataset.sceneReady = '1'

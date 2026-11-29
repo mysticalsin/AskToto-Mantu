@@ -1,14 +1,18 @@
 import { z } from 'zod'
 
-/** Main tells the renderer that a brief is ready ten minutes before a meeting. The payload holds only the key. */
+/** Main tells the renderer that a brief is ready five minutes before a meeting. The payload holds only the key. */
 export const BRIEF_DUE_EVENT = 'live-coach:brief-due'
 
 export const BRIEF_MAX_QUESTIONS = 5
 const MAX_COMMITMENTS = 6
 const MAX_PEOPLE = 8
 const MAX_OBJECTIONS = 4
+const MAX_NEWS = 6
 const MAX_TEXT_CHARS = 160
 const MAX_SOURCE_CHARS = 120
+
+/** Sources that already have an adapter. A slot (Companies House, an exchange, Crunchbase, PitchBook) is never news. */
+const NEWS_SOURCE_IDS = new Set(['company-newsroom', 'sec-edgar', 'gdelt-news', 'publisher-feeds', 'wikipedia'])
 
 /** One stated thing with where it came from. A fact without a source is never shown. */
 export interface BriefFact {
@@ -34,7 +38,14 @@ export interface CoachBrief {
   questions: string[]
 }
 
-export type BriefResult = { kind: 'ready'; brief: CoachBrief } | { kind: 'empty' } | { kind: 'unavailable' }
+/** An empty brief may name the meeting, its start, and a company the notes already had. It never adds people or news. */
+export type BriefEmpty = {
+  kind: 'empty'
+  title?: string
+  startMs?: number
+  company?: string
+}
+export type BriefResult = { kind: 'ready'; brief: CoachBrief } | BriefEmpty | { kind: 'unavailable' }
 
 /** What the brain gives the brief before the rules below are applied. Already limited to the owner and non-confidential. */
 export interface BriefInput {
@@ -44,6 +55,8 @@ export interface BriefInput {
   commitments: { by: CommitmentOwner; fact: BriefFact }[]
   people: { name: string; role: string | null }[]
   objections: BriefFact[]
+  /** Headlines already fetched for this company. Absent, or empty, leaves news empty. */
+  news?: readonly BriefFact[]
 }
 
 const MeetingKeySchema = z.string().regex(/^\d{1,16}$/)
@@ -79,7 +92,14 @@ export const CoachBriefSchema = z
 
 export const BriefResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ready'), brief: CoachBriefSchema }).strict(),
-  z.object({ kind: z.literal('empty') }).strict(),
+  z
+    .object({
+      kind: z.literal('empty'),
+      title: z.string().max(200).optional(),
+      startMs: z.number().finite().optional(),
+      company: z.string().max(200).optional()
+    })
+    .strict(),
   z.object({ kind: z.literal('unavailable') }).strict()
 ])
 
@@ -88,6 +108,24 @@ const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 function clip(text: string): string {
   const t = oneLine(text)
   return t.length > MAX_TEXT_CHARS ? `${t.slice(0, MAX_TEXT_CHARS - 3).trimEnd()}...` : t
+}
+
+/**
+ * Headlines from a company-intel read, copied as they were fetched. A source with no adapter is dropped. Nothing is
+ * rewritten: no new headline, executive change or metric.
+ */
+export function newsFromItems(
+  items: readonly { sourceId: string; title: string; sourceName: string; date: string }[]
+): BriefFact[] {
+  const out: BriefFact[] = []
+  for (const item of items) {
+    if (!NEWS_SOURCE_IDS.has(item.sourceId)) continue
+    const text = item.title
+    const source = item.sourceName
+    if (!text.trim() || !source.trim()) continue
+    out.push({ text, source, date: item.date })
+  }
+  return out
 }
 
 /** Keeps only facts that name their source, with one-line text. */
@@ -108,10 +146,26 @@ export const BRIEF_QUESTION = {
   objection: (fact: BriefFact): string => `Did we settle this concern: ${fact.text} ${citation(fact)}`
 } as const
 
+/** Cited headlines, capped, in the order they were given. A headline does not become a question. */
+function newsOf(facts: readonly BriefFact[] | undefined): BriefFact[] {
+  const out: BriefFact[] = []
+  const seen = new Set<string>()
+  for (const fact of facts ?? []) {
+    const kept = sourced(fact)
+    if (!kept) continue
+    const key = `${kept.text.toLowerCase()}|${kept.source.toLowerCase()}|${kept.date ?? ''}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(kept)
+    if (out.length >= MAX_NEWS) break
+  }
+  return out
+}
+
 /**
- * Builds the brief from brain facts alone, with no model. Facts without a source are dropped, lists are capped, and
- * every question is a fixed template around one cited fact, at most five in all: what you promised, what they
- * promised, then open objections.
+ * Builds the brief from brain facts, plus company headlines when a read supplied them. No model. Facts without a
+ * source are dropped, lists are capped, and every question is a fixed template around one cited fact, at most five
+ * in all: what you promised, what they promised, then open objections. Headlines are never questions.
  */
 export function composeBrief(input: BriefInput, nowMs: number): CoachBrief {
   const commitments = input.commitments
@@ -141,12 +195,16 @@ export function composeBrief(input: BriefInput, nowMs: number): CoachBrief {
       .slice(0, MAX_PEOPLE),
     objections,
     competitors: [],
-    news: [],
+    news: newsOf(input.news),
     crm: [],
     questions
   }
 }
 
-/** True when the brief holds nothing worth showing. */
+/** True when the brief holds nothing worth showing. Headlines count. Competitors and CRM do not. */
 export const briefIsEmpty = (b: CoachBrief): boolean =>
-  b.lastMeeting === null && b.commitments.length === 0 && b.people.length === 0 && b.objections.length === 0
+  b.lastMeeting === null &&
+  b.commitments.length === 0 &&
+  b.people.length === 0 &&
+  b.objections.length === 0 &&
+  b.news.length === 0

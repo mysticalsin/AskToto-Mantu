@@ -323,7 +323,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   cloudflare: {
     id: 'cloudflare',
     label: 'Cloudflare · AI Gateway',
-    blurb: "Your company's own Cloudflare Worker: one endpoint reaching Workers AI, OpenAI, Anthropic and Google.",
+    blurb: 'Connect a Cloudflare Worker. One endpoint can reach Workers AI, OpenAI, Anthropic and Google.',
     kind: 'openai',
     // 'featured', and the default provider (ipc.ts DEFAULT_SETTINGS). It was 'more' while it was an
     // expert option; it is now the route this product is configured around, so burying it behind the
@@ -407,7 +407,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   custom: {
     id: 'custom',
     label: 'Custom · OpenAI-compatible',
-    blurb: 'Point at any OpenAI-compatible endpoint you already run, to add more LLMs via API.',
+    blurb: 'Point at an OpenAI-compatible endpoint to add more models.',
     kind: 'openai',
     // Featured alongside Cloudflare so adding another API endpoint is one click, not buried in "more".
     tier: 'featured',
@@ -443,7 +443,7 @@ export interface ProviderEndpointSettings {
 /**
  * True when the registry ships NO endpoint for this provider, so the app cannot send a request until the
  * user supplies one.
- *  - 'custom'     — any OpenAI-compatible endpoint the user already runs.
+ *  - 'custom'     — an OpenAI-compatible endpoint the user supplies.
  *  - 'cloudflare' — the operator's own Cloudflare Worker. Cloudflare's REST endpoint authenticates with
  *    a Cloudflare ACCOUNT token, which a packaged Electron app is not a safe place for
  *    (`npx asar extract` recovers any embedded string). The account token therefore stays a Wrangler

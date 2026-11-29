@@ -1,12 +1,16 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../components/CaptureRightRow', () => ({
+  useAudioDeviceCounts: () => ({ input: 1, output: 0 })
+}))
 import type { PublicSettings } from '@shared/ipc'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { VoiceActionsSection } from './VoiceActionsSection'
 
 const VOICE_OFF = 'Turn on Voice actions above to use spoken conversations.'
-const CONVERSATION_OFF = 'Turn on continuous conversation above to start a spoken conversation.'
+const CONVERSATION_OFF = 'Turn on continuous conversation below to start a spoken conversation.'
 const REASON_ID = 'voice-actions-conversation-reason'
 
 function render(voice: { enabled: boolean; conversationEnabled: boolean }, managedKeys: string[] = []): string {

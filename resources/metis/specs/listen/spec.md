@@ -1,6 +1,6 @@
 # Listen
 
-**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-12
+**Area id**: `LISTEN` · **Status**: Draft · **Last updated**: 2026-11-28
 **Code** (under `resources/metis/`): `src/renderer/src/lib/listen*.ts`, `src/renderer/src/lib/cloud-speech-consent.ts`,
 `src/main/listening-state-ipc.ts`, `src/main/meeting-start-*.ts`, `src/main/capture-permissions/`, `src/main/cloud-stt/`,
 `src/main/parakeet*.ts`, `src/main/whisper-asr-host.ts`, `src/main/apple-speech.ts`, `src/main/speaker-*.ts`,
@@ -56,8 +56,8 @@ dictation into other apps and spoken replies.
 **Speech recognition**
 
 - **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, and Apple Speech (macOS only, opt-in). A
-  fresh profile MUST default to Parakeet at 8 GiB RAM or less (or unknown RAM) and Whisper above; an existing choice is
-  kept.
+  fresh profile MUST default to Parakeet at every RAM size, including unknown RAM; an existing choice is
+  kept. Whisper is a user choice, a language Parakeet does not cover, or the measured device fit.
 - **LISTEN-FR-12**: The packaged live Whisper model MUST be named accurately (Whisper base); the larger Whisper model
   applies to imports only and MUST never be presented as the live model.
 - **LISTEN-FR-13**: Language MUST be auto-detected unless pinned; a first pin and a later switch each need the same
@@ -107,6 +107,16 @@ dictation into other apps and spoken replies.
   whatever engine meetings use; actions run, ask for confirmation or are refused by reversibility.
 - **LISTEN-FR-26**: Spoken replies MUST be off by default, read only the assistant's answer with an approved installed
   voice (macOS system voices; Windows SAPI), never speak while a meeting records, and stop at once on any new user input.
+- **LISTEN-FR-27**: Settings → Coach MUST keep the live-coach disclosure while the device list is unknown or either an
+  input or an output is listed. When the list is known and both counts are 0, that disclosure MUST be one sentence and
+  MUST NOT promise that a transcript is sent. The coach model check reads live listen lines only, so an imported meeting
+  is not that transcript and MUST NOT be described as one. The switch MUST show off and MUST NOT write the saved
+  preference. "Managed by your organization" MUST show only when the `liveCoach` key is managed.
+- **LISTEN-FR-28**: Settings → Speech "Show full transcript in review" MUST show off when no microphone and no speaker
+  are listed, with the sentence "No microphone or speaker was found, so there is no transcript to show when a meeting
+  ends." The saved choice MUST be left as it is. "Managed by your organization" MUST show only when
+  `showFullTranscriptInReview` is managed. An imported meeting can still be opened; this row is the end-of-meeting
+  choice, and it MUST NOT offer that choice when this computer cannot hear a meeting.
 
 ## Acceptance criteria
 
@@ -114,7 +124,7 @@ dictation into other apps and spoken replies.
 |---|---|---|---|---|
 | LISTEN-AC-1 | User is signed out | A Start request reaches main | Nothing changes state and a `not-authenticated` start audit is recorded | test `src/main/listening-state-ipc.test.ts` |
 | LISTEN-AC-2 | A Stop is draining | User clicks Start | The app says to wait; no new start and no second Stop | test `src/renderer/src/lib/listen-toggle.test.ts` |
-| LISTEN-AC-3 | Fresh profile, 8 GiB RAM or unknown RAM | Settings are created | Engine is Parakeet; above 8 GiB it is Whisper | test `src/shared/asr-hardware-preference.test.ts` |
+| LISTEN-AC-3 | Fresh profile, any RAM including unknown | Settings are created | Engine is Parakeet | test `src/shared/asr-hardware-preference.test.ts` |
 | LISTEN-AC-4 | Source "both", system audio fails | Listen starts | Listening continues on the microphone with a note naming the missing side | by hand |
 | LISTEN-AC-5 | macOS, Screen Recording denied, source "system" | Listen starts | Message says to grant Screen Recording; on Windows it names the default output device instead | test `src/renderer/src/lib/listen-notes.test.ts` |
 | LISTEN-AC-6 | Broker cloud speech healthy, online | User starts Listen | Consent dialog shows service and tracks; nothing captured until "Allow and start" | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |
@@ -130,6 +140,9 @@ dictation into other apps and spoken replies.
 | LISTEN-AC-16 | Spoken replies on, a meeting recording | An Ask answer completes | Nothing is spoken; state says muted for `meeting` | test `src/main/features/spoken-replies/spoken-replies-service.test.ts` |
 | LISTEN-AC-17 | Auto-answer on, provider ready, listening | The other side asks a complete question | An answer card is drafted once within the cooldown | by hand |
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
+| LISTEN-AC-19 | No microphone, and hold to talk is unavailable | Settings › Speech › Voice actions | The card says hold to talk is unavailable, and the conversation line does not add a second microphone sentence | test `src/renderer/src/features/settings/VoiceActionsSection.copy.test.ts` |
+| LISTEN-AC-20 | Device list known, zero inputs and zero outputs | Settings → Coach renders | The description is one sentence and does not promise a transcript is sent. The switch shows off, does not save, and shows the managed chip only when `liveCoach` is managed | test `src/renderer/src/features/settings/LiveCoachSection.test.tsx` |
+| LISTEN-AC-21 | No microphone and no speaker, review transcript saved on | The Speech switch is derived | It shows off, does not save, and shows the managed chip only when `showFullTranscriptInReview` is managed | test `src/renderer/src/features/settings/AudioTab.audio-choice.test.ts` |
 
 ## Out of scope
 
@@ -150,3 +163,6 @@ dictation into other apps and spoken replies.
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-28 | Voice actions conversation line stays quiet when hold to talk is already unavailable (LISTEN-AC-19) | — |
+| 2026-11-28 | Coach settings do not promise a transcript when this computer has no input and no output (LISTEN-FR-27, LISTEN-AC-20) | — |
+| 2026-11-28 | Review transcript stays off when nothing can be heard, and that lock is not an organisation chip (LISTEN-FR-28, LISTEN-AC-21) | — |

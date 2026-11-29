@@ -4,7 +4,8 @@ import { AmbientObservationSection } from './AmbientObservationSection'
 
 /**
  * Settings › Privacy: what Métis notices in the background (G47). The always-open data table and the task
- * browser are not mounted here. Their modules stay in the tree.
+ * browser are not mounted here. Their modules stay in the tree. A missing foreground watcher is said once,
+ * on that row, not again in this heading.
  */
 export function PrivacyObservationSections(): JSX.Element {
   return (

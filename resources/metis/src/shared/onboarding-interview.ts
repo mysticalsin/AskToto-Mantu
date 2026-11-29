@@ -67,7 +67,7 @@ export const INTERVIEW_QUESTIONS: readonly [
   },
   {
     key: 'meetings',
-    title: 'Which meetings fill your week?',
+    title: 'Meetings',
     max: 2,
     choices: [
       { id: 'client', label: 'Client calls' },
@@ -78,7 +78,7 @@ export const INTERVIEW_QUESTIONS: readonly [
   },
   {
     key: 'outcome',
-    title: 'What do you want afterwards?',
+    title: 'Afterwards',
     max: 1,
     choices: [
       { id: 'actions', label: 'Action items' },
@@ -89,7 +89,7 @@ export const INTERVIEW_QUESTIONS: readonly [
   },
   {
     key: 'tone',
-    title: 'How should Métis write?',
+    title: 'Writing',
     max: 1,
     choices: [
       { id: 'brief', label: 'Short and direct' },

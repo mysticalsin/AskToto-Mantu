@@ -45,7 +45,7 @@ describe('Home shortcut (G51, R053)', () => {
     ])
   })
 
-  it('pins the platform: Control+Command+A on macOS, a Windows-safe chord on Windows', async () => {
+  it('pins the platform: Control+Command+A on macOS, Alt+Shift+H on Windows and Linux', async () => {
     vi.stubGlobal('process', { ...process, platform: 'darwin' })
     vi.resetModules()
     expect((await import('./ipc')).DEFAULT_SHORTCUTS.home).toBe('Control+Command+A')
@@ -54,6 +54,9 @@ describe('Home shortcut (G51, R053)', () => {
     const win = (await import('./ipc')).DEFAULT_SHORTCUTS.home
     expect(win).toBe('Alt+Shift+H')
     expect(isSafeAccelerator(win)).toBe(true)
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    vi.resetModules()
+    expect((await import('./ipc')).DEFAULT_SHORTCUTS.home).toBe('Alt+Shift+H')
   })
 
   it('no default binding collides with another default on the same platform', () => {

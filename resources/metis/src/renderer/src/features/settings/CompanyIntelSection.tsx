@@ -18,7 +18,7 @@ export function withCatalogue(sources: readonly IntelSourceStatus[] | null): Int
 const INTEL_TEST_TIMEOUT_MS = 20_000
 
 /** "Test with a company": type a name, see the brief the coach would use. The name is all that is sent. */
-export function CompanyIntelTest(): JSX.Element {
+export function CompanyIntelTest({ blocked = false }: { blocked?: boolean } = {}): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
@@ -42,7 +42,7 @@ export function CompanyIntelTest(): JSX.Element {
   }
   const run = (): void => {
     const company = name.trim()
-    if (!company || busy) return
+    if (blocked || !company || busy) return
     const mine = ++attempt.current
     let open = true
     const close = (): boolean => open && attempt.current === mine
@@ -86,7 +86,7 @@ export function CompanyIntelTest(): JSX.Element {
         <button
           type="button"
           onClick={run}
-          disabled={busy || name.trim().length < 2}
+          disabled={blocked || busy || name.trim().length < 2}
           className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[13px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)] disabled:opacity-50"
         >
           {copy.testButton}
@@ -102,7 +102,9 @@ export function CompanyIntelTest(): JSX.Element {
           {copy.testTimeout}
         </p>
       )}
-      {reply?.kind === 'off' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testOff}</p>}
+      {(blocked || reply?.kind === 'off') && (
+        <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testOff}</p>
+      )}
       {reply?.kind === 'unclear' && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testUnclear}</p>}
       {reply?.kind === 'empty' && (
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
@@ -132,20 +134,35 @@ export function CompanyIntelTest(): JSX.Element {
 export function CompanyIntelSection({
   sources,
   settings,
-  patch
+  patch,
+  noAudio = false
 }: {
   sources: readonly IntelSourceStatus[] | null
   settings: PublicSettings
   patch(p: Partial<PublicSettings>): void | Promise<unknown>
+  /** The Live coach switch cannot be turned on, so this line must not tell the person to switch it on. Null until the device list is read. */
+  noAudio?: boolean | null
 }): JSX.Element {
   const copy = LIVE_COACH_COPY.intel
   const managed = settings.managedKeys.includes('companyIntelSources')
   const { setSource, isOn } = useSourceToggles({ saved: settings.companyIntelSources })
+  const offLine =
+    noAudio == null
+      ? 'Checking whether a microphone or speaker is connected.'
+      : noAudio
+        ? copy.coachOffNoAudio
+        : copy.coachOff
   return (
-    <Section title={copy.title} desc={copy.help} notice="privacy" icon={Newspaper}>
-      {sources === null && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>}
-      {!settings.liveCoach && <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.coachOff}</p>}
-      {withCatalogue(sources).map((s) => (
+    <Section
+      title={copy.title}
+      desc={settings.liveCoach ? copy.help : offLine}
+      notice="privacy"
+      icon={Newspaper}
+    >
+      {sources === null && settings.liveCoach && (
+        <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.loading}</p>
+      )}
+      {settings.liveCoach && withCatalogue(sources).map((s) => (
         <div key={s.id} data-intel-source={s.id} data-intel-tier={s.tier} className="flex flex-col gap-0.5 pt-2">
           <span className="flex items-center gap-2 px-1 text-[13px] font-medium text-[color:var(--cl-foreground)]">
             {s.label}
@@ -154,17 +171,24 @@ export function CompanyIntelSection({
             </span>
           </span>
           <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{s.blurb}</p>
+          {s.slot ? (
+            <p className="px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              This cannot be switched on here.
+            </p>
+          ) : null}
           <ToggleRow
             label={copy.switchLabel}
             ariaLabel={`${s.label}: ${copy.switchLabel}`}
             on={isOn(s.id)}
             onChange={(on) => setSource(s.id, on, (merged) => patch({ companyIntelSources: merged }))}
-            disabled={s.slot || settings.managedKeys.includes('companyIntelSources')}
+            disabled={s.slot || !settings.liveCoach || settings.managedKeys.includes('companyIntelSources')}
             managedChip={managed}
           />
         </div>
       ))}
-      <CompanyIntelTest />
+      {settings.liveCoach ? (
+        <CompanyIntelTest blocked={!withCatalogue(sources).some((s) => isOn(s.id) && !s.slot)} />
+      ) : null}
     </Section>
   )
 }

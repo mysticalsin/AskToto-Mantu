@@ -35,7 +35,7 @@ describe('Dictation library surfaces', () => {
     const src = readModuleSource(__dirname, './DictationSection').text
     expect(src).toContain('<MyWords')
     expect(src).toContain('<DictationHistory')
-    expect(src).toMatch(/\{!windows && \(\s*<PasteInApps/)
+    expect(src).toMatch(/\{mac && \(\s*<PasteInApps/)
   })
 
   it('reads only the bridges main validated, and never writes a history entry from the renderer', () => {

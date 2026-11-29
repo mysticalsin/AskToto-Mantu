@@ -167,9 +167,15 @@ describe('FITO-185-N exclusiveOnboarding flag', () => {
     expect(exclusiveOnboardingFlag('')).toBe(false)
   })
 
-  it('forces Act 1 while exclusive flag set even if settings claim done', () => {
+  it('does not keep Act 1 on the bar after the tour is done, even if the exclusive flag is still on the URL', () => {
     const done = { ...provisionalOnboardingSettings(), onboardingDone: true }
-    expect(isOnboardingBoot(done, '?exclusiveOnboarding=1')).toBe(true)
+    expect(isOnboardingBoot(done, '?exclusiveOnboarding=1')).toBe(false)
+  })
+
+  it('keeps Act 1 while the exclusive flag is set and the tour is not done', () => {
+    const open = provisionalOnboardingSettings()
+    expect(isOnboardingBoot(open, '?exclusiveOnboarding=1')).toBe(true)
+    expect(isOnboardingBoot(null, '?exclusiveOnboarding=1')).toBe(true)
   })
 
   it('releases Act 1 when done and flag absent (post-recreate)', () => {

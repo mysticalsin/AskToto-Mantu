@@ -1039,7 +1039,7 @@ export const BaseSettingsSchema = z.object({
   meetingNotifications: z.boolean().default(false),
   meetingAutoRecord: z.boolean().default(false),
   teamsChatNotice: z.boolean().default(true), // On Listen, one line in the Teams meeting chat, as the user
-  keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
+  keepOnTop: z.boolean().default(false), // Windows and Linux: float above other apps; off = an ordinary window. macOS stays pinned.
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
   // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
@@ -1123,11 +1123,12 @@ export const BaseSettingsSchema = z.object({
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
   asrQuality: z.enum(['best', 'fast']).default('best'), // Best is default; Fast is a Settings power option (docs/asr/QUALITY.md)
-  // parakeet = conservative schema/legacy fallback. Fresh incomplete profiles with >8 GiB physical RAM
-  // prefer Whisper in main/store.ts; <=8 GiB or unknown RAM stays Parakeet. This is only a preference,
-  // not a runtime/language availability guarantee. apple = on-device Apple Speech
+  // Fresh installs use preferredFreshAsrEngine: Parakeet when the machine can keep up, Whisper when it
+  // cannot. Whisper is also a user choice, a language
+  // Parakeet does not cover, or the measured fit check. apple = on-device Apple Speech
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
-  // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
+  // Deepgram is not an asrEngine value. It stays the broker slot and is named only when on-device
+  // decode falls behind. Every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
   asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
@@ -1496,6 +1497,9 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  an on-device reader (local model OR macOS Vision OCR helper) and a live OS foreground-window signal.
    *  Pair it with `localReady` to tell "no on-device reader" from "no window signal". */
   backgroundScreenReady: z.boolean().default(false),
+  /** macOS Vision or Windows OCR is present. False on Linux and when the helper is missing. Absent on an
+   *  older snapshot: the ask box then uses the platform (Linux has no reader). */
+  ocrAvailable: z.boolean().optional(),
   /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
    *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
   localRuntimeRunning: z.boolean().default(false),
@@ -1550,6 +1554,7 @@ export type SettingsPatch = Partial<
     | 'lastFailover'
     | 'localSpeechPack'
     | 'profileName'
+    | 'ocrAvailable'
   >
 >
 
@@ -1730,9 +1735,22 @@ export type HotkeyAction =
 // (no Node globals — falls back to the `navigator.platform` check already used elsewhere for
 // renderer-side platform branching). `typeof` guards are required: referencing a bare undeclared
 // global throws in the renderer, but `typeof x !== 'undefined'` never does.
-function isWindowsPlatform(): boolean {
-  if (typeof process !== 'undefined' && process.platform) return process.platform === 'win32'
-  if (typeof navigator !== 'undefined' && navigator.platform) return navigator.platform.toLowerCase().includes('win')
+function isMacPlatform(): boolean {
+  if (typeof process !== 'undefined' && process.platform) return process.platform === 'darwin'
+  if (typeof navigator !== 'undefined' && navigator.platform) return navigator.platform.toLowerCase().includes('mac')
+  return false
+}
+
+// Ctrl+Alt+Arrow cannot be grabbed on Windows (Intel display-rotation hotkey) or Linux (workspace
+// switching). macOS can. `typeof` guards match isMacPlatform: a bare `process` throws in the renderer.
+function platformReservesCtrlAltArrow(): boolean {
+  if (typeof process !== 'undefined' && process.platform) {
+    return process.platform === 'win32' || process.platform === 'linux'
+  }
+  if (typeof navigator !== 'undefined' && navigator.platform) {
+    const platform = navigator.platform.toLowerCase()
+    return platform.includes('win') || platform.includes('linux')
+  }
   return false
 }
 
@@ -1750,15 +1768,14 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   explain: '',
   summarize: '',
   'spotlight-ref': '',
-  // Ctrl+Alt+Arrow is the long-standing Intel iGPU control-panel hotkey for rotating the display on
-  // Windows — Windows gets a different modifier set to avoid that collision; mac/Linux are unaffected
-  // and keep Cmd/Ctrl+Alt+Arrow.
-  'scroll-up': isWindowsPlatform() ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
-  'scroll-down': isWindowsPlatform() ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
-  'scroll-left': isWindowsPlatform() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
-  'scroll-right': isWindowsPlatform() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
+  // Ctrl+Alt+Arrow is reserved: Intel display rotation on Windows, workspace switching on Linux.
+  // Those platforms use Alt+Shift+Arrow. macOS keeps Cmd+Alt+Arrow.
+  'scroll-up': platformReservesCtrlAltArrow() ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
+  'scroll-down': platformReservesCtrlAltArrow() ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
+  'scroll-left': platformReservesCtrlAltArrow() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
+  'scroll-right': platformReservesCtrlAltArrow() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
-  home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
+  home: isMacPlatform() ? 'Control+Command+A' : 'Alt+Shift+H', // G51 Home. macOS keeps Control+Command+A. Linux and Windows use Alt+Shift+H.
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
   // of HOTKEY_ACTIONS so it gets no global key / no Settings row, but typed so the tray can trigger it.
   agenda: ''

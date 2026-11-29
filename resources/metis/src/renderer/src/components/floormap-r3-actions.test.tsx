@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { PICKER_CANCELLED_NOTICE, PICKER_OPEN_NOTICE } from './import-queue'
 import { ImportQueue } from './ImportQueue'
-import { meetingsFolderOutcome } from '../features/settings/meetings-folder'
+import { historyFolderOpenedNote, meetingsFolderOutcome } from '../features/settings/meetings-folder'
 
 const read = (p: string): string => readFileSync(join(__dirname, p), 'utf8')
 
@@ -55,6 +55,15 @@ describe('gap 8: Open meetings folder always ends in a visible state', () => {
     const src = read('../features/settings/MeetingsTab.tsx')
     expect(src).toMatch(/meetingsFolderOutcome\(await window\.toto\.openMeetingsFolder\(\)\)/)
     expect(src).toMatch(/role="status"/)
+  })
+
+  it('History says the folder opened, and stays quiet when the opener does not answer', () => {
+    expect(historyFolderOpenedNote('')).toBe('Opened the meetings folder.')
+    expect(historyFolderOpenedNote('This could not be opened on this computer.')).toBeNull()
+    expect(historyFolderOpenedNote(undefined)).toBeNull()
+    const history = read('RecallView.tsx')
+    expect(history).toMatch(/historyFolderOpenedNote\(result\)/)
+    expect(history).toMatch(/role="status"/)
   })
 })
 

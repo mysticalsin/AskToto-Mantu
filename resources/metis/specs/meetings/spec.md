@@ -1,6 +1,6 @@
 # Meetings
 
-**Area id**: `MEETINGS` · **Status**: Draft · **Last updated**: 2026-11-12
+**Area id**: `MEETINGS` · **Status**: Draft · **Last updated**: 2026-11-28
 **Code** (under `resources/metis/`): `src/main/transcripts.ts`, `src/main/meeting-*.ts`, `src/main/features/meetings/`,
 `src/main/features/meeting-record/`, `src/main/features/meeting-participant/`, `src/main/features/export/`,
 `src/main/features/calendar/`, `src/main/features/handoff/`, `src/main/calendar.ts`, `src/main/calendar/`,
@@ -72,9 +72,14 @@ record of decisions and actions, imported recordings, exports, and the calendar 
   preview, never overwrite silently (keep both, replace, cancel), write atomically, and record a content-free receipt
   with the SHA-256 of the bytes written.
 - **MEETINGS-FR-18**: The agenda MUST show today's Outlook events read-only through Microsoft Graph in the user's time
-  zone, offer a connect action when consent is missing, and keep only `https` join links.
+  zone, offer a connect action when consent is missing, and keep only `https` join links. Settings → Identity shows
+  this same agenda beside Microsoft and Dust sign-in and loads it when that tab opens. The read is the Entra session
+  (`Calendars.Read` via `calendarToday`). A skipped seat shows "Sign in to enable" and does not start a connection.
 - **MEETINGS-FR-19**: With meeting notifications on (default off), the app MUST notify once per event in the minute
-  before it starts, stating the real time left; clicking reveals the overlay and starts nothing.
+  before it starts, stating the real time left; clicking reveals the overlay and starts nothing. Settings → Meetings
+  "Meeting alerts" MUST show off when Microsoft is not signed in, with the sentence "This stays off until Microsoft
+  sign-in is set up below." The saved choice MUST be left as it is. "Managed by your organization" MUST show only when
+  `meetingNotifications` is managed.
 - **MEETINGS-FR-20** (macOS): Adding an event to Apple Calendar MUST go through the confirmation card, and counts as
   created only when the calendar's readback matches what was confirmed.
 - **MEETINGS-FR-21**: A `metis://handoff` link MUST be checked (shape, size, origin allowlist, time window, digest,
@@ -89,6 +94,13 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 - **MEETINGS-FR-24**: The meeting-participant note-taker MUST be off unless the user opted in; without opt-in no request
   is made, and turning it off withdraws everything tracked. Delivered notes are filed once under `Inbox/` in the
   meetings folder.
+- **MEETINGS-FR-25**: Five minutes before a meeting, the app MUST show a pre-meeting recap for that meeting when the
+  matching reminder is on. The recap is the existing pre-call brief (`composeBrief`), plus a company headline only when
+  one was already fetched. It MUST NOT invent a headline, an attendee, or a Spotlight result. An empty brief MUST say
+  only what is already known (title, start, company when the notes had one) and that nothing else is on file. External
+  meetings are on by default. Internal meetings are off until the user turns them on. External means an attendee domain
+  is not the allowed email domain stored in Settings → Meetings. When that domain is empty, the meeting is external.
+  The saved Live coach switch stays off.
 
 ## Acceptance criteria
 
@@ -113,6 +125,9 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-17 | Source tree | Contract check runs | No Teams calling/join API, no auto-join key; Join is a user-click link | test `src/main/teams-auto-join-disposition.contract.test.ts` |
 | MEETINGS-AC-18 | Meeting participant opt-in off | A register is attempted | It is refused `not_opted_in` and no request is sent | test `src/main/features/meeting-participant/service.test.ts` |
 | MEETINGS-AC-19 | macOS, Apple Calendar permission granted | User confirms "Add to calendar" | Event is reported created only after readback matches | by hand |
+| MEETINGS-AC-20 | Settings → Identity | The tab source is checked | Microsoft, Dust, and today's agenda are on that tab; the agenda is AgendaView with its own heading off | test `src/renderer/src/lib/microsoft-account-shared.contract.test.ts` |
+| MEETINGS-AC-21 | Fresh settings, a meeting five minutes away | The reminder timer ticks | External reminders are on and internal reminders are off. The timer fires at five minutes, not at six. An empty company domain counts as external | test `src/shared/pre-meeting-audience.test.ts`, `src/main/infra/scheduler/coach-brief-schedule.test.ts` |
+| MEETINGS-AC-22 | Microsoft not signed in, meeting alerts saved on | The Meetings switch is derived | It shows off, does not save, and shows the managed chip only when `meetingNotifications` is managed | test `src/renderer/src/features/settings/meeting-alerts-copy.test.ts` |
 
 ## Out of scope
 
@@ -131,3 +146,6 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 |---|---|---|
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | Identity shows the same today's agenda beside Microsoft and Dust | — |
+| 2026-11-27 | Five-minute pre-meeting recap, external on and internal off (MEETINGS-FR-25) | — |
+| 2026-11-28 | Meeting alerts stay off until Microsoft sign-in, and that lock is not an organisation chip (MEETINGS-FR-19, MEETINGS-AC-22) | — |

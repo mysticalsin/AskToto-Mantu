@@ -7,7 +7,6 @@ import {
   CalendarCheck,
   Check,
   ChevronRight,
-  ClipboardList,
   ExternalLink,
   FileWarning,
   Timer,
@@ -24,8 +23,9 @@ import {
   timeSavedFromTotals,
   type TimeSavedAssumptions
 } from '@shared/time-saved'
-import { buildMarsWeek, renderMarsMarkdown } from '@shared/mars'
 import { MantuMark } from './MantuMark'
+import { useAudioDeviceCounts } from './CaptureRightRow'
+import { emptyMeetingInvite } from './history/list-status'
 import { TextButton } from './ui'
 import { DealRow, MIXED_COLOR } from './BrainDealRow'
 import { currentDecisionFor } from '../lib/deal-decision-form'
@@ -36,7 +36,6 @@ import { SectorBars, WeeklyBars } from './BrainBars'
 
 // Kept exported from here: BrainView.weeks.test.ts exercises the weekly bucketing through this module.
 export { computeWeeklyBars } from './BrainBars'
-import { useFlash } from '../lib/useFlash'
 import {
   BrainRecordPage,
   recordKey,
@@ -55,7 +54,11 @@ import {
   shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
-import { INTELLIGENCE_STATUS_UNAVAILABLE, startIntelligenceUpdateFromClick } from '@shared/intelligence-pass'
+import {
+  emptyIntelligenceLines,
+  INTELLIGENCE_STATUS_UNAVAILABLE,
+  startIntelligenceUpdateFromClick
+} from '@shared/intelligence-pass'
 import { describeMeetingIndexProgress } from './work-progress'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intelligence-update'
@@ -87,13 +90,20 @@ function TimeSavedCard({
   nextSteps: number
   onAdjust: () => void
 }): JSX.Element | null {
+  const audioDevices = useAudioDeviceCounts()
   const saved = timeSavedFromTotals(usageStats, assumptions)
   if (saved.meetings === 0) {
     return (
       <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3.5 py-3">
         <div className="flex items-center gap-2 text-[color:var(--color-ink-3)]">
           <Timer size={14} />
-          <span className="text-[12px]">Summarize your first meeting to see the time you save.</span>
+          <span className="text-[12px]">
+            {emptyMeetingInvite(
+              'saved',
+              audioDevices == null ? null : audioDevices.input > 0,
+              audioDevices != null && audioDevices.output === 0
+            )}
+          </span>
         </div>
       </div>
     )
@@ -171,8 +181,12 @@ export function BrainView({
    *  screen space. Never called on failure (the error stays visible in THIS panel for the user to read). */
   onDashboardOpen?: () => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const intelEmpty = emptyIntelligenceLines(
+    audioDevices == null ? null : audioDevices.input > 0,
+    audioDevices != null && audioDevices.output === 0
+  )
   const [data, setData] = useState<BrainRead | null>(null)
-  const [marsCopied, flashMarsCopied] = useFlash(2000)
   const [status, setStatus] = useState<BrainStatus | null>(null)
   const [meetings, setMeetings] = useState<MeetingSummary[]>([])
   const [attention, setAttention] = useState<AttentionItem[]>([])
@@ -471,16 +485,6 @@ export function BrainView({
   // account has enough history to compare windows. Stamp the real clock once (the analysis is pure).
   const silence = useMemo(() => computeSilence(data?.meetings ?? [], Date.now()).slice(0, 6), [data])
 
-  // Mars week: the weekly-report skeleton (meetings, first contacts, won/lost, follow-ups, at-risk)
-  // over the last 7 days — plus the SAME computation shifted one week back, so every tile can show
-  // week-over-week movement (trend first, level second). Same pure function, different `now`: the
-  // delta is as provable as the level.
-  const mars = useMemo(() => buildMarsWeek(data?.meetings ?? [], data?.deals ?? [], Date.now()), [data])
-  const marsPrev = useMemo(
-    () => buildMarsWeek(data?.meetings ?? [], data?.deals ?? [], Date.now() - 7 * 24 * 60 * 60 * 1000),
-    [data]
-  )
-
   // Indexing can actually run when a cloud/CLI provider is configured, OR the local safety net is live,
   // OR the exclusive local-summary route is on — the three branches of ingest.ts's
   // pickProviderCandidates, so the CTA/hint states below never claim "no provider" while indexing would
@@ -520,16 +524,20 @@ export function BrainView({
           <div className="text-[11px] text-[color:var(--color-ink-3)]">
             {record
               ? 'Record'
-              : status?.lastIndexedAt
-                ? `Last indexed ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-                : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
+              : meetings.length === 0
+                ? intelEmpty.subtitle
+                : status?.lastIndexedAt
+                  ? `Last indexed ${new Date(status.lastIndexedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                  : 'Your meeting knowledge, compounding. Grounded in transcripts, never invented.'}
           </div>
         </div>
-        <IntelligenceUpdateButton
-          updating={backfilling || statusWorking}
-          disabled={backfilling}
-          onClick={() => void runIntelligencePass()}
-        />
+        {meetings.length > 0 ? (
+          <IntelligenceUpdateButton
+            updating={backfilling || statusWorking}
+            disabled={backfilling}
+            onClick={() => void runIntelligencePass()}
+          />
+        ) : null}
       </div>
 
       {visibleError && (
@@ -591,7 +599,7 @@ export function BrainView({
 
       {loading && !data ? (
         <div className="flex items-center justify-center py-10">
-          <AgentStatus kind="searching" size="hero" />
+          <AgentStatus kind="searching" size="hero" caption="Checking whether there is anything to build." />
         </div>
       ) : record && data ? (
         <BrainRecordPage
@@ -619,22 +627,23 @@ export function BrainView({
         <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-6 py-8 text-center">
           <Brain size={28} className="text-[color:var(--color-accent-2)]" />
           <div className="text-[13px] font-semibold text-[color:var(--color-ink)]">
-            Build your intelligence from{' '}
             {meetings.length > 0
-              ? `${meetings.length} saved meeting${meetings.length === 1 ? '' : 's'}`
-              : 'your meetings'}
+              ? `Build your intelligence from ${meetings.length} saved meeting${meetings.length === 1 ? '' : 's'}`
+              : intelEmpty.title}
           </div>
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
               ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
-              : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
+              : intelEmpty.body}
           </div>
-          <IntelligenceUpdateButton
-            variant="accent"
-            updating={backfilling || statusWorking}
-            disabled={backfilling || meetings.length === 0}
-            onClick={() => void runIntelligencePass()}
-          />
+          {meetings.length > 0 ? (
+            <IntelligenceUpdateButton
+              variant="accent"
+              updating={backfilling || statusWorking}
+              disabled={backfilling}
+              onClick={() => void runIntelligencePass()}
+            />
+          ) : null}
           {/* canIndex ORs in localFallbackReady — a local-only setup already indexes fine, so this must
               only claim "no provider" when NEITHER a cloud provider NOR the local safety net is live. */}
           {!canIndex && meetings.length > 0 && (
@@ -890,116 +899,6 @@ export function BrainView({
             </div>
           )}
 
-          {/* MARS WEEK — the weekly-report section: this week's facts, ready to file. */}
-          {mars.meetings.length > 0 && (
-            <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
-              <div className="mb-1.5 flex items-center justify-between">
-                <SectionTitle>
-                  <ClipboardList size={11} className="mr-1 inline" />
-                  Mars week: {mars.weekStart} → {mars.weekEnd}
-                </SectionTitle>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard
-                      .writeText(renderMarsMarkdown(mars))
-                      .then(() => {
-                        flashMarsCopied()
-                      })
-                      .catch((e) => setError(`Copy failed: ${e instanceof Error ? e.message : String(e)}`))
-                  }}
-                  title="Copy the full Mars draft as markdown"
-                  className="no-drag focus-ring flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
-                >
-                  {marsCopied ? (
-                    <Check size={11} className="text-[var(--color-success)]" />
-                  ) : (
-                    <ClipboardList size={11} />
-                  )}
-                  {marsCopied ? 'Copied' : 'Copy draft'}
-                </button>
-              </div>
-              <div className="mb-2 grid grid-cols-4 gap-1.5 text-center">
-                {(
-                  [
-                    ['Meetings', mars.meetings.length, marsPrev.meetings.length],
-                    ['New accounts', mars.newAccounts.length, marsPrev.newAccounts.length],
-                    ['Won', mars.won.length, marsPrev.won.length],
-                    ['Lost', mars.lost.length, marsPrev.lost.length]
-                  ] as const
-                ).map(([label, n, prev]) => {
-                  const d = n - prev
-                  return (
-                    <div key={label} className="rounded-lg bg-white/[0.03] px-1.5 py-1">
-                      <div className="flex items-baseline justify-center gap-1">
-                        <span className="text-[15px] font-semibold text-[color:var(--color-ink)]">{n}</span>
-                        {d !== 0 && (
-                          <span
-                            className="text-[11px] font-semibold"
-                            title={`${prev} last week`}
-                            style={{
-                              // Direction color follows MEANING: more losses is bad, more of the rest is good.
-                              color: (label === 'Lost' ? d < 0 : d > 0) ? 'var(--color-success)' : 'var(--color-danger)'
-                            }}
-                          >
-                            {d > 0 ? `▲${d}` : `▼${-d}`}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[11px] uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
-                    </div>
-                  )
-                })}
-              </div>
-              <div className="flex flex-col gap-1">
-                {mars.meetings.slice(0, 6).map((m) => (
-                  <div key={m.date + m.title} className="flex items-center gap-2 text-[12px]">
-                    <span className="shrink-0 text-[11px] tabular-nums text-[color:var(--color-ink-3)]">
-                      {m.date.slice(5)}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[color:var(--color-ink-2)]">
-                      <span className="text-[color:var(--color-ink)]">{m.title}</span>
-                      {m.account && <span className="text-[color:var(--color-ink-3)]"> · {m.account}</span>}
-                    </span>
-                    {m.firstContact && (
-                      <span
-                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
-                        style={{ color: 'var(--color-accent-2)', background: 'var(--color-chip-wash)' }}
-                      >
-                        First contact
-                      </span>
-                    )}
-                    {m.band && <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">{m.band}</span>}
-                  </div>
-                ))}
-                {mars.meetings.length > 6 && (
-                  <div className="text-[11px] text-[color:var(--color-ink-3)]">
-                    +{mars.meetings.length - 6} more in the copied draft
-                  </div>
-                )}
-              </div>
-              {(mars.openFollowups.length > 0 || mars.atRisk.length > 0) && (
-                <div className="mt-1.5 flex flex-wrap gap-1 text-[11px] text-[color:var(--color-ink-3)]">
-                  {mars.openFollowups.length > 0 && (
-                    <span className="rounded px-1.5 py-0.5" style={{ background: 'var(--color-chip-wash-quiet)' }}>
-                      {mars.openFollowups.length} open follow-up{mars.openFollowups.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {mars.atRisk.length > 0 && (
-                    <span
-                      className="rounded px-1.5 py-0.5"
-                      style={{ background: 'var(--color-chip-wash-quiet)', color: MIXED_COLOR }}
-                    >
-                      {mars.atRisk.length} at risk
-                    </span>
-                  )}
-                </div>
-              )}
-              <div className="mt-1.5 text-[11px] text-[color:var(--color-ink-3)]">
-                Facts from recorded meetings. The Mars bucket (prospection / cold call / QM) is yours to confirm.
-              </div>
-            </div>
-          )}
 
           {/* SILENCE DETECTOR — accounts going quiet: dropped themes, vanished champions, cooling, dark */}
           {silence.length > 0 && (

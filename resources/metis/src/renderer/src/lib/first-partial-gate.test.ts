@@ -29,6 +29,17 @@ describe('first partial is faster and the gates still hold', () => {
     expect(partials[0]?.audio?.length).toBeGreaterThanOrEqual(FIRST_PARTIAL_SAMPLES)
   })
 
+  it('does not treat a quiet lead-in as the first caption', () => {
+    const messages: Array<{ audio?: Float32Array; partial?: boolean }> = []
+    const worklet = instantiate(messages)
+    feed(worklet, concat(new Float32Array(Math.round(0.5 * SR)), modulated(FIRST_PARTIAL_MS - 50)))
+    expect(messages.filter((message) => message.partial === true)).toHaveLength(0)
+    feed(worklet, modulated(80))
+    const partials = messages.filter((message) => message.partial === true)
+    expect(partials).toHaveLength(1)
+    expect(partials[0]?.audio?.length).toBeGreaterThanOrEqual(FIRST_PARTIAL_SAMPLES)
+  })
+
   it('drops silence and a steady non-speech bed', () => {
     const silence: Array<{ audio?: Float32Array }> = []
     feed(instantiate(silence), new Float32Array(SR * 2))

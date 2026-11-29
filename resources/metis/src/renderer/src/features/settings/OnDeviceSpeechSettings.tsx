@@ -1,6 +1,6 @@
 import type { PublicSettings } from '@shared/ipc'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { Info } from 'lucide-react'
-import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
@@ -27,6 +27,7 @@ export function OnDeviceSpeechSettings({
   bundled: boolean
 }): JSX.Element {
   const speech = useSpeechBackup(bridge)
+  const apple = appleSpeechOption(settingsCopyPlatform())
   return (
     <>
       <ActiveSpeechEngine engine={settings.asrEngine} />
@@ -47,7 +48,7 @@ export function OnDeviceSpeechSettings({
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine
-          <FieldHint text="Parakeet is the default for live transcription on every device. It follows language changes mid-sentence and supports 25 European languages. Choose Whisper for a language Parakeet does not cover; a pinned language it lacks switches to Whisper automatically. Existing choices and organization policy are preserved. Apple Speech uses the macOS on-device recognizer for live meetings; imports use Whisper. Managed cloud profiles hide these on-device engines and use Cloudflare Nova-3 or Soniox instead.">
+          <FieldHint text="Métis installs the engine that fits this computer. Parakeet when it can keep up, Whisper on a smaller machine. Change it only for a language this engine does not cover.">
             <Info
               size={12}
               className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
@@ -64,8 +65,8 @@ export function OnDeviceSpeechSettings({
         >
           <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
-          <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
-            {appleSpeechOption(isWindows).label}
+          <option value="apple" disabled={apple.disabled}>
+            {apple.label}
           </option>
         </select>
       </div>

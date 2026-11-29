@@ -94,6 +94,11 @@ export function DustSignInView(props: {
               Cancel
             </button>
           </div>
+          {state.verificationUri ? (
+            <p className="m-0 break-all text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+              If the browser did not open the page, copy this address: {state.verificationUri}
+            </p>
+          ) : null}
         </div>
       )}
       {state.phase === 'choosing' && (

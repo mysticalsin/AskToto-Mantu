@@ -67,6 +67,7 @@ export function OverlayChromePicker({
               type="button"
               role="radio"
               aria-checked={on}
+              aria-label={`${copy[id].title}${id === 'hide' ? '. Default' : ''}. ${copy[id].desc}`}
               tabIndex={on ? 0 : -1}
               disabled={locked}
               onClick={() => onChange(id)}
@@ -80,7 +81,11 @@ export function OverlayChromePicker({
               <ChromeDiagram id={id} placement={placement} />
               <span className="overlay-chrome-card__title">
                 {copy[id].title}
-                {id === 'hide' ? <span className="overlay-chrome-card__default">Default</span> : null}
+                {id === 'hide' ? (
+                  <span className="overlay-chrome-card__default" aria-hidden="true">
+                    Default
+                  </span>
+                ) : null}
               </span>
               <span className="overlay-chrome-card__desc">{copy[id].desc}</span>
             </button>

@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from './ipc'
-import { CONTENT_PROTECTION_DEFAULT, hiddenFromScreenShare } from './screen-share-visibility'
+import {
+  CONTENT_PROTECTION_DEFAULT,
+  hiddenFromScreenShare,
+  privateViewEyeNote,
+  SCREEN_SHARE_HIDE_UNAVAILABLE,
+  screenShareHideSupported
+} from './screen-share-visibility'
 
 /**
  * t1171u — onboarding and the bar are drawn in the overlay window. That window calls
@@ -34,8 +40,27 @@ describe('t1171u screen-share default', () => {
   it('presses the eye only while hide-from-share is on', () => {
     const bar = read('../renderer/src/components/Bar.tsx')
     expect(bar).not.toMatch(/active=\{!props\.stealth\}/)
-    expect(bar).toMatch(/ariaPressed=\{props\.stealth\}/)
+    expect(bar).toMatch(/const shareHidden = props\.screenShareHideSupported !== false && props\.stealth/)
+    expect(bar).toMatch(/active=\{shareHidden\}/)
+    expect(bar).toMatch(/ariaPressed=\{shareHidden\}/)
     expect(bar).toMatch(/aria-pressed=\{ariaPressed\}/)
-    expect(bar).toMatch(/active=\{props\.stealth\}/)
+  })
+
+  it('does not offer hide-from-share on Linux', () => {
+    expect(screenShareHideSupported('linux')).toBe(false)
+    expect(screenShareHideSupported('mac')).toBe(true)
+    expect(screenShareHideSupported('windows')).toBe(true)
+    expect(SCREEN_SHARE_HIDE_UNAVAILABLE).toMatch(/not available on this computer/)
+  })
+
+  it('does not say the eye hides a share where that cannot happen', () => {
+    expect(privateViewEyeNote('linux')).toBe(
+      `Separate from the eye button on the bar. ${SCREEN_SHARE_HIDE_UNAVAILABLE}`
+    )
+    expect(privateViewEyeNote('linux')).not.toContain('which only hides')
+    expect(privateViewEyeNote('mac')).toBe(
+      'Separate from the eye button on the bar, which only hides Métis in a screen share.'
+    )
+    expect(privateViewEyeNote('windows')).toBe(privateViewEyeNote('mac'))
   })
 })

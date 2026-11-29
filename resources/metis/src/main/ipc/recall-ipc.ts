@@ -8,6 +8,7 @@
  * write come in through the dependencies so this module stays free of window state and synchronous fs.
  */
 import { basename, join } from 'node:path'
+import { deleteAllMeetingsDialog } from '../../shared/recall-delete-all-dialog'
 import { app, type IpcMain, type IpcMainInvokeEvent, type MessageBoxOptions } from 'electron'
 import {
   IPC,
@@ -401,18 +402,16 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       for (const row of await listMeetings()) {
         if ((await isOwnedMeetingFile(folder, row.file)) !== false) meetingCount++
       }
+      const dialogCopy = deleteAllMeetingsDialog(meetingCount)
       const dialogOpts = {
         type: 'warning' as const,
-        title: 'Delete all Métis data',
+        title: dialogCopy.title,
         // Zero meetings is NOT an empty profile: the derived artifacts (.brain, the published wiki mirror,
         // the graph) outlive the transcripts they were built from, so a folder whose meetings were already
         // deleted one at a time still has plaintext to erase. This flow runs for it too.
-        message: meetingCount
-          ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
-          : 'Delete all Métis data on this device?',
-        detail:
-          'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
-        buttons: ['Delete everything', 'Cancel'],
+        message: dialogCopy.message,
+        detail: dialogCopy.detail,
+        buttons: [dialogCopy.confirm, 'Cancel'],
         defaultId: 1,
         cancelId: 1
       }

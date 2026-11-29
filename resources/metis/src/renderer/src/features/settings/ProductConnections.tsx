@@ -7,6 +7,24 @@ import { InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 
+/** What a connection can send. Nothing goes out before it is connected. */
+export function pushSendsDesc(what: string, connected: boolean): string {
+  if (!connected) return `Nothing is sent until you connect it. It can send ${what}. Nothing sends itself.`
+  return `Sends: ${what}. Nothing sends itself.`
+}
+
+/** Polo is named as this person's CRM only after they connect it. */
+export function poloConnectionTitle(connected: boolean): string {
+  if (!connected) return 'Polo Pre-Sales'
+  return 'Polo Pre-Sales · your CRM'
+}
+
+/** Odoo sends only after a server is added. An empty card does not say that server already exists. */
+export function odooConnectionDesc(connected: boolean): string {
+  if (!connected) return 'Nothing is sent until you add an Odoo server. Nothing sends itself.'
+  return 'Sends through your Odoo MCP server. Nothing sends itself.'
+}
+
 export function McpConnectionCard({
   settings,
   patch,
@@ -294,7 +312,7 @@ export const activePillStyle =
 /**
  * Product-connect card (ClickUp, Plane) — docs/design/BRAIN-CONNECTORS.md.
  * Default: official logo, name, one line, Connect. No URL / key / slug / Test / Save.
- * Advanced (closed on every mount): paste a key. Main pins the MCP URL.
+ * Paste a key (closed on every mount). Main pins the MCP URL.
  * Connect / Test / Save / Disconnect fire only from an explicit click — never a useEffect.
  */
 function ProductConnectCard({
@@ -533,7 +551,7 @@ function ProductConnectCard({
           className="no-drag cl-focus flex items-center gap-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
         >
           <ChevronDown size={12} className={advanced ? 'rotate-180' : ''} />
-          Advanced
+          Paste a key
         </button>
         {advanced ? (
           <div className="mt-2 flex flex-col gap-2">
@@ -609,12 +627,15 @@ export function ClickupCard({ settings, patch }: { settings: PublicSettings; pat
       patch={patch}
       kind="clickup"
       title="ClickUp"
-      desc="Sends: action items as tasks. Nothing sends itself."
+      desc={pushSendsDesc(
+        'action items as tasks',
+        settings.mcpConnections.some((c) => c.id === 'clickup' && c.connected)
+      )}
       waitingLabel="Waiting for ClickUp…"
       mark={<ClickUpMark size={28} />}
       connect={() => window.toto.mcpClickupConnect()}
       pinnedEndpoint="https://mcp.clickup.com/mcp"
-      apiKeyHint="ClickUp API token (power option, Connect is the usual path)"
+      apiKeyHint="Paste a ClickUp token. Connect is the usual way."
     />
   )
 }
@@ -641,13 +662,16 @@ export function PlaneCard({ settings, patch }: { settings: PublicSettings; patch
       patch={patch}
       kind="plane"
       title="Plane"
-      desc="Sends: action items as work items. Nothing sends itself."
+      desc={pushSendsDesc(
+        'action items as work items',
+        settings.mcpConnections.some((c) => c.id === 'plane' && c.connected)
+      )}
       waitingLabel="Waiting for Plane…"
       mark={<PlaneMark size={28} />}
       connect={() => window.toto.mcpPlaneConnect()}
       pinnedEndpoint="https://mcp.plane.so/http/api-key/mcp"
-      apiKeyHint="Personal or workspace access token"
-      extraFields={[{ key: 'X-Workspace-slug', label: 'Workspace slug', placeholder: 'acme' }]}
+      apiKeyHint="Paste a Plane token. Connect is the usual way."
+      extraFields={[{ key: 'X-Workspace-slug', label: 'Workspace name in the address', placeholder: 'acme' }]}
       operatorManaged={operatorPlane ?? undefined}
     />
   )

@@ -31,12 +31,24 @@ describe('data rights copy (G82)', () => {
     expect(card.message).toContain('cloud or on other devices')
     expect(erasureConfirmation(preview(1)).message).toContain('1 saved meeting,')
     expect(erasureConfirmation(preview()).message).toContain('every saved meeting')
+    const empty = erasureConfirmation(preview(0))
+    expect(empty.message).toContain('There is no saved meeting.')
+    expect(empty.message).not.toContain('0 saved meeting')
+    expect(empty.message).not.toContain('every saved meeting')
   })
 
   it('every exception code an inventory row can carry has plain text', () => {
     for (const entry of DATA_STORES.filter((e) => e.reason)) {
       expect(exceptionText(entry.reason as string), entry.id).not.toBe('Not removed.')
     }
+  })
+
+  it('a cloud copy is not described as an OneDrive recycle bin', () => {
+    const text = exceptionText('cloud-sync-recycle-bin')
+    expect(text).toBe(
+      'Copies kept by a cloud folder or your other devices are outside Métis. Delete those copies where they are kept.'
+    )
+    expect(text).not.toContain('OneDrive')
   })
 
   it('the owner-changed code has plain text', () => {
@@ -85,7 +97,14 @@ describe('data rights copy (G82)', () => {
     )
     expect(result).not.toContain('keeps, stayed')
     expect(result).not.toBe(sheet.message)
-    expect(refusalText('signed-out')).toBe('Sign in first.')
+    const emptySheet = signedOutEraseConfirmation(0)
+    const emptyResult = signedOutEraseAudit(0).summary
+    expect(emptySheet.message).toContain('There is no saved meeting.')
+    expect(emptySheet.message).not.toContain('Meetings, notes')
+    expect(emptyResult).toContain('There is no saved meeting.')
+    expect(emptyResult).not.toContain('Meetings, notes')
+    expect(emptyResult).not.toBe(emptySheet.message)
+    expect(refusalText('signed-out')).toBe('Sign in with Microsoft in Settings → Meetings first.')
     expect(refusalText('signed-out')).not.toContain('Nothing was erased')
     expect(sheet.message + result).not.toContain('\u2014')
     expect(sheet.message + result).not.toContain('\u2013')

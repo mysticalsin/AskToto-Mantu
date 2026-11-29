@@ -4,14 +4,14 @@ import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   DEFAULT_VOICE_ACTIONS_SETTINGS,
-  VOICE_WAKE_WORD_GATE_PASSED,
   type VoiceActionsSettings
 } from '@shared/voice-actions-settings'
 import { ConversationReasonSchema, conversationReasonCopy } from '@shared/conversation/conversation-session'
 import { latchDictationNote } from '@shared/voice/chord-recorder'
 import type { VoiceStateSnapshot } from '@shared/voice/voice-turn'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { usePermissions } from '../../state'
-import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { managedChipCls } from '../../ui/ManagedChip'
@@ -36,20 +36,78 @@ export const VOICE_ACTIONS_COPY = {
   paused: 'The shortcut is paused until you sign in to Métis or unlock your screen.',
   latchLabel: 'Double press to keep listening',
   latchDesc: 'Press the shortcut twice quickly to listen hands-free, then press it once to stop.',
-  wakeLabel: 'Listen for “Hey Métis”',
-  wakeDescMac:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this Mac and never saved. Uses more battery.',
-  wakeDescWin:
-    'Keeps the microphone on to hear “Hey Métis”. Speech is processed on this computer and never saved. ' +
-    'Uses more battery.',
   micWhy: 'Voice actions listen only while you hold the shortcut. Métis needs your microphone to hear you.',
   conversationLabel: 'Enable continuous conversation',
   conversationDesc: 'Opt in to an ongoing voice conversation. Métis listens in short turns until you stop it.',
   conversationStart: 'Start conversation',
   startFailed: 'Could not start the conversation. Try again.',
   conversationNeedsVoice: 'Turn on Voice actions above to use spoken conversations.',
-  conversationNeedsToggle: 'Turn on continuous conversation above to start a spoken conversation.'
+  conversationNeedsToggle: 'Turn on continuous conversation below to start a spoken conversation.'
 } as const
+
+/** The double-press row is a way to keep listening. It stays hidden when that cannot happen. */
+export function showDoublePressLatch(input: { noMic: boolean; shortcutUnavailable: boolean }): boolean {
+  return !input.noMic && !input.shortcutUnavailable
+}
+
+/** The hold shortcut is the same offer. It stays hidden when this computer cannot use it. */
+export function showVoiceHoldChord(input: { noMic: boolean; shortcutUnavailable: boolean }): boolean {
+  return showDoublePressLatch(input)
+}
+
+/**
+ * The keyboard list offers the chord only when Speech can still change it.
+ * An unknown microphone does not show the chord. A null shortcut, once a microphone is confirmed, keeps the
+ * read-only chord and the pointer to Speech.
+ */
+export function voiceShortcutListNote(input: {
+  noMic: boolean | null
+  shortcut: 'running' | 'paused' | 'stopped' | 'unavailable' | null
+}): string | null {
+  if (input.shortcut === 'unavailable') return VOICE_ACTIONS_COPY.unavailable
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
+  if (input.noMic) return 'No microphone was found, so voice actions cannot hear you.'
+  return null
+}
+
+/** The double-press row only explains the shortcut when that shortcut can hear this computer. */
+export function voiceLatchDesc(input: {
+  managed: boolean
+  noMic: boolean
+  shortcutUnavailable: boolean
+  on: boolean
+}): string | undefined {
+  if (input.managed || input.noMic || input.shortcutUnavailable) return undefined
+  if (!input.on) return 'Turn on Use voice actions above. This stays off until then.'
+  return VOICE_ACTIONS_COPY.latchDesc
+}
+
+/** The card line. Unknown means the microphone list has not been read, so it does not offer hold to talk yet. */
+export function voiceActionsIntro(input: { noMic: boolean | null; shortcutUnavailable: boolean }): string {
+  if (input.shortcutUnavailable) return VOICE_ACTIONS_COPY.unavailable
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
+  if (input.noMic) return 'No microphone was found, so voice actions cannot hear you.'
+  return VOICE_ACTIONS_COPY.desc
+}
+
+/**
+ * The conversation line under Voice actions (LISTEN-AC-19).
+ * When the microphone is missing and hold to talk is already unavailable, the card says that.
+ * This line must not add a second microphone sentence.
+ */
+export function voiceConversationReason(input: {
+  managed: boolean
+  cloudOnly: boolean
+  noMic: boolean
+  shortcutUnavailable: boolean
+  on: boolean
+  conversationEnabled: boolean
+}): string | null {
+  if (input.managed || input.cloudOnly || (input.noMic && input.shortcutUnavailable)) return null
+  if (!input.noMic && !input.on) return VOICE_ACTIONS_COPY.conversationNeedsVoice
+  if (!input.noMic && input.on && !input.conversationEnabled) return VOICE_ACTIONS_COPY.conversationNeedsToggle
+  return null
+}
 
 /** Voice actions state from main: the effective on/off (build default, QA, policy) and whether the shortcut runs. */
 function useVoiceSnapshot(): VoiceStateSnapshot | null {
@@ -95,7 +153,7 @@ function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }): J
 export function VoiceActionsSection({
   settings,
   patch,
-  windows = isWindows
+  windows
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
@@ -110,8 +168,10 @@ export function VoiceActionsSection({
   const mountedRef = useRef(true)
   const writeGen = useRef(0)
   const startBusy = useRef(false)
-  const platform = windows ? 'win32' : 'darwin'
-  const chordKey = windows ? 'win' : 'mac'
+  // An explicit windows flag is for tests. The live app omits it and follows this computer.
+  const host = windows === undefined ? settingsCopyPlatform() : windows ? 'windows' : 'mac'
+  const platform = host === 'mac' ? 'darwin' : 'win32'
+  const chordKey = host === 'mac' ? 'mac' : 'win'
   const chord = voice.holdChord[chordKey]
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive))
   const managed = settings.managedKeys?.includes('voiceActions') === true
@@ -150,16 +210,22 @@ export function VoiceActionsSection({
       }
     })()
   }
-  const canStartConversation = on && conversationEnabled && !managed && !cloudOnly
-  let conversationReason: string | null = null
-  if (!on && !managed && !cloudOnly) conversationReason = VOICE_ACTIONS_COPY.conversationNeedsVoice
-  else if (on && !conversationEnabled && !managed && !cloudOnly) {
-    conversationReason = VOICE_ACTIONS_COPY.conversationNeedsToggle
-  }
+  const audioDevices = useAudioDeviceCounts()
+  const noMic: boolean | null = audioDevices == null ? null : audioDevices.input === 0
+  const micUnconfirmed = noMic !== false
+  const canStartConversation = on && conversationEnabled && !managed && !cloudOnly && noMic === false
+  const shortcutUnavailable = on && snapshot?.shortcut === 'unavailable'
+  const subDisabled = managed || !on || shortcutUnavailable
+  const conversationReason = voiceConversationReason({
+    managed,
+    cloudOnly,
+    noMic: noMic === true,
+    shortcutUnavailable,
+    on,
+    conversationEnabled
+  })
   const conversationReasonId = conversationReason ? 'voice-actions-conversation-reason' : undefined
   const preview = !chosen && snapshot !== null && !snapshot.enabled && !cloudOnly
-  const subDisabled = managed || !on
-  const wakeOpen = VOICE_WAKE_WORD_GATE_PASSED
 
   const notifyRecorder = (active: boolean): void => {
     try {
@@ -173,10 +239,15 @@ export function VoiceActionsSection({
   const needsMic = on && (micStatus === 'denied' || micStatus === 'unknown')
 
   return (
-    <Section title={VOICE_ACTIONS_COPY.title} desc={VOICE_ACTIONS_COPY.desc} notice="consent" icon={AudioLines}>
+    <Section
+      title={VOICE_ACTIONS_COPY.title}
+      desc={voiceActionsIntro({ noMic, shortcutUnavailable })}
+      notice={noMic === true && !shortcutUnavailable ? 'error' : 'consent'}
+      icon={AudioLines}
+    >
       <ToggleRow
         label={VOICE_ACTIONS_COPY.toggleLabel}
-        on={on}
+        on={micUnconfirmed ? false : on}
         onChange={(value) => {
           const gen = ++writeGen.current
           setPendingEnabled(value)
@@ -193,7 +264,7 @@ export function VoiceActionsSection({
             rollback()
           }
         }}
-        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly}
+        disabled={settings.managedKeys.includes('voiceActions') || cloudOnly || micUnconfirmed}
         managedChip={managed}
       >
         {toggleError ? (
@@ -210,6 +281,7 @@ export function VoiceActionsSection({
       </ToggleRow>
       {managed && <Notice icon={<Lock size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.managed}</Notice>}
       {cloudOnly && <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.cloudOnly}</Notice>}
+      {micUnconfirmed && !startError ? null : (
       <div
         className="mt-1 flex flex-col gap-1 border-t border-[var(--cl-border)] pt-2 pl-3"
         aria-describedby={conversationReasonId}
@@ -219,36 +291,41 @@ export function VoiceActionsSection({
             {conversationReason}
           </p>
         ) : null}
-        <ToggleRow
-          label={VOICE_ACTIONS_COPY.conversationLabel}
-          desc={VOICE_ACTIONS_COPY.conversationDesc}
-          on={conversationEnabled}
-          onChange={(enabled) =>
-            void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
-          }
-          disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly}
-          describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
-          managedChip={managed}
-        />
-        <button
-          type="button"
-          data-metis-conversation-start
-          disabled={!canStartConversation}
-          aria-describedby={conversationReasonId}
-          onClick={startConversation}
-          className={
-            'no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs ' +
-            'font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50'
-          }
-        >
-          {VOICE_ACTIONS_COPY.conversationStart}
-        </button>
+        {micUnconfirmed ? null : (
+          <ToggleRow
+            label={VOICE_ACTIONS_COPY.conversationLabel}
+            desc={VOICE_ACTIONS_COPY.conversationDesc}
+            on={conversationEnabled}
+            onChange={(enabled) =>
+              void patch({ voiceActions: { ...voice, conversation: { ...voice.conversation, enabled } } })
+            }
+            disabled={!on || settings.managedKeys.includes('voiceActions') || cloudOnly}
+            describedBy={!on && !managed && !cloudOnly ? conversationReasonId : undefined}
+            managedChip={managed}
+          />
+        )}
+        {micUnconfirmed ? null : (
+          <button
+            type="button"
+            data-metis-conversation-start
+            disabled={!canStartConversation}
+            aria-describedby={conversationReasonId}
+            onClick={startConversation}
+            className={
+              'no-drag cl-focus w-fit rounded-md border border-[var(--cl-border)] px-2.5 py-1.5 text-xs ' +
+              'font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50'
+            }
+          >
+            {VOICE_ACTIONS_COPY.conversationStart}
+          </button>
+        )}
         {startError ? (
           <p role="status" className={HINT}>
             {startError}
           </p>
         ) : null}
       </div>
+      )}
       {on && snapshot?.shortcut === 'stopped' && (
         <Notice icon={<AlertCircle size={12} aria-hidden />}>
           {VOICE_ACTIONS_COPY.stopped}{' '}
@@ -264,10 +341,7 @@ export function VoiceActionsSection({
       {on && snapshot?.shortcut === 'paused' && (
         <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.paused}</Notice>
       )}
-      {on && snapshot?.shortcut === 'unavailable' && (
-        <Notice icon={<Info size={12} aria-hidden />}>{VOICE_ACTIONS_COPY.unavailable}</Notice>
-      )}
-
+      {showVoiceHoldChord({ noMic: micUnconfirmed, shortcutUnavailable }) ? (
       <div
         className={[
           'mt-1 flex flex-col border-t border-[var(--cl-border)] pt-1 pl-3 transition-opacity',
@@ -287,34 +361,25 @@ export function VoiceActionsSection({
         />
         <ToggleRow
           label={VOICE_ACTIONS_COPY.latchLabel}
-          desc={VOICE_ACTIONS_COPY.latchDesc}
-          on={voice.doublePressLatch}
+          desc={voiceLatchDesc({ managed, noMic: micUnconfirmed, shortcutUnavailable, on })}
+          on={!managed && !on ? false : voice.doublePressLatch}
           onChange={(v) => void patch({ voiceActions: { ...voice, doublePressLatch: v } })}
           disabled={settings.managedKeys.includes('voiceActions') || !on}
           managedChip={false}
         >
           {latchNote && <div className={`mt-0.5 ${HINT}`}>{latchNote}</div>}
         </ToggleRow>
-        {/* An unbuilt feature is not listed: the row appears only once its accuracy and battery gate has passed. */}
-        {wakeOpen && (
-          <ToggleRow
-            label={VOICE_ACTIONS_COPY.wakeLabel}
-            desc={windows ? VOICE_ACTIONS_COPY.wakeDescWin : VOICE_ACTIONS_COPY.wakeDescMac}
-            on={voice.wakeWord}
-            onChange={(v) => void patch({ voiceActions: { ...voice, wakeWord: v } })}
-            disabled={settings.managedKeys.includes('voiceActions') || !on}
-            managedChip={false}
-          />
-        )}
       </div>
+      ) : null}
 
-      {needsMic && permissions && (
+      {needsMic && permissions && noMic === false && (
         <div className="mt-2">
           <PermissionRow
             kind="microphone"
             label="Microphone"
             status={permissions.microphone}
-            windows={windows}
+            windows={host === 'windows'}
+            linux={host === 'linux'}
             why={VOICE_ACTIONS_COPY.micWhy}
           />
         </div>

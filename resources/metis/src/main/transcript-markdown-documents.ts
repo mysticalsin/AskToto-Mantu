@@ -3,18 +3,25 @@ import { cleanTitle, pad, yamlSafeTitle } from './features/meetings/transcript-d
 // Pure markdown builders for the meetings folder: the self-documenting README/index headers, the index
 // row, a saved note, and the post-meeting debrief section. No filesystem, no electron.
 
+/** Older folder notes that claimed every copilot session was saved. */
+export const README_STALE_MARK = 'Every meeting you run the copilot in is'
+
+export function readmeIsStale(text: string): boolean {
+  return text.includes(README_STALE_MARK)
+}
+
 export const README = `# Métis — Meeting transcripts
 
-This folder is created and maintained by **Métis**. Every meeting you run the copilot in is
-saved here automatically as one markdown file: AI notes + the full timestamped transcript, with
+This folder is created and maintained by **Métis**. A meeting Métis records is
+saved here as one markdown file: AI notes and the full timestamped transcript, with
 frontmatter (\`type: meeting-transcript\`, \`status: ready-for-followup\`).
 
-## For your Dust agents
-- Read **index.md** for the running list of meetings, or scan the \`*.md\` files directly.
+## If you use Dust
+- Read **index.md** for the list of saved meetings, or scan the \`*.md\` files directly.
 - Each file is tagged \`status: ready-for-followup\` — generate follow-ups, then update the status.
 - Filenames are \`YYYY-MM-DD_HHMMSS-<slug>.md\`; frontmatter carries date, mode, participants, duration.
 
-Do not rename this folder — Métis and your agents read from here.
+Do not rename this folder — Métis reads from here.
 `
 
 export const INDEX_HEADER = `# Métis Meetings — Index

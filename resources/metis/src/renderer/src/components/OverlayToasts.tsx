@@ -67,6 +67,8 @@ export interface OverlayToastsProps {
   onOpenShortcuts: () => void
   /** Failed-start action. Opens Settings on Speech, not Identity. */
   onOpenSpeechSettings?: () => void
+  /** Suggestions are off until the person turns them on. The overlay does not poll the list until then. */
+  suggestionsEnabled?: boolean
 }
 
 /** Banner inputs for the listen session: phase, admission, and whether a track is open. */
@@ -175,7 +177,12 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   }, [deferredBatch, hasUnsolicited])
   const toasts = (
     <>
-      <SuggestionCarousel mode="overlay" quietPolicy={quietPolicy} suspended={props.minimized} />
+      <SuggestionCarousel
+        mode="overlay"
+        quietPolicy={quietPolicy}
+        suspended={props.minimized}
+        suggestionsEnabled={props.suggestionsEnabled === true}
+      />
       <UpdateReadyToast
         open={nextQuietToast === 'update'}
         version={updateReady.version}

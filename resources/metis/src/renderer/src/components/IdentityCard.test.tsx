@@ -23,6 +23,14 @@ describe('IdentityCard', () => {
     expect(passAriaLabel({ ...SNAP, memberNumber: 1284, memberNumberLabel: '1284' })).toBe(
       'Métis member pass. Member 1284. MacBook Pro. License Personal.'
     )
+    expect(
+      passAriaLabel({
+        ...SNAP,
+        memberNumberLabel: 'Your number appears when your licence is active.'
+      })
+    ).toBe(
+      'Métis member pass. Member Your number appears when your licence is active. MacBook Pro. License Personal.'
+    )
   })
 
   it('renders identity on the front and the license face on the back', () => {
@@ -56,6 +64,12 @@ describe('IdentityCard', () => {
     expect(html).not.toContain('Nº 1')
     expect(html).not.toContain('Nº 0')
     expect(html).toContain('pending')
+  })
+
+  it('points at the licence below when managed AI is not connected yet', () => {
+    const html = renderToStaticMarkup(<IdentityCard snapshot={SNAP} managedAi={false} reducedMotion />)
+    expect(html).toContain('Managed AI turns on after you activate the licence below.')
+    expect(html).not.toContain('A licence key cannot connect it from here')
   })
 
   it('MQA-304 — shows a verified managed licence instead of the legacy Personal state', () => {

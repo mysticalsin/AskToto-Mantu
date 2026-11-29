@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LIVE_COACH_IPC, type CoachAnalyzeRequest } from '../shared/live-coach/analysis'
+import { COACH_SOURCES_IPC } from '../shared/live-coach/sources'
 import { BRIEF_DUE_EVENT } from '../shared/live-coach/brief'
 import { QA_CHANNELS, QA_EVENT_SOURCE } from '../shared/live-coach/qa'
 import { createLiveCoachPreloadApi, createLiveCoachQaApi, exposeLiveCoachQa } from './live-coach'
@@ -344,5 +345,24 @@ describe('live coach preload bridge', () => {
       const { liveCoach } = createLiveCoachPreloadApi({ invoke: vi.fn(async () => ({ brief: BRIEF })) })
       await expect(liveCoach.intelCues({ meetingStartedAt: 1000, mentions: ['Acme Inc'] })).resolves.toEqual(BRIEF)
     })
+  })
+
+  it('refuses an invalid coach source request before invoke', async () => {
+    const invoke = vi.fn(async () => ({ tips: [] }))
+    const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+    const at = 1_700_000_000_000
+    const bad = [
+      { meetingStartedAt: at, query: 'the zebra quartet ships on the ninth of fog' },
+      { meetingStartedAt: at, company: null, topics: [] },
+      { meetingStartedAt: at, company: 'Northwind', topics: ['one two three four'] },
+      { meetingStartedAt: at, company: 'Northwind', topics: ['a'.repeat(33)] },
+      { meetingStartedAt: at, company: 'Northwind', topics: ['a', 'b', 'c', 'd'] }
+    ]
+    for (const request of bad) await expect(liveCoach.sourcesQuery(request as never)).resolves.toEqual([])
+    expect(invoke).not.toHaveBeenCalled()
+    const ok = { meetingStartedAt: at, company: 'Northwind Example', topics: ['onboarding approvals'] }
+    await expect(liveCoach.sourcesQuery(ok as never)).resolves.toEqual([])
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(invoke).toHaveBeenCalledWith(COACH_SOURCES_IPC.query, ok)
   })
 })

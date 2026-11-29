@@ -19,7 +19,7 @@ function setup(sourcesSetting: Record<string, boolean> = {}, over: Partial<Publi
   const patch = vi.fn()
   const settings = { liveCoach: true, companyIntelSources: sourcesSetting, managedKeys: [], ...over } as unknown as PublicSettings
   const mounted = mountComponent(CompanyIntelSection as never, { sources: null, settings, patch } as never)
-  return { patch, toggles: mounted.byType(ToggleRow), text: mounted.text() }
+  return { patch, toggles: mounted.byType(ToggleRow), text: mounted.text(), tree: mounted.tree() as El }
 }
 
 /** The name a switch exposes: the button's aria-label, after the row has handed its props to the control. */
@@ -35,6 +35,7 @@ describe('Coach tab, Company intel', () => {
     for (const t of toggles) expect((t.props as { on: boolean }).on).toBe(false)
     for (const label of Object.values(LIVE_COACH_COPY.intel.tiers)) expect(text).toContain(label)
     expect(text).toContain('SEC filings (EDGAR)')
+    expect(text).toContain('Your company can connect this.')
   })
   it('a slot that needs a key cannot be switched on', () => {
     const { toggles } = setup()
@@ -49,7 +50,19 @@ describe('Coach tab, Company intel', () => {
     expect(patch).toHaveBeenCalledWith({ companyIntelSources: { wikipedia: true, 'gdelt-news': true } })
   })
   it('says the coach is off when it is, and a managed key locks the switches', () => {
-    expect(setup({}, { liveCoach: false }).text).toContain(LIVE_COACH_COPY.intel.coachOff)
+    const off = setup({}, { liveCoach: false })
+    expect(String(off.tree.props.desc)).toBe(LIVE_COACH_COPY.intel.coachOff)
+    const quiet = mountComponent(CompanyIntelSection as never, {
+      sources: null,
+      settings: { liveCoach: false, companyIntelSources: {}, managedKeys: [] } as unknown as PublicSettings,
+      patch: vi.fn(),
+      noAudio: true
+    } as never)
+    expect(String((quiet.tree() as El).props.desc)).toBe(LIVE_COACH_COPY.intel.coachOffNoAudio)
+    expect(off.text).not.toContain('The coach can use these sources')
+    expect(off.text).not.toContain('Company newsroom')
+    expect(off.text).not.toContain(LIVE_COACH_COPY.intel.testTitle)
+    expect(off.toggles).toHaveLength(0)
     const locked = setup({}, { managedKeys: ['companyIntelSources'] } as never)
     for (const t of locked.toggles) expect((t.props as { disabled: boolean }).disabled).toBe(true)
   })

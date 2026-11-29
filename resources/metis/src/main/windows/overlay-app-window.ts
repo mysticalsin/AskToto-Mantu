@@ -1,8 +1,8 @@
 /**
  * Window chrome for the Métis overlay window (owner decision 2026-11-18).
  *
- * Windows: an ordinary app window. It has a taskbar button, can be minimized (taskbar click, Win+Down, Win+D) and sits
- * in the normal window order, so other apps and Alt+Tab keep working. "Keep Métis above other windows"
+ * Windows and Linux: an ordinary app window. It has a taskbar button, can be minimized, and sits in the
+ * normal window order, so other apps and Alt+Tab keep working. "Keep Métis above other windows"
  * (`keepOnTop`) pins the overlay above everything for people who want the floating copilot during calls; the
  * full-screen first-run tour is never pinned, so it can always be switched away from.
  *
@@ -20,7 +20,7 @@ export function overlayAppWindow(input: {
   transparent: boolean
   keepOnTop: boolean
 }): OverlayAppWindow {
-  if (input.platform !== 'win32') return { skipTaskbar: true, minimizable: false, pinnedOnTop: true }
+  if (input.platform === 'darwin') return { skipTaskbar: true, minimizable: false, pinnedOnTop: true }
   const fullScreenTour = input.onboardingLive && !input.transparent
   return { skipTaskbar: false, minimizable: true, pinnedOnTop: input.keepOnTop && !fullScreenTour }
 }

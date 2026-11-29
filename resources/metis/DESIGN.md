@@ -45,6 +45,8 @@ Ambient copilot / auto-answer (suggest + speculative showSpec) stays on the over
 
 Settings shows these as **cards with a tiny desktop diagram**, not three text radios. Hide: empty top-middle, faint hover hint, caption "Hidden until you move to the top." Island: small capsule at the top-middle, caption "A small island stays visible. Hover opens it." Bar: full bar at the top **plus a circle**, caption "The bar stays on screen." Selected card is obvious. Changes apply immediately. Closing Settings after picking Island or Hide must park the live overlay (`shouldForceParkOnBecameIdle` + `collapse-now` + `parkAfterHide`) so the user sees the notch rest, not a leftover full bar. No reinstall. Original Métis copy. No em dash. No Vibe Island trademark strings. Onboarding asks those three resting shapes before Ready, named Hidden, Pill, and Bar, always at the top (see **Onboarding appearance** below and `docs/design/ONBOARDING-APPEARANCE.md`).
 
+**Settings → Identity.** Microsoft, Dust, and today's agenda are on this tab. The agenda loads from the signed-in Microsoft session when the tab opens. Dust uses the same sign-in as Brain. No second calendar account.
+
 **Settings copy.** A label or a value, not a sentence about the control. No tab subtitle under the tab bar, no section line that restates its title; status is a chip beside the title, a schedule is a value row, a keybind carries a pencil. Safety, consent, privacy, data-loss and error statements stay, in one short sentence. Modes show one Active pill (no list check, no sentence), one icon badge per mode (never a shared letter), and a Reset to default control only when the prompt differs from the default. No skill, version or CLI-switch wording appears in Settings. Log out and Quit use a log-out and a power icon; the close X is only for closing. Done is the one primary action. Pinned by `components/Settings.polish.test.tsx`.
 
 **Internal wording.** No build or gate codes, ticket ids, tracker status labels, platform triplets, function or environment-variable names, or developer phrasing reach the screen. Technical detail the user opens on purpose (the About diagnostics) sits behind a Details disclosure and is written in plain words: a platform reads "macOS (ARM)", a target status reads "draft". Pinned by `internal-wording.contract.test.ts`.
@@ -131,6 +133,7 @@ CGEvent tap required. Do not animate window y every frame.
 - **Hide:** 280–340ms reverse spring, **then** park the rest rect. `overlayParkAfterHide` from the renderer on `transitionend` / `animationend`, with a **400ms** timeout fallback so a missed event cannot leave a stuck full bar. Do not `setBounds(park)` on the same tick as hide.
 - **Blur:** `backdrop-filter` only when the bar is **settled**, not during the spring.
 - **Reduced-motion:** skip the spring, instant size change, still no 24ms fight.
+- **Right-edge drawer:** opening the dock slides the panel in on transform only, `translate3d(18px, 0, 0)` to `translate3d(0, 0, 0)` over 320ms `cubic-bezier(0.22, 1, 0.36, 1)`. Reduced motion skips that transition. The dock stays Ask, Capture, and transcript.
 - Leave grace stays ~500ms (`AUTO_HIDE_GRACE_MS`). Island hover may skip dwell (`pointer-enter` + `dwell-elapsed`).
 
 **Leave pill / Settings → Hide or Island.** Pill mode may stay on screen. Putting chrome back on Hide must **disappear** (park the invisible 1–8px rest). Putting chrome on Island must park the 132×15 peek, not leave the full bar. Do not `restoreBarWidth` / `setMinimizedWidth(false)` into a ~100px stub or a 560×44 slab at `islandSafeTop`. Closing Settings after picking Hide or Island, or closing Settings back to the idle overlay, **always** parks (`shouldForceParkOnBecameIdle`) even if the pointer is still over where the tall Settings window was — that mid-window hover must not stick. OverlayIdle + Hide + pointer not in the top band is nothing visible. Island may keep the visible 132×15 peek. Bar keeps the full bar plus the circle.
@@ -181,6 +184,8 @@ in, else license or Ready (never appearance). Interview → license or Ready. Li
 **Your setup loading orb.** Downloading / idle transcription and downloading / starting on-device model are `SetupRowState 'loading'`, not `'action'`. They show the Jakub thinking-orb (`InlineOrb` / `AgentStatus` kind=loading). Real progress in (0, 1) becomes a determinate % next to the orb. Empty progress: orb only, no fake 0%. `'action'` / **needed** is user work only (Allow Microphone, disk full, Retry). Continue stays blocked only while ASR is genuinely not ready and the list does not already claim complete. A complete-looking setup with a dead muted Continue is FAIL.
 
 **Act 4 heading on KineticGrid.** Kicker "Last one" and title "How should Métis show up?" must read on `#05010a`: near-white, stronger weight. A soft local light sits behind the heading cluster only. Tell the room stays the bright spotlight (`rgba(255,255,255,0.22)`). No full-stage white wash.
+
+**How should Métis show up.** Four choices, one row, labels only: General, Meeting, Sales, Interview. A saved mode outside that set stays on the row. Recruiting, Negotiation, Presentation, Support, and Cold Calling stay in Settings. The name field, the four choices, Tell the room, and Continue fit a 1280×720 window. The tour does not scroll and does not show a scrollbar. Fields and choice buttons sit on the kinetic grid: no black fill.
 
 **Onboarding appearance (Tony ask).** Right after the demo (reveal), Métis always sits at the top. There is no "where should it sit" choice. The next screen asks only Hidden vs Pill vs Bar. Heading stays **How should Métis look?** (`ONBOARDING_APPEARANCE_HEADING`). Ready stays the terminal act.
 
@@ -235,9 +240,8 @@ User-facing onboarding copy never uses an em dash (U+2014). Use a comma, period,
 - Why: Saying it out loud is how we stay transparent and aligned with GDPR.
 - Checkbox: I'll tell everyone on the call before I record.
 
-Ready is the only finish of the tour. Role interview (G56): four one-line questions with chip answers and static
-"2 of 4" dots, then "Here's your team" with three editable cards created only through the G48 confirm path; every step
-is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and
+Ready is the only finish of the tour. Role interview (G56): the four answers on one screen, then the next scene.
+There is no Your team slide. A quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and
 Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity
 only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
 
@@ -272,12 +276,13 @@ Home is the one window that composes the person's assistants, conversations and 
 
 ## Live coach
 
-Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
+A short private tip while you record a call. Only you see it. It is never shown to the other people on the call, and only after you allow it. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
 
-- **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (cue card, next question, follow-ups line) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. The window exists only while the coach is on: with the switch off there is no window, no model check and no listening. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank: a calm line shows while it waits.
+- **Placement.** The chat bar stays at top center. The coach is the right-edge dock, not a second window and not a chip beside the bar. Choosing Coach in Appearance puts that dock on the right. The dock uses the Live coach switch from Settings. What it shows is that switch and the result of it: the cue while a call is on, and nothing extra while the switch is off. The engine runs in the overlay, where the transcript is. The dock follows Hide from screen capture because it is the overlay window.
+- **Settings.** The Coach tab leads with the switch and the private-tip sentence. Connections and company intel stay below it. While the coach is off, company intel says the coach is off and to switch it on before choosing sources. A source the company has not connected stays disabled and says "Your company can connect this." A connection search sends the company name and up to three short topics, never the transcript. Nothing is written until you confirm.
 - **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
 - **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
-- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **One cue.** At most one recommendation is visible. Its label is one of three words mapped from the cue kind the engine already stored, with no new model call: ACT NOW (objection, risk, pace, close, commitment, action), CONSIDER (discovery, clarity, next, next-move, reference, context), REMEMBER (answer, recap). Under that: the recommendation, why it appeared (the trigger already on the cue), and the suggested question when one exists. Skip dismisses it. Used it stays for a cue with no suggested write. No nested plate. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
 - **Grounded insights (D-COACH-01).** A check may return up to two insights:
   objection, answer, risk, next move, or recap. Main attaches on-device notes
   and cached company facts as quoted data, inside a 150 ms local budget, and
@@ -293,14 +298,15 @@ Short private cues while the user records a call. The engine is pure and reads t
   relevant, plus at most one warm line after 90 seconds of silence. While AI
   checks are off, the cited two-minute fallback stays. A closing window with
   undated promises adds one local recap.
-- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
-- **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
+- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask only while a cue is visible. With no cue it is not shown.
+- **Follow-ups.** Commitments stay in the engine for after the call. The card does not add a count beside the one recommendation.
+- **Proof.** Spotlight and news appear only when the engine already stored them (a reference cue, or a brief headline with its source). If they are absent, the card omits that block. It does not invent a case study, a metric, or a headline.
 - **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
 - **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
 - **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
-- **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
+- **Motion.** Each card enters from the right on transform only, `translate3d(100%, 0, 0)` to rest, in 180 ms, `cubic-bezier(0.2, 0, 0, 1)`, with no scale and no bounce. Reduced motion: no slide, fade only, and the 20 s progress hairline is static. Nothing in the coach takes focus on its own.
 - **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
-- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
+- **Pre-meeting recap.** Five minutes before a meeting (never during one, never while stopping), its own card at the top right. It opens by itself then, or from its button. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions, only when those lines already exist. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model, plus a company headline only when a fetch already stored one. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. If the brief is empty, the card says the meeting title, the start time, and the company when those are already known, then that nothing else is on file. It does not invent a headline, an attendee, or a Spotlight result. External meetings show it by default. Internal meetings do not, until that switch is on. External means an attendee domain is not the allowed email domain in Settings → Meetings. If that domain is empty, the meeting counts as external until one is saved. The Live coach switch stays off.
 
 Copy, English in this release:
 
@@ -329,9 +335,11 @@ Copy, English in this release:
 | Question, timeline | When do you need this in place? (Why: No date yet.) |
 | Question, next step | What should we each do next, and by when? (Why: No next step yet.) |
 | Card buttons | Used it / Skip |
-| Question labels | Then ask (a cue is visible) / Next question (no cue) |
-| Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
-| Idle | Listening. I will speak up only when it helps. |
+| Priority | ACT NOW / CONSIDER / REMEMBER, only while a cue is visible |
+| Question labels | Then ask, only while a cue is visible |
+| Idle | Not on the card. No cue uses the right-edge quiet sentence. |
+| Right-edge quiet | No card. The coach card appears only when a cue is visible. |
+| For you | This is only for the person using Métis, never shown to the other people on the call. |
 | Waiting (paused, nothing to show) | Nothing to add right now. I am here if you need me. |
 | Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
 | Paused, quiet | Cues are held while Quiet mode is on. |
@@ -344,12 +352,14 @@ Copy, English in this release:
 | Organisation off | Your organisation has turned coaching off. |
 | Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
 | Settings title | Live coach |
-| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
+| Settings description, off | During a call you get a short private tip, only for you, never shown to the other people, and only after you allow it. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
+| Settings description, on | During a call you get a short private tip, only for you, never shown to the other people. Every call still asks first. Short parts of the transcript go to your company AI to check things off. |
+| Settings description, no audio | No microphone or speaker was found, so no transcript is sent to your company AI. The switch shows off. The saved choice is left as it is. "Managed by your organization" shows only when the Live coach key is managed. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
-| Gentle | Gentle: a tip every 15 to 60 seconds |
-| Standard | Standard: a tip every 10 to 30 seconds |
-| Strict | Strict: a tip every 5 to 10 seconds |
+| Gentle | Gentle: a tip every 15 to 60 seconds. |
+| Standard | Standard: a tip every 10 to 30 seconds. |
+| Strict | Strict: a tip every 5 to 10 seconds. |
 | Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
 | Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
 | Brief empty | Nothing on file for this meeting yet. |
@@ -365,11 +375,13 @@ Copy, English in this release:
 | Action failed | That did not work. Try again. |
 | Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
 
-The say line is set in the serif face, italic, 16 px, between typographic quotes. The chip is a small pill, and the why is 12 px in the secondary ink.
+The recommendation is 15 px in the primary ink, one short sentence, not a quoted italic line. The priority word and the why are 12 px or 11 px in the secondary ink. No second plate inside the coach surface.
 
 ## Copy
 
 Métis voice. Do not clone Vibe Island strings.
+
+The visible bar says "Ask me anything!" while nothing is being heard and no answer is open. A missing screen reader is said on Capture and in Privacy, not in that field. Dust sign-in is for an answer during a meeting or a follow-up, not for seeing the screen. Private View, or no screen access, means the screen is not read. Settings → Speech "Preload screen context" stays off when the reader is missing: "This stays off. The screen reader is not on this computer." The saved choice is left as it is. "Managed by your organization" shows only when that key is managed. Settings → Meetings "Meeting alerts" stays off until Microsoft sign-in is set up: "This stays off until Microsoft sign-in is set up below." The saved choice is left as it is. "Managed by your organization" shows only when that key is managed. Settings → Speech "Show full transcript in review" stays off when no microphone and no speaker are listed: "No microphone or speaker was found, so there is no transcript to show when a meeting ends." The saved choice is left as it is. "Managed by your organization" shows only when that key is managed.
 
 ## Operator
 

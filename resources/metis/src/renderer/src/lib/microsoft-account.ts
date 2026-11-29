@@ -3,7 +3,7 @@ import type { AuthStatus, SignInResult } from '@shared/ipc'
 /** Shown when signIn() succeeds only because this device has no Microsoft app registration yet. */
 export const MICROSOFT_SIGN_IN_NOT_CONFIGURED =
   "Microsoft sign-in isn't set up on this device yet. " +
-  "Add your organization's IDs in Settings → Calendar, or contact your admin."
+  "Add your organization's IDs in Settings → Meetings, or contact your admin."
 
 export interface MicrosoftAccountSnapshot {
   configured: boolean

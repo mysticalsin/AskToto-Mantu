@@ -6,14 +6,26 @@
 import { DICTATION_WORD_MAX_CHARS, type DictationHistoryList } from '@shared/dictation-library'
 import { normalizePasteApps } from '@shared/dictation-app-rules'
 
+/** The word list is still editable. Without a microphone it must not say Métis is listening. */
+export function myWordsDesc(noMic: boolean): string {
+  if (noMic) return 'Names and terms you want spelled your way. They wait until a microphone is connected.'
+  return 'Names and terms you want spelled your way. Métis uses them when it listens and when it types.'
+}
+
+/** The empty list. Without a microphone it does not claim Métis has been misspelling words. */
+export function myWordsEmpty(noMic: boolean): string {
+  if (noMic) return 'No words yet. Add names or terms for when a microphone is connected.'
+  return 'No words yet. Add names, products or terms that Métis often gets wrong.'
+}
+
 export const LIBRARY_COPY = {
   wordsTitle: 'My words',
-  wordsDesc: 'Names and terms you want spelled your way. Métis uses them when it listens and when it types.',
+  wordsDesc: myWordsDesc(false),
   wordPlaceholder: 'Add a word or name',
   wordAdd: 'Add',
   wordRemove: 'Remove',
   wordsClear: 'Remove all',
-  wordsEmpty: 'No words yet. Add names, products or terms that Métis often gets wrong.',
+  wordsEmpty: myWordsEmpty(false),
   wordsUnavailable: 'My words is not available right now. Sign in and try again.',
   wordEmpty: 'Type a word or name first.',
   wordTooLong: `Keep it under ${DICTATION_WORD_MAX_CHARS} characters.`,
@@ -49,14 +61,29 @@ export function validateWordInput(raw: string): WordInput {
   return { ok: true, preferred: value }
 }
 
+/**
+ * The sentence under History. With no microphone and an empty list, it does not say Métis typed
+ * anything or that those lines are kept.
+ */
+export function historyLead(input: {
+  noMic?: boolean
+  status: DictationHistoryList['status']
+  count: number
+}): string {
+  if (input.status !== 'unavailable' && input.noMic && input.count === 0) return 'Nothing is kept now.'
+  return LIBRARY_COPY.historyDesc
+}
+
 /** The one line shown above the history, or null when there are entries to show. */
 export function historyNotice(input: {
   remember: boolean
   status: DictationHistoryList['status']
   count: number
+  noMic?: boolean
 }): string | null {
   if (input.status === 'unavailable') return LIBRARY_COPY.historyUnavailable
   if (input.count > 0) return input.remember ? null : LIBRARY_COPY.historyOffKept
+  if (input.noMic) return 'Nothing is kept now.'
   return input.remember ? LIBRARY_COPY.historyEmpty : LIBRARY_COPY.historyOff
 }
 

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { exclusiveOnboardingBounds } from './geometry'
+import {
+  clampOnboardingToWorkArea,
+  exclusiveOnboardingBounds,
+  ONBOARDING_WORK_AREA_MARGIN_PX,
+  onboardingNativeBoundsCover
+} from './geometry'
 import { windowsOnboardingBounds } from './windows-onboarding-bounds'
 
 // Owner report 2026-11-19 (Windows): the first-run welcome covered the whole screen and the taskbar, so it could not
@@ -31,5 +36,29 @@ describe('windowsOnboardingBounds', () => {
     const mac = { x: 0, y: 38, width: 1512, height: 944 }
     expect(exclusiveOnboardingBounds(display, mac, 'darwin')).toEqual(display)
     expect(exclusiveOnboardingBounds(display, mac)).toEqual(display)
+  })
+
+  it('linux: a window taller than the work area is clamped so its bottom is within the work area', () => {
+    // Panel at y=29 on a 1920×1200 desktop. Electron DIP (scale ~0.984375) reports the parked
+    // frame as ~1953×1222, which is ~1922×1202 physical and hangs past the bottom of the screen.
+    const screen = { x: 0, y: 0, width: 1951, height: 1220 }
+    const workArea = { x: 0, y: 29, width: 1951, height: 1191 }
+    const tooTall = { x: 0, y: 29, width: 1953, height: 1222 }
+    expect(tooTall.y + tooTall.height).toBeGreaterThan(workArea.y + workArea.height)
+
+    const fitted = clampOnboardingToWorkArea(tooTall, workArea)
+    expect(fitted.y + fitted.height).toBeLessThanOrEqual(workArea.y + workArea.height)
+    expect(fitted.y).toBe(workArea.y + ONBOARDING_WORK_AREA_MARGIN_PX)
+    expect(fitted.x).toBeGreaterThanOrEqual(workArea.x)
+    expect(fitted.x + fitted.width).toBeLessThanOrEqual(workArea.x + workArea.width)
+    expect(fitted.y + fitted.height).toBeLessThanOrEqual(workArea.y + workArea.height - ONBOARDING_WORK_AREA_MARGIN_PX)
+
+    const stage = exclusiveOnboardingBounds(screen, workArea, 'linux')
+    expect(stage).toEqual(fitted)
+    expect(onboardingNativeBoundsCover({ ...stage, x: stage.x - 1, y: stage.y - 1, width: stage.width + 2, height: stage.height + 2 }, stage, workArea, 'linux')).toBe(true)
+    expect(onboardingNativeBoundsCover(tooTall, stage, workArea, 'linux')).toBe(false)
+
+    expect(exclusiveOnboardingBounds(screen, workArea, 'win32')).toEqual(windowsOnboardingBounds(workArea))
+    expect(exclusiveOnboardingBounds(screen, workArea, 'darwin')).toEqual(screen)
   })
 })

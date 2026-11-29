@@ -705,7 +705,7 @@ export async function signIn(): Promise<SignInResult> {
     return {
       ok: false,
       configured: false,
-      error: 'Microsoft sign-in is not configured on this device. Ask IT to deploy the Métis SSO configuration.'
+      error: 'Add your organization’s IDs in Settings → Meetings first.'
     }
   }
 

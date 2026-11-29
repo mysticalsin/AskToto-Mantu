@@ -10,9 +10,8 @@ import { coachSettingsPatch, type CoachChoice } from '../lib/onboarding-flow'
  * reserved on the other, so neither looks pre-selected or primary. Next is the same Continue as other scenes.
  */
 export const COACH_SCENE_TITLE = 'Your coach, on the right edge'
-export const COACH_SCENE_LINES: readonly [string, string] = [
-  'It suggests the next line to say, the question to ask, and follow-ups while you talk.',
-  'It is off until you turn it on, and it only listens to your device’s meeting audio after you consent.'
+export const COACH_SCENE_LINES: readonly [string] = [
+  'It is off until you turn it on, and meeting audio starts only after you consent.'
 ]
 
 const CHOICE_CLASS =
@@ -30,7 +29,7 @@ function RightEdgePreview(): JSX.Element {
     <div
       data-testid="coach-edge-preview"
       aria-hidden="true"
-      className="relative h-[116px] w-full max-w-[360px] overflow-hidden rounded-[12px] border border-white/10 bg-white/[0.03]"
+      className="relative h-[88px] w-full max-w-[360px] overflow-hidden"
     >
       <div className="absolute inset-y-3 right-0 flex items-center gap-1.5">
         <div className="flex w-[156px] flex-col gap-1.5 rounded-l-[10px] border border-r-0 border-white/10 bg-white/[0.06] p-2.5">

@@ -3,6 +3,7 @@
  * so one pure test can read them together. Every sentence says what is wrong and what to do about it, and none uses a
  * dash. Nothing here reads speech, a transcript or a field: the status it is given carries fixed enums and fixed copy.
  */
+import { dictationBrokerConfigured } from '@shared/dictation-broker'
 import type { DictationShortcut } from '@shared/dictation-status'
 import type { PermissionStatus } from '@shared/screen-permission'
 import type { VoiceChordToken } from '@shared/voice/chord-tokens'
@@ -13,7 +14,10 @@ export const DICTATION_COPY = {
   desc: 'Hold the shortcut in any app, speak, then let go. Métis types your words where your cursor is.',
   toggleLabel: 'Use dictation',
   toggleDesc:
-    'Hold the shortcut, speak, and let go. Speech is recognized on this computer, and the words are typed into the field you were in.',
+    'Hold the shortcut, speak, and let go. Your words are recognized with cloud speech and typed into the field you were in.',
+  handyDesc:
+    'Hold the shortcut, speak, and let go. The words are written on this computer, then typed where your cursor is.',
+  brokerMissing: 'Cloud speech is not set up, so dictation cannot hear you.',
   preview: 'Off until you turn it on.',
   managed: "Your organization sets this. You can't change it here.",
   cloudOnly: 'Your organization requires cloud speech. Dictation uses on-device speech.',
@@ -30,7 +34,7 @@ export const DICTATION_COPY = {
     'Starts the next dictation without losing your first word. The microphone stays open for a few seconds after each one, and your computer shows its microphone indicator meanwhile. Off by default.',
   soundsLabel: 'Play a sound when dictation starts and stops',
   soundsDesc:
-    'A short, quiet tone tells you when to speak and when Métis has stopped listening. Turning off Interface sounds in Audio settings silences it too.',
+    'A short, quiet tone tells you when to speak and when Métis has stopped listening. Turning off Interface sounds in Speech silences it too.',
   rememberLabel: 'Remember what I dictate on this computer',
   rememberDesc:
     'Keeps recovery drafts and learns the corrections you make, so dictation gets your words right. Stored encrypted on this computer. Off by default.',
@@ -47,6 +51,7 @@ export const DICTATION_COPY = {
   testButton: 'Test dictation',
   testHint: (chord: string): string => `Click the box, hold ${chord}, say a sentence, then let go. Your words appear in the box.`,
   testPlaceholder: 'Your dictated words appear here',
+  testBlockedPlaceholder: 'Nothing can be dictated here right now.',
   micWhy: 'Dictation listens only while you hold the shortcut. Métis needs your microphone to hear you.'
 } as const
 
@@ -63,6 +68,28 @@ export function dictationShortcutNotice(shortcut: DictationShortcut | undefined)
       return 'The dictation shortcut stopped working, so restart Métis to bring it back.'
     default:
       return null
+  }
+}
+
+export type DictationTestBlock = 'microphone' | 'broker' | 'cloud' | 'managed' | 'off' | null
+
+export { dictationBrokerConfigured }
+
+/** The test box only invites a real try when dictation can hear this computer. */
+export function dictationTestHint(chord: string, block: DictationTestBlock): string {
+  switch (block) {
+    case 'microphone':
+      return 'No microphone was found, so this test cannot hear you.'
+    case 'broker':
+      return 'Cloud speech is not set up, so this test cannot hear you.'
+    case 'cloud':
+      return 'Your organization requires cloud speech, so this test stays off.'
+    case 'managed':
+      return "Your organization sets this, so this test stays off."
+    case 'off':
+      return 'Turn on Use dictation above. This test stays off until then.'
+    default:
+      return DICTATION_COPY.testHint(chord)
   }
 }
 

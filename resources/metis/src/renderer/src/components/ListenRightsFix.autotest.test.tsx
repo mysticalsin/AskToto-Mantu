@@ -7,7 +7,7 @@ import { mountComponent, type Mounted } from '../test-helpers/hook-runtime'
  * Pins F9: Listen's rights fix never runs the audible self-test during a meeting, never mounts the hook on
  * Windows, stays quiet when meeting audio was already granted on mount, and announces a live grant once.
  */
-const flags = vi.hoisted(() => ({ windows: false }))
+const flags = vi.hoisted(() => ({ windows: false, linux: false }))
 const hook = vi.hoisted(() => ({
   useCaptureRights: vi.fn(),
   viewProps: null as null | { meetingLive?: boolean }
@@ -19,6 +19,9 @@ vi.mock('react', async (original) =>
 vi.mock('../lib/keys', () => ({
   get isWindows() {
     return flags.windows
+  },
+  get isLinux() {
+    return flags.linux
   }
 }))
 vi.mock('./CaptureRightRow', () => ({
@@ -67,6 +70,7 @@ function mountListen(props: { onReady?: () => void } = {}): Mounted<Record<strin
 
 beforeEach(() => {
   flags.windows = false
+  flags.linux = false
   hook.useCaptureRights.mockReset()
   hook.useCaptureRights.mockReturnValue(bag([]))
   hook.viewProps = null
@@ -81,6 +85,13 @@ describe('ListenRightsFix', () => {
 
   it('never mounts the rights hook on Windows (loopback needs no grant, and nothing may play)', () => {
     flags.windows = true
+    const mounted = mountListen()
+    expect(mounted.text()).toBe('')
+    expect(hook.useCaptureRights).not.toHaveBeenCalled()
+  })
+
+  it('never mounts the rights hook on Linux (there is no Mac grant to ask for)', () => {
+    flags.linux = true
     const mounted = mountListen()
     expect(mounted.text()).toBe('')
     expect(hook.useCaptureRights).not.toHaveBeenCalled()

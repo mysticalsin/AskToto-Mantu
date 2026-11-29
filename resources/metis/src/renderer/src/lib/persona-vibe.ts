@@ -71,6 +71,31 @@ export const ONBOARDING_PERSONAS: readonly PersonaVibe[] = [
   }
 ] as const
 
+/**
+ * First-run picks on "How should Métis show up?", in the same order as the bar.
+ * Every built-in is offered here. Settings does not hide the rest.
+ */
+export const ONBOARDING_MODE_CHOICES = [
+  'general',
+  'meeting',
+  'sales',
+  'cold-call',
+  'interview',
+  'recruiting',
+  'negotiation',
+  'presentation',
+  'support'
+] as const satisfies readonly OnboardingPersonaId[]
+
+/** All nine built-ins, bar order. A saved id outside that set does not add a card. */
+export function onboardingModeChoices(current?: string | null): readonly PersonaVibe[] {
+  void current
+  return ONBOARDING_MODE_CHOICES.flatMap((id) => {
+    const persona = ONBOARDING_PERSONAS.find((item) => item.id === id)
+    return persona ? [persona] : []
+  })
+}
+
 export function personaVibe(id: OnboardingPersonaId): PersonaVibe {
   return ONBOARDING_PERSONAS.find((p) => p.id === id) ?? ONBOARDING_PERSONAS[0]
 }

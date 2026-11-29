@@ -25,7 +25,7 @@ vi.mock('thinking-orbs', () => ({
 }))
 
 const STRIP = 'bg-white/[0.03] px-3 py-2'
-const EMPTY_LINE = `No meetings saved yet. Finish one with ${END_MEETING_LABEL}.`
+const EMPTY_LINE = `No meetings saved yet. Start listening, then choose ${END_MEETING_LABEL}.`
 
 const COUNTS = {
   meetings: 17,

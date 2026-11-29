@@ -15,6 +15,7 @@ function setup(
     intensity?: string
     liveCoach?: boolean
     asking?: boolean
+    audioDevices?: { input: number; output: number } | null
   } = {}
 ) {
   const patch = vi.fn()
@@ -31,7 +32,8 @@ function setup(
     orgCoachingOff: opts.orgCoachingOff ?? false,
     asking: opts.asking ?? false,
     onAsk,
-    onAnswer
+    onAnswer,
+    audioDevices: opts.audioDevices
   }) as unknown as El
   const all = elementsOf(tree)
   const toggle = all.find((e) => e.type === ToggleRow)
@@ -144,9 +146,10 @@ describe('LiveCoachSection', () => {
 
   it('reads the levels in plain words', () => {
     const text = textOf(setup().tree)
-    expect(text).toContain('Gentle: a tip every 15 to 60 seconds')
-    expect(text).toContain('Standard: a tip every 10 to 30 seconds')
-    expect(text).toContain('Strict: a tip every 5 to 10 seconds')
+    expect(text).toContain('Gentle: a tip every 15 to 60 seconds.')
+    expect(text).toContain('Standard: a tip every 10 to 30 seconds.')
+    expect(text).toContain('Strict: a tip every 5 to 10 seconds.')
+    expect(text).not.toContain('and the tip stays private')
     expect(text).not.toContain('Calm')
     expect(text).not.toContain('Coach me hard')
   })
@@ -185,5 +188,37 @@ describe('LiveCoachSection', () => {
 
   it('shows no organisation line when coaching is allowed', () => {
     expect(textOf(setup().tree)).not.toContain('Your organisation has turned coaching off.')
+  })
+
+  it('does not promise a transcript when this computer has no microphone and no speaker (LISTEN-AC-20)', () => {
+    const none = { input: 0, output: 0 }
+    const saved = setup({ liveCoach: true, asking: true, audioDevices: none })
+    const sentence = String(saved.tree.props.desc)
+    expect(sentence).toBe(LIVE_COACH_COPY.settings.noAudio)
+    expect(sentence.split(/[.!?]+/).filter((part) => part.trim())).toEqual([
+      'No microphone or speaker was found, so no transcript is sent'
+    ])
+    expect(sentence).not.toContain('Short parts of the transcript')
+    expect(sentence).not.toContain('Managed by your organization')
+    expect(textOf(saved.tree)).not.toContain('Short parts of the transcript')
+    expect(saved.toggle?.props.on).toBe(false)
+    expect(saved.toggle?.props.disabled).toBe(true)
+    expect(saved.toggle?.props.managedChip).toBe(false)
+    expect(saved.radios).toHaveLength(0)
+    expect(textOf(saved.tree)).not.toContain('a tip every')
+    saved.toggle?.props.onChange(false)
+    saved.toggle?.props.onChange(true)
+    expect(saved.patch).not.toHaveBeenCalled()
+    expect(saved.onAsk).not.toHaveBeenCalled()
+
+    const managed = setup({ liveCoach: true, audioDevices: none, managedKeys: ['liveCoach'] })
+    expect(managed.toggle?.props.managedChip).toBe(true)
+    expect(managed.toggle?.props.on).toBe(false)
+    expect(managed.patch).not.toHaveBeenCalled()
+
+    expect(String(setup({ liveCoach: true }).tree.props.desc)).toBe(LIVE_COACH_COPY.settings.descriptionOn)
+    expect(String(setup({ liveCoach: true, audioDevices: { input: 1, output: 0 } }).tree.props.desc)).toContain(
+      'Short parts of the transcript go to your company AI to check things off.'
+    )
   })
 })

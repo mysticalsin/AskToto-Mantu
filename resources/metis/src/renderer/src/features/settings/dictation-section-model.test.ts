@@ -6,7 +6,8 @@ import {
   chordsClash,
   accessibilityCardView,
   dictationLiveLine,
-  dictationShortcutNotice
+  dictationShortcutNotice,
+  dictationTestHint
 } from './dictation-section-model'
 
 const sentences = (text: string): number => (text.match(/[.!?](\s|$)/g) ?? []).length
@@ -31,6 +32,25 @@ describe('dictation Settings copy', () => {
     expect(dictationShortcutNotice('running')).toBeNull()
     expect(dictationShortcutNotice('off')).toBeNull()
     expect(dictationShortcutNotice(undefined)).toBeNull()
+  })
+
+  it('the test box only invites a hold-and-speak try when dictation can hear', () => {
+    const ready = dictationTestHint('Left Ctrl Left Alt', null)
+    expect(ready).toMatch(/hold Left Ctrl Left Alt/)
+    expect(ready).toMatch(/Your words appear/)
+    expect(dictationTestHint('Left Ctrl Left Alt', 'microphone')).toBe(
+      'No microphone was found, so this test cannot hear you.'
+    )
+    expect(dictationTestHint('Left Ctrl Left Alt', 'broker')).toBe(
+      'Cloud speech is not set up, so this test cannot hear you.'
+    )
+    expect(dictationTestHint('Left Ctrl Left Alt', 'off')).toMatch(/Turn on Use dictation/)
+    expect(dictationTestHint('Left Ctrl Left Alt', 'cloud')).toMatch(/cloud speech/)
+    expect(dictationTestHint('Left Ctrl Left Alt', 'managed')).toMatch(/organization sets this/)
+    for (const block of ['microphone', 'broker', 'cloud', 'managed', 'off'] as const) {
+      expect(dictationTestHint('Left Ctrl Left Alt', block)).not.toMatch(/Your words appear/)
+      expect(dictationTestHint('Left Ctrl Left Alt', block)).not.toMatch(/[\u2013\u2014]/)
+    }
   })
 
   it('the live line follows the dictation state and carries main fixed copy on a failure', () => {

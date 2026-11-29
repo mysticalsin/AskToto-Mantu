@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
-import { listeningAsrThreads, marketedRamGB, staticScreenHoldMs } from './device-budget'
+import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB, staticScreenHoldMs } from './device-budget'
 
 describe('marketedRamGB', () => {
   it('rounds an 8 GB class machine up and rejects a reading that is not a byte count', () => {
@@ -14,14 +14,20 @@ describe('marketedRamGB', () => {
   })
 })
 
+describe('asrThreadsForCpu', () => {
+  it('stops at two threads', () => {
+    expect([1, 2, 3, 4, 8, 16].map(asrThreadsForCpu)).toEqual([1, 1, 2, 2, 2, 2])
+  })
+})
+
 describe('listeningAsrThreads', () => {
-  it('keeps the core formula on a roomy machine and caps an 8 GB machine at 2', () => {
+  it('stops at 2 threads on every machine', () => {
     expect([1, 2, 3, 4, 6, 8, 16].map((cores) => listeningAsrThreads(cores, 32))).toEqual([
-      1, 1, 2, 3, 4, 4, 4
+      1, 1, 2, 2, 2, 2, 2
     ])
     expect(listeningAsrThreads(4, 8)).toBe(2)
     expect(listeningAsrThreads(8, 8)).toBe(2)
-    expect(listeningAsrThreads(4, 8.1)).toBe(3)
+    expect(listeningAsrThreads(4, 8.1)).toBe(2)
     expect(listeningAsrThreads(Number.NaN, 32)).toBe(1)
     expect(listeningAsrThreads(4, Number.NaN)).toBe(2)
     expect(listeningAsrThreads(-4, 32)).toBe(1)

@@ -3,6 +3,7 @@ import type { DustCliImport } from '@shared/ipc'
 import { killWindowsProcessTree, resolveBin, resolveSpawnTarget } from './cli'
 import { childEnv } from './child-env'
 import { DUST_KEYCHAIN_SERVICE, readDustSecret } from './dust-secret-store'
+import { DUST_CLI_KEYSTORE_IMPORT } from '@shared/dust-cli-copy'
 import { localKeystoreEnabled } from './secrets'
 
 /**
@@ -152,7 +153,7 @@ function runDustStatus(target: ReturnType<typeof resolveSpawnTarget>): Promise<v
 
 export async function refreshDustCliSession(): Promise<DustCliSession> {
   if (localKeystoreEnabled()) {
-    return { ok: false, error: 'Dust CLI is not used while the local keystore is on.' }
+    return { ok: false, error: DUST_CLI_KEYSTORE_IMPORT }
   }
   if (refreshInflight) return refreshInflight
   if (lastRefresh && lastRefresh.session.ok && Date.now() - lastRefresh.at < REFRESH_RESULT_TTL_MS) {

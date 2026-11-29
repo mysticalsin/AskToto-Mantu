@@ -1,4 +1,13 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
+import { listenDeviceBlock } from './lib/listen-tool-hint'
+import { useAudioDeviceCounts } from './components/CaptureRightRow'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import {
+  askPlaceholder,
+  askReadinessFromSettings,
+  captureWaitingStatus,
+  screenReaderFromAvailability
+} from './lib/ask-placeholder'
 import { useRightsStart } from './lib/use-rights-start'
 import {
   useCallback,
@@ -21,7 +30,6 @@ import { OnboardingV2 } from './components/OnboardingExperience'
 import { ControlPill } from './components/ControlPill'
 import { OverlayPeek } from './components/OverlayPeek'
 import { RightEdgeAnswerSummary, RightEdgeSidecar, type SidecarReaderTarget } from './components/RightEdgeSidecar'
-import { WalkthroughCoachDock } from './components/WalkthroughCoachDock'
 import { CommandSpeechPanel } from './components/CommandSpeechPanel'
 import { CommandProposalHost } from './components/CommandProposalHost'
 import {
@@ -107,6 +115,7 @@ import {
   shouldRevealParkedOnLeftIdle,
 } from '@shared/overlay-chrome'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
+import { coachDockFromSettings } from '@shared/live-coach/coach-dock-rest'
 import type { RightEdgeSurface, RightEdgeSurfaceState } from '@shared/right-edge-state'
 import { createAttentionLatch, useRightEdgePins } from './lib/right-edge/pins'
 import type { RendererView } from '@shared/renderer-view'
@@ -162,7 +171,7 @@ import { savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
 import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
 import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
-import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+import { hiddenFromScreenShare, screenShareHideSupported } from '@shared/screen-share-visibility'
 import { resolveReviewRecap } from './lib/review-recap'
 import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
 import { setPinned, useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
@@ -500,6 +509,8 @@ export function App(): JSX.Element {
   const [recapSaveError, setRecapSaveError] = useState<string | null>(null)
   // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'meetings').
   const [settingsInitialTab, setSettingsInitialTab] = useState<OpenTab | undefined>(initialSettingsTabFromLaunch)
+  // Settings stays mounted. Repeating the same tab still has to move the person there.
+  const [settingsTabRequest, setSettingsTabRequest] = useState(0)
   // Shown as a banner inside Settings — set when we redirect the user there for a specific reason (e.g. no provider configured).
   const [settingsNotice, setSettingsNotice] = useState<string | undefined>(undefined)
   // Wave 2 failover chip: hide locally the instant the user dismisses, keyed by the event's `at` (a stale poll cannot re-show the same hop).
@@ -511,12 +522,13 @@ export function App(): JSX.Element {
     installOnboardingAudioLockHooks()
     if (settings?.onboardingDone) lockOnboardingAudio()
   }, [settings?.onboardingDone])
-  // FITO-185-I: remove no-JS exclusive poster bed after onboarding finishes so it cannot show
-  // through the transparent overlay.
+  // Once the tour is done, the static Act 1 shell must not stay painted in the top bar.
   useEffect(() => {
-    if (!settings?.onboardingDone) return
+    if (isOnboardingBoot(settings)) return
+    document.documentElement.classList.remove('exclusive-onboarding-boot')
     document.getElementById('boot-bed')?.remove()
-  }, [settings?.onboardingDone])
+    document.getElementById('act1-boot-chrome')?.remove()
+  }, [settings])
   const nudgeExpired = useAddKeyNudgeExpired(settings?.onboardingDone, onboardingDoneAt, patch)
 
   const mode: ConversationMode = settings?.mode ?? 'general'
@@ -528,7 +540,7 @@ export function App(): JSX.Element {
     meetingStartRef,
     signedIn: !!auth.status?.signedIn
   })
-  const { coach, coachOn, snapshotRef: coachSnapshotRef } = useAppCoach(listen, settings, meetingStartRef)
+  const { coach, coachOn, orgCoachingOff, snapshotRef: coachSnapshotRef } = useAppCoach(listen, settings, meetingStartRef)
   const meetingPauseRef = useRef(freshMeetingPauseClock())
   // Exact live-recap ownership: only a run id paired with this meeting start may turn the carried-over answer text into saved notes.
   const liveRecapTargetRef = useRef<RecapPersistTarget | null>(null)
@@ -1249,6 +1261,7 @@ export function App(): JSX.Element {
 
   const openSettings = useCallback((tab?: OpenTab, notice?: string): void => {
     setSettingsInitialTab(tab) // generic open (no tab) → default tab; callers can target a specific one
+    setSettingsTabRequest((n) => n + 1)
     setSettingsNotice(notice)
     setMinimized(false)
     void window.toto.minimize(false)
@@ -1390,11 +1403,18 @@ export function App(): JSX.Element {
     void listen.setLanguage(settings?.asrLanguage ?? 'auto')
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
+  const audioDevices = useAudioDeviceCounts()
   const startListen = useCallback(
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
       // round trip, MQA-285): a refused seat never touches the mic; an unconfigured Operator is not gated.
       if (noticeIfBlocked(listenGate(auth.status), setOperatorGateNotice)) return
+      const sourceForDevices = settings?.audioSource ?? 'both'
+      const deviceBlock = listenDeviceBlock(sourceForDevices, audioDevices)
+      if (deviceBlock) {
+        setOperatorGateNotice(deviceBlock)
+        return
+      }
       const refusal = listenOperatorGateNotice(settings ?? {})
       if (refusal) {
         setOperatorGateNotice(refusal)
@@ -1490,6 +1510,7 @@ export function App(): JSX.Element {
       coaching.clear,
       booking.clear,
       settings?.audioSource,
+      audioDevices,
       settings?.asrQuality,
       settings?.asrEngine,
       settings?.asrLanguage,
@@ -2035,8 +2056,10 @@ export function App(): JSX.Element {
   }, [listen.listening, listen.paused, listen.resume, listen.pause])
   const onSetMode = useCallback((m: ConversationMode) => void patch({ mode: m }), [patch])
   const onToggleThinking = useCallback(() => {
+    const readiness = askReadinessFromSettings(settings)
+    if (readiness === 'dust' || readiness === 'connect') return
     void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
-  }, [patch, settings?.thinkingMode])
+  }, [patch, settings])
   // History/Settings toggle open↔closed on repeat clicks. setView is a startTransition (required to
   // avoid #426 — see its definition above), so a genuinely rapid double-click can fire both toggles
   // before the first even commits: open, then immediately close, netting a visible no-op — "History
@@ -2093,6 +2116,7 @@ export function App(): JSX.Element {
   // privateView (whether Métis captures YOUR screen for screen questions) — that's a separate,
   // less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
   const onToggleStealth = useCallback(() => {
+    if (!screenShareHideSupported(settingsCopyPlatform())) return
     void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
   }, [patch, settings?.contentProtection])
   const onTogglePanel = useCallback(() => {
@@ -2561,6 +2585,7 @@ export function App(): JSX.Element {
         clearKey={clearKey}
         testKey={testKey}
         initialTab={settingsInitialTab}
+        tabRequest={settingsTabRequest}
         notice={settingsNotice}
         onClose={() => setView('answer')}
         onQuit={quitApp}
@@ -2584,6 +2609,7 @@ export function App(): JSX.Element {
     clearKey,
     testKey,
     settingsInitialTab,
+    settingsTabRequest,
     settingsNotice,
     quitApp,
     logOut,
@@ -2597,18 +2623,16 @@ export function App(): JSX.Element {
         onOpenFolder={async () => {
           // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
           // couldn't launch the OS file browser) instead of throwing — surface it instead of discarding
-          // it, which the old fire-and-forget `void` call used to do silently.
+          // it, which the old fire-and-forget `void` call used to do silently. An empty string is success,
+          // and History says so because the folder window can open behind this one.
           const err = await window.toto.openMeetingsFolder()
           if (err) setOpenMeetingError(err)
+          return err ?? ''
         }}
         onBack={() => setView('answer')}
-        onConnectCalendar={() => {
-          setSettingsInitialTab('meetings')
-          setSettingsNotice(undefined)
-          setView('settings')
-          setCollapsed(false)
-        }}
+        onConnectCalendar={() => openSettings('meetings')}
         onNewChat={reset}
+        newChatAccel={settings?.shortcuts.reset}
         // savedPath is the FULL path returned by the save IPC; RecallView's rows compare against the bare
         // basename (m.file), so passing the full path here never matched and the "Just saved" badge never
         // showed. Derive the basename (handling both '/' and Windows '\\' separators) before passing it.
@@ -2625,7 +2649,7 @@ export function App(): JSX.Element {
         onDashboardOpen={minimizeForIntelligence}
       />
     ),
-    [reset, savedPath, openPastMeeting, openSettings, minimizeForIntelligence]
+    [reset, savedPath, openPastMeeting, openSettings, minimizeForIntelligence, settings?.shortcuts.reset]
   )
   const brainBody = useMemo(
     () => (
@@ -2704,11 +2728,10 @@ export function App(): JSX.Element {
         coach={{ enabled: coachOn, snapshot: pm ? null : coachSnapshotRef.current }}
         finishingTranscript={listen.listening}
         onOpenFolder={async () => {
-          // openMeetingsFolder resolves to a non-empty error string on failure (folder missing/moved,
-          // couldn't launch the OS file browser) instead of throwing — surface it instead of discarding
-          // it, which the old fire-and-forget `void` call used to do silently.
+          // Same opener as History. A failure is the toast. An empty string is success.
           const err = await window.toto.openMeetingsFolder()
           if (err) setOpenMeetingError(err)
+          return err ?? ''
         }}
         onSave={pm ? undefined : manualSave}
         onDiscard={pm ? undefined : discardMeeting}
@@ -3047,6 +3070,15 @@ export function App(): JSX.Element {
   // notices beside its rail: those normal-flow siblings are what leaked a clipped “Mic silent” message
   // across the user's desktop. The dock receives its live notice through its own bounded, scrollable body.
   const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible
+  const askReadiness = askReadinessFromSettings(settings)
+  const screenReader = screenReaderFromAvailability(settings?.ocrAvailable, settingsCopyPlatform())
+  const askBoxPlaceholder = askPlaceholder({
+    listening: showListeningChrome,
+    hasAnswer,
+    readiness: askReadiness,
+    screenReader
+  })
+  const captureWaiting = captureWaitingStatus(askReadiness, settings?.privateView === true, screenReader)
   // The Reader's approval and error Details, and its header status (the attention tone while an action waits).
   const readerDetailErrors = rightEdgeDetailErrors(ask.answer?.error, captureError, liveError, openMeetingError)
   const readerTone = rightEdgeReaderTone({
@@ -3112,7 +3144,6 @@ export function App(): JSX.Element {
       ].join(' ')}
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
-      {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
       <CommandProposalHost state={commandState} />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
       <OverlayToasts
@@ -3140,6 +3171,7 @@ export function App(): JSX.Element {
           )
         }
         {...consentListenProps(listen, showListeningChrome)}
+        suggestionsEnabled={settings?.suggestionsEnabled === true}
         lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
         requireConsentIndicator={settings?.requireConsentIndicator ?? false}
         consentReminderOpen={consentReminderOpen}
@@ -3155,7 +3187,7 @@ export function App(): JSX.Element {
         coach={coach}
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
-        contentProtection={settings?.contentProtection ?? true}
+        contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
         onHideIt={() => void patch({ contentProtection: true })}
       />
       {showBarOrb ? (
@@ -3222,6 +3254,7 @@ export function App(): JSX.Element {
                 onChange={setInput}
                 onSubmit={submit}
                 onStop={onStop}
+                askPlaceholder={askBoxPlaceholder}
                 onComposerActivity={rightEdge.noteComposerActivity}
                 onComposingChange={rightEdge.setComposing}
                 busy={capturing || ask.answer?.streaming === true || suggest.answer?.streaming === true}
@@ -3233,11 +3266,27 @@ export function App(): JSX.Element {
                 pausedMs={meetingPauseRef.current.pausedMs}
                 pausedAt={meetingPauseRef.current.pausedAt}
                 onToggleListen={toggleListen}
+                audioSource={settings?.audioSource}
                 onTogglePause={onTogglePause}
                 onTranscript={toggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
                 capturing={capturing}
+                captureWaiting={captureWaiting}
+                noAudio={audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0}
+                readerOff={screenReader === 'off'}
                 onCapture={capture}
+                coach={coach}
+                coachDock={coachDockFromSettings(settings, {
+                  noAudio: audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0,
+                  orgOff: orgCoachingOff,
+                  managed: settings?.managedKeys?.includes('liveCoach') === true
+                })}
+                onLiveCoach={(next) => {
+                  void patch(next)
+                }}
+                coachStopping={stopInProgress(meetingSessionRef.current)}
+                coachContentProtection={hiddenFromScreenShare(settings?.contentProtection)}
+                onCoachPrivacy={() => void patch({ contentProtection: true })}
                 onOpenIntelligence={openIntelligenceDashboard}
                 onSpotlightRef={spotlightRef}
                 spotlightReady={spotlightRefReady}
@@ -3254,8 +3303,10 @@ export function App(): JSX.Element {
                 onChange={setInput}
                 onSubmit={submit}
                 onStop={onStop}
+                askPlaceholder={askBoxPlaceholder}
                 busy={(ask.answer?.streaming || suggest.answer?.streaming) ?? false}
                 listening={showListeningChrome}
+                audioSource={settings?.audioSource}
                 onToggleListen={toggleListen}
                 paused={listen.paused}
                 captureDegraded={listen.captureDegraded}
@@ -3275,8 +3326,15 @@ export function App(): JSX.Element {
                 onTranscript={toggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
                 customModes={settings?.customModes}
-                canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}
+                canPrewarm={
+                  settings?.ocrAvailable === true &&
+                  settings?.privateView !== true &&
+                  (settings?.screenAsk ?? true)
+                }
                 thinkingOn={settings?.thinkingMode === 'always'}
+                askReadiness={askReadiness}
+                privateView={settings?.privateView === true}
+                screenReader={screenReader}
                 onToggleThinking={onToggleThinking}
                 onSpotlightRef={spotlightRef}
                 spotlightReady={isSpotlightRefReady(
@@ -3286,7 +3344,6 @@ export function App(): JSX.Element {
                   null
                 )}
                 onHistory={onBarHistory}
-                onAgenda={() => handlersRef.current('agenda')}
                 onSettings={onBarSettings}
                 onMinimize={onBarMinimize}
                 canMinimize={canMinimize}
@@ -3295,9 +3352,13 @@ export function App(): JSX.Element {
                   factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
                   thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
                 })}
-                stealth={hiddenFromScreenShare(settings?.contentProtection)}
+                stealth={
+                  screenShareHideSupported(settingsCopyPlatform()) &&
+                  hiddenFromScreenShare(settings?.contentProtection)
+                }
                 onToggleStealth={onToggleStealth}
                 stealthLocked={stealthLocked}
+                screenShareHideSupported={screenShareHideSupported(settingsCopyPlatform())}
                 startedAt={meetingStartRef.current}
                 pausedMs={meetingPauseRef.current.pausedMs}
                 pausedAt={meetingPauseRef.current.pausedAt}
@@ -3480,7 +3541,7 @@ export function App(): JSX.Element {
                   const notice = blockedByOrg
                     ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
                     : needsEndpoint
-                      ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
+                      ? `No endpoint URL set for ${activeDef.label}. Open Settings → AI and add it.`
                       : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
                   return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
                 })()}

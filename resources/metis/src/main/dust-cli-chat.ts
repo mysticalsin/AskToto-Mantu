@@ -18,6 +18,7 @@ import { installManagedCli, managedCliEntry, type CliInstallProgress } from './c
 import { ensureManagedNode, resolveManagedNode, vcredistExePath, vcredistQuietArgs } from './managed-node'
 import { killWindowsProcessTree } from './cli'
 import { childEnv } from './child-env'
+import { DUST_CLI_KEYSTORE_CHAT } from '@shared/dust-cli-copy'
 import { localKeystoreEnabled } from './secrets'
 
 export const DUST_SPOTLIGHT_REF_AGENT_NAME = 'Spotlight Ref'
@@ -282,7 +283,7 @@ export async function runManagedDustChat(opts: {
 }): Promise<{ ok: true; text: string } | { ok: false; kind: DustChatKind; error: string }> {
   if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }
   if (localKeystoreEnabled()) {
-    return { ok: false, kind: 'error', error: 'Dust CLI is not used while the local keystore is on.' }
+    return { ok: false, kind: 'error', error: DUST_CLI_KEYSTORE_CHAT }
   }
   const ensured = await ensureManagedDustCli(opts.onProgress)
   if (opts.signal?.aborted) return { ok: false, kind: 'error', error: 'Dust chat canceled.' }

@@ -28,11 +28,14 @@ const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
 export function OnboardingPersonaCard({
   persona,
   selected,
-  onPick
+  onPick,
+  choice = false
 }: {
   persona: (typeof ONBOARDING_PERSONAS)[number]
   selected: boolean
   onPick: () => void
+  /** First-run row: the label only. Vibe and changes stay in Settings. */
+  choice?: boolean
 }): JSX.Element {
   const Icon = PERSONA_ICONS[persona.id]
   return (
@@ -40,7 +43,7 @@ export function OnboardingPersonaCard({
       type="button"
       aria-pressed={selected}
       onClick={onPick}
-      className={'onboard-persona no-drag focus-ring' + (selected ? ' is-selected' : '')}
+      className={'onboard-persona no-drag focus-ring' + (choice ? ' onboard-persona--choice' : '') + (selected ? ' is-selected' : '')}
     >
       {selected && <span key={persona.id} aria-hidden="true" className="persona-select-ring" />}
       <div className="flex items-center gap-1.5">
@@ -56,8 +59,12 @@ export function OnboardingPersonaCard({
           />
         )}
       </div>
-      <p className="onboard-persona-vibe">{persona.vibe}</p>
-      <p className="onboard-persona-changes">{persona.changes}</p>
+      {choice ? null : (
+        <>
+          <p className="onboard-persona-vibe">{persona.vibe}</p>
+          <p className="onboard-persona-changes">{persona.changes}</p>
+        </>
+      )}
     </button>
   )
 }

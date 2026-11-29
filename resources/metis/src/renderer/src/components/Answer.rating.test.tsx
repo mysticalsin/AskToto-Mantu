@@ -12,9 +12,6 @@ vi.mock('./ArtifactChips', () => ({
   ArtifactChips: () => null,
   saveNoteForTurn: vi.fn(async () => ({ refetch: false }))
 }))
-vi.mock('./LinkFailureNotice', () => ({
-  LinkFailureNotice: () => null
-}))
 vi.mock('./OtherModeNote', () => ({
   OtherModeNote: () => null
 }))

@@ -211,6 +211,22 @@ describe('Settings HIG behaviour (C25)', () => {
   async function mount(config: Record<string, unknown>): Promise<void> {
     page.on('pageerror', (error) => console.error('PAGEERROR', error.message))
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
+    if (config.withAudioDevices) {
+      await page.evaluate(() => {
+        const list = [
+          { kind: 'audioinput', deviceId: 'mic', label: 'Microphone' },
+          { kind: 'audiooutput', deviceId: 'speaker', label: 'Speaker' }
+        ]
+        Object.defineProperty(navigator, 'mediaDevices', {
+          configurable: true,
+          value: {
+            enumerateDevices: async () => list,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined
+          }
+        })
+      })
+    }
     await page.evaluate((value) => {
       window.__higConfig = value
       window.__unhandled = []
@@ -236,7 +252,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('shortening retention states the count and Cancel keeps the current window', async () => {
     await mount({ section: 'danger', settings: SETTINGS, retentionPreview: { ok: true, expired: 12 } })
-    const select = page.getByLabel('Auto-delete meetings older than')
+    const select = page.getByLabel('Auto-delete')
     await select.selectOption('30')
     const sheet = page.getByRole('alertdialog', { name: 'Delete 12 older meetings?' })
     await sheet.waitFor()
@@ -257,7 +273,7 @@ describe('Settings HIG behaviour (C25)', () => {
       settings: { ...SETTINGS, transcriptRetentionDays: 30 },
       retentionPreview: { ok: true, expired: 5 }
     })
-    await page.getByLabel('Auto-delete meetings older than').selectOption('365')
+    await page.getByLabel('Auto-delete').selectOption('365')
     await expect.poll(async () => (await inspect()).patches).toEqual([{ transcriptRetentionDays: 365 }])
     expect((await inspect()).calls).not.toContain('retentionPreview')
     expect(await page.getByRole('alertdialog').count()).toBe(0)
@@ -265,7 +281,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('a retention window that is none of the five options shows its own day count', async () => {
     await mount({ section: 'danger', settings: { ...SETTINGS, transcriptRetentionDays: 60 } })
-    const select = page.getByLabel('Auto-delete meetings older than')
+    const select = page.getByLabel('Auto-delete')
     expect(await select.inputValue()).toBe('60')
     expect(await select.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent)).toBe('60 days')
     expect(await select.isDisabled()).toBe(false)
@@ -276,7 +292,7 @@ describe('Settings HIG behaviour (C25)', () => {
       section: 'danger',
       settings: { ...SETTINGS, transcriptRetentionDays: 60, managedKeys: ['transcriptRetentionDays'] }
     })
-    const select = page.getByLabel('Auto-delete meetings older than')
+    const select = page.getByLabel('Auto-delete')
     expect(await select.isDisabled()).toBe(true)
     expect(await select.inputValue()).toBe('60')
     expect(await page.locator('section').textContent()).toContain('Managed by your organization')
@@ -298,7 +314,7 @@ describe('Settings HIG behaviour (C25)', () => {
       }
     })
     await expect.poll(() => page.locator('section').textContent()).toContain('could not be removed')
-    expect(await page.getByRole('button', { name: 'Delete everything' }).isDisabled()).toBe(false)
+    expect(await page.getByRole('button', { name: 'Delete meetings' }).isDisabled()).toBe(false)
   })
 
   it('a pane opened mid delete-all shows it running, then the pushed outcome, and starts no run itself', async () => {
@@ -364,17 +380,22 @@ describe('Settings HIG behaviour (C25)', () => {
       }
     })
     const toggle = page.getByRole('switch', { name: 'Launch at login' })
-    // The refusal is worded for the host OS (macOS login items, Windows startup apps).
+    // The refusal is worded for the host OS. Linux has no settings page to open.
     const refusal =
-      /macOS needs your approval before Métis can open at login\.|Windows has turned off Métis in your startup apps\./
+      /macOS needs your approval before Métis can open at login\.|Windows has turned off Métis in your startup apps\.|This computer needs approval before Métis can open at login\./
     await page.getByText(refusal).waitFor()
     expect(await toggle.getAttribute('aria-checked')).toBe('false')
     const hintId = await toggle.getAttribute('aria-describedby')
     expect(await page.locator(`[id="${hintId}"]`).textContent()).toMatch(refusal)
-    await page.getByRole('button', { name: /^Open (System )?Settings$/ }).click()
-    await expect
-      .poll(async () => (await inspect()).callArgs.find((c) => c.name === 'openSystemSettings')?.args)
-      .toEqual(['loginItems'])
+    const open = page.getByRole('button', { name: /^Open (System )?Settings$/ })
+    if ((await open.count()) > 0) {
+      await open.click()
+      await expect
+        .poll(async () => (await inspect()).callArgs.find((c) => c.name === 'openSystemSettings')?.args)
+        .toEqual(['loginItems'])
+    } else {
+      expect(await page.getByText('There is no settings page for this on this computer.').count()).toBe(1)
+    }
   })
 
   it('Meeting alerts reflect an OS that cannot show notifications', async () => {
@@ -391,7 +412,7 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   it('Auto record meetings shows the saved choice and turning it off saves false', async () => {
-    await mount({ section: 'calendar', settings: { ...SETTINGS, meetingAutoRecord: true } })
+    await mount({ section: 'meetings', settings: { ...SETTINGS, meetingAutoRecord: true } })
     const toggle = page.getByRole('switch', { name: 'Auto record meetings' })
     expect(await toggle.count()).toBe(1)
     expect(await toggle.getAttribute('aria-checked')).toBe('true')
@@ -613,7 +634,7 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   it('states honestly what encryption covers (Q10, D3-9)', async () => {
-    await mount({ section: 'meetings', settings: SETTINGS })
+    await mount({ section: 'meetings', settings: SETTINGS, withAudioDevices: true })
     await page
       .getByText('New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.')
       .waitFor()

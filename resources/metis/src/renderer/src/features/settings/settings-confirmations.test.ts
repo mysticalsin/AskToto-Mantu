@@ -10,7 +10,7 @@ import {
   retentionDeleteConfirmation,
   retentionDeleteUnknownConfirmation
 } from './settings-confirmations'
-import { confirmRetentionChange, retentionLabel } from './DangerZoneSection'
+import { confirmRetentionChange, dangerZoneNotice, deleteMeetingsDesc, retentionLabel } from './DangerZoneSection'
 
 const ALL: [string, ConfirmActionInput][] = [
   ['log out', LOG_OUT_CONFIRMATION],
@@ -97,5 +97,25 @@ describe('confirmRetentionChange', () => {
     expect(retentionLabel(1)).toBe('1 day')
     expect(retentionLabel(2)).toBe('2 days')
     expect(retentionLabel(365)).toBe('1 year')
+  })
+})
+
+describe('danger zone notice', () => {
+  it('does not say a recording is capturing anyone when this computer has no audio', () => {
+    const note = dangerZoneNotice(true)
+    expect(note).toBe(
+      'No microphone or speaker was found, so this computer has no new recording. These controls still erase meetings, notes, and the knowledge graph already stored on this device.'
+    )
+    expect(note).not.toMatch(/other people's speech/)
+    expect(dangerZoneNotice(true, null)).toBe('Checking whether any meeting is saved.')
+    expect(dangerZoneNotice(true, null)).not.toContain('already stored')
+    expect(deleteMeetingsDesc(null)).toBe('Checking whether any meeting is saved.')
+    expect(deleteMeetingsDesc(null)).not.toContain('Permanently removes')
+    expect(dangerZoneNotice(true, 0)).toContain('no saved meeting')
+    expect(dangerZoneNotice(true, 0)).not.toContain('already stored')
+    expect(dangerZoneNotice(true, 2)).toContain('already stored')
+    expect(deleteMeetingsDesc(0)).toBe('There is no saved meeting to delete.')
+    expect(deleteMeetingsDesc(2)).toContain('Permanently removes every saved meeting')
+    expect(dangerZoneNotice(false)).toMatch(/other people's speech/)
   })
 })

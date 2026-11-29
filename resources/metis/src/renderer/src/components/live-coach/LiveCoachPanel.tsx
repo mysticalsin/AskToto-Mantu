@@ -1,24 +1,22 @@
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachState } from '@shared/live-coach/engine'
-import { followUpCount, nextQuestion, visibleCue } from '@shared/live-coach/next-question'
-import { CoachStatusLines, coachStatusFlags } from './CoachStatusLines'
+import { nextQuestion, visibleCue } from '@shared/live-coach/next-question'
 import { CueCard } from './CueCard'
 
 /**
- * The in-call body: the one cue card, the next question, and a quiet line for the follow-ups saved for after the call.
- * The dock variant sits in the overlay column on the right edge. The checklist, the talk ratio and the captured items
- * pick the next line but are never shown here. It is never blank: a calm line shows while it waits. Once a model check was tried and cannot run, it says so.
+ * The in-call body on the right-edge coach panel.
+ * One cue: its priority word, the line, why the engine stored it, and the next question when one exists.
+ * No cue: one quiet sentence. No second plate, no invented proof.
  */
 export function LiveCoachPanel({
   state,
-  aiReady,
   onDone,
   onNotUseful,
   onAction,
   actionNotice
 }: {
   variant: 'dock'
-  /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
+  /** Main's answer on whether any AI could run the model check. Kept so the mount can pass it. The card does not invent a line from it. */
   aiReady?: boolean | null
   state: CoachState
   onDone(): void
@@ -28,56 +26,35 @@ export function LiveCoachPanel({
   actionNotice?: 'asking' | 'failed' | null
 }): JSX.Element {
   const cue = visibleCue(state)
-  const question = nextQuestion(state)
-  const followUps = followUpCount(state)
-  const listening = state.status === 'on' && !cue
-  const flags = coachStatusFlags(state, aiReady)
-  // Main said no AI is ready: that is the reason, so the "checks are off" line (a check was tried and failed) stays out.
-  const modelOff = state.modelAttempted && !state.modelAvailable && !flags.noAi
   const copy = LIVE_COACH_COPY
+  if (!cue) {
+    return (
+      <div data-live-coach-panel className="no-drag flex flex-col px-1 py-1">
+        <p data-coach-quiet-line className="text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+          {copy.edgeWaiting}
+        </p>
+      </div>
+    )
+  }
+  const question = nextQuestion(state)
   return (
-    <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
-      {cue && (
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <CueCard
-              key={cue.id}
-              cue={cue}
-              paused={state.arbiter.pausedAtMs != null}
-              onDone={onDone}
-              onNotUseful={onNotUseful}
-              {...(onAction ? { onAction } : {})}
-            />
-          </div>
-          {state.arbiter.queue.length > 0 && (
-            <span data-coach-queue-count className="shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
-              +{state.arbiter.queue.length}
-            </span>
-          )}
-        </div>
-      )}
-      {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
-      {!cue && !question && followUps === 0 && !listening && (
-        <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>
-      )}
-      <CoachStatusLines state={state} aiReady={aiReady} />
+    <div data-live-coach-panel className="no-drag flex flex-col gap-3 px-1 py-1">
+      <CueCard
+        key={cue.id}
+        cue={cue}
+        paused={state.arbiter.pausedAtMs != null}
+        onDone={onDone}
+        onNotUseful={onNotUseful}
+        {...(onAction ? { onAction } : {})}
+      />
+      <p data-coach-for-you className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">
+        {copy.forYou}
+      </p>
       {question && (
         <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
-            {cue ? copy.thenAsk : copy.nextLabel}
-          </span>
+          <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">{copy.thenAsk}</span>
           <p className="text-[15px] leading-snug text-[color:var(--color-ink)]">{question}</p>
         </div>
-      )}
-      {followUps > 0 && (
-        <p className="text-[12px] text-[color:var(--color-ink-2)]">
-          {followUps === 1 ? copy.followUpsOne : copy.followUps.replace('{n}', String(followUps))}
-        </p>
-      )}
-      {modelOff && (
-        <p data-live-coach-model-off className="text-[12px] text-[color:var(--color-ink-2)]">
-          {copy.modelOff}
-        </p>
       )}
       {actionNotice && (
         <p role="status" data-live-coach-action-notice className="text-[12px] text-[color:var(--color-ink-2)]">

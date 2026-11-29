@@ -1,11 +1,12 @@
 import { app, net, Notification, type BrowserWindow } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type {
-  HelperVerdict,
-  UpdateBusyReason,
-  UpdateInstallResult,
-  UpdateLifecycleState
+import {
+  UPDATE_NO_FEED_COPY,
+  type HelperVerdict,
+  type UpdateBusyReason,
+  type UpdateInstallResult,
+  type UpdateLifecycleState
 } from '@shared/update-lifecycle'
 import { startUpdateIdlePoll } from './infra/scheduler/update-idle-poll'
 import { setHelperTrust } from './update/helper-quarantine'
@@ -121,7 +122,7 @@ const BLOCKED_MESSAGE: Record<BlockedUpdateChannel, string> = {
 }
 
 const ORG_FEED_MESSAGE = "Updates come from your organisation's update server."
-const NO_FEED_MESSAGE = 'No update feed is configured for this build.'
+const NO_FEED_MESSAGE = UPDATE_NO_FEED_COPY
 
 /** The build's own update feed (app-update.yml beside the app): false when it is missing or still the shipped
  *  `REPLACE-WITH` placeholder (feature 002: Métis ships no feed of its own). Both update entry points honour it. */

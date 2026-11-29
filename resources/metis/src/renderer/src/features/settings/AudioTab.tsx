@@ -2,10 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
+import { spokenLanguageChoices } from '@shared/parakeet-languages'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
-import { isWindows } from '../../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
@@ -22,7 +26,6 @@ import { VoiceActionsSection } from './VoiceActionsSection'
 import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
-import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
@@ -34,106 +37,6 @@ export { LazyTextarea } from '../../ui/LazyText'
 type SettingsWithAsrWebgpuFallback = PublicSettings & { asrWebgpuFallbackAt?: number | null }
 type AsrCorrection = PublicSettings['asrCorrections'][number]
 
-function SonioxKeySeat({
-  hasKey,
-  envLocked,
-  onSaved
-}: {
-  hasKey: boolean
-  envLocked: boolean
-  onSaved: () => void
-}): JSX.Element {
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-  const save = async (): Promise<void> => {
-    const trimmed = key.trim()
-    if (!trimmed) {
-      setMsg('Paste a Soniox API key first.')
-      return
-    }
-    setBusy(true)
-    setMsg(null)
-    try {
-      const res = await window.toto.cloudSttSetSonioxKey(trimmed)
-      if (res?.hasKeys?.soniox === true) {
-        setKey('')
-        setMsg('Soniox key saved on this device.')
-        onSaved()
-      } else {
-        setMsg('Could not save Soniox key. Sign in first and try again.')
-      }
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Could not save Soniox key.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  const clear = async (): Promise<void> => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      const res = await window.toto.cloudSttClearSonioxKey()
-      if (res?.hasKeys?.soniox === false) {
-        setMsg('Soniox key removed.')
-        onSaved()
-      } else {
-        setMsg('Could not remove Soniox key. Sign in first and try again.')
-      }
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Could not remove Soniox key.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
-      <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Soniox is used only when selected here and a key is saved. Nova stays the default transcript source.
-        {envLocked
-          ? ' A key set outside Métis is in use.'
-          : hasKey
-            ? ' A Soniox key is saved.'
-            : ' No Soniox key is saved yet.'}
-      </p>
-      <input
-        type="password"
-        value={key}
-        disabled={envLocked || busy}
-        onChange={(e) => setKey(e.target.value)}
-        placeholder={hasKey && !envLocked ? '•••••• saved (paste to replace)' : 'Soniox API key'}
-        aria-label="Soniox API key"
-        className={'w-full ' + ctl}
-      />
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={envLocked || busy}
-          onClick={() => void save()}
-          className="no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-        >
-          Save Soniox key
-        </button>
-        {hasKey && !envLocked && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void clear()}
-            className="no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06] disabled:opacity-50"
-          >
-            Remove
-          </button>
-        )}
-      </div>
-      {msg ? (
-        <p role="status" aria-live="polite" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-          {msg}
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
 function getAudioChoices(): {
   id: PublicSettings['audioSource']
   label: string
@@ -141,30 +44,188 @@ function getAudioChoices(): {
   perm: string
   icon: typeof Mic
 }[] {
-  const isWin = isWindows
+  const host = settingsCopyPlatform()
+  const them =
+    host === 'windows'
+      ? 'Captures your speaker output automatically (no prompt)'
+      : host === 'mac'
+        ? 'Needs Screen Recording'
+        : 'Uses this computer’s speaker output'
+  const both =
+    host === 'windows'
+      ? 'Needs Mic; captures your speaker output automatically (no prompt)'
+      : host === 'mac'
+        ? 'Needs Mic + Screen Recording'
+        : 'Needs a microphone and this computer’s speaker output'
   return [
     {
       id: 'both',
       label: 'Both',
       desc: 'You + them',
-      perm: isWin
-        ? 'Needs Mic; captures your speaker output automatically (no prompt)'
-        : 'Needs Mic + Screen Recording',
+      perm: both,
       icon: Headphones
     },
     {
       id: 'system',
       label: 'Them',
       desc: 'The other person',
-      perm: isWin ? 'Captures your speaker output automatically (no prompt)' : 'Needs Screen Recording',
+      perm: them,
       icon: Volume2
     },
-    { id: 'mic', label: 'You', desc: 'Your mic only', perm: 'Needs Mic', icon: Mic }
+    { id: 'mic', label: 'You', desc: 'Your mic only', perm: 'Needs a microphone', icon: Mic }
   ]
 }
 
 const AUDIO_SOURCE_LOCK_REASON =
   "Your organization chooses whose audio is transcribed. You can't change it here."
+
+/** The line under Quiet mode follows the choice. The calls choice keeps its own share caveat. */
+export function quietModeHelp(mode: string): string {
+  if (mode === 'off') return 'Métis does not stay quiet.'
+  if (mode === 'always') return 'Métis stays quiet all the time.'
+  return 'Stay quiet during calls and screen sharing'
+}
+
+/** The off-state line for preloading the screen. A missing reader must not promise that turning it on will read. */
+export function preloadScreenOffHint(readerOff: boolean): string {
+  if (readerOff) return `This stays off. ${SCREEN_READER_ABSENT}`
+  return 'This stays off until you turn it on. It then reads the screen on this device when you switch windows, so a screen question can answer without a new capture. Nothing extra is sent, and Private View turns it off.'
+}
+
+/**
+ * The preload switch. A missing reader shows off and does not write the saved choice.
+ * `managedChip` is only the organisation lock: ToggleRow would otherwise treat every disable as managed.
+ */
+export function preloadScreenControl(input: {
+  savedOn: boolean
+  readerOff: boolean
+  managed: boolean
+}): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean } {
+  return {
+    on: input.readerOff ? false : input.savedOn,
+    disabled: input.managed || input.readerOff,
+    managedChip: input.managed,
+    writes: !input.readerOff
+  }
+}
+
+/** Both devices are known to be missing, so the three Listen to choices cannot run. */
+export function listenToChoicesAbsent(devices: { input: number; output: number } | null): boolean {
+  return devices != null && devices.input === 0 && devices.output === 0
+}
+
+export const LISTEN_TO_ABSENT = 'No microphone or speaker was found, so there is no audio to choose.'
+
+/** Spell known names. With nothing to hear, it does not say meeting names are being used. */
+export function spellKnownNamesDesc(noAudio: boolean | null): string {
+  if (noAudio == null) return 'Checking whether a microphone or speaker is connected.'
+  if (noAudio) {
+    return 'No meeting is being transcribed, so names from saved meetings are not used yet. Your own corrections below always win.'
+  }
+  return 'Uses names from saved meetings in later transcripts. Your own corrections below always win.'
+}
+
+/** Vocabulary stays editable. With nothing to hear, it is not applied to a meeting. */
+export function vocabCorrectionsNote(noAudio: boolean): string | null {
+  if (!noAudio) return null
+  return 'No microphone or speaker was found, so these corrections are not applied to a meeting yet.'
+}
+
+/** The Listen to card. With nothing to hear, it does not say a meeting is being transcribed. */
+export function listenToSectionDesc(absent: boolean | null): string {
+  if (absent == null) return 'Checking whether a microphone or speaker is connected.'
+  if (absent) return LISTEN_TO_ABSENT
+  return 'Whose audio Métis transcribes during a meeting.'
+}
+
+/** The line under a Listen to choice. A missing device is named. A present device keeps the requirement. */
+export function audioChoiceLine(
+  id: PublicSettings['audioSource'],
+  perm: string,
+  devices: { input: number; output: number } | null
+): string {
+  if (!devices) return perm
+  const noMic = devices.input === 0
+  const noSpeaker = devices.output === 0
+  if (id === 'mic' && noMic) return 'No microphone was found.'
+  if (id === 'system' && noSpeaker) return 'No speaker was found.'
+  if (id === 'both' && noMic && noSpeaker) return 'No microphone or speaker was found.'
+  if (id === 'both' && noMic) return 'No microphone was found.'
+  if (id === 'both' && noSpeaker) return 'No speaker was found.'
+  return perm
+}
+
+/** The three sound switches share one sentence when this computer has nothing to play them on. */
+export function speakerSoundsAbsent(): string {
+  return 'This computer has no speaker output, so the recording chime, sound cues, and interface sounds cannot play.'
+}
+
+/** Auto-answer. One reason: a missing microphone, otherwise a missing AI, otherwise the real behavior. */
+export function autoAnswerDesc(input: { noMic: boolean | null; canDraft: boolean }): string {
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
+  if (input.noMic) return 'No microphone was found, so a reply cannot start.'
+  if (!input.canDraft) return 'No AI is connected, so this cannot draft a reply.'
+  return 'Draft a reply the moment they ask a question.'
+}
+
+/** Instant suggestions need an AI and a live meeting. One reason, or null when the switch can show. */
+export function instantSuggestionsNote(input: { canPrepare: boolean; noMic: boolean | null }): string | null {
+  if (input.noMic == null) return 'Checking whether a microphone is connected.'
+  if (!input.canPrepare) return 'No AI is connected, so this cannot prepare a reply.'
+  if (input.noMic) return 'No microphone was found, so a live meeting cannot prepare a reply.'
+  return null
+}
+
+/** The spoken-language hint. With nothing to hear, it does not describe a meeting. */
+export function spokenLanguageHint(engine: string, noAudio: boolean): string {
+  if (noAudio) return 'No microphone or speaker was found, so there is no spoken language to detect.'
+  if (engine === 'parakeet') {
+    return 'Parakeet detects the language itself, including English, French, Spanish, Portuguese, and Italian. Choose a language it does not cover, such as Japanese, and that meeting uses Whisper.'
+  }
+  return 'The language meetings usually start in. Auto follows the conversation. A change applies immediately, including during a meeting.'
+}
+
+/** A live transcript needs something to hear. The row stays off when this computer has neither device. */
+export function liveTranscriptDesc(noAudio: boolean): string {
+  if (noAudio) return 'No microphone or speaker was found, so there is no live transcript to show.'
+  return 'Shows the transcript next to suggested replies. Off leaves only the replies.'
+}
+
+/**
+ * The review transcript row. With nothing to hear, a meeting cannot end in a transcript, so the switch
+ * shows off and does not write the saved choice. `managedChip` is only the organisation lock.
+ */
+export function reviewTranscriptRow(input: {
+  savedOn: boolean
+  noAudio: boolean | null
+  managed: boolean
+}): { on: boolean; disabled: boolean; managedChip: boolean; writes: boolean; desc: string } {
+  if (input.noAudio == null) {
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'Checking whether a microphone or speaker is connected.'
+    }
+  }
+  if (input.noAudio) {
+    return {
+      on: false,
+      disabled: true,
+      managedChip: input.managed,
+      writes: false,
+      desc: 'No microphone or speaker was found, so there is no transcript to show when a meeting ends.'
+    }
+  }
+  return {
+    on: input.savedOn,
+    disabled: input.managed,
+    managedChip: input.managed,
+    writes: !input.managed,
+    desc: 'Shows the full transcript when the meeting ends. Off leaves the summary, with the transcript one click away.'
+  }
+}
 
 function AudioChoices({
   settings,
@@ -174,6 +235,14 @@ function AudioChoices({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const locked = settings.managedKeys.includes('audioSource')
+  const devices = useAudioDeviceCounts()
+  if (!devices || listenToChoicesAbsent(devices)) return <></>
+  const missing = (id: PublicSettings['audioSource']): boolean => {
+    if (!devices) return false
+    if (id === 'mic') return devices.input === 0
+    if (id === 'system') return devices.output === 0
+    return devices.input === 0 || devices.output === 0
+  }
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {locked ? (
@@ -187,20 +256,22 @@ function AudioChoices({
       <div className="grid min-w-0 grid-cols-3 gap-2">
       {getAudioChoices().map((c) => {
         const active = c.id === settings.audioSource
+        const unavailable = missing(c.id)
         return (
           <button
             key={c.id}
             type="button"
             aria-pressed={active}
-            disabled={settings.managedKeys.includes('audioSource')}
+            disabled={locked || unavailable}
             aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
+            title={unavailable ? audioChoiceLine(c.id, c.perm, devices) : undefined}
             onClick={() => patch({ audioSource: c.id })}
             className={[
               'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
               active
                 ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]'
                 : 'border-[var(--cl-border)] bg-white/[0.02] hover:bg-white/[0.05]',
-              locked ? 'opacity-60 cursor-not-allowed' : ''
+              locked || unavailable ? 'opacity-60 cursor-not-allowed' : ''
             ].join(' ')}
           >
             <c.icon
@@ -209,7 +280,9 @@ function AudioChoices({
             />
             <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
             <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
-            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
+            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {audioChoiceLine(c.id, c.perm, devices)}
+            </span>
           </button>
         )
       })}
@@ -230,6 +303,7 @@ function MicPicker({
 }): JSX.Element {
   const unlockAbortRef = useRef<AbortController | null>(null)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [devicesKnown, setDevicesKnown] = useState(false)
   const [needsPerm, setNeedsPerm] = useState(false)
   const [unlockState, setUnlockState] = useState<'idle' | 'pending' | 'denied'>('idle')
   const unlockStateRef = useRef<'idle' | 'pending' | 'denied'>('idle')
@@ -248,9 +322,13 @@ function MicPicker({
       const unlabeled = mics.length > 0 && mics.every((d) => !d.label) // labels blank until permission granted
       setNeedsPerm(unlabeled)
       setDevices(mics)
+      setDevicesKnown(true)
       return unlabeled
     } catch {
-      if (isLatest()) setDevices([])
+      if (isLatest()) {
+        setDevices([])
+        setDevicesKnown(true)
+      }
       return true
     }
   }, [])
@@ -306,18 +384,20 @@ function MicPicker({
   }, [refresh])
 
   const locked = settings.managedKeys.includes('micDeviceId')
+  const noMic = devicesKnown && devices.length === 0
+  if (!devicesKnown || noMic) return <></>
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-center gap-2">
         <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Microphone</span>
         <select
           value={settings.micDeviceId}
-          disabled={locked}
+          disabled={locked || noMic}
           onChange={(e) => patch({ micDeviceId: e.target.value })}
           aria-label="Microphone"
-          className={'no-drag min-w-0 flex-1 ' + ctl + (locked ? ' opacity-60' : '')}
+          className={'no-drag min-w-0 flex-1 ' + ctl + (locked || noMic ? ' opacity-60' : '')}
         >
-          <option value="">System default</option>
+          <option value="">{noMic ? 'No microphone' : 'System default'}</option>
           {devices.map((d, i) => (
             <option key={d.deviceId || i} value={d.deviceId}>
               {d.label || `Microphone ${i + 1}`}
@@ -350,12 +430,12 @@ function MicPicker({
             </p>
           ) : null}
         </>
-      ) : (
+      ) : devices.length > 0 ? (
         <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           Choose a specific mic, or keep the system default. If a chosen device disconnects, Métis falls back to the
           default so a meeting never loses its mic.
         </span>
-      )}
+      ) : null}
     </div>
   )
 }
@@ -376,6 +456,30 @@ export function AudioTab({
   const [asrBundled, setAsrBundled] = useState(true)
   const quietTitleId = useId()
   const quietHelpId = useId()
+  const host = settingsCopyPlatform()
+  const audioDevices = useAudioDeviceCounts()
+  const noSpeaker = audioDevices != null && audioDevices.output === 0
+  const speakerNote = speakerSoundsAbsent()
+  const canDraft = settings.providerReady || settings.localSuggestReady || settings.localFallbackReady
+  const noMic = audioDevices != null && audioDevices.input === 0
+  const micKnown: boolean | null = audioDevices == null ? null : audioDevices.input === 0
+  const replyWaitLocked = settings.managedKeys.includes('suggestEverySec')
+  const replyWaitPaused = !canDraft || noMic
+  const canPrepare = settings.providerReady || settings.localSuggestReady
+  const instantNote = instantSuggestionsNote({ canPrepare, noMic: micKnown })
+  const vocabNote = vocabCorrectionsNote(noMic && noSpeaker)
+  const readerOff = screenReaderFromAvailability(settings.ocrAvailable, host) === 'off'
+  const audioUnknown = audioDevices == null
+  const review = reviewTranscriptRow({
+    savedOn: settings.showFullTranscriptInReview,
+    noAudio: audioUnknown ? null : noMic && noSpeaker,
+    managed: settings.managedKeys.includes('showFullTranscriptInReview')
+  })
+  const preload = preloadScreenControl({
+    savedOn: settings.backgroundScreenContext,
+    readerOff,
+    managed: settings.managedKeys.includes('backgroundScreenContext')
+  })
   useEffect(() => {
     void window.toto
       .asrBundled()
@@ -412,9 +516,13 @@ export function AudioTab({
       )}
       <VoiceActionsSection settings={settings} patch={patch} />
       <DictationSection settings={settings} patch={patch} />
-      <SpokenRepliesSection settings={settings} patch={patch} />
       <ProactiveControlsSection settings={settings} patch={patch} />
-      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
+      <Section
+        title="Listen to"
+        desc={listenToSectionDesc(audioDevices == null ? null : listenToChoicesAbsent(audioDevices))}
+        notice="privacy"
+        icon={Mic}
+      >
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />
         </div>
@@ -427,13 +535,15 @@ export function AudioTab({
           <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
             <span className="min-w-0 flex-1 break-words">
               A recent meeting captured your microphone only. The other side&apos;s audio was not recorded
-              {isWindows
+              {host === 'windows'
                 ? ' (check that the call plays through your default output device)'
-                : ' (usually the Screen Recording permission)'}
+                : host === 'mac'
+                  ? ' (usually the Screen Recording permission)'
+                  : ''}
               . {new Date(settings.micOnlyFallbackAt).toLocaleString()}.
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              {!isWindows && (
+              {host === 'mac' && (
                 <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
                   Open System Settings
                 </TextButton>
@@ -448,10 +558,12 @@ export function AudioTab({
           <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
           </span>
-          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
+          <span id={quietHelpId}>{quietModeHelp(settings.quietMode)}</span>
           <select
             aria-labelledby={quietTitleId}
-            aria-describedby={quietHelpId}
+            aria-describedby={
+              settings.quietMode === 'calls-and-screen-sharing' ? `${quietHelpId} quiet-share-unknown` : quietHelpId
+            }
             value={settings.quietMode}
             onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
             disabled={settings.managedKeys.includes('quietMode')}
@@ -461,19 +573,33 @@ export function AudioTab({
             <option value="calls-and-screen-sharing">During calls and screen sharing</option>
             <option value="always">Always</option>
           </select>
+          {settings.quietMode === 'calls-and-screen-sharing' ? (
+            <p id="quiet-share-unknown" className="m-0 text-[11px] leading-snug text-[color:var(--cl-foreground)]">
+              This computer cannot tell when a screen is being shared, so this choice stays quiet until a share can be
+              ruled out.
+            </p>
+          ) : null}
         </label>
         <LiveTranslationRow settings={settings} patch={patch} />
+        {micKnown !== false || !canDraft ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Auto-answer. {autoAnswerDesc({ noMic: micKnown, canDraft })}
+          </p>
+        ) : (
         <ToggleRow
           label="Auto-answer"
-          desc="Draft a reply the moment they ask a question."
+          desc={autoAnswerDesc({ noMic: micKnown, canDraft })}
           on={settings.autoSuggest}
           onChange={(v) => patch({ autoSuggest: v })}
           disabled={settings.managedKeys.includes('autoSuggest')}
+          managedChip={settings.managedKeys.includes('autoSuggest')}
           icon={MessageSquare}
         />
+        )}
+        {micKnown !== false || !canDraft ? null : (
         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2">
-            Auto-answer cooldown · {settings.suggestEverySec}s
+            {`Wait ${settings.suggestEverySec} seconds between replies`}
             <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
           </span>
           <input
@@ -482,28 +608,51 @@ export function AudioTab({
             max={120}
             step={5}
             value={settings.suggestEverySec}
-            disabled={settings.managedKeys.includes('suggestEverySec')}
+            disabled={replyWaitLocked || replyWaitPaused}
             onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
+            aria-label="Seconds between replies"
             className={[
               'no-drag accent-[var(--cl-primary)]',
-              settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
+              replyWaitLocked || replyWaitPaused ? 'opacity-60' : ''
             ].join(' ')}
           />
         </label>
+        )}
+        {audioUnknown ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Show live transcript. Checking whether a microphone or speaker is connected.
+          </p>
+        ) : noMic && noSpeaker ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Show live transcript. {liveTranscriptDesc(true)}
+          </p>
+        ) : (
         <ToggleRow
           label="Show live transcript"
-          desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
+          desc={liveTranscriptDesc(false)}
           on={settings.showLiveTranscript}
           onChange={(v) => patch({ showLiveTranscript: v })}
           disabled={settings.managedKeys.includes('showLiveTranscript')}
+          managedChip={settings.managedKeys.includes('showLiveTranscript')}
         />
+        )}
+        {audioUnknown || (noMic && noSpeaker) ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Show full transcript in review. {review.desc}
+          </p>
+        ) : (
         <ToggleRow
           label="Show full transcript in review"
-          desc="Off = the end-of-meeting screen shows just the summary; the transcript stays one click away."
-          on={settings.showFullTranscriptInReview}
-          onChange={(v) => patch({ showFullTranscriptInReview: v })}
-          disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
+          desc={review.desc}
+          on={review.on}
+          onChange={(v) => {
+            if (!review.writes) return
+            patch({ showFullTranscriptInReview: v })
+          }}
+          disabled={review.disabled}
+          managedChip={review.managedChip}
         />
+        )}
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
         )}
@@ -517,7 +666,7 @@ export function AudioTab({
               <div className="flex flex-col gap-1.5 px-1 py-1">
                 <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
                   Transcript source
-                  <FieldHint text="This organization profile sends meeting audio to approved cloud speech recognition. Cloudflare Nova-3 is the default. Soniox is available when your organization has approved it. On-device Whisper, Parakeet, and Apple Speech stay off for this profile, including when cloud speech fails.">
+                  <FieldHint text="This organization profile sends meeting audio to Cloudflare Nova-3. On-device Whisper, Parakeet, and Apple Speech stay off for this profile, including when cloud speech fails.">
                     <Info
                       size={12}
                       className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
@@ -526,14 +675,13 @@ export function AudioTab({
                   <ManagedChip keys={settings.managedKeys} k="cloudSttProvider" />
                 </label>
                 <select
-                  value={cloudProvider}
+                  value={cloudProvider === 'soniox' ? 'cloudflare-nova3' : cloudProvider}
                   onChange={(e) => patch({ cloudSttProvider: e.target.value as CloudSttProviderId })}
                   disabled={settings.managedKeys.includes('cloudSttProvider')}
                   aria-label="Transcript source"
                   className={'w-full ' + ctl}
                 >
                   <option value="cloudflare-nova3">Cloudflare Nova-3 · cloud speech</option>
-                  <option value="soniox">Soniox · cloud speech (when approved)</option>
                 </select>
                 <p className="pl-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                   Live captions use cloud speech. Audio capture stays on this device; transcripts are transient.
@@ -542,8 +690,7 @@ export function AudioTab({
                 {cloudProvider === 'cloudflare-nova3' && (
                   <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
                     <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an account-scoped
-                      base URL. Gateway id is optional (blank uses default).
+                      Nova uses the Cloudflare token from Settings → AI. Add the account id below. Gateway id is optional.
                       {settings.hasKeys?.cloudflare
                         ? ' Cloudflare token is seated.'
                         : ' Cloudflare token is not seated yet.'}
@@ -572,13 +719,6 @@ export function AudioTab({
                     </label>
                   </div>
                 )}
-                {cloudProvider === 'soniox' && (
-                  <SonioxKeySeat
-                    hasKey={!!settings.hasKeys?.soniox}
-                    envLocked={settings.envKeys.includes('soniox')}
-                    onSaved={() => void refreshSettings()}
-                  />
-                )}
               </div>
             )
           }
@@ -587,28 +727,40 @@ export function AudioTab({
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             Spoken language
-            <FieldHint text="The language your meetings usually start in. Whisper decodes in this language and follows automatically if the conversation switches mid-meeting; Apple Speech uses it as its recognizer language; Parakeet always auto-detects; cloud STT (Nova-3 / Soniox) maps Auto to multilingual detect for French, English, Spanish, Portuguese, and Italian (and more), pins sticky when speech settles, and follows mid-meeting switches. Explicit French still prefers fr-CA. Applies immediately, even during a live meeting. Auto = detect from speech.">
-              <Info
-                size={12}
-                className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-              />
-            </FieldHint>
+            {audioUnknown || (noMic && noSpeaker) ? null : (
+              <FieldHint text={spokenLanguageHint(settings.asrEngine, false)}>
+                <Info
+                  size={12}
+                  className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+                />
+              </FieldHint>
+            )}
             <ManagedChip keys={settings.managedKeys} k="asrLanguage" />
           </label>
-          <select
-            value={settings.asrLanguage}
-            onChange={(e) => patch({ asrLanguage: e.target.value })}
-            disabled={settings.managedKeys.includes('asrLanguage')}
-            aria-label="Spoken language"
-            className={'w-full ' + ctl}
-          >
-            <option value="auto">Auto · detect per phrase</option>
-            {LANGUAGE_OPTIONS.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
+          {audioUnknown ? (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Checking whether a microphone or speaker is connected.
+            </p>
+          ) : noMic && noSpeaker ? (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {spokenLanguageHint(settings.asrEngine, true)}
+            </p>
+          ) : (
+            <select
+              value={settings.asrLanguage}
+              onChange={(e) => patch({ asrLanguage: e.target.value })}
+              disabled={settings.managedKeys.includes('asrLanguage')}
+              aria-label="Spoken language"
+              className={'w-full ' + ctl}
+            >
+              <option value="auto">Auto · detect per phrase</option>
+              {spokenLanguageChoices(settings.asrEngine, settings.asrLanguage, LANGUAGE_OPTIONS).map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         {/* Engine broken in this build (native addon failed to load) — distinct from missing
                       packaged assets, which require a complete installer. */}
@@ -662,71 +814,110 @@ export function AudioTab({
             </TextButton>
           </div>
         )}
-        <ToggleRow
-          label="Start-of-recording chime"
-          desc="Plays a short tone so everyone knows the moment Métis starts listening."
-          on={settings.playListenChime}
-          onChange={(v) => patch({ playListenChime: v })}
-          disabled={settings.managedKeys.includes('playListenChime')}
-        />
-        <ToggleRow
-          label="Sound cues"
-          desc="A subtle tone when an answer is ready, and a gentle one if it fails."
-          on={settings.soundCues}
-          onChange={(v) => patch({ soundCues: v })}
-          disabled={settings.managedKeys.includes('soundCues')}
-        />
-        <ToggleRow
-          label="Interface sounds"
-          desc="A soft click when you tap buttons. Turn off for fully silent interaction."
-          on={settings.uiSounds}
-          onChange={(v) => patch({ uiSounds: v })}
-          disabled={settings.managedKeys.includes('uiSounds')}
-        />
-        <ToggleRow
-          label="Rainbow ring on quick actions"
-          desc="Show the spinning rainbow border on the quick-action chips."
-          on={settings.quickActionsRainbow}
-          onChange={(v) => patch({ quickActionsRainbow: v })}
-          disabled={settings.managedKeys.includes('quickActionsRainbow')}
-        />
-        <ToggleRow
-          label="Instant suggestions"
-          desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
-          on={settings.instantSuggestions}
-          onChange={(v) => patch({ instantSuggestions: v })}
-          disabled={settings.managedKeys.includes('instantSuggestions')}
-        />
+        {audioUnknown ? (
+          <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Checking whether a microphone or speaker is connected.
+          </p>
+        ) : noSpeaker ? (
+          <p className="m-0 px-1 py-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{speakerNote}</p>
+        ) : (
+          <>
+            <ToggleRow
+              label="Start-of-recording chime"
+              desc="Plays a short tone so everyone knows the moment Métis starts listening."
+              on={settings.playListenChime}
+              onChange={(v) => patch({ playListenChime: v })}
+              disabled={settings.managedKeys.includes('playListenChime')}
+              managedChip={settings.managedKeys.includes('playListenChime')}
+            />
+            <ToggleRow
+              label="Sound cues"
+              desc="A subtle tone when an answer is ready, and a gentle one if it fails."
+              on={settings.soundCues}
+              onChange={(v) => patch({ soundCues: v })}
+              disabled={settings.managedKeys.includes('soundCues')}
+              managedChip={settings.managedKeys.includes('soundCues')}
+            />
+            <ToggleRow
+              label="Interface sounds"
+              desc="A soft click when you tap buttons. Turn off for fully silent interaction."
+              on={settings.uiSounds}
+              onChange={(v) => patch({ uiSounds: v })}
+              disabled={settings.managedKeys.includes('uiSounds')}
+              managedChip={settings.managedKeys.includes('uiSounds')}
+            />
+          </>
+        )}
+        {noMic ? null : (
+          <ToggleRow
+            label="Rainbow ring on quick actions"
+            desc="Show the spinning rainbow border on the quick-action chips."
+            on={settings.quickActionsRainbow}
+            onChange={(v) => patch({ quickActionsRainbow: v })}
+            disabled={settings.managedKeys.includes('quickActionsRainbow')}
+          />
+        )}
+        {instantNote ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Instant suggestions. {instantNote}
+          </p>
+        ) : (
+          <ToggleRow
+            label="Instant suggestions"
+            desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
+            on={settings.instantSuggestions}
+            onChange={(v) => patch({ instantSuggestions: v })}
+            disabled={settings.managedKeys.includes('instantSuggestions')}
+            managedChip={settings.managedKeys.includes('instantSuggestions')}
+          />
+        )}
+        {readerOff ? (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            Preload screen context (on-device). {preloadScreenOffHint(true)}
+          </p>
+        ) : (
         <ToggleRow
           label="Preload screen context (on-device)"
           desc={
-            settings.backgroundScreenReady || !settings.backgroundScreenContext
+            !preload.on
+              ? preloadScreenOffHint(false)
+              : settings.backgroundScreenReady
               ? // Deliberately does not name the local model as the reader: on macOS the
                 // reader can be the Vision OCR helper, with no model involved at all.
                 "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
-              : isWindows
+              : host === 'windows'
                 ? // Windows reads with its built-in OCR (no Screen Recording grant exists there), so the reason is the
                   // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
                   "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
-                : // On macOS there is a second way to be off: the reader is gated on Screen
-                  // Recording already being granted, because its own capture would otherwise be
-                  // what raises the system prompt (MQA-209). The renderer can't tell the two
-                  // apart, so name the actionable one first rather than guess wrong.
-                  'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
+                : host === 'linux'
+                  ? 'Not running on this machine right now. Screen questions capture live instead.'
+                  : // On macOS there is a second way to be off: the reader is gated on Screen
+                    // Recording already being granted, because its own capture would otherwise be
+                    // what raises the system prompt (MQA-209). The renderer can't tell the two
+                    // apart, so name the actionable one first rather than guess wrong.
+                    'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
           }
-          on={settings.backgroundScreenContext}
-          onChange={(v) => patch({ backgroundScreenContext: v })}
-          disabled={settings.managedKeys.includes('backgroundScreenContext')}
+          on={preload.on}
+          onChange={(v) => {
+            if (!preload.writes) return
+            patch({ backgroundScreenContext: v })
+          }}
+          disabled={preload.disabled}
+          managedChip={preload.managedChip}
         />
+        )}
       </Section>
       <Section
         title="Vocabulary corrections"
         desc="Words the transcriber keeps getting wrong. Fix them once, applied to every meeting."
         icon={MessageSquareQuote}
       >
+        {vocabNote ? (
+          <p className="m-0 px-1 pb-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">{vocabNote}</p>
+        ) : null}
         <ToggleRow
           label="Spell known names correctly"
-          desc="Spell names from your meeting history correctly in transcripts (people and accounts your brain already knows)."
+          desc={spellKnownNamesDesc(audioDevices == null ? null : noMic && noSpeaker)}
           on={settings.asrEntityBias}
           onChange={(v) => patch({ asrEntityBias: v })}
           disabled={settings.managedKeys.includes('asrEntityBias')}

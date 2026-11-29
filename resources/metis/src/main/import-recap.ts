@@ -4,7 +4,7 @@
  * The system prefix is byte-stable (no Date.now, no per-job ids) so Anthropic/OpenAI can cache it.
  * The transcript is the variable suffix. Import recap uses the summary/base tier, not think.
  */
-import type { AskStart, Settings } from '@shared/ipc'
+import type { AskStart, Settings, TranscriptLine } from '@shared/ipc'
 import {
   PROVIDERS,
   applyInteractiveGuardrail,
@@ -14,7 +14,7 @@ import {
   resolveModelTier,
   type ProviderId
 } from '@shared/providers'
-import type { TranscriptLine } from '@shared/ipc'
+import { isReservedSpeakerName, isSessionSpeakerLabel, isUnknownSpeakerLabel } from '@shared/speaker-names'
 import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode } from './llm/local-routing'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from './model-policy-client'
@@ -62,18 +62,25 @@ export function importRecapSystemPrefixFor(mode?: string): string {
   return guard + recapPromptFor(mode as BuiltinMode)
 }
 
+/** A real person on an imported line. A voice cluster such as Speaker 1 is not a person. */
+export function importSpeakerLabel(name: string | undefined): string {
+  const raw = name?.trim() ?? ''
+  if (!raw || isSessionSpeakerLabel(raw) || isUnknownSpeakerLabel(raw) || isReservedSpeakerName(raw)) return ''
+  return raw
+}
+
 export function importedTranscriptText(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string {
-  return lines.map((line) => `${line.name?.trim() || 'SPEAKER'}: ${line.text}`).join('\n')
+  return lines.map((line) => `${importSpeakerLabel(line.name) || 'SPEAKER'}: ${line.text}`).join('\n')
 }
 
 export function importRecapHasSpeakerNames(lines: ReadonlyArray<Pick<TranscriptLine, 'name'>>): boolean {
-  return lines.some((l) => !!l.name?.trim())
+  return lines.some((line) => importSpeakerLabel(line.name) !== '')
 }
 
 /** Uncached suffix: speaker-label instruction. Transcript stays in the user turn. */
 export function importRecapSpeakerNote(hasSpeakerNames: boolean): string {
   return hasSpeakerNames
-    ? '\n\nThis is an imported recording. Lines carry on-device voice-matched speaker labels (e.g. "Speaker 1" or an enrolled name) — attribute statements to those labels, never to YOU or THEM.'
+    ? '\n\nThis is an imported recording. Attribute a line to the person named on it. A line marked SPEAKER has no person. Do not invent Speaker 1, and do not call an unnamed line YOU or THEM.'
     : '\n\nThis is an imported recording with no speaker diarization. Do not attribute statements to YOU or THEM.'
 }
 
@@ -324,7 +331,7 @@ export async function runImportedRecap(
   if (!candidates.length) {
     if (importRecapRequiresLocal(settings)) {
       throw new Error(
-        'Local-only summaries are enabled, but Métis Local is not ready. Open Settings → AI → Local AI. Nothing was sent to the cloud.'
+        'Local-only summaries are enabled, but no summary provider is ready. Open Settings → AI. Nothing was sent to the cloud.'
       )
     }
     return undefined
@@ -351,7 +358,7 @@ export async function runImportedRecap(
         prefix === IMPORT_RECAP_SYSTEM_PREFIX ? IMPORT_RECAP_CACHE_KEY : `${IMPORT_RECAP_CACHE_KEY}:${job.mode}`,
       validateLocal: (text, completion) =>
         localImportRecapProblem(text, completion, prefix, transcript)
-          ? 'Local AI did not produce a complete, structured recap. Retry the summary or explicitly choose a different AI provider in Settings → AI. This local request was not sent to the cloud.'
+          ? 'The summary was incomplete. Retry it, or choose a different provider in Settings → AI. This request was not sent to the cloud.'
           : null
     },
     deps

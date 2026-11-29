@@ -367,3 +367,7 @@ input::placeholder {
 .fade-up {
   animation: fade-up 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
+/* A display utility on a child beats the browser's closed-details hide. This one wins. */
+.mode-instructions:not([open]) > :not(summary) {
+  display: none !important;
+}

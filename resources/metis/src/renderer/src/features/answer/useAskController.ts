@@ -11,6 +11,8 @@ import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { blankAskNotice } from '../../lib/ask-placeholder'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -181,7 +183,7 @@ export function useAskController(deps: AskControllerDeps) {
         blockedByOrg
           ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
           : needsEndpoint
-            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
+            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → AI and add it.`
             : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
       )
       return false
@@ -213,7 +215,19 @@ export function useAskController(deps: AskControllerDeps) {
         routeOn?: string
       }
     ): Promise<string | null> => {
-      if (!requireProvider('vision')) return null
+      // No on-device reader: do not capture and do not hand the screen to Dust or another model.
+      if (settings?.ocrAvailable === false) {
+        // The notice lives in the answer panel. Leaving the bar collapsed hides it.
+        setView('answer')
+        setCollapsed(false)
+        setCaptureError(SCREEN_READER_ABSENT)
+        return null
+      }
+      // Seeing the screen is OCR. A missing Dust sign-in must not block the read. A typed ask still
+      // uses requireProvider, so an answer that needs Dust still asks for that sign-in.
+      const screenAnswerReady =
+        !!settings?.providerReady || !!settings?.localVisionReady || !!settings?.localFallbackReady
+      if (!screenAnswerReady && settings?.provider !== 'dust' && !requireProvider('vision')) return null
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
@@ -297,7 +311,7 @@ export function useAskController(deps: AskControllerDeps) {
         setCapturing(false)
       }
     },
-    [ask.run, requireProvider, settings?.backgroundScreenContext, settings?.providerReady, listen]
+    [ask.run, settings?.backgroundScreenContext, settings?.ocrAvailable, settings?.providerReady, listen]
   )
 
   const assist = useCallback(async (): Promise<void> => {
@@ -306,7 +320,10 @@ export function useAskController(deps: AskControllerDeps) {
     setView('copilot')
     setCollapsed(false)
     setCaptureError(null)
-    const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
+    // Same gate as a screen ask: a missing on-device reader must not take a picture.
+    const canUseScreen = Boolean(
+      (settings?.screenAsk ?? true) && settings?.visionAvailable && settings?.ocrAvailable !== false
+    )
     if (canUseScreen) {
       try {
         const shot = await withCaptureTimeout(window.toto.capture())
@@ -343,11 +360,27 @@ export function useAskController(deps: AskControllerDeps) {
       context: promptContext('manual', 4000, false),
       history: copilotHistoryRef.current
     })
-  }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, requireProvider])
+  }, [suggest.run, settings?.screenAsk, settings?.visionAvailable, settings?.ocrAvailable, requireProvider])
 
   const submit = useCallback(() => {
-    if (!requireProvider()) return
     const typed = input.trim()
+    const screenCanLook = Boolean(
+      (settings?.screenAsk ?? true) && settings?.visionAvailable && settings?.ocrAvailable !== false
+    )
+    // An empty ask with nothing to look at is not a sign-in. Say why, then stop. A typed question still needs an AI.
+    if (!listen.listening && !typed && !screenCanLook) {
+      setView('answer')
+      setCollapsed(false)
+      setCaptureError(
+        blankAskNotice({
+          ocrAvailable: settings?.ocrAvailable,
+          screenAsk: settings?.screenAsk,
+          visionAvailable: settings?.visionAvailable
+        })
+      )
+      return
+    }
+    if (!requireProvider()) return
     const caveman = applyCaveman(typed, settings?.askCaveman ?? DEFAULT_ASK_CAVEMAN)
     if (caveman.changed) void patch({ askCaveman: caveman.next })
     const q = caveman.visiblePrompt
@@ -401,6 +434,7 @@ export function useAskController(deps: AskControllerDeps) {
     listen.listening,
     settings?.screenAsk,
     settings?.visionAvailable,
+    settings?.ocrAvailable,
     settings?.askFollowUpMemory,
     settings?.askCaveman,
     askScreen,

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   CircleCheck,
+  ChevronRight,
   Cpu,
   ExternalLink,
   FileText,
@@ -14,25 +15,62 @@ import {
   Timer
 } from 'lucide-react'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
-import type { BrainStructureView } from '@shared/brain-structure'
+import { brainSettingsLine, type BrainStructureView } from '@shared/brain-structure'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
+import { emptyHistoryCopy, emptyMeetingInvite, historyListWait } from '../../components/history/list-status'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
-import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
+import {
+  activePillStyle,
+  ClickupCard,
+  McpConnectionCard,
+  odooConnectionDesc,
+  PlaneCard,
+  poloConnectionTitle,
+  pushSendsDesc
+} from './ProductConnections'
 import { AutomationSections } from './AutomationSections'
 import { CustomMcpSection } from './CustomMcpSection'
-import { M365ConnectSection } from './M365ConnectSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
 import { DustConnectionRow } from './connections/DustConnectionRow'
 
 function dustSignOutUnavailable(): Promise<void> {
   return Promise.reject(new Error('Dust sign-out is unavailable.'))
+}
+
+/** The schedule row. With nothing to read it names the times and does not say the index is running. */
+export function indexScheduleLabel(noAudio: boolean | null): string {
+  if (noAudio === false) return 'Index runs'
+  return 'Index times'
+}
+
+/** The extra-extract row. Without an AI, it says the extract waits instead of promising one. */
+export function consolidationExtractDesc(input: {
+  enabled: boolean
+  maxPasses: number
+  canExtract: boolean
+  noAudio?: boolean | null
+}): string {
+  if (input.noAudio === null) return 'Checking whether a microphone or speaker is connected.'
+  if (input.noAudio) {
+    return 'No microphone or speaker was found, so there is no meeting to save. The 06:00 / 12:00 / 18:00 check has nothing to read.'
+  }
+  if (!input.canExtract) {
+    return input.enabled
+      ? 'No AI is connected, so an extract waits. Named slots stay 06:00, 12:00, and 18:00 local time.'
+      : 'No AI is connected, so an extract waits. Meetings still save. The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+  }
+  const passes = input.maxPasses
+  return input.enabled
+    ? `Named slots stay 06:00, 12:00, and 18:00 local time. Up to ${passes} extra consolidation pass${passes === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
+    : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 local-time index still runs.'
 }
 
 // Last recent-meetings list fetched this session — reused on remount so revisiting this tab shows the
@@ -58,6 +96,14 @@ export function TimeSavedSettings({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const canListen = audioDevices == null ? null : audioDevices.input > 0
+  const noSpeaker = audioDevices != null && audioDevices.output === 0
+  const writeupEmpty = emptyMeetingInvite('writeup', canListen, noSpeaker)
+  const savedEmpty =
+    audioDevices != null && audioDevices.input === 0 && audioDevices.output === 0
+      ? emptyMeetingInvite('saved', false, true)
+      : undefined
   const a = settings.timeSaved
   const saved = timeSavedFromTotals(settings.usageStats, a)
   const locked = settings.managedKeys?.includes('timeSaved') ?? false
@@ -101,14 +147,18 @@ export function TimeSavedSettings({
   )
   return (
     <Section title="Time saved" icon={Timer}>
-      <TimeSavedView meetingWriteupMinutes={saved.savedMinutes} meetingCount={saved.meetings} />
+      <TimeSavedView
+        meetingWriteupMinutes={saved.savedMinutes}
+        meetingCount={saved.meetings}
+        emptyCopy={savedEmpty}
+      />
       <div className="cl-card px-3.5 py-3">
-        <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">
-          Meeting-note assumption
+        <div className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+          Write-up estimate
         </div>
         {saved.meetings === 0 ? (
           <div className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-            Summarize your first meeting and the write-up estimate shows up here.
+            {writeupEmpty}
           </div>
         ) : (
           <>
@@ -169,9 +219,19 @@ export function IntelligenceTab({
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const noAudio: boolean | null =
+    audioDevices == null ? null : audioDevices.input === 0 && audioDevices.output === 0
+  const canExtract = !!(settings.providerReady || settings.localSuggestReady || settings.localFallbackReady)
+  const emptyMeetings = emptyHistoryCopy(
+    '',
+    audioDevices == null ? null : audioDevices.input > 0,
+    audioDevices != null && audioDevices.output === 0
+  )
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(lastMeetings)
-  const [brainLine, setBrainLine] = useState('Organized')
+  const [brainLine, setBrainLine] = useState('Checking the brain.')
   const [brainItems, setBrainItems] = useState<string[]>([])
+  const [canRestore, setCanRestore] = useState(false)
   const [restoreArmed, setRestoreArmed] = useState(false)
   useEffect(() => {
     const read = window.toto.brainStructure
@@ -183,6 +243,8 @@ export function IntelligenceTab({
           if (!alive || !view) return
           setBrainLine(view.line || 'Organized')
           setBrainItems(view.items ?? [])
+          setCanRestore(view.canRestore === true)
+          if (view.canRestore !== true) setRestoreArmed(false)
         })
         .catch(() => undefined)
     }
@@ -217,28 +279,37 @@ export function IntelligenceTab({
       <Section title="Brain">
         <div className="cl-card flex flex-col gap-2 px-3 py-3">
           <div aria-live="polite" className="text-[13px] text-[color:var(--cl-foreground)]">
-            {brainLine}
+            {brainSettingsLine({
+              meetings: meetings == null ? null : meetings.length,
+              line: brainLine,
+              itemCount: brainItems.length
+            })}
           </div>
           {brainItems.length > 0 ? (
-            <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              {brainItems.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
+            <>
+              <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                {brainItems.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className={
+                  'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
+                  'px-3 py-2 text-[12px] font-medium text-white'
+                }
+                onClick={() => {
+                  const act = window.toto.brainStructure
+                  if (typeof act === 'function') void act({ op: 'reorganize' })
+                }}
+              >
+                Reorganize
+              </button>
+              <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                Copies the folder before moving files.
+              </p>
+            </>
           ) : null}
-          <button
-            type="button"
-            className={
-              'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-              'px-3 py-2 text-[12px] font-medium text-white'
-            }
-            onClick={() => {
-              const act = window.toto.brainStructure
-              if (typeof act === 'function') void act({ op: 'reorganize' })
-            }}
-          >
-            Reorganize
-          </button>
           {restoreArmed ? (
             <div className="flex flex-col gap-2">
               <p className="m-0 text-[12px] text-[color:var(--cl-foreground)]">Restore the previous layout?</p>
@@ -266,7 +337,7 @@ export function IntelligenceTab({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : canRestore ? (
             <button
               type="button"
               className="no-drag cl-focus w-fit px-3 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]"
@@ -274,10 +345,7 @@ export function IntelligenceTab({
             >
               Restore previous layout
             </button>
-          )}
-          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Copies the folder before moving files.
-          </p>
+          ) : null}
         </div>
       </Section>
 
@@ -287,8 +355,11 @@ export function IntelligenceTab({
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Intelligence dashboard</div>
             <div className="truncate text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
-              {meetings !== null && meetings.length === 1 ? '' : 's'}.
+              {meetings === null
+                ? 'Checking saved meetings.'
+                : meetings.length === 0
+                  ? 'No meetings indexed yet.'
+                  : `Graphs and insights from ${meetings.length} indexed meeting${meetings.length === 1 ? '' : 's'}.`}
             </div>
           </div>
           <button
@@ -297,7 +368,7 @@ export function IntelligenceTab({
             disabled={!onOpenIntelligence}
             className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--cl-primary)] px-3 py-2 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
           >
-            <ExternalLink size={13} /> Open
+            <ChevronRight size={13} /> Open
           </button>
         </div>
       </Section>
@@ -310,11 +381,13 @@ export function IntelligenceTab({
         <div className="flex flex-col gap-1.5">
           {meetings === null ? (
             <div className="cl-card px-3 py-2.5">
-              <AgentStatus kind="searching" size="inline" caption />
+              <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]" role="status">
+              {historyListWait('')}
+            </p>
             </div>
           ) : recent.length === 0 ? (
             <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              No meetings saved yet. They appear here as soon as one ends.
+              {emptyMeetings}
             </div>
           ) : (
             recent.map((m) => (
@@ -360,25 +433,49 @@ export function IntelligenceTab({
         </div>
       </Section>
 
-      <GraphSection settings={settings} patch={patch} />
+      <GraphSection
+        settings={settings}
+        patch={patch}
+        savedMeetings={meetings == null ? null : meetings.length}
+      />
 
       <Section title="Brain consolidation" icon={Cpu}>
         <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
-          <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
+          <span className="text-[color:var(--cl-muted-foreground)]">{indexScheduleLabel(noAudio)}</span>
           <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 local time</span>
         </div>
         <ToggleRow
-          disabled={settings.managedKeys.includes('brainConsolidation')}
+          disabled={settings.managedKeys.includes('brainConsolidation') || !canExtract}
+          managedChip={settings.managedKeys.includes('brainConsolidation')}
           label="Extra batch extracts between slots"
           desc={
-            settings.brainConsolidation.enabled
-              ? `Named slots stay 06:00, 12:00, and 18:00 local time. Up to ${settings.brainConsolidation.maxPassesPerDay} extra consolidation pass${settings.brainConsolidation.maxPassesPerDay === 1 ? '' : 'es'} may run between slots. New meetings still save immediately; extracts can wait for the next named pass.`
-              : 'Off: each saved meeting is indexed with an LLM extract as soon as it lands (higher token use). The named 06:00 / 12:00 / 18:00 local-time index still runs.'
+            canExtract
+              ? consolidationExtractDesc({
+                  enabled: settings.brainConsolidation.enabled,
+                  maxPasses: settings.brainConsolidation.maxPassesPerDay,
+                  canExtract: true,
+                  noAudio
+                })
+              : undefined
           }
-          on={settings.brainConsolidation.enabled}
-          onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}
-        />
-        {settings.brainConsolidation.enabled && (
+          on={canExtract ? settings.brainConsolidation.enabled : false}
+          onChange={(v) => {
+            if (!canExtract) return
+            patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })
+          }}
+        >
+          {!canExtract ? (
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {consolidationExtractDesc({
+                enabled: false,
+                maxPasses: settings.brainConsolidation.maxPassesPerDay,
+                canExtract: false,
+                noAudio
+              })}
+            </p>
+          ) : null}
+        </ToggleRow>
+        {canExtract && settings.brainConsolidation.enabled && (
           <>
             <div className="mt-2 flex items-center justify-between gap-3">
               <span className="text-[12px] text-[color:var(--cl-foreground)]">Max passes per day</span>
@@ -408,11 +505,15 @@ export function IntelligenceTab({
       <Section title="Published wiki (Dust-readable)" icon={FileText}>
         <ToggleRow
           disabled={settings.managedKeys.includes('publishBrainPages')}
+          managedChip={settings.managedKeys.includes('publishBrainPages')}
           label="Publish meeting intelligence"
-          desc={wikiPublishDisclosure(settings.encryptTranscripts).copy}
           on={settings.publishBrainPages}
           onChange={(v) => patch({ publishBrainPages: v })}
-        />
+        >
+          <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            {wikiPublishDisclosure(settings.encryptTranscripts, meetings == null ? null : meetings.length).copy}
+          </p>
+        </ToggleRow>
         {settings.publishBrainPages && (
           <div className="cl-card mt-2 px-3 py-2.5">
             <div className="flex items-center gap-2">
@@ -455,8 +556,11 @@ export function IntelligenceTab({
                 patch={patch}
                 kind="bidstack"
                 defaultLabel="Polo Pre-Sales"
-                title="Polo Pre-Sales · your CRM"
-                desc="Sends: meeting recaps. Nothing sends itself."
+                title={poloConnectionTitle(settings.mcpConnections.some((c) => c.id === 'bidstack' && c.connected))}
+                desc={pushSendsDesc(
+                  'meeting recaps',
+                  settings.mcpConnections.some((c) => c.id === 'bidstack' && c.connected)
+                )}
                 endpointPlaceholder="http://localhost:4001/mcp"
                 apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
               />
@@ -468,10 +572,23 @@ export function IntelligenceTab({
           <div data-connection-row="clickup">
             <ClickupCard settings={settings} patch={patch} />
           </div>
+          <div data-connection-row="odoo" className="flex items-start gap-2.5">
+            <Link2 size={16} className="mt-3 shrink-0 text-[color:var(--cl-primary)]" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <McpConnectionCard
+                settings={settings}
+                patch={patch}
+                kind="odoo"
+                defaultLabel="Odoo"
+                title="Odoo"
+                desc={odooConnectionDesc(settings.mcpConnections.some((c) => c.id === 'odoo' && c.connected))}
+                endpointPlaceholder="https://your-company.example.com/mcp"
+                apiKeyHint="API key from Odoo. The server address is the MCP endpoint your company gave you."
+              />
+            </div>
+          </div>
         </div>
       </Section>
-
-      <M365ConnectSection />
 
       <CustomMcpSection />
 
@@ -534,12 +651,20 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   )
 }
 
+/** The graph switch. With no saved meeting it does not say the graph is of notes that exist. */
+export function knowledgeGraphLabel(savedMeetings?: number | null): string {
+  if (savedMeetings == null || savedMeetings === 0) return 'Build a knowledge graph'
+  return 'Build a knowledge graph of my notes'
+}
+
 export function GraphSection({
   settings,
-  patch
+  patch,
+  savedMeetings = null
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
+  savedMeetings?: number | null
 }): JSX.Element {
   const [status, setStatus] = useState<GraphStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -595,19 +720,30 @@ export function GraphSection({
     )
   }
 
+  const builderMissing = status != null && !status.installed
+  const builderUnknown = status == null && !statusErr
+  const graphManaged = settings.managedKeys.includes('graphifyEnabled')
   return (
     <Section title="Knowledge graph" icon={Network}>
       <ToggleRow
-        disabled={settings.managedKeys.includes('graphifyEnabled')}
-        label="Build a knowledge graph of my notes"
-        on={settings.graphifyEnabled}
-        onChange={(v) => patch({ graphifyEnabled: v })}
+        disabled={graphManaged || builderMissing || builderUnknown}
+        managedChip={graphManaged}
+        label={knowledgeGraphLabel(savedMeetings)}
+        on={builderUnknown || builderMissing ? false : settings.graphifyEnabled}
+        onChange={(v) => {
+          if (builderUnknown || builderMissing) return
+          patch({ graphifyEnabled: v })
+        }}
       >
         <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.
+          {builderUnknown
+            ? 'Checking whether the graph builder is on this computer.'
+            : builderMissing
+              ? 'The graph builder is not on this computer, so the graph stays off.'
+              : 'Each rebuild is a model call: Claude Code on this device, or a cloud model with your Claude or OpenAI key.'}
         </div>
       </ToggleRow>
-      {settings.graphifyEnabled && (
+      {settings.graphifyEnabled && !builderMissing && (
         <div className="mt-2 flex flex-col gap-2">
           <div className="cl-card flex items-center gap-2 px-3 py-2.5 text-[12px]">
             <Network
@@ -635,13 +771,9 @@ export function GraphSection({
               </>
             ) : !status ? (
               <AgentStatus kind="loading" size="inline" caption />
-            ) : !status.installed ? (
-              <span className="text-[color:var(--cl-muted-foreground)]">
-                The optional knowledge-graph tool is not installed. Install graphifyy explicitly, then reopen Settings.
-              </span>
             ) : !status.backend ? (
               <span className="text-[color:var(--cl-muted-foreground)]">
-                Connect Claude Code, or add a Claude or OpenAI key in Settings, AI tab, to build the graph.
+                Connect Claude Code, or add a Claude or OpenAI key in Settings → AI, to build the graph.
               </span>
             ) : status.error && !status.hasGraph ? (
               <span className="text-[color:var(--color-danger)]">{status.error}</span>
@@ -657,8 +789,10 @@ export function GraphSection({
               </span>
             )}
           </div>
+          {status?.installed ? (
           <ToggleRow
             disabled={settings.managedKeys.includes('graphifyAutoRebuild')}
+            managedChip={settings.managedKeys.includes('graphifyAutoRebuild')}
             label="Auto-rebuild after each note"
             on={settings.graphifyAutoRebuild}
             onChange={(v) => patch({ graphifyAutoRebuild: v })}
@@ -667,6 +801,8 @@ export function GraphSection({
               Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.
             </div>
           </ToggleRow>
+          ) : null}
+          {status?.installed ? (
           <div className="flex items-center gap-2">
             <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
             <select
@@ -680,6 +816,8 @@ export function GraphSection({
               <option value="openai">OpenAI · uses your OpenAI key</option>
             </select>
           </div>
+          ) : null}
+          {status?.installed ? (
           <div className="flex gap-2">
             <button
               type="button"
@@ -699,6 +837,7 @@ export function GraphSection({
               </button>
             )}
           </div>
+          ) : null}
           {rebuildErr && (
             <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
               <AlertCircle size={12} /> {rebuildErr}

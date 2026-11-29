@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GraphStatus, PublicSettings } from '@shared/ipc'
 import { AgentStatus } from '../../components/AgentStatus'
 import { deferred, mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
-import { GraphSection } from './IntelligenceTab'
+import { GraphSection, knowledgeGraphLabel } from './IntelligenceTab'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -100,8 +100,14 @@ describe('Intelligence graph status', () => {
     graphifyStatus.mockReturnValue(pending.promise)
     const mounted = mountGraph()
     expect(loadingOrbs(mounted)).toHaveLength(1)
+    expect(mounted.text()).toContain('Checking whether the graph builder is on this computer.')
+    expect(mounted.text()).not.toContain('Each rebuild is a model call')
     expect(mounted.text()).not.toContain(STATUS_ERROR)
     expect(buttonNamed(mounted, 'Retry')).toBeUndefined()
+    expect(buttonNamed(mounted, 'Rebuild now')).toBeUndefined()
+    const toggle = mounted.all().find((el) => el.props.label === 'Build a knowledge graph')
+    expect(toggle?.props.on).toBe(false)
+    expect(toggle?.props.disabled).toBe(true)
     pending.resolve(readyStatus())
     await mounted.settle()
     expect(mounted.text()).toContain('4 nodes · 7 links')
@@ -117,6 +123,24 @@ describe('Intelligence graph status', () => {
     expect(mounted.text()).not.toContain('status-read-failed')
     expect(loadingOrbs(mounted)).toEqual([])
     expect(buttonNamed(mounted, 'Retry')).toBeDefined()
+  })
+
+  it('shows the switch off when the graph builder is not on this computer', async () => {
+    graphifyStatus.mockResolvedValue(readyStatus({ installed: false, backend: null, hasGraph: false, nodes: 0, edges: 0 }))
+    const mounted = mountGraph()
+    await mounted.settle()
+    expect(mounted.text()).toContain('The graph builder is not on this computer, so the graph stays off.')
+    expect(mounted.text()).not.toContain('Each rebuild is a model call')
+    expect(buttonNamed(mounted, 'Rebuild now')).toBeUndefined()
+    const toggle = mounted.all().find((el) => el.props.label === 'Build a knowledge graph')
+    expect(toggle?.props.on).toBe(false)
+    expect(toggle?.props.disabled).toBe(true)
+    expect(toggle?.props.managedChip).toBe(false)
+    expect(knowledgeGraphLabel(null)).toBe('Build a knowledge graph')
+    expect(knowledgeGraphLabel(null)).not.toContain('my notes')
+    expect(knowledgeGraphLabel(0)).toBe('Build a knowledge graph')
+    expect(knowledgeGraphLabel(0)).not.toContain('my notes')
+    expect(knowledgeGraphLabel(2)).toBe('Build a knowledge graph of my notes')
   })
 
   it('keeps the error and hides the loader when Retry rejects again', async () => {

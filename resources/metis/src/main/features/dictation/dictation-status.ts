@@ -28,6 +28,7 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   device_missing: 'No microphone was found.',
   device_lost: 'The microphone was disconnected.',
   device_busy: 'The microphone is in use by another app.',
+  broker_unconfigured: 'Cloud speech is not set up, so dictation cannot hear you.',
   no_speech: "Métis didn't hear anything.",
   recognition_unavailable: "Métis couldn't recognize that. Try again.",
   meeting_started: 'A meeting started, so dictation stopped.',
@@ -41,13 +42,14 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
 }
 
 /** The renderer-facing status for a session snapshot. The turn id and the raw reason stay in main. */
-export function toDictationStatus(snapshot: DictationSnapshot): DictationStatus {
+export function toDictationStatus(snapshot: DictationSnapshot, handy = false): DictationStatus {
   const copy = snapshot.reason === null ? null : (DICTATION_REASON_COPY[snapshot.reason] ?? null)
   return {
     revision: snapshot.revision,
     state: snapshot.state,
     message: copy !== null && copy.length <= DICTATION_STATUS_MESSAGE_MAX ? copy : null,
     enabled: snapshot.enabled,
-    shortcut: snapshot.shortcut
+    shortcut: snapshot.shortcut,
+    ...(handy ? { handy: true } : {})
   }
 }

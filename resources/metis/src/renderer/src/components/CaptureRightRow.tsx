@@ -8,13 +8,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   appBundleName,
   deriveCaptureRights,
+  MICROPHONE_MISSING_HINT,
+  withMicrophoneDevices,
+  withScreenReader,
+  withSpeakerDevices,
   type CaptureRightKind,
   type CaptureRightRow,
   type CaptureTestBlock,
   type CaptureTestState
 } from '@shared/capture-rights'
 import type { PlatformPermissions } from '@shared/screen-permission'
-import { isWindows } from '../lib/keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { screenReaderFromAvailability } from '../lib/ask-placeholder'
+import { isLinux, isWindows } from '../lib/keys'
 import {
   MEETING_LIVE_POLL_MS,
   STOP_MEETING_TO_TEST,
@@ -39,6 +45,10 @@ const STATUS_COLOR: Record<CaptureRightRow['status'], string> = {
   ready: 'bg-[var(--cl-success)]',
   'needs-ok': 'bg-white/30',
   blocked: 'bg-[var(--cl-destructive)]'
+}
+
+function statusDot(row: CaptureRightRow): string {
+  return STATUS_COLOR[row.status]
 }
 
 /** What a granted Microphone or Accessibility row still offers in Settings: a small Test (microphone only) and a link to the OS pane. */
@@ -80,6 +90,19 @@ export interface CaptureRightHelp {
   appPath: string | null
 }
 const HELP_AFTER_TRIES = 2
+
+/** The list hint is a Mac privacy pane. Windows and Linux have no such list to add the app to. */
+export function showCaptureRightMacHelp(input: {
+  platform: 'mac' | 'windows' | 'linux'
+  status: CaptureRightRow['status']
+  kind: CaptureRightRow['kind']
+  tries: number
+}): boolean {
+  if (input.platform !== 'mac') return false
+  if (input.status !== 'needs-ok') return false
+  if (input.kind !== 'meetingAudio' && input.kind !== 'screen') return false
+  return input.tries >= HELP_AFTER_TRIES
+}
 
 /** A meeting-audio self-test (the ready re-test or the needs-ok Test) must not run while Listen is on. */
 function meetingAudioHeld(row: CaptureRightRow, variant: Variant, live: boolean | undefined): boolean {
@@ -123,7 +146,8 @@ export function CaptureRightRowView({
   help,
   hideLabel = false,
   meetingLive,
-  stacked = false
+  stacked = false,
+  openSettings = true
 }: {
   row: CaptureRightRow
   busy: boolean
@@ -136,6 +160,8 @@ export function CaptureRightRowView({
   hideLabel?: boolean
   /** Settings is open during a live meeting: meeting-audio tests must not arm or play a tone. */
   meetingLive?: boolean
+  /** False when this computer has no settings pane for the right. */
+  openSettings?: boolean
   /** Onboarding setup: dot and status on one line, then the hint, then the button. */
   stacked?: boolean
 }): JSX.Element {
@@ -184,7 +210,7 @@ export function CaptureRightRowView({
         </button>
       ) : granted && showGranted ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {row.kind === 'microphone' && (
+          {row.kind === 'microphone' && row.hint !== MICROPHONE_MISSING_HINT && (
             <button
               type="button"
               onClick={granted.onTestMic}
@@ -194,10 +220,14 @@ export function CaptureRightRowView({
               {granted.micTest === 'running' ? 'Testing…' : 'Test'}
             </button>
           )}
-          <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
-            Open settings
-          </button>
-          {row.kind === 'microphone' && granted.micTest && (
+          {openSettings && (
+            <button type="button" onClick={() => granted.onOpenSettings(row)} className={LINK}>
+              Open settings
+            </button>
+          )}
+          {row.kind === 'microphone' &&
+            granted.micTest &&
+            !(granted.micTest === 'blocked' && row.hint === MICROPHONE_MISSING_HINT) && (
             <span role="status" className="text-[11px] leading-snug opacity-70">
               {MIC_TEST_TEXT[granted.micTest]}
             </span>
@@ -215,7 +245,7 @@ export function CaptureRightRowView({
         data-test-state={phase}
         data-capture-layout="stack"
       >
-        <span className={`h-2 w-2 rounded-full ${STATUS_COLOR[row.status]}`} aria-hidden="true" />
+        <span className={`h-2 w-2 rounded-full ${statusDot(row)}`} aria-hidden="true" />
         <span className="text-[11px] leading-snug opacity-70">{row.statusText}</span>
         {hintText ? (
           <p data-capture-hint="" className="col-start-2 m-0 text-[11px] leading-snug opacity-70">
@@ -240,7 +270,7 @@ export function CaptureRightRowView({
       data-status={row.status}
       data-test-state={phase}
     >
-      <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${STATUS_COLOR[row.status]}`} aria-hidden="true" />
+      <span className={`mt-1.5 inline-block h-2 w-2 rounded-full ${statusDot(row)}`} aria-hidden="true" />
       <div className="flex-1">
         <div className="flex items-center justify-between gap-2">
           {hideLabel ? <span /> : <span className="text-[13px] font-medium">{row.label}</span>}
@@ -265,7 +295,8 @@ export function CaptureRightsList({
   variant,
   granted,
   helpFor,
-  meetingLive
+  meetingLive,
+  openSettings
 }: {
   rows: CaptureRightRow[]
   busyKind: CaptureRightKind | null
@@ -274,6 +305,7 @@ export function CaptureRightsList({
   granted?: GrantedRowActions
   helpFor?: (row: CaptureRightRow) => CaptureRightHelp | null
   meetingLive?: boolean
+  openSettings?: boolean
 }): JSX.Element {
   return (
     <div className="flex flex-col">
@@ -287,6 +319,7 @@ export function CaptureRightsList({
           granted={granted}
           help={helpFor?.(row) ?? null}
           meetingLive={meetingLive}
+          openSettings={openSettings}
         />
       ))}
     </div>
@@ -306,6 +339,37 @@ export function toVerdict(result: { state: string; reason?: string }): TestVerdi
 /** A try is a click that leaves the right off: opening the pane, a test, a repair (a raised prompt is not one). */
 const COUNTS_AS_TRY = new Set(['open-settings', 'test', 'repair'])
 
+/** How many microphones and speakers this computer lists. Null until the list is read. */
+export function useAudioDeviceCounts(): { input: number; output: number } | null {
+  const [counts, setCounts] = useState<{ input: number; output: number } | null>(null)
+  useEffect(() => {
+    const devices = navigator.mediaDevices
+    if (!devices?.enumerateDevices) return
+    let alive = true
+    const read = (): void => {
+      void devices
+        .enumerateDevices()
+        .then((list) => {
+          if (!alive) return
+          setCounts({
+            input: list.filter((device) => device.kind === 'audioinput').length,
+            output: list.filter((device) => device.kind === 'audiooutput').length
+          })
+        })
+        .catch(() => {
+          if (alive) setCounts(null)
+        })
+    }
+    read()
+    devices.addEventListener('devicechange', read)
+    return () => {
+      alive = false
+      devices.removeEventListener('devicechange', read)
+    }
+  }, [])
+  return counts
+}
+
 /** Live rights: reads permissions, runs the two self-tests, re-checks on focus and while a pane is open. */
 export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: boolean } = {}) {
   const [perms, setPerms] = useState<PlatformPermissions | null>(null)
@@ -317,7 +381,7 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const testsRef = useRef(tests)
   testsRef.current = tests
   const micPending = useRef<AbortController | null>(null)
-  const platform = isWindows ? 'win32' : 'darwin'
+  const platform = isWindows ? 'win32' : isLinux ? 'linux' : 'darwin'
   const derive = useCallback(
     (p: PlatformPermissions, t: typeof tests, b: typeof blocked = {}, w = false) =>
       deriveCaptureRights({ platform, perms: p, tests: t, blocked: b, ui: { waiting: w } }),
@@ -331,7 +395,18 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
   const alive = useRef(true)
   const inflight = useRef<{ meetingAudio?: boolean; screen?: boolean }>({})
   const [meetingLive, setMeetingLiveState] = useState(meetingIsLive)
+  const [readerOff, setReaderOff] = useState(false)
   useEffect(() => {
+    alive.current = true
+    const read = window.toto?.getSettings
+    if (typeof read === 'function') {
+      void read()
+        .then((settings) => {
+          if (!alive.current) return
+          setReaderOff(screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()) === 'off')
+        })
+        .catch(() => undefined)
+    }
     return () => {
       alive.current = false
     }
@@ -445,9 +520,18 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
     [opts.resumeOnboarding, refresh, runTest]
   )
 
+  const audioDevices = useAudioDeviceCounts()
   const rows = useMemo(
-    () => (perms ? derive(perms, tests, blocked, waiting) : []),
-    [perms, tests, blocked, waiting, derive]
+    () =>
+      perms
+        ? derive(perms, tests, blocked, waiting).map((row) =>
+            withScreenReader(
+              withSpeakerDevices(withMicrophoneDevices(row, audioDevices?.input ?? null), audioDevices?.output ?? null),
+              readerOff
+            )
+          )
+        : [],
+    [perms, tests, blocked, waiting, derive, audioDevices, readerOff]
   )
 
   // Onboarding: once the OS says yes, the 3 s self-tests run by themselves, one after the other.
@@ -466,14 +550,22 @@ export function useCaptureRights(opts: { resumeOnboarding?: boolean; autoTest?: 
 
   const helpFor = useCallback(
     (row: CaptureRightRow): CaptureRightHelp | null => {
-      if (isWindows || row.status !== 'needs-ok' || (row.kind !== 'meetingAudio' && row.kind !== 'screen')) return null
-      if ((tries[row.kind] ?? 0) < HELP_AFTER_TRIES) return null
+      const platformName = isWindows ? 'windows' : isLinux ? 'linux' : 'mac'
+      if (
+        !showCaptureRightMacHelp({
+          platform: platformName,
+          status: row.status,
+          kind: row.kind,
+          tries: tries[row.kind] ?? 0
+        })
+      )
+        return null
       const appPath = perms?.appBundlePath ?? null
       return { appName: appBundleName(appPath), appPath }
     },
     [perms?.appBundlePath, tries]
   )
-  return { rows, busyKind, fix, refresh, helpFor, meetingLive }
+  return { rows, busyKind, fix, refresh, helpFor, meetingLive, platform }
 }
 
 /** The full panel: every right, each with its one button. */
@@ -484,11 +576,12 @@ export function CaptureRightsPanel({
   variant?: Variant
   resumeOnboarding?: boolean
 }): JSX.Element {
-  const { rows, busyKind, fix, helpFor, meetingLive } = useCaptureRights({ resumeOnboarding })
+  const { rows, busyKind, fix, helpFor, meetingLive, platform } = useCaptureRights({ resumeOnboarding })
   const [micTest, setMicTest] = useState<GrantedRowActions['micTest']>(null)
   const alive = useRef(true)
   const micInflight = useRef(false)
   useEffect(() => {
+    alive.current = true
     return () => {
       alive.current = false
     }
@@ -522,6 +615,7 @@ export function CaptureRightsPanel({
       granted={granted}
       helpFor={helpFor}
       meetingLive={meetingLive}
+      openSettings={platform !== 'linux'}
     />
   )
 }

@@ -16,7 +16,11 @@ import type { MeetingSummary } from '@shared/ipc'
 
 const noop = (): void => {}
 
-function row(meeting: Partial<MeetingSummary>, hydration?: RowHydration, onOpen: (file: string) => void = noop): string {
+function row(
+  meeting: Partial<MeetingSummary>,
+  hydration?: RowHydration,
+  meetingsFolder: string | null = null
+): string {
   return renderToStaticMarkup(
     <MeetingRow
       meeting={{ file: 'cloud.md', title: 'Cloud sync', date: '', mode: 'general', durationMin: 0, participants: [], ...meeting }}
@@ -31,9 +35,10 @@ function row(meeting: Partial<MeetingSummary>, hydration?: RowHydration, onOpen:
       indexStatus={null}
       indexError={null}
       hydration={hydration}
+      meetingsFolder={meetingsFolder}
       onSelect={noop}
-      onOpen={onOpen}
-      onDownload={onOpen}
+      onOpen={noop}
+      onDownload={noop}
       onToggleConnections={noop}
       onTrash={noop}
       onExport={noop}
@@ -46,13 +51,19 @@ function row(meeting: Partial<MeetingSummary>, hydration?: RowHydration, onOpen:
 }
 
 describe('History rows that are not on this device (MeetingRow)', () => {
-  it('shows a cloud-only row as in OneDrive and not downloaded, with an explicit Download action', () => {
+  it('shows a cloud-only row as not on this computer, with an explicit Download action', () => {
     const html = row({ notDownloaded: true, locked: true })
-    expect(html).toContain('aria-label="In OneDrive, not downloaded"')
+    expect(html).toContain('aria-label="Not on this computer, not downloaded"')
+    expect(html).not.toContain('In OneDrive')
     expect(html).toContain('Not downloaded')
     expect(html).toContain('aria-label="Download and open Cloud sync"')
     // main marks it locked too; it must never read as an undecryptable meeting
     expect(html).not.toContain('Encrypted, can&#x27;t be opened on this device')
+  })
+
+  it('names OneDrive on a cloud-only row only when the meetings folder is there', () => {
+    const html = row({ notDownloaded: true, locked: true }, undefined, 'C:\\Users\\a\\OneDrive\\Métis Meetings')
+    expect(html).toContain('aria-label="In OneDrive, not downloaded"')
   })
 
   it('reports the download as progress and disables the action while it runs', () => {
@@ -168,6 +179,21 @@ describe('History list request (list-status)', () => {
     expect(degradedBanner('ready', [{ unavailable: true }])?.message).toBe('1 meeting could not be read right now.')
     expect(degradedBanner('ready', [{}, {}])).toBeNull()
     expect(degradedBanner('loading', [{ unavailable: true }])).toBeNull()
+  })
+
+  it('names OneDrive only when the meetings folder is a OneDrive path', () => {
+    expect(degradedBanner('slow', [], '/tmp/asktoto/Métis Meetings')?.message).toBe(
+      'The meetings folder is slow to answer. Meetings appear here as soon as it does.'
+    )
+    expect(degradedBanner('failed', [], '/tmp/asktoto/Métis Meetings')?.message).toBe(
+      'Could not load your meetings. Check that the meetings folder is reachable, then retry.'
+    )
+    expect(degradedBanner('slow', [], null)?.message).not.toContain('OneDrive')
+    expect(degradedBanner('slow', [], 'C:\\Users\\a\\OneDrive\\Métis Meetings')?.message).toContain('OneDrive is slow')
+    expect(degradedBanner('failed', [], '/Users/a/Library/CloudStorage/OneDrive-Contoso/Métis Meetings')?.message).toContain(
+      'Check that OneDrive is reachable'
+    )
+    expect(degradedBanner('slow', [], '/Users/a/OneDrive - Contoso/Métis Meetings')?.message).toContain('OneDrive is slow')
   })
 
   it('writes every banner without an em dash (user-facing copy rule)', () => {

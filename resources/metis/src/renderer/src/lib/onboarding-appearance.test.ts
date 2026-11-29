@@ -219,7 +219,7 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(markup).not.toContain('data-onboard-appearance-step="position"')
   })
 
-  it('describes right-edge hover behavior instead of instructing a top-edge click', () => {
+  it('MQA-341 describes right-edge hover behavior instead of instructing a top-edge click', () => {
     expect(onboardingAppearanceCopy('top-center').hide.desc).toBe(ONBOARDING_APPEARANCE_COPY.hide.desc)
     expect(onboardingAppearanceCopy('right-edge').hide.desc).toMatch(/right edge/i)
     expect(onboardingAppearanceCopy('right-edge').hide.desc).toMatch(/hover/i)

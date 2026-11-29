@@ -48,21 +48,41 @@ export function stripMailtoPrefill(url: string): string {
   return kept.length > 0 ? `${bare.slice(0, q)}?${kept.join('&')}` : bare.slice(0, q)
 }
 
+/** How long to wait for the operating system to open a link before saying it did not. */
+export const OPEN_LINK_WAIT_MS = 4_000
+
 /**
  * The one safe path for a model- or user-content link to leave the app (G55): scheme allow-list (https and mailto
  * only; javascript:, file:, data:, custom schemes and plain http never reach the OS). http(s) userinfo is refused.
- * A failed open is reported to the user instead of being a dropped promise. Resolves true only when the OS accepted it.
+ * A failed open is reported to the user instead of being a dropped promise. An opener that never answers is the
+ * same failure: the click must not sit there with no sentence. A late answer after the deadline is ignored.
+ * Resolves true only when the OS accepted it in time.
  */
-export async function openExternalLink(url: string, deps: OpenExternalLinkDeps): Promise<boolean> {
+export async function openExternalLink(
+  url: string,
+  deps: OpenExternalLinkDeps,
+  waitMs = OPEN_LINK_WAIT_MS
+): Promise<boolean> {
   const safe = safeHref(url)
   const ok = safe !== null && OPENABLE.test(safe) && !hasBlockedUserinfo(safe)
   if (ok) {
-    try {
-      await deps.openExternal(stripMailtoPrefill(safe))
-      return true
-    } catch {
-      /* falls through to the one visible failure */
-    }
+    const opened = await new Promise<boolean>((resolve) => {
+      let settled = false
+      const finish = (value: boolean): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(false), waitMs)
+      void Promise.resolve()
+        .then(() => deps.openExternal(stripMailtoPrefill(safe)))
+        .then(
+          () => finish(true),
+          () => finish(false)
+        )
+    })
+    if (opened) return true
   }
   try {
     deps.notifyFailure()

@@ -9,7 +9,10 @@ import { noteAfterCapture } from './listen-engine-fallback'
 import {
   ADMISSION_DENIED_MSG,
   CLOUD_LANGUAGE_NEXT_START_MSG,
+  DROPPED_MSG,
+  LINUX_MEETING_AUDIO_OFF_NOTE,
   LOADING_DROPPED_MSG,
+  transcriptionBehindNote,
   ON_DEVICE_FALLBACK_NOTE,
   MIC_RECOVERY_FAILED_MSG,
   missingSideCapture,
@@ -22,6 +25,14 @@ import {
   revokedCaptureMessage,
   themSilentMessage
 } from './listen-notes'
+
+describe('transcription behind', () => {
+  it('names Deepgram Nova-3 only when a broker can take the meeting', () => {
+    expect(transcriptionBehindNote(false)).toBe(DROPPED_MSG)
+    expect(transcriptionBehindNote(false)).not.toMatch(/Deepgram/)
+    expect(transcriptionBehindNote(true)).toContain('Deepgram Nova-3')
+  })
+})
 
 describe('Q03 revokedCaptureMessage (D2-6, D7-4, D7-13)', () => {
   it('names the event that ended the meeting, per platform', () => {
@@ -87,8 +98,11 @@ describe('Q03 captureStartFailureMessage (D2-8)', () => {
       /needs Screen Recording permission/
     )
     expect(captureStartFailureMessage({ source: 'system', sysPermDenied: false, windows: true })).toMatch(
-      /default output device/
+      /Settings → Speech/
     )
+    expect(
+      captureStartFailureMessage({ source: 'system', sysPermDenied: true, windows: false, platform: 'linux' })
+    ).not.toMatch(/Screen Recording/)
   })
 
   it('rewrites an admission denial in plain words', () => {
@@ -120,7 +134,7 @@ describe('LS-2 lean cloudSpeechStartMessage', () => {
       for (const code of codes) {
         const message = cloudSpeechStartMessage(code, { state, pct: 42.9 })
         expect(message).toMatch(/The on-device backup is still downloading \(42%\); try again in a few minutes\./)
-        expect(message).not.toMatch(/Settings → Audio/)
+        expect(message).not.toMatch(/Settings → Speech/)
       }
     expect(cloudSpeechStartMessage('CONNECT', { state: 'downloading', pct: null })).toBe(
       "Couldn't reach cloud speech. The on-device backup is still downloading; try again in a few minutes."
@@ -133,14 +147,14 @@ describe('LS-2 lean cloudSpeechStartMessage', () => {
       for (const code of codes) {
         const message = cloudSpeechStartMessage(code, { state, pct: 10 })
         expect(message).toMatch(/The on-device backup isn't available\./)
-        expect(message).not.toMatch(/Settings → Audio|downloading/)
+        expect(message).not.toMatch(/Settings → Speech|downloading/)
       }
   })
 
   it('keeps the on-device advice only when the backup is ready or the package bundles Parakeet', () => {
     for (const code of codes) {
       const plain = cloudSpeechStartMessage(code)
-      expect(plain).toMatch(/Settings → Audio/)
+      expect(plain).toMatch(/Settings → Speech/)
       expect(cloudSpeechStartMessage(code, null)).toBe(plain)
       expect(cloudSpeechStartMessage(code, undefined)).toBe(plain)
       expect(cloudSpeechStartMessage(code, { state: 'ready', pct: 100 })).toBe(plain)
@@ -186,6 +200,8 @@ describe('Q03 fixed notes', () => {
       "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
     )
     expect(themSilentMessage(true)).toMatch(/default output device/)
+    expect(themSilentMessage('linux')).toMatch(/this computer's speakers/)
+    expect(themSilentMessage('linux')).not.toMatch(/Screen Recording/)
   })
 })
 
@@ -218,6 +234,14 @@ describe('missingSideNote (OA-11)', () => {
   it('Windows, system missing: no banner, whether or not the grant was denied', () => {
     expect(missingSideNote('both', true, false, true, true)).toBeNull()
     expect(missingSideNote('both', true, false, false, true)).toBeNull()
+  })
+
+  it('Linux, system missing: points at the speakers and does not offer the Mac grant', () => {
+    const note = missingSideNote('both', true, false, true, 'linux')
+    expect(note).toBe(LINUX_MEETING_AUDIO_OFF_NOTE)
+    expect(note).toMatch(/this computer's speakers/)
+    expect(note).not.toMatch(/Screen Recording|System Settings|Meeting audio is off/)
+    expect(isMeetingAudioNote(note ?? '')).toBe(false)
   })
 
   it('names the missing microphone on both operating systems', () => {

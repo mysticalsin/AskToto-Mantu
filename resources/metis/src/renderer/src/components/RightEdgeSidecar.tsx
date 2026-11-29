@@ -14,9 +14,25 @@ import {
   Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import {
+  coachDockRest,
+  liveCoachSwitchDisabled,
+  liveCoachSwitchIntent,
+  shownLiveCoachOn,
+  type CoachDockSettings
+} from '@shared/live-coach/coach-dock-rest'
+import { ToggleRow } from '../ui/Toggle'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
+import { useAudioDeviceCounts } from './CaptureRightRow'
+import { LiveCoachMount } from './live-coach/LiveCoachMount'
+import { CoachBriefView } from './live-coach/CoachBriefCard'
+import { useCoachBrief } from '../lib/live-coach/use-coach-brief'
+import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
+import { listenDeviceBlock } from '../lib/listen-tool-hint'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
@@ -41,6 +57,8 @@ export interface SidecarChatProps {
   onComposerActivity?: () => void
   /** An IME composition started or ended in the composer: the ime pin. */
   onComposingChange?: (composing: boolean) => void
+  /** Same invitation as the bar, including when an AI still needs sign-in. */
+  askPlaceholder?: string
 }
 
 /**
@@ -57,7 +75,8 @@ export function SidecarChat({
   stoppable = false,
   inputRef,
   onComposerActivity,
-  onComposingChange
+  onComposingChange,
+  askPlaceholder
 }: SidecarChatProps): JSX.Element {
   const available = typeof onChange === 'function' && typeof onSubmit === 'function'
   const submit = (): void => {
@@ -104,7 +123,7 @@ export function SidecarChat({
               submit()
             }
           }}
-          placeholder="Ask Métis anything"
+          placeholder={askPlaceholder ?? 'Ask Métis anything'}
           spellCheck={false}
           value={value}
         />
@@ -267,6 +286,16 @@ export function RightEdgeAnswerSummary({
   )
 }
 
+/** The empty dock. It does not invite a capture or a meeting this computer cannot do. */
+export function sidecarReadyLine(input: { busy: boolean; noAudio: boolean | null; readerOff: boolean }): string {
+  if (input.busy) return 'The answer will appear here.'
+  if (input.noAudio == null) return 'Checking whether a microphone or speaker is connected.'
+  if (input.noAudio && input.readerOff) return 'Ask Métis a question.'
+  if (input.noAudio) return 'Ask Métis, or capture your screen.'
+  if (input.readerOff) return 'Ask Métis, or start a meeting.'
+  return 'Ask Métis, capture your screen, or start a meeting.'
+}
+
 /** Escape hides the dock whenever it can park, except while an IME composition owns the key (Escape
  *  cancels the composition there and must never hide the dock). */
 export function dockEscapeHides(event: { key: string; isComposing: boolean }, canClose: boolean): boolean {
@@ -280,10 +309,28 @@ export interface RightEdgeDockActions {
   pausedMs?: number
   pausedAt?: number | null
   onToggleListen?: () => void
+  /** Which side Listen uses. Omitted means both, the saved default. */
+  audioSource?: 'mic' | 'system' | 'both'
   onTogglePause?: () => void
   onTranscript?: () => void
   transcriptShown?: boolean
   capturing?: boolean
+  /** Short reason a screen shot cannot be used yet. The Capture control stays. */
+  captureWaiting?: string
+  /** Known only once the device list has arrived and both counts are zero. */
+  noAudio?: boolean | null
+  /** The screen reader is not on this computer. */
+  readerOff?: boolean
+  /** The right-edge dock is the Coach. When this is set, the dock shows the coach instead of an ask prompt. */
+  coach?: LiveCoachApi
+  /** The Live coach switch from Settings. The dock shows that switch and what it produces. */
+  coachDock?: CoachDockSettings
+  /** Writes the Live coach switch. The same patch Settings uses. */
+  onLiveCoach?: (next: { liveCoach: boolean }) => void
+  /** Hide from screen capture, for the coach privacy line. */
+  coachContentProtection?: boolean
+  coachStopping?: boolean
+  onCoachPrivacy?: () => void
   onCapture?: () => void
   /** Opens the existing standalone Intelligence dashboard and reports an honest failure to the dock. */
   onOpenIntelligence?: () => Promise<{ ok: boolean; error?: string }>
@@ -324,10 +371,20 @@ export function RightEdgeSidecar({
   pausedMs = 0,
   pausedAt = null,
   onToggleListen,
+  audioSource = 'both',
   onTogglePause,
   onTranscript,
   transcriptShown = false,
   capturing = false,
+  captureWaiting,
+  noAudio = false,
+  readerOff = false,
+  coach,
+  coachDock,
+  onLiveCoach,
+  coachContentProtection = true,
+  coachStopping = false,
+  onCoachPrivacy,
   onCapture,
   onOpenIntelligence,
   onSpotlightRef,
@@ -339,7 +396,8 @@ export function RightEdgeSidecar({
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
   onComposerActivity,
-  onComposingChange
+  onComposingChange,
+  askPlaceholder
 }: {
   open: boolean
   onOpen: () => void
@@ -352,7 +410,10 @@ export function RightEdgeSidecar({
   commandState?: MetisCommandState
 } & SidecarChatProps &
   RightEdgeDockActions): JSX.Element {
+  const coachBrief = useCoachBrief()
   const pendingCancel = usePendingCommandCancel(commandState)
+  const audioDevices = useAudioDeviceCounts()
+  const listenBlock = listenDeviceBlock(audioSource, audioDevices)
   const [intelligence, setIntelligence] = useState<{ status: 'idle' | 'opening' | 'error'; error?: string }>({
     status: 'idle'
   })
@@ -386,6 +447,20 @@ export function RightEdgeSidecar({
 
   const pendingCancelStatus = pendingCancel.status
   const hasBody = body !== undefined && body !== null
+  const dockSettings = coach
+    ? coachDock ?? {
+        liveCoach: coach.enabled === true,
+        intensity: 'standard' as const,
+        external: true,
+        internal: false,
+        noAudio: false,
+        orgOff: false,
+        managed: false
+      }
+    : null
+  const dockRest = dockSettings ? coachDockRest(dockSettings) : null
+  const [coachAsking, setCoachAsking] = useState(false)
+  const coachAtRest = !!dockRest && !listening && !capturing
   const status = capturing
     ? 'Capturing screen'
     : listening
@@ -449,14 +524,16 @@ export function RightEdgeSidecar({
                 </button>
               ) : null}
               <span className="right-edge-sidecar__identity">
-                <span>Métis</span>
+                <span>{coach ? 'Coach' : 'Métis'}</span>
               </span>
             </span>
             <span className="right-edge-sidecar__header-leading">
+              {coachAtRest ? null : (
               <span className="right-edge-sidecar__status" data-right-edge-status={status} aria-live="polite">
                 <span className="right-edge-sidecar__status-dot" aria-hidden="true" />
                 <span>{status}</span>
               </span>
+              )}
               {onOpenReader && hasBody ? (
                 <button
                   type="button"
@@ -501,6 +578,84 @@ export function RightEdgeSidecar({
             </div>
           ) : null}
 
+          {coach && dockRest && dockSettings ? (
+            <section aria-label="Coach" aria-live="polite" className="right-edge-sidecar__body">
+              <div data-coach-dock="true" aria-label="Coach" className="live-coach-surface flex flex-col gap-2">
+                <ToggleRow
+                  label={LIVE_COACH_COPY.settings.toggle}
+                  on={shownLiveCoachOn(dockSettings.liveCoach, dockSettings.noAudio)}
+                  disabled={liveCoachSwitchDisabled(dockSettings)}
+                  managedChip={dockSettings.managed}
+                  onChange={(next) => {
+                    const intent = liveCoachSwitchIntent(next, {
+                      noAudio: dockSettings.noAudio,
+                      asking: coachAsking,
+                      saved: dockSettings.liveCoach
+                    })
+                    if (intent === 'stay') return
+                    if (intent === 'ask') {
+                      setCoachAsking(true)
+                      return
+                    }
+                    setCoachAsking(false)
+                    if (dockSettings.liveCoach) onLiveCoach?.({ liveCoach: false })
+                  }}
+                />
+                {coachAsking && !dockRest.on ? (
+                  <div role="group" aria-label={LIVE_COACH_COPY.settings.title} data-coach-consent>
+                    <p className="m-0 text-[13px] text-[color:var(--color-ink)]">{LIVE_COACH_COPY.consent.settingsText}</p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        className="no-drag cl-focus rounded-full bg-white/10 px-3 py-1 text-[13px] text-[color:var(--color-ink)]"
+                        onClick={() => {
+                          setCoachAsking(false)
+                          onLiveCoach?.({ liveCoach: true })
+                        }}
+                      >
+                        {LIVE_COACH_COPY.consent.accept}
+                      </button>
+                      <button
+                        type="button"
+                        className="no-drag cl-focus rounded-full bg-white/10 px-3 py-1 text-[13px] text-[color:var(--color-ink)]"
+                        onClick={() => setCoachAsking(false)}
+                      >
+                        {LIVE_COACH_COPY.consent.refuse}
+                      </button>
+                    </div>
+                  </div>
+                ) : dockRest.on && listening ? (
+                  <LiveCoachMount
+                    coach={coach}
+                    brief={coachBrief}
+                    listening
+                    stopping={coachStopping}
+                    minimized={false}
+                    contentProtection={coachContentProtection}
+                    onOpenPrivacySettings={() => onCoachPrivacy?.()}
+                  />
+                ) : dockRest.on && !listening ? (
+                  <>
+                    {dockRest.showBrief ? <CoachBriefView brief={coachBrief} /> : null}
+                    {!(dockRest.showBrief && coachBrief.shown) ? (
+                      <p data-coach-result className="m-0 px-1 text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+                        {LIVE_COACH_COPY.edgeWaiting}
+                      </p>
+                    ) : null}
+                  </>
+                ) : dockSettings.noAudio ? (
+                  <p data-coach-result className="m-0 px-1 text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+                    {LIVE_COACH_COPY.settings.noAudio}
+                  </p>
+                ) : dockSettings.orgOff ? (
+                  <p data-coach-result className="m-0 px-1 text-[13px] leading-snug text-[color:var(--color-ink-2)]">
+                    {LIVE_COACH_COPY.orgOff}
+                  </p>
+                ) : null}
+              </div>
+            </section>
+          ) : (
+            <>
           <section
             aria-label={body !== undefined && body !== null ? 'Métis response' : 'Métis ready'}
             aria-live="polite"
@@ -516,10 +671,10 @@ export function RightEdgeSidecar({
                 </span>
                 <p>{busy ? 'Working on it…' : 'Ready when you are'}</p>
                 <span>
-                  {busy ? 'The answer will appear here.' : 'Ask Métis, capture your screen, or start a meeting.'}
+                  {sidecarReadyLine({ busy: !!busy, noAudio, readerOff })}
                 </span>
                 <div className="right-edge-sidecar__suggestions" role="group" aria-label="Suggestions" hidden={busy}>
-                  {onChange
+                  {onChange && noAudio === false
                     ? SIDECAR_SUGGESTIONS.map((prompt) => (
                         <button
                           key={prompt}
@@ -534,13 +689,13 @@ export function RightEdgeSidecar({
                         </button>
                       ))
                     : null}
-                  {onCapture ? (
+                  {onCapture && !readerOff ? (
                     <button
                       type="button"
                       className="right-edge-sidecar__suggestion no-drag focus-ring"
                       onClick={onCapture}
                     >
-                      Capture my screen
+                      {captureWaiting ? `Screen capture waits: ${captureWaiting}` : 'Capture my screen'}
                     </button>
                   ) : null}
                 </div>
@@ -553,9 +708,12 @@ export function RightEdgeSidecar({
               {onCapture ? (
                 <DockAction
                   label="Capture screen"
-                  status={capturing ? 'Capturing' : undefined}
-                  onClick={onCapture}
-                  disabled={capturing}
+                  status={capturing ? 'Capturing' : captureWaiting ?? (readerOff ? SCREEN_READER_ABSENT : undefined)}
+                  onClick={() => {
+                    if (readerOff) return
+                    onCapture()
+                  }}
+                  disabled={capturing || !!captureWaiting || readerOff}
                   active={capturing}
                 >
                   {capturing ? (
@@ -568,8 +726,9 @@ export function RightEdgeSidecar({
               {onSpotlightRef ? (
                 <DockAction
                   label="Find similar past deals"
-                  status={spotlightReady ? undefined : 'Connect Dust'}
+                  status={spotlightReady ? undefined : 'Connect Dust in AI'}
                   onClick={onSpotlightRef}
+                  disabled={!spotlightReady}
                 >
                   <FileSearch size={17} strokeWidth={1.9} />
                 </DockAction>
@@ -597,7 +756,13 @@ export function RightEdgeSidecar({
                 <span className="right-edge-sidecar__action-divider" aria-hidden="true" />
               ) : null}
               {!listening && onToggleListen ? (
-                <DockAction label="Start listening" onClick={onToggleListen} meetingStart>
+                <DockAction
+                  label="Start listening"
+                  status={listenBlock ?? undefined}
+                  onClick={onToggleListen}
+                  disabled={listenBlock != null}
+                  meetingStart
+                >
                   <AudioLines size={17} strokeWidth={1.9} />
                 </DockAction>
               ) : null}
@@ -674,8 +839,11 @@ export function RightEdgeSidecar({
               inputRef={composerRef}
               onComposerActivity={onComposerActivity}
               onComposingChange={onComposingChange}
+              askPlaceholder={askPlaceholder}
             />
           </div>
+            </>
+          )}
         </div>
       </aside>
     </div>

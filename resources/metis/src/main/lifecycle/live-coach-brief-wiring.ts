@@ -2,7 +2,8 @@ import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, type App } from 'electron'
 import type { AccountEntity } from '@shared/brain'
-import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
+import { BRIEF_DUE_EVENT, type BriefFact } from '@shared/live-coach/brief'
+import { meetingIsExternal, recapWanted } from '@shared/pre-meeting-audience'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
 import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetings } from '../brain/publish'
@@ -42,8 +43,10 @@ export interface ProductionBriefHost {
   harnessCalendar(): CalendarEventWithSensitivity[] | null
   /** The QA harness has a call going; main records none for it, so it is asked here. */
   harnessCallLive(): boolean
-  /** Called once, at T-10, with the meeting that is about to start. Never for a private or confidential event. */
+  /** Called once, at T-5, with the meeting that is about to start. Never for a private or confidential event. */
   onMeetingDue?(meeting: Counterpart): void
+  /** Cited headlines for the meeting. Empty when company intel is off or the company is unknown. */
+  news?(meeting: Counterpart): Promise<readonly BriefFact[]>
 }
 
 /** The settings of the profile in force, only while they are readable. */
@@ -55,7 +58,7 @@ const readableSettings = () => {
 const MAX_ACCOUNTS_READ = 500
 
 /**
- * The brief's production parts: the brain read, the calendar, the sealed cache and the T-10 timer. The caller builds it
+ * The brief's production parts: the brain read, the calendar, the sealed cache and the T-5 timer. The caller builds it
  * once.
  */
 export function createProductionBrief(host: ProductionBriefHost): { service: BriefService; stop(): void } {
@@ -89,6 +92,11 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
     brain,
     counterpart,
     coachingAllowed: host.coachingAllowed,
+    recapAllowed: () => {
+      const settings = readableSettings()
+      if (!settings) return false
+      return settings.preMeetingRecapExternal !== false || settings.preMeetingRecapInternal === true
+    },
     callLive,
     store: createBriefCache(
       host.app.getPath('userData'),
@@ -97,17 +105,23 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       host.partition
     ),
     now: Date.now,
-    scope: ownerPartitionScope({ ownerSession: host.ownerSession, partition: host.partition })
+    scope: ownerPartitionScope({ ownerSession: host.ownerSession, partition: host.partition }),
+    ...(host.news ? { news: host.news } : {})
   })
   const notify = (meetingKey: string): void => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send(BRIEF_DUE_EVENT, { meetingKey })
   }
-  // A T-10 that fires during an earlier call: the brief is built and saved then, and the page is told once the call has
+  // A T-5 that fires during an earlier call: the brief is built and saved then, and the page is told once the call has
   // ended, if that meeting has not started. The timer's own minute tick is what notices the end of the call.
   let waiting: string | null = null
   let upcomingNow: Counterpart | null = null
+  const recapOn = (): boolean => {
+    const settings = readableSettings()
+    if (!settings) return false
+    return settings.preMeetingRecapExternal !== false || settings.preMeetingRecapInternal === true
+  }
   const stop = startCoachBriefSchedule({
-    enabled: () => host.requireAuth() && host.coachingAllowed(),
+    enabled: () => host.requireAuth() && (host.coachingAllowed() || recapOn()),
     async next(nowMs) {
       const upcoming = await counterpart.next(nowMs)
       upcomingNow = upcoming
@@ -116,7 +130,18 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
         waiting = null
         if (upcoming?.meetingKey === key && upcoming.startMs > nowMs) notify(key)
       }
-      return upcoming
+      if (!upcoming) return null
+      const domain = readableSettings()?.azureAllowedDomain ?? ''
+      return {
+        meetingKey: upcoming.meetingKey,
+        startMs: upcoming.startMs,
+        external: meetingIsExternal(upcoming.domains, domain)
+      }
+    },
+    remind: (meeting) => {
+      const settings = readableSettings()
+      if (!settings) return false
+      return recapWanted(meeting.external !== false, settings)
     },
     now: Date.now,
     async onDue(meetingKey) {

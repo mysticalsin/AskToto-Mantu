@@ -6,6 +6,8 @@ import { transcriptDisplayName } from '@shared/speaker-names'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { isMeetingAudioNote } from '../lib/listen-preflight'
 import { ListenRightsFix } from './ListenRightsFix'
+import { useAudioDeviceCounts } from './CaptureRightRow'
+import { listenDeviceBlock } from '../lib/listen-tool-hint'
 import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
@@ -82,6 +84,8 @@ export const Copilot = memo(function Copilot({
   showTranscript,
   youLabel,
   onSystemAudioReady,
+  audioSource = 'both',
+  deviceCounts,
   onEnd: _onEnd
 }: {
   lines: TranscriptLine[]
@@ -101,6 +105,10 @@ export const Copilot = memo(function Copilot({
    *  free disk / fix permissions before the meeting ends and the recap save also fails. */
   autosaveWarning?: boolean
   showTranscript: boolean
+  /** Which side Listen uses. Omitted means both, the saved default. */
+  audioSource?: 'mic' | 'system' | 'both'
+  /** Test override. Omitted reads this computer's devices. */
+  deviceCounts?: { input: number; output: number } | null
   /** Meeting audio turned Ready from the banner's own fix: re-attach system audio without a manual restart. */
   onSystemAudioReady?: () => void
   onEnd: () => void
@@ -109,6 +117,9 @@ export const Copilot = memo(function Copilot({
   const [copyFeedback, setCopyFeedback] = useState<CopilotCopyFeedback>('idle')
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const translations = useLiveTranslation()
+  const counted = useAudioDeviceCounts()
+  const devices = deviceCounts === undefined ? counted : deviceCounts
+  const listenBlock = listenDeviceBlock(audioSource, devices)
 
   // The transcript only ever grows — remapping the WHOLE array to JSX on every render (a array-index key,
   // no memoization) meant every parent re-render (e.g. the old 1Hz `seconds` tick) re-diffed the entire
@@ -261,10 +272,15 @@ export const Copilot = memo(function Copilot({
           <div className="text-center text-[13px] leading-snug text-[color:var(--color-ink-2)]">
             {listening ? (
               'Pick an action below, or type a question.'
+            ) : devices == null ? (
+              'Checking whether a microphone or speaker is connected.'
+            ) : listenBlock ? (
+              listenBlock
             ) : (
               <>
-                Press the <AudioLines size={12} className="inline-block align-middle" /> in the toolbar to start
-                listening to your call.
+                Press{' '}
+                <AudioLines size={12} className="inline-block align-middle" aria-hidden /> Start listening in the
+                toolbar.
               </>
             )}
           </div>

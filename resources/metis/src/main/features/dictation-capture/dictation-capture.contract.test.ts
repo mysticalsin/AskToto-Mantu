@@ -85,6 +85,7 @@ describe('the dictation HUD window never steals focus, a click or the screen cap
 describe('the HUD preload reaches exactly two channels', () => {
   const preload = readModuleSource(__dirname, '../../../preload/dictation-hud').text
   it('uses the channel names of the shared contract and nothing else', () => {
+    expect(preload).toContain("'partial'")
     expect(preload).toContain(`'${DICTATION_HUD_IPC.command}'`)
     expect(preload).toContain(`'${DICTATION_HUD_IPC.event}'`)
     expect(preload).not.toMatch(/ipcRenderer\.(invoke|sendSync|sendTo)\(/)

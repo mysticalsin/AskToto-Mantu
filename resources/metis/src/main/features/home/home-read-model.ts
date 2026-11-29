@@ -17,6 +17,8 @@ export interface HomeReadModelDeps {
   quietMode(): QuietMode
   /** The quiet policy in force now, or null when it cannot be evaluated. */
   quietPolicy(): QuietPolicy | null
+  /** Whether a screen share can be seen. Unknown is not the same as a share that will end. */
+  screenShare(): { state: 'unknown' | 'sharing' | 'not-sharing' }
   /** True while main holds a live listening session (a meeting is recording). */
   listening(): boolean
 }
@@ -46,6 +48,7 @@ export function readHomeCues(deps: HomeReadModelDeps, assistants: readonly HomeA
   }
   let quietMode: QuietMode = 'calls-and-screen-sharing'
   let active = false
+  let share: 'unknown' | 'sharing' | 'not-sharing' = 'unknown'
   try {
     quietMode = deps.quietMode()
     const policy = deps.quietPolicy()
@@ -53,7 +56,12 @@ export function readHomeCues(deps: HomeReadModelDeps, assistants: readonly HomeA
   } catch {
     active = false
   }
-  return { role, meeting, quiet: { mode: quietMode, active } }
+  try {
+    share = deps.screenShare().state
+  } catch {
+    share = 'unknown'
+  }
+  return { role, meeting, quiet: { mode: quietMode, active, share } }
 }
 
 function toHomeAssistants(result: AssistantListResult): HomeAssistant[] | null {

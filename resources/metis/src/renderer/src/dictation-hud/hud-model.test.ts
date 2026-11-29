@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
-import { METER_BARS, PreRollRing, failureForError, meterBars, viewLabel } from './hud-model'
+import { METER_BARS, PreRollRing, failureForError, meterBars, partialLabel, viewLabel } from './hud-model'
 
 const frame = (v: number): Float32Array => new Float32Array(1024).fill(v)
 
@@ -51,6 +51,15 @@ describe('meterBars', () => {
     expect(bars).toHaveLength(METER_BARS)
     expect(bars.at(-1)).toBe(1)
     expect(bars.at(-2)).toBeCloseTo(0.58, 1)
+  })
+})
+
+describe('partialLabel', () => {
+  it('keeps a short line and shows the newest words of a long one', () => {
+    expect(partialLabel('  hello   there ')).toBe('hello there')
+    const long = 'one two three four five six seven eight nine ten eleven twelve'
+    expect(partialLabel(long).endsWith('twelve')).toBe(true)
+    expect(partialLabel(long).length).toBeLessThanOrEqual(42)
   })
 })
 

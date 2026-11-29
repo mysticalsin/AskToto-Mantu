@@ -8,15 +8,15 @@ export const ANNOUNCEMENT_LANGS: readonly AnnouncementLang[] = ['en', 'fr', 'pt'
 
 const TEMPLATES: Record<AnnouncementLang, (host: string) => string> = {
   en: (h) =>
-    `Métis notes for ${h} is recording this meeting to take notes for ${h}'s team. Notes go only to invited participants who use Métis. Type 'stop recording' and Métis will stop and delete everything.`,
+    `Métis notes for ${h} is recording this call for quality assurance. If you do not consent, type 'stop recording' and Métis will stop and delete everything.`,
   fr: (h) =>
-    `Métis notes pour ${h} enregistre cette réunion pour prendre des notes pour l'équipe de ${h}. Les notes sont envoyées uniquement aux participants invités qui utilisent Métis. Écrivez « arrête l'enregistrement » et Métis s'arrêtera et supprimera tout.`,
+    `Métis notes pour ${h} enregistre cet appel pour l'assurance qualité. Si vous ne consentez pas, écrivez « arrête l'enregistrement » et Métis s'arrêtera et supprimera tout.`,
   pt: (h) =>
-    `Métis notes para ${h} está gravando esta reunião para tomar notas para a equipe de ${h}. As notas vão apenas para os participantes convidados que usam o Métis. Escreva 'pare de gravar' e o Métis vai parar e apagar tudo.`,
+    `Métis notes para ${h} está gravando esta chamada para garantia de qualidade. Se você não consentir, escreva 'pare de gravar' e o Métis vai parar e apagar tudo.`,
   es: (h) =>
-    `Métis notes para ${h} está grabando esta reunión para tomar notas para el equipo de ${h}. Las notas van solo a los participantes invitados que usan Métis. Escribe 'deja de grabar' y Métis se detendrá y borrará todo.`,
+    `Métis notes para ${h} está grabando esta llamada para control de calidad. Si no das tu consentimiento, escribe 'deja de grabar' y Métis se detendrá y borrará todo.`,
   de: (h) =>
-    `Métis notes für ${h} zeichnet dieses Meeting auf, um Notizen für das Team von ${h} zu erstellen. Die Notizen gehen nur an eingeladene Teilnehmer, die Métis nutzen. Schreiben Sie 'Aufnahme stoppen', dann hält Métis an und löscht alles.`
+    `Métis notes für ${h} zeichnet diesen Anruf zur Qualitätssicherung auf. Wenn Sie nicht einwilligen, schreiben Sie 'Aufnahme stoppen', dann hält Métis an und löscht alles.`
 }
 
 /** Stands in for the host name when a template is turned into a matching pattern. Letters only, so folding keeps it. */

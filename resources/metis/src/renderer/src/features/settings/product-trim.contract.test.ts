@@ -88,6 +88,11 @@ describe('Desk Tap Control is not mounted', () => {
     expect(audio).not.toMatch(/TapControlCard/)
     expect(audio).not.toMatch(/Desk Tap Control/)
   })
+
+  it('does not keep the removed desk tap card', () => {
+    expect(() => readModuleSource(__dirname, './TapControlCard')).toThrow(/did not resolve/)
+    expect(() => readModuleSource(__dirname, '../../components/TapCalibration')).toThrow(/did not resolve/)
+  })
 })
 
 describe('the task browser is not registered from Settings', () => {

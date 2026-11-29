@@ -6,6 +6,7 @@ import { shareCaptureHost } from './capture-share'
 interface FakeHost extends DictationCaptureHost {
   sink: DictationCaptureSink
   begins: string[]
+  clouds: boolean[]
   ends: Array<{ turnId: string; cancelled: boolean }>
   shown: string[]
   configured: Array<{ enabled: boolean; warmMs: number; cues?: boolean }>
@@ -22,6 +23,7 @@ function fakeHost(): FakeHost {
   const host: FakeHost = {
     sink: undefined as unknown as DictationCaptureSink,
     begins: [],
+    clouds: [],
     ends: [],
     shown: [],
     configured: [],
@@ -34,6 +36,7 @@ function fakeHost(): FakeHost {
     attach: (sink) => void (host.sink = sink),
     begin: (turn) => {
       host.begins.push(turn.turnId)
+      host.clouds.push(turn.cloud === true)
       state.busy = true
     },
     end: (turn) => {
@@ -75,6 +78,24 @@ const status = (state: DictationStatus['state']): DictationStatus => ({
 })
 
 describe('shared capture host: one window, two sessions', () => {
+  it('sends only dictation turns to the cloud broker', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host)
+    dictation.begin({ turnId: 'd1', maxMs: 1000 })
+    host.state.busy = false
+    voice.begin({ turnId: 'v1', maxMs: 1000 })
+    expect(host.clouds).toEqual([true, false])
+  })
+
+  it('keeps a dictation turn local when Handy is the push-to-talk engine', () => {
+    const host = fakeHost()
+    const { dictation, voice } = shareCaptureHost(host, { localDictation: () => true })
+    dictation.begin({ turnId: 'd1', maxMs: 1000 })
+    host.state.busy = false
+    voice.begin({ turnId: 'v1', maxMs: 1000 })
+    expect(host.clouds).toEqual([false, false])
+  })
+
   it('routes every sink event to the session that began that turn', () => {
     const host = fakeHost()
     const { dictation, voice } = shareCaptureHost(host)

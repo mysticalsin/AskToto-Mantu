@@ -4,7 +4,7 @@ import {
   readdirSync, mkdtempSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync
 } from 'node:fs'
 import { join } from 'node:path'
-import { totalmem as physicalTotalMemory } from 'node:os'
+import { cpus as physicalCpus, totalmem as physicalTotalMemory } from 'node:os'
 import {
   DEFAULT_SETTINGS,
   DUST_BASE_AGENT_ID,
@@ -486,12 +486,18 @@ let _freshAsrEngine: FreshAsrEngine | null = null
 function freshAsrEngineForThisDevice(): FreshAsrEngine {
   if (_freshAsrEngine) return _freshAsrEngine
   let totalMemoryBytes: unknown
+  let cpuCount: unknown
   try {
     totalMemoryBytes = physicalTotalMemory()
   } catch {
     totalMemoryBytes = undefined
   }
-  _freshAsrEngine = preferredFreshAsrEngine(totalMemoryBytes)
+  try {
+    cpuCount = physicalCpus().length
+  } catch {
+    cpuCount = undefined
+  }
+  _freshAsrEngine = preferredFreshAsrEngine(totalMemoryBytes, cpuCount)
   return _freshAsrEngine
 }
 
@@ -973,7 +979,7 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
   if (PROVIDERS[provider]?.kind === 'cli')
     return {
       ok: false,
-      error: 'CLI providers do not use API keys — connect via Settings → CLI Integration.'
+      error: 'CLI providers do not use API keys — connect via Settings → AI.'
     }
   // MQA-060: an empty key means "test the key I already have saved". The Settings input is cleared after a
   // save and never re-renders the secret, so without this the Test button could only ever test a freshly

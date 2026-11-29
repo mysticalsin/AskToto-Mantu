@@ -309,11 +309,11 @@ describe('right-edge dock', () => {
     ).toBe('Mic lost · connect a microphone')
     expect(
       visibleNotice(
-        "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Audio, then try again."
+        "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Speech, then try again."
       )
     ).toBe('Mic in use by another app')
     expect(
-      visibleNotice('No microphone was found. Connect one or choose another in Settings → Audio, then try again.')
+      visibleNotice('No microphone was found. Connect one or choose another in Settings → Speech, then try again.')
     ).toBe('No microphone found')
     expect(visibleNotice('Microphone unavailable. Listening to system audio only.')).toBe(
       'Mic unavailable · system audio only'

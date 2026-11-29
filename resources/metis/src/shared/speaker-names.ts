@@ -184,6 +184,47 @@ export function canUpgradeSpeakerLabel(name: string | undefined | null): boolean
 }
 
 /**
+ * The name a live or imported line should show. A roster display name wins when one is bound.
+ * Otherwise the cluster name (Speaker N) is the name. Echo has nothing to show.
+ */
+export function spokenSpeakerName(
+  label: { name?: string | null; displayName?: string | null; echo?: boolean } | null | undefined
+): string | null {
+  if (!label || label.echo) return null
+  const display = label.displayName?.trim()
+  if (display) return display
+  const name = label.name?.trim()
+  return name || null
+}
+
+/**
+ * The name a meeting transcript may show. A cluster such as "Speaker 1" is not a person.
+ * The microphone side uses the profile name. Another voice uses a confirmed name only.
+ * Hold-to-talk does not call this.
+ */
+export function personNameForMeeting(
+  spoken: string | null | undefined,
+  profile?: { name?: string | null; role?: string | null; title?: string | null } | null,
+  side?: 'you' | 'them'
+): string | null {
+  const name = spoken?.trim() ?? ''
+  if (
+    name &&
+    !isSessionSpeakerLabel(name) &&
+    !isUnknownSpeakerLabel(name) &&
+    !isOverlapSpeakerLabel(name) &&
+    !isReservedSpeakerName(name)
+  ) {
+    return name
+  }
+  if (side === 'you') {
+    const you = micSpeakerLabel(profile)
+    return you === 'You' ? null : you
+  }
+  return null
+}
+
+/**
  * Mic-side ("you") label from the Métis user profile (name filled in onboarding/settings).
  * Name stays primary; when role (or title) is set, append as `Name · role`. Honest fallback
  * when empty — never invent a person name.
@@ -220,9 +261,8 @@ export function sessionLabelFromCloudCluster(cluster: string | null | undefined)
 
 /**
  * Primary visible label for a transcript line.
- * Confirmed name wins; session cluster stays "Speaker N"; unknown/overlap stay honest;
- * bare you/them roles are never invented as person names.
- * Optional youLabel (from micSpeakerLabel / profile) replaces generic "You" when set.
+ * A known person wins. A cluster such as "Speaker 1" or "Unknown speaker 2" is not a person,
+ * so the line stays You, Them, or Speaker. Optional youLabel replaces generic "You" when set.
  */
 export function transcriptDisplayName(
   line: Pick<{ name?: string; speaker: string; overlap?: boolean }, 'name' | 'speaker'> & {
@@ -232,10 +272,13 @@ export function transcriptDisplayName(
 ): string {
   if (line.overlap || isOverlapSpeakerLabel(line.name)) return OVERLAP_SPEAKER_LABEL
   const name = line.name?.trim()
-  if (name) {
-    if (isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name) || isOverlapSpeakerLabel(name)) {
-      return name
-    }
+  if (
+    name &&
+    !isSessionSpeakerLabel(name) &&
+    !isUnknownSpeakerLabel(name) &&
+    !isOverlapSpeakerLabel(name) &&
+    !isReservedSpeakerName(name)
+  ) {
     return name
   }
   if (line.speaker === 'you') {
@@ -243,7 +286,7 @@ export function transcriptDisplayName(
     return you || 'You'
   }
   if (line.speaker === 'them') return 'Them'
-  return unknownSpeakerLabel(1)
+  return 'Speaker'
 }
 
 /**

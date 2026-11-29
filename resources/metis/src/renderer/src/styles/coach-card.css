@@ -99,11 +99,60 @@
     transform: none;
   }
 }
+/* Leftover quiet slide. It is not a column and not a chip beside the top bar. */
+.coach-from-right {
+  position: fixed;
+  right: 0;
+  bottom: 24px;
+  width: 100%;
+  height: auto;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+}
+.coach-from-right__panel {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  animation: coach-from-right-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+.coach-from-right__line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-ink-2);
+}
+@keyframes coach-from-right-in {
+  from {
+    transform: translate3d(100%, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes coach-from-right-in-reduced {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .coach-card {
     animation: none;
   }
   .coach-card__control {
     transition: none;
+  }
+  .coach-from-right__panel {
+    animation: coach-from-right-in-reduced 120ms linear both;
   }
 }

@@ -4,11 +4,13 @@ import { describe, expect, it } from 'vitest'
 import {
   applyConfirmedSpeakerNames,
   canUpgradeSpeakerLabel,
+  spokenSpeakerName,
   isOverlapSpeakerLabel,
   isReservedSpeakerName,
   isSessionSpeakerLabel,
   isUnknownSpeakerLabel,
   micSpeakerLabel,
+  personNameForMeeting,
   OVERLAP_SPEAKER_LABEL,
   remapTranscriptSpeakerNames,
   sessionLabelFromCloudCluster,
@@ -113,9 +115,11 @@ describe('transcriptDisplayName / unknown / overlap', () => {
   it('keeps confirmed names primary', () => {
     expect(transcriptDisplayName({ speaker: 'them', name: 'Ada Lovelace' })).toBe('Ada Lovelace')
   })
-  it('keeps Speaker N and Unknown honest', () => {
-    expect(transcriptDisplayName({ speaker: 'unknown', name: 'Speaker 2' })).toBe('Speaker 2')
-    expect(transcriptDisplayName({ speaker: 'unknown' })).toBe('Unknown speaker 1')
+  it('does not show Speaker N or Unknown speaker N as a person', () => {
+    expect(transcriptDisplayName({ speaker: 'unknown', name: 'Speaker 2' })).toBe('Speaker')
+    expect(transcriptDisplayName({ speaker: 'them', name: 'Speaker 1' })).toBe('Them')
+    expect(transcriptDisplayName({ speaker: 'you', name: 'Unknown speaker 2' }, { youLabel: 'Ada' })).toBe('Ada')
+    expect(transcriptDisplayName({ speaker: 'unknown' })).toBe('Speaker')
     expect(isUnknownSpeakerLabel(unknownSpeakerLabel(3))).toBe(true)
   })
   it('marks overlap explicitly', () => {
@@ -166,10 +170,27 @@ describe('micSpeakerLabel / profile you label', () => {
     expect(micSpeakerLabel(null)).toBe('You')
     expect(micSpeakerLabel(undefined)).toBe('You')
   })
+  it('a meeting shows a person, never Speaker 1, and hold-to-talk does not use this', () => {
+    expect(personNameForMeeting('Speaker 1', { name: 'Ada' }, 'them')).toBeNull()
+    expect(personNameForMeeting('Sam', { name: 'Ada' }, 'them')).toBe('Sam')
+    expect(personNameForMeeting(null, { name: 'Ada' }, 'you')).toBe('Ada')
+    expect(personNameForMeeting(null, { name: '' }, 'you')).toBeNull()
+  })
+
   it('transcriptDisplayName prefers youLabel over generic You', () => {
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: 'Metis Maintainers' })).toBe('Metis Maintainers')
     expect(transcriptDisplayName({ speaker: 'you' }, { youLabel: '' })).toBe('You')
     expect(transcriptDisplayName({ speaker: 'you', name: 'Override' }, { youLabel: 'Example' })).toBe('Override')
+  })
+})
+
+describe('spokenSpeakerName', () => {
+  it('prefers a roster display name and otherwise keeps the cluster name', () => {
+    expect(spokenSpeakerName({ name: 'Speaker 1', displayName: 'Ada Lovelace' })).toBe('Ada Lovelace')
+    expect(spokenSpeakerName({ name: 'Speaker 2' })).toBe('Speaker 2')
+    expect(spokenSpeakerName({ name: 'Speaker 3', displayName: '   ' })).toBe('Speaker 3')
+    expect(spokenSpeakerName({ name: 'Speaker 1', displayName: 'Ada', echo: true })).toBeNull()
+    expect(spokenSpeakerName(null)).toBeNull()
   })
 })
 

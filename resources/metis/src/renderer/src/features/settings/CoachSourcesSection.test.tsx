@@ -108,8 +108,28 @@ describe('Coach tab connections', () => {
     expect(setup([deals({ note: 'no-read-tool' })]).text).toContain(copy.noReadTool)
     expect(setup([clickup]).text).toContain(copy.actionOnly)
   })
-  it('says that nothing is written without a confirm', () => {
-    expect(String(setup([deals()]).tree.props.desc)).toContain('Nothing is written or sent without your confirm')
+  it('says what a search sends, and that nothing is written until you confirm', () => {
+    const desc = String(setup([deals()]).tree.props.desc)
+    expect(desc).toContain('Each connection stays off until you switch it on')
+    expect(desc).toContain('the company name and up to three short topics, never the transcript')
+    expect(desc).toContain('Nothing is written until you confirm')
+    expect(desc).not.toContain('Nothing is written or sent')
+  })
+  it('says a connection is not read while the coach is off', () => {
+    const patch = vi.fn()
+    const settings = { liveCoach: false, liveCoachSources: {}, managedKeys: [] } as unknown as PublicSettings
+    const mounted = mountComponent(CoachSourcesSection as never, { sources: [deals()], settings, patch } as never)
+    expect(String((mounted.tree() as El).props.desc)).toBe(copy.coachOff)
+    const quiet = mountComponent(CoachSourcesSection as never, {
+      sources: [deals()],
+      settings,
+      patch,
+      noAudio: true
+    } as never)
+    expect(String((quiet.tree() as El).props.desc)).toBe(copy.coachOffNoAudio)
+    expect(mounted.text()).not.toContain('Spotlight Ref')
+    expect(mounted.byType(ToggleRow)).toHaveLength(0)
+    expect(setup([deals()]).text).not.toContain(copy.coachOff)
   })
   it('shows a loading line, then an empty line', () => {
     expect(setup(null).text).toContain(copy.loading)

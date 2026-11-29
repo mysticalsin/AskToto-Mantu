@@ -4,8 +4,10 @@ import { coachStep, initialCoachState, type CoachInput } from './engine'
 import {
   SPOTLIGHT_REF_ID,
   SPOTLIGHT_REF_LABEL,
+  CoachSourcesQueryRequestSchema,
+  TopicTagSchema,
   actionCueFor,
-  coachSourceQuery,
+  coachSourceTerms,
   injectionLike,
   sourceTipCue,
   type CoachSourceStatus,
@@ -92,30 +94,162 @@ describe('injectionLike', () => {
   )
 })
 
-describe('coachSourceQuery', () => {
+const pain = (text: string, t = 1): CaptureItem => ({
+  kind: 'pain',
+  text,
+  t,
+  by: 'them',
+  source: 'model'
+})
+
+describe('coachSourceTerms', () => {
   it('is null when the coach knows nothing about the call yet', () => {
-    expect(coachSourceQuery({ company: null, captures: [], lines: [] })).toBeNull()
+    expect(coachSourceTerms({ company: null, captures: [] })).toBeNull()
+    expect(coachSourceTerms({ company: '   ', captures: [] })).toBeNull()
   })
-  it('builds it from the customer and what they said, never from your own words', () => {
-    const q = coachSourceQuery({
-      company: 'Globex',
+
+  it('returns the company and short tags, and has no transcript input', () => {
+    type TermsInput = Parameters<typeof coachSourceTerms>[0]
+    type LinesAllowed = 'lines' extends keyof TermsInput ? true : false
+    const linesAllowed: LinesAllowed = false
+    expect(linesAllowed).toBe(false)
+    const sneaky = {
+      company: '  Northwind   Example  ',
       captures: [
-        { kind: 'pain', text: 'manual invoice matching', t: 1, by: 'them', source: 'model' },
-        { kind: 'tool', text: 'SAP', t: 2, by: 'them', source: 'model' }
+        pain('our onboarding approvals take far too long for every regional team'),
+        {
+          kind: 'commitment' as const,
+          text: 'my secret pricing floor is 40k',
+          t: 2,
+          by: 'you' as const,
+          source: 'local' as const
+        }
       ],
-      lines: [
-        { t: 1, speaker: 'you', text: 'my secret pricing floor is 40k', provisional: false },
-        { t: 2, speaker: 'them', text: 'we are a retail bank in Lisbon', provisional: false }
-      ] as never
-    })
-    expect(q).toContain('Globex')
-    expect(q).toContain('manual invoice matching')
-    expect(q).toContain('retail bank in Lisbon')
-    expect(q).not.toContain('pricing floor')
+      lines: [{ t: 2, speaker: 'them', text: 'the zebra quartet ships on the ninth of fog', provisional: false }]
+    }
+    const terms = coachSourceTerms(sneaky)
+    expect(terms).toEqual({ company: 'Northwind Example', topics: ['onboarding approvals take'] })
+    expect(JSON.stringify(terms)).not.toMatch(/zebra|pricing floor/)
   })
-  it('is capped', () => {
-    const q = coachSourceQuery({ company: 'x'.repeat(5000), captures: [], lines: [] })
-    expect((q ?? '').length).toBeLessThanOrEqual(600)
+
+  it('caps the company at 120 characters and keeps a tag-only request', () => {
+    const terms = coachSourceTerms({ company: 'x'.repeat(5000), captures: [] })
+    expect(terms?.company).toHaveLength(120)
+    expect(coachSourceTerms({ company: null, captures: [pain('SAP')] })).toEqual({
+      company: null,
+      topics: ['sap']
+    })
+    expect(coachSourceTerms({ company: 'Northwind; Example', captures: [] })).toEqual({
+      company: 'Northwind Example',
+      topics: []
+    })
+    expect(coachSourceTerms({ company: ';;;', captures: [] })).toBeNull()
+  })
+
+  it('removes a key that crosses the 120-character cut, and keeps an emoji whole', () => {
+    const secret = `sk-${'a'.repeat(22)}`
+    const company = `${'x'.repeat(100)} ${secret}`
+    expect(company.length).toBeGreaterThan(120)
+    const terms = coachSourceTerms({ company, captures: [] })
+    expect(terms).toEqual({ company: `${'x'.repeat(100)} [redacted key]`, topics: [] })
+    expect(JSON.stringify(terms)).not.toContain('sk-')
+    const split = `${'b'.repeat(119)}\uD83D\uDE00`
+    expect(split.length).toBe(121)
+    expect(coachSourceTerms({ company: split, captures: [] })).toEqual({
+      company: 'b'.repeat(119),
+      topics: []
+    })
+    const kept = `${'c'.repeat(118)}\uD83D\uDE00`
+    expect(kept.length).toBe(120)
+    expect(coachSourceTerms({ company: kept, captures: [] })).toEqual({ company: kept, topics: [] })
+  })
+})
+
+describe('CoachSourcesQueryRequestSchema', () => {
+  const at = 1_700_000_000_000
+
+  it('accepts a company and up to three short tags', () => {
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: 'Northwind Example',
+        topics: ['onboarding approvals', 'sap']
+      }).success
+    ).toBe(true)
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({ meetingStartedAt: at, company: null, topics: ['sap'] }).success
+    ).toBe(true)
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({ meetingStartedAt: at, company: 'A', topics: [] }).success
+    ).toBe(true)
+    expect(TopicTagSchema.safeParse('a'.repeat(32)).success).toBe(true)
+    expect(TopicTagSchema.safeParse('intégration').success).toBe(true)
+  })
+
+  it('rejects a free query, a 4-word tag, a 33-character tag, four tags, and an empty pair', () => {
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: 'Northwind',
+        topics: ['sap'],
+        query: 'the zebra quartet ships on the ninth of fog'
+      }).success
+    ).toBe(false)
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: 'Northwind',
+        topics: ['one two three four']
+      }).success
+    ).toBe(false)
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: 'Northwind',
+        topics: ['a'.repeat(33)]
+      }).success
+    ).toBe(false)
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: 'Northwind',
+        topics: ['a', 'b', 'c', 'd']
+      }).success
+    ).toBe(false)
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({ meetingStartedAt: at, company: null, topics: [] }).success
+    ).toBe(false)
+    expect(CoachSourcesQueryRequestSchema.safeParse({ meetingStartedAt: at, query: 'Globex' }).success).toBe(false)
+    expect(CoachSourcesQueryRequestSchema.safeParse({ meetingStartedAt: 0, company: 'A', topics: [] }).success).toBe(
+      false
+    )
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({ meetingStartedAt: at, company: 'x'.repeat(121), topics: [] }).success
+    ).toBe(false)
+    const banned = [
+      'ada@example.test',
+      'https://example.test/a',
+      '10:30',
+      'one, two',
+      'a; b',
+      'sap\nrollout',
+      ' leading'
+    ]
+    for (const tag of banned) {
+      const parsed = CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: 'Northwind',
+        topics: [tag]
+      })
+      expect(parsed.success, tag).toBe(false)
+    }
+    expect(
+      CoachSourcesQueryRequestSchema.safeParse({
+        meetingStartedAt: at,
+        company: null,
+        topics: ['our onboarding approvals take far too long']
+      }).success
+    ).toBe(false)
   })
 })
 

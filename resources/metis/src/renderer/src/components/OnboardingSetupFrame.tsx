@@ -29,14 +29,14 @@ export function SetupRows({ children }: { children: ReactNode }): JSX.Element {
   )
 }
 
-/** Label and status on one wrapping line. Status text is never ellipsized. */
+/** Label on the badge row. The status takes the next full line so a long error cannot run under the badge. */
 export function SetupStatusLine({ label, detail }: { label: string; detail?: string }): JSX.Element {
   return (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+    <div className="flex w-full min-w-0 flex-wrap items-baseline gap-x-2">
       <p className="m-0 shrink-0 text-[13px] text-[color:var(--color-ink)]">{label}</p>
       {detail ? (
         <p
-          className="m-0 min-w-0 flex-1 break-words text-[11px] leading-snug text-[color:var(--color-ink-3)]"
+          className="m-0 min-w-0 basis-full break-words text-[11px] leading-snug text-[color:var(--color-ink-3)]"
           data-setup-status=""
         >
           {detail}

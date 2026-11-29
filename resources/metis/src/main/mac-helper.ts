@@ -7,9 +7,9 @@
  *     foreground-watcher.ts already parses from the Windows PowerShell watcher — this module only
  *     supplies the spawn spec; lifecycle/restart/parsing stay in foreground-watcher.ts, one code path
  *     for both platforms.
- *   - `ocr -`: Vision-framework text recognition over an image piped on stdin, JSON out. Spawn-per-call
- *     by design: upstream throttles describes to >=2.5s apart, so a ~100ms process start beats another
- *     long-lived server to babysit.
+ *   - `ocr -`: Vision-framework text recognition over an image piped on stdin, JSON out. A new frame
+ *     still spawns once. The same frame is answered from the last result, so text and lines do not
+ *     start the helper twice.
  *   - `screen-metrics`: one-shot per-display notch/menu-bar geometry (island/metrics.ts caches + joins
  *     this to Electron's `Display.id`, which IS the `CGDirectDisplayID` NSScreen reports — see that
  *     module's header for the coordinate-space caveat this raw payload carries).
@@ -43,6 +43,7 @@
  * against a real notch MacBook) before it can be trusted in production. See island/metrics.ts's header.
  */
 import { spawn } from 'node:child_process'
+import { createOcrReadCache } from './features/screen-ocr/ocr-cache'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
@@ -557,7 +558,14 @@ export async function extractScreenLines(imageB64: string): Promise<ScreenText |
   return result ? ocrResultToScreenText(result) : null
 }
 
+const ocrResults = createOcrReadCache<OcrResult>()
+
+/** Text and lines share one helper run. A second ask for the same frame does not spawn again. */
 function runOcrHelper(imageB64: string): Promise<OcrResult | null> {
+  return ocrResults.read(imageB64, spawnOcrHelper)
+}
+
+function spawnOcrHelper(imageB64: string): Promise<OcrResult | null> {
   return new Promise((resolve) => {
     if (!macHelperPresent()) {
       resolve(null)

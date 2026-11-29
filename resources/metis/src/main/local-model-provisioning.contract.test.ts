@@ -89,9 +89,10 @@ describe('MQA-191 — main never offers reinstall as the remedy for weights the 
   it('the screenshot failure message points at a place that can actually answer', () => {
     // scripts/check-packaged-runtime.mjs FAILS THE BUILD if a .gguf reappears under resources/local-llm,
     // so "reinstall Métis" was guaranteed by CI to change nothing.
-    const vision = sliceBetween(src, 'Métis Local could not process this screenshot', "'")
+    const vision = sliceBetween(src, 'could not process this screenshot', "'")
     expect(vision).not.toMatch(/reinstall/i)
-    expect(vision).toMatch(/Local AI/)
+    expect(vision).toMatch(/Settings → AI/)
+    expect(vision).not.toMatch(/Local AI/)
   })
 
   it('no user-facing string in main blames a missing bundled model', () => {

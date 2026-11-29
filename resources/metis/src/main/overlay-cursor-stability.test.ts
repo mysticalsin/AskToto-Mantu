@@ -132,6 +132,7 @@ function nativeHover(
     },
     performance: { now: () => now },
     overlayCursorWatchWanted: () => true,
+    watchCursor: () => cursor,
     stopOverlayCursorWatch: () => {},
     healHideGhostSlab: () => false,
     getDisplayMetrics: () => display,

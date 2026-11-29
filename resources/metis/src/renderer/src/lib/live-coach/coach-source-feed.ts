@@ -1,12 +1,11 @@
 import {
   actionCueFor,
-  coachSourceQuery,
+  coachSourceTerms,
   sourceTipCue,
   type CoachSourceStatus,
   type CoachSourceTip
 } from '@shared/live-coach/sources'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
-import type { TranscriptLine } from '@shared/transcript-line'
 
 /** The least time between two questions to the connections: the coach is real time, and main caches per meeting too. */
 export const SOURCE_QUERY_GAP_MS = 15_000
@@ -16,14 +15,17 @@ const CUE_HOLD_MS = 60_000
 
 export interface SourceFeedApi {
   sourcesList?(): Promise<CoachSourceStatus[]>
-  sourcesQuery?(request: { meetingStartedAt: number; query: string }): Promise<CoachSourceTip[]>
+  sourcesQuery?(request: {
+    meetingStartedAt: number
+    company: string | null
+    topics: string[]
+  }): Promise<CoachSourceTip[]>
 }
 
 export interface SourceFeedTick {
   meetingStartedAt: number
   company: string | null
   captures: readonly CaptureItem[]
-  lines: readonly TranscriptLine[]
   now: number
 }
 
@@ -89,9 +91,11 @@ export function createCoachSourceFeed(api: SourceFeedApi) {
         held.set(cue.key, cue)
       }
       if (asking || !api.sourcesQuery || !list.some((s) => s.role === 'read' && s.connected && s.allowed)) return
-      const query = coachSourceQuery({ company: input.company, captures: input.captures, lines: input.lines })
-      if (!query || query === lastQuery || input.now - lastQueryAt < SOURCE_QUERY_GAP_MS) return
-      lastQuery = query
+      const terms = coachSourceTerms({ company: input.company, captures: input.captures })
+      if (!terms) return
+      const key = JSON.stringify(terms)
+      if (key === lastQuery || input.now - lastQueryAt < SOURCE_QUERY_GAP_MS) return
+      lastQuery = key
       lastQueryAt = input.now
       asking = true
       const mine = epoch
@@ -106,7 +110,9 @@ export function createCoachSourceFeed(api: SourceFeedApi) {
           if (!held.has(cue.key)) held.set(cue.key, cue)
         }
       }
-      void api.sourcesQuery({ meetingStartedAt: input.meetingStartedAt, query }).then(done, () => done([]))
+      void api
+        .sourcesQuery({ meetingStartedAt: input.meetingStartedAt, company: terms.company, topics: terms.topics })
+        .then(done, () => done([]))
     },
     /** The held cues, the stale ones let go. */
     cues(now: number): CoachCue[] {

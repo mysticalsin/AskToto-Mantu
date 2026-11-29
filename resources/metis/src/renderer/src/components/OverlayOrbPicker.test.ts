@@ -76,7 +76,7 @@ describe('Settings Bar rest orb cards', () => {
     expect(OVERLAY_ORB_COPY.jakub.title).toBe('Circle')
     expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Sparkle')
     expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/moving dots/)
-    expect(picker).toMatch(/id === 'jakub' \? <span className="overlay-chrome-card__default">Default<\/span>/)
+    expect(picker).toMatch(/overlay-chrome-card__default" aria-hidden="true"/)
     expect(design).toMatch(/DESIGN before UI/)
     expect(design).toMatch(/0x4ca8e8/)
     expect(design).toMatch(/Circle/)

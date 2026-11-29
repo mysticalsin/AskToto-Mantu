@@ -17,7 +17,9 @@ import { runListenToggle, type StartWatchdog } from './listen-toggle'
 // The macOS rule is under test; a Windows runner would otherwise always start.
 vi.mock('./keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./keys')>()),
-  isWindows: false
+  // These cases are the Mac grant. A Linux runner would otherwise skip it.
+  isWindows: false,
+  isLinux: false
 }))
 
 const perms = (state: ScreenDiagnosisState): PlatformPermissions => ({
@@ -42,6 +44,16 @@ describe('Listen preflight (the capture-rights source of truth)', () => {
   it('a microphone-only source never needs the right; Windows loopback needs no grant', async () => {
     expect(await pre('mic', 'denied')).toBe('start')
     expect(await pre('both', 'denied', true)).toBe('start')
+  })
+  it('Linux has no Screen Recording grant, so Listen starts', async () => {
+    expect(
+      await listenPreflight({
+        source: 'both',
+        windows: false,
+        linux: true,
+        getPermissions: async () => perms('denied')
+      })
+    ).toBe('start')
   })
   it('an unreadable answer starts Listen (the real capture decides), as before', async () => {
     const result = await listenPreflight({

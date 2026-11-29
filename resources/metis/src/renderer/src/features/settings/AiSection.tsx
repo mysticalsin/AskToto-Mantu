@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import {
   AlertCircle,
   Check,
@@ -7,12 +8,11 @@ import {
   CircleCheck,
   Cpu,
   ExternalLink,
+  Key,
   Link2,
   Lightbulb,
   Lock,
-  Network,
   RotateCcw,
-  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -48,7 +48,34 @@ import { AskSourceNote } from './AskSourceNote'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
 // The retired on-device provider is also excluded wherever `selectable`/`keyEntrySection` is computed.
-const CLI_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli'])
+const CLI_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli', 'gemini-cli'])
+/** These nine are not a menu. A pasted key selects one of them. */
+const AUTO_DETECTED_PROVIDERS = new Set<ProviderId>([
+  'nvidia',
+  'deepseek',
+  'qwen',
+  'minimax',
+  'kimi',
+  'openrouter',
+  'groq',
+  'mistral',
+  'grok'
+])
+
+/** API tiles without a stored key still need one. Cloudflare signs in through the browser instead. */
+export function providerTileNeedsKey(id: ProviderId, hasKey: boolean): boolean {
+  return !hasKey && id !== 'cloudflare'
+}
+
+/** Cloudflare is not a key tile. Until an account is connected, the tile does not say the company already has one. */
+export function cloudflareTileStatus(connected: boolean): string | null {
+  return connected ? null : 'Not connected'
+}
+
+/** A tile that still needs a key must not switch the provider. The key field detects it. */
+export function providerTileDisabled(locked: boolean, id: ProviderId, hasKey: boolean): boolean {
+  return locked || providerTileNeedsKey(id, hasKey)
+}
 
 /** Drives the small "Best pick" badge on a provider tile. */
 function recommendedProvider(settings: PublicSettings): ProviderId {
@@ -68,6 +95,7 @@ function ProviderTile({
   recommended,
   hasKey,
   locked,
+  cloudflareConnected = false,
   onSelect
 }: {
   id: ProviderId
@@ -75,20 +103,25 @@ function ProviderTile({
   recommended: boolean
   hasKey: boolean
   locked: boolean
+  cloudflareConnected?: boolean
   onSelect: () => void
 }): JSX.Element {
+  const held = providerTileDisabled(locked, id, hasKey)
   return (
     <button
       type="button"
       aria-pressed={active}
-      disabled={locked}
-      onClick={onSelect}
+      disabled={held}
+      onClick={() => {
+        if (held) return
+        onSelect()
+      }}
       className={[
         'no-drag cl-focus flex min-w-0 w-full flex-col items-start gap-0.5 rounded-[10px] border px-2.5 py-2 text-left transition-colors',
         active
           ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]'
           : 'border-[var(--cl-border)] bg-white/[0.02] hover:bg-white/[0.05]',
-        locked ? 'opacity-60 cursor-not-allowed' : ''
+        held ? 'opacity-60 cursor-not-allowed' : ''
       ].join(' ')}
     >
       <span className="flex w-full items-center justify-between gap-1.5">
@@ -102,6 +135,14 @@ function ProviderTile({
             </span>
           )}
           {hasKey && <Check size={14} className="shrink-0 text-[color:var(--cl-success)]" />}
+          {providerTileNeedsKey(id, hasKey) && (
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Needs a key</span>
+          )}
+          {id === 'cloudflare' && cloudflareTileStatus(cloudflareConnected) && (
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {cloudflareTileStatus(cloudflareConnected)}
+            </span>
+          )}
         </span>
       </span>
       <span className="w-full min-w-0 break-words text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
@@ -131,10 +172,18 @@ export function detectHint(
   if (/^sk-/.test(v)) {
     return {
       kind: 'tip',
-      text: 'This key shape is shared by several providers. Pick the right one in "Experience: more models".'
+      text: 'This key shape is shared by several providers, so it was not selected automatically.'
     }
   }
   return null
+}
+
+/** Why a pasted key was not saved. A bare sk- is shared. Anything else is simply not a key Métis knows. */
+export function unrecognizedKeyNote(value: string): string {
+  if (/^sk-/.test(value.trim())) {
+    return 'This key shape is shared by several providers, so it was not saved.'
+  }
+  return 'This does not look like a key Métis recognizes, so it was not saved.'
 }
 
 export function AiSection({
@@ -155,6 +204,13 @@ export function AiSection({
   const provider = settings.provider
   const def = PROVIDERS[provider]
   const [key, setKey] = useState('')
+  const [detectedKey, setDetectedKey] = useState('')
+  const [detectNote, setDetectNote] = useState<string | null>(null)
+  const focusApiKey = (): void => {
+    const field = document.getElementById('settings-api-key')
+    field?.scrollIntoView({ block: 'nearest' })
+    if (field instanceof HTMLInputElement) field.focus()
+  }
   const [saved, setSaved] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [recoveryAvailable, setRecoveryAvailable] = useState(false)
@@ -167,7 +223,6 @@ export function AiSection({
   useEffect(() => {
     if (requiresUserBaseUrl(provider)) setAdv(true)
   }, [provider])
-  const [filter, setFilter] = useState('')
   // Reset on provider changes so a confirm armed on one tile cannot affect another.
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null)
@@ -206,6 +261,23 @@ export function AiSection({
   const askChatPolicy = settings.modelPolicyCapabilities.askChat
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = locked || modelPolicyLocked
+  const saveDetectedKey = async (): Promise<void> => {
+    const trimmed = detectedKey.trim()
+    const id = detectProvider(trimmed)
+    if (!id || !AUTO_DETECTED_PROVIDERS.has(id)) {
+      setDetectNote(id ? `${PROVIDERS[id].label} has its own setup above.` : unrecognizedKeyNote(trimmed))
+      return
+    }
+    const allowed = settings.allowedProviders
+    if (allowed && !allowed.includes(id)) {
+      setDetectNote('Your organization does not allow that provider.')
+      return
+    }
+    await saveKey(id, trimmed)
+    patch({ provider: id })
+    setDetectedKey('')
+    setDetectNote(`${PROVIDERS[id].label} is selected.`)
+  }
 
   useEffect(() => {
     if (skipClearRef.current) {
@@ -356,16 +428,9 @@ export function AiSection({
   }
 
   const hint = detectHint(key, provider, settings.allowedProviders)
-  const q = filter.trim().toLowerCase()
-  // Dust + CLI providers have dedicated UI sections; Anthropic has its own always-visible card below;
-  // The retired on-device provider (kind === 'local') is never offered either —
-  // exclude all three from the generic tiles grid. The remainder splits by `tier`: 'featured' (GPT, Grok,
-  // Kimi, Gemini) gets its own always-visible grid right under Anthropic's card, matching the CLI
-  // cards' prominence; 'more' (Qwen, OpenRouter, Groq, Mistral, Grok, Gemini, Dust, custom) stays tucked
-  // in the collapsed "Experience: more models" section. Cloudflare is 'featured'. Happy path is
-  // Operator OAuth (tile click → default browser `/cloudflare/connect`), not Worker URL + METIS_PROXY_KEY paste.
-  // When the org sets a data-residency allowlist, only approved providers are offered — mirroring what
-  // the main process enforces at request time, so the UI can't offer a provider every ask would reject.
+  // Dust and the installed CLIs have their own cards. Anthropic has its own card. The nine pasted-key
+  // providers stay off this grid and are selected by the API key field. Gemini stays visible with the
+  // other named providers. The retired on-device provider is never offered.
   const orgAllowed = settings.allowedProviders
   const selectable = PROVIDER_IDS.filter(
     (id) =>
@@ -374,16 +439,9 @@ export function AiSection({
       PROVIDERS[id].kind !== 'local' &&
       (!orgAllowed || orgAllowed.includes(id))
   )
-  const featured = selectable.filter((id) => PROVIDERS[id].tier === 'featured')
-  const shown = selectable.filter(
-    (id) => PROVIDERS[id].tier === 'more' && (!q || PROVIDERS[id].label.toLowerCase().includes(q))
-  )
-  // The always-visible Anthropic quick-select card below isn't covered by the `shown` filter above (it's
-  // excluded from the grid on purpose) — gate it here too so an org allowlist that omits 'anthropic' can't
-  // be bypassed via this separate control. Independent from `locked` (managedKeys.includes('provider')).
+  const tileProviders = selectable.filter((id) => !AUTO_DETECTED_PROVIDERS.has(id))
   const anthropicAllowed = !orgAllowed || orgAllowed.includes('anthropic')
   const recommended = recommendedProvider(settings)
-  const isFeatured = featured.includes(provider)
 
   // The "{provider} key" card — shown for whichever raw provider is currently active. Rendered at the
   // top level when that's Anthropic or a featured provider (the primary flows), or inside "Experience:
@@ -399,7 +457,11 @@ export function AiSection({
     !CLI_PROVIDERS.has(provider) && provider !== 'cloudflare' && PROVIDERS[provider].kind !== 'local' ? (
       <Section
         title={`${def.label} key`}
-        desc="Stored encrypted on this device. Sent only to the provider."
+        desc={
+          envKeyActive || settings.hasKeys[provider]
+            ? 'Stored encrypted on this device. Sent only to the provider.'
+            : 'Nothing is saved yet. A saved key stays encrypted on this device and is sent only to the provider.'
+        }
         notice="privacy"
         icon={Lock}
       >
@@ -544,7 +606,9 @@ export function AiSection({
 
         <div className="mt-2 flex items-center justify-between text-[12px]">
           <span className="text-[color:var(--cl-muted-foreground)]">
-            {apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)}
+            {envKeyActive || settings.hasKeys[provider]
+              ? apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)
+              : ''}
           </span>
           {def.keyUrl && (
             <a
@@ -564,7 +628,7 @@ export function AiSection({
           className="no-drag mt-2 flex items-center gap-1 text-[12px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
         >
           <ChevronDown size={12} className={adv ? 'rotate-180 transition-transform' : 'transition-transform'} />
-          Advanced
+          Change the model
         </button>
         {adv && (
           <div className="mt-2 flex flex-col gap-2">
@@ -639,8 +703,7 @@ export function AiSection({
             </div>
             {provider === 'anthropic' && (
               <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Locked: base always answers as Haiku, thinking as Sonnet, a cost guardrail. Hard questions use Sonnet
-                too, never a larger model.
+                Claude uses Haiku for everyday answers and Sonnet for harder ones. These stay fixed.
               </p>
             )}
             <datalist id={`m-${provider}`}>
@@ -689,8 +752,7 @@ export function AiSection({
         <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <ShieldCheck size={14} className="shrink-0" />
           <span>
-            Models: not managed. This device uses its own model settings until the owner sets a policy on the Operator
-            portal.
+            {unmanagedModelsNote(aiIsConnected(settings))}
           </span>
         </div>
       )}
@@ -735,14 +797,14 @@ export function AiSection({
         <div className="min-w-0 flex flex-col gap-0.5">
           <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">{PROVIDERS.anthropic.label}</span>
           <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {PROVIDERS.anthropic.blurb}
+            {anthropicConnectionNote(provider === 'anthropic' && !!settings.hasKeys.anthropic, anthropicAllowed)}
           </span>
         </div>
-        {provider === 'anthropic' && anthropicAllowed ? (
+        {provider === 'anthropic' && anthropicAllowed && settings.hasKeys.anthropic ? (
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
             <CircleCheck size={12} /> Ready
           </span>
-        ) : providerLocked ? (
+        ) : provider === 'anthropic' && anthropicAllowed ? null : providerLocked ? (
           <span className={managedChipCls}>Managed by your organization</span>
         ) : !anthropicAllowed ? (
           // Also fires when provider === 'anthropic': an allowlist without it must not still read "Ready".
@@ -750,28 +812,62 @@ export function AiSection({
         ) : (
           <button
             type="button"
-            onClick={() => patch({ provider: 'anthropic' })}
+            onClick={focusApiKey}
             disabled={providerLocked}
             className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08]"
           >
-            Use this
+            Add a key
           </button>
         )}
       </div>
 
       {provider === 'anthropic' && keyEntrySection}
 
-      <CodingLevelSetting settings={settings} patch={patch} />
+      {aiIsConnected(settings) ? <CodingLevelSetting settings={settings} patch={patch} /> : null}
       <SpeakerIdSection settings={settings} patch={patch} />
 
       {/* Backups & limits — what happens when a provider runs out of tokens/credit (the resilience layer). */}
       <ResilienceSection settings={settings} patch={patch} />
 
-      {/* Featured API providers — same prominence as the CLI cards above, so picking GPT/Grok/Kimi/
-          Gemini doesn't require digging into a collapsed section. */}
-      <Section title="Other providers" icon={Network}>
+      <Section title="API key" icon={Key}>
+        <p className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          Paste a key. Métis detects the provider. You do not pick from a list.
+        </p>
+        <div className="mt-2 flex gap-2">
+          <input
+            type="password"
+            value={detectedKey}
+            onChange={(e) => {
+              setDetectedKey(e.target.value)
+              setDetectNote(null)
+            }}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="Paste an API key"
+            id="settings-api-key"
+            aria-label="API key"
+            className={`${ctl} w-full`}
+          />
+          <button
+            type="button"
+            disabled={!detectedKey.trim() || providerLocked}
+            onClick={() => void saveDetectedKey()}
+            className="no-drag cl-focus shrink-0 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            Save
+          </button>
+        </div>
+        {detectNote ? (
+          <p role="status" className="mt-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+            {detectNote}
+          </p>
+        ) : null}
+      </Section>
+
+      {/* A pasted key already selects the detected providers. These four stay available, closed until opened. */}
+      <ExpandableSection title="Other providers" defaultOpen={tileProviders.includes(provider)}>
         <div className="grid min-w-0 grid-cols-2 gap-2">
-          {featured.map((id) => (
+          {tileProviders.map((id) => (
             <ProviderTile
               key={id}
               id={id}
@@ -779,6 +875,9 @@ export function AiSection({
               recommended={id === recommended}
               hasKey={!!settings.hasKeys[id]}
               locked={providerLocked}
+              cloudflareConnected={
+                id === 'cloudflare' && (!!settings.hasKeys.cloudflare || !!settings.embeddedCloudflareKeyAvailable)
+              }
               onSelect={() => (id === 'cloudflare' ? connectCloudflare() : patch({ provider: id }))}
             />
           ))}
@@ -788,7 +887,7 @@ export function AiSection({
             <span className={managedChipCls}>Managed by your organization</span>
           </div>
         )}
-      </Section>
+      </ExpandableSection>
 
       {provider === 'cloudflare' && (
         <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>
@@ -874,67 +973,16 @@ export function AiSection({
         </Section>
       )}
 
-      {isFeatured && keyEntrySection}
+      {tileProviders.includes(provider) && keyEntrySection}
 
-      <ExpandableSection title="Experience: more models">
-        <Section title="Model provider" icon={Cpu}>
-          {orgAllowed && (
-            <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-[var(--cl-primary-soft)] px-2.5 py-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-              <ShieldCheck size={12} className="shrink-0 text-[color:var(--cl-primary)]" />
-              Your organization restricts Métis to approved providers.
-            </div>
-          )}
-          {shown.length + featured.length > 8 && (
-            <div className="relative mb-2">
-              <Search
-                size={13}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[color:var(--cl-muted-foreground)]"
-              />
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter providers…"
-                className={'w-full pl-7 ' + ctl}
-              />
-            </div>
-          )}
-          <div className="grid min-w-0 grid-cols-2 gap-2">
-            {shown.map((id) => (
-              <ProviderTile
-                key={id}
-                id={id}
-                active={id === provider}
-                recommended={id === recommended}
-                hasKey={!!settings.hasKeys[id]}
-                locked={providerLocked}
-                onSelect={() =>
-                  // Custom's SettingsSchema refine requires customBaseUrl to already be a valid https://
-                  // URL whenever provider === 'custom' (shared/ipc.ts); a bare {provider:'custom'} patch
-                  // fails that refine on the full-object re-parse and getSettings()'s repair path silently
-                  // reverts provider back to the default. The Base URL field is itself only rendered once
-                  // provider === 'custom' is already active, so there is no other way to set a valid URL
-                  // first — seed a placeholder together with the provider switch so the write survives.
-                  patch(
-                    id === 'custom' && !/^https:\/\//i.test(settings.customBaseUrl)
-                      ? { provider: id, customBaseUrl: 'https://your-endpoint/v1' }
-                      : { provider: id }
-                  )
-                }
-              />
-            ))}
-          </div>
-          {providerLocked && (
-            <div className="mt-2">
-              <span className={managedChipCls}>Managed by your organization</span>
-            </div>
-          )}
-        </Section>
-
-        {provider !== 'anthropic' && !isFeatured && keyEntrySection}
-      </ExpandableSection>
+      {AUTO_DETECTED_PROVIDERS.has(provider) && (
+        <ExpandableSection title="This key">{keyEntrySection}</ExpandableSection>
+      )}
 
       {/* Thinking mode — applies to whatever's active (raw model tiers, or your two Dust agents) */}
       <Section title="Thinking mode" icon={Lightbulb}>
+        {aiIsConnected(settings) ? (
+        <>
         <div className="flex min-w-0 flex-wrap gap-1.5">
           {(
             [
@@ -974,9 +1022,61 @@ export function AiSection({
               ? `Every answer uses ${prettyModel(guardedDeepModelName, provider, 'deep')} (deep mode).`
               : `Every answer uses ${prettyModel(guardedBaseModelName, provider, 'base')} (fastest & cheapest).`}
         </span>
+        </>
+        ) : (
+          <p className="m-0 px-1 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
+            {thinkingModeHeldNote()}
+          </p>
+        )}
       </Section>
     </div>
   )
+}
+
+/** Claude's featured row. The catalog blurb stays for a connected key. Otherwise it must not sound in use. */
+export function anthropicConnectionNote(connected: boolean, allowed = true): string {
+  if (!allowed || connected) return PROVIDERS.anthropic.blurb
+  return 'Claude is not connected. Paste a key to use it.'
+}
+
+/** Operator has not set a model policy. With no AI connected, the line must not say a model is in use. */
+export function unmanagedModelsNote(connected: boolean): string {
+  if (!connected) {
+    return 'Models: not managed. No AI is connected, so no model is in use. An owner can still set a policy on the Operator portal.'
+  }
+  return 'Models: not managed. This device uses its own model settings until the owner sets a policy on the Operator portal.'
+}
+
+/** An AI can take a coding-level instruction or a backup only once one is connected. */
+export function aiIsConnected(settings: {
+  providerReady?: boolean
+  localFallbackReady?: boolean
+  cliConnected?: Record<string, boolean | undefined> | null
+  hasKeys?: Record<string, boolean | undefined> | null
+}): boolean {
+  return !!(
+    settings.providerReady ||
+    settings.localFallbackReady ||
+    Object.values(settings.cliConnected ?? {}).some(Boolean) ||
+    Object.values(settings.hasKeys ?? {}).some(Boolean)
+  )
+}
+
+/** Thinking mode only changes an answer after an AI is connected. The saved choice is kept. */
+export function thinkingModeHeldNote(): string {
+  return 'No AI is connected, so thinking mode is not used yet.'
+}
+
+/** Answer and summary languages are saved either way. They are used only once an AI is connected. */
+export function answerLanguageNote(connected: boolean): string | null {
+  if (connected) return null
+  return 'No AI is connected, so these languages are not used in an answer yet.'
+}
+
+/** Custom instructions are saved either way. They are added to an answer only once an AI is connected. */
+export function customInstructionsNote(connected: boolean): string {
+  if (!connected) return 'No AI is connected, so this is not added to an answer yet.'
+  return 'Added in front of every answer. Clear the box to add nothing extra.'
 }
 
 /**
@@ -992,6 +1092,7 @@ function ResilienceSection({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const limited = settings.unhealthyProviders ?? []
+  const anyConnected = aiIsConnected(settings)
   return (
     <Section
       title="Backups & limits"
@@ -1001,8 +1102,12 @@ function ResilienceSection({
         <div className="rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
           {limited.length === 0 ? (
             <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              <CircleCheck size={13} className="shrink-0 text-[color:var(--cl-primary)]" />
-              No provider limits hit right now.
+              {anyConnected ? (
+                <CircleCheck size={13} className="shrink-0 text-[color:var(--cl-primary)]" />
+              ) : null}
+              {anyConnected
+                ? 'No provider limits hit right now.'
+                : 'No AI is connected, so there is no limit to show.'}
             </div>
           ) : (
             <ul className="flex flex-col gap-1.5">
@@ -1018,29 +1123,26 @@ function ResilienceSection({
           )}
         </div>
 
-        <FallbackOrderEditor settings={settings} patch={patch} />
+        {anyConnected ? (
+          <>
+            <FallbackOrderEditor settings={settings} patch={patch} />
+            <ToggleRow
+              disabled={settings.managedKeys.includes('resilience')}
+              managedChip={settings.managedKeys.includes('resilience')}
+              label="Prefer a free backup when a paid provider runs out"
+              on={settings.resilience.preferFreeOnExhaustion}
+              onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
+            />
+            <ToggleRow
+              disabled={settings.managedKeys.includes('resilience')}
+              managedChip={settings.managedKeys.includes('resilience')}
+              label="Switch before hitting a limit"
+              on={settings.resilience.budgetPreempt}
+              onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
+            />
+          </>
+        ) : null}
 
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
-          label="Prefer a free backup when a paid provider runs out"
-          on={settings.resilience.preferFreeOnExhaustion}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
-        />
-
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
-          label="Switch before hitting a limit"
-          on={settings.resilience.budgetPreempt}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, budgetPreempt: v } })}
-        />
-
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
-          label="Race a backup provider on a slow answer"
-          desc="Starts a second provider after 3 seconds. May occasionally use both."
-          on={settings.resilience.hedge}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, hedge: v } })}
-        />
       </div>
     </Section>
   )
@@ -1160,6 +1262,13 @@ function FallbackOrderEditor({
 
 export { AsrModelRow, WhisperQualityRow, asrImportModelDescription } from './WhisperQualityRow'
 
+/** One reason. A missing microphone does not also talk about voice data. */
+export function speakerIdDesc(noMic: boolean | null): string {
+  if (noMic == null) return 'Checking whether a microphone is connected.'
+  if (noMic) return 'No microphone was found, so speakers cannot be labeled.'
+  return "Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
+}
+
 /** Speaker identification. Its toggles lived inside the removed Local AI card; the feature is separate. */
 function SpeakerIdSection({
   settings,
@@ -1168,25 +1277,38 @@ function SpeakerIdSection({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const audioDevices = useAudioDeviceCounts()
+  const noMic = audioDevices == null ? null : audioDevices.input === 0
   return (
     <Section title="Speaker identification" icon={Cpu}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-0.5">
           <ToggleRow
-            disabled={settings.managedKeys.includes('speakerId')}
+            disabled={settings.managedKeys.includes('speakerId') || noMic !== false}
+            managedChip={settings.managedKeys.includes('speakerId')}
             label="Speaker identification (beta)"
-            desc="Label who's speaking in meetings using on-device voice recognition. Voice data never leaves this device."
-            on={settings.speakerId.enabled}
-            onChange={(v) => patch({ speakerId: { ...settings.speakerId, enabled: v } })}
-          />
-          {settings.speakerId.enabled && (
-            <ToggleRow
-              disabled={settings.managedKeys.includes('speakerId')}
-              label="Save voiceprints"
-              desc="Keep voiceprints on this device so Métis can name people in later meetings. Voiceprints saved by earlier versions are kept and still used."
-              on={settings.speakerId.saveVoiceprints}
-              onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
-            />
+            on={noMic === false && settings.speakerId.enabled}
+            onChange={(v) => {
+              if (noMic !== false) return
+              patch({ speakerId: { ...settings.speakerId, enabled: v } })
+            }}
+          >
+            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {speakerIdDesc(noMic)}
+            </p>
+          </ToggleRow>
+          {settings.speakerId.enabled && noMic === false && (
+            <>
+              <ToggleRow
+                disabled={settings.managedKeys.includes('speakerId')}
+                label="Save voiceprints"
+                on={settings.speakerId.saveVoiceprints}
+                onChange={(v) => patch({ speakerId: { ...settings.speakerId, saveVoiceprints: v } })}
+              />
+              <p className="m-0 px-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                A meeting shows You or Them, or a known name. It does not label anyone Speaker 1. Other people's voices are not kept. This keeps your own voice on this device to ignore echo. Voiceprints saved by earlier versions are kept and still used.
+              </p>
+            </>
           )}
         </div>
       </div>

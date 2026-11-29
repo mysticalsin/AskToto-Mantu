@@ -49,9 +49,9 @@ describe('MQA-311: Speech controls describe the model the runtime can actually u
     expect(html.includes('Live Whisper uses the compact Whisper base model')).toBe(true)
   })
 
-  it('states that Parakeet is the live default at every RAM size and Whisper is an explicit choice', () => {
+  it('says the install picks the engine that fits this computer', () => {
     const html = renderSpeech()
-    expect(html.includes('Parakeet is the default for live transcription')).toBe(true)
+    expect(html.includes('Métis installs the engine that fits this computer')).toBe(true)
     expect(/more than 8 GB[^<]*Whisper/.test(html)).toBe(false)
   })
 
@@ -95,14 +95,14 @@ describe('MQA-311: Speech controls describe the model the runtime can actually u
     const copy = asrImportModelDescription({ status: 'ready', ready: true, progress: 1, bytes: 1_610_000_000 }, 'parakeet')
     expect(copy).toContain('import model installed (1.61 GB)')
     expect(copy).toContain('imports still use Parakeet')
-    expect(copy).toContain('does not upgrade live transcription')
+    expect(copy).toContain('The larger model does not upgrade live transcription')
   })
 
   it.each(['whisper', 'apple'] as const)('offers the optional import model for %s without promising a live upgrade', (engine) => {
     const copy = asrImportModelDescription({ status: 'idle', ready: false, progress: 0, bytes: 1_610_000_000 }, engine)
     expect(copy).toContain('1.61 GB download')
     expect(copy).toContain('Whisper imports use the compact base model until it is available')
-    expect(copy).toContain('does not upgrade live transcription')
+    expect(copy).toContain('The larger model does not upgrade live transcription')
     expect(copy).not.toContain('model installed')
   })
 

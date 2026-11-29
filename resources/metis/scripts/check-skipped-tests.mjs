@@ -202,7 +202,7 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // darwin and linux.
 // The Windows screen OCR helper added two win32-only powershell.exe script cases (win-ocr.script.test.ts): +2 on
 // darwin and linux.
-const BASELINE = { win32: 51, darwin: hostedCi ? 51 : 26, linux: hostedCi ? 47 : 50 }
+const BASELINE = { win32: 51, darwin: hostedCi ? 51 : 26, linux: hostedCi ? 45 : 50 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

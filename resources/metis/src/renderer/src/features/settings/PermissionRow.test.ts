@@ -47,6 +47,25 @@ describe('Settings permission rows per platform', () => {
     expect(osSettingsWhere('loginItems', true)).toBe('Turn on Métis in Settings › Apps › Startup.')
   })
 
+  it('Linux denial names no settings page and offers no button', () => {
+    const html = render({ kind: 'microphone', label: 'Microphone', status: 'denied', windows: false, linux: true })
+    expect(buttons(html)).toEqual([])
+    expect(decode(html)).toContain('There is no settings page for this on this computer.')
+    expect(html).not.toContain('Open System Settings')
+    expect(html).not.toContain('Privacy &amp; Security')
+  })
+
+  it('Linux does not ask for a permission this computer does not have', () => {
+    const html = render({
+      kind: 'microphone',
+      label: 'Microphone',
+      status: 'not-determined',
+      windows: false,
+      linux: true
+    })
+    expect(buttons(html)).toEqual([])
+  })
+
   it('a grant that needs the next process offers one Relaunch', () => {
     const html = render({
       kind: 'screenRecording',

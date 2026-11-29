@@ -73,5 +73,10 @@ describe('optional component failure matrix (G87)', () => {
       expect(item.privacyNote.length).toBeGreaterThan(0)
       for (const failure of item.failures) expect(failure.seam.length).toBeGreaterThan(0)
     }
+    const servers = NON_REMOVABLE_COMPONENTS.find((item) => item.id === 'mcp-servers')
+    expect(servers?.privacyNote).toBe(
+      'A server receives something only after you add it and ask it to do something. Each server decides what it receives.'
+    )
+    expect(servers?.privacyNote).not.toMatch(/Métis sends a server/)
   })
 })

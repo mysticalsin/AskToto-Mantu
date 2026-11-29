@@ -11,7 +11,14 @@ import { globalShortcut, systemPreferences } from 'electron'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
-import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
+import { ensureParakeetModel, parakeetModelReady, parakeetTranscribeDictation } from '../../parakeet'
+import { resolveHandyDictation, transcribeDictationWithHandy } from './handy-dictation'
+import { getSettings } from '../../store'
+import { getDurableMachineId } from '../../license'
+import { resolveSpeechPolicyIdentity } from '../../speech-policy-authority'
+import { SpeechBrokerClient } from '../../cloud-stt/broker-client'
+import { RelaySpeechSession } from '../../cloud-stt/relay-session'
+import { createDictationBroker } from './dictation-broker'
 import { displayTarget } from '../../display-target-runtime'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
@@ -107,7 +114,43 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: parakeetTranscribe,
+    transcribe: (samples) => {
+      const handy = resolveHandyDictation()
+      return handy ? transcribeDictationWithHandy(samples, handy) : parakeetTranscribeDictation(samples)
+    },
+    broker: createDictationBroker({
+      readBroker: () => {
+        try {
+          return getSettings().brokerSpeech
+        } catch {
+          return null
+        }
+      },
+      readLanguage: () => {
+        try {
+          const language = getSettings().voiceActions?.dictation?.language
+          return typeof language === 'string' ? language : undefined
+        } catch {
+          return undefined
+        }
+      },
+      readCredentials: () => {
+        try {
+          const identity = resolveSpeechPolicyIdentity(getSettings(), getDurableMachineId())
+          if (!identity) return null
+          return {
+            operatorUrl: identity.origin,
+            operatorLicenseToken: identity.licenseToken,
+            deviceIdHash: identity.deviceIdHash
+          }
+        } catch {
+          return null
+        }
+      },
+      createClient: (options) => new SpeechBrokerClient(options),
+      createSession: (options) => RelaySpeechSession.create(options),
+      now: () => Date.now()
+    }),
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micGranted: () => {

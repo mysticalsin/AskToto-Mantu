@@ -259,15 +259,28 @@ describe('askScreen', () => {
     expect(api.pendingUserRef.current).toEqual({ id: 'run-1', q: 'Look here' })
   })
 
-  it('returns null before any capture when the provider is not ready or a capture is already in flight', async () => {
-    const blocked = render({ settings: {} })
-    await expect(blocked.api.askScreen('Look')).resolves.toBeNull()
+  it('does not capture when this computer has no screen reader, and does not ask Dust to look', async () => {
+    const { api, ask, setCaptureError, setView, setCollapsed } = render({
+      settings: { providerReady: true, visionAvailable: true, screenAsk: true, ocrAvailable: false }
+    })
+    await expect(api.askScreen('Look')).resolves.toBeNull()
     expect(window.toto.capture).not.toHaveBeenCalled()
-    expect(blocked.setCapturing).not.toHaveBeenCalled()
+    expect(ask.run).not.toHaveBeenCalled()
+    expect(setView).toHaveBeenCalledWith('answer')
+    expect(setCollapsed).toHaveBeenCalledWith(false)
+    expect(setCaptureError).toHaveBeenCalledWith('The screen reader is not on this computer.')
+  })
+
+  it('reads the screen without a signed-in AI, and still refuses a capture that is already in flight', async () => {
+    const onNeedDustSignIn = vi.fn()
+    const open = render({ settings: { provider: 'dust' }, onNeedDustSignIn })
+    await expect(open.api.askScreen('Look')).resolves.toBe('run-1')
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(onNeedDustSignIn).not.toHaveBeenCalled()
     const busy = render()
     busy.capturingRef.current = true
     await expect(busy.api.askScreen('Look')).resolves.toBeNull()
-    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
   })
 
   it('drops a capture that finishes after the meeting epoch changes', async () => {
@@ -404,7 +417,7 @@ describe('askScreen', () => {
     expect(ask.run).toHaveBeenCalledWith(expect.objectContaining({ mode: 'vision', image: '', prompt: 'First' }))
   })
 
-  it('keeps an in-flight capture when the provider becomes unready, and the next call bails', async () => {
+  it('keeps an in-flight capture when the next call has no screen reader', async () => {
     const first = render()
     let release: (shot: { image: string; capturedAt: number }) => void = () => undefined
     window.toto.capture = vi.fn(
@@ -414,7 +427,7 @@ describe('askScreen', () => {
         })
     )
     const pending = first.api.askScreen('Look')
-    const next = render({ settings: {} })
+    const next = render({ settings: { ocrAvailable: false } })
     await expect(next.api.askScreen('Again')).resolves.toBeNull()
     release({ image: 'img', capturedAt: 4 })
     await expect(pending).resolves.toBe('run-1')
@@ -639,6 +652,28 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     expect(ask.run).not.toHaveBeenCalled()
   })
 
+  it('does not open Dust sign-in for a blank ask when the screen cannot be read', () => {
+    const onNeedDustSignIn = vi.fn()
+    const quiet = render({
+      input: '   ',
+      settings: { provider: 'dust', visionAvailable: false, ocrAvailable: false },
+      onNeedDustSignIn
+    })
+    quiet.api.submit()
+    expect(onNeedDustSignIn).not.toHaveBeenCalled()
+    expect(quiet.ask.run).not.toHaveBeenCalled()
+    expect(quiet.setCaptureError).toHaveBeenCalledWith('The screen reader is not on this computer.')
+    expect(quiet.setView).toHaveBeenCalledWith('answer')
+    expect(quiet.setCollapsed).toHaveBeenCalledWith(false)
+    const typed = render({
+      input: 'What changed?',
+      settings: { provider: 'dust', visionAvailable: false, ocrAvailable: false },
+      onNeedDustSignIn
+    })
+    typed.api.submit()
+    expect(onNeedDustSignIn).toHaveBeenCalledTimes(1)
+  })
+
   it('does not send a blank ask when the screen cannot be used', () => {
     const quiet = render({
       input: '   ',
@@ -648,6 +683,23 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     expect(quiet.ask.run).not.toHaveBeenCalled()
     expect(quiet.suggest.run).not.toHaveBeenCalled()
     expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(quiet.setCaptureError).toHaveBeenCalledWith('Type a question. Looking at the screen is turned off.')
+    expect(quiet.setView).toHaveBeenCalledWith('answer')
+  })
+
+  it('does not capture the screen during an assist when the reader is off', async () => {
+    const { api, suggest, setCaptureError } = render({
+      listen: { lines: [], text: () => 'them', listening: true, paused: false },
+      settings: { providerReady: true, screenAsk: true, visionAvailable: true, ocrAvailable: false }
+    })
+    window.toto.capture = vi.fn()
+    await api.assist()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(setCaptureError).not.toHaveBeenCalledWith(expect.any(String))
+    expect(suggest.run).toHaveBeenCalled()
+    const run = suggest.run.mock.calls[0][0]
+    expect(run.mode).toBe('answer')
+    expect(run.image).toBeUndefined()
   })
 
   it('drops an assist when the meeting changes during the capture', async () => {

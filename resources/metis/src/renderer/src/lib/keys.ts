@@ -6,7 +6,9 @@
 
 // Electron sets navigator.platform to "Win32" on Windows, "MacIntel" on mac. navigator.platform is
 // deprecated but still populated in Chromium and is the signal the rest of the renderer already uses.
-export const isWindows = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('win')
+const platformName = typeof navigator === 'undefined' ? '' : navigator.platform.toLowerCase()
+export const isWindows = platformName.includes('win')
+export const isLinux = platformName.includes('linux')
 
 /**
  * Render an Electron accelerator string for the current OS, keeping the "+" separators so callers that
@@ -14,6 +16,16 @@ export const isWindows = typeof navigator !== 'undefined' && navigator.platform.
  */
 export function displayAccelerator(a: string): string {
   if (!a) return ''
+  if (isLinux) {
+    return a
+      .replace(/CommandOrControl/g, 'Ctrl')
+      .replace(/CmdOrCtrl/g, 'Ctrl')
+      .replace(/Command/g, 'Ctrl')
+      .replace(/Meta/g, 'Super')
+      .replace(/Super/g, 'Super')
+      .replace(/Control/g, 'Ctrl')
+      .replace(/Return/g, 'Enter')
+  }
   if (isWindows) {
     return a
       .replace(/CommandOrControl/g, 'Ctrl')
@@ -42,5 +54,5 @@ export function displayAccelerator(a: string): string {
  */
 export function accelLabel(a: string): string {
   const d = displayAccelerator(a)
-  return isWindows ? d : d.replace(/\+/g, '')
+  return isWindows || isLinux ? d : d.replace(/\+/g, '')
 }

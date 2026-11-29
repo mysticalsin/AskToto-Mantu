@@ -1,4 +1,8 @@
-/* The Métis Coach window on the display's right edge. The page stays transparent; the panel is the opaque surface. */
+/* The Métis Coach window on the display's right edge. The page stays transparent; each card is its own opaque surface.
+   A dark color-scheme paints this full-height window as a solid column, so the root stays light. */
+:root {
+  color-scheme: only light;
+}
 html,
 body,
 #root {
@@ -8,7 +12,7 @@ body,
   position: fixed;
   inset: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   justify-content: flex-end;
   background: transparent;
 }
@@ -27,7 +31,7 @@ body,
 .coach-edge__pill {
   position: relative;
   width: 6px;
-  height: 56px;
+  height: 100%;
   box-sizing: border-box;
   border: 1px solid var(--color-hair-strong);
   border-right: 0;
@@ -61,18 +65,25 @@ body,
 }
 .coach-edge__panel {
   width: 100%;
-  max-height: 100%;
+  height: 100%;
+  max-height: none;
   overflow-y: auto;
   padding: 0;
+  box-sizing: border-box;
 }
 .coach-edge__panel--opening {
-  animation: coach-edge-in 300ms var(--ease-spring) both;
+  animation: coach-edge-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 .coach-edge__panel--closing {
-  animation: coach-edge-out 220ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: coach-edge-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
 }
-.coach-edge__surface.live-coach-surface {
+.coach-edge__surface.live-coach-surface,
+.coach-edge__panel.live-coach-surface {
   width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  border-right: 0;
+  border-radius: 16px 0 0 16px;
 }
 .coach-edge__surface .live-coach-surface {
   padding: 0;
@@ -85,30 +96,32 @@ body,
 }
 
 .coach-edge__waiting {
-  margin: 0;
+  margin: auto 0;
   padding: 8px 12px;
   font-size: 13px;
+  line-height: 1.4;
   color: var(--color-ink-2);
+}
+.coach-edge__panel.live-coach-surface {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 @keyframes coach-edge-in {
   from {
-    transform: translate3d(20px, 0, 0) scale(0.97);
-    opacity: 0;
+    transform: translate3d(100%, 0, 0);
   }
   to {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
 }
 @keyframes coach-edge-out {
   from {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
   to {
-    transform: translate3d(16px, 0, 0) scale(0.98);
-    opacity: 0;
+    transform: translate3d(100%, 0, 0);
   }
 }
 @keyframes coach-cue-swap {
@@ -138,14 +151,48 @@ body,
   }
 }
 
+/* Two cards in the transparent right-edge window. The recap sits at the top. The coach sits lower.
+   Neither fills the column. Neither sits beside the top bar. */
+.coach-edge__slot {
+  position: absolute;
+  right: 0;
+  width: 100%;
+  height: auto;
+  max-height: 46%;
+  overflow: auto;
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+.coach-edge__slot--top {
+  top: 12px;
+}
+.coach-edge__slot--lower {
+  bottom: 24px;
+}
+.coach-edge__slot .live-coach-surface {
+  width: 100%;
+  min-height: 0;
+  height: auto;
+  border-right: 0;
+  border-radius: 16px 0 0 16px;
+}
+.coach-edge__slot--opening {
+  animation: coach-edge-in 180ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+.coach-edge__slot--closing {
+  animation: coach-edge-out 140ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .coach-edge__pill {
     transition: none;
   }
-  .coach-edge__panel--opening {
+  .coach-edge__panel--opening,
+  .coach-edge__slot--opening {
     animation: coach-edge-in-reduced 120ms linear both;
   }
-  .coach-edge__panel--closing {
+  .coach-edge__panel--closing,
+  .coach-edge__slot--closing {
     animation: coach-edge-out-reduced 100ms linear both;
   }
   .coach-edge [data-cue-card] {

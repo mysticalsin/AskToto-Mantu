@@ -62,10 +62,11 @@ describe('HAM-MET-003 OB-CODE one Connect your AI row', () => {
 })
 
 describe('chat overlay, Coaching, and the post-sign-in kinetic bed', () => {
-  it('keeps right-edge for the coach and removes it from the chat position picker', () => {
+  it('offers the coach dock as the right-edge position and keeps chat at top center', () => {
     expect(OVERLAY_PLACEMENTS).toEqual(['top-center', 'right-edge'])
     expect(CHAT_OVERLAY_PLACEMENTS).toEqual(['top-center'])
-    expect(picker).toContain('CHAT_OVERLAY_PLACEMENTS.map')
+    expect(picker).toContain('OVERLAY_PLACEMENTS.map')
+    expect(picker).toContain("title: 'Coach'")
     expect(picker).not.toContain('Right edge')
     expect(picker).not.toContain('Drag it up or down')
   })
@@ -76,10 +77,7 @@ describe('chat overlay, Coaching, and the post-sign-in kinetic bed', () => {
     expect(dock).toContain('data-coach-dock="right"')
     expect(dock).toContain('<WalkthroughCoachHost />')
     expect(sidecar).not.toContain('<WalkthroughCoachHost />')
-    const boot = app.indexOf('if (onboardingBoot && DEMO == null)')
-    const dockAt = app.indexOf('<WalkthroughCoachDock')
-    expect(boot).toBeGreaterThan(-1)
-    expect(dockAt).toBeGreaterThan(boot)
+    expect(app).not.toContain('<WalkthroughCoachDock')
   })
 
   it('mounts KineticGrid after the lady beat and keeps the hero video on hero only', () => {

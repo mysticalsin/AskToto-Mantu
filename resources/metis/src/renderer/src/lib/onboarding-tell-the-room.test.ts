@@ -37,8 +37,8 @@ describe('tell the room — designed consent on personalize', () => {
   it('is one glass card on personalize, after the mode cards, before Continue', () => {
     const personalize = experience.slice(experience.indexOf("scene === 'personalize'"))
     const block = personalize.slice(0, personalize.indexOf("scene === 'license'"))
-    expect(block).toMatch(/ONBOARDING_PERSONAS\.map/)
-    expect(block.indexOf('TellTheRoomCard')).toBeGreaterThan(block.indexOf('ONBOARDING_PERSONAS.map'))
+    expect(block).toMatch(/onboardingModeChoices\(mode\)\.map/)
+    expect(block.indexOf('TellTheRoomCard')).toBeGreaterThan(block.indexOf('onboardingModeChoices(mode).map'))
     expect(block.indexOf('Continue')).toBeGreaterThan(block.indexOf('TellTheRoomCard'))
     expect(experience.match(/function TellTheRoomCard/g)?.length).toBe(1)
     expect(experience.match(/type="checkbox"/g)?.length).toBe(1)

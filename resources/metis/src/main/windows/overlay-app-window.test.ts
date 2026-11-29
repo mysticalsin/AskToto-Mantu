@@ -20,6 +20,24 @@ describe('overlayAppWindow', () => {
     expect(win(true, false, true)).toEqual({ skipTaskbar: false, minimizable: true, pinnedOnTop: false })
   })
 
+  it('Linux matches Windows: a taskbar button, minimizable, pinned only when asked', () => {
+    expect(overlayAppWindow({ platform: 'linux', onboardingLive: false, transparent: true, keepOnTop: false })).toEqual({
+      skipTaskbar: false,
+      minimizable: true,
+      pinnedOnTop: false
+    })
+    expect(overlayAppWindow({ platform: 'linux', onboardingLive: false, transparent: true, keepOnTop: true })).toEqual({
+      skipTaskbar: false,
+      minimizable: true,
+      pinnedOnTop: true
+    })
+    expect(overlayAppWindow({ platform: 'linux', onboardingLive: true, transparent: false, keepOnTop: true })).toEqual({
+      skipTaskbar: false,
+      minimizable: true,
+      pinnedOnTop: false
+    })
+  })
+
   it('macOS keeps the overlay chrome: out of the Dock switcher, not minimizable, pinned', () => {
     for (const onboardingLive of [true, false]) {
       expect(overlayAppWindow({ platform: 'darwin', onboardingLive, transparent: !onboardingLive, keepOnTop: false })).toEqual({

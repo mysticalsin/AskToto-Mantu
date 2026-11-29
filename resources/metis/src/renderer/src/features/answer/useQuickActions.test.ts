@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GUARD_LINE, TRANSCRIPT_SLOT } from '../../lib/ask-context'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
 import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
 import { useQuickActions } from './useQuickActions'
 
@@ -152,6 +153,36 @@ describe('onQuickAction', () => {
     cloud.api.onQuickAction('summarize')
     expect(cloud.askScreen.mock.calls[0]?.[0]).not.toBe(prompt)
     expect(cloud.ask.run).not.toHaveBeenCalled()
+  })
+
+  it('does not read the screen when the reader is off', () => {
+    const settings = {
+      providerReady: true,
+      localVisionReady: true,
+      localSummaryReady: true,
+      visionAvailable: true,
+      screenAsk: true,
+      ocrAvailable: false
+    }
+    const summarize = harness({ settings, listen: { lines: [], text: () => '', listening: false } })
+    summarize.api.onQuickAction('summarize')
+    expect(summarize.askScreen).not.toHaveBeenCalled()
+    expect(summarize.ask.fail).toHaveBeenCalledWith(SCREEN_READER_ABSENT, 'Summarize')
+
+    const explain = harness({ settings })
+    explain.api.onQuickAction('explain')
+    expect(explain.askScreen).not.toHaveBeenCalled()
+    expect(explain.ask.fail).toHaveBeenCalledWith(SCREEN_READER_ABSENT, 'Explain')
+
+    const fact = harness({ settings })
+    fact.api.factCheck()
+    expect(fact.askScreen).not.toHaveBeenCalled()
+    expect(fact.ask.fail).toHaveBeenCalledWith(SCREEN_READER_ABSENT, 'Fact-check')
+
+    const next = harness({ settings })
+    next.api.whatNext()
+    expect(next.askScreen).not.toHaveBeenCalled()
+    expect(next.ask.fail).toHaveBeenCalledWith(SCREEN_READER_ABSENT, 'What to say next')
   })
 
   it('runs fact-check and what-next together without dropping either request', () => {

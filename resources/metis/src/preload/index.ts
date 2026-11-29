@@ -340,9 +340,15 @@ const api = {
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number
+    startedAt?: number,
+    preview?: boolean
   ): Promise<string | { text: string; name?: string; echo?: boolean }> =>
-    ipcRenderer.invoke(IPC.parakeetFeed, { samples, speaker, startedAt }),
+    ipcRenderer.invoke(IPC.parakeetFeed, {
+      samples,
+      speaker,
+      startedAt,
+      ...(preview ? { preview: true } : {})
+    }),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
     const h = (_e: unknown, d: { pct: number }): void => cb(d.pct)
     ipcRenderer.on(IPC.parakeetProgress, h)
@@ -479,7 +485,8 @@ const api = {
   // shell.openPath resolves to '' on success or a non-empty OS error string on failure — callers need the
   // string to surface a failure (e.g. a deleted/unmounted meetings folder), not just fire-and-forget it.
   openMeetingsFolder: (): Promise<string> => ipcRenderer.invoke(IPC.openPath),
-  openBrainForClaude: (): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke(IPC.openBrainForClaude),
+  openBrainForClaude: (): Promise<{ ok: boolean; path: string; error?: string }> =>
+    ipcRenderer.invoke(IPC.openBrainForClaude),
   recallList: (trace?: HistoryTrace): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, trace),
   recallSearch: (q: string): Promise<RecallSearchResult> => ipcRenderer.invoke(IPC.recallSearch, q),
   recallOpen: (file: string): Promise<string> => ipcRenderer.invoke(IPC.recallOpen, file),

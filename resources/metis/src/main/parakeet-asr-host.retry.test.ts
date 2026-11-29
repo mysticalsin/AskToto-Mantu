@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
-import { attachParakeetHost, parakeetThreadCount, type ParakeetHostPort } from './parakeet-asr-host'
+import { attachParakeetHost, type ParakeetHostPort } from './parakeet-asr-host'
 
 class FakePort extends EventEmitter implements ParakeetHostPort {
   readonly sent: Array<Record<string, unknown>> = []
@@ -56,8 +56,30 @@ describe('parakeet empty-decode retry', () => {
     const { port, decodedLengths } = host(['', 'hello there'])
     port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })
     await waitForCount(port, 1)
-    expect(decodedLengths).toEqual([32_000 + 8_000, 32_000 + 9_600])
+    expect(decodedLengths).toEqual([32_000, 32_000 + 9_600])
     expect(port.sent[0]).toEqual({ type: 'result', id: 'a', text: 'hello there' })
+  })
+
+  it('drops a quiet lead-in before the finished decode', async () => {
+    const { port, decodedLengths } = host(['heard'])
+    const quiet = new Float32Array(Math.round(16_000 * 0.5))
+    const tone = new Float32Array(Math.round(16_000)).fill(0.2)
+    const pcm = new Float32Array(quiet.length + tone.length)
+    pcm.set(tone, quiet.length)
+    port.emit('message', { data: { type: 'transcribe', id: 'lead', files, pcm: pcm.buffer } })
+    await waitForCount(port, 1)
+    const lead = Math.round(16_000 * 0.08)
+    const kept = pcm.length - (quiet.length - lead)
+    expect(decodedLengths).toEqual([kept])
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'lead', text: 'heard' })
+  })
+
+  it('decodes a live preview once, without padding or a retry', async () => {
+    const { port, decodedLengths } = host(['', 'should not run'])
+    port.emit('message', { data: { type: 'transcribe', id: 'p', files, pcm: speech(0.64), preview: true } })
+    await waitForCount(port, 1)
+    expect(decodedLengths).toEqual([Math.round(16_000 * 0.64)])
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'p', text: '' })
   })
 
   it('never loops: a second empty decode ends the attempt', async () => {
@@ -82,7 +104,7 @@ describe('parakeet empty-decode retry', () => {
 })
 
 describe('parakeet trailing context pad', () => {
-  it('appends 0.5 s of trailing silence to every window and never pads the head', async () => {
+  it('decodes the window itself and does not pad the head or the tail', async () => {
     const seen: Float32Array[] = []
     const port = new FakePort()
     class Recognizer {
@@ -105,25 +127,20 @@ describe('parakeet trailing context pad', () => {
     port.emit('message', { data: { type: 'transcribe', id: 'a', files, pcm: speech(2) } })
     await waitForCount(port, 1)
     expect(seen).toHaveLength(1)
-    expect(seen[0]).toHaveLength(32_000 + 8_000)
-    expect(seen[0][0]).toBeCloseTo(0.2, 5) // first sample is still speech: no head padding
-    expect(seen[0][32_000 - 1]).toBeCloseTo(0.2, 5)
-    expect(seen[0].subarray(32_000).every((v) => v === 0)).toBe(true)
+    expect(seen[0]).toHaveLength(32_000)
+    expect(seen[0][0]).toBeCloseTo(0.2, 5)
+    expect(seen[0][31_999]).toBeCloseTo(0.2, 5)
   })
 })
 
 describe('parakeet thread count', () => {
-  it('is min(4, max(1, floor(0.75 * cpus)))', () => {
-    expect([1, 2, 3, 4, 6, 8, 16].map(parakeetThreadCount)).toEqual([1, 1, 2, 3, 4, 4, 4])
-  })
-
   it('feeds the recognizer config', async () => {
     const h = host(['x'])
     h.port.emit('message', { data: { type: 'warmup', id: 'w', files } })
     await waitForCount(h.port, 1)
     const cfg = h.config() as { modelConfig: { numThreads: number } }
     expect(cfg.modelConfig.numThreads).toBeGreaterThanOrEqual(1)
-    expect(cfg.modelConfig.numThreads).toBeLessThanOrEqual(4)
+    expect(cfg.modelConfig.numThreads).toBeLessThanOrEqual(2)
   })
 })
 

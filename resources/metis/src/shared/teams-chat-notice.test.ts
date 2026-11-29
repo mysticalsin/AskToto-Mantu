@@ -5,11 +5,14 @@ const IMG = '<img src="../hostedContents/1/$value" width="24" height="24" alt="M
 
 describe('Teams notice sentence', () => {
   it('is the recording line', () => {
-    expect(TEAMS_NOTICE_TEXT).toBe('Métis is recording this call.')
+    expect(TEAMS_NOTICE_TEXT).toContain('quality assurance')
+    expect(TEAMS_NOTICE_TEXT).toContain('consent')
     for (const line of Object.values(TEAMS_NOTICE_LINES)) {
       expect(line).not.toContain("I'm using Métis")
       expect(line).not.toContain('take notes in this meeting')
     }
+    expect(TEAMS_NOTICE_LINES['no-token']).toContain('Settings → Meetings')
+    expect(TEAMS_NOTICE_LINES['no-token']).not.toMatch(/IT admin/i)
   })
 
   it('escapes text that follows the logo in the HTML body', () => {

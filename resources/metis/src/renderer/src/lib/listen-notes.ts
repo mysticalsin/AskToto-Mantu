@@ -1,15 +1,21 @@
-import { isWindows } from './keys'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
+import { verifyDeviceAsrFit } from '@shared/device-asr-fit'
 
 // Exact text of the soft "not hearing the other side" note, shared by the watchdog (sets it) and the
 // first-'them'-emission handler (clears it) so loopback arriving AFTER the watchdog fired isn't left stuck.
 // The macOS copy covers both causes (a quiet far side or Screen Recording off) because the watchdog arms at
 // channel open and fires even when the permission is granted and nobody has spoken yet (D2-12).
-export function themSilentMessage(windows: boolean): string {
-  return windows
-    ? 'Not hearing the other side. Check the call volume and that the meeting is playing through your default output device.'
-    : "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
+export function themSilentMessage(windows: boolean | 'linux'): string {
+  if (windows === true) {
+    return 'Not hearing the other side. Check the call volume and that the meeting is playing through your default output device.'
+  }
+  if (windows === 'linux') {
+    return "No audio from the other side yet. If they're speaking, check the call volume and that the meeting is playing through this computer's speakers."
+  }
+  return "No audio from the other side yet. If they're speaking, check the call volume and that Screen Recording is on."
 }
-export const THEM_SILENT_MSG = themSilentMessage(isWindows)
+const silentHost = settingsCopyPlatform()
+export const THEM_SILENT_MSG = themSilentMessage(silentHost === 'windows' ? true : silentHost === 'linux' ? 'linux' : false)
 // Silent-capture-death recovery notes. A Bluetooth headset disconnect, default-device change, or
 // lid-close sleep kills a capture track with no error anywhere — the UI kept saying "Listening" while
 // a whole side of the meeting was silently lost. Matched by exact string (same contract as the notes above).
@@ -19,6 +25,20 @@ export const THEM_LOST_MSG =
 // Backpressure became user-visible truncation: transcription fell behind capture long enough that
 // audio windows were discarded. Exact-string contract like the other sticky notes.
 export const DROPPED_MSG = 'Transcription fell behind, so some audio was skipped. The transcript may have gaps.'
+
+/**
+ * The note after finished audio was skipped. Deepgram Nova-3 is named only when the fit check would
+ * offer it: the on-device engine is behind and a broker is available.
+ */
+export function transcriptionBehindNote(brokerAvailable: boolean): string {
+  const named = verifyDeviceAsrFit({
+    language: 'English',
+    probes: [{ engine: 'parakeet', audioSeconds: 6, elapsedMs: 12_000 }],
+    brokerAvailable
+  }).cloudAlternative
+  if (named !== 'deepgram-nova3') return DROPPED_MSG
+  return 'Transcription fell behind, so some audio was skipped. Deepgram Nova-3 is the cloud option for the next meeting.'
+}
 // Exact text of the "offline, waiting to reconnect" / "reconnected, restarting" notes, shared by
 // armNetworkRetry (sets them) and the worker's 'ready' handler (clears them once recovery succeeds) —
 // matched by exact string so other sticky notes (THEM_SILENT_MSG, the Parakeet-fallback footnote) are
@@ -103,7 +123,7 @@ export const TRANSCRIPT_SAVED_SUFFIX = ' Your transcript is saved.'
 export const ADMISSION_DENIED_MSG = "Métis couldn't start listening. Try again."
 
 /** Start only counts when a person clicks a Start control; a start without that click is refused before main. */
-export const ADMISSION_NO_GESTURE_MSG = 'Listening starts only from a click on Start. Click Start to begin.'
+export const ADMISSION_NO_GESTURE_MSG = 'Listening starts only from a click on Start listening.'
 
 /** The sentence for a refused start: specific when the missing click is the cause, generic otherwise. */
 export function admissionDeniedMessage(denial: 'no-gesture' | null | undefined): string {
@@ -116,32 +136,43 @@ export type CaptureStartFailureInput = {
   micErrorName?: string | null
   sysPermDenied: boolean
   windows: boolean
+  /** When omitted, `windows` still means Windows and anything else means a Mac. */
+  platform?: 'mac' | 'windows' | 'linux'
 }
 
-function micFailureDetail(name: string | null | undefined, windows: boolean): string {
+function failureHost(input: Pick<CaptureStartFailureInput, 'windows' | 'platform'>): 'mac' | 'windows' | 'linux' {
+  return input.platform ?? (input.windows ? 'windows' : 'mac')
+}
+
+function micFailureDetail(name: string | null | undefined, host: 'mac' | 'windows' | 'linux'): string {
   if (name === 'NotReadableError' || name === 'AbortError')
-    return "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Audio, then try again."
+    return "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Speech, then try again."
   if (name === 'NotFoundError' || name === 'OverconstrainedError')
-    return 'No microphone was found. Connect one or choose another in Settings → Audio, then try again.'
-  return windows
-    ? 'Could not start the microphone. Check that Windows microphone access is allowed for Métis and that a mic is connected.'
-    : "Couldn't start the microphone. Check Microphone access in System Settings → Privacy & Security → Microphone."
+    return 'No microphone was found. Connect one or choose another in Settings → Speech, then try again.'
+  if (host === 'windows')
+    return 'Could not start the microphone. Check that Windows microphone access is allowed for Métis and that a mic is connected.'
+  if (host === 'linux')
+    return "Couldn't start the microphone. Connect one, or choose another in Settings → Speech, then try again."
+  return "Couldn't start the microphone. Check Microphone access in System Settings → Privacy & Security → Microphone."
 }
 
-function systemFailureMessage(sysPermDenied: boolean, windows: boolean): string {
-  if (windows)
-    return 'Could not capture system audio. Make sure the meeting plays through your default output device and no other app has it exclusively, or switch Listen to your microphone in Settings, Audio tab.'
+function systemFailureMessage(sysPermDenied: boolean, host: 'mac' | 'windows' | 'linux'): string {
+  if (host === 'windows')
+    return 'Could not capture system audio. Make sure the meeting plays through your default output device and no other app has it exclusively, or switch Listen to your microphone in Settings → Speech.'
+  if (host === 'linux')
+    return "Couldn't capture system audio. Check that the meeting plays through this computer's speakers, or switch Listen to your microphone in Settings → Speech."
   return sysPermDenied
     ? 'System audio needs Screen Recording permission. Grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
-    : "Couldn't capture system audio. Grant Screen Recording in System Settings, or switch Listen to your microphone in Settings → Audio."
+    : "Couldn't capture system audio. Grant Screen Recording in System Settings, or switch Listen to your microphone in Settings → Speech."
 }
 
 /** Banner for a start where nothing came up, classified by cause instead of always blaming permissions. */
 export function captureStartFailureMessage(input: CaptureStartFailureInput): string {
-  if (input.source === 'system') return systemFailureMessage(input.sysPermDenied, input.windows)
-  const mic = micFailureDetail(input.micErrorName, input.windows)
+  const host = failureHost(input)
+  if (input.source === 'system') return systemFailureMessage(input.sysPermDenied, host)
+  const mic = micFailureDetail(input.micErrorName, host)
   if (input.source === 'mic') return mic
-  const system = input.windows ? '' : input.sysPermDenied ? ' System audio also needs Screen Recording permission.' : ''
+  const system = host === 'mac' && input.sysPermDenied ? ' System audio also needs Screen Recording permission.' : ''
   return `Couldn't start the microphone or system audio. ${mic}${system}`
 }
 
@@ -178,41 +209,48 @@ export function cloudSpeechStartMessage(code: string | null | undefined, backup?
     case 'EGRESS':
       return suffix
         ? `Couldn't reach cloud speech. ${suffix}`
-        : "Couldn't reach the cloud speech service. Check your connection and try again, or choose on-device speech in Settings → Audio."
+        : "Couldn't reach the cloud speech service. Check your connection and try again, or choose on-device speech in Settings → Speech."
     case 'CREDENTIALS':
     case 'UNCONFIGURED':
       return suffix
         ? `Cloud speech isn't set up on this device. ${suffix}`
-        : "Cloud speech isn't set up on this device. Choose on-device speech in Settings → Audio, or ask your administrator."
+        : "Cloud speech isn't set up on this device. Choose on-device speech in Settings → Speech, or ask your administrator."
     case 'CLOUD_ONLY':
       return "Your organization requires cloud speech, and it isn't available right now. Try again later."
     default:
       return suffix
         ? `Cloud speech couldn't start. ${suffix}`
-        : "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+        : "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Speech."
   }
 }
 
 /** Mac banner when the far side did not come up. The action is "Turn on Meeting audio", not a settings paragraph. */
 export const MEETING_AUDIO_OFF_NOTE = 'Meeting audio is off. Listening to your microphone only.'
 
+/** Linux has no Screen Recording grant. The far side missed, so the line points at the speakers. */
+export const LINUX_MEETING_AUDIO_OFF_NOTE =
+  "No audio from the other side. Check that the meeting plays through this computer's speakers."
+
 /** Both-source capture where the microphone did not come up and system audio did. */
 export const MIC_UNAVAILABLE_NOTE = 'Microphone unavailable. Listening to system audio only.'
 
 /**
  * Soft note when a both-source capture brings up exactly one side (null otherwise).
- * A missing far side is one short line on Mac and no banner on Windows (OA-11).
+ * A missing far side is one short line on Mac, a speaker check on Linux, and no banner on Windows (OA-11).
  * `sysPermDenied` stays on the signature because listen.ts passes it; the sentence does not use it.
- * A missing microphone keeps its line on both operating systems.
+ * A missing microphone keeps its line on every operating system.
  */
 export function missingSideNote(
   source: 'mic' | 'system' | 'both',
   micCaptured: boolean,
   sysCaptured: boolean,
   sysPermDenied: boolean,
-  windows: boolean
+  windows: boolean | 'linux'
 ): string | null {
-  if (source === 'both' && micCaptured && !sysCaptured) return windows ? null : MEETING_AUDIO_OFF_NOTE
+  if (source === 'both' && micCaptured && !sysCaptured) {
+    if (windows === 'linux') return LINUX_MEETING_AUDIO_OFF_NOTE
+    return windows ? null : MEETING_AUDIO_OFF_NOTE
+  }
   if (source === 'both' && !micCaptured && sysCaptured) return MIC_UNAVAILABLE_NOTE
   return null
 }
@@ -234,7 +272,7 @@ export function missingSideCapture(
   micCaptured: boolean,
   sysCaptured: boolean,
   sysPermDenied: boolean,
-  windows: boolean
+  windows: boolean | 'linux'
 ): MissingSideCapture {
   const banner = missingSideNote(source, micCaptured, sysCaptured, sysPermDenied, windows)
   const systemMissing = source === 'both' && micCaptured && !sysCaptured

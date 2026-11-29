@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { VoiceShortcut } from '@shared/voice/voice-turn'
 import {
   AlertCircle,
   AlignLeft,
@@ -22,12 +23,69 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
+import { SCREEN_READER_ABSENT } from '@shared/ocr-availability'
+import { isDustReady } from '@shared/providers'
+import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
+import { voiceReasonCopy } from '@shared/voice/voice-turn'
+import { screenReaderFromAvailability } from '../../lib/ask-placeholder'
+import { listenDeviceBlock } from '../../lib/listen-tool-hint'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
+import { settingsCopyPlatform } from '@shared/encryption-at-rest-copy'
 import { displayAccelerator, isWindows } from '../../lib/keys'
 import { SHORTCUT_LABELS } from '../../lib/shortcut-labels'
+import { useAudioDeviceCounts } from '../../components/CaptureRightRow'
 import { ChordChips } from './HoldChordRecorder'
+import { voiceShortcutListNote } from './VoiceActionsSection'
 
 type ShortcutGroup = 'General' | 'Window'
+
+/** An unset Summarize screen shortcut must not invite a binding when the screen cannot be read. */
+export function unsetScreenShortcutNote(
+  action: HotkeyAction,
+  readerOff: boolean,
+  hasBinding: boolean
+): string | null {
+  if (action !== 'summarize' || !readerOff || hasBinding) return null
+  return SCREEN_READER_ABSENT
+}
+
+/** An unset deals shortcut must not invite a binding when Dust is not set up. */
+export function unsetDealShortcutNote(action: HotkeyAction, dustReady: boolean, hasBinding: boolean): string | null {
+  if (action !== 'spotlight-ref' || dustReady || hasBinding) return null
+  return spotlightRefUnavailableMessage()
+}
+
+/**
+ * A shortcut names why it cannot finish. Explain and What to say next stay editable.
+ * An unknown device list stays quiet. Open settings stays a normal shortcut.
+ */
+export function shortcutRunNote(
+  action: HotkeyAction,
+  input: {
+    readerOff: boolean
+    devices: { input: number; output: number } | null
+    audioSource: 'mic' | 'system' | 'both'
+    dustReady?: boolean
+  }
+): string | null {
+  if (action === 'toggle-listen') return listenDeviceBlock(input.audioSource, input.devices)
+  if (action === 'metis-command') {
+    if (!input.devices || input.devices.input > 0) return null
+    return voiceReasonCopy('device_missing')
+  }
+  if (action === 'spotlight-ref' && input.dustReady === false) return spotlightRefUnavailableMessage()
+  if (!input.readerOff) return null
+  if (
+    action === 'capture' ||
+    action === 'factcheck' ||
+    action === 'summarize' ||
+    action === 'explain' ||
+    action === 'whatnext'
+  ) {
+    return SCREEN_READER_ABSENT
+  }
+  return null
+}
 
 const SHORTCUT_GROUPS: Record<HotkeyAction, ShortcutGroup> = {
   ask: 'General',
@@ -121,7 +179,7 @@ function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JS
   if (!accelerator) {
     return (
       <span id={id} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-        Click to record
+        Click to set a shortcut
       </span>
     )
   }
@@ -193,7 +251,7 @@ function KeyRecorder({
       setConflictMsg(null)
       return
     }
-    const acc = keyEventToAccelerator(e)
+    const acc = keyEventToAccelerator(e, settingsCopyPlatform() !== 'mac')
     if (acc === null) {
       setPreview(null)
       return
@@ -272,6 +330,35 @@ export function Shortcuts({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const user = settings.shortcuts ?? {}
+  const voiceHost = settingsCopyPlatform()
+  const voiceChord = (settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS).holdChord[
+    voiceHost === 'mac' ? 'mac' : 'win'
+  ]
+  const audioDevices = useAudioDeviceCounts()
+  const noMic: boolean | null = audioDevices == null ? null : audioDevices.input === 0
+  const [voiceShortcut, setVoiceShortcut] = useState<VoiceShortcut | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    const read = window.toto?.voiceActions?.getState
+    if (!read) return
+    void read()
+      .then((snapshot) => {
+        if (!cancelled) setVoiceShortcut(snapshot?.shortcut ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setVoiceShortcut(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+  const voiceNote = voiceShortcutListNote({ noMic, shortcut: voiceShortcut })
+  const readerOff = screenReaderFromAvailability(settings.ocrAvailable, settingsCopyPlatform()) === 'off'
+  const dustReady = isDustReady(
+    settings.hasKeys ?? {},
+    settings.dustWorkspaceId ?? '',
+    settings.providerModelsSpotlightRef ?? {}
+  )
   // Bindings main could NOT register globally (another app or the OS already owns the combo — Electron
   // fails silently, so without this the row looks bound but the key does nothing). Keyed on
   // settings.shortcuts rather than a manual refetch-after-save: patch() only updates settings once the
@@ -310,7 +397,6 @@ export function Shortcuts({
   }
 
   const groups: ShortcutGroup[] = ['General', 'Window']
-  const voiceChord = (settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS).holdChord[isWindows ? 'win' : 'mac']
 
   return (
     <div className="flex flex-col gap-4">
@@ -340,13 +426,28 @@ export function Shortcuts({
         if (actions.length === 0) return null
         return (
           <div key={group} className="flex flex-col gap-1">
-            <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div
+              className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+              style={{ textTransform: 'none', letterSpacing: '0' }}
+            >
               {group}
             </div>
             {actions.map((action) => {
               const current = user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
               const isDefault = current === (DEFAULT_SHORTCUTS[action] ?? '')
               const Icon = SHORTCUT_ICONS[action]
+              const hasBinding = current.trim().length > 0
+              const heldNote =
+                unsetScreenShortcutNote(action, readerOff, hasBinding) ??
+                unsetDealShortcutNote(action, dustReady, hasBinding)
+              const runNote = heldNote
+                ? null
+                : shortcutRunNote(action, {
+                    readerOff,
+                    devices: audioDevices,
+                    audioSource: settings.audioSource,
+                    dustReady
+                  })
               return (
                 <div key={action}>
                   <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">
@@ -355,6 +456,9 @@ export function Shortcuts({
                       {SHORTCUT_LABELS[action]}
                     </span>
                     <div className="flex flex-1 items-center gap-2">
+                      {heldNote ? (
+                        <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{heldNote}</p>
+                      ) : (
                       <KeyRecorder
                         value={current}
                         label={SHORTCUT_LABELS[action]}
@@ -363,14 +467,18 @@ export function Shortcuts({
                           return set(action, v)
                         }}
                       />
+                      )}
+                      {heldNote ? null : (
                       <button
                         type="button"
                         onClick={() => set(action, '')}
-                        className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)]"
+                        disabled={!current}
+                        className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)] disabled:opacity-40"
                       >
                         Clear
                       </button>
-                      {!isDefault && (
+                      )}
+                      {!heldNote && !isDefault && (
                         <button
                           type="button"
                           onClick={() => reset(action)}
@@ -386,6 +494,11 @@ export function Shortcuts({
                       {resetConflict.message}
                     </p>
                   )}
+                  {runNote ? (
+                    <p className="m-0 px-1 pb-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      {runNote}
+                    </p>
+                  ) : null}
                 </div>
               )
             })}
@@ -393,7 +506,10 @@ export function Shortcuts({
         )
       })}
       <div className="flex flex-col gap-1" data-voice-shortcut-row>
-        <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+        <div
+          className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold text-[color:var(--cl-muted-foreground)]"
+          style={{ textTransform: 'none', letterSpacing: '0' }}
+        >
           Hold
         </div>
         <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">
@@ -401,10 +517,14 @@ export function Shortcuts({
             <Mic size={14} className="shrink-0" />
             Voice actions
           </span>
-          <div className="flex flex-1 items-center gap-2">
-            <ChordChips tokens={voiceChord} platform={isWindows ? 'win32' : 'darwin'} />
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
-          </div>
+          {voiceNote ? (
+            <p className="m-0 flex-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{voiceNote}</p>
+          ) : (
+            <div className="flex flex-1 items-center gap-2">
+              <ChordChips tokens={voiceChord} platform={voiceHost === 'mac' ? 'darwin' : 'win32'} />
+              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings → Speech.</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

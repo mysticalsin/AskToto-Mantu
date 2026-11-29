@@ -29,5 +29,5 @@ export function useAppCoach(
   })
   const snapshotRef = useRef<Pick<CoachState, 'checklist' | 'captures'> | null>(null)
   if (listen.listening) snapshotRef.current = coach.state
-  return { coach, coachOn: coachEnabled(settings, orgCoachingOff), snapshotRef }
+  return { coach, coachOn: coachEnabled(settings, orgCoachingOff), orgCoachingOff, snapshotRef }
 }

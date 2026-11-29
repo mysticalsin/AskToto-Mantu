@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { overlayAllowsMinimize } from '@shared/overlay-chrome'
 import { orbHostPaintsText } from '../lib/bar-pill-orb'
 import { Bar, type BarProps } from './Bar'
-import { moreMenuItems } from './MoreMenu'
 
 const barSrc = readFileSync(join(__dirname, 'Bar.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
@@ -38,6 +37,22 @@ function props(overrides: Partial<BarProps> = {}): BarProps {
     ...overrides
   }
 }
+
+describe('Bar expand control names what it can do', () => {
+  it('says there is nothing to expand when the panel has no body', () => {
+    const html = renderToStaticMarkup(<Bar {...props()} />)
+    expect(html).toContain('aria-label="Nothing to expand yet"')
+    expect(html).toContain('title="Nothing to expand yet"')
+    expect(html).not.toContain('aria-label="Expand"')
+  })
+
+  it('says Expand only when there is a panel to open', () => {
+    const closed = renderToStaticMarkup(<Bar {...props({ canTogglePanel: true, panelOpen: false })} />)
+    const open = renderToStaticMarkup(<Bar {...props({ canTogglePanel: true, panelOpen: true })} />)
+    expect(closed).toContain('aria-label="Expand"')
+    expect(open).toContain('aria-label="Collapse"')
+  })
+})
 
 describe('Bar minimize-to-circle is layout-gated', () => {
   it('shows the minimize control on bar and hides it on hide/island', () => {
@@ -86,7 +101,8 @@ describe('Bar minimize-to-circle is layout-gated', () => {
     expect(listen).toContain('data-bar-mark')
     expect(listen).toContain('data-bar-listen-timer')
     expect(listen).not.toContain('New meeting')
-    expect(listen).not.toMatch(/data-bar-mark[\s\S]{0,500}rounded-\[10px\]/)
+    const mark = listen.slice(listen.indexOf('data-bar-mark'), listen.indexOf('</button>', listen.indexOf('data-bar-mark')))
+    expect(mark).not.toMatch(/rounded-\[10px\]/)
   })
 })
 
@@ -100,27 +116,41 @@ describe('Bar listening toolbar does not stack New meeting on the timer', () => 
     expect(listen).toContain('Transcript')
     expect(listen).toContain('data-bar-pill-orb')
     expect(listen).not.toContain('New meeting')
-    // Feature 003: History moved into the labelled More menu, which is on the bar in both states.
-    expect(idle).toContain('data-bar-more')
-    expect(listen).toContain('data-bar-more')
-    expect(idle).not.toContain('data-bar-history')
+    expect(idle).toContain('History')
     expect(idle).not.toContain('data-bar-listen-timer')
   })
 })
 
-// Feature 003 US3: the bar keeps Capture screen and Listen; Spotlight Ref, Mode, Deep thinking and screen-share
-// visibility are labelled items in More (their wording is pinned in more-menu.test.ts).
-describe('Bar tools after feature 003', () => {
-  it('shows Capture screen, Listen and More, and no other icon tools', () => {
-    for (const spotlightReady of [false, true]) {
-      const html = renderToStaticMarkup(<Bar {...props({ spotlightReady })} />)
-      expect(html).toContain('aria-label="Capture screen')
-      expect(html).toContain('aria-label="Start listening"')
-      expect(html).toContain('data-bar-more')
-      expect(html).not.toContain('Spotlight Ref')
-      expect(html).not.toContain('Deep thinking')
-      expect(html).not.toContain('screen share.')
-    }
+describe('Bar past deals control', () => {
+  it('keeps past deals discoverable when Dust is not configured', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: false })} />)
+
+    expect(html).toContain('aria-label="Find similar past deals · Connect Dust in Settings → AI"')
+  })
+
+  it('uses the concise past deals label when Dust is ready', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ spotlightReady: true })} />)
+
+    expect(html).toContain('aria-label="Find similar past deals"')
+  })
+})
+
+describe('Bar deep thinking control', () => {
+  it('deep thinking says the trade-off', () => {
+    const on = renderToStaticMarkup(<Bar {...props({ thinkingOn: true })} />)
+    const off = renderToStaticMarkup(<Bar {...props({ thinkingOn: false })} />)
+
+    expect(on).toMatch(/aria-label="[^"]*slower, more careful answers"/)
+    expect(off).toMatch(/aria-label="[^"]*quicker answers"/)
+  })
+
+  it('does not turn deep thinking on before an answer can use it', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ thinkingOn: true, askReadiness: 'dust' })} />)
+    const tag = html.slice(html.indexOf('Deep thinking waits until you sign in to Dust'), html.indexOf('Deep thinking waits until you sign in to Dust') + 500)
+    expect(tag.startsWith('Deep thinking waits until you sign in to Dust')).toBe(true)
+    expect(tag).toContain('disabled')
+    expect(html).toContain('data-blocked-control="Deep thinking waits until you sign in to Dust"')
+    expect(tag).not.toContain('rainbow-ring')
   })
 })
 
@@ -222,9 +252,8 @@ describe('Bar Heard-live chip capture degradation', () => {
       />
     )
     expect(html).toContain('No speech detected')
-    // Feature 003 FR-009: the tooltip says which microphone in words; no sample rates or channels.
-    expect(html).toContain('so Métis uses your default one.')
-    expect(html).not.toMatch(/\bHz\b|channel\(s\)|preflight/)
+    expect(html).toContain('input 48000 Hz, 1 channel(s) → 16 kHz processing')
+    expect(html).toContain('Settings meter is preflight only')
   })
 
   it('keeps degraded capture ahead of the no-speech cue', () => {
@@ -283,7 +312,7 @@ describe('Bar Heard-live chip capture degradation', () => {
     expect(admitted).toContain('Heard live')
     expect(admitted).not.toContain('No speech detected')
     expect(fallback).toContain('Mic fallback')
-    expect(fallback).toContain('so Métis uses your default one.')
+    expect(fallback).toContain('input 44100 Hz, 1 channel(s) → 16 kHz processing')
     // The Node renderer cannot retain a hook instance between markup passes. Pin the useMemo dependency
     // contract directly so a real renderer re-render receives every transition above.
     expect(barSrc).toMatch(
@@ -306,9 +335,8 @@ describe('Bar Heard-live chip capture degradation', () => {
         })}
       />
     )
-    // Feature 003 FR-009: plain words; the model name stays out of the bar.
-    expect(html).toContain('Transcribing, language detected automatically.')
-    expect(html).not.toContain('whisper')
+    expect(html).toContain('Transcription: whisper-base; language detecting.')
+    expect(html).not.toContain('whisper-large-v3-turbo')
   })
 
   it('keeps safe recognizer details in the degraded capture tooltip', () => {
@@ -327,7 +355,7 @@ describe('Bar Heard-live chip capture degradation', () => {
         })}
       />
     )
-    expect(html).toContain('Microphone unavailable. Transcribing, language detected automatically.')
+    expect(html).toContain('Microphone unavailable. Transcription: whisper-base; language detecting.')
   })
 })
 
@@ -347,53 +375,43 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
     }
   })
 
-  it('states the CURRENT state in words, in both directions (now the More menu item, feature 003)', () => {
-    const base = { mode: 'general' as const, thinkingOn: false, spotlightReady: true, stealthLocked: false, canOpenAgenda: true }
-    const hidden = moreMenuItems({ ...base, stealth: true }).find((i) => i.id === 'share')
-    expect(hidden).toMatchObject({ label: 'Show in screen share', value: 'Off', hint: 'Others on the call cannot see Métis' })
-    const visible = moreMenuItems({ ...base, stealth: false }).find((i) => i.id === 'share')
-    expect(visible).toMatchObject({ value: 'On', hint: 'Others on the call can see Métis' })
-  })
-})
+  it('states the CURRENT state and what clicking will do, in both directions', () => {
+    const hidden = renderToStaticMarkup(<Bar {...props({ stealth: true })} />)
+    expect(hidden).toContain('Hidden from screen share')
+    expect(hidden).toContain('Click to make Métis visible')
 
-// Feature 003 (UI pass 2026-11-20): the two bar tools say what they do when idle; the listening row stays icon-only.
-describe('Bar tool labels', () => {
-  it('idle: Capture and Listen carry visible labels', () => {
-    const html = renderToStaticMarkup(<Bar {...props({ listening: false })} />)
-    expect(html).toContain('<span data-bar-tool-label="true">Capture</span>')
-    expect(html).toContain('<span data-bar-tool-label="true">Listen</span>')
-  })
-  it('listening: no tool labels, so the timer, Pause, Stop and Transcript keep their room', () => {
-    const html = renderToStaticMarkup(<Bar {...props({ listening: true })} />)
-    expect(html).not.toContain('data-bar-tool-label')
+    const visible = renderToStaticMarkup(<Bar {...props({ stealth: false })} />)
+    expect(visible).toContain('Visible in screen share')
+    expect(visible).toContain('Click to hide Métis')
   })
 })
 
 // t1171u — the eye next to the rainbow defaults OFF. OFF leaves the bar in the screen share.
 // ON is the opt-in that hides the bar (and onboarding, which shares this window) and paints the hide rainbow.
 describe('Bar eye hide-from-share is opt-in (t1171u)', () => {
-  const menu = {
-    mode: 'general' as const,
-    thinkingOn: false,
-    spotlightReady: true,
-    stealthLocked: false,
-    canOpenAgenda: true
-  }
-
-  it('leaves the hide rainbow off while the bar stays in the share', () => {
+  it('leaves the eye off and skips the hide rainbow while the bar is in the share', () => {
     const html = renderToStaticMarkup(<Bar {...props({ stealth: false, busy: false })} />)
+    expect(html).toContain('aria-pressed="false"')
+    expect(html).toContain('Visible in screen share. Click to hide Métis.')
     expect(html).not.toContain('aw-hidden-rainbow')
-    expect(html).not.toContain('aria-pressed')
-    const share = moreMenuItems({ ...menu, stealth: false }).find((item) => item.id === 'share')
-    expect(share?.value).toBe('On')
   })
 
-  it('paints the hide rainbow when the bar is hidden from the share', () => {
+  it('does not offer a hide click where the window cannot leave a screen share', () => {
+    const html = renderToStaticMarkup(<Bar {...props({ stealth: true, screenShareHideSupported: false })} />)
+    expect(html).toContain('Hiding Métis from a screen share is not available on this computer.')
+    expect(html).not.toContain('Click to hide Métis')
+    expect(html).toContain('disabled')
+    expect(html).toContain(
+      'data-blocked-control="Hiding Métis from a screen share is not available on this computer."'
+    )
+    expect(html).not.toContain('aw-hidden-rainbow')
+  })
+
+  it('presses the eye on to hide the bar and paint the hide rainbow', () => {
     const html = renderToStaticMarkup(<Bar {...props({ stealth: true, busy: false })} />)
+    expect(html).toContain('aria-pressed="true"')
+    expect(html).toContain('Hidden from screen share. Click to make Métis visible.')
     expect(html).toContain('aw-hidden-rainbow')
-    expect(html).not.toContain('aria-pressed')
-    const share = moreMenuItems({ ...menu, stealth: true }).find((item) => item.id === 'share')
-    expect(share?.value).toBe('Off')
   })
 })
 

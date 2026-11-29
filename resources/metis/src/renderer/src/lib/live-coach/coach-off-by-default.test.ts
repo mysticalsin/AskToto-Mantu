@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { COACH_EDGE_QUIET, isCoachEdgeLive } from '@shared/coach-edge'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
@@ -122,7 +123,7 @@ describe('the coach is OFF by default', () => {
     expect(orgReads).toBe(0)
   })
 
-  it('the overlay publishes nothing to the edge window while the coach has never been on', async () => {
+  it('the overlay publishes the quiet panel, not a live view, while the switch stays off', async () => {
     const coach = { state: { status: 'off' }, enabled: false } as unknown as LiveCoachApi
     const m = mountComponent(CoachEdgePublisher, {
       coach,
@@ -133,7 +134,9 @@ describe('the coach is OFF by default', () => {
     })
     mounted = m as unknown as Mounted<Record<string, never>>
     await m.settle()
-    expect(coachEdge.publish).not.toHaveBeenCalled()
+    expect(coachEdge.publish).toHaveBeenCalledTimes(1)
+    expect(coachEdge.publish).toHaveBeenCalledWith(COACH_EDGE_QUIET)
+    expect(isCoachEdgeLive(COACH_EDGE_QUIET)).toBe(false)
     expect(coachEdge.onAct).not.toHaveBeenCalled()
     expect(api.briefGet).not.toHaveBeenCalled()
   })

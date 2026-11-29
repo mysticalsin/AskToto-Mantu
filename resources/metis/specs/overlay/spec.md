@@ -59,7 +59,8 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 - **OVERLAY-FR-16**: The app MUST register these default global shortcuts, rebindable in Settings: show/hide
   `CmdOrCtrl+\`, ask `CmdOrCtrl+Shift+Return`, new `CmdOrCtrl+Shift+R`, Listen `CmdOrCtrl+Shift+L`, command
   `CmdOrCtrl+Shift+M`, capture `CmdOrCtrl+Shift+S`, fact-check `CmdOrCtrl+Shift+F`, Home `Control+Command+A`
-  (macOS) / `Alt+Shift+H` (Windows), move `CmdOrCtrl+Alt+Arrows` (macOS) / `Alt+Shift+Arrows` (Windows).
+  (macOS) / `Alt+Shift+H` (Windows), move `CmdOrCtrl+Alt+Arrows` (macOS) / `Alt+Shift+Arrows` (Windows and Linux,
+  where Ctrl+Alt+Arrow is already reserved).
 - **OVERLAY-FR-17**: A shortcut that is unsafe (a bare key, a navigation key, a lone modifier), a duplicate, or held
   by another app MUST NOT be registered, and MUST be reported to the user in the overlay and Settings.
 - **OVERLAY-FR-18**: The show/hide shortcut MUST hide a visible overlay, and reveal a hidden or parked one with the
@@ -78,6 +79,11 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 - **OVERLAY-FR-23**: Home MUST be one ordinary (not always-on-top) window opened from the Home shortcut or the tray;
   every entry point opens or focuses the same window, it opens on the pointer's display and it does not open before
   onboarding is done.
+- **OVERLAY-FR-24**: Opening the right-edge dock MUST slide its drawer in from the right on transform only, from
+  `translate3d(18px, 0, 0)` to `translate3d(0, 0, 0)` over 320ms. Reduced motion MUST skip that transition. The dock
+  remains the Ask, Capture, and transcript panel.
+- **OVERLAY-FR-26**: The live coach card sits on the right side, lower, and MUST appear only when a cue is visible or the consent question is asking. It MUST show at most one recommendation. When the engine has a cue, the card MUST label it ACT NOW, CONSIDER, or REMEMBER by the cue kind already stored (no new model call), then the recommendation, why it appeared, and the suggested question if one exists. Skip MUST dismiss it. The card MUST NOT take focus on its own. With no cue, the coach card MUST NOT be shown. Absent Spotlight or news MUST omit that block and MUST NOT invent a case study. The saved Live coach switch MUST stay off.
+- **OVERLAY-FR-25**: The pre-meeting recap is its own card stuck to the top right. The live coach is its own card stuck lower on the right. Neither is a chip beside the top bar, and neither is a full-height empty column. Each card MUST enter on transform only, from `translate3d(100%, 0, 0)` to rest, in 180 ms, with no scale and no bounce. It MUST NOT take focus. Reduced motion MUST fade it and MUST NOT slide it. The top bar stays top center. Overlay placement is not set to the right edge.
 
 ## Acceptance criteria
 
@@ -102,6 +108,10 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | OVERLAY-AC-17 | Overlay visible, layout Bar | User presses the show/hide shortcut twice | It hides, then reveals with the ask input focused | by hand |
 | OVERLAY-AC-18 | Top-center Hide or Island | User presses a move shortcut | The overlay does not move | by hand |
 | OVERLAY-AC-19 | Onboarding not done | Home shortcut is pressed | Home does not open | test `resources/metis/src/main/features/home/home-runtime.test.ts` |
+| OVERLAY-AC-20 | Linux | Default move shortcuts are read | They are Alt+Shift+Arrows, not Ctrl+Alt+Arrows | test `resources/metis/src/shared/ipc.test.ts` |
+| OVERLAY-AC-21 | No cue, and a cue | The right-edge window renders | No quiet card. The recap slot is at the top. The coach slot is lower and only with a cue. Entry is translate from the right, 180 ms, no bounce. Reduced motion fades. Nothing takes focus | test `resources/metis/src/renderer/src/components/live-coach/CoachQuietSlide.test.tsx` |
+| OVERLAY-AC-22 | Right-edge dock stylesheet | The open drawer rule is read | Transform moves from 18px right to 0 in 320ms; reduced motion skips it | test `resources/metis/src/renderer/src/components/RightEdgeSidecar.slide.test.ts` |
+| OVERLAY-AC-23 | A stored cue, or none | The coach card renders | One recommendation uses ACT NOW, CONSIDER, or REMEMBER from its kind, plus why and the question if any. The edge window does not show that card until a cue is visible. No invented Spotlight or news | test `resources/metis/src/renderer/src/coach/CoachEdge.test.tsx` |
 
 ## Out of scope
 
@@ -119,3 +129,8 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-27 | Linux move defaults avoid the reserved Ctrl+Alt+Arrow workspace chords (OVERLAY-AC-20) | — |
+| 2026-11-27 | Quiet coach sentence stays on the right edge while the switch stays off (OVERLAY-FR-25) | — |
+| 2026-11-27 | Right-edge drawer slide restored (OVERLAY-FR-24, OVERLAY-AC-22) | — |
+| 2026-11-27 | Coach card shows one stored cue, or the quiet sentence (OVERLAY-FR-26, OVERLAY-AC-23) | — |
+| 2026-11-27 | Recap card at the top right, coach card lower on the right only when a cue shows (OVERLAY-FR-25, OVERLAY-FR-26) | — |
