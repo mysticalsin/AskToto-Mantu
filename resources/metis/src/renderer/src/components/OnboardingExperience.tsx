@@ -1,7 +1,6 @@
 /**
- * Métis onboarding as an EXPERIENCE: the exclusive narrative tour from hero to Ready. Its deliberate
- * constraints (real checks, the guarded Act 2 demo, Ready as the only finish, the skip control after the
- * permissions step) are recorded in docs/design/ONBOARDING-FLOW.md ("Component notes").
+ * Métis onboarding as an EXPERIENCE: the exclusive narrative tour from hero to Ready.
+ * Real checks, the guarded demo, and Ready as the only finish. See docs/design/ONBOARDING-FLOW.md.
  */
 import { useCallback, useEffect, useRef, useState, Suspense, useLayoutEffect } from 'react'
 import {
@@ -40,9 +39,8 @@ import { AiConnectCard } from './AiConnectCard'
 import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
 import { SETUP_ROW_CLASS, SetupFooter, SetupFrame, SetupRows, SetupStatusLine } from './OnboardingSetupFrame'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
-// Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
-// children remain lazy inside the demo scene.
 import { OnboardingDemoScene } from './OnboardingDemoScene'
+import { OnboardingCoachShowcase } from './onboarding/OnboardingCoachShowcase'
 import { OnboardingAppearance } from './OnboardingAppearance'
 import { OnboardingPersonaCard } from './OnboardingPersonaCard'
 import { OnboardingWindowControls } from './OnboardingWindowControls'
@@ -61,6 +59,7 @@ import {
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
+  sceneBeforeReveal,
   screenAfterLadyNext,
   showsOperatorNameField,
   type OnboardingScene
@@ -162,10 +161,7 @@ export interface OnboardingExperienceProps {
   /** Ready's OPTIONAL "Add your own AI provider" link (never a gate) — opens Settings' AI tab. Omitted
    *  in contexts with no Settings surface to open (the link itself does not render without it). */
   onOpenAiSettings?: () => void
-  /** Act 3's AI-readiness row (providerReady/provider) and screen-context opt-out toggle (screenAsk)
-   *  read straight from the live settings snapshot — the same one OnboardingV2 already threads to the
-   *  legacy provider step. Optional so a caller that only wants the narrative shell (or an older test)
-   *  keeps compiling; both rows fall back to an honest "still checking" / no-toggle state without it. */
+  /** Live settings for the setup rows. Optional: without it those rows stay "still checking". */
   settings?: PublicSettings
   /** Required to flip `screenAsk` from the opt-out toggle. Same function OnboardingV2 already calls to
    *  persist `mode`/`recordingConsent` out of this component. */
@@ -193,17 +189,13 @@ const PROBLEM_STORY: string[] = [
   '…and the moment passes.'
 ]
 
-// 'license' is deliberately NOT in GUIDED_SCENES. It only appears after personalize when
-// settings.licenseGateEnabled is true. Dots track the guided acts Example walks:
-// problem, reveal, coach, appearance, setup, personalize, interview. See onboarding-flow.ts.
+// License is not a guided dot. It appears only when the gate is on. See onboarding-flow.ts.
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
 const GUIDED_SCENES: Scene[] = ['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview']
 
-// Lives in its own reserved-height row above the scene content (see the render below) rather than an
-// absolute overlay — an overlay collided with scene headings that sit close to the top on taller scenes
-// (e.g. "Your setup"'s 6 rows push the h2 up into where an absolutely-positioned dot row would sit).
+// Reserved-height row, not an overlay: an overlay collided with headings on taller scenes.
 function ActProgress({ scene }: { scene: Scene }): JSX.Element | null {
   const idx = GUIDED_SCENES.indexOf(scene)
   if (idx < 0) return null
@@ -745,8 +737,12 @@ export function OnboardingExperience({
     const timeout = setTimeout(() => {
       if (current) setSetupAccessFailOpen(true)
     }, ASR_SETUP_FAIL_OPEN_MS)
-    void window.toto
-      .speechPackState()
+    // A missing or throwing speechPackState must fail open. A bare call unmounts the tour.
+    void Promise.resolve().then(() => {
+      const read = window.toto?.speechPackState
+      if (typeof read !== 'function') throw new Error('speech pack bridge missing')
+      return read()
+    })
       .then(async (snapshot) => {
         if (!current) return
         const packageMode = packageModeFromStateSnapshot(snapshot)
@@ -977,9 +973,7 @@ export function OnboardingExperience({
   const setAccess = (perms: Parameters<typeof accessRowStatus>[0]): void =>
     setRows((rs) => rs.map((r) => (r.key === 'access' ? { ...r, ...accessRowStatus(perms) } : r)))
 
-  // Act 6 (Ready, MQA-283): this is now the narrative's actual finish — invoked from the Ready scene's
-  // CTA, not personalize's Start (which now only advances to license/appearance, see sceneAfterPersonalize).
-  // Returns a promise so ActReady can keep the durable save and window replacement in one retry-safe flow.
+  // Ready is the finish. The promise lets ActReady retry the durable save and the window swap together.
   const silenceOnboarding = (): void => {
     lockOnboardingAudio()
     haltAllOnboardingAudio()
@@ -1040,7 +1034,11 @@ export function OnboardingExperience({
     <>
       {scene === 'hero' && <OnboardingHeroVideo videoRef={heroVideoRef} />}
       <div
-        className="onboard-root relative z-10 flex h-full w-full select-none flex-col items-center overflow-hidden px-10 text-center"
+        className={
+          'onboard-root relative z-10 flex h-full w-full select-none flex-col items-center ' +
+          'overflow-hidden px-10 text-center' +
+          (scene === 'coach' ? ' onboard-root--coach' : '')
+        }
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
@@ -1135,6 +1133,7 @@ export function OnboardingExperience({
               <OnboardingDemoScene
                 mode={mode}
                 onSetMode={pickMode}
+                onBack={() => setScene(sceneBeforeReveal())}
                 onContinue={() => {
                   playHero()
                   setScene(sceneAfterReveal())
@@ -1153,6 +1152,7 @@ export function OnboardingExperience({
               }}
             />
           )}
+          {scene === 'coach' && <OnboardingCoachShowcase />}
 
           {scene === 'setup' && (
             <SetupFrame key="setup">

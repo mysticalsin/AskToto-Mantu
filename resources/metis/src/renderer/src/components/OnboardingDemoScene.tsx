@@ -39,7 +39,9 @@ import {
 import { cursorPositionAt, type Point } from '../lib/synthetic-cursor'
 import { setOnboardingDemoActive } from '../lib/onboarding-demo-guard'
 import { ModeRecapView, modeRecapSections } from './ModeRecap'
+import { OnboardingDemoFooter } from './OnboardingDemoFooter'
 import { OnboardingDemoPreviewBoundary } from './OnboardingDemoPreviewBoundary'
+import { demoPartIndex } from '../lib/onboarding-demo-footer'
 import {
   advanceDemoBeat,
   createDemoPlaybackClock,
@@ -50,6 +52,7 @@ import {
   previousDemoBeat,
   readDemoEnvironment,
   replayDemoBeat,
+  runDemoPrevious,
   runOptionalDemoMedia,
   watchDemoEnvironment,
   type DemoBeatModel,
@@ -91,14 +94,8 @@ const DEMO_BEAT_MODEL: DemoBeatModel = {
   afterNext: demoPlaybackAfterNext
 }
 
-/** The same real demo, with one clock owner and explicit user-controlled pacing. Pause/
- * Replay/Previous/Next all resolve through lib/onboarding-demo-controls.ts's pure
- * orchestrator (unit-tested there); this hook only wires it to the DemoPlaybackClock and
- * the DOM (cursor position, chip click) that the orchestrator itself cannot own. */
-function clampDemoPart(part: number): number {
-  if (!Number.isFinite(part) || part <= 0) return 0
-  return part >= 3 ? 3 : Math.floor(part)
-}
+/** One clock owner. Replay, Previous, and Next go through onboarding-demo-controls.
+ * The bottom strip is onboarding-demo-footer. This hook only wires the clock and the DOM. */
 
 function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>, initialPart = 0) {
   const [motion] = useState(() =>
@@ -111,7 +108,7 @@ function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>, initialPart = 0) {
   )
   const [orchestrator, setOrchestrator] = useState<DemoOrchestratorState>(() => ({
     ...initialDemoOrchestratorState(),
-    beat: clampDemoPart(initialPart)
+    beat: demoPartIndex(initialPart)
   }))
   const [localMs, setLocalMs] = useState(0)
   const [phase, setPhase] = useState<DemoPlaybackPhase>('paused')
@@ -272,12 +269,15 @@ export function OnboardingDemoScene({
   onSetMode,
   onContinue,
   onPlayVideo: playOptionalVideo,
+  onBack,
   part = 0
 }: {
   mode: string
   onSetMode: (mode: BuiltinMode) => void
   onContinue: () => void
   onPlayVideo?: () => void
+  /** Leaves the demo. Part 1's Previous uses this when a scene sits behind the demo. */
+  onBack?: () => void
   /** Starting part, 0–3. Production leaves this unset. */
   part?: number
 }): JSX.Element {
@@ -286,6 +286,7 @@ export function OnboardingDemoScene({
     useDemoPlayback(wrapRef, part)
   const statusId = useId()
   const previewId = useId()
+  const canLeaveShowcase = onBack != null
   // Keep the optional media attempt synchronous and navigation-independent.
   const onPlayVideo = (): void => runOptionalDemoMedia(playOptionalVideo)
   const frame = demoFrameAt(elapsedMs)
@@ -384,7 +385,11 @@ export function OnboardingDemoScene({
         {/* Illustrative only: the real Bar and QuickActions run with no-op handlers, so the whole preview is
       inert (no focus, no pointer, hidden from assistive tech). Playback and Continue stay outside it.
       React 18 does not know `inert`; a blank string renders the boolean attribute. */}
-        <div id={previewId} className="demo-preview w-full max-w-[880px]" {...({ inert: '' } as Record<string, string>)}>
+        <div
+          id={previewId}
+          className="demo-preview w-full max-w-[880px]"
+          {...({ inert: '' } as Record<string, string>)}
+        >
           <OnboardingDemoPreviewBoundary key={`${beat}:${replayKey}`}>
             {!frame.meetingEnded ? (
               <div ref={wrapRef} className="relative w-full max-w-[880px]">
@@ -431,38 +436,25 @@ export function OnboardingDemoScene({
       </div>
 
       <div className="flex w-full shrink-0 flex-col items-center gap-3">
-        <div
-          role="group"
-          aria-label="Demo playback"
-          data-onboard-footer="scenario"
-          className="flex max-w-[880px] flex-wrap items-center justify-center gap-2"
-        >
-          {/* OB-FOOT shared by all four parts */}
-          <button
-            type="button"
-            className="onboard-cta no-drag focus-ring"
-            disabled={beat === 0}
-            aria-controls={previewId}
-            onClick={previous}
-          >
-            Previous
-          </button>
-          <button type="button" className="onboard-cta no-drag focus-ring" aria-controls={previewId} onClick={replay}>
-            Replay the step
-          </button>
-          <button
-            type="button"
-            aria-describedby={statusId}
-            onClick={() => {
-              onPlayVideo?.()
-              if (demoNextLeavesTour(beat)) onContinue()
-              else advance()
-            }}
-            className="onboard-cta no-drag focus-ring"
-          >
-            Next
-          </button>
-        </div>
+        {/* OB-FOOT shared by all four parts */}
+        <OnboardingDemoFooter
+          part={beat}
+          canLeaveShowcase={canLeaveShowcase}
+          previewId={previewId}
+          describedBy={statusId}
+          onPrevious={() =>
+            runDemoPrevious(beat, canLeaveShowcase, {
+              leaveShowcase: () => onBack?.(),
+              previousBeat: previous
+            })
+          }
+          onReplay={replay}
+          onNext={() => {
+            onPlayVideo?.()
+            if (demoNextLeavesTour(beat)) onContinue()
+            else advance()
+          }}
+        />
       </div>
     </div>
   )
