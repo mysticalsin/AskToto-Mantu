@@ -165,3 +165,30 @@ export function gateOverlaySender<E extends SenderEventLike>(
   }
   deps.assertMainWindow(event)
 }
+
+export type BrainReaderDenial = 'frame' | 'main'
+
+/** Intelligence top frame is allowed. Every other sender falls through to the main-window gate. */
+export function brainReaderDenial(input: {
+  intelligence: boolean
+  frame: { parent: unknown } | null | undefined
+}): BrainReaderDenial | null {
+  if (!input.intelligence) return 'main'
+  if (!input.frame || input.frame.parent !== null) return 'frame'
+  return null
+}
+
+export type DecoderSenderDenial = 'sender' | 'frame'
+
+/** The import decoder is its own top frame at the expected URL, or the invoke is refused. */
+export function decoderSenderDenial(input: {
+  decoderReady: boolean
+  sameSender: boolean
+  frame: { parent: unknown; url: string } | null | undefined
+  expectedUrl: string
+}): DecoderSenderDenial | null {
+  if (!input.decoderReady || !input.sameSender) return 'sender'
+  const frame = input.frame
+  if (!frame || frame.parent !== null || !input.expectedUrl || frame.url !== input.expectedUrl) return 'frame'
+  return null
+}

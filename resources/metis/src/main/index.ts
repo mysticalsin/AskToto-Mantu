@@ -832,7 +832,7 @@ import {
   type ImportJob,
   type ImportSpeakerAttempt
 } from './import-jobs'
-import { isMainWindowDenial, mainWindowSenderDenial } from './ipc/sender-auth'
+import { brainReaderDenial, decoderSenderDenial, isMainWindowDenial, mainWindowSenderDenial } from './ipc/sender-auth'
 import {
   runImportedRecap as runImportedRecapJob,
   importedTranscriptText as formatImportedTranscriptText
@@ -1701,12 +1701,9 @@ function denyIfLimited(bucket: SecurityLimitBucket): boolean {
  *  top frame; that preload exposes nothing beyond these (see src/preload/intelligence.ts). Every other
  *  privileged write stays main-window-only via assertMainWindow. */
 function assertBrainReader(event: Electron.IpcMainInvokeEvent): void {
-  const frame = event.senderFrame
-  if (isIntelligenceSender(event.sender)) {
-    if (!frame || frame.parent !== null) throw new Error('IPC denied: not main frame')
-    return
-  }
-  assertMainWindow(event)
+  const denial = brainReaderDenial({ intelligence: isIntelligenceSender(event.sender), frame: event.senderFrame })
+  if (denial === 'frame') throw new Error('IPC denied: not main frame')
+  if (denial === 'main') assertMainWindow(event)
 }
 
 const importJobView = importJobsSnapshotIpc.createImportJobView(() => importJobs?.list() ?? [])
@@ -1733,13 +1730,16 @@ function publishImportJob(job: ImportJob): void {
 }
 
 function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
-  if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) {
-    throw new Error('IPC denied: sender is not the import decoder')
-  }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) {
-    throw new Error('IPC denied: import decoder is not its expected main frame')
-  }
+  const ready = !!decoderWin && !decoderWin.isDestroyed()
+  // The pure helper is the decision; this wrapper only throws the existing denial text.
+  const denial = decoderSenderDenial({
+    decoderReady: ready,
+    sameSender: ready && !!decoderWin && event.sender === decoderWin.webContents,
+    frame: event.senderFrame,
+    expectedUrl: decoderExpectedUrl
+  })
+  if (denial === 'sender') throw new Error('IPC denied: sender is not the import decoder')
+  else if (denial === 'frame') throw new Error('IPC denied: import decoder is not its expected main frame')
 }
 
 // Non-throwing twin of assertDecoderSender, for use inside ipcMain.on listeners. A synchronous throw in an
