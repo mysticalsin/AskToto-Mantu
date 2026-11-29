@@ -47,7 +47,7 @@ describe('bounded meeting speech codec', () => {
   it('keeps the same bytes when the codec yields between records', async () => {
     const speech = line.speech
     if (!speech) throw new Error('fixture speech')
-    const lines = [
+    const lines: TranscriptLine[] = [
       line,
       {
         ...line,
