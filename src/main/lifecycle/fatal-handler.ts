@@ -107,5 +107,9 @@ function readOperatorUrl(
 ): string | null | undefined {
   if (typeof given === 'function') return given()
   if (given !== undefined) return given
-  return resolveOperatorBaseUrl(getSettings())
+  try {
+    return resolveOperatorBaseUrl(getSettings())
+  } catch {
+    return undefined
+  }
 }

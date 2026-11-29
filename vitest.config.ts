@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'path'
 import electronViteConfig from './electron.vite.config'
 import { createHermeticSandbox, hermeticEnv } from './scripts/hermetic/sandbox-env.mjs'
+import { timingReporters } from './scripts/ci/timing-reporters.mjs'
 
 // W0-HERMETIC / MQA-348 — every test worker gets a fresh, empty home directory. Production code derives
 // real user locations from the home directory (detectOneDrive → ~/Library/CloudStorage/OneDrive-*, then
@@ -41,14 +42,20 @@ const hermeticHomeEnv = hermeticEnv(sandbox, {
 // reporters replaces Vitest's defaults, so retain readable output and GitHub annotations alongside JSON.
 // With no destination this object is empty, leaving local reporter behavior exactly as Vitest configures it.
 const ciRootReportPath = process.env.METIS_CI_ROOT_REPORT?.trim()
+const ciTimingReporters = timingReporters('root')
 const ciRootReporterOptions = ciRootReportPath
   ? {
-      reporters: process.env.GITHUB_ACTIONS
-        ? ['default', 'json', 'github-actions']
-        : ['default', 'json'],
+      reporters: [
+        ...(process.env.GITHUB_ACTIONS
+          ? ['default', 'json', 'github-actions']
+          : ['default', 'json']),
+        ...ciTimingReporters
+      ],
       outputFile: { json: ciRootReportPath }
     }
-  : {}
+  : ciTimingReporters.length > 0
+    ? { reporters: ['default', ...ciTimingReporters] }
+    : {}
 
 // A `#!/usr/bin/env node` shebang is valid in a file Node's own loader reads directly, but esbuild's
 // transform (which Vitest runs on served modules) PRESERVES it, and Vitest then evaluates the

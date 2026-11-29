@@ -73,7 +73,8 @@ verify official archive checksums and preserve the receipt. Do not replace the s
 | Purpose | Command |
 |---|---|
 | Type-check everything | `npm run typecheck` |
-| All tests (desktop + proxy + operator + mode-skills lock) | `npm test` |
+| Desktop, proxy, meeting-bot and the mode-skills lock | `npm test` |
+| That chain plus the Operator suite | `npm run test:all` |
 | One test file | `npx vitest run path/to/file.test.ts` |
 | Dev app | `npm run dev` |
 | Production bundle (no installer) | `npm run build` |
