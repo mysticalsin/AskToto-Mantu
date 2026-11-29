@@ -402,7 +402,7 @@ export async function byteLengthRange(text: string, start: number, end: number):
       size += Buffer.byteLength(from === 0 && to === piece.length ? piece : piece.slice(from, to), 'utf8')
     }
     if (origin >= end) break
-    if (index % 32 === 31) await yieldNow()
+    if (index % 4 === 3) await yieldNow()
   }
   return size
 }
@@ -680,9 +680,11 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
   let size = 0
   for (let index = 0; index < pieces.length; index++) {
     size += Buffer.byteLength(pieces[index])
-    if (index % 8 === 7) await yieldNow()
+    await yieldNow()
   }
+  await yieldNow()
   const data = Buffer.allocUnsafe(size)
+  await yieldNow()
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
