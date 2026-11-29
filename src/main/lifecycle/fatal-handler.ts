@@ -92,13 +92,14 @@ export function createFatalHandler(deps: {
 async function crashCount(given: number | (() => number | Promise<number>) | undefined): Promise<number> {
   if (typeof given === 'function') return given()
   if (typeof given === 'number') return given
+  if (typeof app?.getPath !== 'function') return 1
   return countCrashLogs(app.getPath('userData'))
 }
 
 function readAppVersion(given: string | (() => string) | undefined): string {
   if (typeof given === 'function') return given()
   if (typeof given === 'string') return given
-  return app.getVersion()
+  return typeof app?.getVersion === 'function' ? app.getVersion() : 'app'
 }
 
 function readOperatorUrl(
