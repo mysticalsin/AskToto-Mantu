@@ -33,7 +33,10 @@ class FakeHud {
   isVisible = () => this.visible
   hide = () => void (this.visible = false)
   setAlwaysOnTop = vi.fn()
-  destroy = vi.fn()
+  destroyed = false
+  destroy = (): void => {
+    this.destroyed = true
+  }
   setIgnoreMouseEvents = vi.fn()
   setFocusable = vi.fn()
   setContentProtection = vi.fn()
@@ -110,6 +113,7 @@ describe('dictation HUD placement', () => {
   })
 
   it('is born hidden at the bottom centre of the display under the pointer, on macOS and Windows', () => {
+    vi.stubEnv('METIS_PERF_IDLE_HUD_OFF', '1')
     const expectBorn = (platform: NodeJS.Platform): void => {
       made.length = 0
       createDictationHudWindow({
@@ -127,9 +131,11 @@ describe('dictation HUD placement', () => {
     }
     expectBorn('darwin')
     expectBorn('win32')
+    vi.unstubAllEnvs()
   })
 
   it('stays hidden when the screen cannot be read, then show places it before revealing it', () => {
+    vi.stubEnv('METIS_PERF_IDLE_HUD_OFF', '1')
     fakeScreen.getCursorScreenPoint = () => {
       throw new Error('no display')
     }
@@ -146,10 +152,11 @@ describe('dictation HUD placement', () => {
     expect(w.bounds).toMatchObject(expected)
     expect(w.events.indexOf('bounds')).toBeLessThan(w.events.indexOf('workspaces'))
     expect(w.events.indexOf('workspaces')).toBeLessThan(w.events.indexOf('show'))
+    vi.unstubAllEnvs()
   })
 
   it('keeps the click-through, always-on-top and content-protected setup', () => {
-    make().prepare()
+    make().show()
     const w = made[0]!
     expect(w.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
     expect(w.setContentProtection).toHaveBeenCalledWith(true)
@@ -192,11 +199,13 @@ describe('dictation HUD stays on one display (F11)', () => {
     }
     expect(shown.bounds).toEqual(expected)
     expect(shown.events.indexOf('show')).toBeLessThan(shown.events.lastIndexOf('bounds'))
-    shown.events = []
     hud.hide()
+    expect(shown.destroyed).toBe(true)
     hud.show()
-    expect(shown.bounds).toEqual(expected)
-    expect(shown.events.indexOf('show')).toBeLessThan(shown.events.lastIndexOf('bounds'))
+    const again = made[made.length - 1]!
+    expect(again).not.toBe(shown)
+    expect(again.bounds).toEqual(expected)
+    expect(again.events.indexOf('show')).toBeLessThan(again.events.lastIndexOf('bounds'))
   })
 
   it('follows a display unplug while it is visible, ending on a remaining display', () => {
@@ -214,7 +223,7 @@ describe('dictation HUD stays on one display (F11)', () => {
 
   it('removes its screen listeners on dispose', () => {
     const hud = make()
-    hud.prepare()
+    hud.show()
     expect(fakeScreen.listenerCount('display-removed')).toBe(1)
     hud.dispose()
     for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) {

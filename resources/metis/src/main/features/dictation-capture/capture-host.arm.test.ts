@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DictationHudCommand } from '@shared/dictation-hud'
+import type { DictationStatus } from '@shared/dictation-status'
 import { createDictationCaptureHost, type HudPort } from './capture-host'
+
+const status = (state: DictationStatus['state']): DictationStatus => ({
+  revision: 1,
+  state,
+  message: null,
+  enabled: true,
+  shortcut: 'running'
+})
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
@@ -17,11 +26,12 @@ function setup(
   const warm = vi.fn()
   const failed = vi.fn()
   const sent: DictationHudCommand[] = []
+  const calls: string[] = []
   const hud: HudPort = {
     ready: () => over.ready ?? true,
     send: (command) => void sent.push(command),
-    show: () => undefined,
-    hide: () => undefined,
+    show: () => void calls.push('show'),
+    hide: () => void calls.push('hide'),
     onEvent: () => () => undefined,
     dispose: () => undefined
   }
@@ -36,7 +46,7 @@ function setup(
     warm
   })
   host.attach({ capturing: vi.fn(), failed, transcript: vi.fn(), nothing: vi.fn(), abandon: vi.fn() })
-  return { host, sent, warm, sink: { failed } }
+  return { host, sent, warm, calls, sink: { failed } }
 }
 
 describe('early arm of the capture host', () => {
@@ -74,10 +84,23 @@ describe('early arm of the capture host', () => {
     expect(t.host.armed?.()).toBe(false)
   })
 
-  it('never arms before the HUD page has loaded (a command would only queue)', () => {
+  it('arms while the page is still loading so the first key creates the hidden HUD', () => {
     const t = setup({ ready: false })
     t.host.arm?.()
-    expect(t.sent).toEqual([])
+    expect(t.sent).toEqual([{ type: 'arm' }])
+    expect(t.host.armed?.()).toBe(true)
+    expect(t.warm).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps that hidden HUD through the key-down idle, and hides it once the arm is cancelled', () => {
+    const t = setup({ ready: false })
+    t.host.arm?.()
+    t.host.show(status('idle'))
+    expect(t.calls).not.toContain('hide')
+    t.host.disarm?.()
+    expect(t.calls).toContain('hide')
+    t.host.show(status('idle'))
+    expect(t.calls.at(-1)).toBe('hide')
   })
 
   it('never arms while a turn holds the host', async () => {
