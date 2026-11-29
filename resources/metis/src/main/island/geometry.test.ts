@@ -840,7 +840,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     )
     expect(exit).toMatch(/parkAfterExclusiveOnboarding/)
     expect(exit).toMatch(/applyOverlayAlwaysOnTop/)
-    expect(exit).toMatch(/setAlwaysOnTop\(true, 'screen-saver'\)/)
+    expect(exit).toMatch(/setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('overlay'\)\.relativeLevel/)
     expect(exit).not.toMatch(/width: BAR_WIDTH, height: BAR_HEIGHT/)
     expect(exit).not.toMatch(/currentWidth = BAR_WIDTH/)
     expect(index).toMatch(/shouldIgnoreResizeWhilePeekResting/)

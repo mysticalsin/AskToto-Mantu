@@ -10,6 +10,7 @@
  */
 import { BrowserWindow } from 'electron'
 import type { Rect } from '@shared/screen-marks'
+import { windowPolicy } from '@shared/window-layering'
 import { MarkViewListSchema, SCREEN_MARKS_IPC, type MarkView } from '@shared/screen-marks'
 import type { AnnotationWindowHandle } from '../features/screen-marks/annotation-windows'
 import { devToolsEnabled } from '../dev-env'
@@ -48,7 +49,7 @@ export function createAnnotationWindow(opts: AnnotationWindowOptions): Annotatio
       webSecurity: true
     }
   })
-  win.setAlwaysOnTop(true, 'screen-saver')
+  win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('annotation').relativeLevel ?? 0)
   win.setIgnoreMouseEvents(true)
   win.setFocusable(false)
   win.setContentProtection(true)
