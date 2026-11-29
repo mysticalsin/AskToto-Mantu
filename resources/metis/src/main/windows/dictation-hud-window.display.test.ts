@@ -3,6 +3,7 @@ import { prefFromDisplay, type DisplayRect } from '@shared/display-target'
 import { createDisplayTarget } from '../display-target'
 import { BUILT_IN, FOLD, TOP, FakeScreen, type FakeDisplay } from '../display-target-fake-screen.test'
 import { HUD_BOTTOM_MARGIN, HUD_WINDOW_SIZE } from '../features/dictation-capture/hud-geometry'
+import { windowPolicy } from '@shared/window-layering'
 
 const hoisted = vi.hoisted(() => ({ made: [] as unknown[], hiddenScale: 1 }))
 const made = hoisted.made as FakeHud[]
@@ -107,7 +108,7 @@ describe('dictation HUD placement', () => {
     const w = made[0]!
     expect(w.setIgnoreMouseEvents).toHaveBeenCalledWith(true)
     expect(w.setContentProtection).toHaveBeenCalledWith(true)
-    expect(w.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver')
+    expect(w.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver', windowPolicy('dictation-hud').relativeLevel)
     expect(w.setFocusable).toHaveBeenCalledWith(false)
   })
 })

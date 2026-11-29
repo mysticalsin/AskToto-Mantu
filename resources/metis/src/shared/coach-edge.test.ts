@@ -77,8 +77,10 @@ describe('coach display edge', () => {
     expect(fitted.y + fitted.height).toBeLessThanOrEqual(short.y + short.height)
   })
 
-  it('keeps the hover grace and the first open long enough to read', () => {
-    expect(COACH_HOVER_GRACE_MS).toBeGreaterThanOrEqual(300)
+  it('keeps the hover grace at 400ms and the first open long enough to read', () => {
+    expect(COACH_HOVER_GRACE_MS).toBe(400)
+    expect(399 >= COACH_HOVER_GRACE_MS).toBe(false)
+    expect(400 >= COACH_HOVER_GRACE_MS).toBe(true)
     expect(COACH_FIRST_OPEN_MS).toBeGreaterThanOrEqual(3000)
   })
 
