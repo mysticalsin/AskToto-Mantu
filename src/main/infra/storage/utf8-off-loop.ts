@@ -7,14 +7,21 @@ const CHUNK = 8_192
 const TURN_BUDGET_MS = 8
 let turnStartedAt = 0
 
+let resumedAt = 0
+
 /** Yields inside a short check-phase burst, then returns to timers and I/O. */
 export function yieldForTurn(): Promise<void> {
   const now = performance.now()
+  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && resumedAt !== 0 && now - resumedAt >= 8)
+    console.log('sync-turn', (now - resumedAt).toFixed(2), new Error().stack?.split('\n').slice(2, 5).join(' << '))
+  const resume = (): void => {
+    resumedAt = performance.now()
+  }
   if (turnStartedAt === 0 || now - turnStartedAt >= TURN_BUDGET_MS) {
     turnStartedAt = now
-    return new Promise((resolve) => setTimeout(resolve, 0))
+    return new Promise((resolve) => setTimeout(() => { resume(); resolve() }, 0))
   }
-  return new Promise((resolve) => setImmediate(resolve))
+  return new Promise((resolve) => setImmediate(() => { resume(); resolve() }))
 }
 
 function yieldNow(): Promise<void> {
@@ -669,7 +676,10 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
     size += Buffer.byteLength(pieces[index])
     if (index % 8 === 7) await yieldNow()
   }
+  const allocAt = performance.now()
   const data = Buffer.allocUnsafe(size)
+  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && performance.now() - allocAt >= 5)
+    console.log('span-alloc', (performance.now() - allocAt).toFixed(2), size)
   let offset = 0
   for (let index = 0; index < pieces.length; index++) {
     const piece = pieces[index]
@@ -691,6 +701,8 @@ async function bufferFromPieces(pieces: readonly string[]): Promise<Buffer> {
 /** Same bytes as `Buffer.from(content, 'utf8')`. A long meeting returns between slices. */
 export async function utf8Buffer(content: string): Promise<Buffer> {
   const pieces = flatPieces(content)
+  if (process.env.METIS_SPEECH_BUDGET_CHILD === '1' && !pieces && content.length > CHUNK)
+    console.log('no-pieces', content.length)
   if (pieces) return bufferFromPieces(pieces)
   if (content.length <= CHUNK) return Buffer.from(content, 'utf8')
   const parts: Buffer[] = []
