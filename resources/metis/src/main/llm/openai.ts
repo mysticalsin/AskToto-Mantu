@@ -8,14 +8,6 @@ import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
 const cacheUnsupported = new Set<string>()
 
-export function resetOpenAICacheSupportForTests(): void {
-  cacheUnsupported.clear()
-}
-
-export function markOpenAICacheUnsupportedForTests(endpoint: string): void {
-  cacheUnsupported.add(endpoint)
-}
-
 function cacheEndpointKey(opts: StreamOptions): string {
   return `${opts.providerId}::${opts.baseURL || 'api.openai.com'}`
 }
