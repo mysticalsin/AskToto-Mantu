@@ -7,9 +7,20 @@
  * The environment value is now only a hint that is VALIDATED: it must be `<drive>:\Windows` (the only layout
  * Windows installs to), `SystemRoot`, `windir` and `SystemDrive` must not contradict each other, and anything else
  * (another folder, a UNC or device path, a relative path, traversal, NUL) yields the fixed `C:\Windows`.
- * Pure and Electron-free so it is testable on any host.
+ * Pure and Electron-free so it is testable on any host. `windowsUnderRoot` is the one builder for a pinned
+ * tool path (`System32\\cmd.exe` and the rest); callers must not read `SystemRoot` on their own.
  */
+import { userInfo } from 'node:os'
+
 export const WINDOWS_SYSTEM_ROOT_FALLBACK = 'C:\\Windows'
+
+function hostOsHomedir(): string | undefined {
+  try {
+    return userInfo().homedir
+  } catch {
+    return undefined
+  }
+}
 
 const STANDARD_ROOT = /^[A-Za-z]:\\Windows$/i
 const DRIVE = /^[A-Za-z]:$/
@@ -106,4 +117,19 @@ export function resolveWindowsSystemRoot(env: Readonly<Record<string, string | u
     }
   }
   return first
+}
+
+/**
+ * A file under the validated Windows directory. `parts` are literal segments (`['System32', 'cmd.exe']`).
+ * An empty list is the directory itself. Pinned Windows tools build their path here so a planted
+ * `SystemRoot` cannot redirect them. The loader-reported directory wins when it is present.
+ */
+export function windowsUnderRoot(
+  parts: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  osHomedir: string | undefined = hostOsHomedir(),
+  loadedModules: readonly string[] = hostLoadedModules()
+): string {
+  const root = resolveWindowsSystemRootForHost(env, osHomedir, loadedModules)
+  return parts.length === 0 ? root : `${root}\\${parts.join('\\')}`
 }

@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { readModuleSource } from '../test-helpers/module-source'
 import { app } from 'electron'
 
 vi.mock('electron')
@@ -37,7 +38,12 @@ import {
 const graph = {
   nodes: [
     { id: 'bnp_note', label: 'BNP Paribas RFP', file_type: 'document', source_file: '/notes/2026-06-01_bnp.md' },
-    { id: 'owens_note', label: 'Owens-Corning extension', file_type: 'document', source_file: '/notes/2026-06-02_owens.md' },
+    {
+      id: 'owens_note',
+      label: 'Owens-Corning extension',
+      file_type: 'document',
+      source_file: '/notes/2026-06-02_owens.md'
+    },
     { id: 'tony', label: 'Metis Maintainers', file_type: 'concept', source_file: '/notes/2026-06-01_bnp.md' },
     { id: 'cyber', label: 'Mantu cybersecurity team', file_type: 'concept', source_file: '/notes/2026-06-02_owens.md' },
     { id: 'lonely', label: 'Unrelated topic', file_type: 'concept', source_file: '/notes/2026-06-09_other.md' }
@@ -183,7 +189,6 @@ describe('pickBackend — an explicit engine pick never falls through to another
   })
 })
 
-
 // MQA-170 — "purge the CLEARTEXT graph" has to clear everything Metis's runner wrote under
 // userData/graph, not just the two filenames the app itself names. resources/graphify_runner.py chdirs
 // INTO that directory so graphify's own graphify-out/manifest.json lands there, and that manifest keys
@@ -243,5 +248,13 @@ describe('purgeGraphArtifacts — the whole graph directory Metis owns (MQA-170)
     seedBuiltGraph()
     expect(purgeGraphArtifacts()).toBe(true)
     expect(purgeGraphArtifacts()).toBe(false)
+  })
+})
+
+describe('where.exe pin', () => {
+  it('builds the Windows locator from the validated Windows directory, not a raw SystemRoot', () => {
+    const src = readModuleSource(__dirname, './graphify').text
+    expect(src).toContain("windowsUnderRoot(['System32', 'where.exe'])")
+    expect(src).not.toContain("process.env.SystemRoot || 'C:\\\\Windows'")
   })
 })

@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { timingReporterConfig } from '../../scripts/ci/timing-reporters.mjs'
 
 // W0-HERMETIC — consistency only, not a closed hazard here: this suite doesn't import
 // src/main/transcripts.ts or src/main/brain/store.ts (see plan-work/prep/HERMETIC-TESTS.md §4.1), so it
@@ -39,6 +40,7 @@ export default defineConfig({
     root: dirname(fileURLToPath(import.meta.url)),
     environment: 'node',
     env: hermeticHomeEnv,
-    include: ['*.contract.test.ts']
+    include: ['*.contract.test.ts'],
+    ...timingReporterConfig('operator-scripts')
   }
 })

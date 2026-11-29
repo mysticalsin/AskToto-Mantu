@@ -82,6 +82,8 @@ There is no active separate-app submission target. These sources do not use the 
 - Cross-platform Electron bug → `src/main/**`, `src/renderer/**`, `src/shared/**`.
 - Draft autosave integration coverage → `scripts/qa/draft-autosave-receipt.test.ts`, relocated from
   `src/main/draft-autosave-receipt.test.ts` because it exercises the backend, IPC, preload and renderer.
+- Packaged process-tree sampling → `scripts/qa/process-tree-sampler.mjs`, called by
+  `scripts/qa/measure-packaged.mjs`. The per-kind counter that only the retired acceptance suite used is gone.
 - Saved meetings → `src/main/transcripts.ts` owns writes/encryption and draft lifecycle;
   `src/main/features/meetings/transcript-format.ts` owns the pure display projection;
   `src/main/features/meetings/meeting-document.ts` owns frontmatter and recap-section boundaries;

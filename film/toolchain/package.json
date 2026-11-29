@@ -4,5 +4,9 @@
   "description": "Pinned BRAG/Hyperframes render toolchain for the Métis launch film (M2-0212)",
   "dependencies": {
     "hyperframes": "0.8.79"
+  },
+  "overrides": {
+    "sharp": "0.35.5",
+    "source-map-js": "1.2.2"
   }
 }

@@ -25,7 +25,6 @@ import {
   readFileSync,
   existsSync,
   writeFileSync,
-  readdirSync,
   createReadStream,
   statSync,
   renameSync,

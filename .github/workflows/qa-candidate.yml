@@ -73,6 +73,8 @@ defaults:
     shell: bash
 
 env:
+  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
   # full unless a dispatch asks for lean; a pull request self-test has no inputs and is always full.
   METIS_CANDIDATE_PROFILE: ${{ inputs.profile || 'full' }}
 

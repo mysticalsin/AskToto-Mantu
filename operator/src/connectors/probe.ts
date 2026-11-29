@@ -113,7 +113,10 @@ export function isUnsafeProbeHost(hostname: string): boolean {
   // A trailing dot is a valid FQDN root-label separator that new URL() preserves verbatim
   // ("localhost." stays "localhost."), so every check below must run against the dot-stripped form or
   // it silently misses "https://localhost./x", "https://metadata.google.internal./x", and the like.
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  const host = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '')
   if (host === 'localhost' || host === 'metadata.google.internal' || host === '169.254.169.254') return true
   if (host.endsWith('.local') || host.endsWith('.internal')) return true
   const v4 = parseIPv4(host)
@@ -139,7 +142,10 @@ export function safeProbeUrl(raw: string): SafeUrlCheck {
     return { ok: false, error: { code: 'scheme', message: 'Only https is allowed for a connection test.' } }
   }
   if (isUnsafeProbeHost(url.hostname)) {
-    return { ok: false, error: { code: 'blocked-host', message: 'This host cannot be reached from a connection test.' } }
+    return {
+      ok: false,
+      error: { code: 'blocked-host', message: 'This host cannot be reached from a connection test.' }
+    }
   }
   return { ok: true, url }
 }
@@ -151,7 +157,7 @@ function buildVars(entry: ConnectorCatalogEntry, input: ProbeInput): Record<stri
   for (const field of entry.fields) {
     if (field.key === 'credential') continue
     const raw = input.config[field.key]
-    vars[field.key] = typeof raw === 'string' && raw ? raw : field.default ?? ''
+    vars[field.key] = typeof raw === 'string' && raw ? raw : (field.default ?? '')
   }
   return vars
 }
@@ -239,7 +245,12 @@ export interface FetchOutcome {
  *  (with `readCapped`, `PROBE_TIMEOUT_MS`) so any other outbound call the Worker makes to a connector's
  *  own infrastructure - `oauth.ts`'s token-endpoint exchange, task 6.10b/oauth - shares the exact same
  *  SSRF guard, timeout, and body cap this probe uses, rather than a second hand-rolled fetch wrapper. */
-export async function boundedFetch(fetchImpl: typeof fetch, url: string, init: RequestInit, deadlineAt: number): Promise<FetchOutcome> {
+export async function boundedFetch(
+  fetchImpl: typeof fetch,
+  url: string,
+  init: RequestInit,
+  deadlineAt: number
+): Promise<FetchOutcome> {
   const remaining = deadlineAt - Date.now()
   if (remaining <= 0) return { res: null, timedOut: true, networkError: false }
   const controller = new AbortController()
@@ -329,7 +340,11 @@ const TIMEOUT_RESULT_MESSAGE = 'Timed out after 10 seconds.'
 
 // ── REST probe ───────────────────────────────────────────────────────────────────────────────────────
 
-function buildRestHeaders(entry: ConnectorCatalogEntry, input: ProbeInput, spec: RestProbeSpec): Record<string, string> {
+function buildRestHeaders(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  spec: RestProbeSpec
+): Record<string, string> {
   const headers: Record<string, string> = { accept: 'application/json', ...(spec.headers ?? {}) }
   if (entry.auth === 'bearer') {
     if (input.credential) headers.authorization = `Bearer ${input.credential}`
@@ -345,7 +360,13 @@ function buildRestHeaders(entry: ConnectorCatalogEntry, input: ProbeInput, spec:
   return headers
 }
 
-async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, input: ProbeInput, deps: ProbeDeps, startedAt: number): Promise<ProbeResult> {
+async function probeRest(
+  entry: ConnectorCatalogEntry,
+  spec: RestProbeSpec,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
   // One deadline for the whole attempt (headers + body), computed once - see `withDeadline`'s doc comment.
   const deadlineAt = startedAt + PROBE_TIMEOUT_MS
   const vars = buildVars(entry, input)
@@ -367,14 +388,36 @@ async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, inpu
     headers['content-type'] = 'application/json'
   }
 
-  const { res, timedOut, networkError } = await boundedFetch(deps.fetch, check.url.toString(), { method: spec.method, headers, body }, deadlineAt)
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    { method: spec.method, headers, body },
+    deadlineAt
+  )
   const latencyMs = Date.now() - startedAt
-  if (timedOut) return { ok: false, latencyMs, summary: 'The connection attempt timed out.', error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (timedOut)
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
   if (networkError || !res) {
-    return { ok: false, latencyMs, summary: 'The connection attempt failed.', error: { code: 'network', message: 'Network error reaching the provider.' } }
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt failed.',
+      error: { code: 'network', message: 'Network error reaching the provider.' }
+    }
   }
   if (res.status >= 300 && res.status < 400) {
-    return { ok: false, status: res.status, latencyMs, summary: 'The provider returned a redirect.', error: { code: 'redirect', message: 'Redirects are not followed.' } }
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider returned a redirect.',
+      error: { code: 'redirect', message: 'Redirects are not followed.' }
+    }
   }
 
   const bodyRead = await readCapped(res, deadlineAt)
@@ -412,12 +455,136 @@ async function probeRest(entry: ConnectorCatalogEntry, spec: RestProbeSpec, inpu
     if (value !== spec.successCheck.equals) {
       const errorField = parsed && typeof parsed === 'object' ? getByPath(parsed, 'error') : undefined
       const message = typeof errorField === 'string' ? errorField : 'The provider rejected the credential.'
-      return { ok: false, status: res.status, latencyMs, summary: 'The provider rejected the credential.', error: { code: 'rejected', message: redactUpstreamText(message) } }
+      return {
+        ok: false,
+        status: res.status,
+        latencyMs,
+        summary: 'The provider rejected the credential.',
+        error: { code: 'rejected', message: redactUpstreamText(message) }
+      }
     }
   }
 
   const summary = buildSummary(entry, spec, parsed, res.status)
   return { ok: true, status: res.status, latencyMs, summary }
+}
+
+/** Odoo puts the user id on `result.uid`. `false`, `0`, and a missing id are failed logins, not sessions. */
+function odooSessionUid(parsed: unknown): number | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const record = parsed as Record<string, unknown>
+  const result = record.result
+  const candidate = result && typeof result === 'object' ? (result as Record<string, unknown>).uid : record.uid
+  return typeof candidate === 'number' && Number.isInteger(candidate) && candidate > 0 ? candidate : undefined
+}
+
+async function probeOdoo(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
+  const deadlineAt = startedAt + PROBE_TIMEOUT_MS
+  const baseUrl = (input.config.baseUrl ?? '').trim().replace(/\/$/, '')
+  const db = (input.config.db ?? '').trim()
+  const login = (input.config.login ?? '').trim()
+  const password = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (!baseUrl || !db || !login || !password) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      summary: 'Odoo needs a server URL, database, login, and password.',
+      error: { code: 'missing-credentials', message: 'Server URL, database, login, and password are required.' }
+    }
+  }
+
+  const check = safeProbeUrl(`${baseUrl}/web/session/authenticate`)
+  if (!check.ok || !check.url) {
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: { db, login, password } })
+    },
+    deadlineAt
+  )
+  const latencyMs = Date.now() - startedAt
+  if (timedOut)
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
+  if (networkError || !res) {
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt failed.',
+      error: { code: 'network', message: 'Network error reaching the provider.' }
+    }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider returned a redirect.',
+      error: { code: 'redirect', message: 'Redirects are not followed.' }
+    }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    const bodyRead = await readCapped(res, deadlineAt)
+    if (bodyRead.timedOut) {
+      return {
+        ok: false,
+        status: res.status,
+        latencyMs: Date.now() - startedAt,
+        summary: 'The connection attempt timed out.',
+        error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+      }
+    }
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: `The provider responded with status ${res.status}.`,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
+  }
+
+  const bodyRead = await readCapped(res, deadlineAt)
+  if (bodyRead.timedOut) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs: Date.now() - startedAt,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
+  }
+  let parsed: unknown = null
+  try {
+    parsed = bodyRead.text ? JSON.parse(bodyRead.text) : null
+  } catch {
+    parsed = null
+  }
+  const uid = odooSessionUid(parsed)
+  if (uid === undefined) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider rejected the credential.',
+      error: { code: 'rejected', message: 'Odoo authenticate did not return a uid.' }
+    }
+  }
+  return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} as uid ${uid}.` }
 }
 
 function buildSummary(entry: ConnectorCatalogEntry, spec: RestProbeSpec, parsed: unknown, status: number): string {
@@ -501,21 +668,45 @@ async function mcpCall(
     deadlineAt
   )
   if (timedOut) return { ok: false, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
-  if (networkError || !res) return { ok: false, error: { code: 'network', message: 'Network error reaching the server.' } }
-  if (res.status >= 300 && res.status < 400) return { ok: false, status: res.status, error: { code: 'redirect', message: 'Redirects are not followed.' } }
+  if (networkError || !res)
+    return { ok: false, error: { code: 'network', message: 'Network error reaching the server.' } }
+  if (res.status >= 300 && res.status < 400)
+    return { ok: false, status: res.status, error: { code: 'redirect', message: 'Redirects are not followed.' } }
   const sessionId = res.headers.get('mcp-session-id') || undefined
   if (!expectBody) return { ok: res.status < 300, status: res.status, sessionId }
   if (res.status >= 400) {
     const bodyRead = await readCapped(res, deadlineAt)
-    if (bodyRead.timedOut) return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
-    return { ok: false, status: res.status, sessionId, error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` } }
+    if (bodyRead.timedOut)
+      return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+    return {
+      ok: false,
+      status: res.status,
+      sessionId,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
   }
   const bodyRead = await readCapped(res, deadlineAt)
-  if (bodyRead.timedOut) return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
+  if (bodyRead.timedOut)
+    return { ok: false, status: res.status, sessionId, error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE } }
   const messages = parseMcpBody(bodyRead.text, res.headers.get('content-type'))
   const message = messages.find((m) => m.id === payload.id) ?? messages[0]
-  if (!message) return { ok: false, status: res.status, sessionId, error: { code: 'bad-body', message: 'The server did not return a usable response.' } }
-  if (message.error) return { ok: false, status: res.status, sessionId, error: { code: 'rpc-error', message: redactUpstreamText(message.error.message || 'The server rejected the request.') } }
+  if (!message)
+    return {
+      ok: false,
+      status: res.status,
+      sessionId,
+      error: { code: 'bad-body', message: 'The server did not return a usable response.' }
+    }
+  if (message.error)
+    return {
+      ok: false,
+      status: res.status,
+      sessionId,
+      error: {
+        code: 'rpc-error',
+        message: redactUpstreamText(message.error.message || 'The server rejected the request.')
+      }
+    }
   return { ok: true, status: res.status, sessionId, message }
 }
 
@@ -527,7 +718,12 @@ function toolWriteHeuristic(name: string, annotations: Record<string, unknown> |
   return WRITE_NAME_RE.test(name)
 }
 
-async function probeMcp(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps, startedAt: number): Promise<ProbeResult> {
+async function probeMcp(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
   // One deadline for the entire handshake (both protocol-version attempts, the notification, and
   // tools/list) - a fresh 10 s per call would let the sequence take up to 40 s in the worst case.
   const deadlineAt = startedAt + PROBE_TIMEOUT_MS
@@ -556,19 +752,47 @@ async function probeMcp(entry: ConnectorCatalogEntry, input: ProbeInput, deps: P
   }
   const latencyMs = Date.now() - startedAt
   if (!init.ok) {
-    return { ok: false, status: init.status, latencyMs, summary: 'Could not complete the MCP handshake.', error: init.error }
+    return {
+      ok: false,
+      status: init.status,
+      latencyMs,
+      summary: 'Could not complete the MCP handshake.',
+      error: init.error
+    }
   }
 
   const sessionHeaders = init.sessionId ? { ...authHeaders, 'mcp-session-id': init.sessionId } : authHeaders
 
-  await mcpCall(deps, url, sessionHeaders, { jsonrpc: '2.0', method: 'notifications/initialized', params: {} }, false, deadlineAt)
+  await mcpCall(
+    deps,
+    url,
+    sessionHeaders,
+    { jsonrpc: '2.0', method: 'notifications/initialized', params: {} },
+    false,
+    deadlineAt
+  )
 
-  const listed = await mcpCall(deps, url, sessionHeaders, { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, true, deadlineAt)
+  const listed = await mcpCall(
+    deps,
+    url,
+    sessionHeaders,
+    { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    true,
+    deadlineAt
+  )
   if (!listed.ok) {
-    return { ok: false, status: listed.status ?? init.status, latencyMs, summary: 'Reached the server but could not list its tools.', error: listed.error }
+    return {
+      ok: false,
+      status: listed.status ?? init.status,
+      latencyMs,
+      summary: 'Reached the server but could not list its tools.',
+      error: listed.error
+    }
   }
 
-  const rawTools = Array.isArray(listed.message?.result?.tools) ? (listed.message!.result!.tools as Record<string, unknown>[]) : []
+  const rawTools = Array.isArray(listed.message?.result?.tools)
+    ? (listed.message!.result!.tools as Record<string, unknown>[])
+    : []
   const tools: ProbeToolInfo[] = rawTools
     .filter((t) => typeof t.name === 'string')
     .map((t) => ({
@@ -607,13 +831,227 @@ function scrubCredential(result: ProbeResult, credential: string): ProbeResult {
     ...result,
     summary: scrub(result.summary),
     error: result.error ? { ...result.error, message: scrub(result.error.message) } : undefined,
-    tools: result.tools?.map((t) => ({ ...t, name: scrub(t.name), description: t.description !== undefined ? scrub(t.description) : undefined }))
+    tools: result.tools?.map((t) => ({
+      ...t,
+      name: scrub(t.name),
+      description: t.description !== undefined ? scrub(t.description) : undefined
+    }))
   }
+}
+
+function slackWorkspace(parsed: unknown): string | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const record = parsed as Record<string, unknown>
+  if (record.ok !== true) return undefined
+  const team = record.team
+  return typeof team === 'string' && team.trim() ? team.trim() : undefined
+}
+
+async function probeSlack(
+  entry: ConnectorCatalogEntry,
+  spec: RestProbeSpec,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
+  const deadlineAt = startedAt + PROBE_TIMEOUT_MS
+  const token = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (!token) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      summary: 'Slack needs a bot token.',
+      error: { code: 'missing-credentials', message: 'A bot token is required.' }
+    }
+  }
+  const check = safeProbeUrl(spec.url)
+  if (!check.ok || !check.url) {
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    {
+      method: 'POST',
+      headers: { accept: 'application/json', authorization: `Bearer ${token}` }
+    },
+    deadlineAt
+  )
+  const latencyMs = Date.now() - startedAt
+  if (timedOut)
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
+  if (networkError || !res) {
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt failed.',
+      error: { code: 'network', message: 'Network error reaching the provider.' }
+    }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider returned a redirect.',
+      error: { code: 'redirect', message: 'Redirects are not followed.' }
+    }
+  }
+  const bodyRead = await readCapped(res, deadlineAt)
+  if (bodyRead.timedOut) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs: Date.now() - startedAt,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: `The provider responded with status ${res.status}.`,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
+  }
+  let parsed: unknown = null
+  try {
+    parsed = bodyRead.text ? JSON.parse(bodyRead.text) : null
+  } catch {
+    parsed = null
+  }
+  const team = slackWorkspace(parsed)
+  if (!team) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider rejected the credential.',
+      error: { code: 'rejected', message: 'Slack auth.test did not return a workspace.' }
+    }
+  }
+  return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} workspace ${team}` }
+}
+
+function gitlabUsername(parsed: unknown): string | undefined {
+  if (!parsed || typeof parsed !== 'object') return undefined
+  const username = (parsed as Record<string, unknown>).username
+  return typeof username === 'string' && username.trim() ? username.trim() : undefined
+}
+
+async function probeGitlab(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  deps: ProbeDeps,
+  startedAt: number
+): Promise<ProbeResult> {
+  const deadlineAt = startedAt + PROBE_TIMEOUT_MS
+  const token = typeof input.credential === 'string' ? input.credential.trim() : ''
+  const configured = (input.config.baseUrl ?? '').trim().replace(/\/$/, '')
+  const fallback =
+    entry.fields
+      .find((field) => field.key === 'baseUrl')
+      ?.default?.trim()
+      .replace(/\/$/, '') ?? ''
+  const baseUrl = configured || fallback
+  if (!token || !baseUrl) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - startedAt,
+      summary: 'GitLab needs a server URL and a personal access token.',
+      error: { code: 'missing-credentials', message: 'A server URL and a personal access token are required.' }
+    }
+  }
+  const check = safeProbeUrl(`${baseUrl}/api/v4/user`)
+  if (!check.ok || !check.url) {
+    return { ok: false, latencyMs: Date.now() - startedAt, summary: check.error!.message, error: check.error }
+  }
+  const { res, timedOut, networkError } = await boundedFetch(
+    deps.fetch,
+    check.url.toString(),
+    {
+      method: 'GET',
+      headers: { accept: 'application/json', 'PRIVATE-TOKEN': token }
+    },
+    deadlineAt
+  )
+  const latencyMs = Date.now() - startedAt
+  if (timedOut)
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
+  if (networkError || !res) {
+    return {
+      ok: false,
+      latencyMs,
+      summary: 'The connection attempt failed.',
+      error: { code: 'network', message: 'Network error reaching the provider.' }
+    }
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider returned a redirect.',
+      error: { code: 'redirect', message: 'Redirects are not followed.' }
+    }
+  }
+  const bodyRead = await readCapped(res, deadlineAt)
+  if (bodyRead.timedOut) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs: Date.now() - startedAt,
+      summary: 'The connection attempt timed out.',
+      error: { code: 'timeout', message: TIMEOUT_RESULT_MESSAGE }
+    }
+  }
+  if (res.status < 200 || res.status >= 300) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: `The provider responded with status ${res.status}.`,
+      error: { code: 'bad-status', message: redactUpstreamText(bodyRead.text) || `HTTP ${res.status}` }
+    }
+  }
+  let parsed: unknown = null
+  try {
+    parsed = bodyRead.text ? JSON.parse(bodyRead.text) : null
+  } catch {
+    parsed = null
+  }
+  const username = gitlabUsername(parsed)
+  if (!username) {
+    return {
+      ok: false,
+      status: res.status,
+      latencyMs,
+      summary: 'The provider rejected the credential.',
+      error: { code: 'rejected', message: 'GitLab did not return a username.' }
+    }
+  }
+  return { ok: true, status: res.status, latencyMs, summary: `Reached ${entry.label} as ${username}` }
 }
 
 // ── entry point ──────────────────────────────────────────────────────────────────────────────────────
 
-export async function probeConnection(entry: ConnectorCatalogEntry, input: ProbeInput, deps: ProbeDeps): Promise<ProbeResult> {
+export async function probeConnection(
+  entry: ConnectorCatalogEntry,
+  input: ProbeInput,
+  deps: ProbeDeps
+): Promise<ProbeResult> {
   const startedAt = Date.now()
   if (!entry.probe) {
     return {
@@ -623,6 +1061,46 @@ export async function probeConnection(entry: ConnectorCatalogEntry, input: Probe
       error: { code: 'no-probe', message: 'No probe available for this kind yet.' }
     }
   }
-  const result = entry.probe.kind === 'mcp' ? await probeMcp(entry, input, deps, startedAt) : await probeRest(entry, entry.probe, input, deps, startedAt)
+  // Odoo is not the generic REST probe: missing url/db/login/password fails closed, and HTTP 200
+  // without a uid is a failed login. The catalog spec only records the endpoint.
+  // GitHub's hosted MCP server is the same Streamable HTTP bearer transport, but a missing PAT must
+  // not open a handshake. Success stays inside probeMcp, which requires a real tools/list result.
+  const githubToken = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (entry.kind === 'github' && !githubToken) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      summary: 'GitHub needs a personal access token.',
+      error: { code: 'missing-credentials', message: 'A personal access token is required.' }
+    }
+  }
+  const slackToken = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (entry.kind === 'slack' && !slackToken) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      summary: 'Slack needs a bot token.',
+      error: { code: 'missing-credentials', message: 'A bot token is required.' }
+    }
+  }
+  const gitlabToken = typeof input.credential === 'string' ? input.credential.trim() : ''
+  if (entry.kind === 'gitlab' && !gitlabToken) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      summary: 'GitLab needs a personal access token.',
+      error: { code: 'missing-credentials', message: 'A personal access token is required.' }
+    }
+  }
+  const result =
+    entry.kind === 'odoo'
+      ? await probeOdoo(entry, input, deps, startedAt)
+      : entry.kind === 'slack' && entry.probe.kind === 'rest'
+        ? await probeSlack(entry, entry.probe, input, deps, startedAt)
+        : entry.kind === 'gitlab' && entry.probe.kind === 'rest'
+          ? await probeGitlab(entry, input, deps, startedAt)
+          : entry.probe.kind === 'mcp'
+            ? await probeMcp(entry, input, deps, startedAt)
+            : await probeRest(entry, entry.probe, input, deps, startedAt)
   return scrubCredential(result, input.credential)
 }
