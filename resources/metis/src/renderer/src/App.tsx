@@ -1056,7 +1056,7 @@ export function App(): JSX.Element {
     ]
   )
 
-  // Recap fires after the drain. Coaching follows the classified mode and is a second ask.
+  // Recap fires after the drain. A worker crash is that Stop. Coaching is a second ask.
   const liveTitle = (): string => defaultMeetingTitle(listen.lines, meetingRunMode())
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   const generateColdCallCoaching = useCallback(() => {
@@ -1074,6 +1074,11 @@ export function App(): JSX.Element {
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
+    if (listen.crashed && meetingSessionRef.current.phase === 'live') {
+      advanceMeetingSession(meetingSessionRef, 'stop')
+      setView('review')
+      setCollapsed(false)
+    }
     const action = drainAction(meetingSessionRef.current) // 'save': Review was left mid-drain, no recap
     advanceMeetingSession(meetingSessionRef, 'drained')
     if (action === 'none') return
@@ -1096,18 +1101,13 @@ export function App(): JSX.Element {
     if (!canSummarize) {
       setRecapSkipped(true)
       ask.clear()
-      // No recap means no recap-time auto-save fires — persist the transcript NOW (empty recap) so a
-      // keyless "Done" never discards the meeting. Through the LIVE saver, because this session is still
-      // on screen: the leave-path saver reports nothing, which left "Disregard" with no path to delete, so
-      // it silently kept a meeting the user threw away. Idempotent via savedRef (which the live saver pins),
-      // so the later leave-Review rescue won't double-save. (Matches the onboarding promise that
-      // transcripts are saved either way.)
+      // No recap: save now through the live saver so a keyless Done keeps the meeting. Idempotent via
+      // savedRef; the leave-path saver cannot delete what Disregard throws away.
       void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
       return
     }
-    // M2-0430: the transcript is saved the moment the drain completes, BEFORE the recap is requested, so
-    // History shows the meeting without waiting on a model. The same live saver as the keyless branch pins
-    // savedPath, which turns the recap's terminal write in the auto-save effect into an update of this file.
+    // M2-0430: save when the drain completes, before the recap, so History does not wait on a model.
+    // The same live saver pins savedPath; the later recap write updates that file.
     void saveLiveMeetingNowRef.current?.(listen.lines, meetingStartRef.current, '')?.then(markSaved)
     setRecapSkipped(false)
     // Prefer mode:'summary' (base tier, local-eligible) when Métis Local should win; 'recap' is think tier, out of
@@ -1142,7 +1142,7 @@ export function App(): JSX.Element {
     if (cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle())))
       generateColdCallCoaching()
   }, [
-    listen.listening,
+    listen.listening, listen.crashed,
     listen.text,
     listen.lines,
     ask.run,
@@ -1435,14 +1435,18 @@ export function App(): JSX.Element {
     const recapSnapshot = ask.cancel()
     suggest.cancel()
     const owner = meetingStartRef.current
-    const persistsOnExit = discardedMeetingRef.current !== String(owner) && (wasListening || view === 'review')
+    const ownerKey = String(owner)
+    const unsavedOutsideReview =
+      !wasListening && view !== 'review' && listen.lines.length > 0 &&
+      savedRef.current !== ownerKey && discardedMeetingRef.current !== ownerKey
+    const persistsOnExit = discardedMeetingRef.current !== ownerKey &&
+      (wasListening || (view === 'review' && listen.lines.length > 0) || unsavedOutsideReview)
     const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
-    // Stop's drain may still commit windows. Save after it settles, not from the click-time snapshot.
     if (persistsOnExit && !wasListening) void persistAndRetireLiveMeeting(recapSnapshot)
     liveRecapTargetRef.current = null
-    // Invalidate this meeting even when it was already stopped in Review. Monotonic ownership prevents a
-    // same-millisecond reset/restart from letting its late save publish a path or release the next lock.
-    meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
+    // Held unsaved lines keep this id so quit and the next Listen claim one save. Every other
+    // reset invalidates the meeting so a late save cannot publish onto the next lock.
+    if (!unsavedOutsideReview) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
     const resetOwner = meetingStartRef.current
     if (wasListening) {
       listen.stop(() => {
@@ -1457,15 +1461,11 @@ export function App(): JSX.Element {
     setRecapSkipped(false)
     ask.clear()
     suggest.clear()
-    followup.clear() // whatever was being reviewed is being left — a stale follow-up draft must not
-    // survive to attach itself to whatever's reviewed next (see followup's own declaration comment).
-    if (!wasListening) listen.clear()
+    followup.clear()
+    if (!wasListening && !unsavedOutsideReview) listen.clear()
     memory.newThread()
     copilotHistoryRef.current = []
     pendingUserRef.current = null
-    // Clearing the local refs above is only half of "New chat": the Dust provider's conversation lives
-    // server-side (main/llm/dust.ts) and used to survive this reset, silently carrying the old thread
-    // into the next question. Best-effort — a failed IPC just leaves the old behavior.
     void window.toto.resetAskContext().catch(() => {})
     setInput('')
     setCaptureError(null)
