@@ -17,10 +17,16 @@ describe('local model supply-chain and runtime proof contract', () => {
   it('pins every Qwen build-time URL and TTFT fallback URL to the reviewed immutable revision', () => {
     for (const script of [assetSource, source]) {
       expect(script).not.toContain('/resolve/main/')
-      const qwenUrls = script.match(/https:\/\/huggingface\.co\/unsloth\/Qwen3\.5-0\.8B-GGUF\/resolve\/[^'\s]+/g) ?? []
-      expect(qwenUrls).toHaveLength(2)
-      expect(qwenUrls.every((url) => url.includes(`/resolve/${MODEL_REVISION}/`))).toBe(true)
     }
+    const assetUrls =
+      assetSource.match(/https:\/\/huggingface\.co\/unsloth\/Qwen3\.5-0\.8B-GGUF\/resolve\/[^'\s]+/g) ?? []
+    expect(assetUrls).toHaveLength(2)
+    expect(assetUrls.every((url) => url.includes(`/resolve/${MODEL_REVISION}/`))).toBe(true)
+    const proofUrls = source.match(/https:\/\/huggingface\.co\/unsloth\/Qwen3\.5-0\.8B-GGUF\/resolve\/[^'\s]+/g) ?? []
+    expect(proofUrls).toHaveLength(1)
+    expect(proofUrls[0]).toContain(`/resolve/${MODEL_REVISION}/`)
+    expect(source).toContain("'--no-mmproj'")
+    expect(source).not.toContain("'--mmproj'")
   })
 
   it('keeps the production proof on 32768 tokens per slot with the 128 MiB cache ceiling', () => {
@@ -30,9 +36,9 @@ describe('local model supply-chain and runtime proof contract', () => {
   })
 
   it('preserves the reviewed model hashes while changing only URL mutability', () => {
-    for (const script of [assetSource, source]) {
-      expect(script).toContain('3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5')
-      expect(script).toContain('56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453')
-    }
+    expect(assetSource).toContain('3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5')
+    expect(assetSource).toContain('56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453')
+    expect(source).toContain('3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5')
+    expect(source).not.toContain('56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453')
   })
 })

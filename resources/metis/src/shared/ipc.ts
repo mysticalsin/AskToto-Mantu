@@ -1213,14 +1213,14 @@ export const BaseSettingsSchema = z.object({
       enabled: LocalAiOffSchema,
       modelId: BundledLocalModelIdSchema,
       useFor: z
-        .object({ suggest: LocalAiOffSchema, summary: LocalAiOffSchema, vision: LocalAiOffSchema })
-        .default({ suggest: false, summary: false, vision: false }),
+        .object({ suggest: LocalAiOffSchema, summary: LocalAiOffSchema })
+        .default({ suggest: false, summary: false }),
       fallback: LocalAiOffSchema
     })
     .default({
       enabled: false,
       modelId: BUNDLED_LOCAL_MODEL_ID,
-      useFor: { suggest: false, summary: false, vision: false },
+      useFor: { suggest: false, summary: false },
       fallback: false
     }),
   // Routing is always the API. A stored 'local' or 'auto' migrates to 'api' on read and on write.
@@ -1403,7 +1403,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   localSuggestReady: z.boolean().default(false),
   /** localReady AND the user's "Summaries" use-for toggle is on. */
   localSummaryReady: z.boolean().default(false),
-  /** localReady AND the user's "Screenshots" use-for toggle is on. */
+  /** Always false. Screen asks are OCR text, so there is no local vision model to be ready. */
   localVisionReady: z.boolean().default(false),
   /** localReady AND localLlm.fallback — "local as safety net" is live: with zero cloud/CLI providers
    *  configured (or all of them down), in-scope asks and meeting indexing still run on-device. Lets
@@ -1615,7 +1615,7 @@ export const DEFAULT_SETTINGS: Settings = {
   localLlm: {
     enabled: false,
     modelId: BUNDLED_LOCAL_MODEL_ID,
-    useFor: { suggest: false, summary: false, vision: false },
+    useFor: { suggest: false, summary: false },
     fallback: false
   },
   speakerId: { enabled: true, saveVoiceprints: false },

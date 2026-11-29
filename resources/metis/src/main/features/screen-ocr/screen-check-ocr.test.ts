@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { NO_SCREEN_TEXT_MESSAGE } from '../../vision-advice'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 import { screenCheckFromOcr } from './screen-check-ocr'
 
 const FRAME = 'FRAME_PIXELS_NOT_A_MODEL_PAYLOAD'

@@ -57,7 +57,7 @@
     "src/main/cli.ts": 1649,
     "src/main/import-jobs.ts": 999,
     "src/main/index.ts": 9233,
-    "src/main/store.ts": 1327,
+    "src/main/store.ts": 1308,
     "src/main/transcripts.ts": 969,
     "src/renderer/src/App.tsx": 2381,
     "src/renderer/src/components/Bar.tsx": 941,

@@ -83,10 +83,9 @@ export const LOCAL_MODELS: readonly LocalModelEntry[] = [
     // 8 GB is the deliberate target: the best model such a machine can actually hold. It works because
     // the two costs behave differently — llama.cpp mmaps the weights (no --no-mmap in buildSpawnArgs), so
     // the 2.71 GB is page-cache the OS can reclaim under pressure rather than committed RSS, while the KV
-    // cache IS committed and is held down by the 16K window above. The 672 MB mmproj loads only when a
-    // vision surface is live — and that is TRUE only since MQA-270 (B1): llama-server loads the projector
-    // at STARTUP, not lazily, so before --no-mmproj this line was wrong and every text-only session paid
-    // 1.03 GB for it anyway. Below 8 GB nothing is loadable at all and assertRamOk says so.
+    // cache IS committed and is held down by the 16K window above. The projector file stays in the manifest
+    // so an installed copy still hashes, and llama-server is always spawned with --no-mmproj. Below 8 GB
+    // nothing is loadable at all and assertRamOk says so.
     minTotalRamGB: 8,
     gguf: {
       bytes: 2912109728,

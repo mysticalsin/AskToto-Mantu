@@ -957,7 +957,7 @@ describe('store', () => {
           onboardingDone: true,
           onboardingDoneAt: Date.now(),
           backgroundScreenContext: true,
-          localLlm: { enabled: true, useFor: { suggest: false, summary: false, vision: false } }
+          localLlm: { enabled: true, useFor: { suggest: false, summary: false } }
         }),
         'utf8'
       )
@@ -977,7 +977,7 @@ describe('store', () => {
     const legacyLocal = {
       enabled: true,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: true, summary: true, vision: true },
+      useFor: { suggest: true, summary: true },
       fallback: true
     }
 
@@ -990,7 +990,7 @@ describe('store', () => {
       const s = getSettings()
       expect(s.localLlm.enabled).toBe(false)
       expect(s.localLlm.fallback).toBe(false)
-      expect(s.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+      expect(s.localLlm.useFor).toEqual({ suggest: false, summary: false })
       expect(s.routingMode).toBe('api')
     })
 

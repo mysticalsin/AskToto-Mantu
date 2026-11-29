@@ -110,7 +110,6 @@ describe('MF-95 llama-server child environment', () => {
       {
         gguf: '/models/fixture.gguf',
         mmproj: '/models/fixture.mmproj',
-        vision: false,
         ctxSize: 512,
         parallel: 1,
         gpuLayers: 0

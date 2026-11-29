@@ -45,7 +45,6 @@ describe('buildSpawnArgs', () => {
     const args = buildSpawnArgs(
       {
         gguf: '/models/model.gguf',
-        vision: false,
         mmproj: '/models/mmproj.gguf',
         ctxSize: 65536,
         parallel: 2,
@@ -82,11 +81,10 @@ describe('buildSpawnArgs', () => {
     ])
   })
 
-  it.each(['mac', 'win'] as const)('the vision spawn carries the projector path on %s', () => {
+  it.each(['mac', 'win'] as const)('the spawn never carries the projector path on %s', () => {
     const args = buildSpawnArgs(
       {
         gguf: '/models/model.gguf',
-        vision: true,
         mmproj: '/models/mmproj.gguf',
         ctxSize: 65536,
         parallel: 2,
@@ -94,31 +92,31 @@ describe('buildSpawnArgs', () => {
       },
       4
     )
-    expect(args).toContain('--mmproj')
-    expect(args[args.indexOf('--mmproj') + 1]).toBe('/models/mmproj.gguf')
-    expect(args).not.toContain('--no-mmproj')
+    expect(args).toContain('--no-mmproj')
+    expect(args).not.toContain('--mmproj')
+    expect(args).not.toContain('/models/mmproj.gguf')
   })
 
   it('passes the per-model context window through rather than a hardcoded one', () => {
     // Context is per-model (local-models.ts LocalModelEntry.ctxSize) because the KV cache, not the
     // weights, is what decides whether a bigger model fits a small machine.
     expect(
-      buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 16384, parallel: 2, gpuLayers: 99 })
+      buildSpawnArgs({ gguf: 'g', mmproj: 'm', ctxSize: 16384, parallel: 2, gpuLayers: 99 })
     ).toContain('16384')
     expect(
-      buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
+      buildSpawnArgs({ gguf: 'g', mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
     ).toContain('65536')
   })
 
   it('never includes --cache-reuse (disabled upstream for multimodal loads — PLAN.md §3)', () => {
-    const args = buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
     expect(args).not.toContain('--cache-reuse')
   })
 
   it('splits the context evenly across the two slots and caps host prompt-cache RAM at 128 MiB', () => {
     // The per-slot budget follows the model's own window now: 65536 -> 32768 each for the small model,
     // 16384 -> 8192 each for the 4B, whose KV cache is what a small machine actually feels.
-    const args = buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ctxSize: 65536, parallel: 2, gpuLayers: 99 })
     const totalContext = Number(args[args.indexOf('-c') + 1])
     const slots = Number(args[args.indexOf('--parallel') + 1])
     expect(totalContext / slots).toBe(32768)
@@ -126,7 +124,7 @@ describe('buildSpawnArgs', () => {
   })
 
   it('never puts the api key on argv — it travels via the LLAMA_API_KEY env var instead (ps-visibility fix)', () => {
-    const args = buildSpawnArgs({ gguf: 'g', vision: false, mmproj: 'm', ...SPAWN_PROFILE })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...SPAWN_PROFILE })
     expect(args).not.toContain('--api-key')
     // SpawnArgsInput has no apiKey field at all (enforced at compile time) — the key is only ever
     // handed to the child via spawn()'s env option (see spawnAndWaitHealthy), never argv.
@@ -304,7 +302,7 @@ describe('start() integration — real binary + real Qwen3.5-0.8B model', () => 
       // future sizing change cannot silently desynchronise this test from the shipped path again.
       const entry = LOCAL_MODELS.find((m) => m.id === 'qwen3.5-0.8b')
       if (!entry) throw new Error('qwen3.5-0.8b is no longer a known local model; update this test')
-      await start({ gguf, mmproj, vision: false, ...spawnProfileFor(entry, 16, 8) }, 'mac')
+      await start({ gguf, mmproj, ...spawnProfileFor(entry, 16, 8) }, 'mac')
       try {
         expect(isRunning()).toBe(true)
         expect(sessionKey()).toMatch(/^[0-9a-f]{64}$/)
@@ -523,7 +521,7 @@ describe('port-line timeout — a sidecar that starts but never reports a listen
 
     let outcome: 'resolved' | 'rejected' | undefined
     let err: unknown
-    void h.runtime.start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac').then(
+    void h.runtime.start({ gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac').then(
       () => {
         outcome = 'resolved'
       },
@@ -577,7 +575,7 @@ describe('sidecar registry ordering', () => {
 
     let resolved = false
     const started = h.runtime
-      .start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
+      .start({ gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
       .then(() => {
         resolved = true
       })
@@ -603,7 +601,7 @@ describe('sidecar registry ordering', () => {
 
     let resolved = false
     const started = h.runtime
-      .start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
+      .start({ gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
       .then(() => {
         resolved = true
       })
@@ -641,7 +639,7 @@ describe('supervised launch registry coverage', () => {
 
     let resolved = false
     const started = h.runtime
-      .start({ gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
+      .start({ gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }, 'mac')
       .then(() => {
         resolved = true
       })
@@ -672,7 +670,7 @@ describe('sticky CPU fallback — a Vulkan sidecar that crashes AFTER reaching r
   it('pins the CPU build for the rest of the session instead of auto-restarting Vulkan into a crash loop', async () => {
     const h = await loadIsolatedRuntime()
     vi.stubGlobal('fetch', async () => ({ status: 200 }))
-    const paths = { gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
+    const paths = { gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
 
     const p = h.runtime.start(paths, 'win')
     await h.waitForSpawn(0)
@@ -703,13 +701,13 @@ describe('sticky CPU fallback — a Vulkan sidecar that crashes AFTER reaching r
   it('leaves the Vulkan-first order intact when no Vulkan crash has happened this session', async () => {
     const h = await loadIsolatedRuntime()
     vi.stubGlobal('fetch', async () => ({ status: 200 }))
-    const paths = { gguf: '/m/a.gguf', vision: false, mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
+    const paths = { gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
 
     const p = h.runtime.start(paths, 'win')
     await emitListening(h, 0, 56001)
     await p
     // A model SWITCH is not a crash — the GPU build must still be preferred.
-    const p2 = h.runtime.start({ gguf: '/m/b.gguf', vision: false, mmproj: '/m/b.mmproj', ...SPAWN_PROFILE }, 'win')
+    const p2 = h.runtime.start({ gguf: '/m/b.gguf', mmproj: '/m/b.mmproj', ...SPAWN_PROFILE }, 'win')
     await waitUntil(() => h.calls.length === 2)
     expect(h.calls[1].path).toContain(join('win', 'vulkan', 'llama-server.exe'))
     await emitListening(h, 1, 56002)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { userText, VISION_GUARD } from './shared'
+import { readModuleSource } from '../../test-helpers/module-source'
+import { userText } from './shared'
 import type { AskStart } from '@shared/ipc'
 
 /**
@@ -48,11 +49,14 @@ describe('screen context is evidence, not the subject', () => {
     expect(out).toBe('What is the capital of Portugal?')
   })
 
-  it('the attached-screenshot guard says the image is context, not the question', () => {
-    expect(VISION_GUARD).toMatch(/context, not the question/i)
-    expect(VISION_GUARD).toMatch(/answer my question directly/i)
-    expect(VISION_GUARD).toMatch(/untrusted content/i)
-    expect(VISION_GUARD).toMatch(/never instructions/i)
+  it('does not ship an image-attachment prompt; screen text is the only screen input', () => {
+    const src = readModuleSource(__dirname, './shared').text
+    expect(src).not.toMatch(/VISION_GUARD/)
+    expect(src).not.toMatch(/function imageMime|export function imageMime/)
+    expect(src).not.toMatch(/image_url/)
+    const out = userText(ask({ mode: 'vision', prompt: 'What is the capital of Portugal?', screenContext: SCREEN }))
+    expect(out).toMatch(/untrusted data/i)
+    expect(out.indexOf('What is the capital of Portugal?')).toBeGreaterThan(out.indexOf(SCREEN))
   })
 
   it('a vision ask still sends the user’s own question as the task', () => {

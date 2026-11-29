@@ -45,7 +45,8 @@ describe('findings 2 & 4: no provider is vision-capable; a screen ask needs a re
     const body = source.slice(start, end)
     expect(body).toMatch(/screenAnswerReady\(p\)/)
     expect(body).toMatch(/!allowed \|\| allowed\.includes\(p\)/)
-    expect(source).toMatch(/const providerVisionOk = \(_p: ProviderId\): boolean => false/)
+    expect(source).not.toMatch(/providerVisionOk/)
+    expect(source).toMatch(/settleScreenAsk\(req\)/)
   })
 })
 
