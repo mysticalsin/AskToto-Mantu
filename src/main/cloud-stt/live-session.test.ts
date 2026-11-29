@@ -330,18 +330,30 @@ describe('CloudSttLiveSession', () => {
           onTrackRecovered: (channel) => events.push(`recovered:${channel}`)
         })
         await expect(session.start()).resolves.toEqual({ ok: true })
-        const [you, them] = TrackingMockWs.instances
         expect(TrackingMockWs.instances).toHaveLength(2)
 
         session.updateLanguage('Spanish', null)
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+        const open = TrackingMockWs.instances.filter((ws) => ws.readyState === MockWs.OPEN)
+        expect(open).toHaveLength(2)
+        const you = open.find((ws) => {
+          const start = JSON.parse(String(ws.sent[0])) as { enable_speaker_diarization?: boolean }
+          return start.enable_speaker_diarization === false
+        })
+        const them = open.find((ws) => {
+          const start = JSON.parse(String(ws.sent[0])) as { enable_speaker_diarization?: boolean }
+          return start.enable_speaker_diarization === true
+        })
+        if (!you || !them) throw new Error('language retarget did not reopen both tracks')
+        expect(JSON.parse(String(them.sent[0])).language_hints).toContain('es')
+
         them.close()
         expect(infos).toEqual([{ channel: 'them', recovering: true }])
-        expect(TrackingMockWs.instances).toHaveLength(2)
 
         await vi.advanceTimersByTimeAsync(1_000)
 
-        expect(TrackingMockWs.instances).toHaveLength(3)
-        const reopened = TrackingMockWs.instances[2]
+        const reopened = TrackingMockWs.instances.at(-1)
+        if (!reopened) throw new Error('reconnect did not open a socket')
         const reopenedStart = JSON.parse(String(reopened.sent[0])) as {
           language_hints: string[]
           enable_speaker_diarization: boolean

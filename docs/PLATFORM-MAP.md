@@ -136,3 +136,5 @@ There is no active separate-app submission target. These sources do not use the 
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
 - Legacy native source maintenance → `native-app/App/**` (UI) or `native-app/MetisKit/**` (logic).
 - "How does it ship" → bump version + tag; CI publishes to `Metis-Releases`; clients poll `latest*.yml`.
+- Meeting-send Agree source scans → `src/test-helpers/meeting-send-agree-gate.ts`, moved out of
+  `src/main/meeting-send-consent/agree-gate.ts` so the reader is not a production module.

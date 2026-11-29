@@ -340,6 +340,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
   },
   {
+    id: 'meeting-send-consent',
+    kind: 'personal',
+    title: 'Send choices',
+    reads: 'Whether you agreed to send each meeting to a model or a tool. The choice stays on this Mac.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Kept until you erase your data.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes these choices.',
+    userDataEntries: ['meeting-send-consent.json'],
+    evidence: ['src/main/meeting-send-consent']
+  },
+  {
     id: 'custom-mcp',
     kind: 'personal',
     title: 'Custom MCP servers',

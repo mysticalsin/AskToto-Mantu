@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 
@@ -485,6 +485,8 @@ function feedHandler(
     parakeetTranscribe: transcribe,
     appleSpeechTranscribe: transcribe,
     appleSpeechLocale: () => 'en-US',
+    appleSpeechLocaleForWindow: () => 'en-US',
+    noteAppleSpeechTranscript: () => undefined,
     getSettings: () => ({ asrLanguage: 'auto' }),
     captureLiveSpeakerKey: api.captureLiveSpeakerKey,
     labelThemAudio: api.labelThemAudio,
@@ -544,7 +546,17 @@ function saveHandler(
     },
     recordLiveSpeakerSave: api.recordLiveSpeakerSave,
     backfillSpeakerNames: options.backfillSpeakerNames ?? vi.fn(async () => ({ ok: true, named: 0 })),
-    warnSpeakerFailure: vi.fn()
+    warnSpeakerFailure: vi.fn(),
+    // The save now asks for Agree before brain ingest. These tests cover the receipt stages, so the
+    // sandbox treats the meeting as already agreed and keeps the ingest path that the assertions follow.
+    ensureMeetingSendConsentFile: vi.fn(),
+    aliasMeetingSend: vi.fn(async () => undefined),
+    meetingSendAgreed: () => true,
+    meetingSendDeclined: () => false,
+    noteIngestWaiting: vi.fn(),
+    join,
+    basename,
+    app: { getPath: () => '/userData' }
   })
   return handler
 }
@@ -1377,6 +1389,7 @@ describe('exact import attempt integration', () => {
       resolveLocalSpeechPackPolicy: () => 'offered',
       getAdminLocalSpeechPackPolicy: () => null,
       runImportedRecap: noop,
+      meetingSendAgreed: () => true,
       mainLog: { warn: noop, error: noop }
     })()
     expect(captured).toBeDefined()

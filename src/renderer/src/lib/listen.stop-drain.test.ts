@@ -22,7 +22,6 @@ import {
 import type { ScreenDiagnosis } from '@shared/screen-permission'
 import type { MeetingMicCaptureRevoked } from '@shared/ipc'
 import {
-  CLOUD_LANGUAGE_NEXT_START_MSG,
   ON_DEVICE_FALLBACK_NOTE,
   cloudSpeechStartMessage,
   cloudTrackLostMessage,
@@ -2440,21 +2439,24 @@ describe('useListen Stop flush ownership', () => {
     expect(render('parakeet').capturing).toBe(true)
   })
 
-  it('applies a mid-meeting language change to a live cloud session and says when it lands', async () => {
+  it('applies a mid-meeting language change to a live cloud session without waiting for the next Listen', async () => {
     let api = render('cloud')
     await api.start('mic', 'fast', 'cloud', 'English', 123)
     await settle()
     api = render('cloud')
     expect(api).toMatchObject({ capturing: true, ready: true })
-    const before = api.recognizerStatus
 
     await api.setLanguage('French')
     await settle()
 
     expect(window.toto.cloudSttUpdateLang).toHaveBeenCalledWith('French', null, 'listen:1')
     api = render('cloud')
-    expect(api.error).toBe(CLOUD_LANGUAGE_NEXT_START_MSG)
-    expect(api.recognizerStatus).toEqual(before)
+    expect(api.error).toBeNull()
+    expect(api.recognizerStatus).toMatchObject({
+      languageMode: 'explicit',
+      language: 'French',
+      requestedLanguage: 'French'
+    })
   })
 
   it('marks a dropped cloud track per side, then clears only its own note when main reconnects it', async () => {

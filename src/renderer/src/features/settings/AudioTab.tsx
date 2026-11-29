@@ -511,7 +511,7 @@ export function AudioTab({
             aria-label="Spoken language"
             className={'w-full ' + ctl}
           >
-            <option value="auto">Auto · detect per phrase</option>
+            <option value="auto">Auto · follow the conversation</option>
             {LANGUAGE_OPTIONS.map((l) => (
               <option key={l} value={l}>
                 {l}

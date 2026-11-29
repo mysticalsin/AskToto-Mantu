@@ -21,6 +21,7 @@ import { ipcModuleSource } from '../../scripts/lib/ipc-module-source'
 // `providerReady`: the verifier flagged that as the riskier change, because ~10 renderer gates currently
 // succeed via failover and would start failing closed.
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+const publicSettingsSrc = readModuleSource(__dirname, './public-settings').text
 const recallIpcSrc = ipcModuleSource('recall-ipc')
 
 /** Slice the source from `from` up to (excluding) the next occurrence of `to`. Sliced inside each test so
@@ -240,9 +241,14 @@ describe('MQA-062 — a dead CLI session stops reporting itself as connected', (
 
 describe('M2-0533 — login item status is cached and refreshed off the boot path', () => {
   it('publicSettings reads the cache/persisted setting, never the OS login-item API', () => {
-    const body = sliceBetween('function publicSettings(): PublicSettings {', '  // Active provider is usable:')
-    expect(body).toMatch(/const loginItemOpenAtLogin = publicLoginItemOpenAtLogin\(s\)/)
+    const body = sliceBetween(
+      'export function buildPublicSettings',
+      '  // Active provider is usable:',
+      publicSettingsSrc
+    )
+    expect(body).toMatch(/const loginItemOpenAtLogin = deps\.loginItemOpenAtLogin\(s\)/)
     expect(body).not.toMatch(/getLoginItemSettings/)
+    expect(indexSrc).toMatch(/loginItemOpenAtLogin: publicLoginItemOpenAtLogin/)
   })
 
   it('boot reconciles launch-at-login through bootWork after first show', () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   isOnboardingBoot,
   exclusiveOnboardingFlag,
@@ -218,7 +219,12 @@ describe('FITO-185-T exclusive Act 1 music after interactive', () => {
 })
 
 describe('FITO-185-X post-boot Loading never forever', () => {
-  const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+  const app = [
+    readFileSync(join(__dirname, '../App.tsx'), 'utf8'),
+    readModuleSource(__dirname, './use-license-gate').text
+  ]
+    .join('\n')
+    .replace(/\r\n/g, '\n')
   const main = readFileSync(join(__dirname, '../../../main/index.ts'), 'utf8')
   const state = readFileSync(join(__dirname, '../state.ts'), 'utf8')
 

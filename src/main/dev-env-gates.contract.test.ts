@@ -13,6 +13,7 @@ import { devEnv, isPackagedBuild } from './dev-env'
 // real expression out of the source and EXECUTES it with injected collaborators, so these assertions
 // exercise the shipped logic rather than its shape.
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { readModuleSource } from '../test-helpers/module-source'
 
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 
@@ -93,8 +94,13 @@ describe('MQA-148 — ASKTOTO_DISABLE_CP must not disable Private View in a pack
   it('MQA-148 — Settings reports the Private View value actually applied, not the raw stored one', () => {
     // Same UI-honesty rule contentProtection already follows at the line above: a display that keeps
     // reading the stored value would show "Private View: On" while capture is really running.
-    const returned = sliceBetween('function publicSettings(): PublicSettings {', 'visionReady:')
-    expect(returned).toMatch(/privateView:\s*privateViewOn\(\)/)
+    const settings = readModuleSource(__dirname, './public-settings').text
+    const start = sourceIndexOf(settings, 'export function buildPublicSettings')
+    const end = sourceIndexOf(settings, 'visionReady:', start + 1)
+    expect(start).toBeGreaterThan(-1)
+    expect(end).toBeGreaterThan(start)
+    expect(settings.slice(start, end)).toMatch(/privateView:\s*deps\.privateViewOn\(\)/)
+    expect(indexSrc).toMatch(/privateViewOn,/)
   })
 })
 

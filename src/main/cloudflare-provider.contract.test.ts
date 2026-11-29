@@ -36,6 +36,7 @@ vi.mock('electron', () => ({ app: {}, safeStorage: {} }))
 const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
 
 const indexSource = read('index.ts')
+const publicSettingsSource = readModuleSource(__dirname, './public-settings').text
 const ingestSource = read('brain', 'ingest.ts')
 const storeSource = read('store.ts')
 // The provider -> environment-variable map moved from secrets.ts to provider-env.ts (SEC-212 W2; secrets.ts re-exports
@@ -276,8 +277,8 @@ describe('every request seam resolves the endpoint through providerBaseUrl', () 
 
 describe('an unconfigured endpoint is a routing decision, never a silent redirect to OpenAI', () => {
   it('publicSettings marks Cloudflare unready until an https Worker URL exists', () => {
-    expect(indexSource).toMatch(/s\.provider === 'cloudflare'/)
-    expect(indexSource).toMatch(/test\(s\.cloudflareBaseUrl\)/)
+    expect(publicSettingsSource).toMatch(/s\.provider === 'cloudflare'/)
+    expect(publicSettingsSource).toMatch(/test\(s\.cloudflareBaseUrl\)/)
   })
 
   // Inspect each request seam separately: another correct copy elsewhere must not hide a removed gate.
@@ -304,12 +305,19 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     // Without this gate a stored METIS_PROXY_KEY and no Worker URL — the ordinary state between the
     // operator sending the key and sending the URL — lights up the screen-ask affordances and prewarms
     // REAL captures (App.tsx canPrewarm → Bar.tsx onFocus → prewarmCapture) for an unsendable request.
-    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(
+    const settingsSlice = (marker: string, end: string): string => {
+      const start = sourceIndexOf(publicSettingsSource, marker)
+      expect(start, `anchor "${marker}" no longer exists in public-settings.ts`).toBeGreaterThan(-1)
+      const stop = sourceIndexOf(publicSettingsSource, end, start)
+      expect(stop, `end anchor "${end}" no longer follows "${marker}"`).toBeGreaterThan(start)
+      return publicSettingsSource.slice(start, stop)
+    }
+    expect(settingsSlice('visionAvailable:', '|| localVisionReady')).toMatch(
       /\(managedVisionReady\(p\) \|\| !requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)\)/
     )
-    const managed = sliceFrom('const managedVisionReady =', 'const providerVisionReady =')
+    const managed = settingsSlice('const managedVisionReady =', 'const providerVisionReady =')
     expect(managed).toMatch(/!hasApiKey\(p\) &&\s*funded\.includes\(p\) &&\s*!!operatorVisionModel\(\s*p,/)
-    expect(sliceFrom('function publicSettings()', 'const managedVisionReady =')).toMatch(
+    expect(settingsSlice('export function buildPublicSettings', 'const managedVisionReady =')).toMatch(
       /const funded = operatorFundedProviders\(\)/
     )
   })
