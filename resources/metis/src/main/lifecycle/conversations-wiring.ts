@@ -16,6 +16,9 @@ import { registerConversationWorkspaceIpc } from '../ipc/conversation-workspace-
 import { registerConversationsIpc } from '../ipc/conversations-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { getPublishedSettingsObservation } from '../settings-observation'
+import { bindAskAttachmentLedger } from '../features/history-merge'
+import { asksFromConversationService } from '../features/history-merge/ask-source'
+import { installAskHistorySource } from '../features/history-merge/install'
 import { ownerPartitionScope } from './owner-partition-scope'
 
 export interface ConversationsWiringDeps {
@@ -65,6 +68,7 @@ const CONVERSATION = /^c_[0-9a-f]{32}$/
 export function bootstrapConversations(deps: ConversationsWiringDeps) {
   const scope = ownerPartitionScope({ ownerSession: deps.ownerSession, partition: deps.partition })
   const root = (): string => join(deps.userDataPath(), 'conversations')
+  bindAskAttachmentLedger(root())
   const partitionOf = (partitionId: string): string => {
     if (!PARTITION.test(partitionId)) throw new Error('invalid memory partition')
     return partitionId
@@ -150,6 +154,7 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     remote: deps.remote,
     audit: (phase, detail) => deps.audit({ phase, ...detail })
   })
+  installAskHistorySource(asksFromConversationService(service))
   registerConversationsIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,

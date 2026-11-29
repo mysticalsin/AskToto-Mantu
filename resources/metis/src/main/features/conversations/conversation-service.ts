@@ -173,72 +173,77 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         return read.ok ? { ok: true, conversations: read.value.map((r) => viewOf(r, ctx)) } : fromTx(read.reason)
       }),
 
-    open: (input) =>
-      whenInScope(async () => {
-        const scope = deps.scope()
-        if (scope === null) return refuse('signed-out')
-        const parsed = OpenRequestSchema.safeParse(input)
-        if (!parsed.success) return refuse('invalid')
-        const { assistantId } = parsed.data
-        const meetingFile = parsed.data.meetingFile ?? null
-        const ctx = await context()
-        if (ctx === null) return refuse('unavailable')
-        if (!ctx.assistantIds.has(assistantId) || ctx.assistantArchived.has(assistantId)) return refuse('not-found')
-        if (meetingFile !== null && !ctx.meetingFiles.has(meetingFile)) return refuse('not-found')
-        let savingOff = false
-        const tx = await deps.store.index.transact((doc, s) => {
-          const own = doc.conversations.filter(mine(s))
-          // The newest thread for this pair that was not superseded. A dead one (a lost remote thread) is returned
-          // as it is: it stays readable, and the next append links a successor.
-          const existing = parsed.data.fresh
-            ? undefined
-            : own
-                .filter(
-                  (r) => r.assistantId === assistantId && r.meetingFile === meetingFile && r.supersededBy === null
-                )
-                .sort(byRecent)[0]
-          if (existing) return { commit: false, value: { record: existing, created: false } }
-          if (!deps.saveEnabled()) {
-            savingOff = true
-            return { commit: false, value: null }
-          }
-          // A new meeting thread replaces the empty, draft-free meeting shells of earlier listens. Any other
-          // assistant's open leaves them alone: a first answer may still be on its way to one.
-          const hidden = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
-          const shells = assistantId === MEETING_ASSISTANT_ID ? hidden : new Set<string>()
-          if (atThreadCap(own.length, hidden.size)) return { commit: false, value: null }
-          const now = ctx.now
-          const record: ConversationRecord = {
-            id: newConversationId(),
-            ownerKey: s.ownerKey,
-            tenantKey: s.tenantKey,
-            assistantId,
-            meetingFile,
-            remote: null,
-            createdAt: now,
-            updatedAt: now,
-            lastSeq: 0,
-            turnCount: 0,
-            linkedFrom: null,
-            supersededBy: null,
-            anchorTurnId: null,
-            recentRunIds: []
-          }
-          return {
-            commit: true,
-            doc: {
-              ...doc,
-              conversations: [...doc.conversations.filter((r) => !shells.has(r.id)), record]
-            },
-            value: { record, created: true }
-          }
-        }, scope)
-        if (!tx.ok) return fromTx(tx.reason)
-        if (savingOff) return refuse('unavailable')
-        if (tx.value === null) return refuse('limit')
-        audit('opened', { count: tx.value.created ? 1 : 0 })
-        return { ok: true, conversation: viewOf(tx.value.record, ctx), created: tx.value.created }
-      }),
+    open: (input) => {
+      // Meetings are read before the exclusive lock. A callback that migrates asks calls list, and list
+      // needs this same lock. Holding it across that read deadlocks the open.
+      if (deps.scope() === null) return Promise.resolve(refuse('signed-out'))
+      const parsed = OpenRequestSchema.safeParse(input)
+      if (!parsed.success) return Promise.resolve(refuse('invalid'))
+      return context().then((ctx) =>
+        whenInScope(async () => {
+          const scope = deps.scope()
+          if (scope === null) return refuse('signed-out')
+          if (ctx === null) return refuse('unavailable')
+          const { assistantId } = parsed.data
+          const meetingFile = parsed.data.meetingFile ?? null
+          if (!ctx.assistantIds.has(assistantId) || ctx.assistantArchived.has(assistantId)) return refuse('not-found')
+          if (meetingFile !== null && !ctx.meetingFiles.has(meetingFile)) return refuse('not-found')
+          let savingOff = false
+          const tx = await deps.store.index.transact((doc, s) => {
+            const own = doc.conversations.filter(mine(s))
+            // The newest thread for this pair that was not superseded. A dead one (a lost remote thread) is returned
+            // as it is: it stays readable, and the next append links a successor.
+            const existing = parsed.data.fresh
+              ? undefined
+              : own
+                  .filter(
+                    (r) => r.assistantId === assistantId && r.meetingFile === meetingFile && r.supersededBy === null
+                  )
+                  .sort(byRecent)[0]
+            if (existing) return { commit: false, value: { record: existing, created: false } }
+            if (!deps.saveEnabled()) {
+              savingOff = true
+              return { commit: false, value: null }
+            }
+            // A new meeting thread replaces the empty, draft-free meeting shells of earlier listens. Any other
+            // assistant's open leaves them alone: a first answer may still be on its way to one.
+            const hidden = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+            const shells = assistantId === MEETING_ASSISTANT_ID ? hidden : new Set<string>()
+            if (atThreadCap(own.length, hidden.size)) return { commit: false, value: null }
+            const now = ctx.now
+            const record: ConversationRecord = {
+              id: newConversationId(),
+              ownerKey: s.ownerKey,
+              tenantKey: s.tenantKey,
+              assistantId,
+              meetingFile,
+              remote: null,
+              createdAt: now,
+              updatedAt: now,
+              lastSeq: 0,
+              turnCount: 0,
+              linkedFrom: null,
+              supersededBy: null,
+              anchorTurnId: null,
+              recentRunIds: []
+            }
+            return {
+              commit: true,
+              doc: {
+                ...doc,
+                conversations: [...doc.conversations.filter((r) => !shells.has(r.id)), record]
+              },
+              value: { record, created: true }
+            }
+          }, scope)
+          if (!tx.ok) return fromTx(tx.reason)
+          if (savingOff) return refuse('unavailable')
+          if (tx.value === null) return refuse('limit')
+          audit('opened', { count: tx.value.created ? 1 : 0 })
+          return { ok: true, conversation: viewOf(tx.value.record, ctx), created: tx.value.created }
+        })
+      )
+    },
 
     history: (input) =>
       whenInScope(async () => {

@@ -21,7 +21,9 @@ import { getResponsivenessRecorder } from '../infra/observability/responsiveness
 import { bindMeetingMicRendererReset } from '../meeting-mic-capture-authority'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { getPublishedSettingsObservation } from '../settings-observation'
-import { listMeetings } from '../history-read'
+import { displayTarget } from '../display-target-runtime'
+import { listMeetingFileNames, listMeetingFolderFiles } from '../history-read'
+import { registerDisplayTargetIpc } from '../ipc/display-target-ipc'
 import { decryptSecret, encryptSecret } from '../secrets'
 import type { SpeechDesktopHooks } from '../speech-desktop-boundary'
 import type { RendererResetSource } from '../features/meetings/session-closure'
@@ -47,7 +49,6 @@ import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
 import { bootstrapConnectorAccounts } from '../features/connectors'
-import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
@@ -59,8 +60,6 @@ export interface OwnerSessionWiringDeps {
   privateView(): boolean
   /** G73: the provider seam live translation calls through (the same deps as the imported recap). */
   translationProviderDeps(): TranslationCallDeps
-  /** G51: true while main holds a live listening session (the Home window's meeting cue). */
-  listening(): boolean
 }
 
 export interface OwnerSessionWiring {
@@ -233,12 +232,12 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     seal: encryptSecret,
     open: decryptSecret,
     customModes: () => getPublishedSettingsObservation()?.settings.customModes ?? [],
-    meetings: async () => (await listMeetings()).map((row) => ({ file: row.file, mode: row.mode })),
+    meetings: () => listMeetingFolderFiles(),
     audit: (record) => auditLog('assistant.store', { ...record }),
     onboardingAudit: (record) => auditLog('onboarding.interview', { ...record })
   })
   // G49 conversations: sealed, owner- and tenant-scoped threads with dead-thread linkage, drafts and paged history.
-  const conversations = bootstrapConversations({
+  bootstrapConversations({
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
@@ -247,23 +246,13 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     seal: encryptSecret,
     open: decryptSecret,
     assistants,
-    meetings: async () => (await listMeetings()).map((row) => ({ file: row.file })),
+    meetings: async () => (await listMeetingFileNames()).map((file) => ({ file })),
     remote: dustConversationState,
     audit: (record) => auditLog('conversation.store', { ...record }),
     workspaceAudit: (record) => auditLog('conversation.workspace', { ...record })
   })
-  // G51 Home: the window that composes the workspace, the assistants and the role cues; one entry per entry point.
-  bootstrapHome({
-    ipcMain,
-    assertMainWindow,
-    requireAuth: () => requireAuth(),
-    workspace: conversations.workspace,
-    conversations: conversations.service,
-    assistants,
-    listening: deps.listening,
-    audit: (record) => auditLog('home.window', { ...record }),
-    warn: (message) => mainLog.warn(message)
-  })
+  // Settings still asks which display Métis is on. The Home window used to register this picker.
+  registerDisplayTargetIpc({ ipcMain, assertMainWindow, target: displayTarget })
   // G57 user memory: durable preferences and expiring project context, owner-scoped and sealed.
   const userMemory = bootstrapUserMemory({
     ipcMain,

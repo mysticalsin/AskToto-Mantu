@@ -615,7 +615,6 @@ import { runConsolidationIfDue } from './brain/consolidate'
 import { isJournalCorruptionBlocked } from './brain/corrections'
 import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
-import { homeHandlesActivate, openHome, syncHomeAfterSettings } from './features/home'
 import { syncCoachContentProtection } from './windows/coach-capture'
 import {
   writeIndex as writeBrainIndex,
@@ -4996,7 +4995,7 @@ const shortcutActions: Record<string, () => void> = {
   // a silent no-op with no failure banner either. The tray's own Settings item already sends this same
   // 'settings' hotkey (sendHotkey('settings') above), so this mirrors that.
   settings: () => sendHotkey('settings'),
-  home: () => openHome('shortcut'), // G51: Home opens beside the overlay; the overlay itself is left as it is
+  home: () => sendHotkey('home'),
   'scroll-up': () => moveBy(0, -60),
   'scroll-down': () => moveBy(0, 60),
   'scroll-left': () => moveBy(-60, 0),
@@ -5211,7 +5210,7 @@ function buildTrayMenu(): Menu {
       }
     },
     { label: label('New', 'reset'), click: () => sendHotkey('reset') },
-    { label: label('Open Home', 'home'), click: () => openHome('tray') },
+    { label: label('History', 'home'), click: () => sendHotkey('home') },
     { type: 'separator' },
     {
       label: 'Copy diagnostics summary',
@@ -5462,8 +5461,7 @@ function registerIpc(): void {
     assertMainWindow,
     currentInputSessionContext,
     privateView: privateViewOn,
-    translationProviderDeps: transcriptProviderDeps,
-    listening: () => isMeetingListening()
+    translationProviderDeps: transcriptProviderDeps
   })
   contextGrants = composeContextGrants({
     ipcMain,
@@ -5498,7 +5496,7 @@ function registerIpc(): void {
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-      syncHomeAfterSettings(); syncCoachContentProtection() // G51: Home and the live coach
+      syncCoachContentProtection() // coach Private View tracks the overlay
       registerShortcuts()
       rebuildTrayMenu()
     }
@@ -5922,7 +5920,7 @@ function registerIpc(): void {
     }
     win?.setContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-    syncHomeAfterSettings(); syncCoachContentProtection() // G51: Home and the live coach
+    syncCoachContentProtection() // coach Private View tracks the overlay
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
@@ -9223,7 +9221,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       }, 15_000)
       app.on('activate', () => {
         if (quitTrace.quitRequested) quitTrace.mark('APP_ACTIVATE_DURING_QUIT')
-        if (homeHandlesActivate()) return // G51: with Home open, the Dock brings Home forward and leaves the overlay parked
         reveal('activate', { focus: true })
         // Bar dock click still opens Settings. Hide/Island launch must stay parked
         // 8×2 — Ultron fresh userdata was 880×1017 Settings / Expand Métis.
