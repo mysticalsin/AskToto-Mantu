@@ -25,6 +25,7 @@ export type DataStoreId =
   | 'meeting-journal'
   | 'save-receipts'
   | 'import-jobs'
+  | 'meeting-send-consent'
   | 'dictation-memory'
   | 'brain'
   | 'brain-backup'
@@ -208,6 +209,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['import-jobs'],
     owner: 'import-job-store.ts',
     paths: ['import-jobs']
+  }),
+  row({
+    id: 'meeting-send-consent',
+    label: 'Meeting send choices',
+    dataClass: 'meeting-content',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 2,
+    recreatedBy: ['agreeing to send a meeting'],
+    names: ['meeting-send-consent.json'],
+    owner: 'index.ts',
+    paths: ['meeting-send-consent.json']
   }),
   row({
     id: 'dictation-memory',

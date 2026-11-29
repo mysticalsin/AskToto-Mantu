@@ -5,7 +5,7 @@ it('crm-bidstack', () => {
   const body = between(
     read('src/renderer/src/components/Review.tsx'),
     'const sendToCrm = async (): Promise<void> => {',
-    'const loadNextSteps = async (): Promise<void> => {'
+    'const taskConnections = useMemo('
   )
   expect(body.includes('window.toto.mcpPush(')).toBe(true)
   expect(agreedBeforeSend(body, 'window.toto.mcpPush(')).toBe(true)

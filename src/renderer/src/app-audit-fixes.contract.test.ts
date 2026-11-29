@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { meetingSaveIsRedundant } from './App'
 import { tapProfileMismatch } from './lib/tap/tap-profile'
 
@@ -93,20 +94,20 @@ describe('MQA-068 — the license enforcement switch no longer advertises a safe
   // with no activation form, since that form is gated by Settings.tsx's own LICENSE_UI_ENABLED). What is
   // pinned here is the disclosure — the comment used to promise that flipping THIS constant restored
   // licensing "exactly as before", which is the trap that produced the drift in the first place.
-  const block = blockBetween('// ── License enforcement master switch', 'const licenseEnforced')
+  const hook = readModuleSource(__dirname, './lib/use-license-gate').text
 
   it('still ships with enforcement off', () => {
-    expect(block).toMatch(/const LICENSE_ENFORCEMENT = false/)
+    expect(source).toMatch(/const LICENSE_ENFORCEMENT = false/)
   })
 
   it('names the paired Settings switch and drops the "flip this ONE constant" claim', () => {
-    expect(block).toMatch(/LICENSE_UI_ENABLED/)
-    expect(block).not.toMatch(/flip this ONE constant/)
+    expect(hook).toMatch(/LICENSE_UI_ENABLED/)
+    expect(source + hook).not.toMatch(/flip this ONE constant/)
   })
 
   it('states that a managed-config licenseGateEnabled is inert while the switch is off', () => {
-    expect(block).toMatch(/managed-config/)
-    expect(block).toMatch(/inert/)
+    expect(hook).toMatch(/managed-config/)
+    expect(hook).toMatch(/inert/)
   })
 })
 

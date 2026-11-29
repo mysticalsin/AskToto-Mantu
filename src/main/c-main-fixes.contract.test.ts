@@ -29,18 +29,19 @@ describe('finding 1: "settings" hotkey is registered, not just bindable', () => 
 
 describe('findings 2 & 4: visionAvailable consults per-agent Dust vision, not the static flag', () => {
   it("resolves Dust's selected agent through the helper used by visionAvailable", () => {
-    const helperStart = sourceIndexOf(source, 'const providerVisionReady =')
-    const helperEnd = sourceIndexOf(source, 'const providerReady =', helperStart)
+    const settings = readModuleSource(__dirname, './public-settings').text
+    const helperStart = sourceIndexOf(settings, 'const providerVisionReady =')
+    const helperEnd = sourceIndexOf(settings, 'const providerReady =', helperStart)
     expect(helperStart).toBeGreaterThan(-1)
     expect(helperEnd).toBeGreaterThan(helperStart)
-    const helper = source.slice(helperStart, helperEnd)
+    const helper = settings.slice(helperStart, helperEnd)
     expect(helper).toMatch(/p === 'dust'\s*\? dustSelectedAgentVision\(s\.providerModels\.dust\)/)
 
-    const start = sourceIndexOf(source, 'visionAvailable:')
-    const end = sourceIndexOf(source, '|| localVisionReady', start)
+    const start = sourceIndexOf(settings, 'visionAvailable:')
+    const end = sourceIndexOf(settings, '|| localVisionReady', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
-    const body = source.slice(start, end)
+    const body = settings.slice(start, end)
     expect(body).toMatch(/providerVisionReady\(p\) &&/)
     // Must still be gated by the org allowlist and the existing key/CLI-connected check, same as before.
     expect(body).toMatch(/!allowed \|\| allowed\.includes\(p\)/)

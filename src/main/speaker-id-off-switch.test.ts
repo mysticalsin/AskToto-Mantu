@@ -139,6 +139,7 @@ function importDeps(settings: { speakerId: { enabled: boolean } }, speakerId: Re
     resolveLocalSpeechPackPolicy: () => 'offered',
     getAdminLocalSpeechPackPolicy: () => null,
     runImportedRecap: noop,
+    meetingSendAgreed: () => true,
     mainLog: { warn: noop, error: noop },
     liveSpeakerReceipts,
     importSpeakerOwners,
