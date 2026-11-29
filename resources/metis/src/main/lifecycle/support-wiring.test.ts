@@ -47,7 +47,8 @@ describe('support wiring', () => {
       receiptLogPath,
       audit,
       overlay: overlay as never,
-      priorShutdown: () => 'clean'
+      priorShutdown: () => 'clean',
+      captureActive: () => false
     })
     expect(registerExportIpc).toHaveBeenCalledWith(
       expect.objectContaining({ ipcMain, assertMainWindow, requireAuth, exporter, receiptLogPath, audit })
@@ -75,11 +76,29 @@ describe('support wiring', () => {
       receiptLogPath: () => '/tmp/receipts',
       audit: vi.fn(),
       overlay: (() => null) as never,
-      priorShutdown: () => 'unclean'
+      priorShutdown: () => 'unclean',
+      captureActive: () => false
     })
     await drainFeedbackOnHeartbeat({ ok: false })
     expect(drain).not.toHaveBeenCalled()
     await drainFeedbackOnHeartbeat({ ok: true })
     expect(drain).toHaveBeenCalledOnce()
+  })
+
+  it('forwards captureActive so the crash offer can stay hidden during Listen or dictation', () => {
+    const captureActive = () => false
+    vi.mocked(registerFeedbackIpc).mockClear()
+    registerSupportIpc({
+      ipcMain: { handle: vi.fn() } as never,
+      assertMainWindow: vi.fn(),
+      requireAuth: () => true,
+      exporter: { exportDirectory: vi.fn(), exportFile: vi.fn() } as never,
+      receiptLogPath: () => '/tmp/receipts',
+      audit: vi.fn(),
+      overlay: (() => null) as never,
+      priorShutdown: () => 'unclean',
+      captureActive
+    })
+    expect(registerFeedbackIpc).toHaveBeenCalledWith(expect.objectContaining({ captureActive }))
   })
 })

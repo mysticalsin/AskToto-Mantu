@@ -25,6 +25,7 @@ vi.mock('electron', () => ({
 }))
 
 import { FEEDBACK_IPC } from '@shared/feedback-ipc'
+import { FEEDBACK_CRASH_ACK } from '../features/feedback/crash-offer'
 import { registerFeedbackIpc } from './feedback-ipc'
 
 const TOKEN = 'sk-abcdefghijklmnopqrstuvwxyz1234'
@@ -42,6 +43,7 @@ async function harness(
     enroll?: 'unenrolled' | 'enrolled' | 'revoked'
     transport?: boolean
     ids?: string[]
+    captureActive?: () => boolean
   } = {}
 ) {
   const userData = await mkdtemp(join(tmpdir(), 'feedback-ipc-'))
@@ -78,6 +80,7 @@ async function harness(
     osVersion: () => 'test-os',
     priorShutdown: () => 'unclean',
     earlyDeath: () => null,
+    captureActive: overrides.captureActive ?? (() => false),
     exporter: { exportDirectory } as never,
     audit,
     transport: () =>
@@ -215,13 +218,39 @@ describe('feedback IPC', () => {
     const first = { ...draft, draftId: firstBegan.draftId, includeScreenshot: false, text: 'first report' }
     const second = { ...draft, draftId: secondBegan.draftId, includeScreenshot: false, text: 'second report' }
     const pending = Promise.all([h.call(FEEDBACK_IPC.send, first), h.call(FEEDBACK_IPC.send, second)])
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    const started = Date.now()
+    while (h.fetchImpl.mock.calls.length < 1 && Date.now() - started < 2_000) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50))
     const during = h.fetchImpl.mock.calls.length
     release()
     const results = await pending
     expect(during).toBe(1)
     expect(results.map((result) => result.status).sort()).toEqual(['sent', 'sent'])
     expect(h.fetchImpl).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not offer a crash report while capture is active, and offers once idle', async () => {
+    let active = true
+    const h = await harness({ captureActive: () => active })
+    await writeFile(join(h.userData, 'crash-1.log'), 'trace', { mode: 0o600 })
+    expect(await h.call(FEEDBACK_IPC.crashOffer)).toEqual({ offer: false })
+    await expect(readFile(join(h.userData, FEEDBACK_CRASH_ACK), 'utf8')).rejects.toThrow()
+    active = false
+    expect(await h.call(FEEDBACK_IPC.crashOffer)).toEqual({ offer: true, kind: 'crash' })
+    await expect(readFile(join(h.userData, FEEDBACK_CRASH_ACK), 'utf8')).rejects.toThrow()
+  })
+
+  it('hides the crash offer when capture state cannot be read and writes no ack', async () => {
+    const h = await harness({
+      captureActive: () => {
+        throw new Error('capture state unreadable')
+      }
+    })
+    await writeFile(join(h.userData, 'crash-2.log'), 'trace', { mode: 0o600 })
+    expect(await h.call(FEEDBACK_IPC.crashOffer)).toEqual({ offer: false })
+    await expect(readFile(join(h.userData, FEEDBACK_CRASH_ACK), 'utf8')).rejects.toThrow()
   })
 
   it('offers a crash report once and acknowledges it', async () => {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { FEEDBACK_BODY_MAX_BYTES } from '@shared/feedback-contract'
 import { buildFeedbackReport, type FeedbackBuildInput, type FeedbackRedactor } from './report-builder'
 
 const TOKEN = 'sk-abcdefghijklmnopqrstuvwxyz1234'
@@ -116,6 +117,59 @@ describe('feedback report builder', () => {
     if (!withShot.ok) return
     expect(withShot.payload.screenshot?.base64).toBe(shot.jpeg.toString('base64'))
     expect(withShot.preview.screenshot).toMatchObject({ width: 20, height: 10 })
+  })
+
+  it('cuts the oldest logs before the screenshot so the body stays within the operator limit', () => {
+    const quotes = '"'.repeat(262_000)
+    const shot = Buffer.alloc(900 * 1024, 0x11)
+    const built = buildFeedbackReport(
+      input({
+        input: { ...input().input, includeScreenshot: true, text: 'plain report' },
+        bundle: {
+          entries: [
+            { name: 'new.log', bytes: Buffer.from('NEWEST-KEEP') },
+            { name: 'mid.log', bytes: Buffer.from('MIDDLE-KEEP') },
+            { name: 'old.log', bytes: Buffer.from(quotes) }
+          ]
+        },
+        mtimes: { 'new.log': 50, 'mid.log': 30, 'old.log': 10 },
+        screenshot: { jpeg: shot, width: 1600, height: 900 },
+        appInfo: { version: '9.9.9', packaged: false, platform: 'win32', arch: 'x64' }
+      }),
+      redact
+    )
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    expect(Buffer.byteLength(built.body, 'utf8')).toBeLessThanOrEqual(FEEDBACK_BODY_MAX_BYTES)
+    const files = built.payload.diagnostics?.files ?? []
+    expect(files.map((file) => file.name)).toEqual(['new.log', 'mid.log', 'old.log'])
+    expect(files[0]?.text).toBe('NEWEST-KEEP')
+    expect(files[1]?.text).toBe('MIDDLE-KEEP')
+    expect(files[2]?.text.length).toBeLessThan(quotes.length)
+    expect(files[2]?.text.startsWith('"')).toBe(true)
+    expect(built.payload.screenshot).not.toBeNull()
+    expect(built.preview.limitNote).toBe('Older logs were cut so the report can be sent.')
+    expect(built.body).not.toContain('limitNote')
+    expect(built.body).not.toContain('Older logs were cut')
+    expect(built.preview.sha256).toBe(createHash('sha256').update(built.body).digest('hex'))
+    expect(built.preview.bytes).toBe(Buffer.byteLength(built.body, 'utf8'))
+    expect(built.preview.screenshot).not.toBeNull()
+  })
+
+  it('leaves a report that already fits untouched', () => {
+    const built = buildFeedbackReport(
+      input({
+        bundle: { entries: [{ name: 'main.log', bytes: Buffer.from('short') }] },
+        mtimes: { 'main.log': 1 },
+        input: { ...input().input, includeScreenshot: false, text: 'plain report' }
+      }),
+      redact
+    )
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    expect(built.payload.diagnostics?.files[0]?.text).toBe('short')
+    expect(built.preview.limitNote).toBeNull()
+    expect(Buffer.byteLength(built.body, 'utf8')).toBeLessThanOrEqual(FEEDBACK_BODY_MAX_BYTES)
   })
 
   it('refuses text that cannot be sent', () => {
