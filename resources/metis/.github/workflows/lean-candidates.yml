@@ -118,6 +118,11 @@ jobs:
         shell: bash
         env:
           METIS_PACKAGE_PROFILE: lean
+      - name: Build the on-device OCR addon for this architecture
+        shell: bash
+        run: >-
+          bash scripts/ci/build-ocr-core-target.sh
+          ${{ matrix.target == 'win' && 'win32-x64' || format('darwin-{0}', matrix.arch) }}
       - name: Build unsigned macOS DMG candidate
         if: matrix.target == 'mac'
         shell: bash

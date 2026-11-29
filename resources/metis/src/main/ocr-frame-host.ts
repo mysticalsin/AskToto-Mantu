@@ -6,7 +6,7 @@ import { nativeImage, type NativeImage } from 'electron'
 import { constants, setPriority } from 'node:os'
 import { fingerprintBitmap, type FramePrint } from './features/screen-ocr/frame-fingerprint'
 import { loadOcrNative } from './features/screen-ocr/ocr-native'
-import { createOcrRead, RUST_READER_ENABLED, type OcrMode } from './features/screen-ocr/ocr-read'
+import { createOcrRead, reportServedEngine, RUST_READER_ENABLED, type OcrMode } from './features/screen-ocr/ocr-read'
 import { findPictureRegions, type NormalizedBox } from './features/screen-ocr/picture-regions'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
 import { extractScreenLines } from './mac-helper'
@@ -110,19 +110,24 @@ const bridge = createOcrRead({
   }
 })
 
-async function readLines(image: string, mode: OcrMode): Promise<ScreenText | null> {
+async function readLines(
+  image: string,
+  mode: OcrMode
+): Promise<{ text: ScreenText | null; engine: 'rust' | 'system' | 'unset'; reason: string }> {
   const reading = await bridge.ocrRead(image, mode)
-  if (!reading || reading.width < 1 || reading.height < 1) return null
-  return {
-    width: reading.width,
-    height: reading.height,
-    lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
+  const reported = reportServedEngine(reading, bridge.status())
+  if (!reading || reading.width < 1 || reading.height < 1) {
+    return { text: null, engine: reported.engine, reason: reported.reason }
   }
-}
-
-function engineName(): 'rust' | 'system' | 'unset' {
-  const engine = bridge.status().engine
-  return engine === 'rust' || engine === 'system' ? engine : 'unset'
+  return {
+    text: {
+      width: reading.width,
+      height: reading.height,
+      lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
+    },
+    engine: reported.engine,
+    reason: reported.reason
+  }
 }
 
 function picturesOf(img: NativeImage, text: ScreenText): NormalizedBox[] {
@@ -168,11 +173,20 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
     if (msg.type === 'read' && typeof msg.image === 'string') {
       const mode = msg.mode === 'accurate' ? 'accurate' : 'fast'
       const img = fromBase64(msg.image)
-      const text = await readLines(msg.image, mode)
-      const engine = engineName()
-      if (!img || !text) return { id, type: 'result', text: null, pictures: [], flat: null, engine }
-      const pictures = picturesOf(img, text)
-      return { id, type: 'result', text, pictures, flat: formatScreenText(text, pictures), engine }
+      const read = await readLines(msg.image, mode)
+      const engine = read.engine
+      const reason = read.reason
+      if (!img || !read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
+      const pictures = picturesOf(img, read.text)
+      return {
+        id,
+        type: 'result',
+        text: read.text,
+        pictures,
+        flat: formatScreenText(read.text, pictures),
+        engine,
+        reason
+      }
     }
     return { id, type: 'error' }
   } catch {
@@ -181,6 +195,12 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
 }
 
 if (port) {
+  const reported = bridge.probe()
+  port.postMessage({
+    type: 'engine',
+    engine: reported.engine === 'rust' || reported.engine === 'system' ? reported.engine : 'unset',
+    reason: reported.reason
+  })
   let queue: Promise<void> = Promise.resolve()
   port.on('message', (event) => {
     const raw = event && typeof event === 'object' && 'data' in event ? (event as { data: unknown }).data : event

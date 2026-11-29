@@ -2,6 +2,7 @@ import { open, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { RevealOutcome } from './reveal-trace'
 import { REVEAL_OUTCOMES, SIDECAR_REAP_REASONS } from './projection'
+import type { OcrEngineDiagnostic } from '../../../shared/ocr-engine'
 import type { OcrAvailability } from '../../../shared/ocr-availability'
 
 export interface DiagnosticsIdentity {
@@ -10,6 +11,8 @@ export interface DiagnosticsIdentity {
   arch: string
   /** Content-free capability state (enum only); reported under `capabilities`, not `app`. */
   ocr?: OcrAvailability
+  /** Which OCR engine is active. Absent when the caller did not report one. */
+  ocrEngine?: OcrEngineDiagnostic
 }
 
 type SidecarReapReason = (typeof SIDECAR_REAP_REASONS)[number]
@@ -53,7 +56,7 @@ export interface DiagnosticsSummary {
   generatedAt: string
   app: Pick<DiagnosticsIdentity, 'version' | 'platform' | 'arch'>
   /** Additive in schema 2: content-free capability states; `ocr` is null when the caller reported none. */
-  capabilities: { ocr: OcrAvailability | null }
+  capabilities: { ocr: OcrAvailability | null; ocrEngine?: OcrEngineDiagnostic }
   /** Everything read, across every audit generation; the counts beside it keep their schema 1 meaning. */
   window: { from: string | null; to: string | null; records: number; generations: number; truncated: boolean }
   boots: Counts['boots']
@@ -304,7 +307,10 @@ function createSummarizer(identity: DiagnosticsIdentity, generatedAt: Date) {
         schema: 2,
         generatedAt: generatedAt.toISOString(),
         app: { version: identity.version, platform: identity.platform, arch: identity.arch },
-        capabilities: { ocr: identity.ocr ?? null },
+        capabilities: {
+          ocr: identity.ocr ?? null,
+          ...(identity.ocrEngine ? { ocrEngine: identity.ocrEngine } : {})
+        },
         window: { from: window.from, to: window.to, records: whole.records, generations, truncated },
         boots: whole.boots,
         stalls: whole.stalls,
