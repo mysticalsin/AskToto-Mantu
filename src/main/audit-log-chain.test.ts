@@ -6,6 +6,7 @@
  * operator runs — scripts/verify-audit-log.mjs is plain ESM, imported directly) proves the chain over
  * them. The tamper cases mutate the produced lines and must be DETECTED — that is the whole control.
  */
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect, afterAll, vi } from 'vitest'
@@ -29,15 +30,17 @@ import { auditLog, auditLogPath, auditChainTip, AUDIT_ARCHIVE_GENERATIONS } from
 import { verifyAuditLines } from '../../scripts/verify-audit-log.mjs'
 
 const readLines = (): string[] =>
-  existsSync(auditLogPath()) ? readFileSync(auditLogPath(), 'utf8')
-    .split('\n')
-    .map((l) => l.replace(/\r$/, ''))
-    .filter((l) => l.length > 0) : []
+  existsSync(auditLogPath())
+    ? readFileSync(auditLogPath(), 'utf8')
+        .split('\n')
+        .map((l) => l.replace(/\r$/, ''))
+        .filter((l) => l.length > 0)
+    : []
 
 afterAll(() => rmSync(logFixture.root, { recursive: true, force: true }))
 
 describe('MQA-232 — every audit record chains to the one before it', () => {
-  it('MQA-331 owns a unique audit fixture instead of deleting another worker\'s scratch trail', () => {
+  it("MQA-331 owns a unique audit fixture instead of deleting another worker's scratch trail", () => {
     expect(auditLogPath()).toBe(join(logFixture.root, 'asktoto-nonapp-logs', 'audit.log'))
   })
 
@@ -105,6 +108,22 @@ describe('MQA-232 — every audit record chains to the one before it', () => {
     expect(r.ok).toBe(true)
     expect(r.legacy).toBe(2)
     expect(r.chained).toBe(1)
+  })
+
+  it('keeps the chain when a detail tries to replace seq or prev', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    auditLog('settings.changed', { probe: 'chain-guard', seq: 1, prev: 'GENESIS' })
+    const lines = readLines()
+    const added = lines[lines.length - 1]
+    const rec = JSON.parse(added) as { seq: number; prev: string; probe?: string }
+    expect(rec.probe).toBe('chain-guard')
+    expect(rec.seq).toBe(priorSeq + 1)
+    expect(rec.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+    const r = verifyAuditLines(lines)
+    expect(r.breaks).toEqual([])
+    expect(r.ok).toBe(true)
   })
 
   it('retention is generational and bounded, not a single overwritten .old file', () => {

@@ -7,6 +7,7 @@
  * renderer shows the manual remove-then-add guidance.
  */
 import { app, ipcMain, shell } from 'electron'
+import { settleFireAndForget } from './settle-promise'
 import { IPC } from '@shared/ipc'
 import { auditLog } from '../logger'
 import { repairScreenPermission } from '../permission-repair'
@@ -54,7 +55,7 @@ export function registerScreenPermissionIpc(assertMainWindow: AssertMainWindow):
   ipcMain.handle(IPC.permissionsOpenSettings, (e, kind: unknown) => {
     assertMainWindow(e)
     const url = permissionSettingsUrl(process.platform, kind)
-    if (url) void shell.openExternal(url)
+    if (url) settleFireAndForget(shell.openExternal(url))
   })
   // C32 Part D: the guided grant helper beside the pane (drag Métis into the list, then turn it on).
   registerPermissionHelperIpc({
