@@ -191,7 +191,11 @@ export function Settings({
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
       unlockOnboardingAudio()
-      try { clearOnboardingResumeSetup(window.localStorage) } catch { /* storage unavailable */ }
+      try {
+        clearOnboardingResumeSetup(window.localStorage)
+      } catch {
+        /* storage unavailable */
+      }
       window.toto.onboardingEnter()
     } catch {
       setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
@@ -351,16 +355,27 @@ export function Settings({
         <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
           <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
             {tab === 'ai' && (
-              <AiSection
-                settings={settings}
-                patch={reportedPatch}
-                saveKey={saveKey}
-                recoverEncryptedProfile={recoverEncryptedProfile}
-                clearKey={clearKey}
-                testKey={testKey}
-                refresh={refreshSettings}
-                onSignOut={onLogout}
-              />
+              <div className="flex flex-col gap-6">
+                <AiSection
+                  settings={settings}
+                  patch={reportedPatch}
+                  saveKey={saveKey}
+                  recoverEncryptedProfile={recoverEncryptedProfile}
+                  clearKey={clearKey}
+                  testKey={testKey}
+                  refresh={refreshSettings}
+                  onSignOut={onLogout}
+                />
+                <IntelligenceTab
+                  settings={settings}
+                  patch={reportedPatch}
+                  clearKey={clearKey}
+                  refreshSettings={refreshSettings}
+                  onOpenIntelligence={onOpenIntelligence}
+                  onOpenHistory={onOpenHistory}
+                  onOpenMeeting={onOpenMeeting}
+                />
+              </div>
             )}
 
             {tab === 'personalize' && (
@@ -500,12 +515,59 @@ export function Settings({
                     className={'w-full resize-y ' + ctl}
                   />
                 </Section>
-                {/* ProfileEditor moved to the Profile tab */}
+                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
+                <OperatorSourceLine />
+                <MicrosoftAccountSection onSignOut={onLogout} />
+                <Section title="About you" icon={User}>
+                  <ProfileEditor
+                    profile={settings.profile}
+                    onChange={(p) => reportedPatch({ profile: p })}
+                    disabled={settings.managedKeys.includes('profile')}
+                  />
+                </Section>
+                <Section title="Keyboard shortcuts" icon={Settings2}>
+                  <Shortcuts settings={settings} patch={reportedPatch} />
+                </Section>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void (async () => {
+                        const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
+                        if (logOut) onLogout ? onLogout() : void window.toto.signOut()
+                      })()
+                    }}
+                    className={[
+                      'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)]',
+                      'bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)]',
+                      'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
+                    ].join(' ')}
+                  >
+                    <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                    Sign out of Métis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
+                    className={[
+                      'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border',
+                      'border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px]',
+                      'text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15'
+                    ].join(' ')}
+                  >
+                    <Power size={13} className="shrink-0" />
+                    Quit
+                  </button>
+                </div>
               </div>
             )}
 
             {tab === 'audio' && (
-              <AudioTab settings={settings} patch={reportedPatch} refreshSettings={refreshSettings} />
+              <div className="flex flex-col gap-6">
+                <AudioTab settings={settings} patch={reportedPatch} refreshSettings={refreshSettings} />
+                <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
+                <CoachTab settings={settings} patch={reportedPatch} />
+              </div>
             )}
 
             {tab === 'privacy' && (
@@ -554,8 +616,8 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askFollowUpMemory')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      On by default. Follow-ups can refer back to the recent answers of this chat and expire after 10 idle minutes.
-                      During a live meeting, the meeting context is always kept.
+                      On by default. Follow-ups can refer back to the recent answers of this chat and expire after 10
+                      idle minutes. During a live meeting, the meeting context is always kept.
                     </div>
                   </ToggleRow>
                   <ToggleRow
@@ -565,8 +627,9 @@ export function Settings({
                     disabled={settings.managedKeys.includes('askSaveConversations')}
                   >
                     <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Off by default. When on, your questions and answers are saved on this computer and come back after you restart.
-                      When off, nothing from your chats is saved. Needs the follow-up setting above to be on.
+                      Off by default. When on, your questions and answers are saved on this computer and come back after
+                      you restart. When off, nothing from your chats is saved. Needs the follow-up setting above to be
+                      on.
                     </div>
                   </ToggleRow>
                   <UserMemorySection />
@@ -622,72 +685,6 @@ export function Settings({
                     refreshSettings={refreshSettings}
                   />
                 </Section>
-              </div>
-            )}
-
-            {tab === 'meetings' && <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />}
-
-            {tab === 'intelligence' && (
-              <IntelligenceTab
-                settings={settings}
-                patch={reportedPatch}
-                clearKey={clearKey}
-                refreshSettings={refreshSettings}
-                onOpenIntelligence={onOpenIntelligence}
-                onOpenHistory={onOpenHistory}
-                onOpenMeeting={onOpenMeeting}
-              />
-            )}
-
-            {tab === 'coach' && <CoachTab settings={settings} patch={reportedPatch} />}
-
-            {tab === 'profile' && (
-              <div className="flex flex-col gap-6">
-                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
-                <OperatorSourceLine />
-                <MicrosoftAccountSection onSignOut={onLogout} />
-                <Section title="About you" icon={User}>
-                  <ProfileEditor
-                    profile={settings.profile}
-                    onChange={(p) => reportedPatch({ profile: p })}
-                    disabled={settings.managedKeys.includes('profile')}
-                  />
-                </Section>
-                {/* Keybinds live with Profile: both are "how Métis is set up for you". */}
-                <Section title="Keyboard shortcuts" icon={Settings2}>
-                  <Shortcuts settings={settings} patch={reportedPatch} />
-                </Section>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void (async () => {
-                        const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
-                        if (logOut) onLogout ? onLogout() : void window.toto.signOut()
-                      })()
-                    }}
-                    className={[
-                      'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)]',
-                      'bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)]',
-                      'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
-                    ].join(' ')}
-                  >
-                    <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-                    Sign out of Métis
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
-                    className={[
-                      'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border',
-                      'border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px]',
-                      'text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15'
-                    ].join(' ')}
-                  >
-                    <Power size={13} className="shrink-0" />
-                    Quit
-                  </button>
-                </div>
               </div>
             )}
 

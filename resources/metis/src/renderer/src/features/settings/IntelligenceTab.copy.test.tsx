@@ -73,9 +73,7 @@ function renderedConsolidation(patch: Partial<PublicSettings> = {}): string {
 function expectPassOptions(html: string, maxPassesPerDay: number): void {
   for (const n of [1, 2, 3, 4]) {
     const option =
-      n === maxPassesPerDay
-        ? `<option value="${n}" selected="">${n}</option>`
-        : `<option value="${n}">${n}</option>`
+      n === maxPassesPerDay ? `<option value="${n}" selected="">${n}</option>` : `<option value="${n}">${n}</option>`
     expect(html).toContain(option)
   }
 }
@@ -122,8 +120,8 @@ describe('Brain consolidation copy says local time', () => {
     expect(section).not.toMatch(/token/i)
   })
 
-  it('finds the Brain tab by "local time" and no longer by the old zone', () => {
-    expect(searchSettingsTabs('local time').map((tab) => tab.id)).toContain('intelligence')
+  it('finds AI & Connections by "local time" and no longer by the old zone', () => {
+    expect(searchSettingsTabs('local time').map((tab) => tab.id)).toContain('ai')
     expect(searchSettingsTabs('america/toronto')).toEqual([])
   })
 })

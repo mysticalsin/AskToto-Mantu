@@ -16,20 +16,23 @@ const LOADING: IdentitySnapshot = {
 }
 
 /** The pass is identity only. The adjacent Operator card owns the single verified activation flow. */
-export function IdentitySection({ managedTier = null }: {
-  managedTier?: 'metis' | 'metis-light' | null
-}): JSX.Element {
+export function IdentitySection({ managedTier = null }: { managedTier?: 'metis' | 'metis-light' | null }): JSX.Element {
   const reduced = prefersReducedMotion()
   const [snap, setSnap] = useState<IdentitySnapshot>(LOADING)
 
   useEffect(() => {
     let mounted = true
-    void window.toto.identitySnapshot().then((s) => {
-      if (mounted) setSnap(s)
-    }).catch(() => {
-      // A device-name lookup failure must not block licence activation.
-    })
-    return () => { mounted = false }
+    void window.toto
+      .identitySnapshot()
+      .then((s) => {
+        if (mounted && s) setSnap(s)
+      })
+      .catch(() => {
+        // A device-name lookup failure must not block licence activation.
+      })
+    return () => {
+      mounted = false
+    }
   }, [])
 
   return (
