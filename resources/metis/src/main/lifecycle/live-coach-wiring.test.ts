@@ -8,6 +8,16 @@ import { bootstrapLiveCoach } from './live-coach-wiring'
 
 vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(plain), decryptSecret: String }))
 
+const contextReset = vi.hoisted(() => vi.fn())
+vi.mock('../features/live-coach/meeting-context-wiring', () => ({
+  createProductionCoachContext: () => ({
+    get: async () => ({ kind: 'unavailable' as const }),
+    pin: () => undefined,
+    link: async () => false,
+    reset: contextReset
+  })
+}))
+
 // The harness and the seed are part of every build, so what matters is that they are never made or reached in a
 // packaged one: the harness factory is spied around the real one.
 const harnessSpy = vi.hoisted(() => ({ created: vi.fn() }))
@@ -142,6 +152,17 @@ describe('bootstrapLiveCoach', () => {
       revoke('sign-out')
       revoke('auth-changed')
       expect(intel.reset).toHaveBeenCalledTimes(2)
+    })
+
+    it('sign-out and auth-changed clear coach context; a lock screen does not', () => {
+      const { revoke } = bootWithIntel()
+      contextReset.mockClear()
+      revoke('renderer-reset')
+      revoke('lock-screen')
+      expect(contextReset).not.toHaveBeenCalled()
+      revoke('sign-out')
+      revoke('auth-changed')
+      expect(contextReset).toHaveBeenCalledTimes(2)
     })
 
     it('prefetches company intel with the calendar end when a meeting is due', () => {

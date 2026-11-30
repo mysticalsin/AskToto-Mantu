@@ -365,4 +365,42 @@ describe('live coach preload bridge', () => {
     expect(invoke).toHaveBeenCalledTimes(1)
     expect(invoke).toHaveBeenCalledWith(COACH_SOURCES_IPC.query, ok)
   })
+
+  it('parses meeting context and refuses a malformed reply or a failed link', async () => {
+    const empty = { kind: 'empty' as const, newsGap: 'no-cached-news' as const }
+    const invoke = vi.fn(async (channel: string) => (channel === LIVE_COACH_IPC.contextLink ? { ok: true } : empty))
+    const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+    await expect(liveCoach.contextGet()).resolves.toEqual(empty)
+    expect(invoke).toHaveBeenCalledWith(LIVE_COACH_IPC.contextGet)
+    await expect(
+      liveCoach.contextLink({ file: '2026-11-29-northwind-example.md', title: 'Quarterly review' })
+    ).resolves.toEqual({ ok: true })
+    expect(invoke).toHaveBeenCalledWith(LIVE_COACH_IPC.contextLink, {
+      file: '2026-11-29-northwind-example.md',
+      title: 'Quarterly review'
+    })
+    const bad = createLiveCoachPreloadApi({ invoke: vi.fn(async () => ({ kind: 'ready' })) })
+    await expect(bad.liveCoach.contextGet()).resolves.toEqual({ kind: 'unavailable' })
+    const down = createLiveCoachPreloadApi({
+      invoke: vi.fn(async () => {
+        throw new Error('bridge')
+      })
+    })
+    await expect(down.liveCoach.contextLink({ file: 'note.md', title: 'Note' })).resolves.toEqual({ ok: false })
+  })
+
+  it('pins the shown meeting with no payload and forwards a null link title', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const { liveCoach } = createLiveCoachPreloadApi({ invoke })
+    await liveCoach.contextPin()
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(invoke).toHaveBeenCalledWith(LIVE_COACH_IPC.contextPin)
+    await expect(liveCoach.contextLink({ file: '2026-11-29-quarterly.md', title: null })).resolves.toEqual({
+      ok: true
+    })
+    expect(invoke).toHaveBeenCalledWith(LIVE_COACH_IPC.contextLink, {
+      file: '2026-11-29-quarterly.md',
+      title: null
+    })
+  })
 })
