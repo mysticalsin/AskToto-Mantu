@@ -64,7 +64,16 @@ export interface FeedbackIpcDependencies {
   encrypt?: (plain: string) => Buffer
   decrypt?: (buf: Buffer) => string
   encryptionAvailable?: () => boolean
-  localTicketDispatch?: (report: FeedbackReport, rawBody: string) => Promise<{ ok: boolean; ticketId: string }>
+  localTicketDispatch?: (
+    report: FeedbackReport,
+    rawBody: string
+  ) => Promise<{
+    ok: boolean
+    ticketId: string
+    outlookWebUrl?: string
+    mailtoUrl?: string
+    copyText?: string
+  }>
   fetchImpl?: typeof fetch
   now?: () => number
   newId?: () => string
@@ -217,18 +226,37 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
             sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
           at
         )
-        if (deps.localTicketDispatch) {
-          await Promise.resolve(deps.localTicketDispatch(built.payload, built.body)).catch(() => undefined)
-        }
+        const localReceipt = deps.localTicketDispatch
+          ? await Promise.resolve(deps.localTicketDispatch(built.payload, built.body)).catch(() => undefined)
+          : undefined
         drafts.delete(draftId)
-        return finishSend(built, report, deps, await queue.pending(built.payload.reportId))
+        const result = finishSend(built, report, deps, await queue.pending(built.payload.reportId))
+        if (result.ok && localReceipt?.ok) {
+          return {
+            ...result,
+            ticketId: localReceipt.ticketId,
+            delivery: 'operator',
+            ...(localReceipt.outlookWebUrl ? { outlookWebUrl: localReceipt.outlookWebUrl } : {}),
+            ...(localReceipt.mailtoUrl ? { mailtoUrl: localReceipt.mailtoUrl } : {}),
+            ...(localReceipt.copyText ? { copyText: localReceipt.copyText } : {})
+          }
+        }
+        return result
       }
       if (deps.localTicketDispatch) {
         const dispatched = await deps.localTicketDispatch(built.payload, built.body)
         if (!dispatched.ok) return { ok: false, status: 'cancelled', error: SAVE_INSTEAD }
         drafts.delete(draftId)
         deps.audit('feedback.send', sendMeta(built, false))
-        return { ok: true, status: 'sent' }
+        return {
+          ok: true,
+          status: 'sent',
+          ticketId: dispatched.ticketId,
+          delivery: dispatched.outlookWebUrl ? 'outlook-web' : 'mailto',
+          ...(dispatched.outlookWebUrl ? { outlookWebUrl: dispatched.outlookWebUrl } : {}),
+          ...(dispatched.mailtoUrl ? { mailtoUrl: dispatched.mailtoUrl } : {}),
+          ...(dispatched.copyText ? { copyText: dispatched.copyText } : {})
+        }
       }
       if (state === 'unenrolled') {
         await queue.enqueue(built.payload, at)

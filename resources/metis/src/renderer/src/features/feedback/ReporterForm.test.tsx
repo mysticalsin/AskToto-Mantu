@@ -464,4 +464,42 @@ describe('ReporterForm', () => {
     expect(save.mock.calls.at(-1)?.[0].draftId).toBe(next)
     view.unmount()
   })
+
+  it('prefills crash reports automatically, offers 1-click templates, and renders Outlook Web, Mail, and Copy actions after send', async () => {
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+
+    const crash = await form('crash')
+    const crashBox = crash.view.one((el) => el.type === 'textarea', 'crash textarea')
+    expect(String(crashBox.props.value)).toContain('before Metis crashed or froze')
+    crash.view.unmount()
+
+    const { view } = await form('bug')
+    press(view, 'Prefill bug')
+    await view.settle()
+    const box = view.one((el) => el.type === 'textarea', 'bug textarea')
+    expect(String(box.props.value)).toContain('Steps to reproduce:')
+
+    send.mockResolvedValueOnce({
+      ok: true,
+      status: 'sent',
+      ticketId: 'MFB-1234ABCD',
+      delivery: 'outlook-web',
+      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com',
+      mailtoUrl: 'mailto:twalteur@amaris.com?subject=Ticket',
+      copyText: 'To: twalteur@amaris.com\nSubject: Ticket'
+    })
+
+    press(view, 'Send')
+    await view.settle()
+    const receiptEl = view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'sent receipt')
+    expect(textOf(receiptEl)).toContain('Ticket MFB-1234ABCD')
+    expect(textOf(receiptEl)).toContain('Open in Outlook Web')
+    expect(textOf(receiptEl)).toContain('Open in Mail app')
+    press(view, 'Copy report')
+    await view.settle()
+    expect(writeText).toHaveBeenCalledWith('To: twalteur@amaris.com\nSubject: Ticket')
+    expect(view.text()).toContain('Copied')
+    view.unmount()
+  })
 })

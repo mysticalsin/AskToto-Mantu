@@ -56,6 +56,11 @@ export interface FeedbackSendResult {
   ok: boolean
   status: 'sent' | 'queued' | 'saved' | 'cancelled'
   error?: string
+  ticketId?: string
+  delivery?: 'operator' | 'outlook-web' | 'mailto'
+  outlookWebUrl?: string
+  mailtoUrl?: string
+  copyText?: string
 }
 
 export interface FeedbackCrashOffer {

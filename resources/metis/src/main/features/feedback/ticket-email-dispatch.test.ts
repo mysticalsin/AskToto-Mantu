@@ -6,6 +6,8 @@ import type { FeedbackReport } from '@shared/feedback-contract'
 import {
   FEEDBACK_TICKET_SCHEMA,
   MAX_MAILTO_URL_CHARS,
+  MAX_OUTLOOK_WEB_URL_CHARS,
+  OUTLOOK_WEB_COMPOSE_BASE,
   dispatchFeedbackTicketAndEmail,
   ticketIdFromReportId
 } from './ticket-email-dispatch'
@@ -52,7 +54,7 @@ function sampleReport(overrides: Partial<FeedbackReport> = {}): FeedbackReport {
 }
 
 describe('dispatchFeedbackTicketAndEmail', () => {
-  it('writes ticket JSON, redacted bundle directory, screenshot, and opens bounded mailto to canonical recipients', async () => {
+  it('writes ticket JSON, redacted bundle, RFC-5322 .eml draft, and opens prefilled Outlook Web compose', async () => {
     const root = await mkdtemp(join(tmpdir(), 'metis-ticket-dispatch-'))
     dirs.push(root)
     const userDataPath = join(root, 'userData')
@@ -97,24 +99,44 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(shot.toString('utf8')).toBe('fake-jpeg-bytes')
     await expect(stat(join(result.bundleDir, 'ticket.json'))).resolves.toBeTruthy()
 
+    const eml = await readFile(result.emlPath, 'utf8')
+    expect(eml).toContain('To: twalteur@amaris.com, tberbessou@mantu.com')
+    expect(eml).toContain('Subject: [Metis Ticket MFB-A1B2C3D4] Bug Report: Audio capture stalled after sleep.')
+    expect(eml).toContain('X-Unsent: 1')
+    expect(eml).toContain('filename="ticket.json"')
+    expect(eml).toContain('filename="diagnostics.log"')
+    expect(eml).toContain('filename="screenshot.jpg"')
+
     expect(openExternal).toHaveBeenCalledOnce()
     const url = openExternal.mock.calls[0]?.[0] as string
-    expect(url).toBe(result.mailtoUrl)
-    expect(url.startsWith('mailto:twalteur@amaris.com,tberbessou@mantu.com?subject=')).toBe(true)
-    expect(url.length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
-    const decoded = decodeURIComponent(url)
-    expect(decoded).toContain('[Métis Ticket MFB-A1B2C3D4]')
-    expect(decoded).toContain('Bug Report')
-    expect(decoded).toContain('Audio capture stalled after sleep.')
-    expect(decoded).toContain('error audio device detached')
-    expect(decoded).toContain('approve-ticket.mjs --approve MFB-A1B2C3D4')
+    expect(url).toBe(result.outlookWebUrl)
+    expect(url.startsWith(`${OUTLOOK_WEB_COMPOSE_BASE}?to=`)).toBe(true)
+    expect(url.length).toBeLessThanOrEqual(MAX_OUTLOOK_WEB_URL_CHARS)
+    const parsed = new URL(url)
+    expect(parsed.searchParams.get('to')).toBe('twalteur@amaris.com,tberbessou@mantu.com')
+    expect(parsed.searchParams.get('subject')).toContain('[Metis Ticket MFB-A1B2C3D4]')
+    expect(parsed.searchParams.get('body')).toContain('Audio capture stalled after sleep.')
+    expect(parsed.searchParams.get('body')).toContain('error audio device detached')
+    expect(parsed.searchParams.get('body')).not.toContain(root)
+
+    expect(result.mailtoUrl.startsWith('mailto:twalteur@amaris.com,tberbessou@mantu.com?subject=')).toBe(true)
+    expect(result.mailtoUrl.length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+    const decodedMailto = decodeURIComponent(result.mailtoUrl)
+    expect(decodedMailto).toContain('[Metis Ticket MFB-A1B2C3D4]')
+    expect(decodedMailto).toContain('approve-ticket.mjs --approve MFB-A1B2C3D4')
+    expect(decodedMailto).not.toContain(root)
+
+    expect(result.copyText).toContain('To: twalteur@amaris.com, tberbessou@mantu.com')
+    expect(result.copyText).toContain('[Metis Ticket MFB-A1B2C3D4]')
+    expect(result.copyText).toContain('Audio capture stalled after sleep.')
+    expect(result.copyText).not.toContain(root)
   })
 
-  it('sets agentSpec.mode to build-feature for feature suggestions and caps long mailto URLs <= 1900 chars', async () => {
+  it('sets agentSpec.mode to build-feature for feature suggestions and caps long URLs <= 1900 chars', async () => {
     const root = await mkdtemp(join(tmpdir(), 'metis-ticket-feature-'))
     dirs.push(root)
     const openExternal = vi.fn(async () => {
-      throw new Error('mail client unavailable')
+      throw new Error('browser unavailable')
     })
     const report = sampleReport({
       reportId: 'deadbeef-2222-4222-8222-222222222222',
@@ -135,6 +157,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(result.ok).toBe(true)
     expect(result.ticket.agentSpec.mode).toBe('build-feature')
     expect(result.mailtoUrl.length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+    expect(result.outlookWebUrl.length).toBeLessThanOrEqual(MAX_OUTLOOK_WEB_URL_CHARS)
     expect(openExternal).toHaveBeenCalledOnce()
   })
 })

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { FEEDBACK_TEXT_MAX_CHARS, type FeedbackKind } from '@shared/feedback-contract'
-import type { FeedbackDraftInput, FeedbackPreview } from '@shared/feedback-ipc'
+import type { FeedbackDraftInput, FeedbackPreview, FeedbackSendResult } from '@shared/feedback-ipc'
 import { DEFAULT_FEEDBACK_RECIPIENTS } from '@shared/feedback-recipients'
 import { ReporterPreview } from './ReporterPreview'
 
@@ -12,6 +12,21 @@ const PLACEHOLDER = {
   idea: 'What would help?',
   feedback: 'Tell us anything'
 } as const
+
+const PREFILL_TEMPLATES = {
+  bug: 'What happened:\n\nSteps to reproduce:\n1. \n2. \n\nExpected behavior:\n',
+  crash:
+    'What I was doing right before Metis crashed or froze:\n\nDid Metis freeze or quit unexpectedly:\n\nCan you reproduce it:\n',
+  idea: 'Problem to solve:\n\nProposed feature:\n\nHow this would help:\n'
+} as const
+
+interface SentReceipt {
+  ticketId?: string
+  delivery?: FeedbackSendResult['delivery']
+  outlookWebUrl?: string
+  mailtoUrl?: string
+  copyText?: string
+}
 
 type Segment = (typeof SEGMENTS)[number]
 export type ReporterOpenKind = 'bug' | 'feature' | 'feedback' | 'crash'
@@ -99,7 +114,7 @@ export function ReporterForm({
   const initialSegment = segmentFor(initialKind)
   const [segment, setSegment] = useState<Segment>(initialSegment)
   const [leftCrash, setLeftCrash] = useState(false)
-  const [text, setText] = useState('')
+  const [text, setText] = useState(initialKind === 'crash' ? PREFILL_TEMPLATES.crash : '')
   const [includeLogs, setIncludeLogs] = useState(true)
   const [includeScreenshot, setIncludeScreenshot] = useState(false)
   const [draftId, setDraftId] = useState<string | null>(null)
@@ -108,6 +123,8 @@ export function ReporterForm({
   const [shown, setShown] = useState<FeedbackPreview | null>(null)
   const [settled, setSettled] = useState(false)
   const [done, setDone] = useState(false)
+  const [receipt, setReceipt] = useState<SentReceipt | null>(null)
+  const [copied, setCopied] = useState(false)
   const draftRef = useRef<string | null>(null)
   const sentRef = useRef(false)
   const busy = useRef(false)
@@ -268,6 +285,15 @@ export function ReporterForm({
         sentRef.current = true
         setDone(true)
         setLine(result.status === 'queued' ? QUEUED : result.status === 'saved' ? 'Saved' : 'Sent')
+        if (result.ticketId || result.outlookWebUrl || result.mailtoUrl || result.copyText) {
+          setReceipt({
+            ticketId: result.ticketId,
+            delivery: result.delivery,
+            outlookWebUrl: result.outlookWebUrl,
+            mailtoUrl: result.mailtoUrl,
+            copyText: result.copyText
+          })
+        }
         return
       }
       await replaceDraft()
@@ -275,6 +301,30 @@ export function ReporterForm({
       if (alive.current && !sentRef.current) await replaceDraft()
     } finally {
       busy.current = false
+    }
+  }
+
+  function applyPrefill(template: keyof typeof PREFILL_TEMPLATES): void {
+    if (done) return
+    if (template === 'idea') {
+      setLeftCrash(true)
+      setSegment('idea')
+    } else {
+      setSegment('problem')
+    }
+    setText(PREFILL_TEMPLATES[template])
+  }
+
+  async function copyReceiptText(): Promise<void> {
+    if (!receipt?.copyText) return
+    try {
+      const write = globalThis.navigator?.clipboard?.writeText
+      if (typeof write === 'function') {
+        await write.call(globalThis.navigator.clipboard, receipt.copyText)
+        if (alive.current) setCopied(true)
+      }
+    } catch {
+      /* clipboard permission unavailable */
     }
   }
 
@@ -319,6 +369,33 @@ export function ReporterForm({
         Reports notify {DEFAULT_FEEDBACK_RECIPIENTS.join(' & ')} and open an approval ticket for an agent to fix or
         build.
       </p>
+      <div className="flex flex-wrap items-center gap-1.5" data-reporter="prefill-bar">
+        <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">Prefill:</span>
+        <button
+          type="button"
+          disabled={done}
+          onClick={() => applyPrefill('bug')}
+          className="no-drag focus-ring rounded-full border border-[var(--cl-border)] bg-[var(--cl-card)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-primary)]/40 disabled:opacity-40"
+        >
+          Prefill bug
+        </button>
+        <button
+          type="button"
+          disabled={done}
+          onClick={() => applyPrefill('crash')}
+          className="no-drag focus-ring rounded-full border border-[var(--cl-border)] bg-[var(--cl-card)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-primary)]/40 disabled:opacity-40"
+        >
+          Prefill crash
+        </button>
+        <button
+          type="button"
+          disabled={done}
+          onClick={() => applyPrefill('idea')}
+          className="no-drag focus-ring rounded-full border border-[var(--cl-border)] bg-[var(--cl-card)] px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-primary)]/40 disabled:opacity-40"
+        >
+          Prefill idea
+        </button>
+      </div>
       <textarea
         value={text}
         aria-label={placeholder}
@@ -361,6 +438,57 @@ export function ReporterForm({
       <p aria-live="polite" className="min-h-[1.25rem] text-[13px] text-[color:var(--cl-foreground)]">
         {line}
       </p>
+      {done && receipt ? (
+        <div
+          data-reporter="sent-receipt"
+          className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-[var(--cl-card)] px-3 py-2.5 text-[12px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-[color:var(--cl-foreground)]">
+              {receipt.ticketId ? `Ticket ${receipt.ticketId}` : 'Report ready'}
+            </span>
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {receipt.delivery === 'operator'
+                ? 'Sent to Operator & local bundle saved'
+                : 'Prefilled draft opened in Outlook Web & .eml saved in Downloads'}
+            </span>
+          </div>
+          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+            To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
+          </p>
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            {receipt.outlookWebUrl ? (
+              <a
+                href={receipt.outlookWebUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="no-drag focus-ring rounded-[8px] bg-[var(--cl-primary)] px-2.5 py-1 text-[12px] font-medium text-white"
+              >
+                Open in Outlook Web
+              </a>
+            ) : null}
+            {receipt.mailtoUrl ? (
+              <a
+                href={receipt.mailtoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="no-drag focus-ring rounded-[8px] border border-[var(--cl-border)] px-2.5 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)]"
+              >
+                Open in Mail app
+              </a>
+            ) : null}
+            {receipt.copyText ? (
+              <button
+                type="button"
+                onClick={() => void copyReceiptText()}
+                className="no-drag focus-ring rounded-[8px] border border-[var(--cl-border)] px-2.5 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)]"
+              >
+                {copied ? 'Copied' : 'Copy report'}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -378,7 +506,7 @@ export function ReporterForm({
           onClick={onCancel}
           className="no-drag focus-ring rounded-[10px] px-3 py-2 text-[13px] text-[color:var(--cl-foreground)]"
         >
-          Cancel
+          {done ? 'Close' : 'Cancel'}
         </button>
       </div>
     </div>

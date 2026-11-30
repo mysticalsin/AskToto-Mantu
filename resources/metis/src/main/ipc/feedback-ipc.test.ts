@@ -264,25 +264,49 @@ describe('feedback IPC', () => {
     expect(await h.call(FEEDBACK_IPC.crashOffer)).toMatchObject({ offer: false })
   })
 
-  it('uses email transport and dispatches a local ticket when not enrolled in Operator', async () => {
-    const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222' }))
+  it('uses email transport and dispatches a local ticket with Outlook Web receipt when not enrolled in Operator', async () => {
+    const dispatch = vi.fn(async () => ({
+      ok: true,
+      ticketId: 'MFB-22222222',
+      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com',
+      mailtoUrl: 'mailto:twalteur@amaris.com?subject=Ticket',
+      copyText: 'To: twalteur@amaris.com\nSubject: Ticket'
+    }))
     const h = await harness({ enroll: 'unenrolled', transport: false, localTicketDispatch: dispatch })
     const began = await h.call(FEEDBACK_IPC.begin)
     expect(began).toMatchObject({ ok: true, availability: { transport: 'email' } })
     const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
-    expect(sent).toEqual({ ok: true, status: 'sent' })
+    expect(sent).toEqual({
+      ok: true,
+      status: 'sent',
+      ticketId: 'MFB-22222222',
+      delivery: 'outlook-web',
+      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com',
+      mailtoUrl: 'mailto:twalteur@amaris.com?subject=Ticket',
+      copyText: 'To: twalteur@amaris.com\nSubject: Ticket'
+    })
     expect(dispatch).toHaveBeenCalledOnce()
     expect(h.fetchImpl).not.toHaveBeenCalled()
     expect(h.audit).toHaveBeenCalledWith('feedback.send', expect.objectContaining({ queued: false }))
   })
 
   it('also dispatches local ticket receipt best-effort when enrolled in Operator', async () => {
-    const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222' }))
+    const dispatch = vi.fn(async () => ({
+      ok: true,
+      ticketId: 'MFB-22222222',
+      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
+    }))
     const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
     const began = await h.call(FEEDBACK_IPC.begin)
     expect(began).toMatchObject({ ok: true, availability: { transport: 'operator' } })
     const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
-    expect(sent).toEqual({ ok: true, status: 'sent' })
+    expect(sent).toEqual({
+      ok: true,
+      status: 'sent',
+      ticketId: 'MFB-22222222',
+      delivery: 'operator',
+      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
+    })
     expect(h.fetchImpl).toHaveBeenCalledOnce()
     expect(dispatch).toHaveBeenCalledOnce()
   })

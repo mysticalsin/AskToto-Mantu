@@ -25,9 +25,13 @@ describe('Settings › About › Thanks', () => {
     expect(html).toMatch(/<p [^>]*>By <a [^>]*>Tony Walteur<\/a><\/p>/)
   })
 
-  it('frames the Greek mythology story with the Μῆτις subtitle badge and centered card width', () => {
-    expect(html).toContain('Μῆτις · Greek Mythology')
-    expect(html).toContain('max-w-[460px]')
-    expect(html).toContain('Titaness of wisdom and deep counsel')
+  it('frames the Greek mythology story directly inside its section without a nested border box', () => {
+    const start = html.indexOf('Why “Métis”')
+    const end = html.indexOf('Thanks')
+    const whyHtml = html.slice(start, end)
+    expect(whyHtml).toContain('Μῆτις · Greek Mythology')
+    expect(whyHtml).toContain('max-w-[460px]')
+    expect(whyHtml).toContain('Titaness of wisdom and deep counsel')
+    expect(whyHtml).not.toContain('rounded-[12px] border')
   })
 })
