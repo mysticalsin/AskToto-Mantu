@@ -87,4 +87,12 @@ describe('ExternalPreBriefPopup', () => {
     expect(source).not.toContain('\u2014')
     expect(source).toContain("event.key === 'Escape'")
   })
+
+  it('declares all App.tsx React hooks strictly before the gateView early return (prevents React #310)', () => {
+    const appSource = readModuleSource(__dirname, '../App').text
+    const gateIdx = appSource.indexOf('if (gateView) return gateView')
+    expect(gateIdx).toBeGreaterThan(0)
+    const afterGate = appSource.slice(gateIdx)
+    expect(afterGate).not.toMatch(/\buse(?:State|Effect|Callback|Memo|Ref|LayoutEffect|Id|Reducer|Context)\s*\(/)
+  })
 })

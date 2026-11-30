@@ -2153,6 +2153,16 @@ export function App(): JSX.Element {
                   ? reviewBody
                   : answerBody
 
+  const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
+  const openExternalPreBriefCoach = useCallback(() => {
+    setExternalPreBrief(null)
+    if (coachOn && typeof window.toto?.coachEdge?.open === 'function') {
+      void window.toto.coachEdge.open()
+    } else {
+      setView('brain')
+    }
+  }, [coachOn, setView])
+
   const gateView = renderAppGate({
     licenseEnforced,
     licenseGate,
@@ -2257,16 +2267,6 @@ export function App(): JSX.Element {
     ) : rightEdgeReaderKind === 'brain' ? (
       brainBody
     ) : null
-
-  const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
-  const openExternalPreBriefCoach = useCallback(() => {
-    setExternalPreBrief(null)
-    if (coachOn && typeof window.toto?.coachEdge?.open === 'function') {
-      void window.toto.coachEdge.open()
-    } else {
-      setView('brain')
-    }
-  }, [coachOn, setView])
 
   return (
     <BarContainer
