@@ -567,6 +567,14 @@ describe('brain IPC behaviour kept from the entry point', () => {
     await handler(IPC.brainOpenDashboard)(event)
     expect(mocks.openIntelligenceWindow).toHaveBeenCalledWith(undefined)
   })
+
+  it('does not trigger background backfill when opening the dashboard fails', async () => {
+    mocks.openIntelligenceWindow.mockReturnValueOnce({ ok: false, error: 'Mantu Intelligence is missing' })
+    const { handler } = setup()
+    const result = await handler(IPC.brainOpenDashboard)(event)
+    expect(result).toEqual({ ok: false, error: 'Mantu Intelligence is missing' })
+    expect(mocks.requestBackfill).not.toHaveBeenCalled()
+  })
 })
 
 describe('brain IPC: recruiting stays out of the sales Review strip (D4)', () => {
