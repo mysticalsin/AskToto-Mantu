@@ -5,6 +5,8 @@
  * or written to disk, and no frame is sent to a model.
  */
 
+import type { FramePrint } from './frame-fingerprint'
+
 /** The fields of an ask the screen path reads or rewrites. */
 export interface VisionFallbackRequest {
   mode: string
@@ -24,26 +26,37 @@ const OCR_COPY_TTL_MS = 60_000
  * crosses IPC and is never written to disk.
  */
 export function createOcrCopyMemory(opts: { now?: () => number } = {}): {
-  remember(image: string, ocrImage: string | undefined): void
+  remember(image: string, ocrImage: string | undefined, print?: FramePrint | null): void
   take(image: string): string | undefined
   /** The held copy for this frame without handing it out (the follow-up memory keeps its own). */
   peek(image: string): string | undefined
+  /** The luma print computed at capture time, so a screen ask matches the ring without re-decoding the JPEG. */
+  printOf(image: string): FramePrint | undefined
   forget(): void
 } {
   const now = opts.now ?? Date.now
-  let slot: { image: string; ocrImage: string; at: number } | null = null
+  let slot: { image: string; ocrImage?: string; print?: FramePrint; at: number } | null = null
   return {
-    remember(image, ocrImage) {
-      slot = ocrImage ? { image, ocrImage, at: now() } : null
+    remember(image, ocrImage, print) {
+      const validPrint = print && print.tiles.length > 0 ? print : undefined
+      slot =
+        ocrImage || validPrint
+          ? { image, ...(ocrImage ? { ocrImage } : {}), ...(validPrint ? { print: validPrint } : {}), at: now() }
+          : null
     },
     take(image) {
       if (!slot || slot.image !== image) return undefined
       const held = slot
-      slot = null
-      return now() - held.at <= OCR_COPY_TTL_MS ? held.ocrImage : undefined
+      const ocrImage = held.ocrImage
+      held.ocrImage = undefined
+      if (!held.print) slot = null
+      return now() - held.at <= OCR_COPY_TTL_MS ? ocrImage : undefined
     },
     peek(image) {
       return slot && slot.image === image && now() - slot.at <= OCR_COPY_TTL_MS ? slot.ocrImage : undefined
+    },
+    printOf(image) {
+      return slot && slot.image === image && now() - slot.at <= OCR_COPY_TTL_MS ? slot.print : undefined
     },
     forget() {
       slot = null
@@ -64,4 +77,3 @@ export interface CaptureFollowUpRequest {
   /** Set only by an explicit screen ask. A typed question leaves it unset. */
   wantsScreenContext?: boolean
 }
-

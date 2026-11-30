@@ -43,10 +43,16 @@ export const screenOcr = createScreenOcr({
   platform: process.platform,
   helperPresent: macHelperPresent,
   extract: (image) => frames().readText(image),
-  extractLines: (image) => frames().readLines(image).then((reading) => reading?.text ?? null),
+  extractLines: (image) =>
+    frames()
+      .readLines(image)
+      .then((reading) => reading?.text ?? null),
   windowsHelperPresent: () => winOcrHelperPresent(),
   windowsRead: (image) => frames().readText(image),
-  windowsReadLines: (image) => frames().readLines(image).then((reading) => reading?.text ?? null)
+  windowsReadLines: (image) =>
+    frames()
+      .readLines(image)
+      .then((reading) => reading?.text ?? null)
 })
 
 /**
@@ -113,14 +119,15 @@ function askDeps(redact: boolean): {
   redact: boolean
   log: (message: string) => void
   now: () => number
-  framePrint: (image: string) => Promise<FramePrint | null>
+  framePrint: (image: string) => FramePrint | null | Promise<FramePrint | null>
 } {
   return {
     latest: ringLatest,
     redact,
     log: (message) => mainLog.warn(message),
     now: () => Date.now(),
-    framePrint: (image) => frames().fingerprint(image)
+    // Reuse the capture-time luma print synchronously when available; only hit the frame helper on uncached frames.
+    framePrint: (image) => ocrCopies.printOf(image) ?? frames().fingerprint(image)
   }
 }
 
@@ -141,9 +148,9 @@ export const ocrCapture = {
     ocrImage?: string
     print: FramePrint | null
   } | null> => frames().encode(bitmap, width, height, visionMaxEdge),
-  /** Holds a fresh frame's OCR copy until the ask reads it (main-only); returns the frame. */
-  remember: <T extends { image: string; ocrImage?: string }>(frame: T): T => {
-    ocrCopies.remember(frame.image, frame.ocrImage)
+  /** Holds a fresh frame's OCR copy and luma print until the ask reads it (main-only); returns the frame. */
+  remember: <T extends { image: string; ocrImage?: string; print?: FramePrint | null }>(frame: T): T => {
+    ocrCopies.remember(frame.image, frame.ocrImage, frame.print)
     armRelease()
     return frame
   },

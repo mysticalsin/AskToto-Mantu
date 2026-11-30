@@ -2,12 +2,13 @@
  * The one Settings place for data connections. Model sign-in stays on the AI tab.
  * A local program is an argument list the owner confirms. This file never starts one.
  */
-import { useState } from 'react'
-import { Database, Link2, Server } from 'lucide-react'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { Database, Link2, PlugZap, Puzzle, Server } from 'lucide-react'
 import { HUBSPOT_MCP_ENDPOINT, lastSyncLabel } from '@shared/brain-connectors'
 import type { PublicSettings } from '@shared/ipc'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
+import { CONNECTOR_TABS, type ConnectorTab, defaultConnectorTab, nextConnectorTab } from './custom-connectors'
 import { CustomMcpSection } from './CustomMcpSection'
 import { PipedreamConnectionCard } from './PipedreamConnectionCard'
 import { McpConnectionCard, activePillStyle, primaryBtnStyle } from './ProductConnections'
@@ -308,6 +309,115 @@ export function CustomConnectionCard({
   )
 }
 
+const CONNECTOR_TAB_LABEL: Record<ConnectorTab, string> = {
+  pipedream: 'Pipedream · 3,000+ apps',
+  custom: 'Custom MCP server'
+}
+const CONNECTOR_TAB_ICON: Record<ConnectorTab, typeof PlugZap> = { pipedream: PlugZap, custom: Server }
+
+function connectorTabStyle(active: boolean): string {
+  return [
+    'no-drag cl-focus flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium',
+    'transition-colors',
+    active
+      ? 'bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]'
+      : 'text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.05] hover:text-[color:var(--cl-foreground)]'
+  ].join(' ')
+}
+
+/**
+ * Pipedream and custom MCP servers in one card. Both panels stay mounted (the inactive one is hidden) so a
+ * half-typed form or a running test keeps its state when the owner switches tabs.
+ */
+export function CustomConnectorsCard({
+  settings,
+  patch
+}: {
+  settings: PublicSettings
+  patch: (p: Partial<PublicSettings>) => void
+}): JSX.Element {
+  const [tab, setTab] = useState<ConnectorTab>(() => defaultConnectorTab(settings))
+  const baseId = useId()
+  const tabRefs = useRef<Partial<Record<ConnectorTab, HTMLButtonElement | null>>>({})
+  const tabId = (id: ConnectorTab): string => `${baseId}-tab-${id}`
+  const panelId = (id: ConnectorTab): string => `${baseId}-panel-${id}`
+
+  const onTabKeyDown = (
+    from: ConnectorTab,
+    event: Pick<KeyboardEvent<HTMLButtonElement>, 'key' | 'preventDefault'>
+  ): void => {
+    const next = nextConnectorTab(from, event.key)
+    if (!next) return
+    event.preventDefault()
+    setTab(next)
+    tabRefs.current[next]?.focus()
+  }
+
+  return (
+    <div
+      data-connector-group="custom-connectors"
+      className="flex flex-col gap-3 rounded-[10px] border border-[var(--cl-border)] p-3"
+    >
+      <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+        <Puzzle size={12} aria-hidden />
+        Custom connectors
+      </div>
+      <div
+        role="tablist"
+        aria-label="Custom connector type"
+        className="flex gap-1 rounded-full border border-[var(--cl-border)] bg-white/[0.02] p-0.5"
+      >
+        {CONNECTOR_TABS.map((id) => {
+          const Icon = CONNECTOR_TAB_ICON[id]
+          const active = tab === id
+          return (
+            <button
+              key={id}
+              ref={(el) => {
+                tabRefs.current[id] = el
+              }}
+              type="button"
+              role="tab"
+              id={tabId(id)}
+              aria-selected={active}
+              aria-controls={panelId(id)}
+              tabIndex={active ? 0 : -1}
+              className={connectorTabStyle(active)}
+              onClick={() => setTab(id)}
+              onKeyDown={(event) => onTabKeyDown(id, event)}
+            >
+              <Icon size={12} aria-hidden />
+              {CONNECTOR_TAB_LABEL[id]}
+            </button>
+          )
+        })}
+      </div>
+      <div
+        role="tabpanel"
+        id={panelId('pipedream')}
+        aria-labelledby={tabId('pipedream')}
+        data-connector-panel="pipedream"
+        data-connection-row="pipedream"
+        hidden={tab !== 'pipedream'}
+      >
+        <PipedreamConnectionCard settings={settings} patch={patch} />
+      </div>
+      <div
+        role="tabpanel"
+        id={panelId('custom')}
+        aria-labelledby={tabId('custom')}
+        data-connector-panel="custom"
+        hidden={tab !== 'custom'}
+      >
+        <div className="flex flex-col gap-3">
+          <CustomConnectionCard settings={settings} patch={patch} />
+          <CustomMcpSection embedded />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function BrainConnectionsSection({
   settings,
   patch
@@ -329,9 +439,6 @@ export function BrainConnectionsSection({
             endpointPlaceholder="http://localhost:4001/mcp"
             apiKeyHint="Bearer token from Polo Pre-Sales"
           />
-        </div>
-        <div data-connection-row="pipedream">
-          <PipedreamConnectionCard settings={settings} patch={patch} />
         </div>
         <OdooConnectionCard settings={settings} patch={patch} />
         <div data-connection-row="hubspot">
@@ -360,8 +467,7 @@ export function BrainConnectionsSection({
             needsEndpoint
           />
         </div>
-        <CustomConnectionCard settings={settings} patch={patch} />
-        <CustomMcpSection embedded />
+        <CustomConnectorsCard settings={settings} patch={patch} />
       </div>
     </Section>
   )

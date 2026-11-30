@@ -6,6 +6,8 @@ import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service
 import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { buildBrainContextWithSources } from '../brain/context'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
+import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
+import { activeScreenRing } from '../features/screen-ocr/screen-ring'
 import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { registerCoachEdgeIpc, revokeCoachSurface } from '../ipc/coach-edge-ipc'
 import { displayTarget } from '../display-target-runtime'
@@ -60,6 +62,8 @@ export interface LiveCoachWiringDeps {
   intel?: CompanyIntel
   /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
   brief?: BriefService
+  /** Test seam: monotonic clock for the on-device screen-term budget (defaults to performance.now). */
+  screenClock?: () => number
 }
 
 /**
@@ -87,7 +91,11 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       pipeline: createIntelPipeline({
         settings: () => {
           const s = deps.providerDeps().getSettings()
-          return { liveCoach: s.liveCoach, companyIntelSources: s.companyIntelSources, companyIntelFeeds: s.companyIntelFeeds }
+          return {
+            liveCoach: s.liveCoach,
+            companyIntelSources: s.companyIntelSources,
+            companyIntelFeeds: s.companyIntelFeeds
+          }
         },
         // The SEC's contact address comes from the admin policy only, never from a setting a person can change.
         contact: () => adminIntelContact(adminManagedContent),
@@ -173,7 +181,16 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
             },
             brainSearch: async (query) => {
               try {
-                return brainLookupFrom(await buildBrainContextWithSources(callDeps.getSettings(), query))
+                const settings = callDeps.getSettings()
+                // Fresh screen words steer this on-device lookup only; they never reach the prompt or a log.
+                const terms = coachScreenTerms({
+                  settings: () => settings,
+                  coachingAllowed: deps.coachingAllowed,
+                  recent: () => activeScreenRing()?.recent() ?? null,
+                  now: Date.now,
+                  clock: deps.screenClock
+                })
+                return brainLookupFrom(await buildBrainContextWithSources(settings, withScreenTerms(query, terms)))
               } catch {
                 return { ok: false, reason: 'failed' }
               }
@@ -207,7 +224,14 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
         }
       : {})
   })
-  registerCompanyIntelIpc({ ipcMain, authorizeSender, requireAuth, coachingAllowed: deps.coachingAllowed, consent, intel })
+  registerCompanyIntelIpc({
+    ipcMain,
+    authorizeSender,
+    requireAuth,
+    coachingAllowed: deps.coachingAllowed,
+    consent,
+    intel
+  })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
   registerCoachEdgeIpc({
     ipcMain,
