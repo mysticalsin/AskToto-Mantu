@@ -690,4 +690,23 @@ describe('whisper-import holds an un-pinned window on the probe instead of decod
       clearAsrVocabularyProviders()
     }
   })
+
+  it('terminates a hung whisper-asr-host child when transcription times out', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
+      const assertion = expect(pending).rejects.toThrow(/timed out/i)
+      for (let i = 0; i < 30; i += 1) {
+        if (child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')) break
+        await Promise.resolve()
+      }
+      expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(true)
+      await vi.advanceTimersByTimeAsync(180_001)
+      await assertion
+      expect(child.kill).toHaveBeenCalledTimes(1)
+      child.emit('exit', 0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
