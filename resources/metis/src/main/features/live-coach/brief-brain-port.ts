@@ -4,6 +4,7 @@ import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
 import { ownedByUser } from '@shared/brain-retention-filter'
 import { citation, type BriefFact, type BriefInput } from '@shared/live-coach/brief'
+import { resolveCoachAccount } from './meeting-context'
 import { excludeConfidentialFromEntity } from '../../brain/context-retention'
 import { renderNonNumeric } from '../../brain/publish-provenance'
 
@@ -18,12 +19,21 @@ export interface BrainBriefIo {
   deal(settings: Settings, slug: string): Promise<DealEntity | null>
   /** The organisation part of the signed-in user's own address; it is never the counterpart. */
   ownOrg?(): string | null
+  /** Domains that belong to the signed-in organisation. Never treated as the customer. */
+  ownDomains?(): readonly string[]
+  /** Former account names from the brain alias map, keyed by slug. */
+  aliasToAccount?(): ReadonlyMap<string, string>
 }
 
 export type BrainBriefRead = { kind: 'ready'; input: BriefInput } | { kind: 'empty' } | { kind: 'unavailable' }
 
 export interface BrainBriefPort {
-  read(query: { meetingKey: string; title: string; orgs: readonly string[] }): Promise<BrainBriefRead>
+  read(query: {
+    meetingKey: string
+    title: string
+    orgs: readonly string[]
+    domains?: readonly string[]
+  }): Promise<BrainBriefRead>
   /**
    * What a saved brief is stored under: the recall status and a digest of the confidential set, so either changing
    * makes the saved brief stale. Null when the brain cannot answer for the verified owner.
@@ -38,29 +48,32 @@ const norm = (text: string): string =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()} `
 
-const MIN_NAME_CHARS = 3
 const MAX_PEOPLE_READ = 12
 const MAX_DEALS_READ = 6
 // A role and its citation share one line of at most 160 characters in the brief, so neither part is cut by it.
 const MAX_ROLE_CHARS = 60
 const MAX_ROLE_SOURCE_CHARS = 60
 
-/** The account named by the event title or by an attendee's organisation. The longest matching name wins. */
+/** The account named by the title, an attendee organisation, a domain, or the alias map. */
 function matchAccount(
   accounts: readonly AccountEntity[],
   title: string,
-  orgs: readonly string[]
+  orgs: readonly string[],
+  domains: readonly string[],
+  ownDomains: readonly string[],
+  aliasToAccount: ReadonlyMap<string, string> | null
 ): AccountEntity | null {
-  const hay = [norm(title), ...orgs.map(norm)]
-  let best: { account: AccountEntity; length: number } | null = null
-  for (const account of accounts) {
-    for (const name of [account.name, ...account.aliases]) {
-      const needle = norm(name)
-      if (needle.trim().length < MIN_NAME_CHARS || !hay.some((h) => h.includes(needle))) continue
-      if (!best || needle.length > best.length) best = { account, length: needle.length }
-    }
-  }
-  return best?.account ?? null
+  const hit = resolveCoachAccount(
+    accounts.map((account) => ({
+      id: account.id,
+      name: account.name,
+      aliases: account.aliases,
+      sector: account.sector
+    })),
+    { title, orgs, domains, ownDomains },
+    aliasToAccount
+  )
+  return hit ? (accounts.find((account) => account.id === hit.id) ?? null) : null
 }
 
 const fileLabel = (file: string): string => file.replace(/\.md$/i, '')
@@ -84,7 +97,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         return null
       }
     },
-    async read({ meetingKey, title, orgs }) {
+    async read({ meetingKey, title, orgs, domains = [] }) {
       try {
         const settings = io.settings()
         if (!settings) return { kind: 'unavailable' }
@@ -94,7 +107,14 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const confidential = await io.confidential(settings)
         const own = io.ownOrg?.()
         const counterpartOrgs = own ? orgs.filter((o) => o.toLowerCase() !== own.toLowerCase()) : orgs
-        const matched = matchAccount(await io.accounts(settings), title, counterpartOrgs)
+        const matched = matchAccount(
+          await io.accounts(settings),
+          title,
+          counterpartOrgs,
+          domains,
+          io.ownDomains?.() ?? [],
+          io.aliasToAccount?.() ?? null
+        )
         const account = matched ? excludeConfidentialFromEntity(matched, confidential) : null
         if (!account) return { kind: 'empty' }
 

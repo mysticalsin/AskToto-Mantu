@@ -6,6 +6,7 @@
 import type { BriefResult } from './live-coach/brief'
 import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
+import type { CoachMeetingContext } from './live-coach/meeting-context'
 import { RIGHT_EDGE_CARD_WIDTH, anchorY, cardTop, restRect, type Rect } from './right-edge-geometry'
 
 export const COACH_EDGE_IPC = 'coach-edge'
@@ -49,6 +50,8 @@ export interface CoachEdgeView {
   /** Set while a suggested action is waiting on confirm, or after that confirm failed. Anything else is absent. */
   actionNotice?: CoachActionNotice
   brief: { shown: boolean; loading: boolean; result: BriefResult | null; intel?: IntelBrief | null }
+  /** Account context the overlay already asked for. Null until that answer arrives. */
+  context: CoachMeetingContext | null
 }
 
 export type CoachActionNotice = 'asking' | 'failed' | null

@@ -27,8 +27,15 @@ import {
   type CoachSourceTip,
   type CoachSourcesQueryRequest
 } from '@shared/live-coach/sources'
+import { z } from 'zod'
 import type { createCoachAnalyzeFn } from '../features/live-coach/coach-call'
 import type { BriefService } from '../features/live-coach/brief-service'
+import type { CoachContextService } from '../features/live-coach/meeting-context-wiring'
+import {
+  CoachMeetingContextSchema,
+  coachMeetingFileOk,
+  type CoachMeetingContext
+} from '@shared/live-coach/meeting-context'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 export interface LiveCoachIpcDependencies {
@@ -57,10 +64,14 @@ export interface LiveCoachIpcDependencies {
     list(): Promise<CoachSourceStatus[]>
     query(request: CoachSourcesQueryRequest): Promise<CoachSourceTip[]>
   }
+  /** Cached account context for the meeting under way. Absent in tests that do not exercise it. */
+  context?: CoachContextService
 }
 
 const UNAVAILABLE: CoachAnalyzeResult = { kind: 'unavailable' }
 const BRIEF_UNAVAILABLE: BriefResult = { kind: 'unavailable' }
+const CONTEXT_UNAVAILABLE: CoachMeetingContext = { kind: 'unavailable' }
+const LinkSchema = z.object({ file: z.string().max(200), title: z.string().max(400).nullable() }).strict()
 const NOT_IN_PROGRESS: BriefInProgressReply = { inProgress: false, plannedEndMs: null }
 const UNSET: ConsentReply = { state: 'unset' }
 const NOT_READY: CoachModelReadyReply = { ready: false }
@@ -201,6 +212,40 @@ export function registerLiveCoachIpc(deps: LiveCoachIpcDependencies): void {
       return NOT_READY
     }
   })
+  const context = deps.context
+  if (context) {
+    deps.ipcMain.handle(LIVE_COACH_IPC.contextGet, async (event: IpcMainInvokeEvent) => {
+      owner(event, 'live-coach.context-get')
+      if (!deps.requireAuth() || !deps.coachingAllowed()) return CONTEXT_UNAVAILABLE
+      try {
+        const parsed = CoachMeetingContextSchema.safeParse(await context.get())
+        return parsed.success ? parsed.data : CONTEXT_UNAVAILABLE
+      } catch {
+        return CONTEXT_UNAVAILABLE
+      }
+    })
+    deps.ipcMain.handle(LIVE_COACH_IPC.contextLink, async (event: IpcMainInvokeEvent, raw: unknown) => {
+      owner(event, 'live-coach.context-link')
+      const parsed = LinkSchema.safeParse(raw)
+      if (!deps.requireAuth() || !deps.coachingAllowed() || !parsed.success) return { ok: false }
+      if (!coachMeetingFileOk(parsed.data.file)) return { ok: false }
+      try {
+        return { ok: await context.link({ file: parsed.data.file, title: parsed.data.title }) }
+      } catch {
+        return { ok: false }
+      }
+    })
+    deps.ipcMain.handle(LIVE_COACH_IPC.contextPin, async (event: IpcMainInvokeEvent) => {
+      owner(event, 'live-coach.context-pin')
+      if (!deps.requireAuth() || !deps.coachingAllowed()) return { ok: false }
+      try {
+        context.pin()
+        return { ok: true }
+      } catch {
+        return { ok: false }
+      }
+    })
+  }
   const sources = deps.sources
   if (!sources) return
   deps.ipcMain.handle(COACH_SOURCES_IPC.list, async (event: IpcMainInvokeEvent) => {
