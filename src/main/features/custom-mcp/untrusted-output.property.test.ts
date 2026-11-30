@@ -14,7 +14,20 @@ const LEFT = new RegExp(
 )
 
 const hostile = fc.constantFrom(
-  0x0, 0x1b, 0x85, 0x9f, 0x202a, 0x202e, 0x2066, 0x2069, 0x200b, 0x200d, 0x2060, 0xfeff, 0x2028, 0x2029
+  0x0,
+  0x1b,
+  0x85,
+  0x9f,
+  0x202a,
+  0x202e,
+  0x2066,
+  0x2069,
+  0x200b,
+  0x200d,
+  0x2060,
+  0xfeff,
+  0x2028,
+  0x2029
 )
 const input = fc
   .array(
@@ -58,19 +71,15 @@ describe('sanitizeToolOutput properties (P2)', () => {
     }
     const astral = fc.integer({ min: 0x1f300, max: 0x1f64f }).map((cp) => String.fromCodePoint(cp))
     fc.assert(
-      fc.property(
-        fc.array(fc.fullUnicodeString({ maxLength: 32 }), { maxLength: 6 }),
-        astral,
-        (rawParts, emoji) => {
-          const out = sanitizeToolOutput(rawParts)
-          const totalChars = out.parts.reduce((sum, part) => sum + part.length, 0)
-          if (totalChars > TOOL_OUTPUT_TOTAL_MAX) return false
-          if (LEFT.test(out.text)) return false
-          if (rawParts.every((p) => !hasLoneSurrogate(p)) && hasLoneSurrogate(out.text)) return false
-          const straddling = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + emoji
-          return !hasLoneSurrogate(sanitizeToolOutput([straddling]).text)
-        }
-      ),
+      fc.property(fc.array(fc.fullUnicodeString({ maxLength: 32 }), { maxLength: 6 }), astral, (rawParts, emoji) => {
+        const out = sanitizeToolOutput(rawParts)
+        const totalChars = out.parts.reduce((sum, part) => sum + part.length, 0)
+        if (totalChars > TOOL_OUTPUT_TOTAL_MAX) return false
+        if (LEFT.test(out.text)) return false
+        if (rawParts.every((p) => !hasLoneSurrogate(p)) && hasLoneSurrogate(out.text)) return false
+        const straddling = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + emoji
+        return !hasLoneSurrogate(sanitizeToolOutput([straddling]).text)
+      }),
       { numRuns: 500, seed: SEED }
     )
     const boundary = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + '\u{1F600}'
