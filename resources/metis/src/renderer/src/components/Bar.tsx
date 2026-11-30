@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import {
   Image,
   CornerDownLeft,
@@ -23,6 +23,7 @@ import { InlineOrb } from './AgentStatus'
 import { modeLabel, type ConversationMode, type CustomMode } from '@shared/ipc'
 import { formatScreenFreshness } from '@shared/perception'
 import { accelLabel } from '../lib/keys'
+import { preloadView } from '../lib/lazy-views'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
 import { heardLiveChipTitle } from '../lib/heard-live-chip-title'
 import { CaptureRightFix } from './CaptureRightRow'
@@ -716,7 +717,14 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               />
             </span>
           ) : (
-            <IconTool title="Start listening" onClick={props.onToggleListen} cyanIdle meetingStart>
+            <IconTool
+              title="Start listening"
+              onClick={props.onToggleListen}
+              onMouseEnter={() => void preloadView('copilot')}
+              onMouseDown={() => void preloadView('copilot')}
+              cyanIdle
+              meetingStart
+            >
               <AudioLines size={19} strokeWidth={ICON_STROKE} />
             </IconTool>
           )}
@@ -766,6 +774,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               data-bar-transcript
               title={transcriptLabel(props.transcriptShown)} aria-label={transcriptLabel(props.transcriptShown)}
               onClick={props.onTranscript}
+              onMouseEnter={() => void preloadView('copilot')}
+              onMouseDown={() => void preloadView('copilot')}
               className="aw-toolbar__transcript no-drag focus-ring flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.05] px-2.5 py-1.5 text-[13px] font-semibold leading-none text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
             >
               <FileText size={13} strokeWidth={ICON_STROKE} />
@@ -893,7 +903,15 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         >
           <div className="min-h-0">
             <div className="aw-body scroll-thin overflow-y-auto px-5 py-3" style={{ maxHeight: answerBodyMaxHeight() }}>
-              {props.body}
+              <Suspense
+                fallback={
+                  <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
+                    Starting live session...
+                  </div>
+                }
+              >
+                {props.body}
+              </Suspense>
             </div>
           </div>
         </div>
