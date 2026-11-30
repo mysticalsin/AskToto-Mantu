@@ -281,7 +281,7 @@ describe('speaker-id applies the roster as a display label only', () => {
       ['Speaker 2', 'Speaker 1']
     ])
     const clusterer: SpeakerClusterer = {
-      assign: () => ({ label: 'Speaker 1', isNew: false, similarity: 1 }),
+      assign: () => ({ label: 'Speaker 1', isNew: false, similarity: 1, uncertain: false }),
       size: () => 1,
       centroid: () => null,
       mergePass: () => mapping,
@@ -441,7 +441,10 @@ describe('roster feed and call table', () => {
   it('deletes an ended call after it is read and does not bring the people back', () => {
     const logs: RosterLog[] = []
     let now = 5_000
-    const table = createRosterTable((entry) => logs.push(entry), () => now)
+    const table = createRosterTable(
+      (entry) => logs.push(entry),
+      () => now
+    )
     table.grant(CALL_A, { requestId: REQ_A, oid: OID_A, tid: TID })
     table.apply(CALL_A, person('p-nia', NIA), now)
     now = 9_000
@@ -465,7 +468,10 @@ describe('roster feed and call table', () => {
   it('ends an idle call on the next read so the desktop can drop it', () => {
     const logs: RosterLog[] = []
     let now = 5_000
-    const table = createRosterTable((entry) => logs.push(entry), () => now)
+    const table = createRosterTable(
+      (entry) => logs.push(entry),
+      () => now
+    )
     table.grant(CALL_A, { requestId: REQ_A, oid: OID_A, tid: TID })
     table.apply(CALL_A, person('p-nia', NIA), now)
     now += IDLE_MS + 1

@@ -34,10 +34,7 @@ function validModel(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
 }
 
-export function attachSpeakerEmbeddingHost(
-  port: SpeakerEmbeddingHostPort,
-  dependencies: HostDependencies = {}
-): void {
+export function attachSpeakerEmbeddingHost(port: SpeakerEmbeddingHostPort, dependencies: HostDependencies = {}): void {
   const loadSherpa = dependencies.loadSherpa ?? defaultLoadSherpa
   const logError = dependencies.logError ?? console.error
   let sherpa: any | undefined
@@ -86,7 +83,7 @@ export function attachSpeakerEmbeddingHost(
       const stream = nativeExtractor.createStream()
       stream.acceptWaveform({ samples, sampleRate: SPEAKER_SAMPLE_RATE })
       // MQA-237: false forces an ordinary copied ArrayBuffer; Electron forbids N-API external buffers.
-      const result = await nativeExtractor.compute(stream, false) as Float32Array | number[]
+      const result = (await nativeExtractor.compute(stream, false)) as Float32Array | number[]
       const embedding = result instanceof Float32Array ? new Float32Array(result) : Float32Array.from(result)
       if (embedding.length !== SPEAKER_EMBEDDING_DIMENSIONS) {
         throw new Error(`Speaker embedding must contain exactly ${SPEAKER_EMBEDDING_DIMENSIONS} values.`)
@@ -104,10 +101,19 @@ export function attachSpeakerEmbeddingHost(
 
   port.on('message', (event) => {
     const raw = event && typeof event === 'object' && 'data' in event ? (event as { data: unknown }).data : event
-    queue = queue.then(() => handle(raw), () => handle(raw))
+    queue = queue.then(
+      () => handle(raw),
+      () => handle(raw)
+    )
   })
   port.start?.()
 }
 
 const parentPort = (process as NodeJS.Process & { parentPort?: SpeakerEmbeddingHostPort }).parentPort
 if (parentPort) attachSpeakerEmbeddingHost(parentPort)
+
+export {
+  DIARIZATION_V2_KILL_SWITCH,
+  annotateOverlaps,
+  createOfflineSpeakerDiarizer
+} from './speaker-diarization-offline'
