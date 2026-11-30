@@ -1,11 +1,6 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import {
-  detectTeamsActiveSpeakers,
-  isTeamsSpeakingAccent,
-  type OcrTextLine,
-  type PixelFrame
-} from './teams-ring-pixel'
+import { detectTeamsActiveSpeakers, isTeamsSpeakingAccent, type OcrTextLine, type PixelFrame } from './teams-ring-pixel'
 
 type Rgb = readonly [number, number, number]
 
@@ -32,12 +27,7 @@ function setPixel(frame: PixelFrame, x: number, y: number, [r, g, b]: Rgb): void
   }
 }
 
-function makeFrame(
-  width: number,
-  height: number,
-  format: 'bgra' | 'rgba' = 'bgra',
-  bg: Rgb = DARK_BG
-): PixelFrame {
+function makeFrame(width: number, height: number, format: 'bgra' | 'rgba' = 'bgra', bg: Rgb = DARK_BG): PixelFrame {
   const frame: PixelFrame = {
     data: new Uint8Array(width * height * 4),
     width,
@@ -90,10 +80,7 @@ describe('Teams speaking-ring and participant-icon pixel detector', () => {
       const frame = makeFrame(640, 360, format)
       drawTileRing(frame, 24, 40, 260, 200, INDIGO)
       drawTileRing(frame, 310, 40, 260, 200, TILE_BORDER_GREY)
-      const lines: OcrTextLine[] = [
-        tileLabel('Alice Martin', 24, 40, 200),
-        tileLabel('Bob Chen', 310, 40, 200)
-      ]
+      const lines: OcrTextLine[] = [tileLabel('Alice Martin', 24, 40, 200), tileLabel('Bob Chen', 310, 40, 200)]
       expect(detectTeamsActiveSpeakers(frame, lines, [])).toEqual({
         active: [{ name: 'Alice Martin', kind: 'tile-ring' }],
         overlap: false
@@ -105,10 +92,7 @@ describe('Teams speaking-ring and participant-icon pixel detector', () => {
     const frame = makeFrame(640, 360, 'bgra')
     drawTileRing(frame, 24, 40, 260, 200, LIGHT_INDIGO)
     drawTileRing(frame, 310, 40, 260, 200, LIGHT_INDIGO)
-    const lines: OcrTextLine[] = [
-      tileLabel('Alice Martin', 24, 40, 200),
-      tileLabel('Bob Chen', 310, 40, 200)
-    ]
+    const lines: OcrTextLine[] = [tileLabel('Alice Martin', 24, 40, 200), tileLabel('Bob Chen', 310, 40, 200)]
     expect(detectTeamsActiveSpeakers(frame, lines, [])).toEqual({
       active: [
         { name: 'Alice Martin', kind: 'tile-ring' },
@@ -176,10 +160,7 @@ describe('Teams speaking-ring and participant-icon pixel detector', () => {
   })
 
   it('6. fast-check: never throws or reads out of bounds, and overlap === (active.length >= 2)', () => {
-    const dimArb = fc.oneof(
-      fc.integer({ min: -16, max: 128 }),
-      fc.constantFrom(0, -1, 100_000, Number.NaN)
-    )
+    const dimArb = fc.oneof(fc.integer({ min: -16, max: 128 }), fc.constantFrom(0, -1, 100_000, Number.NaN))
     const lineArb = fc.record({
       text: fc.oneof(
         fc.constantFrom('Alice Martin', 'Bob Chen', 'Clara Diaz', 'Mute', 'Speaker 1', ''),
