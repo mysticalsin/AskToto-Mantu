@@ -64,12 +64,20 @@ export function PeopleView({ data }: Props) {
     // from a genuinely empty brain — the old `?? data.people[0]` silently showed the WRONG person instead.
     if (personParam && data.people.length > 0) {
       return (
-        <EmptyState
-          title="People"
-          standfirst="Every mapped contact — role, commitments, and the stances they've taken."
-          headline={`No person named "${personParam}"`}
-          body="It may have been renamed or merged into another contact. Pick one from the list below."
-        />
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <h1 className="text-2xl font-semibold text-white/95">People</h1>
+          <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-sm text-white/60">
+            No person named &ldquo;{personParam}&rdquo;. It may have been renamed or merged.{' '}
+            <button
+              type="button"
+              onClick={() => selectPerson(data.people[0].slug)}
+              className="text-mantu-light hover:underline"
+            >
+              Go to {data.people[0].name}
+            </button>
+            .
+          </div>
+        </div>
       )
     }
     return (

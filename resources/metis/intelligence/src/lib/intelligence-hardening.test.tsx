@@ -16,9 +16,9 @@ afterEach(() => {
 
 describe('format.ts numeric guards', () => {
   it('returns N/A instead of NaN or Infinity strings from fmtAmount', () => {
-    expect(fmtAmount(Number.NaN, 'EUR')).toBe('N/A')
-    expect(fmtAmount(Number.POSITIVE_INFINITY, 'USD')).toBe('N/A')
-    expect(fmtAmount(Number.NEGATIVE_INFINITY, 'GBP')).toBe('N/A')
+    expect(fmtAmount('EUR', Number.NaN)).toBe('N/A')
+    expect(fmtAmount('USD', Number.POSITIVE_INFINITY)).toBe('N/A')
+    expect(fmtAmount('GBP', Number.NEGATIVE_INFINITY)).toBe('N/A')
   })
 
   it('clamps negative and non-finite observation counts in impactScore to 0', () => {
@@ -71,7 +71,7 @@ describe('status-refresh visibility-aware polling', () => {
   it('skips interval ticks while hidden and polls again once visible', async () => {
     vi.useFakeTimers()
     let visible = false
-    const getStatus = vi.fn(async () => ({
+    const read = vi.fn(async () => ({
       meetings: 1,
       people: 0,
       accounts: 0,
@@ -82,19 +82,19 @@ describe('status-refresh visibility-aware polling', () => {
     }))
 
     const polling = startSingleFlightStatusPolling({
-      getStatus,
+      read,
       onStatus: () => {},
       intervalMs: 2_000,
       shouldPoll: () => visible
     })
 
-    // Initial tick runs once, then interval ticks while hidden are skipped.
+    // Interval ticks while hidden are skipped.
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(getStatus).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledTimes(0)
 
     visible = true
     await vi.advanceTimersByTimeAsync(2_000)
-    expect(getStatus).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenCalledTimes(1)
 
     polling.stop()
   })
@@ -103,7 +103,7 @@ describe('status-refresh visibility-aware polling', () => {
     vi.useFakeTimers()
     const doc = { visibilityState: 'hidden' }
     vi.stubGlobal('document', doc)
-    const getStatus = vi.fn(async () => ({
+    const read = vi.fn(async () => ({
       meetings: 1,
       people: 0,
       accounts: 0,
@@ -114,17 +114,17 @@ describe('status-refresh visibility-aware polling', () => {
     }))
 
     const polling = startSingleFlightStatusPolling({
-      getStatus,
+      read,
       onStatus: () => {},
       intervalMs: 2_000
     })
 
     await vi.advanceTimersByTimeAsync(8_000)
-    expect(getStatus).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenCalledTimes(0)
 
     doc.visibilityState = 'visible'
     await vi.advanceTimersByTimeAsync(2_000)
-    expect(getStatus).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenCalledTimes(1)
 
     polling.stop()
   })

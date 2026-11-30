@@ -8,7 +8,9 @@ vi.mock('react-router-dom', () => ({
     <a href={to} {...rest}>
       {children as never}
     </a>
-  )
+  ),
+  useLocation: () => ({ pathname: '/meetings', search: '', state: null }),
+  useSearchParams: () => [new URLSearchParams(), () => {}]
 }))
 
 type Row = MeetingFeedRow & { wordCount?: number; note?: string; hasTranscript?: boolean }

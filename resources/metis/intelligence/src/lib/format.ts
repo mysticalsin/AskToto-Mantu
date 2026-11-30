@@ -13,6 +13,7 @@ export function currencySymbol(currency: string): string {
 
 /** One deal amount, abbreviated (e.g. "€120K", "$1.4M"). */
 export function fmtAmount(currency: string, n: number): string {
+  if (!Number.isFinite(n)) return 'N/A'
   const sym = currencySymbol(currency)
   if (n >= 1_000_000) return `${sym}${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${sym}${(n / 1_000).toFixed(0)}K`
@@ -82,6 +83,7 @@ export function freshnessLabel(f: GraphNode['freshness']): string {
  *  otherwise n_observations acts as the impact proxy the plan asks for
  *  (confidence x impact sort for the coaching view). */
 export function impactScore(nObservations: number): number {
+  if (!Number.isFinite(nObservations) || nObservations <= 0) return 0
   return Math.log2(nObservations + 1)
 }
 
