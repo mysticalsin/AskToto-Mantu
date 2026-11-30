@@ -2,7 +2,8 @@
 import type { TranscriptLine } from '@shared/ipc'
 import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from '@shared/transcript-filter'
 import { detectLanguage } from '@shared/lang-id'
-import { canUpgradeSpeakerLabel, isSpeakerSeparationNotice } from '@shared/speaker-names'
+import { isAnonymousSpeakerName, rewriteSpeakerVoice } from '@shared/speaker-screen-names'
+import { canUpgradeSpeakerLabel, isSessionSpeakerLabel, isSpeakerSeparationNotice } from '@shared/speaker-names'
 import { applyTranscriptPostPass } from '@shared/transcript-post-pass'
 import { compileEntityCasingCandidates, applyEntityCasingCompiled } from './entity-casing'
 import { transcriptToText } from './transcript'
@@ -27,6 +28,7 @@ import {
   textAfterBoundary,
   themEchoIsLive
 } from '@shared/transcript-quality'
+import { bindVoiceRewrite, mappedVoice, rememberVoice, resetVoiceMemory } from './speaker-voice-memory'
 
 /** Next line identity. A repeated millisecond stays unique and strictly after `last`. */
 export function nextLineTimestamp(now: number, last: number): number {
@@ -63,6 +65,22 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   const entityCasingRef: { current: ReturnType<typeof compileEntityCasingCandidates> } = { current: [] }
   const compiledCasingForRef: { current: string[] | undefined } = { current: undefined }
   let durable: TranscriptLine[] = []
+  bindVoiceRewrite((from, to, byUser) => {
+    const started = sessionStartedAtRef.current
+    const apply = (list: TranscriptLine[]): TranscriptLine[] => rewriteSpeakerVoice(list, from, to, byUser)
+    const nextDurable = apply(durable)
+    if (nextDurable !== durable) {
+      for (let i = 0; i < nextDurable.length; i++) {
+        if (nextDurable[i] !== durable[i]) labelCommittedLine(started, nextDurable[i]!)
+      }
+      durable = nextDurable
+    }
+    const nextLines = apply(linesRef.current)
+    if (nextLines !== linesRef.current) {
+      linesRef.current = nextLines
+      setLines(nextLines)
+    }
+  })
   const rememberFinal = (line: TranscriptLine, replacedT: number | undefined): void => {
     const kept = replacedT !== undefined ? durable.filter((item) => item.t !== replacedT) : durable
     durable = [...kept, line]
@@ -122,13 +140,18 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // Speaker Intelligence (1C.2) — attaches a name resolved AFTER the line committed to its line (by the `t`
   // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
   const attachSpeakerName = (t: number, name: string): void => {
+    const spoken = mappedVoice(name) ?? name
+    const current = linesRef.current.find((line) => line.t === t && line.speaker === 'them')?.name
+    if (current && isSessionSpeakerLabel(current) && !isAnonymousSpeakerName(spoken) && spoken !== current) {
+      rememberVoice(current, spoken)
+    }
     const patch = (list: TranscriptLine[]): TranscriptLine[] | null => {
       const idx = list.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
       if (idx < 0) return null
       const current = list[idx]?.name
       if (isSpeakerSeparationNotice(name) && current?.trim() && !isSpeakerSeparationNotice(current)) return null
       const next = list.slice()
-      next[idx] = { ...next[idx], name }
+      next[idx] = { ...next[idx], name: spoken }
       return next
     }
     const named = patch(durable)
@@ -222,6 +245,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
       const lang = options?.preserveProviderText
         ? options.providerLanguage
         : (detectLanguage(corrected).lang ?? undefined)
+      const spokenName = name ? (mappedVoice(name) ?? name) : undefined
       const existingSegmentAt = options?.segmentId ? cloudSegmentLinesRef.current.get(options.segmentId) : undefined
       // Two finals that both stay cannot share t. A placeholder or partial may still use Date.now().
       const newestFinal = durable.reduce((max, line) => (line.t > max ? line.t : max), Number.NEGATIVE_INFINITY)
@@ -230,7 +254,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
         speaker: speaker || 'you',
         text: corrected,
         t: existingSegmentAt ?? freshT,
-        ...(name ? { name } : {}),
+        ...(spokenName ? { name: spokenName } : {}),
         ...(lang ? { lang } : {}),
         ...cloudFinalLineFields(options?.speech, corrected),
         ...(provisional ? { provisional: true } : {})
@@ -269,6 +293,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     }
 
   const clear = (): void => {
+    resetVoiceMemory()
     durable = []
     const empty: TranscriptLine[] = []
     linesRef.current = empty

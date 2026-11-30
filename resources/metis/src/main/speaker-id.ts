@@ -55,8 +55,10 @@ import {
   keyedRosterSession,
   labelVoiceCluster,
   LIVE_ROSTER_SESSION,
-  remapRosterBindings
+  remapRosterBindings,
+  teamsRosterCandidates
 } from './features/speaker-attribution/roster-session'
+import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -459,6 +461,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const clearSessionState = (session: SpeakerSessionState): void => {
     clearTeamsRosterBindings(session.id)
+    if (session.id === LIVE_ROSTER_SESSION) resetScreenSpeakers()
     session.operatorBuffer = []
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
@@ -487,6 +490,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (resetAfterGap && session.lastWindowAt && t - session.lastWindowAt > SESSION_GAP_MS) {
       session.clusterer.reset()
       clearTeamsRosterBindings(session.id)
+      if (session.id === LIVE_ROSTER_SESSION) resetScreenSpeakers()
     }
     session.lastWindowAt = t
     if (isEchoBleed(embedding, operatorCentroid(session))) {
@@ -502,7 +506,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
     pushCapped(buf, embedding)
     const stable = assigned.label
-    const display = labelVoiceCluster(session.id, stable)
+    if (session.id === LIVE_ROSTER_SESSION) noteLiveCluster(stable, t, teamsRosterCandidates())
+    const screen = session.id === LIVE_ROSTER_SESSION ? screenSpeakerName(stable) : null
+    const display = screen ?? labelVoiceCluster(session.id, stable)
     return {
       name: stable,
       ...(display !== stable ? { displayName: display } : {}),

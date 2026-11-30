@@ -25,6 +25,7 @@ import { DROPPED_MSG, LOADING_DROPPED_MSG, captureStartFailureMessage, missingSi
 import { noteAfterCapture, whisperFallbackGate } from './listen-engine-fallback'
 import { feedParakeetWindow, windowHadSpeech, withParakeetStallNote } from './listen-parakeet-window'
 import { followWarmingSpeaker } from './listen-speaker-follow-up'
+import { rememberFeedVoice } from './speaker-voice-memory'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
 import {
@@ -322,6 +323,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           const res = out.value
           const text = typeof res === 'string' ? res : res.text
           const speakerName = typeof res === 'string' ? undefined : res.name
+          if (typeof res !== 'string') rememberFeedVoice(res)
           parakeetFailures.current = 0
           setState((s) => withParakeetStallNote(s, 0))
           const echoed = typeof res !== 'string' && res.echo === true
@@ -352,6 +354,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
           const text = typeof res === 'string' ? res : res.text
           const speakerName = typeof res === 'string' ? undefined : res.name
+          if (typeof res !== 'string') rememberFeedVoice(res)
           parakeetFailures.current = 0 // success (even empty) resets the IPC-failure streak
           if (text === '') {
             if (feedEmptyIsEcho(res)) {
