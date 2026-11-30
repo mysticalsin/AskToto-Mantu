@@ -405,8 +405,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       let decoded = false
       if (useWhisper && deps.whisperSherpaFeed) {
         reply = await deps.whisperSherpaFeed(samples, 'you', startedAt, false, normalizedLang)
-        // An empty Whisper reply means no tier is installed yet: fall through to Parakeet below.
-        decoded = extractSpeakFeedText(reply).length > 0
+        // whisper-tier-ipc returns '' (string) when no tier is installed, and an object ({ text })
+        // whenever an installed Whisper tier handled the audio (including { text: '' } on silence).
+        decoded = (reply !== null && typeof reply === 'object') || extractSpeakFeedText(reply).length > 0
       }
       if (decoded) {
         /* Whisper answered */

@@ -18,7 +18,7 @@ Ensure Live Coach (`CoachEdge`) and the 5-minute External Pre-Call Brief (`Exter
    - When `visible` becomes `false`, any live visible `coachWin` is hidden immediately and `place()`, `scheduleFirstShow`, and `state`/`open` handlers refrain from calling `showInactive()` while hidden.
    - When `visible` becomes `true`, if `coachWin` already passed its first-show gate and is hidden, `coachWin.showInactive()` restores it without stealing focus.
    - `src/main/index.ts` wires `win.on('hide')` and `parkOverlayAfterHideSpring` to `setCoachOverlayVisible(false)`, and `win.on('show')`, `win.on('restore')`, `restoreBarWidth`, and `reveal` to `setCoachOverlayVisible(true)`.
-   - `src/renderer/src/App.tsx` passes `stealth={hiddenFromScreenShare(settings?.contentProtection)}` and `overlayHidden={Boolean(overlayPeeked)}` into `ExternalPreBriefPopup`. When `overlayHidden` is `true`, `ExternalPreBriefPopup` renders `null`.
+   - `src/renderer/src/App.tsx` passes `stealth={hiddenFromScreenShare(settings?.contentProtection)}` and `overlayHidden={isExternalPreBriefOverlayHidden(...)}` into `ExternalPreBriefPopup`. When `overlayHidden` is `true`, `ExternalPreBriefPopup` renders `null`.
 
 ## UX and Visual Hierarchy (Tokens Only)
 

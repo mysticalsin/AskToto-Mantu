@@ -299,6 +299,15 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     expect(onTranscript).toHaveBeenCalledWith('whisper words')
   })
 
+  it('does NOT fall back to Parakeet when an installed Whisper tier returns silence ({ text: "" })', async () => {
+    const whisperSherpaFeed = vi.fn(async () => ({ text: '' }))
+    const parakeetFeed = vi.fn(async () => 'parakeet words')
+    const { onTranscript } = await speak({ getAsrBackend: () => 'whisper', whisperSherpaFeed, parakeetFeed })
+    expect(whisperSherpaFeed).toHaveBeenCalledOnce()
+    expect(parakeetFeed).not.toHaveBeenCalled()
+    expect(onTranscript).not.toHaveBeenCalled()
+  })
+
   it('falls back to Parakeet when no Whisper tier is installed yet (empty reply)', async () => {
     const whisperSherpaFeed = vi.fn(async () => '')
     const parakeetFeed = vi.fn(async () => 'parakeet words')

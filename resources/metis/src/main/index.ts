@@ -211,6 +211,7 @@ import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, ocrCapture, ocrCheckEngine, screenOcr, type OcrCopy } from './features/screen-ocr/host'
+import { selectReadableDisplayCapture } from './features/screen-ocr/multi-display-fallback'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
@@ -4659,7 +4660,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   // into the readiness cache so a permission revoked after the boot probe stops reporting stale 'granted'.
   noteScreenCaptureOutcome(sources.length > 0)
   screenPerm.screenPermission().noteOutcome(sources.length > 0)
-  const matched = sources.find((s) => String(s.display_id) === String(disp.id))
+  let matched = sources.find((s) => String(s.display_id) === String(disp.id))
   if (!matched && sources.length > 1) {
     auditLog('capture.display_mismatch', {
       requested: String(disp.id),
@@ -4667,7 +4668,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
     })
     throw new Error('Métis could not identify the selected display. Check your display connection and try again.')
   }
-  const src = matched ?? sources[0]
+  let src = matched ?? sources[0]
   if (!src) {
     // Diagnose WHY before failing: a missing/revoked Screen Recording grant is by far the most common
     // cause, and it needs a specific, actionable message (macOS also requires an app RESTART after
@@ -4675,10 +4676,28 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
     const status = process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
     throw new Error(screenCaptureUnavailableMessage(process.platform, status))
   }
-  let img = src.thumbnail
-  if (region) img = cropNormalizedRegion(img, region)
-  const sz = img.getSize()
-  const encoded = await ocrCapture.encodeFrame(img.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE, img)
+  const encodeThumbnail = (source: (typeof sources)[number]) => {
+    let thumb = source.thumbnail
+    if (region) thumb = cropNormalizedRegion(thumb, region)
+    const sz = thumb.getSize()
+    return ocrCapture.encodeFrame(thumb.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE, thumb)
+  }
+  let encoded: Awaited<ReturnType<typeof encodeThumbnail>>
+  if (!region && sources.length > 1 && matched) {
+    const picked = await selectReadableDisplayCapture({
+      src,
+      matched,
+      sources,
+      primaryDisplayId: screen.getPrimaryDisplay().id,
+      encodeSource: encodeThumbnail,
+      readText: screenOcr.read ?? null
+    })
+    src = picked.src
+    matched = picked.matched
+    encoded = picked.encoded as Awaited<ReturnType<typeof encodeThumbnail>>
+  } else {
+    encoded = await encodeThumbnail(src)
+  }
   if (!encoded || encoded.width < 1 || encoded.height < 1 || !encoded.image) {
     throw new Error('Screen capture returned an empty image. Try again in a moment.')
   }
