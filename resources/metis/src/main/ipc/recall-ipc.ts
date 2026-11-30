@@ -54,7 +54,7 @@ import {
   setMeetingPushMarker,
   deleteAllMeetings
 } from '../recall'
-import { purgeGraphArtifacts, scheduleRebuild } from '../graphify'
+import { pruneDeletedMeetingFromGraph, purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
 import { brainDir } from '../brain/brain-root'
@@ -179,9 +179,12 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
           const detail = error instanceof Error ? error.message : String(error)
           mainLog.warn(`[brain] excise failed for a deleted meeting: ${detail}`)
         })
-      // D4-13: the dialog promises the extracted knowledge is gone, but graph.json (topics, notes, Connections) is
-      // built from the saved meetings. Drop it and re-derive it from what remains.
-      purgeGraphArtifacts()
+      // D4-13: deterministically remove the deleted meeting from userData/graph/graph.json + graph.html
+      // while preserving every surviving meeting's graph, then schedule a rebuild for external graphify if available.
+      await pruneDeletedMeetingFromGraph(safeName, getSettings()).catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error)
+        mainLog.warn(`[graphify] prune after a meeting delete failed: ${detail}`)
+      })
       void scheduleRebuild().catch((error) => {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[graphify] rebuild after a meeting delete failed: ${detail}`)
@@ -208,6 +211,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         force: true,
         reingest: true
       })
+      void scheduleRebuild().catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error)
+        mainLog.warn(`[graphify] rebuild after a meeting rename failed: ${detail}`)
+      })
     }
     return result
   })
@@ -228,6 +235,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
         force: true,
         reingest: true
+      })
+      void scheduleRebuild().catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error)
+        mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
       })
     }
     return result
@@ -258,6 +269,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       if (parsed.data.confidential) {
         await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+        await pruneDeletedMeetingFromGraph(parsed.data.file, s).catch((error) => {
+          mainLog.warn(`[confidential] graph prune failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       } else {
         // The mirror image: unflagging puts the meeting back in the brain, so it is extracted again (S3a).
@@ -346,6 +360,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (result.ok) {
       auditLog('transcript.debrief', { meetingRef: auditMeetingRef(safeName) })
       await enqueueIngest(join(resolveMeetingsFolder(s), safeName), { force: true, reingest: true }) // fold the unsaid layer into this meeting only
+      void scheduleRebuild().catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error)
+        mainLog.warn(`[graphify] rebuild after a debrief save failed: ${detail}`)
+      })
     }
     return result
   })

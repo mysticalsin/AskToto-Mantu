@@ -11,6 +11,7 @@ import {
 import { fnv1a } from '@shared/hash'
 import { getSettings, getApiKey, getAllowedProviders, setApiKey, setSettings } from '../store'
 import { createStream } from '../llm'
+import { cappedNotice } from '../llm/capped-notice'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
@@ -203,6 +204,7 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     if (allowed && !allowed.includes(p)) continue
     const def = PROVIDERS[p]
     if (!def) continue
+    if (cappedNotice(p, def.label)) continue
     const key = getApiKey(p)
     const operatorTransport = !key && def.kind !== 'cli' && funded.includes(p) ? transport : null
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
@@ -507,6 +509,8 @@ type Job = {
   /** Attribution for a team transcript: the shared folder's own name, stamped onto the extraction as
    *  source_team so team-contributed knowledge stays distinguishable. Undefined for the user's own meetings. */
   label?: string
+  /** Q04b: per-meeting edit re-ingest (rename, recap edit, debrief, speaker backfill). */
+  reingest?: boolean
   /** mtime/size snapshot at queue time; a later edit must not be merged incrementally. */
   sourceVersion?: string
   /** Who queued it. Automatic model-backed backfill jobs wait for the maintenance gate. */
@@ -1183,17 +1187,39 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
   }
 }
 
+export interface IngestSettledEvent {
+  file: string
+  key: string
+  source: 'meetings' | 'team'
+  origin: 'live' | 'backfill'
+  ok: boolean
+  unreadable: boolean
+  reingest: boolean
+  settings: Settings
+}
+
+let ingestSettledHook: ((event: IngestSettledEvent) => Promise<void> | void) | null = null
+
+/** Register a post-ingest lifecycle hook (deterministic fallback, graph sync, UI notify). Pass null to clear. */
+export function setIngestSettledHook(hook: ((event: IngestSettledEvent) => Promise<void> | void) | null): void {
+  ingestSettledHook = hook
+}
+
 /** The local-mutation half of a job: ingest (or record the error), then a live job's own immediate lint.
  *  `origin: 'live'` = a just-saved/just-debriefed meeting ingested one at a time (enqueueIngest) — its
  *  warnings must refresh right away. `origin: 'backfill'` = a job queued by startBackfill; linting is
  *  deferred to maybeFinishDrain() so a 100+ meeting backfill re-lints the whole brain ONCE, not once per
  *  meeting (lintBrain walks every person + deal entity file — O(entities) work per call). Always called
  *  through store.ts's withEntityLock (never directly) so two of these never run concurrently. */
-async function finishJob(result: JobResult): Promise<void> {
+async function finishJob(result: JobResult): Promise<IngestSettledEvent | null> {
   const { job, s } = result
   let failed = false
+  let aborted = false
   try {
-    if ((result.ok === false && result.aborted) || !isJobAdmissionOpen(job)) return
+    if ((result.ok === false && result.aborted) || !isJobAdmissionOpen(job)) {
+      aborted = true
+      return null
+    }
     try {
       if (!result.ok) throw result.error
       await ingestExtraction(
@@ -1208,7 +1234,10 @@ async function finishJob(result: JobResult): Promise<void> {
         result.sourceDigest,
         result.sourceRootId
       )
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       auditLog('brain.ingest', { ok: true, source: job.source })
       {
         // Time saved: 2 min per captured commitment, cap 15. Only when ingest actually extracted some.
@@ -1222,7 +1251,10 @@ async function finishJob(result: JobResult): Promise<void> {
         }
       }
     } catch (e) {
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       failed = true
       completionError(
         e instanceof PublicationFailure ? 'publication-failed' : result.ok ? 'write-failed' : 'incomplete'
@@ -1250,17 +1282,37 @@ async function finishJob(result: JobResult): Promise<void> {
         }
         idx.revision += 1
       })
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       auditLog('brain.ingest', { ok: false, source: job.source })
     }
     if (job.origin === 'live') {
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       await updateIndex(s, (idx) => {
         idx.warnings = lintBrain(s)
       })
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       // Task MI-5: one index regen per live ingest, one per whole backfill drain, not per meeting.
       await trackedPublication(() => publishIndexes(s))
+    }
+    if (aborted || !isJobAdmissionOpen(job)) return null
+    return {
+      file: job.file,
+      key: jobKey(job),
+      source: job.source,
+      origin: job.origin,
+      ok: !failed,
+      unreadable: !result.ok && result.unreadable,
+      reingest: job.reingest === true,
+      settings: s
     }
   } catch (error) {
     failed = true
@@ -1530,6 +1582,13 @@ function pump(): void {
       endMaintenance?.()
       pump() // a slot just freed — start the next eligible extraction now, without waiting on this job's ingest
       void withEntityLock(() => runJobInPartition(result.job, () => finishJob(result)))
+        .then(async (settled) => {
+          if (ingestSettledHook && settled && isJobAdmissionOpen(job)) {
+            await runJobInPartition(result.job, async () => {
+              await ingestSettledHook!(settled)
+            })
+          }
+        })
         // Defensive: finishJob catches its own extraction/ingest errors internally and should never
         // reject, but if it somehow did, letting the rejection propagate unhandled would permanently wedge
         // the lane — every later caller's `.then()` chained onto a rejected promise skips straight to
@@ -1683,6 +1742,7 @@ export async function enqueueIngest(
     source: 'meetings',
     origin: 'live',
     trigger: 'user',
+    ...(reingest ? { reingest: true } : {}),
     ...(sourceVersion ? { sourceVersion } : {})
   }
   if (assertAdmission) job.admissionChecks = [assertAdmission]

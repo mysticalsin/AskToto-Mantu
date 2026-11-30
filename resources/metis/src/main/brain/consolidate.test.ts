@@ -61,7 +61,12 @@ afterEach(async () => {
 })
 
 describe('canConsolidateToday', () => {
-  it('true by default (enabled, 0 of maxPassesPerDay spent)', () => {
+  it('false by default so meetings index immediately after save', () => {
+    expect(canConsolidateToday(getSettings())).toBe(false)
+  })
+
+  it('true when enabled with 0 of maxPassesPerDay spent', () => {
+    setSettings({ brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false } })
     expect(canConsolidateToday(getSettings())).toBe(true)
   })
 
@@ -136,6 +141,7 @@ describe('runConsolidationIfDue', () => {
   })
 
   it('queues every not-yet-ingested meeting and records exactly one pass when something was found', async () => {
+    setSettings({ brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false } })
     setApiKey('anthropic', 'fake-test-key-not-real')
     writeFileSync(join(meetingsFolder, 'meeting-1.md'), '---\ndate: 2026-01-01\n---\nhello', 'utf8')
     writeFileSync(join(meetingsFolder, 'meeting-2.md'), '---\ndate: 2026-01-02\n---\nworld', 'utf8')
@@ -152,6 +158,7 @@ describe('runConsolidationIfDue', () => {
   })
 
   it('never spends the daily budget on a tick that finds nothing to do', async () => {
+    setSettings({ brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false } })
     setApiKey('anthropic', 'fake-test-key-not-real')
     // No meetings on disk at all.
     const s = getSettings()

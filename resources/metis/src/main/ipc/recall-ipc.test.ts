@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   purgeBrain: vi.fn(() => ({ ok: true })),
   removeWiki: vi.fn(() => ({ ok: true })),
   purgeGraphArtifacts: vi.fn(() => true),
+  pruneDeletedMeetingFromGraph: vi.fn(async () => {}),
   scheduleRebuild: vi.fn(async () => {}),
   setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
   reingestAfterUnflag: vi.fn(async (..._a: unknown[]) => true),
@@ -85,6 +86,7 @@ vi.mock('../recall', () => ({
 }))
 vi.mock('../graphify', () => ({
   purgeGraphArtifacts: mocks.purgeGraphArtifacts,
+  pruneDeletedMeetingFromGraph: mocks.pruneDeletedMeetingFromGraph,
   scheduleRebuild: mocks.scheduleRebuild
 }))
 vi.mock('../meeting-privacy', () => ({ isOwnedMeetingFile: mocks.isOwnedMeetingFile }))
@@ -214,10 +216,10 @@ describe('recall IPC', () => {
     expect(mocks.requestSourceRefresh).toHaveBeenCalledWith(settings)
   })
 
-  it('recallDelete purges graph artifacts and schedules a rebuild', async () => {
+  it('recallDelete prunes the deleted meeting from the graph and schedules a rebuild', async () => {
     const { handler } = setup()
     expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
-    expect(mocks.purgeGraphArtifacts).toHaveBeenCalledTimes(1)
+    expect(mocks.pruneDeletedMeetingFromGraph).toHaveBeenCalledWith('a.md', settings)
     expect(mocks.scheduleRebuild).toHaveBeenCalledTimes(1)
   })
 
@@ -227,7 +229,7 @@ describe('recall IPC', () => {
     await failed.handler(IPC.recallDelete)(event, 'a.md', 'A')
     const declined = setup({ response: 1 })
     await declined.handler(IPC.recallDelete)(event, 'a.md', 'A')
-    expect(mocks.purgeGraphArtifacts).not.toHaveBeenCalled()
+    expect(mocks.pruneDeletedMeetingFromGraph).not.toHaveBeenCalled()
     expect(mocks.scheduleRebuild).not.toHaveBeenCalled()
   })
 
