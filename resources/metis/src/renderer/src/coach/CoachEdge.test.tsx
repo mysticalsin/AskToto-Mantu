@@ -107,11 +107,7 @@ describe('the right-edge coach window', () => {
 })
 
 describe('coach edge choreography', () => {
-  const markup = (
-    v: CoachEdgeView,
-    phase: 'shut' | 'opening' | 'open' | 'closing',
-    hasUnreadCue = false
-  ): string =>
+  const markup = (v: CoachEdgeView, phase: 'shut' | 'opening' | 'open' | 'closing', hasUnreadCue = false): string =>
     renderToStaticMarkup(
       <CoachEdgeSurface
         {...{

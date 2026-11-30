@@ -39,7 +39,10 @@ export function coachEdgeView(input: {
 export const coachEdgeOff = (): typeof COACH_EDGE_OFF => COACH_EDGE_OFF
 
 export interface CoachEdgeHandlers {
-  coach: Pick<LiveCoachApi, 'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold'>
+  coach: Pick<
+    LiveCoachApi,
+    'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold' | 'nudgeNow'
+  >
   brief: Pick<CoachBriefApi, 'open' | 'close' | 'refresh'>
   hideIt(): void
 }
@@ -60,7 +63,8 @@ export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): voi
     'cue-action': () => h.coach.confirmAction?.(),
     'hide-it': () => h.hideIt(),
     'hover-pause': () => h.coach.setHold?.(true),
-    'hover-resume': () => h.coach.setHold?.(false)
+    'hover-resume': () => h.coach.setHold?.(false),
+    'nudge-now': () => h.coach.nudgeNow?.()
   }
   run[action]()
 }

@@ -409,14 +409,18 @@ describe('useLiveCoach model check', () => {
     // After 30s backoff expires, #5 at t=66s, #6 at t=76s -> 60s cap (until t=136s)
     await talk(m, lines, 55)
     expect(analyze).toHaveBeenCalledTimes(6)
-    // After 60s cap expires, #7 succeeds -> resets backoffLevel to 0
+    // After 60s cap expires at t=136s, #7 succeeds -> resets backoffLevel to 0
     analyze.mockResolvedValueOnce(OK_EMPTY).mockResolvedValue({ kind: 'failed' })
-    await talk(m, lines, 22)
-    expect(analyze).toHaveBeenCalledTimes(8)
+    await talk(m, lines, 20)
+    expect(analyze).toHaveBeenCalledTimes(7)
     expect(latest.state.modelAvailable).toBe(true)
-    // Another failure triggers 15s backoff (not 60s!), so retry arrives within 28s
-    await talk(m, lines, 30)
-    expect(analyze.mock.calls.length).toBeGreaterThanOrEqual(10)
+    // Two more failures (#8 at t=146s, #9 at t=156s) trigger 15s backoff (until t=171s), NOT 60s
+    await talk(m, lines, 20)
+    expect(analyze).toHaveBeenCalledTimes(9)
+    await talk(m, lines, 12)
+    expect(analyze).toHaveBeenCalledTimes(9)
+    await talk(m, lines, 5)
+    expect(analyze).toHaveBeenCalledTimes(10)
   })
 
   it('stops asking for 60 seconds when the model is unavailable, and the model rows go back to a dash', async () => {

@@ -28,7 +28,8 @@ export const COACH_EDGE_ACTIONS = [
   'cue-action',
   'hide-it',
   'hover-pause',
-  'hover-resume'
+  'hover-resume',
+  'nudge-now'
 ] as const
 export type CoachEdgeAction = (typeof COACH_EDGE_ACTIONS)[number]
 

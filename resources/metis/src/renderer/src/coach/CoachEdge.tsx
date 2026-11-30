@@ -266,6 +266,7 @@ export function CoachEdge(): JSX.Element | null {
         notUseful: () => act('not-useful'),
         togglePause: () => act('toggle-pause'),
         confirmAction: () => act('cue-action'),
+        nudgeNow: () => act('nudge-now'),
         userPaused: view.userPaused,
         consentNeeded: view.consentNeeded,
         answerConsent: (accepted) => act(accepted ? 'consent-accept' : 'consent-refuse'),
