@@ -1,15 +1,21 @@
-import { app, nativeImage, type NativeImage } from 'electron'
+import { app, type NativeImage } from 'electron'
 import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-summary'
 import { ocrFrames } from '../../infra/process/ocr-frame-parent'
 import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
 import { mainLog } from '../../logger'
 import { extractScreenLines, macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
-import { encodeFrameCopies, type FrameImageOps } from './frame-encode'
-import { fingerprintBitmap, type FramePrint } from './frame-fingerprint'
+import { encodeFrameCopies } from './frame-encode'
+import type { FramePrint } from './frame-fingerprint'
+import {
+  decodeMainFrame,
+  hasMainNativeImage,
+  mainFingerprintBase64,
+  mainNativeOps,
+  mainPictureRegions
+} from './main-native-image'
 import { loadOcrNative } from './ocr-native'
 import { createOcrRead, RUST_READER_ENABLED, type OcrMode, type OcrReader } from './ocr-read'
-import { findPictureRegions, type NormalizedBox } from './picture-regions'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
@@ -31,25 +37,6 @@ const frames = (): ReturnType<typeof ocrFrames> => ocrFrames()
 let mainOcrReader: OcrReader | null = null
 let mainWinOcr: WinOcrReader | null = null
 let mainWinStopWired = false
-
-function hasMainNativeImage(): boolean {
-  return Boolean(nativeImage && typeof nativeImage.createFromBuffer === 'function')
-}
-
-function decodeMainFrame(image: string): { data: Buffer; width: number; height: number } | null {
-  if (!hasMainNativeImage()) return null
-  try {
-    const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
-    if (img.isEmpty()) return null
-    const { width, height } = img.getSize()
-    if (width < 1 || height < 1) return null
-    const data = img.toBitmap()
-    if (data.length < width * height * 4) return null
-    return { data, width, height }
-  } catch {
-    return null
-  }
-}
 
 async function mainSystemLines(image: string): Promise<ScreenText | null> {
   if (process.platform === 'darwin') return extractScreenLines(image)
@@ -104,19 +91,6 @@ function hasReadableLines(reading: ScreenReading | null | undefined): reading is
       reading.text.height > 0 &&
       reading.text.lines.some((line) => line.text.trim().length > 0)
   )
-}
-
-function mainPictureRegions(image: string, text: ScreenText): NormalizedBox[] {
-  if (text.width < 1 || text.height < 1) return []
-  const frame = decodeMainFrame(image)
-  if (!frame) return []
-  const boxes = text.lines.map((line) => ({
-    x: line.x / text.width,
-    y: line.y / text.height,
-    w: line.w / text.width,
-    h: line.h / text.height
-  }))
-  return findPictureRegions(frame, boxes)
 }
 
 async function mainReadScreen(image: string, mode: OcrMode): Promise<ScreenReading | null> {
@@ -243,28 +217,6 @@ function armRelease(): void {
     ocrCopies.forget()
   }, COPY_HOLD_MS)
   releaseTimer.unref?.()
-}
-
-const mainNativeOps: FrameImageOps<NativeImage> = {
-  size: (img) => img.getSize(),
-  resize: (img, width, height) => img.resize({ width, height, quality: 'best' }),
-  jpeg: (img, quality) => img.toJPEG(quality),
-  printOf: (img) => {
-    const small = img.resize({ width: 32, height: 32, quality: 'good' })
-    const sz = small.getSize()
-    return sz.width >= 1 && sz.height >= 1 ? fingerprintBitmap(small.toBitmap(), sz.width, sz.height) : null
-  }
-}
-
-function mainFingerprintBase64(image: string): FramePrint | null {
-  if (!nativeImage || typeof nativeImage.createFromBuffer !== 'function') return null
-  try {
-    const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
-    if (img.isEmpty()) return null
-    return mainNativeOps.printOf(img)
-  } catch {
-    return null
-  }
 }
 
 function askDeps(redact: boolean): {

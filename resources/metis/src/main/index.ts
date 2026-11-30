@@ -738,7 +738,7 @@ import { createExportService } from './features/export/export-service'
 import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
 import { registerHistoryIpc } from './ipc/history-ipc'
 import { registerSignedOutProfileIpc } from './ipc/signed-out-profile-ipc'
-import { revokeCoachSurface, setCoachOverlayVisible } from './ipc/coach-edge-ipc'
+import { revokeCoachSurface, setCoachOverlayVisible } from './windows/coach-visibility'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
 import { RecoveredDraftCount } from './recovered-draft-count'
@@ -4150,8 +4150,8 @@ function restoreBarWidth(): void {
     const x = wasBarWidth ? b.x : recenterXForWidth(b.x, b.width, BAR_WIDTH, display.workArea, 0)
     next = { x, y, width: BAR_WIDTH, height: revealedHeight }
   }
-  revealOverlaySurface(win, next, applyOverlaySurfaceChrome)
   setCoachOverlayVisible(true)
+  revealOverlaySurface(win, next, applyOverlaySurfaceChrome)
 }
 
 function repairOverlayBoundsForReveal(): void {
