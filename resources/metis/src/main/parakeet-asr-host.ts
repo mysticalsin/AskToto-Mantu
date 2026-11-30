@@ -11,7 +11,8 @@ import { dirname } from 'node:path'
 import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
-import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { asrThreadsForCpu } from '../shared/device-budget'
+import { selectHardwareSpeechProfile } from '../shared/speech-hardware-tier'
 import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
 import {
   PARAKEET_TAIL_PAD_SECONDS,
@@ -178,7 +179,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     if (isWhisperFiles(files)) {
       const isoLang = whisperIsoLanguageCode(language ?? files.language)
       const key = `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
-      const threads = listeningAsrThreads(cpus().length, marketedRamGB(totalmem()))
+      const totalMem = totalmem()
+      const threads = selectHardwareSpeechProfile({
+        totalMemoryBytes: totalMem,
+        availableMemoryBytes: Math.round(totalMem * 0.5),
+        cpuCores: cpus().length,
+        arch: process.arch,
+        platform: process.platform
+      }).asrThreads
       const config = whisperSherpaRecognizerConfig(files, threads, isoLang)
       if (recognizer) {
         if (recognizerKey !== key) throw new Error('Parakeet model files changed while the helper was active.')
@@ -205,7 +213,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       return recognizer
     }
     const native = addon()
-    const threads = listeningAsrThreads(cpus().length, marketedRamGB(totalmem()))
+    const totalMem = totalmem()
+    const threads = selectHardwareSpeechProfile({
+      totalMemoryBytes: totalMem,
+      availableMemoryBytes: Math.round(totalMem * 0.5),
+      cpuCores: cpus().length,
+      arch: process.arch,
+      platform: process.platform
+    }).asrThreads
     recognizer = new native.OfflineRecognizer({
       ...parakeetRecognizerConfig(files, threads),
       decodingMethod,

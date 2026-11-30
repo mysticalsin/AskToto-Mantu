@@ -91,6 +91,10 @@ const TIER_RANK: Readonly<Record<WhisperDeviceTierId, 1 | 2 | 3>> = {
   'whisper-turbo': 3
 }
 
+export function isS1MiniSha256Match(actualHex: string): boolean {
+  return typeof actualHex === 'string' && actualHex.trim().toLowerCase() === SUPERWHISPER_S1_MINI_SPEC.sha256
+}
+
 export function classifySpeechHardware(specs: DeviceHardwareSpecs): SpeechHardwareClass {
   const ramGB = marketedRamGB(specs.totalMemoryBytes)
   const avail =

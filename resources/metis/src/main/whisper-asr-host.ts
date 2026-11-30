@@ -24,7 +24,7 @@
 import { existsSync } from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { selectHardwareSpeechProfile } from '../shared/speech-hardware-tier'
 import {
   buildWhisperDecoderInputIds,
   buildWhisperInitialPrompt,
@@ -106,7 +106,13 @@ export function whisperSessionOptions(
   totalMemoryBytes: number = totalmem()
 ): { intraOpNumThreads: number; interOpNumThreads: 1 } {
   return {
-    intraOpNumThreads: listeningAsrThreads(cpuCount, marketedRamGB(totalMemoryBytes)),
+    intraOpNumThreads: selectHardwareSpeechProfile({
+      totalMemoryBytes,
+      availableMemoryBytes: Math.round(totalMemoryBytes * 0.5),
+      cpuCores: cpuCount,
+      arch: process.arch,
+      platform: process.platform
+    }).asrThreads,
     interOpNumThreads: 1
   }
 }

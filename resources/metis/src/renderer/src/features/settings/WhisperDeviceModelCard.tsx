@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierState } from '@shared/whisper-device-tier'
-import { LOW_END_MAX_CORES, LOW_END_MAX_RAM_GB, SUPERWHISPER_S1_MINI_SPEC } from '@shared/speech-hardware-tier'
+import { selectHardwareSpeechProfile, SUPERWHISPER_S1_MINI_SPEC } from '@shared/speech-hardware-tier'
 import { TextButton } from '../../components/ui'
 
 const POLL_INTERVAL_MS = 600
@@ -156,12 +156,23 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
       <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
         {whisperDeviceSpecsLine(state)}
       </p>
-      {(state.ramGB <= LOW_END_MAX_RAM_GB || state.cpuCores <= LOW_END_MAX_CORES) && (
-        <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          Low-end hardware profile active by default: {SUPERWHISPER_S1_MINI_SPEC.id} compact speech mode (max{' '}
-          {SUPERWHISPER_S1_MINI_SPEC.maxThreads} decode threads)
-        </p>
-      )}
+      {(() => {
+        const gib = 1024 ** 3
+        const profile = selectHardwareSpeechProfile({
+          totalMemoryBytes: state.ramGB * gib,
+          availableMemoryBytes: Math.max(1, state.ramGB * 0.4) * gib,
+          cpuCores: state.cpuCores,
+          arch: 'x64',
+          platform: typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? 'darwin' : 'win32'
+        })
+        if (!profile.s1MiniDefaultActive) return null
+        return (
+          <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Low-end speech profile active: max {profile.asrThreads} decode threads · {profile.whisperTier.spec.label} (
+            {SUPERWHISPER_S1_MINI_SPEC.id} tier pinned)
+          </p>
+        )
+      })()}
 
       {state.status === 'downloading' ? (
         <div className="flex flex-col gap-1">

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
+  isS1MiniSha256Match,
   selectHardwareSpeechProfile,
   type SpeechEngineOption
 } from './speech-hardware-tier'
@@ -8,9 +9,11 @@ import {
 const GIB = 1024 ** 3
 
 describe('Hardware-tiered speech selection (superwhisper/s1-mini default for very low-end)', () => {
-  it('pins superwhisper/s1-mini to an immutable 40-char HuggingFace commit SHA and 64-hex SHA-256', () => {
-    expect(SUPERWHISPER_S1_MINI_SPEC.revision).toMatch(/^[0-9a-f]{40}$/)
-    expect(SUPERWHISPER_S1_MINI_SPEC.sha256).toMatch(/^[0-9a-f]{64}$/)
+  it('pins superwhisper/s1-mini to an immutable 40-char HuggingFace commit SHA and exact verified SHA-256', () => {
+    expect(SUPERWHISPER_S1_MINI_SPEC.revision).toBe('34add00a48a2e5d24e5a4ee5405a99620a3a240c')
+    expect(SUPERWHISPER_S1_MINI_SPEC.sha256).toBe('3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634')
+    expect(isS1MiniSha256Match('3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634')).toBe(true)
+    expect(isS1MiniSha256Match('0'.repeat(64))).toBe(false)
     expect(SUPERWHISPER_S1_MINI_SPEC.bytes).toBe(484_219_808)
     expect(SUPERWHISPER_S1_MINI_SPEC.maxThreads).toBe(2)
     expect(SUPERWHISPER_S1_MINI_SPEC.url).toContain(SUPERWHISPER_S1_MINI_SPEC.revision)

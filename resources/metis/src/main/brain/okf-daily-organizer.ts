@@ -152,14 +152,24 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
   const MAX_RELATED_MEETINGS = 12
   for (const keys of byKey.values()) {
     if (keys.length < 2) continue
+    // Pre-collect at most MAX_RELATED_MEETINGS + 1 distinct (key, title) candidates so even
+    // duplicate-title groups stay strictly O(12 * K) instead of O(K^2).
+    const candidates: Array<{ key: string; title: string }> = []
+    const seenTitles = new Set<string>()
+    for (let j = 0; j < keys.length && candidates.length < MAX_RELATED_MEETINGS + 1; j++) {
+      const k = keys[j]
+      const title = meetingTitleByFile.get(k) ?? k
+      if (seenTitles.has(title)) continue
+      seenTitles.add(title)
+      candidates.push({ key: k, title })
+    }
     for (let i = 0; i < keys.length; i++) {
       const a = keys[i]
       const rel = relatedMap.get(a)
       if (!rel || rel.size >= MAX_RELATED_MEETINGS) continue
-      for (let j = 0; j < keys.length; j++) {
-        if (i === j) continue
-        const b = keys[j]
-        rel.add(meetingTitleByFile.get(b) ?? b)
+      for (let c = 0; c < candidates.length; c++) {
+        if (candidates[c].key === a) continue
+        rel.add(candidates[c].title)
         if (rel.size >= MAX_RELATED_MEETINGS) break
       }
     }
