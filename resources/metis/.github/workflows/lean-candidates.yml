@@ -107,9 +107,9 @@ jobs:
         id: electron-dist-cache
         with:
           path: resources/electron-dist
-          key: electron-dist-darwin-${{ matrix.arch }}-${{ hashFiles('electron-builder.yml', 'scripts/provision-electron-dist.mjs') }}
-      - name: Provision architecture-specific Electron distribution
-        if: matrix.target == 'mac' && steps.electron-dist-cache.outputs.cache-hit != 'true'
+          key: electron-dist-darwin-${{ matrix.arch }}-${{ hashFiles('package.json', 'package-lock.json', 'electron-builder.yml', 'scripts/provision-electron-dist.mjs') }}
+      - name: Provision and verify architecture-specific Electron distribution
+        if: matrix.target == 'mac'
         run: node scripts/provision-electron-dist.mjs ${{ matrix.arch }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: matrix.target == 'mac'
@@ -131,8 +131,7 @@ jobs:
             resources/managed-node
             resources/vcredist
           key: managed-node-${{ matrix.target }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs') }}
-      - name: Provision managed Node and Windows VC++ runtime
-        if: steps.managed-node-cache.outputs.cache-hit != 'true'
+      - name: Provision and verify managed Node and Windows VC++ runtime
         run: npm run fetch:managed-node -- ${{ matrix.target }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: intelligence-dist-cache
