@@ -103,4 +103,29 @@ describe('disclosure inventory (G83)', () => {
   it('the meetings folder has a row', () => {
     expect(DATA_DISCLOSURES.filter((r) => r.meetingsFolder).length).toBe(1)
   })
+
+  it('discloses the CLI offer file and the usage-limit file on one on-device row', () => {
+    const names = ['cli-autoselect.json', 'cli-limits.json']
+    const rows = names.map((name) => DATA_DISCLOSURES.filter((row) => row.userDataEntries.includes(name)))
+    for (const [name, claimed] of names.map((name, i) => [name, rows[i]] as const)) {
+      expect(claimed, name).toHaveLength(1)
+    }
+    const row = rows[0]?.[0]
+    expect(row?.id).toBe(rows[1]?.[0]?.id)
+    expect(row?.kind).toBe('app-component')
+    expect(row?.leavesDevice).toBe('never')
+    expect(row?.privacyClass).toBe('P1')
+    expect(row?.leavesDeviceDetail).toBe('')
+    const retention =
+      'Kept while that CLI stays signed in, including after Disconnect. ' +
+      'Removed when that CLI is signed out or missing. A usage limit drops after its reset time.'
+    const howToDelete =
+      'Sign out or remove that CLI to drop its offer. Delete Métis app data to remove both files.'
+    expect(row?.retention).toBe(retention)
+    expect(row?.howToDelete).toBe(howToDelete)
+    const copy = `${row?.reads} ${row?.storedAt} ${row?.retention} ${row?.howToDelete}`
+    expect(copy).not.toMatch(/transcript|meeting content|password|token|sealed|email/i)
+    expect(copy).toMatch(/provider/i)
+    expect(row?.userDataEntries).toEqual(names)
+  })
 })

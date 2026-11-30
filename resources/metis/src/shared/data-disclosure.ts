@@ -490,6 +490,24 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/teams-meeting-notice']
   },
   {
+    id: 'cli-login-memory',
+    kind: 'app-component',
+    title: 'CLI login memory',
+    reads:
+      'Which command-line sign-ins were already offered (provider ids only), plus a usage-limit ' +
+      'reset time and the provider plain limit text.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention:
+      'Kept while that CLI stays signed in, including after Disconnect. ' +
+      'Removed when that CLI is signed out or missing. A usage limit drops after its reset time.',
+    howToDelete: 'Sign out or remove that CLI to drop its offer. Delete Métis app data to remove both files.',
+    userDataEntries: ['cli-autoselect.json', 'cli-limits.json'],
+    evidence: ['src/main/cli-autoselect-wiring', 'src/main/llm/cli-limit-store']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
