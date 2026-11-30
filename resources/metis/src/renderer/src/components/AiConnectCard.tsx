@@ -13,10 +13,11 @@ import {
   type AiCliFound,
   type AiCliKey
 } from '@shared/ai-clis'
-import { AiConnectConnector, type ConnectorRow } from './AiConnectConnector'
+import { answerSourceCli } from '@shared/cli-autoselect'
 import { GEMINI_CLI_UNAVAILABLE, geminiCliAskState, geminiCliHeld } from '@shared/cli-extra-providers'
 import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
+import { AiConnectConnector, CLI_FALLBACK_LINE, type ConnectorRow } from './AiConnectConnector'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
 import { pickReadyProvider } from '../features/settings/provider-readiness'
 
@@ -289,6 +290,11 @@ export function AiConnectCard({
     if (on) use(tool)
     else if (tool.askProvider) turnOff(tool.askProvider)
   }
+  const onUseFirst = (key: AiCliKey): void => {
+    const tool = found?.find((item) => item.key === key)
+    if (!tool?.askProvider || !tool.label.trim() || selected === tool.askProvider) return
+    use(tool)
+  }
   const anyUsable = !!found?.some((f) => isUsableAiCli(f, allowed))
   const anySignedIn = !!found?.some((item) => item.signedIn === true)
   const shownNotice =
@@ -320,6 +326,12 @@ export function AiConnectCard({
           const limitRow = isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
           const toggleDisabled =
             locked || held || blocked || !f.askProvider || (!isSel && !isUsableAiCli(f, allowed))
+          const canBeFirst =
+            f.label.trim().length > 0 &&
+            !!f.askProvider &&
+            !held &&
+            !blocked &&
+            (isUsableAiCli(f, allowed) || isSel)
           return {
             key: f.key,
             label: f.label,
@@ -330,6 +342,7 @@ export function AiConnectCard({
             toggleOn: isSel,
             toggleDisabled,
             ariaLabel: toggleDisabled ? `${f.label} is not available to answer` : `Use ${f.label} as the default`,
+            useFirst: canBeFirst ? { pressed: isSel, disabled: locked } : null,
             limit:
               limitRow && f.askProvider ? (
                 <ProviderLimitLine
@@ -349,9 +362,11 @@ export function AiConnectCard({
         status={statusText}
         showList={found !== null}
         rows={rows}
+        fallback={found && found.length > 0 && answerSourceCli(settings) ? CLI_FALLBACK_LINE : null}
         onConnect={() => void connect()}
         onRescan={() => void rescan()}
         onToggle={onToggle}
+        onUseFirst={onUseFirst}
       />
     )
   }

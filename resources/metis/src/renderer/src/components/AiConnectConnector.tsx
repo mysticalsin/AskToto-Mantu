@@ -15,6 +15,15 @@ const RESCAN = [
   'text-[color:var(--cl-primary)] underline-offset-2 hover:underline disabled:opacity-50'
 ].join(' ')
 
+/** Shown once under the tool list. The old Claude/Codex banner used this same sentence. */
+export const CLI_FALLBACK_LINE =
+  'If it reaches its usage limit, Métis switches to your other login, then to company AI.'
+
+export interface ConnectorUseFirst {
+  pressed: boolean
+  disabled: boolean
+}
+
 export interface ConnectorRow {
   key: AiCliKey
   label: string
@@ -25,6 +34,7 @@ export interface ConnectorRow {
   toggleOn: boolean
   toggleDisabled: boolean
   ariaLabel: string
+  useFirst: ConnectorUseFirst | null
   limit: ReactNode
 }
 
@@ -40,18 +50,22 @@ export function AiConnectConnector({
   status,
   showList,
   rows,
+  fallback,
   onConnect,
   onRescan,
-  onToggle
+  onToggle,
+  onUseFirst
 }: {
   busy: boolean
   locked: boolean
   status: string | null
   showList: boolean
   rows: ConnectorRow[]
+  fallback: string | null
   onConnect: () => void
   onRescan: () => void
   onToggle: (key: AiCliKey, on: boolean) => void
+  onUseFirst: (key: AiCliKey) => void
 }): JSX.Element {
   return (
     <section
@@ -59,14 +73,9 @@ export function AiConnectConnector({
       data-ai-connect="settings"
       aria-label="Connect your AI CLIs"
     >
-      <div className="flex flex-col gap-1">
-        <h2 className="m-0 text-[15px] font-medium tracking-tight text-[color:var(--cl-foreground)]">
-          Connect your AI CLIs
-        </h2>
-        <p className="m-0 max-w-[42rem] text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-          One check finds every AI command-line tool on this device. Nothing is installed.
-        </p>
-      </div>
+      <p className="m-0 max-w-[42rem] text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
+        One check finds every AI command-line tool on this device. Nothing is installed.
+      </p>
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
@@ -141,6 +150,25 @@ export function AiConnectConnector({
                       {row.status}
                     </span>
                   </div>
+                  {row.useFirst ? (
+                    <button
+                      type="button"
+                      aria-pressed={row.useFirst.pressed}
+                      aria-label={`Use ${row.label} first`}
+                      disabled={row.useFirst.disabled}
+                      onClick={() => onUseFirst(row.key)}
+                      className={[
+                        'no-drag cl-focus shrink-0 rounded-[6px] px-2 py-1 text-[11px] font-medium',
+                        'transition-colors duration-150 motion-reduce:transition-none',
+                        'disabled:cursor-not-allowed disabled:opacity-50',
+                        row.useFirst.pressed
+                          ? 'bg-[var(--cl-primary)] text-white'
+                          : 'text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary-soft)]'
+                      ].join(' ')}
+                    >
+                      {'Use first'}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     role="switch"
@@ -178,6 +206,14 @@ export function AiConnectConnector({
             )
           })}
         </ul>
+      ) : null}
+      {showList && rows.length > 0 && fallback ? (
+        <p
+          data-cli-fallback=""
+          className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]"
+        >
+          {fallback}
+        </p>
       ) : null}
     </section>
   )

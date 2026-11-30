@@ -6,7 +6,7 @@ import { PROVIDERS, PROVIDER_IDS, type ProviderId } from '@shared/providers'
 import { InlineOrb } from '../../components/AgentStatus'
 import { ctl } from '../../ui/ctl'
 import { Section } from '../../ui/Section'
-import { apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
+import { apiKeyAreaCopy, apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
 import { CustomEndpointField } from './CustomEndpointField'
 import { pickReadyProvider } from './provider-readiness'
 
@@ -400,14 +400,13 @@ export function ApiKeyOne({
   }
 
   const detected = phase.kind === 'checking' || phase.kind === 'works' || phase.kind === 'error' ? phase.provider : null
+  const storage = apiKeyAreaCopy(
+    apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain),
+    settings.hasEncryption
+  )
 
   return (
-    <Section
-      title="API keys"
-      desc="Stored encrypted on this device. Sent only to that provider."
-      notice="privacy"
-      icon={Lock}
-    >
+    <Section title="API keys" desc={storage.short} notice="privacy" icon={Lock}>
       <label htmlFor={inputId} className="mb-1 block text-[12px] font-medium text-[color:var(--cl-foreground)]">
         Paste any API key
       </label>
@@ -507,9 +506,16 @@ export function ApiKeyOne({
           )}
         </div>
       )}
-      <p className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-        {apiKeyStorageNote(settings.hasEncryption, settings.masterKeyInKeychain)}
-      </p>
+      {storage.detail ? (
+        <details className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+          <summary
+            className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--cl-primary)]"
+          >
+            Learn more
+          </summary>
+          <p className="m-0 mt-1 max-w-[42rem] leading-relaxed">{storage.detail}</p>
+        </details>
+      ) : null}
       {saved.length > 0 && (
         <ul className="mt-3 flex flex-col gap-1.5 border-t border-[var(--cl-border)] pt-3">
           {saved.map((id) =>
