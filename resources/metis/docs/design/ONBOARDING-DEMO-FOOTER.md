@@ -7,6 +7,8 @@ status: implement-exactly
 
 # Onboarding demo footer
 
+Status: implement-exactly
+
 The reveal demo is four parts (listen, suggestion, fact-check, recap). The bottom
 strip is one contract for all four.
 
