@@ -3,7 +3,7 @@ import type { PublicSettings, Settings } from '@shared/ipc'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { CLI_PROVIDER_IDS, nextAskRoute } from '@shared/ask-routing'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
-import { resolveOperatorBaseUrl } from '@shared/operator'
+import { operatorUrlForDisplay, resolveOperatorBaseUrl } from '@shared/operator'
 import { operatorVisionModel } from '@shared/operator-vision'
 import {
   getSettings,
@@ -103,7 +103,7 @@ export function buildPublicSettings(deps: {
   return {
     ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
     operatorConfigured: operatorManaged(s),
-    operatorEffectiveUrl: resolveOperatorBaseUrl(s), // main sees METIS_OPERATOR_URL; the renderer cannot
+    operatorEffectiveUrl: operatorUrlForDisplay(resolveOperatorBaseUrl(s)), // main sees METIS_OPERATOR_URL; origin+path only
     operatorReporting: operatorReportingSnapshot().status,
     operatorLegacyCredentialConfigured: !!s.operatorIngestSecret.trim(),
     hasApiKey: hasApiKey(s.provider),
