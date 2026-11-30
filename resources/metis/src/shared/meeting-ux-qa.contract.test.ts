@@ -87,7 +87,7 @@ describe('MF-112 the 6px pill is the coach edge, not the meeting bar', () => {
     expect(bar).not.toContain(LIVE_COACH_COPY.buttons.done)
     expect(bar).not.toContain(LIVE_COACH_COPY.buttons.notUseful)
     const edge = readModuleSource(__dirname, '../main/ipc/coach-edge-ipc').text
-    expect(edge).toContain("const coachCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP')")
+    expect(edge).toContain('const coachCpOn = (): boolean => coachCaptureOn()')
     expect(edge).toContain('contentProtection: coachCpOn()')
   })
 })

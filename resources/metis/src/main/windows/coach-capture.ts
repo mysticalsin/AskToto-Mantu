@@ -20,7 +20,7 @@ export const COACH_WINDOW_TITLE = 'Métis Coach'
 
 /** The capture decision the overlay already uses. Packaged builds ignore the hatch. */
 export function coachCaptureOn(): boolean {
-  return !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
+  return !devEnv('ASKTOTO_DISABLE_CP') && Boolean(getSettings().contentProtection)
 }
 
 function isCoachDocument(url: string): boolean {

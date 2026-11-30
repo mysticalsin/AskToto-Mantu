@@ -1,7 +1,7 @@
 /**
  * The Métis Coach edge window. The overlay publishes the coach's view; only a coach that is switched on has a window
  * at all. The edge window may open or shut itself and send back the fixed set of taps, nothing else. Bounds come from
- * the display's right edge. The coach window stays out of screen capture unless the dev hatch is set.
+ * the display's right edge. Capture protection and desktop visibility follow Métis's own state.
  */
 import { BrowserWindow, screen, type IpcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { join } from 'node:path'
@@ -20,10 +20,13 @@ import { getSettings } from '../store'
 import { clampToDisplays } from '@shared/display-target'
 import { placeWindowOn } from '../display-target'
 import { scheduleFirstShow } from '../lifecycle/first-show'
+import { coachCaptureOn } from '../windows/coach-capture'
 import { createCoachWindow, destroyCoachWindow } from '../windows/coach-window'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 let coachWin: BrowserWindow | null = null
+let overlayVisible = true
+let coachFirstShown = false
 /** Generation captured at revoke. Shut while signed out, and while that generation is still current. */
 let blockedEpoch: number | null = null
 let readGeneration: () => number = () => 0
@@ -43,8 +46,19 @@ export function revokeCoachSurface(): void {
   tearDown?.()
 }
 
-/** On unless the dev hatch is set, so a QA screenshot can include the coach window. */
-const coachCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP')
+/** Mirror Métis's desktop visibility on the coach window so hiding Métis hides Coach too. */
+export function setCoachOverlayVisible(visible: boolean): void {
+  overlayVisible = visible
+  if (!coachWin || coachWin.isDestroyed()) return
+  if (!visible) {
+    if (coachWin.isVisible()) coachWin.hide()
+    return
+  }
+  if (coachFirstShown && !coachWin.isVisible()) coachWin.showInactive()
+}
+
+/** Follows Métis's Hide from screen capture setting, unless the dev hatch is set. */
+const coachCpOn = (): boolean => coachCaptureOn()
 
 /** A usable open height, or undefined so the window falls back to the default card. */
 const acceptedHeight = (payload: unknown): number | undefined => {
@@ -67,13 +81,13 @@ export function registerCoachEdgeIpc(deps: {
   signedIn?: () => boolean
 }): void {
   blockedEpoch = null
+  overlayVisible = true
   readGeneration = deps.sessionGeneration ?? (() => 0)
   readSignedIn = deps.signedIn ?? (() => true)
   let overlay: WebContents | null = null
   let latest: unknown = null
   let lastOpen = false
   let lastHeightPx: number | undefined
-  let firstShown = false
   let stopWatchingScreen: (() => void) | null = null
 
   const close = (): void => {
@@ -82,7 +96,7 @@ export function registerCoachEdgeIpc(deps: {
     latest = null
     lastOpen = false
     lastHeightPx = undefined
-    firstShown = false
+    coachFirstShown = false
     stopWatchingScreen?.()
   }
   tearDown = close
@@ -98,8 +112,8 @@ export function registerCoachEdgeIpc(deps: {
     if (!coachWin || coachWin.isDestroyed()) return
     lastOpen = open
     placeWindowOn(coachWin, edgeRectFor(coachWin.getBounds(), open))
-    // The first show is the window's own (ready-to-show, below); later placements keep it visible.
-    if (firstShown && !coachWin.isVisible()) coachWin.showInactive()
+    // The first show is the window's own (ready-to-show, below); later placements keep it visible while Métis is visible.
+    if (coachFirstShown && overlayVisible && !coachWin.isVisible()) coachWin.showInactive()
   }
 
   const ensure = (): BrowserWindow | null => {
@@ -123,18 +137,19 @@ export function registerCoachEdgeIpc(deps: {
     win.on('closed', () => {
       if (coachWin === win) {
         coachWin = null
+        coachFirstShown = false
         stopWatchingScreen?.()
       }
     })
     coachWin = win
-    firstShown = false
-    // Shown once, on ready-to-show (or its fallback), after its bounds are final; never before.
+    coachFirstShown = false
+    // Shown once, on ready-to-show (or its fallback), after its bounds are final; never before, and never while hidden.
     scheduleFirstShow(
       win,
       () => {
         if (coachWin !== win) return
-        firstShown = true
-        win.showInactive()
+        coachFirstShown = true
+        if (overlayVisible) win.showInactive()
       },
       { settleBounds: () => coachWin === win && place(lastOpen) }
     )
@@ -172,8 +187,9 @@ export function registerCoachEdgeIpc(deps: {
       latest = payload
       const win = ensure()
       if (!win) return
-      // Every publish re-asserts capture protection. It stays on unless the dev hatch is set.
+      // Every publish re-asserts capture protection so Coach mirrors Métis's Hide from screen capture setting.
       win.setContentProtection(coachCpOn())
+      if (!overlayVisible && win.isVisible()) win.hide()
       if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, payload)
       return
     }

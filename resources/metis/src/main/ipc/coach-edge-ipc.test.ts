@@ -27,6 +27,10 @@ class FakeWin {
     this.visible = true
     this.events.push('show')
   }
+  hide = () => {
+    this.visible = false
+    this.events.push('hide')
+  }
   show = vi.fn()
   focus = vi.fn()
   ignore: boolean[] = []
@@ -126,22 +130,66 @@ describe('coach edge window in main', () => {
     expect(created).toHaveLength(1)
   })
 
-  it('protects the coach window when Hide from screen capture is off, unless the dev hatch is set', () => {
+  it('mirrors Hide from screen capture in both directions and honours the dev hatch', () => {
     settings = { ...settings, contentProtection: false }
     handler(overlayEvent, 'state', live)
     expect(created).toHaveLength(1)
-    expect(created[0]!.protection).toBe(true)
-    expect(vi.mocked(createCoachWindow).mock.calls.at(-1)![0].contentProtection).toBe(true)
-    env.disableCp = '1'
-    handler(overlayEvent, 'state', live)
     expect(created[0]!.protection).toBe(false)
-    env.disableCp = ''
-    handler(overlayEvent, 'state', live)
-    expect(created[0]!.protection).toBe(true)
-    env.disableCp = undefined
+    expect(vi.mocked(createCoachWindow).mock.calls.at(-1)![0].contentProtection).toBe(false)
+    // A subsequent state publish keeps contentProtection false when Metis is visible.
+    handler(overlayEvent, 'state', { ...live, contentProtection: false })
+    expect(created[0]!.protection).toBe(false)
+
     settings = { ...settings, contentProtection: true }
     handler(overlayEvent, 'state', live)
     expect(created[0]!.protection).toBe(true)
+
+    env.disableCp = '1'
+    handler(overlayEvent, 'state', live)
+    expect(created[0]!.protection).toBe(false)
+
+    env.disableCp = ''
+    handler(overlayEvent, 'state', live)
+    expect(created[0]!.protection).toBe(true)
+
+    env.disableCp = undefined
+    settings = { ...settings, contentProtection: false }
+    handler(overlayEvent, 'state', live)
+    expect(created[0]!.protection).toBe(false)
+  })
+
+  it('mirrors desktop overlay visibility via setCoachOverlayVisible without stealing focus', () => {
+    handler(overlayEvent, 'state', live)
+    const win = created[0]!
+    win.readyToShow()
+    expect(win.visible).toBe(true)
+
+    // Hiding Metis immediately hides Coach and suppresses showInactive on state/open publishes.
+    coachEdgeIpc.setCoachOverlayVisible(false)
+    expect(win.visible).toBe(false)
+    expect(win.events.at(-1)).toBe('hide')
+
+    const edge = { sender: win.webContents }
+    handler(overlayEvent, 'state', live)
+    handler(edge, 'open', 260)
+    expect(win.visible).toBe(false)
+
+    // Showing Metis restores Coach via showInactive.
+    coachEdgeIpc.setCoachOverlayVisible(true)
+    expect(win.visible).toBe(true)
+    expect(win.events.at(-1)).toBe('show')
+    expect(win.show).not.toHaveBeenCalled()
+    expect(win.focus).not.toHaveBeenCalled()
+  })
+
+  it('defers first show while overlay is hidden and shows once overlay becomes visible', () => {
+    coachEdgeIpc.setCoachOverlayVisible(false)
+    handler(overlayEvent, 'state', live)
+    const win = created[0]!
+    win.readyToShow()
+    expect(win.visible).toBe(false)
+    coachEdgeIpc.setCoachOverlayVisible(true)
+    expect(win.visible).toBe(true)
   })
 
   it('closes the window when the coach is switched off', () => {

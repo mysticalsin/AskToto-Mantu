@@ -35,6 +35,7 @@ import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { ExternalPreBriefPopup } from './components/ExternalPreBriefPopup'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import {
   useAsk,
@@ -2275,6 +2276,8 @@ export function App(): JSX.Element {
           payload={externalPreBrief}
           onDismiss={dismissExternalPreBrief}
           onOpenCoach={openExternalPreBriefCoach}
+          stealth={hiddenFromScreenShare(settings?.contentProtection)}
+          overlayHidden={Boolean(overlayPeeked)}
         />
       }
       setRoot={setRoot}
