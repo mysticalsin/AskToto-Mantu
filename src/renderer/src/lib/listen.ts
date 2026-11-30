@@ -118,6 +118,7 @@ import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-swi
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
 export type { AudioSource, ListenApi } from './listen-api-types'
 import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+import { startWhisperInit } from './listen-worker-guard'
 import { classifyTurn, type TurnTrigger } from './listen-question'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 export {
@@ -1859,24 +1860,9 @@ export function useListen(
             } else {
               // resetFollow: a fresh session must never inherit the previous meeting's converged
               // language-follow state from a warm worker (see whisper.worker.ts's init handler).
-              // A missing Whisper runtime throws from the worker constructor. That rejection used to
-              // escape this unawaited start and reach the crash reporter while Listen stayed on.
-              // Fail this start once and do not construct the worker again.
-              try {
-                ensureWorker().postMessage({
-                  type: 'init',
-                  quality,
-                  bundled,
-                  language: asrLanguageRef.current,
-                  resetFollow: true
-                })
-              } catch (error) {
-                if (!captureSessionIsOpen(myEpoch)) return
-                const message =
-                  error instanceof Error && error.message
-                    ? error.message
-                    : 'The optional Whisper runtime is not configured for this package.'
-                failAdmittedCapture(message)
+              const failure = startWhisperInit(ensureWorker, quality, bundled, asrLanguageRef.current)
+              if (failure !== null) {
+                if (captureSessionIsOpen(myEpoch)) failAdmittedCapture(failure)
                 return
               }
             }
