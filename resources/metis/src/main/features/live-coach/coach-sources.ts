@@ -23,6 +23,7 @@ import {
   type CoachSourceTip,
   type CoachSourcesQueryRequest
 } from '@shared/live-coach/sources'
+import { connectionFeedsCoach, isReadOnlyMcpKind, pickReadTool } from '@shared/brain-connectors'
 import type { McpConnection } from '@shared/mcp-connections'
 import { redactSecrets } from '@shared/redact'
 import {
@@ -46,6 +47,8 @@ export interface CoachSourcesDeps {
   service: Pick<CustomMcpService, 'callTool'>
   settings(): CoachSourcesSettings
   redact(text: string): string
+  /** Read one saved Brain connection. Absent in tests that only cover catalog registrations. */
+  readBrain?(conn: McpConnection, query: string): Promise<readonly string[]>
   /** Test seam; the production limit is the real-time one. */
   timeoutMs?: number
 }
@@ -222,7 +225,10 @@ export function createCoachSources(deps: CoachSourcesDeps) {
         if (!result.ok || result.effect !== 'read') return []
         const content = (result.output as { content?: unknown } | null)?.content
         const texts = Array.isArray(content)
-          ? content.flatMap((p) => (p && typeof (p as { text?: unknown }).text === 'string' ? [(p as { text: string }).text] : []))
+          ? content.flatMap((part) => {
+              const text = (part as { text?: unknown } | null)?.text
+              return typeof text === 'string' ? [text] : []
+            })
           : []
         return tipsFrom(texts, b.slot ? 'reference' : 'context', b.sourceId, deps.redact)
       } catch {
@@ -281,9 +287,28 @@ export function createCoachSources(deps: CoachSourcesDeps) {
           note: status(b)
         })
       }
+      const spotlight = rows.find((row) => row.id === SPOTLIGHT_REF_ID)
+      const savedSpotlight = s.mcpConnections.find((conn) => conn.id === SPOTLIGHT_REF_ID && conn.connected)
+      if (spotlight && savedSpotlight && !spotlight.connected) {
+        spotlight.connected = true
+        spotlight.note = pickReadTool(savedSpotlight.tools) ? 'ready' : 'no-read-tool'
+      }
+      for (const conn of s.mcpConnections) {
+        if (!conn.connected || !isReadOnlyMcpKind(conn.kind) || conn.id === SPOTLIGHT_REF_ID) continue
+        if (rows.some((row) => row.id === conn.id)) continue
+        rows.push({
+          id: conn.id,
+          label: conn.label,
+          role: 'read',
+          slot: false,
+          connected: true,
+          allowed: allowed(conn.id),
+          note: connectionFeedsCoach(conn) ? 'ready' : 'no-read-tool'
+        })
+      }
       for (const conn of s.mcpConnections) {
         if (!conn.connected || !(ACTION_CONNECTION_IDS as readonly string[]).includes(conn.id)) continue
-        const pushTool = conn.kind === 'clickup' ? 'clickup_create_task' : conn.tools[0]
+        const pushTool = conn.tools[0]
         if (!pushTool) continue
         rows.push({
           id: conn.id,
@@ -308,7 +333,16 @@ export function createCoachSources(deps: CoachSourcesDeps) {
       const s = deps.settings()
       if (!s.liveCoach) return []
       const wanted = bind(await registrations()).filter((b) => s.liveCoachSources[b.sourceId] === true)
-      if (wanted.length === 0) return []
+      const brain = !deps.readBrain
+        ? []
+        : s.mcpConnections.filter(
+            (conn) =>
+              conn.connected &&
+              isReadOnlyMcpKind(conn.kind) &&
+              s.liveCoachSources[conn.id] === true &&
+              connectionFeedsCoach(conn)
+          )
+      if (wanted.length === 0 && brain.length === 0) return []
       const query = outgoingQuery(request)
       if (!query) return []
       if (cacheMeeting !== request.meetingStartedAt) {
@@ -316,10 +350,12 @@ export function createCoachSources(deps: CoachSourcesDeps) {
         cache.clear()
       }
       const jobs: Promise<CoachSourceTip[]>[] = []
+      const covered = new Set<string>()
       for (const b of wanted) {
         if (b.reg.state !== 'enabled') continue
         const tool = readTool(b.reg)
         if (!tool) continue
+        covered.add(b.sourceId)
         const key = `${b.sourceId}|${query}`
         let held = cache.get(key)
         if (!held) {
@@ -329,8 +365,28 @@ export function createCoachSources(deps: CoachSourcesDeps) {
         }
         jobs.push(held)
       }
+      if (deps.readBrain) {
+        for (const conn of brain) {
+          if (covered.has(conn.id)) continue
+          const key = `brain|${conn.id}|${query}`
+          let held = cache.get(key)
+          if (!held) {
+            if (cache.size >= CACHE_MAX) cache.clear()
+            const read = deps.readBrain
+            held = read(conn, query).then(
+              (texts) =>
+                tipsFrom(texts, conn.id === SPOTLIGHT_REF_ID ? 'reference' : 'context', conn.id, deps.redact),
+              () => []
+            )
+            cache.set(key, held)
+          }
+          jobs.push(held)
+        }
+      }
       // A reference (the Spotlight Ref slot) comes before a context line.
-      const merged = (await Promise.all(jobs)).flat().sort((a, b) => Number(b.kind === 'reference') - Number(a.kind === 'reference'))
+      const merged = (await Promise.all(jobs))
+        .flat()
+        .sort((a, b) => Number(b.kind === 'reference') - Number(a.kind === 'reference'))
       return merged.slice(0, SOURCE_TIPS_MAX)
     }
   }

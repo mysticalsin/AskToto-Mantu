@@ -27,7 +27,7 @@ export const SOURCE_TITLE_MAX = 80
 export const SOURCE_WHY_MAX = 120
 
 /** The push connections an action may aim at (the existing confirm-gated push path). */
-export const ACTION_CONNECTION_IDS = ['clickup', 'plane', 'bidstack'] as const
+export const ACTION_CONNECTION_IDS = ['bidstack'] as const
 
 export const CoachSourceStatusSchema = z
   .object({

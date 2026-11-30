@@ -22,4 +22,14 @@ export { createActionGuardWriteGate, createConnectorExecutor, writeArgsHash } fr
 export type { ConnectorGrantSeam, ConnectorHandlers } from './connector-executor'
 export { createConnectorConfirmBroker } from './connector-confirm-broker'
 export type { ConfirmOutcome, ConnectorConfirmRequest } from './connector-confirm-broker'
-export { registerMcpEffectClassifier } from './mcp-call-runtime'
+export { mcpCallRuntime, mcpTargetFor, registerMcpEffectClassifier } from './mcp-call-runtime'
+export { createMcpPushTransport } from './mcp-refresh-transport'
+export { odooAuthenticate } from './odoo-jsonrpc-authenticate'
+export type {
+  OdooAuthenticateDeps,
+  OdooAuthenticateInput,
+  OdooAuthenticateResult
+} from './odoo-jsonrpc-authenticate'
+export { createOdooPinnedFetch } from './odoo-pinned-fetch'
+export { readOdooCoach } from './odoo-jsonrpc-search'
+export type { OdooCoachDeps, OdooCoachResult } from './odoo-jsonrpc-search'

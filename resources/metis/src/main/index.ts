@@ -928,14 +928,12 @@ import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/con
 import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
 import { resolveWriteTargets } from './mcp/write-tools'
 import {
-  discoverClickupList,
-  loudClickupError,
-  parseTaskUrl,
-  prepareClickupPush,
-  savedClickupList,
-  upsertClickupDestination,
-  type ClickupList
-} from './mcp/clickupPush'
+  HUBSPOT_MCP_ENDPOINT,
+  isReadOnlyMcpKind,
+  mcpEndpointError,
+  redactConnectorToken
+} from '@shared/brain-connectors'
+import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
 import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
 import {
   estimateEmailSummaryMinutes,
@@ -962,18 +960,9 @@ import {
 import {
   setMcpApiKey,
   getMcpApiKey,
-  clearMcpApiKey,
   hasMcpApiKey,
-  setMcpRefreshToken,
   clearMcpRefreshToken
 } from './mcp/mcpSecrets'
-import { runClickupOAuth, CLICKUP_MCP_ENDPOINT } from './mcp/clickupOAuth'
-import {
-  runPlaneOAuth,
-  savePlaneClientAndTokens,
-  PLANE_MCP_OAUTH_ENDPOINT,
-  PLANE_MCP_PAT_ENDPOINT
-} from './mcp/planeOAuth'
 import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence } from './graphify'
 import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines, type TranscriptLine } from '@shared/ipc'
 import {
@@ -5701,14 +5690,14 @@ function registerIpc(): void {
     // from saved settings rather than the payload so "a compromised renderer can't redirect the push to an
     // attacker-controlled MCP endpoint" (see that handler's own comment) — but a generic settings patch
     // could rewrite mcpConnections[].endpointUrl and defeat exactly that pin, sending the stored bearer
-    // token (a BidStack/Plane key, or a ClickUp OAuth access token) to any host that passes the SSRF
+    // token (a saved MCP API key) to any host that passes the SSRF
     // guard. Every legitimate write already happens in main, inside a handler that re-verifies the
-    // connection first: mcpSaveConnection, mcpClickupConnect and mcpDisconnect. The renderer's own
+    // connection first: mcpSaveConnection, the Brain connect handlers and mcpDisconnect. The renderer's own
     // patch({ mcpConnections }) calls are redundant echoes of what main just persisted, and state.ts's
     // patch() re-seeds React state from this handler's return value, so dropping the key here costs the
-    // UI nothing. clickupClientId is main-owned too (written only by the DCR step), and so is the M2-0429
-    // Screen Recording history (permissionState): a renderer patch must not fake it to steer the diagnosis.
-    for (const k of ['mcpConnections', 'clickupClientId', 'planeClientId', 'permissionState']) {
+    // UI nothing. Screen Recording history (permissionState) is main-owned too: a renderer patch must not
+    // fake it to steer the diagnosis.
+    for (const k of ['mcpConnections', 'permissionState']) {
       if (k in p) delete (p as Record<string, unknown>)[k]
     }
     // Operator entitlement state (PLAN.md P2.2b #2): only a successful heartbeat
@@ -6345,19 +6334,16 @@ function registerIpc(): void {
     return loginCli(cliProviderArg(provider))
   })
 
-  // --- MCP connections: BidStack CRM push + Plane "Book next steps" ---
-  // Generalized from the old single-connection BidStack-only handlers (Settings → Mantu Intelligence
-  // cards + Review's "Push to CRM" / "Book next steps"). `connectionId` identifies WHICH
-  // settings.mcpConnections entry a call targets (id === kind in v1 — see McpConnectionSchema in
-  // shared/ipc.ts). ClickUp OAuth Connect + create-task push live here (docs/design/CLICKUP-PUSH.md).
+  // --- MCP connections: Polo plus the Brain data sources ---
+  // `connectionId` identifies which settings.mcpConnections entry a call targets.
+  // HubSpot's URL is fixed here. Every other non-Polo URL must be https.
 
-  // Default display label for a connection id BEFORE it has ever been saved (so "Test connection" —
-  // which runs before any persistence — still gets a real label for its error/log messages instead of
-  // the bare id). Falls back to a previously saved label (reconnect flow) or the id itself.
   const MCP_KIND_LABELS: Record<McpConnectionKind, string> = {
     bidstack: 'Polo Pre-Sales',
-    clickup: 'ClickUp',
-    plane: 'Plane'
+    odoo: 'Odoo',
+    hubspot: 'HubSpot',
+    'spotlight-ref': 'Spotlight Ref',
+    custom: 'Custom MCP'
   }
   function mcpLabelFor(connectionId: string): string {
     const existing = getSettings().mcpConnections.find((c) => c.id === connectionId)
@@ -6366,26 +6352,11 @@ function registerIpc(): void {
     return kind.success ? MCP_KIND_LABELS[kind.data] : connectionId
   }
 
-  function persistClickupList(list: ClickupList): void {
-    const s = getSettings()
-    setSettings({ mcpConnections: upsertClickupDestination(s.mcpConnections, list) })
-  }
-
-  async function discoverListForClickup(
-    conn: McpConnection
-  ): Promise<{ ok: true; list: ClickupList } | { ok: false; error: string }> {
-    // Lookups go through the read path, which refuses any tool not classified `read` (G64).
-    return discoverClickupList({
-      tools: conn.tools,
-      saved: savedClickupList(conn),
-      callTool: (toolName, args) =>
-        mcpCallRuntime().read({
-          target: mcpTargetFor(conn),
-          toolName,
-          args,
-          transport: createMcpPushTransport(conn)
-        })
-    })
+  function endpointFor(connectionId: string, typed: string): { url: string; error: string | null } {
+    const url = connectionId === 'hubspot' ? HUBSPOT_MCP_ENDPOINT : typed
+    const kind = McpConnectionKindSchema.safeParse(connectionId)
+    const kindName = kind.success ? kind.data : 'custom'
+    return { url, error: mcpEndpointError(kindName, url) }
   }
 
   // Wave 4: mcp:push's own MCP tool names are per-connection and user/operator-configured — there is no
@@ -6401,10 +6372,8 @@ function registerIpc(): void {
 
   // The background half of the retry queue: re-attempts one durable OutboundAction against whatever the
   // named connection's CURRENT endpoint/key are (a retry may run long after the original attempt, so the
-  // key may have since been rotated or the connection reconnected). Deliberately does not repeat the
-  // interactive handler's ClickUp-401-refresh dance below — that stays exclusive to the live, synchronous
-  // path; a ClickUp token that expired between attempts here simply dead-letters like any other repeated
-  // failure, which is an acceptable (and honest — "reconnect ClickUp") outcome for a background retry.
+  // key may have since been rotated or the connection reconnected). A token that expired between
+  // attempts dead-letters like any other repeated failure.
   async function retryOutboundAction(action: OutboundAction): Promise<{ ok: boolean; error?: string }> {
     // Re-check disk on every retry tick — a meeting flagged confidential AFTER enqueue must never leave.
     if (action.meetingFile && (await isMeetingConfidentialOnDisk(getSettings(), action.meetingFile))) {
@@ -6474,7 +6443,6 @@ function registerIpc(): void {
         .catch((e) => mainLog.warn('[mcp-push-queue] processDue tick failed:', e))
     }, 60 * 1000)
   )
-
   // Test connection: connects + authenticates + lists tools, persists NOTHING (mirrors BidStack's own
   // "Test endpoint" button). Lets the user verify before committing an endpoint/key to disk.
   ipcMain.handle(IPC.mcpTestConnection, async (e, payload: unknown) => {
@@ -6483,13 +6451,15 @@ function registerIpc(): void {
     if (denyIfLimited('mcp-outbound')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     const parsed = McpTestConnectionPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const testUrl =
-      parsed.data.connectionId === 'clickup'
-        ? CLICKUP_MCP_ENDPOINT
-        : parsed.data.connectionId === 'plane'
-          ? PLANE_MCP_PAT_ENDPOINT
-          : parsed.data.endpointUrl
-    return connectMcp(testUrl, parsed.data.apiKey, parsed.data.extraHeaders, mcpLabelFor(parsed.data.connectionId))
+    const chosen = endpointFor(parsed.data.connectionId, parsed.data.endpointUrl)
+    if (chosen.error) return { ok: false, error: chosen.error }
+    const headers = parsed.data.connectionId === 'hubspot' ? {} : parsed.data.extraHeaders
+    const tested = await connectMcp(chosen.url, parsed.data.apiKey, headers, mcpLabelFor(parsed.data.connectionId))
+    if (!tested.ok) {
+      const refused = redactConnectorToken(tested.error || 'Could not connect. Try again.', parsed.data.apiKey)
+      return { ok: false, error: refused }
+    }
+    return tested
   })
 
   // Save connection: re-verifies (never trust a stale/unverified endpoint+key) then persists the
@@ -6501,19 +6471,17 @@ function registerIpc(): void {
     if (denyIfLimited('mcp-outbound')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     const parsed = McpSaveConnectionPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const { connectionId, apiKey, extraHeaders, label } = parsed.data
+    const { connectionId, apiKey, label } = parsed.data
     const kindParsed = McpConnectionKindSchema.safeParse(connectionId)
-    if (!kindParsed.success) return { ok: false, error: 'Unknown MCP connection id.' }
-    // ClickUp / Plane product-connect: never persist a renderer-supplied URL. Polo (bidstack) still
-    // uses the user's own endpoint. Advanced Plane is the PAT host; OAuth Connect writes the OAuth host.
-    const endpointUrl =
-      connectionId === 'clickup'
-        ? CLICKUP_MCP_ENDPOINT
-        : connectionId === 'plane'
-          ? PLANE_MCP_PAT_ENDPOINT
-          : parsed.data.endpointUrl
+    if (!kindParsed.success || kindParsed.data === 'custom') {
+      return { ok: false, error: 'Unknown MCP connection id.' }
+    }
+    const chosen = endpointFor(connectionId, parsed.data.endpointUrl)
+    if (chosen.error) return { ok: false, error: chosen.error }
+    const extraHeaders = connectionId === 'hubspot' ? {} : parsed.data.extraHeaders
+    const endpointUrl = chosen.url
     const r = await connectMcp(endpointUrl, apiKey, extraHeaders, label)
-    if (!r.ok) return r
+    if (!r.ok) return { ok: false, error: redactConnectorToken(r.error || 'Could not connect. Try again.', apiKey) }
     // MQA-064: mcpSecrets.ts writes user-facing diagnostics for exactly this step ("Encryption is
     // unavailable on this machine…", "Métis can't write to its data folder…"), but they are THROWN. An
     // unhandled throw here rejects the renderer's invoke, and the Settings card has no catch — it sits on
@@ -6522,7 +6490,7 @@ function registerIpc(): void {
     try {
       setMcpApiKey(connectionId, apiKey)
       const s = getSettings()
-      const existing = s.mcpConnections.find((c) => c.id === connectionId)
+      const previous = s.mcpConnections.find((c) => c.id === connectionId)
       const entry: McpConnection = {
         id: connectionId,
         kind: kindParsed.data,
@@ -6531,23 +6499,19 @@ function registerIpc(): void {
         connected: true,
         tools: r.tools ?? [],
         extraHeaders,
-        ...(connectionId === 'clickup'
-          ? { clickupListId: existing?.clickupListId, clickupListName: existing?.clickupListName }
-          : {})
+        lastSyncAt: Date.now(),
+        ...(previous?.odooDatabase ? { odooDatabase: previous.odooDatabase } : {}),
+        ...(previous?.odooLogin ? { odooLogin: previous.odooLogin } : {}),
+        ...(previous?.authHeaderName ? { authHeaderName: previous.authHeaderName } : {})
       }
       setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== connectionId), entry] })
-      if (connectionId === 'clickup') {
-        const dest = await discoverListForClickup(entry)
-        if (dest.ok) {
-          persistClickupList(dest.list)
-          auditLog('mcp.connected', { connectionId, tools: (r.tools ?? []).length })
-          return { ...r, clickupListId: dest.list.id, clickupListName: dest.list.name }
-        }
-      }
     } catch (error) {
       return {
         ok: false as const,
-        error: error instanceof Error ? error.message : `Could not store the ${label} API key.`
+        error: redactConnectorToken(
+          error instanceof Error ? error.message : `Could not store the ${label} API key.`,
+          apiKey
+        )
       }
     }
     auditLog('mcp.connected', { connectionId, tools: (r.tools ?? []).length })
@@ -6560,10 +6524,8 @@ function registerIpc(): void {
     const parsed = McpDisconnectPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
     const { connectionId } = parsed.data
-    const keyRemoved = clearMcpApiKey(connectionId)
-    // A no-op for a connection kind that never had one (BidStack, Plane) — only ClickUp's OAuth token
-    // pair populates this file, but clearing unconditionally means disconnect never has to know which
-    // kinds are OAuth-based.
+    const keyRemoved = releaseBrainConnection(connectionId)
+    // Clears a leftover refresh file when one exists. Current connectors store an API key only.
     const refreshRemoved = clearMcpRefreshToken(connectionId)
     const s = getSettings()
     setSettings({
@@ -6608,36 +6570,21 @@ function registerIpc(): void {
     const held = await confidentialHold()
     if (held) return { ok: false, error: held }
     const conn = s.mcpConnections.find((c) => c.id === connectionId)
+    if ((conn && isReadOnlyMcpKind(conn.kind)) || isReadOnlyMcpKind(connectionId)) {
+      return { ok: false, error: 'This connection is read-only.' }
+    }
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
         ok: false,
-        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Mantu Intelligence first.`
+        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Brain first.`
       }
     }
-    let clickupList: ClickupList | undefined
-    if (connectionId === 'clickup') {
-      const dest = await discoverListForClickup(conn)
-      if (!dest.ok) return dest
-      clickupList = dest.list
-      const prepared = prepareClickupPush({
-        tools: conn.tools,
-        list: dest.list,
-        rendererTool: toolName,
-        rendererArgs: args
-      })
-      if (!prepared.ok) return prepared
-      toolName = prepared.toolName
-      args = prepared.args
-    }
-    // Only a tool the user actually saw and picked when the connection was tested/saved may be invoked —
-    // otherwise a compromised or buggy renderer call could reach an unintended (possibly destructive) MCP
-    // tool on the user's live connection. ClickUp create-task is remapped above from the saved tools list.
+    // Only a tool the user actually saw and picked when the connection was tested/saved may be invoked.
     if (!conn.tools.includes(toolName)) {
       return { ok: false, error: `Unknown ${conn.label} tool.` }
     }
     const started = Date.now()
-    // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
-    // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
+    // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves.
     const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
     const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
     // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
@@ -6676,8 +6623,7 @@ function registerIpc(): void {
       appendTimeSavedEvent({
         kind: 'mcp-push',
         estimatedMinutes: estimateMcpPushMinutes(),
-        connector:
-          connectionId === 'bidstack' || connectionId === 'plane' || connectionId === 'clickup' ? connectionId : 'none',
+        connector: connectionId === 'bidstack' ? 'bidstack' : 'none',
         ids: { tool: toolName }
       })
     }
@@ -6691,109 +6637,22 @@ function registerIpc(): void {
         payload: args,
         ...(meetingBase ? { meetingFile: meetingBase } : {})
       })
-      if (connectionId === 'clickup' && r.error) {
-        r = { ...r, error: loudClickupError(r.error, r.error) }
-      }
-    }
-    if (r.ok && connectionId === 'clickup' && clickupList) {
-      persistClickupList(clickupList)
-      return { ...r, destinationName: clickupList.name, taskUrl: parseTaskUrl(r.result) }
     }
     return r
   })
 
-  // ClickUp has no endpoint/key form — one button runs the OAuth 2.1 + PKCE consent flow (opens the
-  // system browser), then persists exactly like mcpSaveConnection does for a pasted key.
-  ipcMain.handle(IPC.mcpClickupConnect, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const tokens = await runClickupOAuth()
-    if (!tokens.ok || !tokens.accessToken) return { ok: false, error: tokens.error || 'Could not connect ClickUp.' }
-    const r = await connectMcp(CLICKUP_MCP_ENDPOINT, tokens.accessToken, {}, 'ClickUp')
-    if (!r.ok) return r
-    try {
-      setMcpApiKey('clickup', tokens.accessToken)
-      setMcpRefreshToken('clickup', tokens.refreshToken ?? '')
-      const s = getSettings()
-      const entry: McpConnection = {
-        id: 'clickup',
-        kind: 'clickup',
-        label: 'ClickUp',
-        endpointUrl: CLICKUP_MCP_ENDPOINT,
-        connected: true,
-        tools: r.tools ?? [],
-        extraHeaders: {},
-        clickupListId: savedClickupList(s.mcpConnections.find((c) => c.id === 'clickup'))?.id,
-        clickupListName: savedClickupList(s.mcpConnections.find((c) => c.id === 'clickup'))?.name
-      }
-      setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== 'clickup'), entry] })
-      const dest = await discoverListForClickup(entry)
-      if (dest.ok) {
-        persistClickupList(dest.list)
-        auditLog('mcp.connected', { connectionId: 'clickup', tools: (r.tools ?? []).length })
-        return { ...r, clickupListId: dest.list.id, clickupListName: dest.list.name }
-      }
-    } catch (error) {
-      return {
-        ok: false as const,
-        error: error instanceof Error ? error.message : 'Could not store the ClickUp connection.'
-      }
+  registerBrainConnectorIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
+    setSettings,
+    setMcpApiKey,
+    connectMcp: (url, apiKey, headers, label) =>
+      connectMcp(url, apiKey, headers, label, { allowEmptyKey: apiKey.trim().length === 0 }),
+    auditLog: (event, meta) => {
+      auditLog(event, meta)
     }
-    auditLog('mcp.connected', { connectionId: 'clickup', tools: (r.tools ?? []).length })
-    return r
-  })
-
-  // Names the destination without creating a task. Review calls this on Push to ClickUp (user click)
-  // when the seat is already connected but has no stored list — Confirm stays disabled until named.
-  ipcMain.handle(IPC.mcpClickupDiscoverDestination, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    if (denyIfLimited('mcp-outbound')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
-    const s = getSettings()
-    const conn = s.mcpConnections.find((c) => c.id === 'clickup')
-    if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey('clickup')) {
-      return { ok: false, error: 'ClickUp is not connected. Set it up in Settings → Mantu Intelligence first.' }
-    }
-    const dest = await discoverListForClickup(conn)
-    if (!dest.ok) return dest
-    persistClickupList(dest.list)
-    return { ok: true as const, clickupListId: dest.list.id, clickupListName: dest.list.name, tools: conn.tools }
-  })
-
-  ipcMain.handle(IPC.mcpPlaneConnect, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const tokens = await runPlaneOAuth()
-    if (!tokens.ok || !tokens.accessToken || !tokens.clientId || !tokens.clientSecret) {
-      return { ok: false, error: tokens.error || 'Could not connect Plane.' }
-    }
-    const r = await connectMcp(PLANE_MCP_OAUTH_ENDPOINT, tokens.accessToken, {}, 'Plane')
-    if (!r.ok) return r
-    try {
-      // Save client + tokens together only now that connectMcp has proven the access token works (P4-F2; see planeOAuth.ts's file header).
-      savePlaneClientAndTokens(
-        { clientId: tokens.clientId, clientSecret: tokens.clientSecret },
-        { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? '' }
-      )
-      const s = getSettings()
-      const entry: McpConnection = {
-        id: 'plane',
-        kind: 'plane',
-        label: 'Plane',
-        endpointUrl: PLANE_MCP_OAUTH_ENDPOINT,
-        connected: true,
-        tools: r.tools ?? [],
-        extraHeaders: {}
-      }
-      setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== 'plane'), entry] })
-    } catch (error) {
-      return {
-        ok: false as const,
-        error: error instanceof Error ? error.message : 'Could not store the Plane connection.'
-      }
-    }
-    auditLog('mcp.connected', { connectionId: 'plane', tools: (r.tools ?? []).length })
-    return r
   })
 
   // --- Auth ---

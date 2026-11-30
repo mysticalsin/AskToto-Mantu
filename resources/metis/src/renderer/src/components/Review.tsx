@@ -62,10 +62,9 @@ import {
   type NextStepPhase
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
-import { ReviewClickupSection } from './review/ReviewClickupSection'
+import { isReadOnlyMcpKind } from '@shared/brain-connectors'
 import { ReviewCoachMount, type ReviewCoachInput } from './review/ReviewCoachMount'
 import { ReviewDebrief } from './review/ReviewDebrief'
-import { useClickupPush } from './review/useClickupPush'
 import { useConfirm } from '../ui/confirm-context'
 import { modeBlockSelected } from '../lib/mode-summary-gate'
 export {
@@ -129,7 +128,7 @@ export const Review = memo(function Review({
   recovered,
   confidential,
   crmPushedKey,
-  clickupPushedKey,
+  clickupPushedKey: _clickupPushedKey,
   nextStepsPushedKeys,
   recapEdited,
   summaryOnly,
@@ -205,8 +204,8 @@ export const Review = memo(function Review({
   /** Retroactively generate a recap for a past meeting that was saved/imported without one. Only
    *  rendered as a button when isPastMeeting && the recap is empty. */
   onGenerateRecap?: () => void
-  /** Named MCP push connections (Settings → Mantu Intelligence) — BidStack (kind 'bidstack') gates
-   *  "Push to CRM"; ClickUp gates "Push to ClickUp"; other connected kinds (Plane) gate "Book next steps". */
+  /** Named MCP connections. Polo (kind bidstack) gates Push to CRM. Another writable
+   *  connection gates Book next steps. Read-only connections are not push targets. */
   mcpConnections?: McpConnection[]
   /** Opens a "Recent meetings" row as a read-only past-meeting Review (same handler History uses). */
   onOpenPastMeeting?: (file: string) => void
@@ -591,7 +590,7 @@ export const Review = memo(function Review({
   useEffect(() => {
     seedCrmPushed(crmPushedKey)
   }, [crmPushedKey])
-  // Q07 (D4-6): the same durable memory for ClickUp and next-step tasks.
+  // The same durable memory for next-step tasks.
   useEffect(() => {
     seedNextStepsPushed(nextStepsPushedKeys)
   }, [nextStepsPushedKeys])
@@ -646,23 +645,14 @@ export const Review = memo(function Review({
       setPushState({ phase: 'error', error: r.error || 'Push failed.' })
     }
   }
-  // "Book next steps" — manual, review-first, same discipline as "Push to CRM": nothing sends until the
-  // user reviews the exact per-item payload and clicks Confirm. Plane stays here. ClickUp recap push is
-  // the dedicated "Push to ClickUp" panel (create-task, named list) — next steps still allow per-item
-  // tasks into that same list.
+  // Book next steps stays manual. Read-only Brain connections are not push targets.
   const taskConnections = useMemo(
-    () => (mcpConnections ?? []).filter((c) => c.kind !== 'bidstack' && c.connected),
+    () =>
+      (mcpConnections ?? []).filter(
+        (c) => c.kind !== 'bidstack' && !isReadOnlyMcpKind(c.kind) && c.connected
+      ),
     [mcpConnections]
   )
-  const clickupConn = mcpConnections?.find((c) => c.kind === 'clickup' && c.connected)
-  const clickup = useClickupPush({
-    clickupConn,
-    savedPath,
-    confidentialFlag,
-    payload: crmPayload,
-    clickupPushedKey
-  })
-  const { destName: clickupDestName, resolving: clickupResolving, ensureDest: ensureClickupDest } = clickup
   const [nextStepsOpen, setNextStepsOpen] = useState(false)
   const [nextStepsData, setNextStepsData] = useState<RecapExport['actionItems'] | null>(null)
   const [nextStepsLoading, setNextStepsLoading] = useState(false)
@@ -714,7 +704,6 @@ export const Review = memo(function Review({
 
   const openNextSteps = async (): Promise<void> => {
     setNextStepsOpen(true)
-    void ensureClickupDest()
     // Lazy-fetch, and re-fetch when the recap has changed since the cache was built — mirrors the CRM
     // panel's cost discipline without letting it serve items that no longer match what the user sees.
     if (nextStepsLoading || (nextStepsData && nextStepsSource === recapText)) return
@@ -746,7 +735,7 @@ export const Review = memo(function Review({
   const nextStepArgs = (item: RecapExport['actionItems'][number], i: number, connId: string): NextStepArgs => {
     const title = (itemTitle[i] ?? item.text).trim().slice(0, 300) || item.text.slice(0, 300)
     const description = nextStepDescription(item)
-    const target = connId === 'clickup' ? '' : (connTarget[connId] || '').trim()
+    const target = (connTarget[connId] || '').trim()
     return target ? { title, description, project_id: target } : { title, description }
   }
 
@@ -773,7 +762,7 @@ export const Review = memo(function Review({
   const runNextStepPushes = async (): Promise<void> => {
     if (!nextStepsData) return
     if (confidentialFlag) {
-      // Same gate as sendToCrm — never enqueue Plane/ClickUp tasks for a confidential meeting.
+      // Same gate as sendToCrm: never enqueue tasks for a confidential meeting.
       setNextStepsFetchError('This meeting is marked confidential. Task push is blocked.')
       return
     }
@@ -781,7 +770,7 @@ export const Review = memo(function Review({
     const conns = taskConnections.filter((c) => connChecked[c.id] ?? true)
     for (const { item, i } of items) {
       for (const conn of conns) {
-        const tool = conn.kind === 'clickup' ? 'clickup_create_task' : connTool[conn.id] || conn.tools[0]
+        const tool = connTool[conn.id] || conn.tools[0]
         if (!tool) continue
         const args = nextStepArgs(item, i, conn.id)
         const key = `${i}:${conn.id}`
@@ -1495,10 +1484,6 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {hasSummary && !recap?.error && !editingRecap && clickupConn && (
-        <ReviewClickupSection push={clickup} payload={crmPayload} confidentialFlag={confidentialFlag} />
-      )}
-
       {hasSummary && !recap?.error && !editingRecap && taskConnections.length > 0 && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
@@ -1579,17 +1564,7 @@ export const Review = memo(function Review({
                           </label>
                           {checked && (
                             <div className="flex flex-col gap-1.5 pl-6">
-                              {conn.kind === 'clickup' ? (
-                                <div className="text-[11px] text-[color:var(--color-ink-2)]">
-                                  {clickupResolving
-                                    ? 'Finding the ClickUp list…'
-                                    : clickupDestName
-                                      ? `Task in ${clickupDestName}`
-                                      : 'ClickUp could not name the destination.'}
-                                </div>
-                              ) : (
-                                <>
-                                  {conn.tools.length > 0 ? (
+                              {conn.tools.length > 0 ? (
                                     <select
                                       value={tool}
                                       onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
@@ -1612,8 +1587,6 @@ export const Review = memo(function Review({
                                     placeholder={`${conn.label} project ID (optional)`}
                                     className="w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
                                   />
-                                </>
-                              )}
                             </div>
                           )}
                         </div>
@@ -1651,11 +1624,6 @@ export const Review = memo(function Review({
                                 ) : null}
                               </div>
                               <div className="text-[color:var(--color-ink)]">{args.title}</div>
-                              {conn.kind === 'clickup' && clickupDestName ? (
-                                <div className="mt-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-                                  Task in {clickupDestName}
-                                </div>
-                              ) : null}
                               <div className="mt-0.5 whitespace-pre-wrap text-[color:var(--color-ink-2)]">
                                 {args.description}
                               </div>
