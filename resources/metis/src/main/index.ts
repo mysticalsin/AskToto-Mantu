@@ -1470,7 +1470,7 @@ commandSpeechCapture = new CommandSpeechCapture({
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
     await ensureParakeetModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples)
+    return parakeetTranscribe(samples, { priority: 'dictation' })
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')

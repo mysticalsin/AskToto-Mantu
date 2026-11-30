@@ -53,6 +53,7 @@ export interface AskControllerDeps {
   setCollapsed: Dispatch<SetStateAction<boolean>>
   minimized: boolean
   unminimize: () => void
+  revealForVoiceAsk?: () => void
   mode: ConversationMode
   interventionGate: InterventionGate
   onQuestionRef: { current: OnQuestion }
@@ -71,10 +72,35 @@ export interface AskControllerDeps {
 
 export function useAskController(deps: AskControllerDeps) {
   const {
-    ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
-    setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
-    meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
-    setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
+    ask,
+    suggest,
+    speculative,
+    listen,
+    settings,
+    patch,
+    auth,
+    input,
+    setInput,
+    view,
+    setView,
+    setCollapsed,
+    minimized,
+    unminimize,
+    revealForVoiceAsk,
+    mode,
+    interventionGate,
+    onQuestionRef,
+    meetingStartRef,
+    meetingSessionRef,
+    coach,
+    setCaptureError,
+    setCapturing,
+    capturingRef,
+    setScreenCapturedAt,
+    setFocusSignal,
+    openSettings,
+    setOperatorGateNotice,
+    ownerKey
   } = deps
   const [showSpec, setShowSpec] = useState(false)
   const specWatermarkRef = useRef<{
@@ -112,21 +138,29 @@ export function useAskController(deps: AskControllerDeps) {
     gates: () => ({
       blocked: voiceAskBlocked(settings, auth.status),
       providerReady: () => requireProvider(),
-      expand: () => (minimized ? unminimize() : undefined)
+      expand: () => {
+        if (minimized) unminimize()
+        revealForVoiceAsk?.()
+      }
     })
   })
   useEffect(() => {
     if (ask.answer?.screenMissed) setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
     else setCaptureError((prev) => (prev === SCREEN_CONTEXT_LOST_NOTICE ? null : prev))
   }, [ask.answer?.screenMissed, ask.answer?.id])
-  const memory = useConversationMemory(ask.answer, suggest, settings?.askFollowUpMemory,
-    settings?.askSaveConversations, {
+  const memory = useConversationMemory(
+    ask.answer,
+    suggest,
+    settings?.askFollowUpMemory,
+    settings?.askSaveConversations,
+    {
       history: historyRef,
       copilotHistory: copilotHistoryRef,
       lastTurnAt: lastTurnAtRef,
       pendingUser: pendingUserRef,
       persist: { mode, input, setInput, owner: ownerKey }
-    })
+    }
+  )
 
   const focusedAnswerRef = useRef<string | null>(null)
   useEffect(() => {
@@ -323,7 +357,7 @@ export function useAskController(deps: AskControllerDeps) {
         setCaptureError(
           /private view/i.test(raw)
             ? 'Private View is on, so Métis couldn’t see your screen. ' +
-              'Suggesting from the conversation only. Turn Private View off to include the screen.'
+                'Suggesting from the conversation only. Turn Private View off to include the screen.'
             : needsScreenPermission
               ? raw
               : 'Couldn’t capture your screen. Suggesting from the conversation only.'
@@ -539,8 +573,23 @@ export function useAskController(deps: AskControllerDeps) {
   }, [ask.clear, suggest.clear, listen.listening])
 
   return {
-    memory, retireSpeculativeMeeting, showSpec, specWatermarkRef, historyRef, copilotHistoryRef,
-    pendingUserRef, lastTurnAtRef, requireProvider, askScreen, assist, submit, capture,
-    tryAdoptSpeculative, onStop, retryAnswer, goDeeper, clearAnswer
+    memory,
+    retireSpeculativeMeeting,
+    showSpec,
+    specWatermarkRef,
+    historyRef,
+    copilotHistoryRef,
+    pendingUserRef,
+    lastTurnAtRef,
+    requireProvider,
+    askScreen,
+    assist,
+    submit,
+    capture,
+    tryAdoptSpeculative,
+    onStop,
+    retryAnswer,
+    goDeeper,
+    clearAnswer
   }
 }

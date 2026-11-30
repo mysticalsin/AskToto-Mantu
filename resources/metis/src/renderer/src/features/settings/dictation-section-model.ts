@@ -19,12 +19,11 @@ export const DICTATION_COPY = {
   cloudOnly: 'Your organization requires cloud speech. Dictation uses on-device speech.',
   chordLabel: 'Dictation',
   chordHint: 'Hold the shortcut, speak, then let go.',
-  clash: 'This is the same shortcut as hold to talk, so dictation is off. Choose a different one.',
+  clash: 'This is the same shortcut as Speech to text, so dictation is off. Choose a different one.',
   languageLabel: 'Language',
   languageDesc: 'Auto picks the language from what you say. Choose one if Auto gets it wrong.',
   toggleModeLabel: 'Press once to start, again to stop',
-  toggleModeDesc:
-    'Instead of holding the shortcut, press it once to start and press it again to stop. Off by default.',
+  toggleModeDesc: 'Instead of holding the shortcut, press it once to start and press it again to stop. Off by default.',
   keepWarmLabel: 'Keep the microphone ready for a few seconds',
   keepWarmDesc:
     'Starts the next dictation without losing your first word. The microphone stays open for a few seconds after each one, and your computer shows its microphone indicator meanwhile. Off by default.',
@@ -45,7 +44,8 @@ export const DICTATION_COPY = {
   accessibilityButton: 'Open Accessibility settings',
   testLabel: 'Try it here',
   testButton: 'Test dictation',
-  testHint: (chord: string): string => `Click the box, hold ${chord}, say a sentence, then let go. Your words appear in the box.`,
+  testHint: (chord: string): string =>
+    `Click the box, hold ${chord}, say a sentence, then let go. Your words appear in the box.`,
   testPlaceholder: 'Your dictated words appear here',
   micWhy: 'Dictation listens only while you hold the shortcut. Métis needs your microphone to hear you.'
 } as const

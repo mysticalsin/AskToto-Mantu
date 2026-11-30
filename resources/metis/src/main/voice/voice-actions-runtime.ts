@@ -67,11 +67,14 @@ export interface VoiceActionsRuntimeDeps {
   /** The stored settings; `voiceActions` has the managed policy already overlaid by the store. */
   getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
-  authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'>
+  authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'> &
+    Partial<Pick<InputSessionAuthority, 'preemptAmbientProbe'>>
   activation: Pick<CommandMicActivationAuthority, 'mintFromHardware' | 'revokeHardware'>
   /** Main's own main-window frame; never a renderer-supplied value. */
   mainFrame(): CommandMicActivationFrame | null
   window(): WindowLike | null | undefined
+  /** True only when the Ask bar itself is shown (not parked as an 8x2 Hide hairline, minimized, or in Settings). */
+  windowShown?(): boolean
   onboardingActive(): boolean
   /** The same availability the activation authority and IPC handlers use (engine-decoupled). */
   availability(): CommandMicAvailabilityResult
@@ -204,6 +207,9 @@ const RECORDER_MAX_MS = 120_000
 const isVoiceLease = (lease: InputSessionLease | null): lease is InputSessionLease =>
   lease !== null && lease.source === 'push-to-talk' && lease.purpose === 'command'
 
+const isAmbientProbe = (lease: InputSessionLease | null): boolean =>
+  lease !== null && lease.activation === 'ambient' && lease.source === 'application-probe'
+
 export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceActionsRuntime {
   const send = (channel: string, payload: unknown): void => {
     const win = deps.window()
@@ -216,6 +222,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   }
   const voice = (): VoiceActionsSettings | undefined => deps.getSettings().voiceActions
   const windowShown = (): boolean => {
+    if (deps.windowShown) return deps.windowShown()
     const win = deps.window()
     return Boolean(win && !win.isDestroyed() && win.isVisible())
   }
@@ -271,7 +278,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
           session.canStart() &&
           !capture.busy() &&
           !dictation.active() &&
-          deps.authority.activeLease === null
+          (deps.authority.activeLease === null || isAmbientProbe(deps.authority.activeLease))
         ) {
           capture.arm?.()
           voiceArmed = true
@@ -333,8 +340,10 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         revealedTurnId = null
         stopKeepAlive()
         // A voice turn never keeps the microphone warm afterwards, whatever dictation chose.
-        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
-        else send(VOICE_ACTIONS_IPC.begin, payload)
+        if (capture) {
+          deps.authority.preemptAmbientProbe?.()
+          capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
+        } else send(VOICE_ACTIONS_IPC.begin, payload)
       },
       end: (payload) => {
         if (capture) capture.end(payload)
@@ -470,6 +479,10 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   }
   return {
     start() {
+      if (Date.now() - presenceCheckedAt >= PRESENCE_RECHECK_MS) {
+        presenceCheckedAt = Date.now()
+        void deps.parakeet.refreshPresence()
+      }
       chord.start()
       session.refresh()
       configureCapture()

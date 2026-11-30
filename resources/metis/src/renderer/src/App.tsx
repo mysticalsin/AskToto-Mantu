@@ -502,6 +502,7 @@ export function App(): JSX.Element {
     rightEdgeReaderShown,
     overlayRevealedRef,
     revealOverlay,
+    revealForVoiceAsk,
     onOverlayPointerEnter,
     onOverlayPointerLeave,
     parkCurrentOverlayAfterHide,
@@ -828,7 +829,6 @@ export function App(): JSX.Element {
   }, [])
 
 
-
   // Hooks above every early return (sign-in wall / onboarding). React #300: the count must not change.
   const {
     memory, retireSpeculativeMeeting, showSpec, specWatermarkRef, historyRef, copilotHistoryRef,
@@ -836,7 +836,7 @@ export function App(): JSX.Element {
     retryAnswer, goDeeper, clearAnswer
   } = useAskController({
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
-    setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
+    setCollapsed, minimized, unminimize, revealForVoiceAsk, mode, interventionGate, onQuestionRef, meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
     setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
   })

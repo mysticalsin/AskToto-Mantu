@@ -41,11 +41,7 @@ import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictatio
 import { DICTATION_STATUS_IPC, type DictationShortcut, type DictationStatus } from '@shared/dictation-status'
 import { toDictationStatus } from './dictation-status'
 import { DictationSession, type DictationAuditPhase, type DictationSnapshot } from './dictation-session'
-import {
-  DICTATION_MODEL_RELEASE_MS,
-  dictationReleaseDelayMs,
-  dictationReleaseRetryMs
-} from './dictation-model-release'
+import { DICTATION_MODEL_RELEASE_MS, dictationReleaseDelayMs, dictationReleaseRetryMs } from './dictation-model-release'
 
 interface WindowLike {
   isDestroyed(): boolean
@@ -61,7 +57,8 @@ export interface DictationRuntimeDeps {
   /** The stored settings; `voiceActions.dictation` has the managed policy already overlaid by the store. */
   getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
-  authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'>
+  authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'> &
+    Partial<Pick<InputSessionAuthority, 'preemptAmbientProbe'>>
   /** Mints and revokes the `hardware-dictation` activation from main's own window frame (never a renderer value). */
   activation: { mint(): boolean; revoke(): void }
   window(): WindowLike | null | undefined
@@ -142,6 +139,9 @@ export interface DictationRuntime {
 /** The lease only a dictation can hold: a hardware-activated push-to-talk dictation capture. */
 const isDictationLease = (lease: InputSessionLease | null): lease is InputSessionLease =>
   lease !== null && lease.source === 'push-to-talk' && lease.purpose === 'dictation'
+
+const isAmbientProbe = (lease: InputSessionLease | null): boolean =>
+  lease !== null && lease.activation === 'ambient' && lease.source === 'application-probe'
 
 export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRuntime {
   const platform = deps.platform ?? process.platform
@@ -239,7 +239,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
           !session.active() &&
           !capture.busy() &&
           !deps.voiceTurnBusy() &&
-          deps.authority.activeLease === null
+          (deps.authority.activeLease === null || isAmbientProbe(deps.authority.activeLease))
         ) {
           armForKeyDown()
         }
@@ -293,7 +293,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       windowVisible: capture ? () => true : windowVisible,
       captureBusy: () =>
         capture !== null
-          ? capture.busy() || deps.voiceTurnBusy() || deps.authority.activeLease !== null
+          ? capture.busy() ||
+            deps.voiceTurnBusy() ||
+            (deps.authority.activeLease !== null && !isAmbientProbe(deps.authority.activeLease))
           : deps.authority.activeLease !== null || deps.voiceTurnBusy(),
       availability: () => deps.availability()
     },
@@ -333,7 +335,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
             })
           : UNSUPPORTED_DICTATION_PORTS),
     memory: memorySink,
-    rescue: deps.rescue ? { copy: (text) => resolveDictationAllowPaste(dictation()) && deps.rescue?.copy(text) === true } : undefined,
+    rescue: deps.rescue
+      ? { copy: (text) => resolveDictationAllowPaste(dictation()) && deps.rescue?.copy(text) === true }
+      : undefined,
     onSnapshot: (snapshot) => {
       // A refusal or a cancel takes the key-down arm back. Starting and listening still need it. Idle before the
       // hold engages is the key-down itself, so that idle must not close the microphone.
@@ -354,8 +358,10 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
         dictationArmed = false
         stopKeepAlive()
         deps.onBegin?.()
-        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs })
-        else send(VOICE_ACTIONS_IPC.begin, payload)
+        if (capture) {
+          deps.authority.preemptAmbientProbe?.()
+          capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs })
+        } else send(VOICE_ACTIONS_IPC.begin, payload)
       },
       end: (payload) => {
         if (capture) capture.end(payload)

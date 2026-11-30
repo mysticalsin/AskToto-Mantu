@@ -72,7 +72,7 @@ export function HoldChordRecorder({
   disabled = false,
   onCommit,
   onRecordingChange,
-  label = 'Hold to talk',
+  label = 'Speech to text',
   idleHint = 'Hold the shortcut, speak, then let go.'
 }: {
   tokens: readonly VoiceChordToken[]
@@ -227,9 +227,7 @@ export function HoldChordRecorder({
       ) : (
         <div
           data-shortcut-line="controls"
-          className={
-            'flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1'
-          }
+          className={'flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1'}
         >
           <ChordChips nowrap tokens={tokens} platform={platform} id={chipsId} />
           <button

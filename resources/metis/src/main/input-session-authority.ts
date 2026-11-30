@@ -215,10 +215,7 @@ export class InputSessionAuthority {
     return true
   }
 
-  releaseMeeting(
-    startedAt: number | null,
-    options?: { reason?: InputSessionStopReason; hardStop?: boolean }
-  ): boolean {
+  releaseMeeting(startedAt: number | null, options?: { reason?: InputSessionStopReason; hardStop?: boolean }): boolean {
     if (!this.hasMeetingReservation || this.#meetingStartedAt !== startedAt) return false
     if (options?.hardStop) {
       this.#commit({
@@ -245,6 +242,15 @@ export class InputSessionAuthority {
         this.#active.owner.contextRevision !== context.contextRevision)
     )
       this.hardStop('auth-revoked')
+  }
+
+  /** Preempt the Settings mic meter probe when a standalone speech turn opens the microphone. */
+  preemptAmbientProbe(): boolean {
+    if (this.#active?.lease.activation !== 'ambient' || this.#active.lease.source !== 'application-probe') {
+      return false
+    }
+    this.#revokeActive('arbitration-preempted')
+    return true
   }
 
   /** Hard stop invalidates admission synchronously and notifies the exact renderer lease owner. */
