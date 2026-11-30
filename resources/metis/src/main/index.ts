@@ -6578,7 +6578,7 @@ function registerIpc(): void {
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
         ok: false,
-        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Brain first.`
+        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → AI & Connections first.`
       }
     }
     // Only a tool the user actually saw and picked when the connection was tested/saved may be invoked.

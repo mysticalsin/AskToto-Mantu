@@ -21,6 +21,7 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['local-llm', 'model packs and the local model runtime'],
   ['asr-models', 'speech model packs'],
   ['speech-packs', 'speech model packs'],
+  ['models', 'downloaded VAD model packs (Silero VAD ONNX), no owner content'],
   ['managed-node', 'managed Node install'],
   ['managed-cli', 'managed CLI installs'],
   ['skills-overrides', 'mode skill overlay shipped with the app'],

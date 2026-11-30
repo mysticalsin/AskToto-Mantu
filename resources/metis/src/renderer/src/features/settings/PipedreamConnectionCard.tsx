@@ -1,5 +1,5 @@
 /**
- * Pipedream Remote MCP connector card for Settings > Brain > Connections.
+ * Pipedream Remote MCP connector card for Settings > AI & Connections > Connections.
  * Lets the user pick which third-party apps Metis can push meeting recaps and action items to.
  * Token stays encrypted in main via mcpSecrets.ts and is cleared from React state right after save.
  */
