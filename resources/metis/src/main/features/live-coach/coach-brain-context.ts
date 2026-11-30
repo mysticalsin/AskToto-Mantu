@@ -71,6 +71,7 @@ function writeBrainCache(key: string, hits: BrainSearchHit[], now: number): void
 }
 export interface GroundingDeps {
   brainSearch: (query: string) => Promise<BrainLookup>
+  expandQuery?: (query: string) => string
   intelHeld: () => { company: string; bullets: readonly { text: string; sourceName: string; date: string }[] } | null
   now: () => number
   redact: (text: string) => string
@@ -174,7 +175,8 @@ export async function gatherCoachGrounding(
 ): Promise<GroundedFact[]> {
   const held = deps.intelHeld()
   const company = held?.company?.trim() || input.companyHint?.trim() || null
-  const query = coachGroundingQuery(input.lines, company)
+  const baseQuery = coachGroundingQuery(input.lines, company)
+  const query = deps.expandQuery ? deps.expandQuery(baseQuery) : baseQuery
   const now = deps.now()
   const key = cacheKey(query, input.redactSensitive)
   const stamp = (text: string, source: string, date: string | null): BrainSearchHit => ({

@@ -179,7 +179,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
                 bullets: held.bullets.map((b) => ({ text: b.text, sourceName: b.sourceName, date: b.date }))
               }
             },
-            brainSearch: async (query) => {
+            expandQuery: (query) => {
               try {
                 const settings = callDeps.getSettings()
                 // Fresh screen words steer this on-device lookup only; they never reach the prompt or a log.
@@ -190,7 +190,14 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
                   now: Date.now,
                   clock: deps.screenClock
                 })
-                return brainLookupFrom(await buildBrainContextWithSources(settings, withScreenTerms(query, terms)))
+                return withScreenTerms(query, terms)
+              } catch {
+                return query
+              }
+            },
+            brainSearch: async (query) => {
+              try {
+                return brainLookupFrom(await buildBrainContextWithSources(callDeps.getSettings(), query))
               } catch {
                 return { ok: false, reason: 'failed' }
               }

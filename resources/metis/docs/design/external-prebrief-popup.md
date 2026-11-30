@@ -1,5 +1,7 @@
 # External 5-Minute Pre-Meeting Recap Popup
 
+Status: Implemented
+
 ## Purpose
 
 Give users a fast, private, scannable recap five minutes before an external meeting (with anyone outside Mantu Group, its brands, and the signed-in user's own domain), while firing the standard meeting start alert right when any meeting actually begins (`T = 0`).

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { AlertCircle, Check, ChevronDown, Lock, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import type { DetectApiKeyResponse, ProfileRecoveryResult, PublicSettings, TestKeyResponse } from '@shared/ipc'
 import { classifyApiKey, type KeyVerdict } from '@shared/api-key-shape'
@@ -268,7 +268,7 @@ function savedKeyRow(args: {
               ))}
             </select>
             {discovered && discovered.length > PROVIDERS[id].models.length ? (
-              <span className="shrink-0 text-[10px] text-[color:var(--cl-muted-foreground)]">
+              <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
                 {options.length} live
               </span>
             ) : null}
@@ -314,10 +314,14 @@ export function ApiKeyOne({
   /** When set, Use asks the parent. Cloudflare login stays on that path. */
   onActivate?: (id: ProviderId) => void
 }): JSX.Element {
+  const provider = settings.provider
   const [draft, setDraft] = useState('')
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
   const [discoveredModels, setDiscoveredModels] = useState<Partial<Record<ProviderId, string[]>>>({})
-  const [advOpen, setAdvOpen] = useState(requiresUserBaseUrl(settings.provider))
+  const [advOpen, setAdvOpen] = useState(requiresUserBaseUrl(provider))
+  useEffect(() => {
+    if (requiresUserBaseUrl(provider)) setAdvOpen(true)
+  }, [provider])
   const [recoveryBusy, setRecoveryBusy] = useState(false)
   const [recoveryAvailable, setRecoveryAvailable] = useState(false)
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null)
@@ -525,7 +529,6 @@ export function ApiKeyOne({
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = settings.managedKeys.includes('provider') || modelPolicyLocked
   const modelsLocked = modelPolicyLocked || settings.managedKeys.includes('providerModels')
-  const provider = settings.provider
   const def = PROVIDERS[provider]
   const showAdvanced = !NON_API_PROVIDERS.has(provider) && (saved.includes(provider) || provider === 'custom')
 

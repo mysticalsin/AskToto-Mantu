@@ -1,5 +1,7 @@
 # API Key Auto-Detection, Live Model Picker, and Why Métis
 
+Status: Implemented
+
 ## Goals
 
 1. **Settings -> AI & Connections**: Remove the legacy `"Experience: more models"` expandable drawer, its `"Model provider"` tile grid, and the redundant standalone Anthropic summary card so every API key provider lives in one unified **API keys** section (`ApiKeyOne.tsx`).

@@ -1,5 +1,7 @@
 # Live Coach v2 UI Polish
 
+Status: Implemented
+
 Design note for the in-call Live Coach surface, following `DESIGN.md` ("Live coach").
 
 ## Goals

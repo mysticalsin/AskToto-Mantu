@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AuthorizeSender } from '../ipc/sender-auth'
+import { clearCoachGroundingCache } from '../features/live-coach/coach-brain-context'
 import { createScreenRing, publishScreenRing } from '../features/screen-ocr/screen-ring'
 import { bootstrapLiveCoach } from './live-coach-wiring'
 
@@ -124,6 +125,7 @@ describe('screen terms stay on the device', () => {
   let spies: ReturnType<typeof vi.spyOn>[] = []
 
   beforeEach(() => {
+    clearCoachGroundingCache()
     seen.brainQueries.length = 0
     seen.grounding = null
     seen.analyze = null

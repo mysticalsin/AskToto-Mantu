@@ -43,6 +43,7 @@ const secretsSource = read('secrets.ts')
 const sealedSource = readModuleSource(__dirname, './sealed-credential').text
 const openaiSource = read('llm', 'openai.ts')
 const settingsSource = read('..', 'renderer', 'src', 'features', 'settings', 'AiSection.tsx')
+const apiKeyOneSource = read('..', 'renderer', 'src', 'features', 'settings', 'ApiKeyOne.tsx')
 const indexHtml = read('..', 'renderer', 'index.html')
 
 /** Follow the moved map through the actual reader and both encrypted writer branches. */
@@ -349,8 +350,8 @@ describe('Settings offers Cloudflare connect, not a paste happy path', () => {
   })
 
   it('auto-opens Advanced for every provider that needs a URL, not just Custom by name', () => {
-    expect(settingsSource).toMatch(/useState\(requiresUserBaseUrl\(provider\)\)/)
-    expect(settingsSource).toMatch(/if \(requiresUserBaseUrl\(provider\)\) setAdv\(true\)/)
+    expect(apiKeyOneSource).toMatch(/useState\(requiresUserBaseUrl\(provider\)\)/)
+    expect(apiKeyOneSource).toMatch(/if \(requiresUserBaseUrl\(provider\)\) setAdvOpen\(true\)/)
   })
 
   it('does not offer Worker URL + METIS_PROXY_KEY paste as the happy path', () => {

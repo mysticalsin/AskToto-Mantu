@@ -81,14 +81,14 @@ export function ExternalPreBriefPopup({
       </div>
 
       {/* Meeting title */}
-      <h2 className="mt-2 truncate text-[14px] font-semibold leading-snug text-[var(--color-ink)]">
+      <h2 className="mt-2 truncate text-[15px] font-semibold leading-snug text-[var(--color-ink)]">
         {payload.subject}
       </h2>
 
       {/* Attendees */}
       {payload.attendees.length > 0 && (
         <div className="mt-2.5">
-          <div className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-ink-3)]">
+          <div className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-[var(--color-ink-3)]">
             <Users size={11} aria-hidden="true" />
             <span>Who&apos;s in the meeting</span>
           </div>
@@ -110,7 +110,7 @@ export function ExternalPreBriefPopup({
       <div className="mt-3 flex flex-col gap-2 border-t border-[var(--color-hair-soft)] pt-2.5">
         {payload.deals.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wider text-[var(--color-ink-3)]">
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-[var(--color-ink-3)]">
               <Briefcase size={11} aria-hidden="true" />
               Open deals
             </span>
@@ -128,7 +128,7 @@ export function ExternalPreBriefPopup({
 
         {payload.lastMeeting && (
           <div className="rounded-[var(--radius-sm)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-2.5 py-2">
-            <div className="flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-[var(--color-ink-3)]">
+            <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-wider text-[var(--color-ink-3)]">
               <span>Last meeting</span>
               {payload.lastMeeting.date && <span>{payload.lastMeeting.date}</span>}
             </div>

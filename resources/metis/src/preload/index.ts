@@ -753,8 +753,7 @@ const api = {
   > => ipcRenderer.invoke(IPC.mcpWriteTargets),
 
   operatorOpen: (): Promise<void> => ipcRenderer.invoke(IPC.operatorOpen),
-  // Operator seat license (METIS-OP-1) pairing — PLAN.md P2.2b #1. An empty licenseKey clears a
-  // previously activated license.
+  // Operator seat license (METIS-OP-1) pairing; an empty licenseKey clears an activated license.
   operatorLicenseActivate: (payload: {
     licenseKey: string
   }): Promise<{ ok: boolean; error?: string; jti?: string; last4?: string; expiresAt?: number }> =>
@@ -769,7 +768,6 @@ const api = {
     integrations: Array<{ id: string; kind: string; label: string; hasCredential: boolean; last4: string }>
     mcpServers: Array<{ id: string; kind: string; label: string; tools: string[] }>
   }> => ipcRenderer.invoke(IPC.operatorStatus),
-  // Organisation reporting state for Settings: never a credential, only status, origin and persisted state.
   operatorReportingStatus: (): Promise<{
     status: 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
     origin: 'admin' | 'sso' | 'token' | null
@@ -778,8 +776,6 @@ const api = {
   licenseActivate: (payload: LicenseActivatePayload): Promise<LicenseActivateReply> =>
     ipcRenderer.invoke(IPC.licenseActivate, payload),
   licenseStatus: (): Promise<LicenseStatusResult> => ipcRenderer.invoke(IPC.licenseStatus),
-  // Boot-gate verdict — see the license:gate handler in main/index.ts for why this is a separate,
-  // non-auth-gated channel from licenseStatus.
   licenseGate: (): Promise<LicenseGateVerdict> => ipcRenderer.invoke(IPC.licenseGate),
   cloudflareConnect: (): Promise<{ ok: boolean; href?: string; error?: string }> =>
     ipcRenderer.invoke(IPC.cloudflareConnect),
@@ -790,7 +786,6 @@ const api = {
   memberLicenseStatus: (): Promise<MemberLicenseStatus> => ipcRenderer.invoke(IPC.memberLicenseStatus),
   memberLicenseVerifyCached: (): Promise<MemberLicenseStatus> => ipcRenderer.invoke(IPC.memberLicenseVerifyCached),
   memberLicenseImportFile: (): Promise<MemberActivateResult> => ipcRenderer.invoke(IPC.memberLicenseImportFile),
-  // Act 5 — informational GET /license/config read, for the onboarding ActLicense scene.
   licenseConfig: (payload: LicenseConfigPayload): Promise<LicenseConfigResult> =>
     ipcRenderer.invoke(IPC.licenseConfig, payload)
 }
