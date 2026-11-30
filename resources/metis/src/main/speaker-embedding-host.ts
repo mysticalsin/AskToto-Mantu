@@ -111,3 +111,9 @@ export function attachSpeakerEmbeddingHost(
 
 const parentPort = (process as NodeJS.Process & { parentPort?: SpeakerEmbeddingHostPort }).parentPort
 if (parentPort) attachSpeakerEmbeddingHost(parentPort)
+
+export {
+  DIARIZATION_V2_KILL_SWITCH,
+  annotateOverlaps,
+  createOfflineSpeakerDiarizer
+} from './speaker-diarization-offline'

@@ -281,7 +281,7 @@ describe('speaker-id applies the roster as a display label only', () => {
       ['Speaker 2', 'Speaker 1']
     ])
     const clusterer: SpeakerClusterer = {
-      assign: () => ({ label: 'Speaker 1', isNew: false, similarity: 1 }),
+      assign: () => ({ label: 'Speaker 1', isNew: false, similarity: 1, uncertain: false }),
       size: () => 1,
       centroid: () => null,
       mergePass: () => mapping,
