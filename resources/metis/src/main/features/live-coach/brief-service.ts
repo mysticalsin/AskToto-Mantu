@@ -101,7 +101,12 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
         const saved = await deps.store.get(next.meetingKey, BRIEF_CACHE_FRESH_MS, guard, ...via).catch(() => null)
         if (saved) return { kind: 'ready', brief: saved }
       }
-      const read = await deps.brain.read({ meetingKey: next.meetingKey, title: next.title, orgs: next.orgs })
+      const read = await deps.brain.read({
+        meetingKey: next.meetingKey,
+        title: next.title,
+        orgs: next.orgs,
+        domains: next.domains ?? []
+      })
       if (read.kind !== 'ready') return read.kind === 'empty' ? EMPTY : UNAVAILABLE
       const brief = composeBrief(read.input, nowMs)
       if (briefIsEmpty(brief)) return EMPTY

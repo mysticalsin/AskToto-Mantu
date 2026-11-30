@@ -1,10 +1,12 @@
 import { EyeOff, Lock, Pause, Play, Radio, TriangleAlert } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { CoachStatus } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import type { CoachBriefApi } from '../../lib/live-coach/use-coach-brief'
 import { CoachBriefCard, CoachBriefView } from './CoachBriefCard'
+import { CoachContextBody } from './CoachContextStrip'
 import { CoachConsentGate } from './CoachConsentGate'
 import { LiveCoachPanel } from './LiveCoachPanel'
 
@@ -16,6 +18,8 @@ export interface LiveCoachMountProps {
   minimized: boolean
   /** A brief the caller asks for. Without one the card asks main itself. */
   brief?: CoachBriefApi
+  /** Account context already loaded by a hook host. This component does not call hooks. */
+  context?: CoachMeetingContext | null
 }
 
 const SMALL_BUTTON =
@@ -67,14 +71,20 @@ export function LiveCoachMount({
   listening,
   stopping,
   minimized,
-  brief
+  brief,
+  context
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
   if (minimized) return null
   // Before and after a call the brief takes the same place. It is never rendered while a call is live or stopping.
   if (!(listening || coach.harness === true) && !stopping) {
     if (coach.enabled !== true) return null
-    return brief ? <CoachBriefView brief={brief} /> : <CoachBriefCard />
+    return (
+      <>
+        {brief ? <CoachBriefView brief={brief} /> : <CoachBriefCard />}
+        <CoachContextBody value={context ?? null} />
+      </>
+    )
   }
   if (stopping) return null
   if (coach.consentNeeded) {
@@ -88,6 +98,7 @@ export function LiveCoachMount({
       className="live-coach-surface no-drag flex w-full flex-col gap-2"
     >
       {statusRow(state.status, coach)}
+      <CoachContextBody value={context ?? null} />
       <LiveCoachPanel
         variant="dock"
         state={state}

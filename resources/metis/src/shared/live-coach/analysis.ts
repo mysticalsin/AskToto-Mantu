@@ -11,7 +11,10 @@ export const LIVE_COACH_IPC = {
   briefGet: 'live-coach:brief-get',
   briefRefresh: 'live-coach:brief-refresh',
   briefInProgress: 'live-coach:brief-in-progress',
-  modelReady: 'live-coach:model-ready'
+  modelReady: 'live-coach:model-ready',
+  contextGet: 'live-coach:context-get',
+  contextLink: 'live-coach:context-link',
+  contextPin: 'live-coach:context-pin'
 } as const
 
 /** Whether the coach's model check could be sent anywhere right now. Main decides: it owns the router and the policy. */
