@@ -6,25 +6,17 @@
 
 /** A roster display name: letters, no address, short enough to be a label. */
 export function cleanRosterDisplayName(raw: string): string | null {
-  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   if (cleaned.length < 2 || cleaned.length > 80) return null
   if (cleaned.includes('@')) return null
   if (!/\p{L}/u.test(cleaned)) return null
   return cleaned
 }
 
-const CHROME = new Set([
-  'mute',
-  'unmute',
-  'you',
-  'them',
-  'speaker',
-  'participants',
-  'guest',
-  'host',
-  'leave',
-  'chat'
-])
+const CHROME = new Set(['mute', 'unmute', 'you', 'them', 'speaker', 'participants', 'guest', 'host', 'leave', 'chat'])
 
 export function canonicalRosterName(observed: string, roster: readonly string[]): string | null {
   const left = tokens(observed)
@@ -39,11 +31,7 @@ export function canonicalRosterName(observed: string, roster: readonly string[])
   return hits.length === 1 ? hits[0] : null
 }
 
-export function labelDiarizedTurn(
-  clusterLabel: string,
-  windowName: string | null,
-  roster: readonly string[]
-): string {
+export function labelDiarizedTurn(clusterLabel: string, windowName: string | null, roster: readonly string[]): string {
   const canonical = windowName ? canonicalRosterName(windowName, roster) : null
   if (canonical) return canonical
   return speakerFallback(clusterLabel)
@@ -82,3 +70,5 @@ function tokens(raw: string): string[] {
     .split(' ')
     .filter((token) => token.length > 0)
 }
+
+export * from './teams-ring-pixel'
