@@ -41,4 +41,13 @@ describe('spawnStdio', () => {
     spawnStdio('/opt/x', ['a'], { env: {}, shell: true })
     expect(optionsOf()).toMatchObject({ shell: false, detached: true })
   })
+
+  it('always sets windowsHide: true even if the caller omits or disables it', () => {
+    setPlatform('win32')
+    spawnStdio('C:\\Tools\\server.exe', [], { env: {} })
+    expect(optionsOf().windowsHide).toBe(true)
+    spawnMock.mockClear()
+    spawnStdio('C:\\Tools\\server.exe', [], { env: {}, windowsHide: false })
+    expect(optionsOf().windowsHide).toBe(true)
+  })
 })

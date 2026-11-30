@@ -309,7 +309,7 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
     killWindowsProcessTree(4242)
     expect(vi.mocked(execFile).mock.calls[0]?.[0]).toBe('C:\\Windows\\System32\\taskkill.exe')
     const options = vi.mocked(execFile).mock.calls[0]?.[2]
-    expect(options).toEqual(expect.objectContaining({ env: expect.any(Object) }))
+    expect(options).toEqual(expect.objectContaining({ env: expect.any(Object), windowsHide: true }))
     const env = (options as { env: NodeJS.ProcessEnv }).env
     expect(env.SystemRoot).toBe('C:\\Windows')
     expect(env.WINDIR).toBe('C:\\Windows')

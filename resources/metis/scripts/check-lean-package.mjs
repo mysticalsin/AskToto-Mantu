@@ -9,7 +9,7 @@ import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 import { isForbiddenInferencePath } from './lib/forbidden-inference-path.mjs'
 import { assertLeanSherpaRuntime } from './lib/lean-sherpa-runtime.mjs'
 import { assertMachOArchitectures } from './lib/macho-architecture.mjs'
-import { parseLeanCheckerArgs } from './lib/lean-checker-args.mjs'
+import { parseLeanCheckerArgs, shouldVerifyStagedPayloadBytes } from './lib/lean-checker-args.mjs'
 import { leanAppIdentity } from './lib/lean-app-identity.mjs'
 import { constants as fsConstants } from 'node:fs'
 import { packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
@@ -18,7 +18,14 @@ import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
 import { leanMainBytecodeProblems } from './lib/bytecode-snapshot-policy.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const { target, resourcesArg, arch, executableName, platform } = parseLeanCheckerArgs(process.argv.slice(2))
+const {
+  target,
+  resourcesArg,
+  arch,
+  executableName,
+  platform,
+  postSign = false
+} = parseLeanCheckerArgs(process.argv.slice(2))
 const resourcesRoot = resolve(resourcesArg)
 const appRoot = platform === 'darwin' ? dirname(dirname(resourcesRoot)) : dirname(resourcesRoot)
 const asarPath = join(resourcesRoot, 'app.asar')
@@ -225,7 +232,10 @@ for (const path of inventoryPaths) {
   if (!packagedResourcePaths.has(path)) throw new Error(`Package inventory names a missing core resource: ${path}`)
 }
 for (const relativePath of signedPayloads) {
-  const packagedBytes = await readFile(join(resourcesRoot, relativePath))
+  const packagedPath = join(resourcesRoot, relativePath)
+  await requireFile(packagedPath, `packaged payload ${relativePath}`)
+  if (!shouldVerifyStagedPayloadBytes(relativePath, { platform, postSign })) continue
+  const packagedBytes = await readFile(packagedPath)
   const stagedBytes = await readFile(join(ROOT, 'build/lean-stage/resources', relativePath))
   if (
     createHash('sha256').update(packagedBytes).digest('hex') !== createHash('sha256').update(stagedBytes).digest('hex')
