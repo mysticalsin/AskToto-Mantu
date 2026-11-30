@@ -34,6 +34,32 @@ describe('createProtectedRootCheck properties (P5)', () => {
         const win = createProtectedRootCheck(winRoot, 'win32')
         if (!win(`C:/prot/${name}/${child}`)) return false
         if (!win(`c:\\PROT\\${name}\\${child}`)) return false
+        if (!win(`\\\\?\\C:\\prot\\${name}\\${child}`)) return false
+        if (!win(`//?/C:/prot/${name}/${child}`)) return false
+        if (!win(`\\\\.\\C:\\prot\\${name}\\${child}`)) return false
+        if (!win(`\\??\\C:\\prot\\${name}\\${child}`)) return false
+        if (!win(`/??/C:/prot/${name}/${child}`)) return false
+        if (win(`\\\\?\\C:\\prot\\${name}-dev\\${child}`)) return false
+        if (win(`\\??\\C:\\prot\\${name}-dev\\${child}`)) return false
+
+        // Unresolved Win32/NT device paths fail closed (true = refused as protected).
+        const guid = '12345678-1234-1234-1234-123456789abc'
+        if (!win(`\\\\?\\Volume{${guid}}\\prot\\${name}\\${child}`)) return false
+        if (!win(`//?/Volume{${guid}}/prot/${name}/${child}`)) return false
+        if (!win(`\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\prot\\${name}\\${child}`)) return false
+        if (!win(`\\\\.\\GLOBALROOT\\Device\\HarddiskVolume1\\${child}`)) return false
+        if (!win(`\\\\?\\GLOBALROOT\\??\\C:\\prot\\${name}\\${child}`)) return false
+        if (!win(`\\??\\Volume{${guid}}\\prot\\${name}\\${child}`)) return false
+        if (!win(`\\??\\GLOBALROOT\\Device\\HarddiskVolume1\\${child}`)) return false
+        if (!win(`\\\\.\\HarddiskVolume1\\${child}`)) return false
+        if (!win(`\\\\?\\C:prot\\${name}\\${child}`)) return false
+
+        const unc = createProtectedRootCheck(`\\\\srv\\share\\${name}`, 'win32')
+        if (!unc(`\\\\?\\UNC\\srv\\share\\${name}\\${child}`)) return false
+        if (!unc(`\\??\\UNC\\srv\\share\\${name}\\${child}`)) return false
+        if (unc(`\\\\?\\UNC\\srv\\share\\${name}-dev\\${child}`)) return false
+        if (unc(`\\??\\UNC\\srv\\share\\${name}-dev\\${child}`)) return false
+        if (!unc('\\\\?\\UNC\\onlyhost')) return false
         return !win(`C:\\prot\\${name}-dev\\${child}`)
       }),
       { numRuns: 1000, seed: SEED }

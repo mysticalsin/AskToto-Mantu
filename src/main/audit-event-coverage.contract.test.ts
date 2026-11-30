@@ -73,11 +73,16 @@ const combinedSource = mainSourceFiles()
   .map((f) => readFileSync(join(root, f), 'utf8'))
   .join('\n')
 
+// Single-pass scan over combinedSource (O(N) instead of O(events * N) with leading [A-Za-z]* backtracking).
+// Dropping the optional leading `[A-Za-z]*` matches the exact same substrings without backtracking across every letter.
+const FIRED_EVENTS = new Set<string>()
+for (const match of combinedSource.matchAll(/[Aa]udit[A-Za-z]*\??\.?\(\s*['"]([a-zA-Z0-9._-]+)['"]/g)) {
+  FIRED_EVENTS.add(match[1])
+}
+
 /** True when `event` is passed as a literal first argument to some `*audit*(` callee, any casing. */
 function hasCallSite(event: string): boolean {
-  const escaped = event.replace(/\./g, '\\.')
-  const pattern = new RegExp(`[A-Za-z]*[Aa]udit[A-Za-z]*\\??\\.?\\(\\s*['"]${escaped}['"]`)
-  return pattern.test(combinedSource)
+  return FIRED_EVENTS.has(event)
 }
 
 describe('AuditEvent coverage — every declared event has a real call site', () => {

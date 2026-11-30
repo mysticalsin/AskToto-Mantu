@@ -986,10 +986,14 @@ describe('cloud speech capture controller', () => {
   it('drains a bounded startup batch through result application without exceeding the live backlog cap', async () => {
     const applied = vi.fn()
     const applicationGates: Array<ReturnType<typeof deferred<void>>> = []
+    let gateArrived = deferred<void>()
     const next = controller({
       applyEvent: async () => {
         const gate = deferred<void>()
         applicationGates.push(gate)
+        const wake = gateArrived
+        gateArrived = deferred<void>()
+        wake.resolve()
         await gate.promise
         applied()
       }
@@ -1020,8 +1024,25 @@ describe('cloud speech capture controller', () => {
     }
     startResult.resolve(started())
 
+    const waitForGateCount = async (count: number): Promise<void> => {
+      if (applicationGates.length >= count) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for application gate ${count} (have ${applicationGates.length})`)),
+          1_000
+        )
+      })
+      try {
+        while (applicationGates.length < count) await Promise.race([gateArrived.promise, timeout])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+
     for (let count = 1; count <= 80; count += 1) {
-      await vi.waitFor(() => expect(applicationGates).toHaveLength(count))
+      await waitForGateCount(count)
+      expect(applicationGates).toHaveLength(count)
       expect(applied).toHaveBeenCalledTimes(count - 1)
       applicationGates[count - 1].resolve()
     }
@@ -1508,6 +1529,51 @@ describe('cloud speech capture controller', () => {
     expect(onFailure).toHaveBeenCalledTimes(1)
     expect(frame).toHaveBeenCalledTimes(1)
     instance.dispose()
+  })
+
+  it('settles stop immediately when flush is invalidated or cancelled', async () => {
+    const onFailure = vi.fn()
+    const { instance } = controller({ onFailure })
+    await instance.start()
+    const port = new FakePort()
+    instance.attachTrack('microphone', port as unknown as MessagePort, 0)
+    port.onPost = (message) => {
+      const command = message as { type: string; requestId?: string }
+      if (command.type !== 'seal-and-flush' || !command.requestId) return
+      port.emit(pcmFrame(1, 0, 7))
+      port.emit(pcmFrame(2, 7, 9))
+    }
+
+    const startedAt = performance.now()
+    const result = await instance.stop()
+    const elapsedMs = performance.now() - startedAt
+    expect(result).toMatchObject({ ok: false, code: 'ORDER' })
+    expect(elapsedMs).toBeLessThan(500)
+    instance.dispose()
+
+    const cancelCase = controller()
+    await cancelCase.instance.start()
+    const stalledPort = new FakePort()
+    cancelCase.instance.attachTrack('microphone', stalledPort as unknown as MessagePort, 0)
+    const cancelStartedAt = performance.now()
+    const stopping = cancelCase.instance.stop()
+    await cancelCase.instance.cancel()
+    const cancelledResult = await stopping
+    const cancelElapsedMs = performance.now() - cancelStartedAt
+    expect(cancelledResult).toMatchObject({ ok: false, code: 'CLOSED' })
+    expect(cancelElapsedMs).toBeLessThan(500)
+    cancelCase.instance.dispose()
+
+    const disposeCase = controller()
+    await disposeCase.instance.start()
+    const disposedPort = new FakePort()
+    disposeCase.instance.attachTrack('microphone', disposedPort as unknown as MessagePort, 0)
+    const disposeStartedAt = performance.now()
+    const stoppingForDispose = disposeCase.instance.stop()
+    disposeCase.instance.dispose()
+    const disposedResult = await stoppingForDispose
+    expect(disposedResult).toMatchObject({ ok: false, code: 'CLOSED' })
+    expect(performance.now() - disposeStartedAt).toBeLessThan(500)
   })
 
   it('keeps a nonzero track origin out of an empty track finish checkpoint', async () => {

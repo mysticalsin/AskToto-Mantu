@@ -3,7 +3,7 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
-import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
+import { cleanTitle, foldYamlLineBreak, pad, yamlFlowItem, yamlSafeTitle } from './transcript-document-format'
 
 const IN_PROGRESS_SUFFIX = ' (in progress — autosaved draft)'
 
@@ -36,7 +36,7 @@ export function buildDraftTranscriptDocument(
     `mode: "${yamlSafeTitle(cleanTitle(m.mode))}"`,
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafeTitle(title)}"`,
-    `participants: [${participants.join(', ')}]`,
+    `participants: [${participants.map(yamlFlowItem).join(', ')}]`,
     `duration_min: ${durMin}`,
     // Same line as the final save, so a promoted (recovered) draft keeps it; promotion only swaps type/status.
     ...(speechRoute ? [`speech_route: "${serializeSpeechRoute(speechRoute)}"`] : []),
@@ -45,7 +45,7 @@ export function buildDraftTranscriptDocument(
     ''
   ].join('\n')
   const body =
-    `# ${title}${IN_PROGRESS_SUFFIX}\n\n` +
+    `# ${foldYamlLineBreak(title)}${IN_PROGRESS_SUFFIX}\n\n` +
     'This is an automatic snapshot of a meeting still in progress, or one that ended without a normal ' +
     'save (crash / force quit). If Métis is still running this meeting, ignore this file — the real ' +
     'save replaces it when the meeting ends.\n\n' +

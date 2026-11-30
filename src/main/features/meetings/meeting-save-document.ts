@@ -3,14 +3,9 @@ import { measuredDurationMs } from '@shared/meeting-duration'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { escapeSpeechMarkers } from './speech-provenance'
 import { savedRevisionFrontmatter } from './transcript-checkpoint-binding'
+import { foldYamlLineBreak, yamlFlowItem, yamlSafeTitle } from './transcript-document-format'
 
-/** YAML line breaks. Folding only LF left a lone CR, and never touched NEL (U+0085) or the
- *  Unicode line/paragraph separators (U+2028, U+2029). CRLF is one break. */
-const YAML_LINE_BREAK = /\r\n|[\n\r\u0085\u2028\u2029]/g
-
-const foldYamlLineBreak = (text: string): string => text.replace(YAML_LINE_BREAK, ' ')
-
-const yamlSafe = (text: string): string => foldYamlLineBreak(text.replace(/\\/g, '\\\\').replace(/"/g, '\\"'))
+const yamlSafe = yamlSafeTitle
 
 /** A duration YAML plain scalar. Anything that is not a finite number is refused as `0`, so a
  *  carriage return or U+2028 in the value cannot open another frontmatter line. */
@@ -53,12 +48,12 @@ export function buildMeetingSaveDocument(input: {
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
-    `participants: [${participants.join(', ')}]`,
+    `participants: [${participants.map(yamlFlowItem).join(', ')}]`,
     `duration_min: ${minutes}`,
     ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
     `lines: ${summaryOnly ? 0 : m.lines.length}`,
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
-    ...(tags.length ? [`topics: [${tags.map(yamlSafe).join(', ')}]`] : []),
+    ...(tags.length ? [`topics: [${tags.map(yamlFlowItem).join(', ')}]`] : []),
     ...(summaryOnly ? ['retention: summary-only'] : []),
     ...(input.speechRoute ? [`speech_route: "${serializeSpeechRoute(input.speechRoute)}"`] : []),
     ...savedRevisionFrontmatter(started, summaryOnly),
