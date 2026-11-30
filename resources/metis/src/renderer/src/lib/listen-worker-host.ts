@@ -27,6 +27,7 @@ import { loadParakeet, whisperFallbackGate } from './listen-engine-fallback'
 import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
+import { bootWhisperSherpaSession, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 type Speaker = 'them' | 'you'
 export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const workerRef = getHost().workerRef
@@ -498,6 +499,31 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
     if (!captureAdmissionIsOpen(myEpoch)) return
 
     if (engineRef.current === 'whisper') {
+      if (hasWhisperSherpaBoot()) {
+        if (workerRef.current) {
+          workerRef.current.terminate()
+          workerRef.current = null
+        }
+        loadedQualityRef.current = null
+        await bootWhisperSherpaSession({
+          language: asrLanguageRef.current,
+          isOpen: () => captureAdmissionIsOpen(myEpoch),
+          setReadyNow,
+          onLoading: (pct) => setState((s) => ({ ...s, loading: true, loadingPct: pct })),
+          onReady: (status) =>
+            setState((s) => ({
+              ...s,
+              ready: true,
+              loading: false,
+              loadingPct: null,
+              qualityDegraded: false,
+              recognizerStatus: status
+            })),
+          onFail: (message) => failAdmittedCapture(message),
+          pump
+        })
+        return
+      }
       // If the quality changed since the warm worker loaded (or we just fell back from Parakeet),
       // terminate so the next init reloads the correct model. Unchanged quality → instant warm restart.
       if (workerRef.current && loadedQualityRef.current !== null && loadedQualityRef.current !== quality) {
@@ -571,6 +597,10 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       if (warmed) return
       warmed = true
       try {
+        if (hasWhisperSherpaBoot()) {
+          void window.toto.whisperTierState().catch(() => {})
+          return
+        }
         if (workerRef.current) return
         const bundled = await getAsrBundled()
         // Settings may have changed, the hook may have unmounted, or live startup may have claimed the

@@ -155,6 +155,11 @@ export const IPC = {
   // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
   // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
   appleSpeechFeed: 'apple-speech:feed',
+  // Hardware-aware offline Whisper via sherpa-onnx (macOS + Windows, lean + full, live + imports).
+  whisperTierState: 'whisper-tier:state',
+  whisperTierInstall: 'whisper-tier:install',
+  whisperTierRemove: 'whisper-tier:remove',
+  whisperSherpaFeed: 'whisper-sherpa:feed',
   // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',

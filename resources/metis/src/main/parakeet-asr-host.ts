@@ -12,7 +12,14 @@ import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
-import { PARAKEET_TAIL_PAD_SECONDS, parakeetRecognizerConfig } from './parakeet-decode-config'
+import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
+import {
+  PARAKEET_TAIL_PAD_SECONDS,
+  parakeetRecognizerConfig,
+  whisperSherpaRecognizerConfig,
+  type ParakeetModelFiles,
+  type WhisperSherpaModelFiles
+} from './parakeet-decode-config'
 import { parakeetDecodeConfig } from './parakeet-hotwords'
 import { createSileroVadGate, probeSileroVadModelPath, type SileroVadGate } from './silero-vad-gate'
 
@@ -46,11 +53,10 @@ function rmsOf(samples: Float32Array): number {
   return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
 }
 
-interface ModelFiles {
-  encoder: string
-  decoder: string
-  joiner: string
-  tokens: string
+type ModelFiles = ParakeetModelFiles | WhisperSherpaModelFiles
+
+function isWhisperFiles(files: ModelFiles): files is WhisperSherpaModelFiles {
+  return 'kind' in files && files.kind === 'whisper'
 }
 
 /** `language` is accepted and ignored: this offline recognizer does not change its transcript for a language tag. */
@@ -96,8 +102,11 @@ function errorMessage(error: unknown): string {
 
 function validFiles(value: unknown): value is ModelFiles {
   if (!value || typeof value !== 'object') return false
-  const files = value as Partial<ModelFiles>
-  return [files.encoder, files.decoder, files.joiner, files.tokens].every(
+  const record = value as Partial<ParakeetModelFiles & WhisperSherpaModelFiles>
+  if (record.kind === 'whisper') {
+    return [record.encoder, record.decoder, record.tokens].every((file) => typeof file === 'string' && file.length > 0)
+  }
+  return [record.encoder, record.decoder, record.joiner, record.tokens].every(
     (file) => typeof file === 'string' && file.length > 0
   )
 }
@@ -112,6 +121,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   let sherpa: any | undefined
   let recognizer: any | null = null
   let recognizerKey: string | null = null
+  let recognizerLanguage: string | null = null
   let correctorKey = ''
   let corrector: TermCorrector | null = null
   let vadGate: SileroVadGate | null = dependencies.vadGate ?? null
@@ -161,7 +171,31 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
   }
 
-  function getRecognizer(files: ModelFiles, decodingMethod: 'greedy_search'): any {
+  function getRecognizer(files: ModelFiles, decodingMethod: 'greedy_search', language?: string): any {
+    if (isWhisperFiles(files)) {
+      const isoLang = whisperIsoLanguageCode(language ?? files.language)
+      const key = `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
+      const threads = listeningAsrThreads(cpus().length, marketedRamGB(totalmem()))
+      const config = whisperSherpaRecognizerConfig(files, threads, isoLang)
+      if (recognizer) {
+        if (recognizerKey !== key) throw new Error('Parakeet model files changed while the helper was active.')
+        if (recognizerLanguage !== isoLang) {
+          if (typeof recognizer.setConfig === 'function') {
+            recognizer.setConfig(config)
+          } else {
+            const native = addon()
+            recognizer = new native.OfflineRecognizer(config)
+          }
+          recognizerLanguage = isoLang
+        }
+        return recognizer
+      }
+      const native = addon()
+      recognizer = new native.OfflineRecognizer(config)
+      recognizerKey = key
+      recognizerLanguage = isoLang
+      return recognizer
+    }
     const key = JSON.stringify(files)
     if (recognizer) {
       if (recognizerKey !== key) throw new Error('Parakeet model files changed while the helper was active.')
@@ -175,6 +209,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       blankPenalty: PARAKEET_BLANK_PENALTY
     })
     recognizerKey = key
+    recognizerLanguage = null
     return recognizer
   }
 
@@ -191,9 +226,11 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         throw new Error('Invalid Parakeet request.')
       }
       const vocabulary = requestVocabulary(request)
-      const bias = await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)
+      const decodingMethod = isWhisperFiles(request.files)
+        ? ('greedy_search' as const)
+        : (await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)).decodingMethod
       if (request.type === 'warmup') {
-        getRecognizer(request.files, bias.decodingMethod)
+        getRecognizer(request.files, decodingMethod, request.language)
         port.postMessage({ type: 'result', id: request.id })
         return
       }
@@ -215,7 +252,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       }
       const activeSamples = vadResult.samples
       // Always decode speech and bypassed windows (dictation and short windows never drop here).
-      const rec = getRecognizer(request.files, bias.decodingMethod)
+      const rec = getRecognizer(request.files, decodingMethod, request.language)
       const decode = async (input: Float32Array): Promise<string> => {
         const stream = rec.createStream()
         stream.acceptWaveform({ samples: input, sampleRate: SAMPLE_RATE })

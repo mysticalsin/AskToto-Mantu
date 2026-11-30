@@ -751,4 +751,63 @@ describe('parakeet-asr-host native boundary', () => {
     expect(decodeSpy).toHaveBeenCalledTimes(2)
     expect(port.sent[2]).toEqual({ type: 'result', id: 'r3', text: '' })
   })
+
+  it('constructs sherpa-onnx OfflineWhisperModelConfig and updates language via setConfig on kind=whisper', async () => {
+    const port = new FakePort()
+    const configs: Array<Record<string, any>> = []
+    const setConfigs: Array<Record<string, any>> = []
+    class WhisperRecognizer {
+      constructor(config: Record<string, any>) {
+        configs.push(config)
+      }
+      setConfig(config: Record<string, any>) {
+        setConfigs.push(config)
+      }
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {}
+      getResult() {
+        return { text: 'Bonjour from Mantu' }
+      }
+    }
+    const whisperFiles = {
+      kind: 'whisper' as const,
+      encoder: '/models/whisper-turbo/turbo-encoder.int8.onnx',
+      decoder: '/models/whisper-turbo/turbo-decoder.int8.onnx',
+      tokens: '/models/whisper-turbo/turbo-tokens.txt'
+    }
+    attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: WhisperRecognizer }), logError: vi.fn() })
+    const pcm = new Float32Array(1600).fill(0.1).buffer
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'w1', files: whisperFiles, pcm, language: 'auto', vocabulary: ['Mantu'] }
+    })
+    port.emit('message', {
+      data: {
+        type: 'transcribe',
+        id: 'w2',
+        files: whisperFiles,
+        pcm: pcm.slice(0),
+        language: 'French',
+        vocabulary: ['Mantu']
+      }
+    })
+    await waitForCount(port, 2)
+    expect(configs).toHaveLength(1)
+    expect(configs[0].featConfig).toEqual({ sampleRate: 16_000, featureDim: 80 })
+    expect(configs[0].modelConfig.whisper).toEqual({
+      encoder: whisperFiles.encoder,
+      decoder: whisperFiles.decoder,
+      language: '',
+      task: 'transcribe',
+      tailPaddings: -1
+    })
+    expect(configs[0].modelConfig.tokens).toBe(whisperFiles.tokens)
+    expect(configs[0].modelConfig.provider).toBe('cpu')
+    expect(configs[0].modelConfig.debug).toBe(0)
+    expect(setConfigs).toHaveLength(1)
+    expect(setConfigs[0].modelConfig.whisper.language).toBe('fr')
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'w1', text: 'Bonjour from Mantu' })
+    expect(port.sent[1]).toEqual({ type: 'result', id: 'w2', text: 'Bonjour from Mantu' })
+  })
 })

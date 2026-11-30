@@ -16,6 +16,7 @@ import {
   readAsrVocabularyForDecode
 } from './asr-vocabulary-snapshot'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
+import type { WhisperSherpaModelFiles } from './parakeet-decode-config'
 import {
   ASR_ASSETS_MISSING,
   PARAKEET_MODEL_NAME,
@@ -45,6 +46,23 @@ interface ModelFiles {
   tokens: string
 }
 
+export interface WhisperSherpaFiles {
+  encoder: string
+  decoder: string
+  tokens: string
+}
+
+type AnyHostFiles = ModelFiles | WhisperSherpaModelFiles
+
+function isWhisperHostFiles(files: AnyHostFiles): files is WhisperSherpaModelFiles {
+  return 'kind' in files && files.kind === 'whisper'
+}
+
+function hostModelKey(files: AnyHostFiles): string {
+  if (isWhisperHostFiles(files)) return `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
+  return 'parakeet'
+}
+
 interface HostResponse {
   type?: string
   id?: string
@@ -62,6 +80,7 @@ interface HostGeneration {
   number: number
   child: UtilityProcess
   state: 'active' | 'releasing' | 'blocked'
+  modelKey: string | null
   pending: Map<string, PendingRequest>
   termination: Promise<void> | null
   resolveTermination: (() => void) | null
@@ -208,6 +227,7 @@ function spawnGeneration(): HostGeneration {
     number,
     child,
     state: 'active',
+    modelKey: null,
     pending: new Map(),
     termination: null,
     resolveTermination: null,
@@ -295,20 +315,28 @@ function terminateGeneration(generation: HostGeneration, pendingError: Error): P
 async function requestHost(
   request:
     | { type: 'probe' }
-    | { type: 'warmup'; files: ModelFiles; vocabulary?: string[] }
+    | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string }
     | {
         type: 'transcribe'
-        files: ModelFiles
+        files: AnyHostFiles
         pcm: ArrayBuffer
         vocabulary?: string[]
-        language?: 'fr'
+        language?: string
       },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
   let requestForHost = request
+  const isWhisper = request.type !== 'probe' && isWhisperHostFiles(request.files)
+  const desiredKey = request.type === 'probe' ? null : hostModelKey(request.files)
+  // Switching between Parakeet and Sherpa Whisper (or across Whisper tiers) recycles the helper so
+  // only one large native recognizer is ever resident in memory.
+  if (desiredKey && current?.state === 'active' && current.modelKey !== null && current.modelKey !== desiredKey) {
+    await terminateGeneration(current, new Error('Switching ASR model in helper.'))
+    assertCurrentOperation(revision)
+  }
   const prepareBeforeSpawn =
-    request.type === 'probe'
+    request.type === 'probe' || isWhisper
       ? undefined
       : async (): Promise<void> => {
           const dir = await modelDir()
@@ -323,6 +351,7 @@ async function requestHost(
     generation = await activeGeneration(prepareBeforeSpawn, revision)
     assertCurrentOperation(revision)
   }
+  if (desiredKey && generation.modelKey === null) generation.modelKey = desiredKey
   if (generation.pending.size >= MAX_PENDING_REQUESTS) throw new ParakeetBusyError()
   clearIdleTimer(generation)
   const id = `g${generation.number}:r${nextRequest++}`
@@ -479,6 +508,42 @@ export async function parakeetTranscribe(
       {
         type: 'transcribe',
         files,
+        pcm,
+        ...(vocabulary.length > 0 ? { vocabulary } : {}),
+        ...(language ? { language } : {})
+      },
+      revision
+    )
+    return String(response.text ?? '').trim()
+  }, priority)
+}
+
+/** Transcribe one mono 16kHz Float32 PCM window using a verified sherpa-onnx Whisper model in the isolated helper. */
+export async function whisperSherpaTranscribe(
+  samples: Float32Array,
+  files: WhisperSherpaFiles,
+  options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
+): Promise<string> {
+  if (!(samples instanceof Float32Array)) throw new Error('Whisper PCM must be Float32 samples.')
+  if (samples.length > MAX_SAMPLES) throw new Error('Whisper PCM is too large.')
+  for (const sample of samples) {
+    if (!Number.isFinite(sample)) throw new Error('Whisper PCM samples must be finite.')
+  }
+  if (samples.length > 0 && isSilentChunk(samples, SILENCE_RMS_THRESHOLD, SAMPLE_RATE)) return ''
+  const admittedBytes = samples.byteLength
+  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
+  return admitted(admittedBytes, async (revision) => {
+    const pcm = new Float32Array(samples).buffer
+    await assertPackagedParakeetRuntime()
+    assertCurrentOperation(revision)
+    const peeked = peekAsrVocabulary(options?.vocabulary)
+    const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+    assertCurrentOperation(revision)
+    const language = typeof options?.language === 'string' && options.language.trim() ? options.language : undefined
+    const response = await requestHost(
+      {
+        type: 'transcribe',
+        files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
         pcm,
         ...(vocabulary.length > 0 ? { vocabulary } : {}),
         ...(language ? { language } : {})

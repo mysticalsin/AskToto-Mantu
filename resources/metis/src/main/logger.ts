@@ -321,6 +321,9 @@ export type AuditEvent =
   // LS-2: a meeting continued on the on-device backup because cloud speech failed. Closed words only (from, to, phase, code); never text.
   | 'speech.route.fallback'
   | 'asr.model.removed'
+  | 'asr.whisper_tier.install_started'
+  | 'asr.whisper_tier.ready'
+  | 'asr.whisper_tier.removed'
   | 'app.started'
   | 'app.renderer.ready'
   // FITO-185-U: live Act1 DOM probe summary (userData/logs/act1-dom.json).

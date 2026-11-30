@@ -1,10 +1,19 @@
 import { PARAKEET_V3_DEFAULTS } from '../shared/parakeet-v3-candidates'
+import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
 
 export interface ParakeetModelFiles {
   encoder: string
   decoder: string
   joiner: string
   tokens: string
+}
+
+export interface WhisperSherpaModelFiles {
+  kind: 'whisper'
+  encoder: string
+  decoder: string
+  tokens: string
+  language?: string
 }
 
 /**
@@ -14,7 +23,10 @@ export interface ParakeetModelFiles {
 export const PARAKEET_TAIL_PAD_SECONDS = 0.5
 
 /** Recognizer options for the shipped int8 model. Hotwords stay off: beam search is required and was slower. */
-export function parakeetRecognizerConfig(files: ParakeetModelFiles, numThreads: number): {
+export function parakeetRecognizerConfig(
+  files: ParakeetModelFiles,
+  numThreads: number
+): {
   featConfig: { sampleRate: number; featureDim: number }
   modelConfig: {
     transducer: { encoder: string; decoder: string; joiner: string }
@@ -37,5 +49,44 @@ export function parakeetRecognizerConfig(files: ParakeetModelFiles, numThreads: 
       debug: 0
     },
     decodingMethod: PARAKEET_V3_DEFAULTS.decodingMethod
+  }
+}
+
+/** Recognizer options for sherpa-onnx int8 Whisper models (99 languages, native auto-detect when language is ''). */
+export function whisperSherpaRecognizerConfig(
+  files: Pick<WhisperSherpaModelFiles, 'encoder' | 'decoder' | 'tokens'>,
+  numThreads: number,
+  language?: string
+): {
+  featConfig: { sampleRate: number; featureDim: number }
+  modelConfig: {
+    whisper: {
+      encoder: string
+      decoder: string
+      language: string
+      task: 'transcribe'
+      tailPaddings: -1
+    }
+    tokens: string
+    numThreads: number
+    debug: 0
+    provider: 'cpu'
+  }
+} {
+  return {
+    featConfig: { sampleRate: 16_000, featureDim: 80 },
+    modelConfig: {
+      whisper: {
+        encoder: files.encoder,
+        decoder: files.decoder,
+        language: whisperIsoLanguageCode(language),
+        task: 'transcribe',
+        tailPaddings: -1
+      },
+      tokens: files.tokens,
+      numThreads,
+      debug: 0,
+      provider: 'cpu'
+    }
   }
 }
