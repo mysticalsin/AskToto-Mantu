@@ -8,7 +8,6 @@ vi.mock('./win-security', () => ({ readTrustedAdminManaged: vi.fn((): string | n
 vi.mock('node:fs', () => ({ readFileSync: vi.fn(() => 'provider: github\nowner: mysticalsin\n') }))
 // The install receipt has its own suite (update/update-receipt.test.ts); here it is recorded, not written.
 vi.mock('./update/update-receipt', () => ({
-  hasInstallReceipt: vi.fn(() => false),
   readInstallReceipt: vi.fn(async () => null),
   writeInstallReceipt: vi.fn(async () => {}),
   clearInstallReceipt: vi.fn(async () => {})
@@ -16,16 +15,10 @@ vi.mock('./update/update-receipt', () => ({
 
 import { app, Notification, type BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
-import { isHelperQuarantined, setHelperTrust } from './update/helper-quarantine'
-import {
-  clearInstallReceipt,
-  hasInstallReceipt,
-  readInstallReceipt,
-  writeInstallReceipt
-} from './update/update-receipt'
+import { isHelperQuarantined } from './update/helper-quarantine'
+import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import {
   getUpdateState,
-  holdHelpersForUpdateCheck,
   initAutoUpdate,
   reconcileAfterUpdate,
   requestInstall,
@@ -80,7 +73,6 @@ describe('G86 — update lifecycle', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     resetUpdateLifecycleForTests()
-    vi.mocked(hasInstallReceipt).mockReset().mockReturnValue(false) // no install receipt unless a test says so
     busy = []
     send.mockClear()
     vi.mocked(Notification).mockClear()
@@ -223,50 +215,10 @@ describe('G86 — update lifecycle', () => {
     )
   })
 
-  describe('holdHelpersForUpdateCheck — the synchronous boot step (MF-100)', () => {
-    it('with an install receipt on disk, holds helpers back at once, with no receipt read, until the deferred reconcile releases them', async () => {
-      setHelperTrust('trusted')
-      vi.mocked(hasInstallReceipt).mockClear().mockReturnValue(true)
-      vi.mocked(readInstallReceipt).mockClear()
-      vi.mocked(readInstallReceipt).mockResolvedValue(null)
-      holdHelpersForUpdateCheck('userdata')
-      expect(hasInstallReceipt).toHaveBeenCalledWith('userdata')
-      expect(isHelperQuarantined()).toBe(true) // pending before any queued boot job could have run
-      expect(readInstallReceipt).not.toHaveBeenCalled() // the receipt read stays in the deferred half
-      await reconcileAfterUpdate({
-        userDataDir: () => 'userdata',
-        currentVersion: '2.1.0',
-        reverify: vi.fn(async () => [])
-      })
-      expect(isHelperQuarantined()).toBe(false)
-    })
-
-    // A non-update boot must not hold helpers: deferred consumers that start before the reconcile job (the queued
-    // refreshScreenPreprocess runs ahead of it) would get an inert foreground watcher for the whole session.
-    it('with no install receipt, leaves helpers trusted so boot-queued consumers start normally', async () => {
-      setHelperTrust('trusted')
-      vi.mocked(hasInstallReceipt).mockReturnValue(false)
-      holdHelpersForUpdateCheck('userdata')
-      expect(isHelperQuarantined()).toBe(false)
-      vi.mocked(readInstallReceipt).mockResolvedValue(null)
-      const pending = reconcileAfterUpdate({
-        userDataDir: () => 'userdata',
-        currentVersion: '2.1.0',
-        reverify: vi.fn(async () => [])
-      })
-      expect(isHelperQuarantined()).toBe(false) // no transient hold on a non-update boot either
-      await pending
-      expect(isHelperQuarantined()).toBe(false)
-    })
-  })
-
   describe('reconcileAfterUpdate — the first boot after an install', () => {
     const receipt = { schema: 1 as const, fromVersion: '2.0.0', toVersion: '2.1.0', at: 1 }
     const run = (currentVersion: string, reverify = vi.fn(async () => [])): Promise<void> =>
       reconcileAfterUpdate({ userDataDir: () => 'userdata', currentVersion, reverify })
-    beforeEach(() => {
-      vi.mocked(hasInstallReceipt).mockReturnValue(true) // these boots follow an install: the receipt file exists
-    })
 
     it('still on the old version: the install failed, the prior app is intact, the receipt is cleared', async () => {
       vi.mocked(readInstallReceipt).mockResolvedValue(receipt)
@@ -312,7 +264,6 @@ describe('G86 — update lifecycle', () => {
     })
 
     it('no receipt: nothing changes', async () => {
-      vi.mocked(hasInstallReceipt).mockReturnValue(false)
       await run('2.1.0')
       expect(getUpdateState()).toEqual({ phase: 'idle' })
       expect(isHelperQuarantined()).toBe(false)

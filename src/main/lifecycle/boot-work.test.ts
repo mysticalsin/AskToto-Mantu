@@ -219,7 +219,6 @@ describe('createBootWork (M2-0031)', () => {
       'initializeImportJobs',
       'startOperatorRuntime',
       'startMeetingNotifier',
-      'reconcileAfterUpdate',
       'initAutoUpdate'
     ]
     for (const name of deferredJobs) {
@@ -337,19 +336,21 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(holds[0].arguments[1].getText(indexSource)).toBe('powerSaveBlocker')
   })
 
-  it('holds native helpers back synchronously, before registerIpc and any window (MF-100)', () => {
+  it('starts the update reconcile synchronously at boot, before registerIpc and any window (MF-100)', () => {
+    // reconcileAfterUpdate sets helper trust to 'pending' before its first await. Run at boot, not as a deferred job:
+    // queued after refreshScreenPreprocess it left helpers pending when the screen engine started its watcher.
     expect(bootCallback).toBeDefined()
-    const holds = findAll(bootCallback!, (node) => isCallTo(node, 'updater.holdHelpersForUpdateCheck'))
-    expect(holds, 'the synchronous pending step is never called at launch').toHaveLength(1)
-    expect(insideBootJob(holds[0]), 'the pending step must not wait for first show').toBe(false)
+    const calls = findAll(bootCallback!, (node) => isCallTo(node, 'updater.reconcileAfterUpdate'))
+    expect(calls, 'reconcileAfterUpdate is never started at launch').toHaveLength(1)
+    expect(insideBootJob(calls[0]), 'the reconcile must not wait for first show').toBe(false)
     const firstUse = (name: string): number =>
       Math.min(
         ...findAll(bootCallback!, (node) => ts.isIdentifier(node) && node.text === name).map((node) =>
           node.getStart(indexSource)
         )
       )
-    expect(holds[0].getStart(indexSource)).toBeLessThan(firstUse('registerIpc'))
-    expect(holds[0].getStart(indexSource)).toBeLessThan(firstUse('createWindow'))
+    expect(calls[0].getStart(indexSource)).toBeLessThan(firstUse('registerIpc'))
+    expect(calls[0].getStart(indexSource)).toBeLessThan(firstUse('createWindow'))
   })
 
   it('configures the Operator licence service and enrolment synchronously at boot; only the runtime waits (MF-100)', () => {
@@ -390,9 +391,9 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(indexSource.getFullText()).not.toMatch(/per PR dedupe/)
   })
 
-  it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
+  it('defers auto-update init behind bootWork after window creation (MF-100)', () => {
     expect(bootCallback).toBeDefined()
-    for (const callee of ['updater.reconcileAfterUpdate', 'updater.initAutoUpdate']) {
+    for (const callee of ['updater.initAutoUpdate']) {
       const calls = findAll(bootCallback!, (node) => isCallTo(node, callee))
       expect(calls.length, `${callee} is never started at launch`).toBeGreaterThan(0)
       for (const call of calls) {

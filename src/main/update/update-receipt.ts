@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { readFile, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -11,11 +10,6 @@ const VERSION = z.string().regex(/^\d+(?:\.\d+){1,3}$/)
 const ReceiptSchema = z
   .object({ schema: z.literal(1), fromVersion: VERSION, toVersion: VERSION, at: z.number().int().nonnegative() })
   .strict()
-
-/** Synchronous presence check for boot: true when a receipt file exists, valid or not (the async read decides). */
-export function hasInstallReceipt(userDataDir: string): boolean {
-  return existsSync(join(userDataDir, RECEIPT_FILE))
-}
 
 /** The install receipt: versions and a timestamp only. A missing, oversized or malformed file counts as absent. */
 export async function readInstallReceipt(userDataDir: string): Promise<InstallReceipt | null> {

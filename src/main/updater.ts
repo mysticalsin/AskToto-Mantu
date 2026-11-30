@@ -18,12 +18,7 @@ import {
   type StagedVerifyDeps,
   type UpdateEvent
 } from './update/update-lifecycle'
-import {
-  clearInstallReceipt,
-  hasInstallReceipt,
-  readInstallReceipt,
-  writeInstallReceipt
-} from './update/update-receipt'
+import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
 // Via logger.ts, never `electron-log` directly: logger.ts is where the app's logging policy lives,
 // including the redirect that keeps a non-app process (a vitest worker) out of the installed app's
@@ -406,24 +401,14 @@ export interface ReconcileDeps {
 }
 
 /**
- * Synchronous half of the boot reconcile: when an install receipt is on disk, hold native helpers back until
- * reconcileAfterUpdate re-verifies them. index.ts calls it before IPC and the window, since the deferred reconcile
- * (bootWork) starts only after first show and helper-quarantine defaults to 'trusted'. A boot with no receipt is
- * not after an install and never holds: boot-queued helper consumers would otherwise start against 'pending'.
- */
-export function holdHelpersForUpdateCheck(userDataDir: string): void {
-  if (hasInstallReceipt(userDataDir)) setHelperTrust('pending')
-}
-
-/**
  * Boot after an install. A receipt whose "from" is the running version means the installer did not replace the
  * app (the prior app is intact). "to" means it did: re-verify native helpers, and quarantine them on any failure.
  */
 export async function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
   const dir = deps.userDataDir()
-  // Synchronous, before the first await: with a receipt on disk, helpers are held back until it says whether an
-  // update just installed. Released again below the moment we know nothing needs re-checking.
-  holdHelpersForUpdateCheck(dir)
+  // Synchronous, before the first await: helpers are held back until the receipt says whether an update just
+  // installed. Released again below the moment we know nothing needs re-checking.
+  setHelperTrust('pending')
   const receipt = await readInstallReceipt(dir)
   const outcome = reconcileBootReceipt(receipt, deps.currentVersion)
   if (!receipt || outcome !== 'post-verify') {

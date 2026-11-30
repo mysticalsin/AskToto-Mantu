@@ -9016,7 +9016,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       installScreenObservationSignals(powerMonitor, screen, screenObservation, mainLog) // lock/sleep/display drop captures
       const bootWork = createBootWork() // M2-0031: non-first-paint work starts after first show, under the pool cap
       bootWorkGate = bootWork
-      updater.holdHelpersForUpdateCheck(app.getPath('userData')) // sync, before IPC/window; deferred reconcile releases
+      // Not deferred: helpers go 'pending' synchronously before IPC and the window; the receipt read finishes long before
+      // boot jobs that start helper consumers (refreshScreenPreprocess) run after first show (MF-100).
+      updater.reconcileAfterUpdate(createReconcileDeps()).catch((e) => mainLog.warn('[updater] reconcile failed', e))
       bootWork.run('startVoiceActions', () => voiceActions?.start())
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
       ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json')) // sync: only sets the path
@@ -9504,10 +9506,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       }
       runStep('resumeScreenRepair', screenPerm.resumeScreenRepairOnBoot) // M2-0429: the boot half of a Repair
       bootWork.run('startMeetingNotifier', () => runStep('startMeetingNotifier', startMeetingNotifier))
-      // Reconcile first (FIFO): a just-installed update holds native helpers back until they re-verify.
-      bootWork.run('reconcileAfterUpdate', () =>
-        runStep('reconcileAfterUpdate', () => void updater.reconcileAfterUpdate(createReconcileDeps()))
-      )
       bootWork.run('initAutoUpdate', () =>
         runStep('initAutoUpdate', () => updater.initAutoUpdate(() => win, updateDeps))
       )
