@@ -90,6 +90,9 @@ import {
   intelligenceIndexStatusAsync,
   SIGN_IN_INDEX_COPY
 } from '../brain/intelligence-index'
+import { brainDir as resolveBrainDir } from '../brain/brain-root'
+import { readOkfState } from '../brain/okf-daily-organizer'
+import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
 
 export interface BrainIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -116,6 +119,14 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const BAR_COLLAPSED_MAX_HEIGHT = deps.barCollapsedMaxHeight
   registerCallTypeIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth })
   startBrainGovernance({ settings: getSettings, port: liveCallTypePort, requireAuth })
+  const okfDeps = {
+    getSettings,
+    requireAuth,
+    brainDir: resolveBrainDir,
+    readBrainDashboard,
+    now: deps.now ? () => deps.now!().getTime() : undefined
+  }
+  startOkfDailyScheduler(okfDeps)
   setSecondPassSettings(getSettings)
   registerBrainGovernanceIpc({
     ipcMain,
@@ -243,6 +254,16 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     assertBrainReader(e)
     if (!requireAuth()) throw new Error('Not signed in.')
     return startIntelligencePass()
+  })
+  // OKF Daily Self-Cleaning Organizer: on-demand Force Run + status for Mantu Intelligence dashboard.
+  ipcMain.handle('brain:okfForceOrganize', async (e) => {
+    assertBrainReader(e)
+    return triggerOkfOrganize(okfDeps, { force: true, reason: 'force-click' })
+  })
+  ipcMain.handle('brain:okfStatus', (e) => {
+    assertBrainReader(e)
+    if (!requireAuth()) return null
+    return readOkfState(resolveBrainDir(getSettings()))
   })
   // Full rebuild: wipe the DERIVED store (entities/graph/extractions — never the source transcripts)
   // and re-extract everything with the current schema/prompt. This is the upgrade path for legacy

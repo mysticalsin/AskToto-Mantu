@@ -223,6 +223,42 @@ declare global {
       getStatus: () => Promise<unknown>
       backfill: () => Promise<{ queued: number; deferred?: string; preparing?: boolean; error?: string }>
       runPass?: () => Promise<{ queued: number; error?: string; upToDate?: boolean }>
+      forceOrganize?: () => Promise<{
+        ok: boolean
+        ran: boolean
+        skipped?: string
+        receipt: {
+          ok: boolean
+          engine: 'rust-okf-organizer' | 'js-fallback'
+          date: string
+          forced: boolean
+          filesWritten: number
+          filesPruned: number
+          people: number
+          organizations: number
+          projects: number
+          decisions: number
+          meetings: number
+          topics: number
+          connections: number
+          durationMs: number
+          error?: string
+        } | null
+        error?: string
+      }>
+      getOkfStatus?: () => Promise<{
+        lastRunDate: string | null
+        lastRunAt: number | null
+        lastSummary: {
+          engine: 'rust-okf-organizer' | 'js-fallback'
+          date: string
+          filesWritten: number
+          filesPruned: number
+          meetings: number
+          connections: number
+          durationMs: number
+        } | null
+      } | null>
       // Dashboard suggestion accept/dismiss (deferred CRM pattern 3) — see src/preload/intelligence.ts
       // in the host app for the real signature this mirrors.
       fieldDecision: (payload: {

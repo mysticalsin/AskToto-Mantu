@@ -34,6 +34,42 @@ const api = {
     error?: string
     upToDate?: boolean
   }> => ipcRenderer.invoke('brain:intelligencePass'),
+  forceOrganize: (): Promise<{
+    ok: boolean
+    ran: boolean
+    skipped?: string
+    receipt: {
+      ok: boolean
+      engine: 'rust-okf-organizer' | 'js-fallback'
+      date: string
+      forced: boolean
+      filesWritten: number
+      filesPruned: number
+      people: number
+      organizations: number
+      projects: number
+      decisions: number
+      meetings: number
+      topics: number
+      connections: number
+      durationMs: number
+      error?: string
+    } | null
+    error?: string
+  }> => ipcRenderer.invoke('brain:okfForceOrganize'),
+  getOkfStatus: (): Promise<{
+    lastRunDate: string | null
+    lastRunAt: number | null
+    lastSummary: {
+      engine: 'rust-okf-organizer' | 'js-fallback'
+      date: string
+      filesWritten: number
+      filesPruned: number
+      meetings: number
+      connections: number
+      durationMs: number
+    } | null
+  } | null> => ipcRenderer.invoke('brain:okfStatus'),
   getCallTypes: (): Promise<CallTypeListResult> => ipcRenderer.invoke('brain:callTypes'),
   setCallType: (file: string, callType: string): Promise<SetCallTypeResult> =>
     ipcRenderer.invoke('brain:setCallType', { file, callType }),

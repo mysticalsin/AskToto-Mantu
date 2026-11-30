@@ -98,6 +98,14 @@ vi.mock('../brain/intelligence-index', () => ({
   intelligenceIndexStatusAsync: vi.fn(),
   SIGN_IN_INDEX_COPY: 'Sign in to index.'
 }))
+vi.mock('../brain/brain-root', () => ({ brainDir: vi.fn(() => '/tmp/mock-brain') }))
+vi.mock('../brain/okf-daily-organizer', () => ({
+  readOkfState: vi.fn(() => ({ lastRunDate: null, lastRunAt: null, lastSummary: null }))
+}))
+vi.mock('../brain/okf-daily-scheduler', () => ({
+  startOkfDailyScheduler: vi.fn(() => () => {}),
+  triggerOkfOrganize: vi.fn(async () => ({ ok: true, ran: true, receipt: null }))
+}))
 
 import { registerBrainIpc } from './brain-ipc'
 import { loadMeetingExtraction } from '../brain/store'
@@ -109,6 +117,8 @@ const READER_CHANNELS = [
   IPC.brainStatus,
   IPC.brainBackfill,
   IPC.brainIntelligencePass,
+  'brain:okfForceOrganize',
+  'brain:okfStatus',
   IPC.brainRead,
   IPC.brainFieldDecision
 ]
