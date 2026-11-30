@@ -5,6 +5,7 @@ const MIN_TOTAL = 16 * GIB
 const MIN_FREE = 4 * GIB
 const SAMPLE_RATE = 16_000
 const MAX_WORD_CHANGES = 5
+const MIN_PHONETIC_LEN = 4
 
 const PHONETIC_PAIRS: Record<string, string> = {
   d: 't',
@@ -33,11 +34,7 @@ export interface HotwordRecognizer {
   free?: () => void
 }
 
-export function canEnableHotwordRecognizer(args: {
-  totalmem: number
-  freemem: number
-  vocabCount: number
-}): boolean {
+export function canEnableHotwordRecognizer(args: { totalmem: number; freemem: number; vocabCount: number }): boolean {
   return args.totalmem >= MIN_TOTAL && args.freemem >= MIN_FREE && args.vocabCount > 0
 }
 
@@ -89,23 +86,42 @@ function termParts(term: string): string[] {
     .filter(Boolean)
 }
 
-/** True when some span is an edit-distance 1–2 or phonetic near-miss, and not already verbatim. */
+function maxEditDistance(phoneticLength: number): number {
+  if (phoneticLength < 5) return 0
+  if (phoneticLength <= 9) return 1
+  if (phoneticLength <= 14) return 2
+  return 3
+}
+
+function hotwordTerms(vocab: readonly string[]): string[] {
+  const out: string[] = []
+  for (const raw of vocab) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    if (phoneticKey(termParts(trimmed).join('')).length < MIN_PHONETIC_LEN) continue
+    out.push(trimmed)
+  }
+  return out
+}
+
+/** True when some span is an edit-distance or phonetic near-miss, and not already verbatim. */
 export function hasVocabularyNearMiss(text: string, vocab: readonly string[]): boolean {
   const tokens = tokensOf(text)
   if (tokens.length === 0) return false
-  for (const raw of vocab) {
+  for (const raw of hotwordTerms(vocab)) {
     const parts = termParts(raw)
     if (parts.length === 0 || parts.length > tokens.length) continue
     const termFold = parts.join('')
     const termPhone = phoneticKey(termFold)
+    const maxDist = maxEditDistance(termPhone.length)
     for (let i = 0; i <= tokens.length - parts.length; i += 1) {
       const slice = tokens
         .slice(i, i + parts.length)
         .map((token) => foldLetters(token))
         .join('')
       if (!slice || slice === termFold) continue
-      if (editDistance(slice, termFold, 2) <= 2) return true
-      if (termPhone.length > 0 && phoneticKey(slice) === termPhone) return true
+      if (maxDist > 0 && editDistance(slice, termFold, maxDist) <= maxDist) return true
+      if (phoneticKey(slice) === termPhone) return true
     }
   }
   return false
@@ -141,7 +157,8 @@ function termAppears(text: string, term: string): boolean {
 
 /** Keep beam text only when it newly surfaces a vocabulary term and rewrites at most 5 words. */
 export function acceptHotwordRedecode(greedyText: string, beamText: string, vocab: readonly string[]): string {
-  const gained = vocab.some((term) => termAppears(beamText, term) && !termAppears(greedyText, term))
+  const terms = hotwordTerms(vocab)
+  const gained = terms.some((term) => termAppears(beamText, term) && !termAppears(greedyText, term))
   if (!gained) return greedyText
   if (wordDistance(wordsOf(greedyText), wordsOf(beamText)) > MAX_WORD_CHANGES) return greedyText
   return beamText
@@ -150,8 +167,11 @@ export function acceptHotwordRedecode(greedyText: string, beamText: string, voca
 /** Flat BPE hotword lines. Newlines inside a term become spaces. `-1` keeps the default boost. */
 export function buildHotwordsLines(vocab: readonly string[]): string {
   const lines: string[] = []
-  for (const raw of vocab) {
-    const term = raw.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+  for (const raw of hotwordTerms(vocab)) {
+    const term = raw
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
     if (term) lines.push(`${term} -1`)
   }
   return lines.join('\n')
@@ -201,12 +221,8 @@ export function createHotwordController(opts: {
     }, idleMs)
   }
 
-  async function maybeRedecode(
-    greedyText: string,
-    pcm: Float32Array,
-    vocab: readonly string[]
-  ): Promise<string> {
-    const terms = vocab.map((term) => term.trim()).filter(Boolean)
+  async function maybeRedecode(greedyText: string, pcm: Float32Array, vocab: readonly string[]): Promise<string> {
+    const terms = hotwordTerms(vocab)
     const enabled = canEnableHotwordRecognizer({
       totalmem: ram.totalmem(),
       freemem: ram.freemem(),
