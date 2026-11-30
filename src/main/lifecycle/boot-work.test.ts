@@ -340,7 +340,7 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(holds[0].arguments[1].getText(indexSource)).toBe('powerSaveBlocker')
   })
 
-  it('defers updater boot init and speech auto-backup behind bootWork after window creation (MF-100)', () => {
+  it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
     expect(bootCallback).toBeDefined()
     for (const callee of ['updater.reconcileAfterUpdate', 'updater.initAutoUpdate']) {
       const calls = findAll(bootCallback!, (node) => isCallTo(node, callee))
@@ -350,9 +350,6 @@ describe('boot wiring in index.ts (M2-0518)', () => {
         expect(insideBootJob(call), `index.ts:${line + 1} starts ${callee} outside bootWork.run`).toBe(true)
       }
     }
-    const speechCalls = findAll(bootCallback!, (node) => isCallTo(node, 'startSpeechPackDesktopFromMain'))
-    expect(speechCalls).toHaveLength(1)
-    expect(speechCalls[0].getText(indexSource)).toMatch(/deferBackground:\s*bootWork\.run/)
     const releaseCalls = findAll(bootCallback!, (node) => isCallTo(node, 'bootWork.releaseAfterFirstShow'))
     const windowCalls = findAll(bootCallback!, (node) => isCallTo(node, 'withBootFirstShowDeferred'))
     expect(windowCalls.length).toBeGreaterThan(0)

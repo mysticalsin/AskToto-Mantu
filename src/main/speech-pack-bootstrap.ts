@@ -139,7 +139,6 @@ export function startSpeechPackDesktopFromMain(options: {
   requireAuth: () => boolean
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
-  deferBackground?: (name: string, job: () => unknown) => void
 }) {
   const policyAllowsTransfer = (): boolean => {
     const settings = getSettings()
@@ -200,8 +199,7 @@ export function startSpeechPackDesktopFromMain(options: {
             audit: (event, detail) => auditLog(event, detail)
           })
           publishSpeechBackupStatus(backup.status())
-          if (options.deferBackground) options.deferBackground('startSpeechAutoBackup', () => backup.start())
-          else void backup.start()
+          void backup.start()
           return backup
         }
       : undefined,
@@ -281,7 +279,6 @@ export function startSpeechPackDesktop(options: {
   requireAuth: () => boolean
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
-  deferBackground?: (name: string, job: () => unknown) => void
 }) {
   const packageRuntimeContract =
     options.packageRuntimeContract ??

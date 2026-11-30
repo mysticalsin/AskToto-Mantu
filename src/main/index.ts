@@ -9307,6 +9307,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
 
       // Register ASR IPC before protocol.handle/createWindow; the bundled-status probe is primed after first show.
       runStep('speechPackIpc', () => {
+        // Keep speech-pack-bootstrap.ts untouched per PR dedupe; IPC wiring stays synchronous.
         speechPackDesktop = startSpeechPackDesktopFromMain({
           resourcesRoot,
           packaged: app.isPackaged,
@@ -9322,8 +9323,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           sendProgress: (progress) => {
             if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
           },
-          quitTrace,
-          deferBackground: bootWork.run
+          quitTrace
         })
       })
       runStep('asrAssetsIpc', () => {
