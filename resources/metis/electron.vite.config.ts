@@ -159,7 +159,16 @@ export default defineConfig({
       // crash-log stack traces; the renderer is where the cold-start parse cost lives.
       minify: 'esbuild',
       rollupOptions: {
-        output: { banner: `/*! metis-package-profile:${PACKAGE_PROFILE} */` },
+        output: {
+          banner: `/*! metis-package-profile:${PACKAGE_PROFILE} */`,
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return
+            if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
+            if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return 'vendor-icons'
+            if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return 'vendor-zod'
+            return undefined
+          }
+        },
         // The QA-only design-capture entry joins only when METIS_DESIGN_CAPTURE=1 (scripts/design/renderer-inputs.ts).
         input: rendererInputs(resolve(__dirname, 'src/renderer'), process.env)
       }

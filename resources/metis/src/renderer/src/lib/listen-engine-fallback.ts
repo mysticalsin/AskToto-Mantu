@@ -7,6 +7,7 @@ import {
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
 import { ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
+import { hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 
 /** Engines Listen can start with. */
 export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
@@ -36,6 +37,7 @@ interface StartPreflightDeps {
 
 const defaultPreflightDeps: StartPreflightDeps = {
   whisperRuntimeAvailable: () => {
+    if (hasWhisperSherpaBoot()) return true
     try {
       ensureWhisperWorkerProfile()
       return true

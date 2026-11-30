@@ -2,8 +2,9 @@
 // its tray icon as-is and never decodes or resizes the 1024² app icon on the main thread (M2-0031).
 // Runs in `prebuild`, before every packaging chain; electron-builder ships the output as extraResources `tray/`.
 // Usage: node scripts/make-tray-icons.mjs [outDir]   (default build/tray, git-ignored)
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync, inflateSync } from 'node:zlib'
 
@@ -143,15 +144,30 @@ function chunk(type, data) {
   return Buffer.concat([head, data, crc])
 }
 
-/** Writes tray.png and tray@2x.png into outDir and returns their paths. */
+/** Writes tray.png and tray@2x.png into outDir and returns their paths. Skips re-encoding when icon hash matches. */
 export function makeTrayIcons(sourcePath, outDir) {
-  const source = decodePng(readFileSync(sourcePath))
-  mkdirSync(outDir, { recursive: true })
   const files = [
     [join(outDir, 'tray.png'), TRAY_SIZE],
     [join(outDir, 'tray@2x.png'), TRAY_SIZE * 2]
   ]
+  const rawBytes = readFileSync(sourcePath)
+  const stamp = createHash('sha256').update(`${TRAY_SIZE}:`).update(rawBytes).digest('hex')
+  const stampFile = join(dirname(resolve(outDir)), `.${basename(resolve(outDir))}-icons.sha256`)
+  if (
+    files.every(([file]) => existsSync(file)) &&
+    existsSync(stampFile) &&
+    readFileSync(stampFile, 'utf8').trim() === stamp
+  ) {
+    return files.map(([file]) => file)
+  }
+  const source = decodePng(rawBytes)
+  mkdirSync(outDir, { recursive: true })
   for (const [file, size] of files) writeFileSync(file, encodePng(downscale(source, size)))
+  try {
+    writeFileSync(stampFile, `${stamp}\n`, 'utf8')
+  } catch {
+    /* non-fatal cache stamp write */
+  }
   return files.map(([file]) => file)
 }
 

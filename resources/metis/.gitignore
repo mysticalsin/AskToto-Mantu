@@ -38,6 +38,8 @@ build/lean-stage/
 build/lean-measurements/
 # Pre-sized tray images, generated from build/icon.png by scripts/make-tray-icons.mjs in prebuild.
 build/tray/
+build/.tray-icons.sha256
+intelligence/.dist-build-hash
 .vite/
 coverage/
 *.tsbuildinfo

@@ -25,7 +25,11 @@ import {
   whisperMetadataStatusReady
 } from './asr-metadata-readiness'
 import { selectedAsrEngine, setSelectedAsrEngineOverride } from './asr-selected-engine'
-import { readSpeechPackProfile, legacyRuntimeClosureAvailable } from './features/components'
+import {
+  readSpeechPackProfile,
+  legacyRuntimeClosureAvailable,
+  packagedParakeetRuntimeAvailable
+} from './features/components'
 
 import {
   ASR_SPEECH_PACK_MISSING,
@@ -307,9 +311,14 @@ async function importAsrAssetsReadyForProfile(
   )
 }
 
+async function leanAsrRuntimeAvailable(): Promise<boolean> {
+  if (selectedAsrEngine() === 'apple') return process.platform === 'darwin'
+  return packagedParakeetRuntimeAvailable()
+}
+
 export async function importAsrAssetsReady(): Promise<boolean> {
   const profile = await speechPackBuildProfile()
-  if (profile.profile === 'lean' && !(await legacyRuntimeClosureAvailable())) return false
+  if (profile.profile === 'lean' && !(await leanAsrRuntimeAvailable())) return false
   return asrMetadataStatusReady(asrMetadataOptions(profile))
 }
 
@@ -360,7 +369,8 @@ export async function asrAssetsStatusSnapshot(): Promise<AsrAssetsProgress & { r
       reason: 'invalid-profile'
     }
   }
-  const runtimeReady = await legacyRuntimeClosureAvailable()
+  const runtimeReady =
+    profile.profile === 'lean' ? await leanAsrRuntimeAvailable() : await legacyRuntimeClosureAvailable()
   const ready = runtimeReady && (await asrMetadataStatusReady(asrMetadataOptions(profile)))
   if (profile.profile === 'lean' && !ready) {
     return {

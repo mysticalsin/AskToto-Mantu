@@ -70,7 +70,13 @@ jobs:
         with:
           node-version: 22.22.3
           cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/${{ matrix.target == 'win' && 'win32' || 'darwin' }}-${{ matrix.arch }}
+          key: ffmpeg-sidecar-v1-${{ matrix.target == 'win' && 'win32' || 'darwin' }}-${{ matrix.arch }}-${{ hashFiles('resources/ffmpeg/manifest.json') }}
       - name: Provision reviewed FFmpeg decoder
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -96,18 +102,45 @@ jobs:
         run: |
           node scripts/provision-mac-natives.mjs
           node scripts/check-sherpa-platform.mjs mac x64
-      - name: Provision architecture-specific Electron distribution
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         if: matrix.target == 'mac'
+        id: electron-dist-cache
+        with:
+          path: resources/electron-dist
+          key: electron-dist-darwin-${{ matrix.arch }}-${{ hashFiles('electron-builder.yml', 'scripts/provision-electron-dist.mjs') }}
+      - name: Provision architecture-specific Electron distribution
+        if: matrix.target == 'mac' && steps.electron-dist-cache.outputs.cache-hit != 'true'
         run: node scripts/provision-electron-dist.mjs ${{ matrix.arch }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: matrix.target == 'mac'
+        id: mac-helper-cache
+        with:
+          path: resources/mac-helper
+          key: mac-helper-universal-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
       - name: Build and verify mac capture helper
         if: matrix.target == 'mac'
         run: |
-          node scripts/build-mac-helper.mjs
+          if [ "${{ steps.mac-helper-cache.outputs.cache-hit }}" != "true" ]; then
+            node scripts/build-mac-helper.mjs
+          fi
           node scripts/check-mac-helper.mjs mac
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: managed-node-cache
+        with:
+          path: |
+            resources/managed-node
+            resources/vcredist
+          key: managed-node-${{ matrix.target }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs') }}
       - name: Provision managed Node and Windows VC++ runtime
+        if: steps.managed-node-cache.outputs.cache-hit != 'true'
         run: npm run fetch:managed-node -- ${{ matrix.target }}
-      - name: Build Mantu Intelligence resources
-        run: npm run build:intelligence
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: intelligence-dist-cache
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       # Lean candidates carry no enrolment token: they run on every pull request and enrol through SSO only. The
       # step still runs so a blob left by an earlier local build can never reach a package, and the check below
       # proves the staged resources carry exactly what the build staged.
@@ -118,7 +151,24 @@ jobs:
         shell: bash
         env:
           METIS_PACKAGE_PROFILE: lean
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-prebuilt-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-${{ matrix.target == 'win' && 'win32' || 'darwin' }}-${{ matrix.arch }}-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'native/ocr-core/align-macho.py', 'scripts/build-ocr-core.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.ocr-core-prebuilt-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            native/ocr-core/target
+          key: ocr-core-cargo-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('native/ocr-core/Cargo.lock') }}
+          restore-keys: |
+            ocr-core-cargo-${{ runner.os }}-${{ matrix.arch }}-
       - name: Build the on-device OCR addon for this architecture
+        if: steps.ocr-core-prebuilt-cache.outputs.cache-hit != 'true'
         shell: bash
         run: >-
           bash scripts/ci/build-ocr-core-target.sh

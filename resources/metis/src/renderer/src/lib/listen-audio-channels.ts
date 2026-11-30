@@ -387,6 +387,7 @@ export function createListenAudioChannels(
       }
       processor.connect(context.destination)
       if (host().isPaused()) void context.suspend().catch(() => {})
+      else if (!brokerCapture && context.state === 'suspended') void context.resume().catch(() => {})
 
       stream.getAudioTracks().forEach((track) => {
         track.onended = (): void => {
