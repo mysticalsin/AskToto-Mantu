@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { cosineSimilarity, meanEmbedding, createSpeakerClusterer } from './speaker-cluster'
+import fc from 'fast-check'
+import { describe, expect, it } from 'vitest'
+import { UNKNOWN_SPEAKER_LABEL, cosineSimilarity, createSpeakerClusterer, meanEmbedding } from './speaker-cluster'
 
 /** Deterministic pseudo-voice: a unit-ish vector pointing mostly along `axis`, with small seeded jitter
  *  so same-speaker samples cluster tightly and different-speaker samples stay near-orthogonal. */
@@ -170,5 +171,98 @@ describe('MQA-238 - mergePass repairs online over-splitting at session end', () 
     for (let k = 0; k < 5; k++) c.assign(noisy(B, 0.05, k))
     const mapping = c.mergePass({ mergeThreshold: 0.9 })
     expect(new Set(mapping.values()).size).toBe(2)
+  })
+})
+
+describe('Speaker Diarization v2 uncertainty integrity', () => {
+  it('marks new and confident matches uncertain: false', () => {
+    const c = createSpeakerClusterer({ threshold: 0.5, maxSpeakers: 2 })
+    const first = c.assign(voice(0, 1))
+    expect(first).toEqual({ label: 'Speaker 1', isNew: true, similarity: 1, uncertain: false })
+    const second = c.assign(voice(0, 2))
+    expect(second.label).toBe('Speaker 1')
+    expect(second.isNew).toBe(false)
+    expect(second.uncertain).toBe(false)
+  })
+
+  it('returns Unknown speaker with uncertain: true below unknownFloor past maxSpeakers without poisoning centroids', () => {
+    expect(UNKNOWN_SPEAKER_LABEL).toBe('Unknown speaker')
+    const c = createSpeakerClusterer({ threshold: 0.6, unknownFloor: 0.32, maxSpeakers: 2, alpha: 0.5 })
+    c.assign(Float32Array.from([1, 0, 0]))
+    c.assign(Float32Array.from([0, 1, 0]))
+    const snap1 = Array.from(c.centroid('Speaker 1')!)
+    const snap2 = Array.from(c.centroid('Speaker 2')!)
+
+    const outlier = c.assign(Float32Array.from([0, 0, 1]))
+    expect(outlier.label).toBe(UNKNOWN_SPEAKER_LABEL)
+    expect(outlier.isNew).toBe(false)
+    expect(outlier.uncertain).toBe(true)
+    expect(outlier.similarity).toBe(0)
+    expect(c.size()).toBe(2)
+    expect(Array.from(c.centroid('Speaker 1')!)).toEqual(snap1)
+    expect(Array.from(c.centroid('Speaker 2')!)).toEqual(snap2)
+  })
+
+  it('assigns nearest cluster with uncertain: true between unknownFloor and threshold without drifting centroid', () => {
+    const c = createSpeakerClusterer({ threshold: 0.7, unknownFloor: 0.32, maxSpeakers: 2, alpha: 0.5 })
+    c.assign(Float32Array.from([1, 0, 0]))
+    c.assign(Float32Array.from([0, 1, 0]))
+    const before = Array.from(c.centroid('Speaker 1')!)
+
+    // Cosine similarity to [1, 0, 0] is 0.5 / sqrt(0.25 + 0.75) = 0.5, in [0.32, 0.7).
+    const borderline = c.assign(Float32Array.from([0.5, 0, Math.sqrt(0.75)]))
+    expect(borderline.label).toBe('Speaker 1')
+    expect(borderline.isNew).toBe(false)
+    expect(borderline.uncertain).toBe(true)
+    expect(borderline.similarity).toBeCloseTo(0.5, 5)
+    expect(Array.from(c.centroid('Speaker 1')!)).toEqual(before)
+  })
+
+  it('preserves centroid finiteness, L2 stability, and uncertainty monotonicity across random streams', () => {
+    const vecArb = fc.array(fc.double({ min: -2, max: 2, noNaN: true, noDefaultInfinity: true }), {
+      minLength: 6,
+      maxLength: 6
+    })
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5 }),
+        fc.double({ min: 0.1, max: 0.4, noNaN: true, noDefaultInfinity: true }),
+        fc.double({ min: 0.45, max: 0.85, noNaN: true, noDefaultInfinity: true }),
+        fc.array(vecArb, { minLength: 1, maxLength: 24 }),
+        (maxSpeakers, unknownFloor, threshold, rawStream) => {
+          const c = createSpeakerClusterer({ maxSpeakers, unknownFloor, threshold, alpha: 0.25 })
+          for (const raw of rawStream) {
+            const snapBefore = Array.from({ length: c.size() }, (_, idx) =>
+              Array.from(c.centroid(`Speaker ${idx + 1}`)!)
+            )
+            const emb = Float32Array.from(raw)
+            const res = c.assign(emb)
+            expect(c.size()).toBeLessThanOrEqual(maxSpeakers)
+            expect(Number.isFinite(res.similarity)).toBe(true)
+            if (res.isNew) {
+              expect(res.uncertain).toBe(false)
+              expect(res.similarity).toBe(1)
+            } else if (!res.uncertain) {
+              expect(res.similarity).toBeGreaterThanOrEqual(threshold)
+            } else {
+              expect(c.size()).toBe(maxSpeakers)
+              expect(res.similarity).toBeLessThan(threshold)
+              if (res.similarity < unknownFloor) {
+                expect(res.label).toBe(UNKNOWN_SPEAKER_LABEL)
+              }
+              const snapAfter = Array.from({ length: c.size() }, (_, idx) =>
+                Array.from(c.centroid(`Speaker ${idx + 1}`)!)
+              )
+              expect(snapAfter).toEqual(snapBefore)
+            }
+            for (let k = 1; k <= c.size(); k++) {
+              const cent = c.centroid(`Speaker ${k}`)!
+              for (const val of cent) expect(Number.isFinite(val)).toBe(true)
+            }
+          }
+        }
+      ),
+      { seed: 20261129, numRuns: 300 }
+    )
   })
 })
