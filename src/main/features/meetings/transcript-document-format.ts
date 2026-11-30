@@ -23,15 +23,24 @@ export function stamp(ms: number): string {
 export function opaqueNamePart(): string {
   return randomBytes(6).toString('hex')
 }
+const YAML_LINE_BREAK = /\r\n|[\n\r\u0085\u2028\u2029]/g
+
+export const foldYamlLineBreak = (s: string): string => s.replace(YAML_LINE_BREAK, ' ')
+
 export const cleanTitle = (s: string): string => {
-  // Collapse whitespace, strip control/newline chars, limit length for YAML/frontmatter safety.
-  return (s || '')
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
+  // Collapse whitespace, strip control/newline chars, and cap length at a code-point boundary.
+  const cleaned = (s || '')
+    .replace(/[\r\n\u0085\u2028\u2029\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 100)
+  if (cleaned.length <= 100) return cleaned
+  const end = cleaned.charCodeAt(99)
+  return cleaned.slice(0, end >= 0xd800 && end <= 0xdbff ? 99 : 100)
 }
-export const yamlSafeTitle = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
+export const yamlSafeTitle = (s: string): string => foldYamlLineBreak(s.replace(/\\/g, '\\\\').replace(/"/g, '\\"'))
+
+/** Neutralize line breaks and flow-list brackets inside unquoted YAML flow sequence items (`[a, b]`). */
+export const yamlFlowItem = (s: string): string => yamlSafeTitle(s).replace(/[[\]]/g, ' ')
 
 /** Neutralize any line that would be parsed as a markdown heading (e.g. "## Sneaky heading") inside a
  *  user-authored debrief body. Without this, a heading-shaped line in the user's OWN text is
