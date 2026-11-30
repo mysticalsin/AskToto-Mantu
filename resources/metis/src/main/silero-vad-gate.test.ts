@@ -129,7 +129,7 @@ describe('silero-vad-gate', () => {
 
   it('drops decode on a pure-noise window with 0 segments and zero-pads the final 512-sample chunk', () => {
     const chunkLengths: number[] = []
-    let tailSlice: Float32Array | null = null
+    const lastChunk: { value: Float32Array | null } = { value: null }
     const flushed = vi.fn()
     const reset = vi.fn()
     let vadConfig: unknown
@@ -141,7 +141,7 @@ describe('silero-vad-gate', () => {
       }
       acceptWaveform(chunk: Float32Array) {
         chunkLengths.push(chunk.length)
-        tailSlice = Float32Array.from(chunk)
+        lastChunk.value = Float32Array.from(chunk)
       }
       flush() {
         flushed()
@@ -172,8 +172,9 @@ describe('silero-vad-gate', () => {
     expect(chunkLengths.every((len) => len === SILERO_VAD_WINDOW_SIZE)).toBe(true)
     expect(chunkLengths).toHaveLength(Math.ceil(16_100 / SILERO_VAD_WINDOW_SIZE))
     const remainder = 16_100 % SILERO_VAD_WINDOW_SIZE
-    expect(tailSlice?.subarray(0, remainder).every((v) => v === 0.25)).toBe(true)
-    expect(tailSlice?.subarray(remainder).every((v) => v === 0)).toBe(true)
+    const tail = lastChunk.value as Float32Array
+    expect(tail.subarray(0, remainder).every((v) => v === 0.25)).toBe(true)
+    expect(tail.subarray(remainder).every((v) => v === 0)).toBe(true)
     expect(flushed).toHaveBeenCalledTimes(1)
     expect(reset).toHaveBeenCalledTimes(1)
     expect(bufferSec).toBe(35)
