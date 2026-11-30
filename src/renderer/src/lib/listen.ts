@@ -118,6 +118,7 @@ import { createOnDeviceSwitch, legacyStartRefusal } from './listen-on-device-swi
 import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
 export type { AudioSource, ListenApi } from './listen-api-types'
 import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+import { startWhisperInit } from './listen-worker-guard'
 import { classifyTurn, type TurnTrigger } from './listen-question'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 export {
@@ -1859,13 +1860,11 @@ export function useListen(
             } else {
               // resetFollow: a fresh session must never inherit the previous meeting's converged
               // language-follow state from a warm worker (see whisper.worker.ts's init handler).
-              ensureWorker().postMessage({
-                type: 'init',
-                quality,
-                bundled,
-                language: asrLanguageRef.current,
-                resetFollow: true
-              })
+              const failure = startWhisperInit(ensureWorker, quality, bundled, asrLanguageRef.current)
+              if (failure !== null) {
+                if (captureSessionIsOpen(myEpoch)) failAdmittedCapture(failure)
+                return
+              }
             }
             if (readyRef.current) pump() // warm worker already ready → drain immediately
           }
