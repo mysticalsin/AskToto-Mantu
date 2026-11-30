@@ -26,7 +26,9 @@ export const DEFAULT_EXCLUDED_APPS: readonly string[] = [
 ]
 
 const PRIVATE_WINDOW_RE =
-  /\b(inprivate|incognito|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e)\b/i
+  /\b(inprivate|incognito|you['’]?ve gone incognito|you are in incognito|private browsing|private window|tor browser|navigation priv[ée]e|fen[êe]tre priv[ée]e)\b/i
+
+const PASSWORD_MANAGER_CHROME_RE = /\b(1password|bitwarden|keepassxc|keychain access|lastpass vault|dashlane|proton pass)\b/i
 
 const PASSWORD_ROLE_RE = /\b(axsecuretextfield|password|secret|passcode|pinfield)\b/i
 
@@ -34,6 +36,7 @@ export interface ScreenExclusionInput {
   appId?: string
   appName?: string
   windowTitle?: string
+  ocrLines?: readonly string[]
   privateViewOn?: boolean
   privateWindow?: boolean
   extraExcludedApps?: readonly string[]
@@ -46,6 +49,25 @@ export interface ScreenExclusionVerdict {
 
 function normalizeId(value: string | undefined): string {
   return (value ?? '').trim().toLowerCase()
+}
+
+/**
+ * Inspect top chrome/header OCR lines for private-browsing or password-manager indicators.
+ * Essential on macOS where `watch-frontmost` reports `bundleId` + `localizedName` (e.g. "Google Chrome")
+ * rather than the per-window AX title ("New Tab - Incognito").
+ */
+export function containsPrivateBrowserChrome(lines: readonly string[] | undefined): 'private-window' | 'excluded-app' | null {
+  if (!lines || lines.length === 0) return null
+  let checked = 0
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    checked += 1
+    if (PRIVATE_WINDOW_RE.test(trimmed)) return 'private-window'
+    if (checked <= 6 && PASSWORD_MANAGER_CHROME_RE.test(trimmed)) return 'excluded-app'
+    if (checked >= 12) break
+  }
+  return null
 }
 
 export function isSensitiveScreenTarget(input: ScreenExclusionInput): ScreenExclusionVerdict {
@@ -67,6 +89,8 @@ export function isSensitiveScreenTarget(input: ScreenExclusionInput): ScreenExcl
       return { excluded: true, reason: 'excluded-app' }
     }
   }
+  const ocrReason = containsPrivateBrowserChrome(input.ocrLines)
+  if (ocrReason) return { excluded: true, reason: ocrReason }
   return { excluded: false, reason: null }
 }
 

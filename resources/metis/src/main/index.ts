@@ -536,6 +536,13 @@ function speakerIdProcessingEnabled(): boolean {
 function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
   const settings = setSettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
+  if (settings.privateView) {
+    try {
+      if (app.isReady()) liveScreenIntel().clear()
+    } catch {
+      /* non-fatal during early boot */
+    }
+  }
   if (
     patch &&
     ('asrCorrections' in patch || 'asrEntityBias' in patch) &&
@@ -585,7 +592,7 @@ import { buildPrewarmMessages } from './llm/prewarm'
 import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
 import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
-import { getLiveScreenIntelligence } from './features/screen-intelligence'
+import { getLiveScreenIntelligence, isSensitiveScreenTarget } from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
 import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
@@ -4851,6 +4858,13 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
  *  (MQA-178/MQA-179). */
 function refreshScreenPreprocess(): void {
   screenObservation.reconcile() // Private View and the Screen Recording grant, before the engine re-reads them
+  if (privateViewOn()) {
+    try {
+      liveScreenIntel().clear()
+    } catch {
+      /* non-fatal */
+    }
+  }
   screenPreprocess.refresh()
 }
 
@@ -7363,19 +7377,46 @@ function registerIpc(): void {
       if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
       // A pasted, attached or captured frame is read on device. Pixels never reach a model.
       if (req.mode === 'vision' && req.image) {
+        const frontBefore = screenPreprocess.foreground()
+        const preCheck = isSensitiveScreenTarget({
+          appId: frontBefore?.windowId ?? '',
+          appName: frontBefore?.title ?? '',
+          windowTitle: frontBefore?.title ?? '',
+          privateViewOn: privateViewOn()
+        })
+        if (preCheck.excluded) {
+          req.screenContext = undefined
+          req.image = undefined
+          if (preCheck.reason === 'private-view') liveScreenIntel().clear()
+          return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+        }
         screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
         const rawFreshCtx: unknown = req.screenContext
         const freshText = typeof rawFreshCtx === 'string' ? rawFreshCtx.trim() : ''
         if (freshText && freshText !== NO_SCREEN_TEXT_MESSAGE) {
+          const front = screenPreprocess.foreground()
+          const freshLines = freshText.split('\n')
+          const postCheck = isSensitiveScreenTarget({
+            appId: front?.windowId ?? '',
+            appName: front?.title ?? '',
+            windowTitle: front?.title ?? '',
+            ocrLines: freshLines,
+            privateViewOn: privateViewOn()
+          })
+          if (postCheck.excluded) {
+            req.screenContext = undefined
+            req.image = undefined
+            if (postCheck.reason === 'private-view') liveScreenIntel().clear()
+            return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+          }
           try {
-            const front = screenPreprocess.foreground()
             liveScreenIntel().observe({
               timestamp: Date.now(),
               appId: front?.windowId ?? '',
               appName: front?.title ?? '',
               windowTitle: front?.title ?? '',
               visualHash: `vision-${Date.now().toString(16)}`,
-              ocrLines: freshText.split('\n'),
+              ocrLines: freshLines,
               privateViewOn: privateViewOn()
             })
             const recentChanges = liveScreenIntel()

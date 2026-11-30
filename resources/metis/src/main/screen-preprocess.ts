@@ -542,6 +542,22 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       heldSpeakerScores = read.speakers.slice(0, 16)
       if (heldSpeakerScores.length > 0) noteHeldSpeakers(forWindowId, heldSpeakerScores, at)
       const empty = !(read.text && read.text.trim())
+      const ocrLines = empty ? [] : read.text!.split('\n')
+      const frontNow = watcher?.current()
+      const postReadSensitive = isSensitiveScreenTarget({
+        appId: forWindowId,
+        appName: frontNow?.title ?? '',
+        windowTitle: frontNow?.title ?? '',
+        ocrLines,
+        privateViewOn: deps.privateViewOn(),
+        privateWindow: deps.privateWindow?.(),
+        extraExcludedApps: deps.excludedAppIds?.()
+      })
+      if (postReadSensitive.excluded) {
+        forgetScreen()
+        reader.clear()
+        return undefined
+      }
       const description = empty ? NO_SCREEN_TEXT_MESSAGE : read.text!
       cache = {
         description,
@@ -559,14 +575,13 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       reader.remember({ text: description, capturedAt: at, engine: deps.readScreen ? 'rust' : 'system' })
       stamp(description, frameHash(), forWindowId, at, asPrint(print))
       if (!empty) {
-        const frontNow = watcher?.current()
         deps.onScreenObserved?.({
           timestamp: at,
           appId: forWindowId,
           appName: frontNow?.title ?? '',
           windowTitle: frontNow?.title ?? '',
           visualHash: frameHash().toString(16),
-          ocrLines: description.split('\n'),
+          ocrLines,
           privateViewOn: deps.privateViewOn(),
           privateWindow: deps.privateWindow?.(),
           extraExcludedApps: deps.excludedAppIds?.()

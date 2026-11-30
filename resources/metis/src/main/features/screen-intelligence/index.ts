@@ -14,6 +14,7 @@ import { ScreenEventStore, type ScreenEventStoreOptions, type StoredScreenEvent 
 export {
   isSensitiveScreenTarget,
   isPasswordAccessibilityNode,
+  containsPrivateBrowserChrome,
   DEFAULT_EXCLUDED_APPS
 } from './privacy'
 export {
@@ -104,6 +105,7 @@ export class LiveScreenIntelligence {
       appId: obs.appId,
       appName: obs.appName,
       windowTitle: obs.windowTitle,
+      ocrLines: obs.ocrLines,
       privateViewOn: obs.privateViewOn,
       privateWindow: obs.privateWindow,
       extraExcludedApps: obs.extraExcludedApps

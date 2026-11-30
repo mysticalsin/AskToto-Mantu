@@ -186,6 +186,31 @@ describe('Live Screen Intelligence subsystem', () => {
       })
     }
     expect(engine.store.count()).toBeLessThanOrEqual(15)
+
+    // macOS watch-frontmost only reports bundleId + localizedName ("Google Chrome") without per-window
+    // AX title: OCR top-chrome detection must still block Incognito / InPrivate / Private Browsing!
+    const beforeIncognito = engine.store.count()
+    expect(
+      engine.observe({
+        appId: 'com.google.Chrome',
+        appName: 'Google Chrome',
+        windowTitle: 'Google Chrome',
+        visualHash: 'hash-incognito',
+        ocrLines: ['New Tab', 'Incognito', "You've gone incognito", 'Secret banking page']
+      })
+    ).toBeNull()
+    expect(
+      engine.observe({
+        appId: 'com.apple.Safari',
+        appName: 'Safari',
+        windowTitle: 'Safari',
+        visualHash: 'hash-safari-priv',
+        ocrLines: ['Private Browsing', 'Confidential payroll portal']
+      })
+    ).toBeNull()
+    expect(engine.store.count()).toBe(beforeIncognito)
+    expect(engine.searchHistory('Secret banking')).toHaveLength(0)
+    expect(engine.searchHistory('Confidential payroll')).toHaveLength(0)
     engine.close()
   })
 })
