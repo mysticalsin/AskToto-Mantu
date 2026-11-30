@@ -6,13 +6,13 @@ import { createShortcutFailureAnnouncer, shortcutFailureMessage } from './shortc
 const plain = (a: string): string => a
 const hide = { action: 'hide', accel: 'CommandOrControl+Shift+H' }
 const listen = { action: 'toggle-listen', accel: 'Control+Alt+L' }
-const DESTINATION = 'Identity → Keyboard shortcuts'
+const DESTINATION = 'General → Keyboard shortcuts'
 const ONE =
   'Show / hide shortcut CommandOrControl+Shift+H is used by another app. ' +
-  'Choose a different one in Identity → Keyboard shortcuts.'
+  'Choose a different one in General → Keyboard shortcuts.'
 const MANY =
   'Show / hide shortcut CommandOrControl+Shift+H and 1 more are used by another app. ' +
-  'Choose different ones in Identity → Keyboard shortcuts.'
+  'Choose different ones in General → Keyboard shortcuts.'
 
 function expectIdentity(message: string | null): void {
   expect(message).toContain(DESTINATION)
@@ -66,16 +66,16 @@ describe('shortcutFailureMessage (D10-5)', () => {
     expectIdentity(proto)
   })
 
-  it('names Identity when the action id and accelerator are blank', () => {
+  it('names General when the action id and accelerator are blank', () => {
     expect(shortcutFailureMessage([{ action: '   ', accel: '' }], plain)).toBe(
-      'A shortcut is used by another app. Choose a different one in Identity → Keyboard shortcuts.'
+      'A shortcut is used by another app. Choose a different one in General → Keyboard shortcuts.'
     )
   })
 
   it('skips a hole and a row with no action, and does not print undefined', () => {
     const missingAccel = shortcutFailureMessage([{ action: 'hide' } as never], plain)
     expect(missingAccel).toBe(
-      'Show / hide shortcut is used by another app. Choose a different one in Identity → Keyboard shortcuts.'
+      'Show / hide shortcut is used by another app. Choose a different one in General → Keyboard shortcuts.'
     )
     expect(shortcutFailureMessage([{} as never], plain)).toBeNull()
     const withHole = shortcutFailureMessage([null as never, hide], plain)
@@ -86,7 +86,10 @@ describe('shortcutFailureMessage (D10-5)', () => {
 
   it('keeps the Identity destination for mac glyphs and Windows words', () => {
     const mac = (a: string): string =>
-      a.replace(/CommandOrControl/g, '⌘').replace(/Shift/g, '⇧').replace(/\+/g, '')
+      a
+        .replace(/CommandOrControl/g, '⌘')
+        .replace(/Shift/g, '⇧')
+        .replace(/\+/g, '')
     const win = (a: string): string => a.replace(/CommandOrControl/g, 'Ctrl')
     const macMsg = shortcutFailureMessage([hide], mac)
     const winMsg = shortcutFailureMessage([hide], win)
@@ -96,10 +99,10 @@ describe('shortcutFailureMessage (D10-5)', () => {
     expectIdentity(winMsg)
   })
 
-  it('uses the Identity tab label and the Keyboard shortcuts section title', () => {
+  it('uses the General tab label and the Keyboard shortcuts section title', () => {
     const tabs = readModuleSource(__dirname, '../features/settings/settings-tabs').text
     const root = readModuleSource(__dirname, '../features/settings/SettingsRoot').text
-    expect(tabs).toMatch(/id: 'profile'[\s\S]{0,120}label: 'Identity'/)
+    expect(tabs).toMatch(/id: 'personalize'[\s\S]{0,120}label: 'General'/)
     expect(root).toContain('title="Keyboard shortcuts"')
     expectIdentity(shortcutFailureMessage([hide], plain))
   })
@@ -126,7 +129,7 @@ describe('shortcutFailureMessage (D10-5)', () => {
     many[0] = hide
     const msg = shortcutFailureMessage(many, plain)
     expect(msg).toContain('and 11 more')
-    expect(msg).toContain('Identity')
+    expect(msg).toContain('General')
     expect(msg).toContain('Keyboard shortcuts')
     expect(msg ?? '').not.toMatch(/Settings\s*→\s*Shortcuts/)
   })

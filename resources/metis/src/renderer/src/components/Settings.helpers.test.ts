@@ -123,7 +123,10 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   // TABS). Both task-manager connectors and the resilience card shipped that way.
   it('MQA-131: finds every Brain connection by its card name, and not the retired ones', () => {
     for (const title of ['Polo Pre-Sales', 'Odoo', 'HubSpot', 'Spotlight Ref']) {
-      expect(searchSettingsTabs(title).map((m) => m.id), `search "${title}"`).toContain('intelligence')
+      expect(
+        searchSettingsTabs(title).map((m) => m.id),
+        `search "${title}"`
+      ).toContain('ai')
     }
     expect(searchSettingsTabs('Plane')).toEqual([])
     expect(searchSettingsTabs('ClickUp')).toEqual([])
@@ -131,13 +134,13 @@ describe('searchSettingsTabs — settings search must find real section titles, 
 
   it('Wave 5: Speech / Brain labels and consolidation search; routing mode is no longer a setting', () => {
     expect(searchSettingsTabs('Speech').map((m) => m.id)).toContain('audio')
-    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('intelligence')
+    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('ai')
     expect(searchSettingsTabs('routing mode').map((m) => m.id)).not.toContain('ai')
-    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('intelligence')
-    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('intelligence')
+    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('ai')
   })
 
-  it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {
+  it('V06: Voice actions is found on the Speech & Meetings tab by its title and by the words people use for it', () => {
     for (const query of ['Voice actions', 'speech to text', 'hold to talk', 'talk shortcut', 'dictation']) {
       expect(
         searchSettingsTabs(query).map((m) => m.id),
@@ -146,7 +149,7 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     }
   })
 
-  it('MQA-131: finds "Backups & limits" on the AI tab', () => {
+  it('MQA-131: finds "Backups & limits" on the AI & Connections tab', () => {
     expect(searchSettingsTabs('Backups & limits').map((m) => m.id)).toContain('ai')
     expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).not.toContain('ai')
   })
@@ -155,11 +158,11 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     expect(searchSettingsTabs('NVIDIA').map((m) => m.id)).toContain('ai')
   })
 
-  it('finds the Identity tab by member pass, serial, and license', () => {
-    expect(searchSettingsTabs('Identity').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('member pass').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('serial').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('About you').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('License').map((m) => m.id)).toContain('profile')
+  it('finds General (formerly Identity) by member pass, serial, and license', () => {
+    expect(searchSettingsTabs('Identity').map((m) => m.id)).toContain('personalize')
+    expect(searchSettingsTabs('member pass').map((m) => m.id)).toContain('personalize')
+    expect(searchSettingsTabs('serial').map((m) => m.id)).toContain('personalize')
+    expect(searchSettingsTabs('About you').map((m) => m.id)).toContain('personalize')
+    expect(searchSettingsTabs('License').map((m) => m.id)).toContain('personalize')
   })
 })

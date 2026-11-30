@@ -58,7 +58,7 @@ const stub = (): unknown =>
 beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
 afterEach(() => vi.unstubAllGlobals())
 
-const TABS: Tab[] = ['personalize', 'ai', 'audio', 'meetings', 'intelligence', 'coach', 'privacy', 'profile', 'about']
+const TABS: Tab[] = ['personalize', 'ai', 'audio', 'privacy', 'about']
 
 const TAB_SUBTITLES = [
   'How Métis looks, and what each mode says',
@@ -78,10 +78,10 @@ describe('Settings shell', () => {
     for (const line of TAB_SUBTITLES) expect(html).not.toContain(line)
   })
 
-  it('a saved calendar pane reopens on Meetings', () => {
+  it('a saved calendar pane reopens on Speech & Meetings', () => {
     vi.stubGlobal('localStorage', { getItem: () => 'calendar', setItem: () => undefined })
     const html = render(undefined)
-    expect(html).toMatch(/id="settings-tab-meetings"[^>]*aria-selected="true"/)
+    expect(html).toMatch(/id="settings-tab-audio"[^>]*aria-selected="true"/)
     expect(html).not.toContain('settings-tab-calendar')
     expect(html).toContain('Microsoft / Outlook')
   })
@@ -100,23 +100,21 @@ describe('Settings shell', () => {
   })
 })
 
-describe('Coach tab', () => {
+describe('Coach section in Speech & Meetings', () => {
   it('holds the live coach card, off until the owner turns it on', () => {
     const html = render('coach')
-    expect(html).toMatch(/id="settings-tab-coach"[^>]*aria-selected="true"/)
+    expect(html).toMatch(/id="settings-tab-audio"[^>]*aria-selected="true"/)
     expect(html).toContain('Live coach')
     expect(html).toContain('How often')
-    expect(html).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
-  })
-
-  it('moved the live coach card out of the Speech tab', () => {
-    expect(render('audio')).not.toContain('How often')
+    const coachHtml = html.slice(html.indexOf('Live coach'))
+    expect(coachHtml).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
   })
 })
 
 describe('Modes', () => {
   const html = render('personalize')
-  const buttons = html
+  const modesHtml = html.slice(html.indexOf('Modes'), html.indexOf('Appearance'))
+  const buttons = modesHtml
     .split('<button')
     .filter((b) => b.includes('aria-pressed'))
     .map((b) => b.slice(0, b.indexOf('</button>')))

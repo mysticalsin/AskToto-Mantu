@@ -5,24 +5,25 @@ import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { ShortcutFailureToast } from './ShortcutFailureToast'
 
-const OPEN = 'Open Identity → Keyboard shortcuts'
+const OPEN = 'Open General → Keyboard shortcuts'
 const MESSAGE =
   'Show / hide shortcut Ctrl+Shift+H is used by another app. ' +
-  'Choose a different one in Identity → Keyboard shortcuts.'
+  'Choose a different one in General → Keyboard shortcuts.'
 
 function buttonTexts(html: string): string[] {
   return [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map((match) => {
     const attrs = match[1] ?? ''
-    const inner = (match[2] ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+    const inner = (match[2] ?? '')
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
     const labelled = /aria-label="([^"]*)"/.exec(attrs)
     return inner.length > 0 ? inner : (labelled?.[1] ?? '')
   })
 }
 
 function toastHtml(message: string | null): string {
-  return renderToStaticMarkup(
-    <ShortcutFailureToast message={message} onOpenShortcuts={vi.fn()} onDismiss={vi.fn()} />
-  )
+  return renderToStaticMarkup(<ShortcutFailureToast message={message} onOpenShortcuts={vi.fn()} onDismiss={vi.fn()} />)
 }
 
 describe('ShortcutFailureToast (D10-5)', () => {
@@ -76,13 +77,13 @@ describe('ShortcutFailureToast (D10-5)', () => {
     expect(text).toMatch(/shortcutToast\.message/)
   })
 
-  it('names the destination in source, and the click still opens the Identity tab', () => {
+  it('names the destination in source, and the click opens the General tab', () => {
     const toast = readModuleSource(__dirname, './ShortcutFailureToast').text
-    const app = readModuleSource(__dirname, '../App').text
+    const bar = readModuleSource(__dirname, '../features/bar/BarContainer').text
     expect(toast).not.toContain('Open Shortcuts')
     expect(toast).not.toContain('Settings → Shortcuts')
     expect(toast).toContain('SHORTCUT_FAILURE_DESTINATION')
     expect(toast).toMatch(/onOpenShortcuts\(\)\s*\n\s*onDismiss\(\)/)
-    expect(app).toMatch(/onOpenShortcuts=\{\(\) => openSettings\('profile'\)\}/)
+    expect(bar).toMatch(/onOpenShortcuts=\{\(\) => openSettings\('personalize'\)\}/)
   })
 })

@@ -70,18 +70,18 @@ describe('Modes prompt field', () => {
 })
 
 describe('Quit and Sign out', () => {
-  it('renders Quit and Sign out only on Identity', { timeout: 60_000 }, () => {
+  it('renders Quit and Sign out only on General', { timeout: 60_000 }, () => {
     const speech = renderTab('audio')
-    const identity = renderTab('profile')
+    const general = renderTab('personalize')
     const speechBody = speech.slice(0, speech.indexOf('<footer'))
-    const identityBody = identity.slice(0, identity.indexOf('<footer'))
+    const generalBody = general.slice(0, general.indexOf('<footer'))
     expect(speechBody).not.toContain('Sign out of Métis')
     expect(speechBody).not.toMatch(/>\s*Quit\s*</)
     expect(speech).not.toContain('Sign out of Métis')
     expect(speech).not.toMatch(/>\s*Quit\s*</)
-    expect(identityBody).toContain('Sign out of Métis')
-    expect(identityBody).toMatch(/>\s*Quit\s*</)
-    const others: Tab[] = ['personalize', 'ai', 'meetings', 'intelligence', 'coach', 'privacy', 'about']
+    expect(generalBody).toContain('Sign out of Métis')
+    expect(generalBody).toMatch(/>\s*Quit\s*</)
+    const others: Tab[] = ['ai', 'audio', 'privacy', 'about']
     for (const tab of others) {
       const html = renderTab(tab)
       expect(html, tab).not.toContain('Sign out of Métis')
@@ -102,7 +102,7 @@ describe('settings copy that should leave the tabs', () => {
 
   it('finds the renamed CLI section and the merged Connections section from search', () => {
     expect(searchSettingsTabs('AI from your CLI').map((tab) => tab.id)).toContain('ai')
-    expect(searchSettingsTabs('Connections').map((tab) => tab.id)).toContain('intelligence')
+    expect(searchSettingsTabs('Connections').map((tab) => tab.id)).toContain('ai')
   })
 })
 

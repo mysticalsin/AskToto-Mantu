@@ -2,14 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../../../test-helpers/module-source'
 import { TABS } from '../settings-tabs'
 
-describe('Dust stays on the AI tab', () => {
-  it('is searchable on AI, and Brain search no longer names Dust, Plane or ClickUp', () => {
-    const brain = TABS.find((tab) => tab.id === 'intelligence')
+describe('Dust and Brain connections live under AI & Connections', () => {
+  it('is searchable on AI & Connections without naming retired Plane or ClickUp', () => {
     const ai = TABS.find((tab) => tab.id === 'ai')
-    expect(brain?.keywords).not.toContain('dust')
-    expect(brain?.keywords).toEqual(expect.arrayContaining(['connections', 'polo pre-sales', 'odoo', 'hubspot']))
-    expect(brain?.keywords).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
-    expect(ai?.keywords).toContain('dust')
+    expect(ai?.keywords).toEqual(expect.arrayContaining(['dust', 'connections', 'polo pre-sales', 'odoo', 'hubspot']))
+    expect(ai?.keywords).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
   })
 
   it('does not mount the Dust row on Brain, and Settings still passes the key clearer', () => {

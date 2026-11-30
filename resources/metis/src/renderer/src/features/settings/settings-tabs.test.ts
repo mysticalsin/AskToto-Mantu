@@ -2,56 +2,51 @@ import { describe, expect, it } from 'vitest'
 import { TABS, resolveSettingsTab, searchSettingsTabs } from './settings-tabs'
 
 describe('Settings tabs', () => {
-  it('tab order puts Coach right after Brain', () => {
-    expect(TABS.map((t) => t.label)).toEqual([
-      'Modes & Display',
-      'AI',
-      'Speech',
-      'Meetings',
-      'Brain',
-      'Coach',
-      'Privacy',
-      'Identity',
-      'About'
-    ])
+  it('regroups Settings into 5 clean tabs in order', () => {
+    expect(TABS.map((t) => t.label)).toEqual(['General', 'AI & Connections', 'Speech & Meetings', 'Privacy', 'About'])
+    expect(TABS.map((t) => t.id)).toEqual(['personalize', 'ai', 'audio', 'privacy', 'about'])
   })
 
-  it('there is one Meetings tab and no Calendar tab', () => {
-    expect(TABS.filter((t) => t.label === 'Calendar')).toHaveLength(0)
-    expect(TABS.filter((t) => t.label === 'Meetings')).toHaveLength(1)
-  })
-
-  it('an old calendar link opens Meetings', () => {
-    expect(resolveSettingsTab('calendar')).toBe('meetings')
-    expect(resolveSettingsTab('coach')).toBe('coach')
+  it('maps legacy tab ids to their merged 5-tab homes and drops unknown ids', () => {
+    expect(resolveSettingsTab('calendar')).toBe('audio')
+    expect(resolveSettingsTab('meetings')).toBe('audio')
+    expect(resolveSettingsTab('coach')).toBe('audio')
+    expect(resolveSettingsTab('intelligence')).toBe('ai')
+    expect(resolveSettingsTab('profile')).toBe('personalize')
+    expect(resolveSettingsTab('personalize')).toBe('personalize')
+    expect(resolveSettingsTab('ai')).toBe('ai')
+    expect(resolveSettingsTab('audio')).toBe('audio')
+    expect(resolveSettingsTab('privacy')).toBe('privacy')
+    expect(resolveSettingsTab('about')).toBe('about')
     expect(resolveSettingsTab('nope')).toBeNull()
     expect(resolveSettingsTab(null)).toBeNull()
     expect(resolveSettingsTab(undefined)).toBeNull()
   })
 
-  it('calendar search terms land on Meetings', () => {
-    for (const term of ['outlook', 'microsoft', "today's agenda", 'calendar', 'notifications']) {
-      expect(searchSettingsTabs(term)[0]?.id, term).toBe('meetings')
+  it('calendar and meetings search terms land on Speech & Meetings', () => {
+    for (const term of ['outlook', "today's agenda", 'calendar', 'notifications']) {
+      expect(searchSettingsTabs(term)[0]?.id, term).toBe('audio')
     }
+    expect(searchSettingsTabs('microsoft').map((t) => t.id)).toContain('audio')
   })
 
-  it('coach search terms land on Coach', () => {
+  it('coach search terms land on Speech & Meetings', () => {
     for (const term of ['coach', 'live tips', 'right edge', 'talk share']) {
       expect(
         searchSettingsTabs(term).map((t) => t.id),
         term
-      ).toContain('coach')
+      ).toContain('audio')
     }
   })
 
-  it('microsoft account search opens Identity, the Settings account surface', () => {
-    expect(searchSettingsTabs('microsoft account').map((t) => t.id)).toEqual(['profile'])
-    expect(searchSettingsTabs('Account').map((t) => t.id)).toContain('profile')
+  it('microsoft account search opens General, where account and identity live', () => {
+    expect(searchSettingsTabs('microsoft account').map((t) => t.id)).toEqual(['personalize'])
+    expect(searchSettingsTabs('Account').map((t) => t.id)).toContain('personalize')
   })
 
-  it('finds the AI account card without taking the Meetings microsoft search', () => {
+  it('finds AI & Connections for your account and Speech & Meetings for microsoft calendar', () => {
     expect(searchSettingsTabs('your account').map((t) => t.id)).toContain('ai')
-    expect(searchSettingsTabs('microsoft')[0]?.id).toBe('meetings')
+    expect(searchSettingsTabs('microsoft').map((t) => t.id)).toContain('audio')
   })
 
   it('does not offer a removed Other providers search', () => {
