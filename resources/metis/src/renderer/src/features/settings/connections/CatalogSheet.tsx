@@ -99,9 +99,7 @@ function otherDraft(
 
 function toolLine(server: CustomMcpView | null): string {
   if (!server || !Array.isArray(server.tools)) return ''
-  const names = server.tools
-    .map((tool) => tool.name.replace(UNSAFE, '').slice(0, 64))
-    .filter((name) => name.length > 0)
+  const names = server.tools.map((tool) => tool.name.replace(UNSAFE, '').slice(0, 64)).filter((name) => name.length > 0)
   return names.join(', ')
 }
 
@@ -137,8 +135,8 @@ export function CatalogSheet({
   const nextFlight = useRef(0)
   // Tickets only climb, so a refused Ask write cannot clear a newer choice.
   const askSeq = useRef(0)
-  // Value on screen. A refusal restores the value from before that click.
-  const askOnRef = useRef(false)
+  // Last accepted Ask value. A refusal restores this value, never an unconfirmed click.
+  const askAccepted = useRef(false)
   const [pickedId, setPickedId] = useState<string | null>(null)
   const [form, setForm] = useState<CatalogAuthForm>(EMPTY_FORM)
   const [url, setUrl] = useState('')
@@ -168,7 +166,7 @@ export function CatalogSheet({
   // Back, Close, and a new Connect drop an in-flight Ask choice so it cannot restore onto the next connection.
   const retireAsk = (): void => {
     askSeq.current += 1
-    askOnRef.current = false
+    askAccepted.current = false
     setAskOn(false)
   }
 
@@ -472,7 +470,7 @@ export function CatalogSheet({
                   ariaLabel="Ask"
                   on={askOn}
                   disabled={names.length === 0}
-                  onChange={(on) => writeAsk(flow.serverId, names, on, setAskOn, askOnRef, askSeq)}
+                  onChange={(on) => writeAsk(flow.serverId, names, on, setAskOn, askAccepted, askSeq)}
                 />
               </span>
               <span className="flex items-center gap-2">
@@ -525,19 +523,16 @@ function writeAsk(
   names: readonly string[],
   on: boolean,
   setOn: (next: boolean) => void,
-  shown: { current: boolean },
+  accepted: { current: boolean },
   tickets: { current: number }
 ): void {
   if (!id) return
   const ticket = ++tickets.current
-  const previous = shown.current
-  shown.current = on
   setOn(on)
   const tools = on ? [...names] : []
   const revert = (): void => {
     if (ticket !== tickets.current) return
-    shown.current = previous
-    setOn(previous)
+    setOn(accepted.current)
   }
   const hub = customHub()
   const write = hub.setResearchTools
@@ -548,7 +543,11 @@ function writeAsk(
   void Promise.resolve()
     .then(() => write.call(hub, id, tools))
     .then((result) => {
-      if (researchRefused(result)) revert()
+      if (researchRefused(result)) {
+        revert()
+        return
+      }
+      if (ticket === tickets.current) accepted.current = on
     })
     .catch(() => revert())
 }
@@ -626,9 +625,7 @@ function builtinBody(
         title="Polo Pre-Sales · your CRM"
         desc="Sends: meeting recaps. Nothing sends itself."
         endpointPlaceholder="http://localhost:4001/mcp"
-        apiKeyHint={
-          'Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)'
-        }
+        apiKeyHint={'Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)'}
       />
     )
   }
