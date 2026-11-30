@@ -17,6 +17,7 @@ import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 import { CloudSpeechSection } from './CloudSpeechSection'
+import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
 import { VoiceActionsSection } from './VoiceActionsSection'
 import { DictationSection } from './DictationSection'
@@ -402,7 +403,10 @@ export function AudioTab({
           disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
         />
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
-          <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
+          <>
+            <SpeechSlotControl settings={settings} patch={patch} />
+            <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
+          </>
         )}
         <CloudSpeechSection settings={settings} patch={patch} />
         {(() => {

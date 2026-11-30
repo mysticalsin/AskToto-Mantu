@@ -30,6 +30,7 @@ import { createOnDeviceSwitch } from './listen-on-device-switch'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
+import { retireBrokerForLocalDecode } from './broker-uncovered-audio'
 import { clearCloudHold, dropHeldCloudAudio } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 type Speaker = 'them' | 'you'
@@ -411,8 +412,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
           engineRef.current = 'parakeet' // queued windows now wait for the engine; nothing is pushed to the cloud
           dropHeldCloudAudio(queue.current, themDegradedRef)
           setReadyNow(false)
-          void controller?.cancel()
-          controller?.dispose()
+          retireBrokerForLocalDecode(controller, captureId, sessionStartedAtRef.current, queue.current)
           cloudSttUnsubRef.current?.()
           cloudSttUnsubRef.current = null
           if (!controller) void window.toto.cloudSttStop({ force: true, captureId }).catch(() => {})

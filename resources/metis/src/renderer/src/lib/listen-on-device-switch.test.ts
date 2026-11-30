@@ -38,11 +38,16 @@ describe('readFallbackFacts', () => {
     expect(facts).toEqual({ backupReady: false, backup: { state: 'downloading', pct: 42 }, localSpeechPack: null })
   })
 
-  it('treats a package without a backup, a bridge that cannot answer and a failed read as no usable backup', async () => {
+  it(
+    'treats a package without a backup, a bridge that cannot answer and a failed read as no usable backup',
+    async () => {
     expect(await readFallbackFacts(undefined)).toEqual(NO_BACKUP_FACTS)
     expect(await readFallbackFacts({})).toEqual(NO_BACKUP_FACTS)
     expect(await readFallbackFacts({ speechPackState: async () => ({}) })).toEqual(NO_BACKUP_FACTS)
-    expect(await readFallbackFacts({ speechPackState: async () => backup('not-applicable') })).toEqual(NO_BACKUP_FACTS)
+    expect(await readFallbackFacts({ speechPackState: async () => backup('not-applicable') })).toEqual({
+      ...NO_BACKUP_FACTS,
+      residentModel: true
+    })
     await expect(
       readFallbackFacts({
         speechPackState: async () => {
@@ -153,7 +158,9 @@ describe('planOnDeviceStart', () => {
     expect(leanStartMessage('TRANSPORT', plan.facts)).toMatch(/still downloading \(42%\)/)
   })
 
-  it('never starts on-device for a consent or policy refusal, under CLOUD_ONLY, or on a full package', async () => {
+  it(
+    'never starts on-device for a consent or policy refusal, under CLOUD_ONLY, or when the pack cannot be read',
+    async () => {
     expect(
       (await planOnDeviceStart({ refusal: 'CONSENT', enterpriseLive: undefined, bridge: bridge(READY) })).code
     ).toBeNull()
@@ -165,6 +172,55 @@ describe('planOnDeviceStart', () => {
     ).toBeNull()
     expect(
       (await planOnDeviceStart({ refusal: 'TRANSPORT', enterpriseLive: undefined, bridge: undefined })).code
+    ).toBeNull()
+  })
+
+  it(
+    'a bundled package continues on device after a network or sign-in failure, and still stops for consent',
+    async () => {
+    const bundled = backup('not-applicable')
+    expect(
+      (await planOnDeviceStart({ refusal: 'TRANSPORT', enterpriseLive: undefined, bridge: bridge(bundled) })).code
+    ).toBe('TRANSPORT')
+    expect(
+      (await planOnDeviceStart({ refusal: 'AUTH', enterpriseLive: undefined, bridge: bridge(bundled) })).code
+    ).toBe('AUTH')
+    expect(
+      (await planOnDeviceStart({ refusal: 'CONSENT', enterpriseLive: undefined, bridge: bridge(bundled) })).code
+    ).toBeNull()
+    expect(
+      (await planOnDeviceStart({ refusal: 'AUTH', enterpriseLive: cloudOnly, bridge: bridge(bundled) })).code
+    ).toBeNull()
+  })
+
+  it('continues on device when a development package omits backup', async () => {
+    const bridge = {
+      speechPackState: async () => ({
+        packageProfile: { profile: 'development' as const, status: 'verified' as const }
+      }),
+      getSettings: async () => ({ localSpeechPack: 'offered' as const })
+    }
+    const facts = await readFallbackFacts(bridge)
+    expect(facts.residentModel).toBe(true)
+    expect(facts.localSpeechPack).toBe('offered')
+    expect((await planOnDeviceStart({ refusal: 'TRANSPORT', enterpriseLive: undefined, bridge })).code).toBe(
+      'TRANSPORT'
+    )
+  })
+
+  it('a bundled package does not continue when the admin blocked the on-device pack', async () => {
+    const bridgeWithBlock = {
+      speechPackState: async () => backup('not-applicable'),
+      getSettings: async () => ({ localSpeechPack: 'blocked' as const })
+    }
+    const facts = await readFallbackFacts(bridgeWithBlock)
+    expect(facts.residentModel).toBe(true)
+    expect(facts.localSpeechPack).toBe('blocked')
+    expect(onDeviceFallbackAllowed({ code: 'TRANSPORT', phase: 'start', enterpriseLive: undefined, facts })).toBe(
+      false
+    )
+    expect(
+      (await planOnDeviceStart({ refusal: 'TRANSPORT', enterpriseLive: undefined, bridge: bridgeWithBlock })).code
     ).toBeNull()
   })
 })
@@ -238,7 +294,9 @@ describe('createOnDeviceSwitch', () => {
   beforeEach(() => liveSpeechRoute.clear())
   afterEach(() => liveSpeechRoute.clear())
 
-  it('switches once, in order, for a transport failure mid-meeting, and records the route without a transcript line', async () => {
+  it(
+    'switches once, in order, for a transport failure mid-meeting, and records the route without a transcript line',
+    async () => {
     const fake = fakeHost()
     const sw = createOnDeviceSwitch(fake.host)
     sw.begin()
@@ -301,7 +359,9 @@ describe('createOnDeviceSwitch', () => {
     expect(sw.claimed(3)).toBe(false)
   })
 
-  it('hands a start failure back with lean copy while the backup is still downloading, and never starts Parakeet', async () => {
+  it(
+    'hands a start failure back with lean copy while the backup is still downloading, and never starts Parakeet',
+    async () => {
     const fake = fakeHost({}, backup('downloading', 42, 100))
     const sw = createOnDeviceSwitch(fake.host)
     sw.begin()
@@ -327,13 +387,42 @@ describe('createOnDeviceSwitch', () => {
     expect(otherwise).toHaveBeenCalledExactlyOnceWith(null)
   })
 
-  it('keeps today’s failure path, synchronously, on a package that bundles Parakeet', async () => {
+  it('keeps today’s failure path, synchronously, when the pack cannot be read', async () => {
     const fake = fakeHost({ bridge: () => ({}) })
     const sw = createOnDeviceSwitch(fake.host)
     sw.begin()
     const otherwise = vi.fn()
     sw.attempt('TRANSPORT', 1, otherwise)
     expect(otherwise).toHaveBeenCalledExactlyOnceWith(null)
+    expect(fake.calls).toEqual([])
+  })
+
+  it.each(['TRANSPORT', 'AUTH'] as const)(
+    'a bundled Parakeet package continues on device after %s and does not drop the capture',
+    async (code) => {
+      const fake = fakeHost({}, backup('not-applicable'))
+      const sw = createOnDeviceSwitch(fake.host)
+      sw.begin()
+      await settle()
+      const otherwise = vi.fn()
+      sw.attempt(code, 4, otherwise)
+      await settle()
+      expect(otherwise).not.toHaveBeenCalled()
+      expect(fake.calls).toEqual(['retire', `announce:${ON_DEVICE_FALLBACK_NOTE}`, 'restart', 'load', 'ready'])
+      expect(fake.calls.some((call) => call.startsWith('fail:'))).toBe(false)
+      expect(fake.reports).toEqual([{ startedAt: 1_700_000_000_000, phase: 'start', code, fromMs: 60_000 }])
+    }
+  )
+
+  it('a bundled model still stops under CLOUD_ONLY', async () => {
+    const fake = fakeHost({ profile: () => cloudOnly }, backup('not-applicable'))
+    const sw = createOnDeviceSwitch(fake.host)
+    sw.begin()
+    await settle()
+    const otherwise = vi.fn()
+    sw.attempt('AUTH', 4, otherwise)
+    await settle()
+    expect(otherwise).toHaveBeenCalledOnce()
     expect(fake.calls).toEqual([])
   })
 
@@ -393,7 +482,9 @@ describe('createOnDeviceSwitch', () => {
     expect(fake.reports).toEqual([])
   })
 
-  it('stops the meeting honestly when Parakeet is unavailable, and is silent when the capture ended while it loaded', async () => {
+  it(
+    'stops the meeting honestly when Parakeet is unavailable, and is silent when the capture ended while it loaded',
+    async () => {
     const unavailable = fakeHost({ loadParakeet: async () => 'unavailable' })
     const a = createOnDeviceSwitch(unavailable.host)
     a.begin()
