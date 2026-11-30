@@ -42,13 +42,13 @@ hand. Where docs and code disagreed, the spec follows the code and lists the gap
 | Area | Spec | Covers |
 |---|---|---|
 | Overlay | [`overlay/spec.md`](overlay/spec.md) | Window chrome (hide / island / bar), hotkeys, content protection, recording indicator, tray |
-| Onboarding | [`onboarding/spec.md`](onboarding/spec.md) | First run, permissions, provider setup, walkthrough |
+| Onboarding | [`onboarding/spec.md`](onboarding/spec.md) | First run, permissions, provider setup |
 | Ask | [`ask/spec.md`](ask/spec.md) | Ask, Capture, Fact-check, providers and routing, modes, answer styles |
 | Connectors | [`connectors/spec.md`](connectors/spec.md) | MCP, custom MCP, Outlook, grants |
 | Listen | [`listen/spec.md`](listen/spec.md) | Audio capture, on-device and cloud ASR, live transcript and suggestions, dictation, translation |
 | Meetings | [`meetings/spec.md`](meetings/spec.md) | Meeting records, recap, history, import, export, calendar |
 | Brain | [`brain/spec.md`](brain/spec.md) | Knowledge extraction, recall, graph, memory, Intelligence dashboard, data rights |
-| Computer | [`computer/spec.md`](computer/spec.md) | Computer control, tasks, screen observation and OCR |
+| Computer | [`computer/spec.md`](computer/spec.md) | Tasks and screen OCR; computer control removed |
 | Platform | [`platform/spec.md`](platform/spec.md) | Settings, encryption, SSO, license, updates, lifecycle, egress, packaging |
 | Services | [`services/spec.md`](services/spec.md) | Operator, Cloudflare proxy, license server, meeting bot |
 

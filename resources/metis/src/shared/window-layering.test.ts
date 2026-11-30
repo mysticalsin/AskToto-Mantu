@@ -57,12 +57,4 @@ describe('window layering and capture matrix (R038)', () => {
     expect(confirm.alwaysOnTop).toBe('screen-saver')
     expect(confirm.contentProtection).toBe('follows-setting')
   })
-
-  it('the annotation window is always content-protected, click-through at the top level, and hosts screen marks', () => {
-    const annotation = windowPolicy('annotation')
-    expect(annotation.contentProtection).toBe('always')
-    expect(annotation.appearsInCaptureWhenUnprotected).toBe(false)
-    expect(annotation.alwaysOnTop).toBe('screen-saver')
-    expect(surfacePolicy('screen-marks').id).toBe('annotation')
-  })
 })

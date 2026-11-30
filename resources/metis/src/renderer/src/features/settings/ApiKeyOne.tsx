@@ -11,21 +11,21 @@ import { CustomEndpointField } from './CustomEndpointField'
 import { pickReadyProvider } from './provider-readiness'
 
 const MARK: Partial<Record<ProviderId, string>> = {
-  anthropic: '#c96442',
-  openai: '#0e8c6b',
-  nvidia: '#5c8f00',
-  deepseek: '#3d55d6',
-  qwen: '#4e49c4',
-  minimax: '#c43b5c',
-  kimi: '#4a4a4a',
-  openrouter: '#3d6fd6',
-  groq: '#c2412d',
-  mistral: '#c4841d',
-  grok: '#5c5c5c',
-  dust: '#7a45b8',
-  gemini: '#2f4fa8',
-  cloudflare: '#c45e12',
-  custom: '#5c6570'
+  anthropic: 'var(--color-provider-anthropic)',
+  openai: 'var(--color-provider-openai)',
+  nvidia: 'var(--color-provider-nvidia)',
+  deepseek: 'var(--color-provider-deepseek)',
+  qwen: 'var(--color-provider-qwen)',
+  minimax: 'var(--color-provider-minimax)',
+  kimi: 'var(--color-provider-kimi)',
+  openrouter: 'var(--color-provider-openrouter)',
+  groq: 'var(--color-provider-groq)',
+  mistral: 'var(--color-provider-mistral)',
+  grok: 'var(--color-provider-grok)',
+  dust: 'var(--color-provider-dust)',
+  gemini: 'var(--color-provider-gemini)',
+  cloudflare: 'var(--color-provider-cloudflare)',
+  custom: 'var(--color-provider-custom)'
 }
 
 type Phase =
@@ -508,9 +508,7 @@ export function ApiKeyOne({
       )}
       {storage.detail ? (
         <details className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <summary
-            className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--cl-primary)]"
-          >
+          <summary className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--cl-primary)]">
             Learn more
           </summary>
           <p className="m-0 mt-1 max-w-[42rem] leading-relaxed">{storage.detail}</p>

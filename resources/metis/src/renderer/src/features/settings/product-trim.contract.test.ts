@@ -100,10 +100,10 @@ describe('Desk Tap Control is not mounted', () => {
 })
 
 describe('the task browser is not registered from Settings', () => {
-  it('stops handing Settings a task-browser IPC runtime', () => {
+  it('the command confirmation runtime does not mention a task browser', () => {
     const runtime = readModuleSource(__dirname, '../../../../main/voice/command-confirm-runtime').text
-    expect(runtime).toMatch(/releaseAllTaskBrowserWindows\(\)/)
-    expect(runtime).not.toMatch(/taskBrowser:/)
+    expect(runtime).not.toMatch(/task-browser/)
+    expect(runtime).not.toMatch(/taskBrowser/)
   })
 })
 

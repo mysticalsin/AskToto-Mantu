@@ -8,7 +8,7 @@ import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewMarks } from './ReviewMarks'
 import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
-import { SpeakerNameChoices } from '../SpeakerNameChoices'
+import { SpeakerNameChoices, useStableSpeakerChoices } from '../SpeakerNameChoices'
 import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
@@ -83,6 +83,7 @@ export function TranscriptDisclosure({
   onCopy,
   divider = null
 }: TranscriptProps & { divider?: { index: number; at: number } | null }): JSX.Element {
+  const choiceLabels = useStableSpeakerChoices(speechLines)
   if (!open) {
     return (
       // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
@@ -99,7 +100,6 @@ export function TranscriptDisclosure({
       </button>
     )
   }
-  const choiceLabels = speechLines.map((line) => line.name ?? '')
   return (
     <section>
       <div className="mb-1.5 flex items-center justify-between">
@@ -153,7 +153,9 @@ export function TranscriptDisclosure({
                       </span>
                     ) : null}
                   </span>
-                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{transcriptDisplayText(l)}</span>
+                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">
+                    {transcriptDisplayText(l)}
+                  </span>
                 </div>
               </Fragment>
             ))}

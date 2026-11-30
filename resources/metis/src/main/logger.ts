@@ -527,8 +527,6 @@ export type AuditEvent =
   | 'meeting.record'
   // V03: one voice action decision and its outcome (action id, class, source, status; never a title, query or words).
   | 'voice.action'
-  // G44: one walkthrough event (started, planned, advanced, paused, completed, abandoned; step number and enum reason only, never the goal, an instruction or screen text).
-  | 'walkthrough.event'
   | 'task.recovered'
   | 'task.effect_uncertain'
   | 'task.dispatch_denied'
@@ -537,13 +535,6 @@ export type AuditEvent =
   // G40: the separate decision before Métis takes foreground control, and Escape giving it back. Action id and closed enums only.
   | 'task.focus_requested'
   | 'task.escape_release'
-  // G38: a computer-control snapshot or act (closed words: outcome, reason, action, evidence, an element count; never a label, a value, a token, an app or a window).
-  | 'computer.snapshot'
-  | 'computer.act'
-  // G39: the helper supervisor held a call (backoff or restart budget spent) or reconciled an uncertain act (closed words only).
-  | 'computer.supervisor'
-  // G42: one line per action-loop run (closed words: status, stop reason, step count).
-  | 'computer.loop'
   // Metadata-only: the global voice hold chord watcher (V01). A kind and an event type, never a key or text.
   | 'voice.chord'
   // CAP-30: custom MCP. Closed words, ids, sizes and a duration only (src/main/features/custom-mcp/audit.ts); never

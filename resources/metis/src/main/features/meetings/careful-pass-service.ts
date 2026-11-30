@@ -50,6 +50,8 @@ export interface CarefulPassServiceDeps {
   yieldToUi?(): Promise<void>
   /** Counts and enums only. */
   onEvent?(event: CarefulPassEvent): void
+  /** Unload the shared ASR utility process after a pass settles with no active live meeting. */
+  releaseRecognizer?(): Promise<unknown>
 }
 
 export interface CarefulPassService {
@@ -203,46 +205,54 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
   }
 
   async function run(job: Job): Promise<void> {
-    while (!job.cancelled && !disposed) {
-      if (await revoked(job)) break
-      const power = await deps.readPower()
-      const allowed = carefulPassAllowed(power)
-      if (liveMeeting() || !allowed.ok || !(await deps.modelReady())) {
-        job.state = 'waiting'
-        job.waitingFor = liveMeeting() ? 'live-meeting' : allowed.ok ? undefined : allowed.reason
-        await sleep(retryMs)
-        if (!(await deps.spool.info(job.startedAt))) break
-        continue
-      }
-      job.state = 'running'
-      job.waitingFor = undefined
-      let outcome: Awaited<ReturnType<typeof attempt>>
-      try {
-        outcome = await attempt(job)
-      } catch {
-        outcome = 'failed'
-      }
-      if (outcome === 'done') {
-        job.state = 'done'
-        job.percent = 100
-        job.revision += 1
-        await deps.spool.purge(job.startedAt, 'pass-complete')
-        return
-      }
-      if (outcome === 'gone') break
-      if (outcome === 'unstored' || outcome === 'failed' || outcome === 'partial') {
-        if (++job.failures >= MAX_FAILED_ATTEMPTS) {
-          const gaveUp: CarefulPassEvent =
-            outcome === 'partial' ? { phase: 'gave-up', failedWindows: job.failedWindows } : { phase: 'gave-up' }
-          deps.onEvent?.(gaveUp)
-          if (outcome !== 'unstored') await deps.spool.purge(job.startedAt, 'pass-complete')
-          break
+    let attempted = false
+    try {
+      while (!job.cancelled && !disposed) {
+        if (await revoked(job)) break
+        const power = await deps.readPower()
+        const allowed = carefulPassAllowed(power)
+        if (liveMeeting() || !allowed.ok || !(await deps.modelReady())) {
+          job.state = 'waiting'
+          job.waitingFor = liveMeeting() ? 'live-meeting' : allowed.ok ? undefined : allowed.reason
+          await sleep(retryMs)
+          if (!(await deps.spool.info(job.startedAt))) break
+          continue
         }
+        job.state = 'running'
+        job.waitingFor = undefined
+        attempted = true
+        let outcome: Awaited<ReturnType<typeof attempt>>
+        try {
+          outcome = await attempt(job)
+        } catch {
+          outcome = 'failed'
+        }
+        if (outcome === 'done') {
+          job.state = 'done'
+          job.percent = 100
+          job.revision += 1
+          await deps.spool.purge(job.startedAt, 'pass-complete')
+          return
+        }
+        if (outcome === 'gone') break
+        if (outcome === 'unstored' || outcome === 'failed' || outcome === 'partial') {
+          if (++job.failures >= MAX_FAILED_ATTEMPTS) {
+            const gaveUp: CarefulPassEvent =
+              outcome === 'partial' ? { phase: 'gave-up', failedWindows: job.failedWindows } : { phase: 'gave-up' }
+            deps.onEvent?.(gaveUp)
+            if (outcome !== 'unstored') await deps.spool.purge(job.startedAt, 'pass-complete')
+            break
+          }
+        }
+        job.state = 'waiting'
+        await sleep(retryMs)
       }
-      job.state = 'waiting'
-      await sleep(retryMs)
+    } finally {
+      if (attempted && !liveMeeting()) {
+        await deps.releaseRecognizer?.().catch(() => undefined)
+      }
+      if (job.state !== 'done') jobs.delete(job.key)
     }
-    if (job.state !== 'done') jobs.delete(job.key)
   }
 
   return {

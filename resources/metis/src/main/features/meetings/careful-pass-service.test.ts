@@ -744,4 +744,17 @@ describe('careful pass service', () => {
     expect(h.purged).toEqual([])
     expect(h.written).toHaveLength(0)
   })
+
+  it('releases the recognizer after a careful pass completes when no live meeting is active', async () => {
+    const h = harness()
+    const releaseRecognizer = vi.fn(async () => undefined)
+    const service = createCarefulPassService({
+      ...h.deps,
+      releaseRecognizer
+    } as Parameters<typeof createCarefulPassService>[0])
+    await service.schedule(START, 'm.md')
+    await service.idle()
+    expect(service.status('m.md').state).toBe('done')
+    expect(releaseRecognizer).toHaveBeenCalledTimes(1)
+  })
 })

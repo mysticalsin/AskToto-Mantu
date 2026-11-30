@@ -20,10 +20,8 @@ export type NativeWindowId =
   | 'overlay'
   | 'intelligence'
   | 'permission-helper'
-  | 'annotation'
   | 'import-decoder'
   | 'recap-pdf'
-  | 'task-browser'
   | 'connector-confirm'
   | 'coach'
   | 'dictation-hud'
@@ -38,8 +36,9 @@ export interface NativeWindowPolicy {
   /** True when the window is ever drawn on screen. False for hidden worker windows (`show: false`, never shown). */
   composited: boolean
   /**
-   * `follows-setting`: setContentProtection(<the Hide from screen capture setting>). `always`: setContentProtection(true)
-   * regardless of the setting (the annotation layer must never be in Métis's own captures, R038). `none-never-shown`: no decision needed.
+   * `follows-setting`: setContentProtection(<the Hide from screen capture setting>).
+   * `always`: setContentProtection(true) regardless of the setting (the dictation HUD must never be in
+   * Métis's own captures). `none-never-shown`: no decision needed.
    */
   contentProtection: 'follows-setting' | 'always' | 'none-never-shown'
   alwaysOnTop: AlwaysOnTopLevel
@@ -82,28 +81,6 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     contentProtection: 'follows-setting',
     alwaysOnTop: 'floating',
     relativeLevel: 0,
-    appearsInCaptureWhenProtected: false,
-    appearsInCaptureWhenUnprotected: true
-  },
-  {
-    // G43: one transparent, click-through, non-focusable window per display that draws marks. Always excluded from capture.
-    id: 'annotation',
-    site: { module: 'windows/annotation-window', variable: 'win' },
-    composited: true,
-    contentProtection: 'always',
-    alwaysOnTop: 'screen-saver',
-    relativeLevel: 1,
-    appearsInCaptureWhenProtected: false,
-    appearsInCaptureWhenUnprotected: false
-  },
-  {
-    // G41: the Métis-owned task browser window. A normal titled window (no always-on-top), hidden from capture by the setting.
-    id: 'task-browser',
-    site: { module: 'windows/task-browser-window', variable: 'win' },
-    composited: true,
-    contentProtection: 'follows-setting',
-    alwaysOnTop: null,
-    relativeLevel: null,
     appearsInCaptureWhenProtected: false,
     appearsInCaptureWhenUnprotected: true
   },
@@ -172,7 +149,6 @@ export type UiSurfaceId =
   | 'command-confirm-card'
   | 'task-cards'
   | 'voice-pill'
-  | 'screen-marks'
   | 'settings-and-onboarding'
   | 'review-and-history'
   | 'intelligence-dashboard'
@@ -182,11 +158,10 @@ export type UiSurfaceId =
 
 /**
  * Which native window draws each UI surface. Everything the user sees on the bar, the sidecar, the panels, the
- * confirm card, the task cards, the voice pill and screen marks is drawn inside the one overlay window, so it
- * inherits that window's protection and level. Screen marks are the exception: they are drawn in the
- * separate click-through annotation window (G43). The coach is the display's right-edge window and the sidecar
- * stays on the overlay; they do not share a screen-saver relativeLevel (T1108-013). A future window must be added
- * to NATIVE_WINDOW_MATRIX first, or the creation-site contract test fails.
+ * confirm card, the task cards and the voice pill is drawn inside the one overlay window, so it inherits that
+ * window's protection and level. The coach is the display's right-edge window and the sidecar stays on the
+ * overlay; they do not share a screen-saver relativeLevel (T1108-013). A future window must be added to
+ * NATIVE_WINDOW_MATRIX first, or the creation-site contract test fails.
  */
 export const UI_SURFACE_HOST: Readonly<Record<UiSurfaceId, NativeWindowId>> = {
   'overlay-bar': 'overlay',
@@ -195,7 +170,6 @@ export const UI_SURFACE_HOST: Readonly<Record<UiSurfaceId, NativeWindowId>> = {
   'command-confirm-card': 'overlay',
   'task-cards': 'overlay',
   'voice-pill': 'overlay',
-  'screen-marks': 'annotation',
   'settings-and-onboarding': 'overlay',
   'review-and-history': 'overlay',
   'intelligence-dashboard': 'intelligence',

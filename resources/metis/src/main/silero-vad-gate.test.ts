@@ -256,6 +256,83 @@ describe('silero-vad-gate', () => {
     expect(local).toBe('/repo/metis/resources/models/vad/silero_vad.onnx')
   })
 
+  it('MQA-237: always calls vad.front(false) so Electron never creates N-API external buffers', () => {
+    const frontArgs: unknown[][] = []
+    const samples = makeSamples(SILERO_VAD_SAMPLE_RATE * 2)
+    const queued: SileroSpeechSegment[] = [{ start: 1_000, samples: new Float32Array(4_000) }]
+    class ElectronCheckedVad {
+      private pending: SileroSpeechSegment[] = []
+      acceptWaveform() {}
+      flush() {
+        this.pending = [...queued]
+      }
+      isEmpty() {
+        return this.pending.length === 0
+      }
+      front(...args: unknown[]) {
+        frontArgs.push(args)
+        return this.pending[0]
+      }
+      pop() {
+        this.pending.shift()
+      }
+      reset() {}
+    }
+    const gate = createSileroVadGate({
+      modelPath: '/models/silero_vad.onnx',
+      existsSync: () => true,
+      loadSherpa: () => ({ Vad: ElectronCheckedVad }),
+      env: {}
+    })
+    const result = gate.analyze(samples)
+    expect(result.hasSpeech).toBe(true)
+    expect(frontArgs).toEqual([[false]])
+  })
+
+  it('resolves silero_vad.onnx from extraDirs (encoder dir, vad subdir) and ASKTOTO_USERDATA', () => {
+    const prevUserData = process.env.ASKTOTO_USERDATA
+    process.env.ASKTOTO_USERDATA = '/tmp/metis-userdata'
+    try {
+      const besideEncoder = (
+        resolveSileroVadModelPath as (
+          baseDir?: string,
+          deps?: {
+            existsSync?: (path: string) => boolean
+            resourcesPath?: string
+            extraDirs?: readonly string[]
+          }
+        ) => string | null
+      )('/repo/metis', {
+        existsSync: (candidate) => candidate === '/user/speech-packs/parakeet/1/silero_vad.onnx',
+        extraDirs: ['/user/speech-packs/parakeet/1']
+      })
+      expect(besideEncoder).toBe('/user/speech-packs/parakeet/1/silero_vad.onnx')
+
+      const vadSubdir = (
+        resolveSileroVadModelPath as (
+          baseDir?: string,
+          deps?: {
+            existsSync?: (path: string) => boolean
+            resourcesPath?: string
+            extraDirs?: readonly string[]
+          }
+        ) => string | null
+      )('/repo/metis', {
+        existsSync: (candidate) => candidate === '/user/speech-packs/parakeet/1/vad/silero_vad.onnx',
+        extraDirs: ['/user/speech-packs/parakeet/1']
+      })
+      expect(vadSubdir).toBe('/user/speech-packs/parakeet/1/vad/silero_vad.onnx')
+
+      const fromUserData = resolveSileroVadModelPath('/repo/metis', {
+        existsSync: (candidate) => candidate === '/tmp/metis-userdata/models/vad/silero_vad.onnx'
+      })
+      expect(fromUserData).toBe('/tmp/metis-userdata/models/vad/silero_vad.onnx')
+    } finally {
+      if (prevUserData === undefined) delete process.env.ASKTOTO_USERDATA
+      else process.env.ASKTOTO_USERDATA = prevUserData
+    }
+  })
+
   it('extractSpeechSpan satisfies subarray, bound, coverage, and empty invariants across 500 runs', () => {
     fc.assert(
       fc.property(

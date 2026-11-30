@@ -3,7 +3,7 @@
  *
  * Whole-file and whole-folder stores are removed by the paths the inventory itself names (`paths`, and `partitionPaths`
  * for the files that belong to one memory partition), so there is no second list to drift. Stores that already have an
- * eraser in their own module (meetings, brain, wiki, graph, operator outbox, task browser, artifacts, history cache,
+ * eraser in their own module (meetings, brain, wiki, graph, operator outbox, artifacts, history cache,
  * credentials) are reached through the `ErasureHost`, which the lifecycle wiring fills from those modules. Nothing here
  * imports Electron, and every outcome is a count or a token: a path or an error never leaves an eraser.
  *
@@ -34,7 +34,6 @@ export interface ErasureHost {
   purgeGraph(): void
   clearArtifacts(): void
   clearHistoryCache(): void
-  clearTaskBrowserProfile(): Promise<boolean>
   purgeOperatorQueue(): void
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
@@ -291,14 +290,8 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'custom-mcp': pathEraser(entry('custom-mcp'), host),
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
-    'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
     voiceprints: voiceprintEraser(entry('voiceprints'), host),
     'artifacts-registry': hook(() => host.clearArtifacts()),
-    'task-browser-profile': {
-      async erase() {
-        return { outcome: (await host.clearTaskBrowserProfile()) ? 'erased' : 'failed' }
-      }
-    },
     'operator-outbox': hook(() => host.purgeOperatorQueue()),
     'feedback-outbox': pathEraser(entry('feedback-outbox'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),

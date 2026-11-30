@@ -607,4 +607,24 @@ describe('speaker embedding utility client', () => {
     child.emit('exit', 0)
     await finalRelease
   })
+
+  it('unloads the idle speaker-embedding helper after 90s and cancels when reused', async () => {
+    vi.useFakeTimers()
+    const first = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')
+    const req1 = await request('embed')
+    child.emit('message', { type: 'result', id: req1.id, embedding: new Float32Array(512).buffer })
+    await expect(first).resolves.toHaveLength(512)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    const second = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')
+    const req2 = await request('embed', child, 2)
+    child.emit('message', { type: 'result', id: req2.id, embedding: new Float32Array(512).buffer })
+    await expect(second).resolves.toHaveLength(512)
+
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
 })

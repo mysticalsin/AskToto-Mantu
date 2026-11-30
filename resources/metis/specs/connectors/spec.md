@@ -129,7 +129,7 @@ Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill 
 ## Out of scope
 
 - Which provider answers and how the answer is drawn (`ASK`).
-- Computer control and desktop adapters themselves; this area only owns their grants and permission checks.
+- Computer control is removed. Desktop adapters stay out of scope; this area only owns grants and permission checks.
 - Operator-side connector catalog and entitlements (`operator/`).
 - Calendar/meeting ingestion for Listen and recaps (meetings area).
 

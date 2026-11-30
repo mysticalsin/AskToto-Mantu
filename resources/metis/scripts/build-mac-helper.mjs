@@ -18,8 +18,8 @@ import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const sourceDir = join(repoRoot, 'native', 'mac-helper')
 const source = join(sourceDir, 'main.swift')
-// main.swift is the entry point; every other top-level .swift file in the directory (ComputerControl.swift) is part of
-// the same module and has to be compiled with it, or swiftc fails with "cannot find '<symbol>' in scope".
+// main.swift is the entry point. Every other top-level .swift file in the directory is part of the same module
+// and has to be compiled with it, or swiftc fails with "cannot find '<symbol>' in scope".
 const sources = [
   source,
   ...readdirSync(sourceDir)

@@ -1,6 +1,5 @@
 /**
- * json-line-helper-host.ts: the only place the long-running computer-control helper (`metis-mac-helper ax-control`)
- * is spawned (G38, FF-10).
+ * json-line-helper-host.ts: the shared JSON-lines child host used by Windows OCR and the Windows accessibility server.
  *
  * One child, one request in flight, one reply line per request line, in order. Argv goes to the OS directly with no
  * shell; requests are written to the child's stdin (application text never appears in a process listing); stderr is

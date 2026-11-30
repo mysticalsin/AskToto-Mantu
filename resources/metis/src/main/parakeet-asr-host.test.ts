@@ -693,4 +693,62 @@ describe('parakeet-asr-host native boundary', () => {
     expect(decodeSpy).toHaveBeenCalledTimes(1)
     expect(port.sent[0]).toEqual({ type: 'result', id: 'dict-vad', text: 'ship it' })
   })
+
+  it('re-probes silero_vad.onnx after 30s or encoder dir change instead of latching null forever', async () => {
+    const port = new FakePort()
+    const decodeSpy = vi.fn()
+    const probedDirs: Array<readonly string[] | undefined> = []
+    let nowMs = 1_000
+    let availableModel: string | null = null
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        decodeSpy()
+      }
+      getResult() {
+        return { text: 'noise' }
+      }
+    }
+    class SilentVad {
+      acceptWaveform() {}
+      flush() {}
+      isEmpty() {
+        return true
+      }
+      front() {
+        throw new Error('unreachable')
+      }
+      pop() {}
+      reset() {}
+    }
+    ;(attachParakeetHost as (p: FakePort, deps: Record<string, unknown>) => void)(port, {
+      loadSherpa: () => ({ OfflineRecognizer: Recognizer, Vad: SilentVad }),
+      probeVadModelPath: async (extraDirs?: readonly string[]) => {
+        probedDirs.push(extraDirs)
+        return availableModel
+      },
+      now: () => nowMs,
+      logError: vi.fn()
+    })
+    const pcm = () => new Float32Array(16_000 * 2).fill(0.02).buffer
+    port.emit('message', { data: { type: 'transcribe', id: 'r1', files, pcm: pcm() } })
+    await waitForCount(port, 1)
+    expect(probedDirs).toEqual([['/models']])
+    expect(decodeSpy).toHaveBeenCalledTimes(1)
+
+    availableModel = '/models/silero_vad.onnx'
+    nowMs += 10_000
+    port.emit('message', { data: { type: 'transcribe', id: 'r2', files, pcm: pcm() } })
+    await waitForCount(port, 2)
+    expect(probedDirs).toHaveLength(1)
+
+    nowMs += 25_000
+    port.emit('message', { data: { type: 'transcribe', id: 'r3', files, pcm: pcm() } })
+    await waitForCount(port, 3)
+    expect(probedDirs).toEqual([['/models'], ['/models']])
+    expect(decodeSpy).toHaveBeenCalledTimes(2)
+    expect(port.sent[2]).toEqual({ type: 'result', id: 'r3', text: '' })
+  })
 })

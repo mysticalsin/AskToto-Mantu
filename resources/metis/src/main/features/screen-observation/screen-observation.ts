@@ -99,9 +99,9 @@ export interface ScreenObservationDeps {
    * listens (G14) so an answer built from the previous screen stops. A prewarm is opportunistic and never reports.
    */
   onSourceChange?: (sourceId: string | null, at: number) => void
-  /** A new frame was issued (G43 marks bind to it). Never called for a reused frame; failures are swallowed. */
+  /** A new frame was issued. Never called for a reused frame; failures are swallowed. */
   onIssued?: (shot: ScreenShot, request: { reason: ScreenCaptureReason; region?: ScreenRegion }) => void
-  /** Access to the screen was withdrawn (G43 clears marks). Failures are swallowed. */
+  /** Access to the screen was withdrawn. Failures are swallowed. */
   onRevoked?: (reason: ScreenRevocationReason, generation: number) => void
   now?: () => number
   /** How long a whole-display frame is reused for the next ask. */

@@ -120,13 +120,11 @@ describe('MQA-176 — every window Métis puts on screen is covered by the Priva
       'index.ts: pdfWin',
       'index.ts: win',
       'intelligence.ts: intelWin',
-      'windows/annotation-window.ts: win',
       'windows/artifact-preview-window.ts: win',
       'windows/coach-window.ts: coachWin',
       'windows/connector-confirm-window.ts: win',
       'windows/dictation-hud-window.ts: created',
-      'windows/permission-helper-window.ts: win',
-      'windows/task-browser-window.ts: win'
+      'windows/permission-helper-window.ts: win'
     ])
     expect(audit.violations).toEqual([])
   })

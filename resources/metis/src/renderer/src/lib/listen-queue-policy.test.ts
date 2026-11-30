@@ -192,6 +192,35 @@ describe('stitchEmbed — cloud frame voiceprint', () => {
     expect(stored).toHaveLength(96_000)
     expect(stored[stored.length - 1]).toBe(9)
   })
+
+  it('pre-allocated embed ring buffer wraps cleanly without reallocating on push', async () => {
+    const mod = (await import('./listen-queue-policy')) as {
+      createEmbedRingBuffer?: (cap: number) => {
+        readonly capacity: number
+        readonly length: number
+        push(frame: Float32Array): void
+        replace(frame: Float32Array): void
+        read(): Float32Array
+        clear(): void
+      }
+    }
+    expect(typeof mod.createEmbedRingBuffer).toBe('function')
+    const ring = mod.createEmbedRingBuffer!(4)
+    expect(ring.capacity).toBe(4)
+    expect(ring.length).toBe(0)
+    ring.push(new Float32Array([1, 2]))
+    expect(Array.from(ring.read())).toEqual([1, 2])
+    ring.push(new Float32Array([3]))
+    expect(Array.from(ring.read())).toEqual([1, 2, 3])
+    ring.push(new Float32Array([4, 5]))
+    expect(ring.length).toBe(4)
+    expect(Array.from(ring.read())).toEqual([2, 3, 4, 5])
+    ring.replace(new Float32Array([6, 7, 8, 9, 10]))
+    expect(Array.from(ring.read())).toEqual([7, 8, 9, 10])
+    ring.clear()
+    expect(ring.length).toBe(0)
+    expect(Array.from(ring.read())).toEqual([])
+  })
 })
 
 describe('takeCloudJob — reconnect hold', () => {

@@ -67,13 +67,11 @@ describe('screen-saver z-order (T1131-024)', () => {
     const savers = NATIVE_WINDOW_MATRIX.filter((row) => row.alwaysOnTop === 'screen-saver')
     expect(savers.map((row) => [row.id, row.relativeLevel])).toEqual([
       ['overlay', 0],
-      ['annotation', 1],
       ['connector-confirm', 3],
       ['coach', 2],
       ['dictation-hud', 4]
     ])
-    expect(windowPolicy('overlay').relativeLevel).toBeLessThan(windowPolicy('annotation').relativeLevel ?? 0)
-    expect(windowPolicy('annotation').relativeLevel).toBeLessThan(windowPolicy('coach').relativeLevel ?? 0)
+    expect(windowPolicy('overlay').relativeLevel).toBeLessThan(windowPolicy('coach').relativeLevel ?? 0)
     expect(windowPolicy('coach').relativeLevel).toBeLessThan(windowPolicy('connector-confirm').relativeLevel ?? 0)
     const confirmLevel = windowPolicy('connector-confirm').relativeLevel ?? 0
     const hudLevel = windowPolicy('dictation-hud').relativeLevel ?? 0

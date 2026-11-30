@@ -25,7 +25,6 @@ import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
 import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
-import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
 import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
 import { showOverlayMessageBox, showOverlaySaveDialog } from './overlay-native-dialog'
@@ -124,7 +123,6 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),
-    clearTaskBrowserProfile: () => taskBrowserRuntime().clearProfile(),
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
     clearMainLog: () => clearMainLogFile(),
     rotatedMainLogPresent: () => mainLogRotatedPresent(),

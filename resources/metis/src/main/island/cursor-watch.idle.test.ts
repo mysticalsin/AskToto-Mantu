@@ -27,11 +27,12 @@ describe('cursor watch idle poll', () => {
     expect(moved).toEqual({ geometry: true, delayMs: CURSOR_WATCH_INTERVAL_MS })
   })
 
-  it('keeps the fast poll for a first sample, a stale geometry tick, and an open dwell', () => {
+  it('keeps the fast poll for a first sample and an open dwell, while keeping idle delay on a stale tick', () => {
     expect(cursorWatchSchedule({ ...still, previous: null }).delayMs).toBe(CURSOR_WATCH_INTERVAL_MS)
-    expect(
-      cursorWatchSchedule({ ...still, lastGeometryAt: still.now - CURSOR_WATCH_FULL_TICK_MS }).delayMs
-    ).toBe(CURSOR_WATCH_INTERVAL_MS)
+    expect(cursorWatchSchedule({ ...still, lastGeometryAt: still.now - CURSOR_WATCH_FULL_TICK_MS })).toEqual({
+      geometry: true,
+      delayMs: CURSOR_WATCH_IDLE_MS
+    })
     expect(cursorWatchSchedule({ ...still, dwellArmed: true }).delayMs).toBe(CURSOR_WATCH_INTERVAL_MS)
   })
 

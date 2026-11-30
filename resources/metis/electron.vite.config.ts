@@ -108,7 +108,7 @@ export default defineConfig({
     }
   },
   preload: {
-    // Compile-time QA identity literal, as in main: a shipping preload drops the QA-only bridges (src/preload/screen-marks.ts).
+    // Compile-time QA identity literal, as in main: a shipping preload drops the QA-only bridges.
     define: { __METIS_QA_IDENTITY__: JSON.stringify(QA_IDENTITY) },
     // Bundle zod into the preload (a sandboxed preload cannot require() externalized deps).
     build: {
@@ -123,8 +123,6 @@ export default defineConfig({
           'import-decoder': resolve(__dirname, 'src/preload/import-decoder.ts'),
           // C32 Part D: the guided grant helper window (src/main/windows/permission-helper-window.ts).
           'permission-helper': resolve(__dirname, 'src/preload/permission-helper.ts'),
-          // G43: the annotation window's receive-only preload (src/main/windows/annotation-window.ts).
-          annotation: resolve(__dirname, 'src/preload/annotation.ts'),
           // G97: the connector confirm window's preload; it reaches the connector-confirm:* channels only.
           'confirm-window': resolve(__dirname, 'src/preload/confirm-window.ts'),
           // Standalone dictation: the HUD window's preload (src/main/windows/dictation-hud-window.ts); two fixed channels.

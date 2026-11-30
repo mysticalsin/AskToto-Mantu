@@ -7,6 +7,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { cpus, totalmem } from 'node:os'
+import { dirname } from 'node:path'
 import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
@@ -72,9 +73,13 @@ export interface ParakeetHostPort {
   start?(): void
 }
 
+const VAD_REPROBE_INTERVAL_MS = 30_000
+
 interface HostDependencies {
   loadSherpa?: () => any
   vadGate?: SileroVadGate
+  probeVadModelPath?: (extraDirs?: readonly string[]) => Promise<string | null>
+  now?: () => number
   logError?: (...args: unknown[]) => void
 }
 
@@ -100,20 +105,35 @@ function validFiles(value: unknown): value is ModelFiles {
 export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDependencies = {}): void {
   const loadSherpa = dependencies.loadSherpa ?? defaultLoadSherpa
   const logError = dependencies.logError ?? console.error
+  const probeVadModelPath =
+    dependencies.probeVadModelPath ??
+    ((extraDirs?: readonly string[]) => probeSileroVadModelPath(undefined, undefined, extraDirs))
+  const now = dependencies.now ?? Date.now
   let sherpa: any | undefined
   let recognizer: any | null = null
   let recognizerKey: string | null = null
   let correctorKey = ''
   let corrector: TermCorrector | null = null
   let vadGate: SileroVadGate | null = dependencies.vadGate ?? null
+  let vadGateModelPath: string | null = dependencies.vadGate ? '<injected>' : null
+  let lastVadProbeAt = 0
+  let lastVadProbeDir: string | null = null
   const dictationQueue: unknown[] = []
   const liveQueue: unknown[] = []
   let pumping = false
   let chain: Promise<void> = Promise.resolve()
 
-  async function getVadGate(): Promise<SileroVadGate> {
-    if (vadGate) return vadGate
-    const modelPath = await probeSileroVadModelPath()
+  async function getVadGate(files: ModelFiles): Promise<SileroVadGate> {
+    if (vadGate && vadGateModelPath !== null) return vadGate
+    const encoderDir = dirname(files.encoder)
+    const currentNow = now()
+    if (vadGate && encoderDir === lastVadProbeDir && currentNow - lastVadProbeAt < VAD_REPROBE_INTERVAL_MS) {
+      return vadGate
+    }
+    lastVadProbeAt = currentNow
+    lastVadProbeDir = encoderDir
+    const modelPath = await probeVadModelPath([encoderDir])
+    vadGateModelPath = modelPath
     vadGate = createSileroVadGate({
       modelPath,
       loadSherpa: addon,
@@ -186,7 +206,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       for (const sample of samples) {
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
-      const gate = await getVadGate()
+      const gate = await getVadGate(request.files)
       const priority = (request as { priority?: unknown }).priority
       const vadResult = gate.analyze(samples, { priority: typeof priority === 'string' ? priority : undefined })
       if (!vadResult.hasSpeech) {

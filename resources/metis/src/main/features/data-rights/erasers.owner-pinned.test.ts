@@ -36,7 +36,6 @@ function hostFor(extra: Partial<ErasureHost>): ErasureHost {
     purgeGraph: noop,
     clearArtifacts: noop,
     clearHistoryCache: noop,
-    clearTaskBrowserProfile: noop,
     purgeOperatorQueue: noop,
     clearMainLog: async () => undefined,
     runCredentialCleanup: noop,

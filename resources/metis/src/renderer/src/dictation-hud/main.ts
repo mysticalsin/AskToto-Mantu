@@ -2,6 +2,7 @@ import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shar
 import { HudCapture } from './capture'
 import { cueForView, playCue } from './hud-cues'
 import { METER_BARS, meterBars, viewLabel } from './hud-model'
+import '../tokens.css'
 import './hud.css'
 
 interface HudBridge {

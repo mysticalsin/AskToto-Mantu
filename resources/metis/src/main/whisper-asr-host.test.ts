@@ -266,4 +266,17 @@ describe('whisper-asr-host vocabulary initial prompt', () => {
       decodeWhisperWithVocabulary(model, quiet, { language: 'english', vocabulary: ['Métis'] })
     ).resolves.toBe('')
   })
+
+  it('caps onnxruntime-node threads via listeningAsrThreads and passes session_options to pipeline', async () => {
+    const mod = (await import('./whisper-asr-host')) as {
+      whisperSessionOptions?: (cpuCount: number, totalMemoryBytes: number) => Record<string, unknown>
+    }
+    expect(typeof mod.whisperSessionOptions).toBe('function')
+    const gib = 1024 ** 3
+    expect(mod.whisperSessionOptions!(4, 8 * gib)).toEqual({ intraOpNumThreads: 2, interOpNumThreads: 1 })
+    expect(mod.whisperSessionOptions!(8, 8 * gib)).toEqual({ intraOpNumThreads: 2, interOpNumThreads: 1 })
+    expect(mod.whisperSessionOptions!(10, 32 * gib)).toEqual({ intraOpNumThreads: 4, interOpNumThreads: 1 })
+    const src = readFileSync(join(__dirname, 'whisper-asr-host.ts'), 'utf8')
+    expect(src).toMatch(/session_options:\s*whisperSessionOptions\(\)/)
+  })
 })

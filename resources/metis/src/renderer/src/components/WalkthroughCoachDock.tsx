@@ -1,6 +1,8 @@
-import { WalkthroughCoachHost } from './WalkthroughCoachCard'
+/** Right-edge coach shell. Onboarding's frozen contract mounts this after sign-in. It starts no walkthrough. */
+export function WalkthroughCoachHost(): null {
+  return null
+}
 
-/** Right-edge coach. Mounted only after onboarding, never at the top of the chat sidecar. */
 export function WalkthroughCoachDock(): JSX.Element {
   return (
     <div className="coach-dock" data-coach-dock="right">

@@ -749,4 +749,26 @@ describe('Parakeet utilityProcess client', () => {
       clearAsrVocabularyProviders()
     }
   })
+
+  it('unloads the idle helper after 90s and cancels unload when another request arrives', async () => {
+    vi.useFakeTimers()
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req1 = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req1.id, text: 'one' })
+    await expect(first).resolves.toBe('one')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    const second = api.parakeetTranscribe(speechChunk(16))
+    const req2 = await waitForRequest(child, 'transcribe', 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+    child.emit('message', { type: 'result', id: req2.id, text: 'two' })
+    await expect(second).resolves.toBe('two')
+
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
 })

@@ -1,4 +1,4 @@
-/** F11b: the task browser and the artifact preview are created hidden and shown on ready-to-show, never unpainted. */
+/** F11b: the artifact preview is created hidden and shown on ready-to-show, never unpainted. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const hoisted = vi.hoisted(() => ({ made: [] as unknown[] }))
@@ -34,12 +34,7 @@ vi.mock('electron', () => ({
   session: { fromPartition: () => ({}) }
 }))
 vi.mock('../dev-env', () => ({ devToolsEnabled: () => false }))
-vi.mock('../task-browser/task-browser-policy', () => ({
-  applyTaskBrowserSessionPolicy: vi.fn(),
-  taskBrowserWebPreferences: () => ({ sandbox: true })
-}))
 
-import { createTaskBrowserSurface } from './task-browser-window'
 import { openArtifactPreviewWindow } from './artifact-preview-window'
 
 beforeEach(() => {
@@ -49,7 +44,6 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 const cases: Array<[string, () => void]> = [
-  ['task browser', () => void createTaskBrowserSurface(true)],
   ['artifact preview', () => openArtifactPreviewWindow({ title: 't', html: '<p>x</p>' })]
 ]
 

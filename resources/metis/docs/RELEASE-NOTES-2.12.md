@@ -68,8 +68,8 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-21 Dictation quality, cleanup, drafting, dictionary, recovery | Preview (off) | Off by default in release builds until its hardware checks pass. |
 | CAP-22 Durable tasks, grants, queues, steering | Preview (off) | Confirmed spoken desktop commands run as durable tasks and can be stopped from their task card. Voice actions are off by default in release builds; turn them on with Use voice actions in Settings. Standing grants and task steering have no entry point in 2.12. |
 | CAP-23 Scoped external handoff | Not in 2.12 | Link handoff is removed. The app does not register a custom URL scheme. |
-| CAP-24 Native computer control | Not in 2.12 | Native computer control has no production caller in 2.12, so it is not wired. |
-| CAP-25 Visual marks, annotations and walkthroughs | Not in 2.12 | Visual marks and walkthroughs have no release trigger in 2.12. They run only in internal QA builds. |
+| CAP-24 Native computer control | Not in 2.12 | Removed from the app. |
+| CAP-25 Visual marks, annotations and walkthroughs | Not in 2.12 | Removed from the app. |
 | CAP-26 Persistent assistants and conversations | Preview (off) | Saving conversations is off by default. Turn it on with Carry context into follow-up questions in Settings. Saved conversations are copied into History. Assistants stay because the onboarding interview creates them. Continuous voice conversation is a separate opt-in. |
 | CAP-27 History, notch peek and indicators | Available | Asks and meetings share History. The Island peek reveals the overlay. The separate Home window is gone. |
 | CAP-28 Artifacts, attachments, previews and export | Pending qualification | The first artifact producer is built: an answer's saved note becomes that turn's artifact chip, tested in code (registration, preview and copy, error and no-owner cases). A registered artifact is also saved as a brain note. Unblock: on an installed build, save an answer's note, then open, preview and drag the artifact from its chip. |
@@ -87,7 +87,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 | CAP-40 Release qualification, disposition and audit | Pending qualification | Stays pending until the installed-build qualification run records its result. This blocks the release by design. |
 | NB-01 Approved mode skills | Available |  |
 | NB-02 Team skill sharing | Not in 2.12 | Not in 2.12. |
-| NB-03 Application teaching packs | Not in 2.12 | Walkthroughs fall back safely without packs. |
+| NB-03 Application teaching packs | Not in 2.12 | Removed from the app. |
 | NB-04 Typed questions never capture the screen | Available |  |
 | NB-05 Voice memory | Not in 2.12 | Follows the memory capability. |
 | NB-06 In-app purchase and commerce | Not in 2.12 | Billing provider not chosen. Unblock: Choose the billing provider. |
@@ -109,7 +109,7 @@ still to run. A `Not run:` line marks a check that needs hardware or an account 
 - Not run: CAP-19 Bluetooth device loss
 - Not run: CAP-20 Insertion into other apps with Accessibility granted
 - Not run: CAP-20 Installed Windows run
-- Not run: CAP-24 Native control in real target apps
+- Not run: CAP-24 Removed from the app.
 - Not run: CAP-27 Display hot-unplug
 - Not run: CAP-28 Open, preview and drag an answer's note artifact from its chip on an installed build
 - Not run: CAP-29 Server memory rows

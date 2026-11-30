@@ -68,7 +68,6 @@ describe('design-capture renderer entry', () => {
         'index',
         'decoder',
         'permission-helper',
-        'annotation',
         'confirm-window',
         'coach',
         'dictation-hud'

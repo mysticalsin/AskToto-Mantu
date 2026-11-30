@@ -351,9 +351,8 @@
       "title": "Native computer control",
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "Native computer control against real target apps with Accessibility granted (N06, N08)",
-          "target": "LIVE_VERIFIED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. Native computer control is not in the app."
         }
       ]
     },
@@ -362,9 +361,8 @@
       "title": "Visual marks, annotations and walkthroughs",
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "DPI change, multi-display and screen-sharing alignment of marks",
-          "target": "LIVE_VERIFIED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. Visual marks, annotations and walkthroughs are not in the app."
         }
       ]
     },
@@ -823,9 +821,8 @@
       "caps": ["CAP-09", "CAP-32", "CAP-25"],
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "Guided walkthrough with DPI change and screen sharing",
-          "target": "LIVE_VERIFIED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. The guided walkthrough is not in the app."
         }
       ]
     },
