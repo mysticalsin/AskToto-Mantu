@@ -67,6 +67,7 @@ import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportin
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { CoachTab } from './CoachTab'
 import { AboutTab } from './AboutTab'
+import { subscribeReporterRequest } from '../feedback/ReporterForm'
 import { MeetingsTab } from './MeetingsTab'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
@@ -204,6 +205,8 @@ export function Settings({
   useEffect(() => {
     if (initialTarget) setTab(initialTarget)
   }, [initialTarget])
+  // A report request must land on About even when this sheet is already mounted on that tab.
+  useEffect(() => subscribeReporterRequest(() => setTab('about')), [])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this

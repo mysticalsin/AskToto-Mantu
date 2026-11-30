@@ -94,7 +94,8 @@ function previewFrom(payload: FeedbackReport, body: string, limitNote: string | 
       name: file.name,
       bytes: Buffer.byteLength(file.text, 'utf8'),
       sha256: file.sha256,
-      redactions: file.redactions
+      redactions: file.redactions,
+      text: file.text
     })) ?? []
   const shot = payload.screenshot
   return {

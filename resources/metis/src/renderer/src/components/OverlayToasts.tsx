@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { CrashCard } from '../features/feedback/CrashCard'
+import { totoMembers } from './voice/use-bridge-state'
 import { MeetingOpenErrorToast } from './MeetingOpenErrorToast'
 import { NewMeetingToast } from './NewMeetingToast'
 import { OperatorGateToast } from './OperatorGateToast'
@@ -23,7 +25,8 @@ export const DIRECT_TOAST_COMPONENTS = [
   'VisibilityToast',
   'MeetingOpenErrorToast',
   'OperatorGateToast',
-  'RecordingConsentReminder'
+  'RecordingConsentReminder',
+  'CrashCard'
 ] as const
 
 export interface OverlayToastsProps {
@@ -65,6 +68,73 @@ export interface OverlayToastsProps {
   onOpenShortcuts: () => void
   /** Failed-start action. Opens Settings on Speech, not Identity. */
   onOpenSpeechSettings?: () => void
+  /** Crash card: open the report draft. The card itself never sends. */
+  onOpenReport?: () => void
+}
+
+const DICTATION_CAPTURE = new Set(['starting', 'listening', 'thinking', 'inserting'])
+const DICTATION_IDLE = new Set(['off', 'idle', 'done', 'failed'])
+
+interface DictationSnap {
+  revision?: number
+  state?: string | null
+}
+
+interface DictationBridge {
+  getState(): Promise<DictationSnap | null>
+  onState?(cb: (status: DictationSnap) => void): () => void
+}
+
+/** A null or unrecognised snapshot stays capturing. Named idle states release the crash offer. */
+function dictationCountsAsCapture(snapshot: DictationSnap | null | undefined): boolean {
+  const state = snapshot?.state
+  if (typeof state !== 'string') return true
+  if (DICTATION_CAPTURE.has(state)) return true
+  if (DICTATION_IDLE.has(state)) return false
+  return true
+}
+
+function readDictationBridge(): DictationBridge | null {
+  const raw = totoMembers().dictationStatus
+  if (!raw || typeof (raw as { getState?: unknown }).getState !== 'function') return null
+  return raw as DictationBridge
+}
+
+/** Missing bridge is idle. Until the first snapshot, and on a null snapshot, capture stays active. */
+function useDictationCapture(): boolean {
+  const [active, setActive] = useState(() => readDictationBridge() !== null)
+  useEffect(() => {
+    const bridge = readDictationBridge()
+    if (!bridge) {
+      setActive(false)
+      return
+    }
+    let live = true
+    let seen = -1
+    const apply = (snapshot: DictationSnap | null): void => {
+      if (!live) return
+      if (!snapshot || typeof snapshot.state !== 'string') {
+        if (seen < 0) setActive(true)
+        return
+      }
+      const revision = typeof snapshot.revision === 'number' ? snapshot.revision : seen + 1
+      if (revision < seen) return
+      seen = revision
+      setActive(dictationCountsAsCapture(snapshot))
+    }
+    const off = typeof bridge.onState === 'function' ? bridge.onState((next) => apply(next)) : () => {}
+    void Promise.resolve()
+      .then(() => bridge.getState())
+      .then((next) => apply(next))
+      .catch(() => {
+        if (live && seen < 0) setActive(true)
+      })
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
+  return active
 }
 
 /** Banner inputs for the listen session: phase, admission, and whether a track is open. */
@@ -93,6 +163,9 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   const policyGeneration = useRef(0)
   const installing = useRef(false)
   const [restartNotice, setRestartNotice] = useState<string | null>(null)
+  const [crashVisible, setCrashVisible] = useState(false)
+  const dictationCapture = useDictationCapture()
+  const captureActive = Boolean(props.listening || props.admitting || props.capturing || dictationCapture)
   const restartForUpdate = (): void => {
     if (installing.current) return
     installing.current = true
@@ -240,6 +313,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           </button>
         </div>
       )}
+      <CrashCard
+        captureActive={captureActive}
+        onVisible={setCrashVisible}
+        onOpen={() => props.onOpenReport?.()}
+      />
       {deferredBatch && !quiet && !hasUnsolicited && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
           Métis held background updates while quiet. They are ready now.
@@ -279,7 +357,8 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       !!props.visibilityToast ||
       !!props.openMeetingError ||
       !!props.operatorGateNotice ||
-      !!shortcutToast.message)
+      !!shortcutToast.message ||
+      crashVisible)
   return (
     <div
       data-hug-width={widen || undefined}

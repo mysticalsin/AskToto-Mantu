@@ -37,6 +37,14 @@ export interface Env extends SpeechReadinessEnv {
   FEEDBACK_NOTIFY_TO?: string
   /** Public console origin. Used only for a content-free inbox link, and only when it has no userinfo. */
   OPERATOR_PUBLIC_URL?: string
+  /** Azure DevOps work-item draft. Names only. Absent means ticketing is not configured. */
+  ADO_ORG?: string
+  ADO_PROJECT?: string
+  ADO_AREA_PATH?: string
+  ADO_BUG_TYPE?: string
+  ADO_FEATURE_TYPE?: string
+  ADO_FACTORY_TAG?: string
+  ADO_PAT?: string
   OPERATOR_VERSION?: string
   OPERATOR_BUILT_AT?: string
   OPERATOR_ENV?: string

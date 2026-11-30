@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { Bar } from '../../components/Bar'
 import { OverlayToasts, consentListenProps } from '../../components/OverlayToasts'
+import { FeedbackOpenBridge, requestReporter } from '../feedback/ReporterForm'
 import { CoachEdgePublisher } from '../../components/live-coach/CoachEdgePublisher'
 import { ControlPill } from '../../components/ControlPill'
 import { OverlayPeek } from '../../components/OverlayPeek'
@@ -109,6 +110,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
       <CommandProposalHost state={commandState} />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
+      <FeedbackOpenBridge
+        openSettings={typeof openSettings === 'function' ? openSettings : undefined}
+      />
       {overlayToasts ?? (
       <OverlayToasts
         minimized={minimized}
@@ -148,6 +152,10 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
         onOpenShortcuts={() => openSettings('profile')}
         onOpenSpeechSettings={() => openSettings('audio')}
+        onOpenReport={() => {
+          requestReporter('crash')
+          if (typeof openSettings === 'function') openSettings('about')
+        }}
       />
       )}
       <CoachEdgePublisher

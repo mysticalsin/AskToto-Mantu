@@ -1,6 +1,7 @@
 /**
  * Owner inbox mount. A 200 from the owner list adds the nav entry and a hidden page.
  * A refusal adds nothing. Validate and reject post the decision, then refresh the list.
+ * Create ticket posts only from that button, and a second click waits for the first.
  */
 import { api } from '../api'
 import {
@@ -131,6 +132,11 @@ async function onInboxClick(section: FeedbackEl, nav: FeedbackEl, event: unknown
     }
     return
   }
+  const ticket = target?.closest?.('[data-feedback-ticket-create]')
+  if (ticket) {
+    await submitTicket(section)
+    return
+  }
   const decision = target?.closest?.('[data-feedback-validate], [data-feedback-reject]')
   if (!decision) return
   const id = section.getAttribute('data-open-id')
@@ -232,6 +238,77 @@ function fieldText(section: FeedbackEl, sel: string): string {
 function revealInbox(): void {
   const route = (globalThis as { route?: (to?: string) => void }).route
   if (typeof route === 'function') route()
+}
+
+let ticketBusy = false
+
+async function submitTicket(section: FeedbackEl): Promise<void> {
+  if (ticketBusy || section.getAttribute('data-ticket-busy') === '1') return
+  const id = section.getAttribute('data-open-id')
+  if (!id || !drawerOffersCreate(section)) return
+  ticketBusy = true
+  section.setAttribute('data-ticket-busy', '1')
+  try {
+    await Promise.resolve()
+    const created = (await api(
+      `/v1/admin/feedback/${encodeURIComponent(id)}/ticket`,
+      feedbackTicketBody(section)
+    )) as { ok?: boolean; error?: unknown }
+    if (created?.ok !== true) {
+      showDecisionError(section, created?.error)
+      return
+    }
+    clearDecisionError(section)
+    const detail = (await api(`/v1/admin/feedback/${encodeURIComponent(id)}.json`)) as {
+      report?: FeedbackDetail
+    }
+    const drawer = findDrawer(section)
+    if (drawer && detail?.report) {
+      drawer.innerHTML = renderFeedbackDetail(detail.report)
+      armShot(drawer)
+      return
+    }
+    showDecisionError(section, 'The work item was created, but the report could not be shown.')
+  } finally {
+    ticketBusy = false
+    section.removeAttribute('data-ticket-busy')
+  }
+}
+
+function drawerOffersCreate(section: FeedbackEl): boolean {
+  const drawer = findDrawer(section)
+  return Boolean(drawer?.innerHTML.includes('data-feedback-ticket-create'))
+}
+
+function flagOf(section: FeedbackEl, sel: string, fallback: boolean): boolean {
+  const node = section.querySelector(sel) as { checked?: boolean } | null
+  return typeof node?.checked === 'boolean' ? node.checked : fallback
+}
+
+function feedbackTicketBody(section: FeedbackEl): {
+  type: 'bug' | 'feature'
+  title: string
+  description: string
+  severity: number
+  includeLogs: boolean
+  includeScreenshot: boolean
+  factory: boolean
+} {
+  const typeNode = section.querySelector('[data-feedback-ticket-type]') as { value?: string } | null
+  const type = typeNode?.value === 'feature' ? 'feature' : 'bug'
+  const title = fieldText(section, '[data-feedback-ticket-title]').trim().slice(0, 200) || 'Feedback'
+  const written = fieldText(section, '[data-feedback-ticket-description]').trim().slice(0, 4000)
+  const rank = Number((section.querySelector('[data-feedback-ticket-severity]') as { value?: string } | null)?.value)
+  const severity = Number.isInteger(rank) && rank >= 1 && rank <= 4 ? rank : severityOf(section)
+  return {
+    type,
+    title,
+    description: written || title,
+    severity,
+    includeLogs: flagOf(section, '[data-feedback-ticket-logs]', true),
+    includeScreenshot: flagOf(section, '[data-feedback-ticket-shot]', false),
+    factory: flagOf(section, '[data-feedback-ticket-factory]', true)
+  }
 }
 
 function severityOf(section: FeedbackEl): number {
