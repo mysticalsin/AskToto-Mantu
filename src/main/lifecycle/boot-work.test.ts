@@ -290,7 +290,6 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'endBootWatch',
     'probeScreenCapture',
     'voiceActions',
-    'ensureMeetingSendConsentFile',
     'pruneCrashLogs',
     'refreshAndPersistDust',
     'purgeGraphIfEncryptedAndStale',
@@ -359,6 +358,15 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     const enrol = findAll(bootCallback!, (node) => isCallTo(node, 'startOperatorEnrollment'))
     expect(enrol, 'startOperatorEnrollment is never started at launch').toHaveLength(1)
     expect(insideBootJob(enrol[0]), 'configureOperatorLicenseService would stay a no-op until first show').toBe(false)
+  })
+
+  it('points the meeting-send consent store at its file synchronously, before IPC (MF-100)', () => {
+    expect(bootCallback).toBeDefined()
+    const ensure = findAll(bootCallback!, (node) => isCallTo(node, 'ensureMeetingSendConsentFile'))
+    expect(ensure, 'ensureMeetingSendConsentFile is never started at launch').toHaveLength(1)
+    expect(insideBootJob(ensure[0]), 'a setMeetingSendChoice before first show would not be persisted').toBe(false)
+    const registerIpc = findAll(bootCallback!, (node) => ts.isIdentifier(node) && node.text === 'registerIpc')
+    expect(ensure[0].getStart(indexSource)).toBeLessThan(registerIpc[0].getStart(indexSource))
   })
 
   it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
