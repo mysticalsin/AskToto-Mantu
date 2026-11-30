@@ -1,7 +1,11 @@
-/** Turn-level diarization error for the ASR bench. Same cosine join (0.5) and 8-speaker cap as live. */
+/** Turn-level diarization error for the ASR bench.
+ *  Same cosine join (0.5), unknown floor (0.32) and 8-speaker cap as the live clusterer.
+ */
 
 const SEPARATION_THRESHOLD = 0.5
+const UNKNOWN_FLOOR = 0.32
 const MAX_SPEAKERS = 8
+const UNKNOWN_SPEAKER = 'Unknown speaker'
 
 function cosine(left, right) {
   if (left.length !== right.length || left.length === 0) return 0
@@ -30,8 +34,10 @@ export function clusterLabels(embeddings) {
         best = i
       }
     }
-    if (best >= 0 && (bestSim >= SEPARATION_THRESHOLD || clusters.length >= MAX_SPEAKERS)) {
-      return `Speaker ${best + 1}`
+    const sim = Number.isFinite(bestSim) ? bestSim : 0
+    if (best >= 0 && sim >= SEPARATION_THRESHOLD) return `Speaker ${best + 1}`
+    if (clusters.length >= MAX_SPEAKERS && clusters.length > 0) {
+      return best >= 0 && sim >= UNKNOWN_FLOOR ? `Speaker ${best + 1}` : UNKNOWN_SPEAKER
     }
     clusters.push(Float32Array.from(embedding))
     return `Speaker ${clusters.length}`
