@@ -149,11 +149,18 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
       byKey.set(token, list)
     }
   }
+  const MAX_RELATED_MEETINGS = 12
   for (const keys of byKey.values()) {
     if (keys.length < 2) continue
-    for (const a of keys) {
-      for (const b of keys) {
-        if (a !== b) relatedMap.get(a)?.add(meetingTitleByFile.get(b) ?? b)
+    for (let i = 0; i < keys.length; i++) {
+      const a = keys[i]
+      const rel = relatedMap.get(a)
+      if (!rel || rel.size >= MAX_RELATED_MEETINGS) continue
+      for (let j = 0; j < keys.length; j++) {
+        if (i === j) continue
+        const b = keys[j]
+        rel.add(meetingTitleByFile.get(b) ?? b)
+        if (rel.size >= MAX_RELATED_MEETINGS) break
       }
     }
   }
@@ -186,13 +193,36 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     }
   })
 
+  // Collect human-rejected commitments from BOTH person and deal ledgers so a rejected promise still
+  // present on the raw meeting extraction can never be republished under decisions/.
+  const rejectedCommitments = new Set<string>()
+  for (const p of brain.people ?? []) {
+    for (const c of p.commitments ?? []) {
+      if (c.status === 'rejected') {
+        const key = cleanText(c.text).toLowerCase()
+        if (key) rejectedCommitments.add(key)
+      }
+    }
+  }
+  for (const d of brain.deals ?? []) {
+    for (const c of d.commitments ?? []) {
+      if (c.status === 'rejected') {
+        const key = cleanText(c.text).toLowerCase()
+        if (key) rejectedCommitments.add(key)
+      }
+    }
+  }
+
   const decisions: OkfPayload['decisions'] = []
+  const seenDecisions = new Set<string>()
   for (let i = 0; i < meetingsRaw.length; i++) {
     const m = meetingsRaw[i]
     const title = meetingTitleByFile.get(m.source_file || `meeting-${i}`) ?? `Meeting ${i + 1}`
     for (const c of m.commitments ?? []) {
       const text = cleanText(c.text)
-      if (!text) continue
+      const norm = text.toLowerCase()
+      if (!text || rejectedCommitments.has(norm) || seenDecisions.has(norm)) continue
+      seenDecisions.add(norm)
       decisions.push({
         title: text.slice(0, 140),
         date: cleanText(m.date || localCalendarDay(nowMs)),
@@ -203,13 +233,13 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     }
   }
   // Also include active (non-rejected) deal commitments if not already captured
-  const seenDecisions = new Set(decisions.map((d) => d.title.toLowerCase()))
   for (const d of brain.deals ?? []) {
     for (const c of d.commitments ?? []) {
       if (c.status === 'rejected') continue
       const text = cleanText(c.text)
-      if (!text || seenDecisions.has(text.toLowerCase())) continue
-      seenDecisions.add(text.toLowerCase())
+      const norm = text.toLowerCase()
+      if (!text || rejectedCommitments.has(norm) || seenDecisions.has(norm)) continue
+      seenDecisions.add(norm)
       decisions.push({
         title: text.slice(0, 140),
         date: cleanText(c.date || localCalendarDay(nowMs)),

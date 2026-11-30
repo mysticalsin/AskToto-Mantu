@@ -48,6 +48,7 @@ export interface ScreenStateSnapshot {
 }
 
 const CLOCK_ONLY_RE = /^\d{1,2}:\d{2}(:\d{2})?(\s?[AP]M)?$/i
+const BATTERY_ONLY_RE = /^\d{1,3}%$/
 const NOISE_LINE_RE = /^[\s•·▪▫—–\-_|/\\.,:;!?()[\]{}<>*+~`'"]+$/
 const MAX_STORED_LINES = 140
 const MAX_DELTA_LINES = 30
@@ -61,6 +62,7 @@ export function normalizeScreenLine(raw: string): string {
 export function isTransientNoiseLine(line: string): boolean {
   if (line.length <= 1) return true
   if (CLOCK_ONLY_RE.test(line)) return true
+  if (BATTERY_ONLY_RE.test(line)) return true
   if (NOISE_LINE_RE.test(line)) return true
   return false
 }
@@ -80,7 +82,7 @@ export function extractSignificantLines(rawLines: readonly string[]): string[] {
 }
 
 function summarizeState(app: string, title: string, lines: readonly string[]): string {
-  const header = [app, title].filter(Boolean).join(' — ')
+  const header = [app, title].filter(Boolean).join(' - ')
   const head = lines.slice(0, 3).join(' · ')
   const combined = header && head ? `${header}: ${head}` : header || head || 'Active screen'
   return combined.slice(0, 240)

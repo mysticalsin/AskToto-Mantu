@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierState } from '@shared/whisper-device-tier'
+import { LOW_END_MAX_CORES, LOW_END_MAX_RAM_GB, SUPERWHISPER_S1_MINI_SPEC } from '@shared/speech-hardware-tier'
 import { TextButton } from '../../components/ui'
 
 const POLL_INTERVAL_MS = 600
@@ -155,6 +156,12 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
       <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
         {whisperDeviceSpecsLine(state)}
       </p>
+      {(state.ramGB <= LOW_END_MAX_RAM_GB || state.cpuCores <= LOW_END_MAX_CORES) && (
+        <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          Low-end hardware profile active by default: {SUPERWHISPER_S1_MINI_SPEC.id} compact speech mode (max{' '}
+          {SUPERWHISPER_S1_MINI_SPEC.maxThreads} decode threads)
+        </p>
+      )}
 
       {state.status === 'downloading' ? (
         <div className="flex flex-col gap-1">
