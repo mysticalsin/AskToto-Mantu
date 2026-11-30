@@ -6,6 +6,7 @@ import { app, shell, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { FEEDBACK_IPC } from '@shared/feedback-ipc'
 import { registerExportIpc, type ExportIpcDependencies } from '../ipc/export-ipc'
 import { registerFeedbackIpc, type FeedbackIpcDependencies } from '../ipc/feedback-ipc'
+import { dispatchFeedbackTicketAndEmail } from '../features/feedback/ticket-email-dispatch'
 import type { ExportService } from '../features/export/export-service'
 import { getDurableMachineId } from '../license'
 import { operatorAskTransport } from '../operator-ingest'
@@ -84,6 +85,12 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
     encrypt: (plain) => encryptSecret(plain),
     decrypt: (buf) => decryptSecret(buf),
     encryptionAvailable,
+    localTicketDispatch: (report, rawBody) =>
+      dispatchFeedbackTicketAndEmail(report, rawBody, {
+        userDataPath: exportDeps.userDataPath(),
+        downloadsPath: exportDeps.downloadsPath(),
+        openExternal: (url) => shell.openExternal(url).catch(() => undefined)
+      }),
     fetchImpl: globalThis.fetch.bind(globalThis)
   })
   heartbeatDrain = feedback ? () => feedback.drain() : null

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import { FEEDBACK_FILE_NAME } from '@shared/feedback-contract'
+import { FEEDBACK_FILE_NAME, type FeedbackReport } from '@shared/feedback-contract'
 import {
   FEEDBACK_IPC,
   FeedbackDraftInputSchema,
@@ -64,6 +64,7 @@ export interface FeedbackIpcDependencies {
   encrypt?: (plain: string) => Buffer
   decrypt?: (buf: Buffer) => string
   encryptionAvailable?: () => boolean
+  localTicketDispatch?: (report: FeedbackReport, rawBody: string) => Promise<{ ok: boolean; ticketId: string }>
   fetchImpl?: typeof fetch
   now?: () => number
   newId?: () => string
@@ -86,7 +87,9 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
 
   function availability(): FeedbackAvailability {
     const ready = deps.enrollState() === 'enrolled' && deps.transport() !== null && deps.deviceId() !== null
-    return { transport: ready ? 'operator' : 'none' }
+    if (ready) return { transport: 'operator' }
+    if (deps.localTicketDispatch) return { transport: 'email' }
+    return { transport: 'none' }
   }
 
   function sweep(at: number): void {
@@ -206,6 +209,27 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       }
       const transport = deps.transport()
       const deviceId = deps.deviceId()
+      if (state === 'enrolled' && transport && deviceId) {
+        await queue.enqueue(built.payload, at)
+        const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
+        const report = await queue.drain(
+          (payload) =>
+            sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
+          at
+        )
+        if (deps.localTicketDispatch) {
+          await Promise.resolve(deps.localTicketDispatch(built.payload, built.body)).catch(() => undefined)
+        }
+        drafts.delete(draftId)
+        return finishSend(built, report, deps, await queue.pending(built.payload.reportId))
+      }
+      if (deps.localTicketDispatch) {
+        const dispatched = await deps.localTicketDispatch(built.payload, built.body)
+        if (!dispatched.ok) return { ok: false, status: 'cancelled', error: SAVE_INSTEAD }
+        drafts.delete(draftId)
+        deps.audit('feedback.send', sendMeta(built, false))
+        return { ok: true, status: 'sent' }
+      }
       if (state === 'unenrolled') {
         await queue.enqueue(built.payload, at)
         await queue.drain(async () => ({ ok: false, unenrolled: true }), at)
@@ -213,18 +237,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
         deps.audit('feedback.send', sendMeta(built, true))
         return { ok: true, status: 'queued' }
       }
-      if (state !== 'enrolled' || !transport || !deviceId) {
-        return { ok: false, status: 'cancelled', error: SAVE_INSTEAD }
-      }
-      await queue.enqueue(built.payload, at)
-      const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
-      const report = await queue.drain(
-        (payload) =>
-          sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
-        at
-      )
-      drafts.delete(draftId)
-      return finishSend(built, report, deps, await queue.pending(built.payload.reportId))
+      return { ok: false, status: 'cancelled', error: SAVE_INSTEAD }
     } catch {
       return { ok: false, status: 'cancelled', error: BUILD_ERROR }
     }

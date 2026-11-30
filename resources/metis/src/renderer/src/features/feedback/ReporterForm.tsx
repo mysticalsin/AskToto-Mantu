@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FEEDBACK_TEXT_MAX_CHARS, type FeedbackKind } from '@shared/feedback-contract'
 import type { FeedbackDraftInput, FeedbackPreview } from '@shared/feedback-ipc'
+import { DEFAULT_FEEDBACK_RECIPIENTS } from '@shared/feedback-recipients'
 import { ReporterPreview } from './ReporterPreview'
 
 const QUEUED = 'Queued; it will send when Métis is online.'
@@ -99,7 +100,7 @@ export function ReporterForm({
   const [segment, setSegment] = useState<Segment>(initialSegment)
   const [leftCrash, setLeftCrash] = useState(false)
   const [text, setText] = useState('')
-  const [includeLogs, setIncludeLogs] = useState(initialSegment === 'problem')
+  const [includeLogs, setIncludeLogs] = useState(true)
   const [includeScreenshot, setIncludeScreenshot] = useState(false)
   const [draftId, setDraftId] = useState<string | null>(null)
   const [saveOnly, setSaveOnly] = useState(false)
@@ -302,7 +303,6 @@ export function ReporterForm({
               onClick={() => {
                 if (id !== 'problem') setLeftCrash(true)
                 setSegment(id)
-                setIncludeLogs(id === 'problem')
               }}
               className={[
                 'no-drag focus-ring rounded-[8px] px-2 py-1.5 text-[13px] font-medium',
@@ -314,6 +314,11 @@ export function ReporterForm({
           )
         })}
       </div>
+      <p className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+        Report bugs, crashes, or feature suggestions. Redacted logs and crash diagnostics are included by default.
+        Reports notify {DEFAULT_FEEDBACK_RECIPIENTS.join(' & ')} and open an approval ticket for an agent to fix or
+        build.
+      </p>
       <textarea
         value={text}
         aria-label={placeholder}

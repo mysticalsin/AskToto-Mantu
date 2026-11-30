@@ -64,7 +64,7 @@ export interface FeedbackCrashOffer {
 }
 
 export interface FeedbackAvailability {
-  transport: 'operator' | 'none'
+  transport: 'operator' | 'email' | 'none'
 }
 
 export interface FeedbackBeginResult {

@@ -1,4 +1,5 @@
 import { CircleCheck, Sparkles } from 'lucide-react'
+import { DEFAULT_FEEDBACK_EMAIL_CSV, parseFeedbackRecipients } from '@shared/feedback-recipients'
 import appPackage from '../../../../../package.json'
 import { MantuLogo } from '../../components/MantuLogo'
 import { MetisMark } from '../../components/MetisMark'
@@ -9,9 +10,12 @@ import { UpdatesSection } from './SupportBundleSection'
 
 declare const __METIS_FEEDBACK_EMAIL__: string
 
-/** Blank and non-strings are no address. The build constant and the footer share this rule. */
+/** Blank defaults to canonical Mantu support recipients; malformed non-empty input yields no address. */
 export function feedbackAddress(raw: unknown): string {
-  return typeof raw === 'string' ? raw.trim() : ''
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  if (!trimmed) return DEFAULT_FEEDBACK_EMAIL_CSV
+  if (typeof raw === 'string' && /[\r\n]/.test(raw)) return ''
+  return parseFeedbackRecipients(trimmed).join(',')
 }
 
 export const METIS_FEEDBACK_EMAIL = feedbackAddress(

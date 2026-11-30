@@ -15,7 +15,7 @@ import {
 import type { FeedbackKind } from '@shared/feedback-contract'
 import type { FeedbackPreview } from '@shared/feedback-ipc'
 
-const LOG_FILE = /\.log$|^boot-incomplete\.json$|^responsiveness-report\.json$/
+const LOG_FILE = /\.log$|^boot-incomplete\.json$|^responsiveness-report\.json$|^crash-state\.json$|^renderer-error.*\.(?:log|json)$/
 const CRASH_LOG = /^crash-.*\.log$/
 
 export type FeedbackRedactor = (text: string) => { text: string; total: number }

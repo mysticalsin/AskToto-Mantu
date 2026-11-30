@@ -35,9 +35,12 @@ export interface DiagnosticsBundle {
 export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Promise<DiagnosticsBundle> {
   const entries: { name: string; bytes: Buffer }[] = []
   const redactions: Record<string, RedactionCounts> = {}
+  const seenNames = new Set<string>()
   const take = async (src: string, name: string): Promise<void> => {
+    if (seenNames.has(name)) return
     try {
       const redacted = redactDiagnosticsText((await readFile(src)).toString('utf8'))
+      seenNames.add(name)
       entries.push({ name, bytes: Buffer.from(redacted.text, 'utf8') })
       redactions[name] = redacted.counts
     } catch {
@@ -46,10 +49,14 @@ export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Pro
   }
   const logsDir = join(info.userData, 'logs')
   for (const f of await readdir(logsDir).catch(() => [] as string[])) {
-    if (/\.log$|^responsiveness-report\.json$/.test(f)) await take(join(logsDir, f), f)
+    if (/\.log$|^responsiveness-report\.json$|^crash-state\.json$|^renderer-error.*\.(?:log|json)$/.test(f)) {
+      await take(join(logsDir, f), f)
+    }
   }
   for (const f of await readdir(info.userData)) {
-    if (/^crash-.*\.log$/.test(f)) await take(join(info.userData, f), f)
+    if (/^crash-.*\.log$|^crash-state\.json$|^responsiveness-report\.json$|^renderer-error.*\.(?:log|json)$/.test(f)) {
+      await take(join(info.userData, f), f)
+    }
   }
   const sentinel = join(info.userData, 'boot-incomplete.json')
   await take(sentinel, 'boot-incomplete.json')
