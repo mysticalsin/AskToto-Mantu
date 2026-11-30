@@ -11,6 +11,7 @@ import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
+import { PARAKEET_TAIL_PAD_SECONDS, parakeetRecognizerConfig } from './parakeet-decode-config'
 import { parakeetDecodeConfig } from './parakeet-hotwords'
 
 const SAMPLE_RATE = 16_000
@@ -21,7 +22,7 @@ const AUDIBLE_RMS = 0.005
 const RETRY_MIN_SAMPLES = SAMPLE_RATE * 0.3
 const RETRY_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.6)
 /** Silence appended to every window so the last word has trailing context. Head padding measured worse. */
-const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * 0.5)
+const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * PARAKEET_TAIL_PAD_SECONDS)
 /**
  * Some windows that start mid-word decode to nothing even with padding (about 4% of live windows on read speech),
  * and removing the first 0.1 to 0.4 s brings the words back. Only a window this long that is audible and empty
@@ -132,16 +133,9 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       return recognizer
     }
     const native = addon()
+    const threads = listeningAsrThreads(cpus().length, marketedRamGB(totalmem()))
     recognizer = new native.OfflineRecognizer({
-      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
-      modelConfig: {
-        transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
-        tokens: files.tokens,
-        numThreads: listeningAsrThreads(cpus().length, marketedRamGB(totalmem())),
-        provider: 'cpu',
-        modelType: 'nemo_transducer',
-        debug: 0
-      },
+      ...parakeetRecognizerConfig(files, threads),
       decodingMethod,
       blankPenalty: PARAKEET_BLANK_PENALTY
     })

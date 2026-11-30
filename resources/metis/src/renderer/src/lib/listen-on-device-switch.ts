@@ -31,14 +31,24 @@ export interface FallbackFacts {
   backup: SpeechBackupCopy
   /** Admin policy for the on-device pack, when readable. */
   localSpeechPack: 'required' | 'offered' | 'blocked' | null
+  /** The package bundles Parakeet, so a cloud failure can continue without a download. */
+  residentModel?: boolean
 }
 
 /** A package with no backup, or a bridge that cannot say: exactly today's behaviour. */
 export const NO_BACKUP_FACTS: FallbackFacts = { backupReady: false, backup: null, localSpeechPack: null }
 
 export interface FallbackFactsBridge {
-  speechPackState?: () => Promise<{ backup?: { state: string; bytesDone: number; bytesTotal: number } }>
+  speechPackState?: () => Promise<{
+    profile?: string | null
+    packageProfile?: { profile?: string | null } | null
+    backup?: { state: string; bytesDone: number; bytesTotal: number }
+  }>
   getSettings?: () => Promise<{ localSpeechPack?: string }>
+}
+
+function bundledProfile(profile: string | null | undefined): boolean {
+  return profile === 'full' || profile === 'development'
 }
 
 const hasFactsBridge = (bridge: FallbackFactsBridge | undefined): boolean =>
@@ -57,11 +67,22 @@ export async function readFallbackFacts(bridge: FallbackFactsBridge | undefined)
   if (!hasFactsBridge(bridge)) return NO_BACKUP_FACTS
   const pack = await settled(() => bridge!.speechPackState!())
   const backup = pack?.backup
-  // The admin policy only matters once there is a ready backup to use, so no other package ever reads settings here.
-  const settings =
-    backup?.state === 'ready' ? await settled(bridge?.getSettings ? () => bridge.getSettings!() : undefined) : null
+  // A full or development package omits backup. A lean package that bundles the model says not-applicable.
+  const bundled = !!pack && pack.backup === undefined && bundledProfile(pack.packageProfile?.profile)
+  // Policy matters for a ready backup and for a resident model. A download in progress has nothing to run.
+  const policyApplies = backup?.state === 'ready' || backup?.state === 'not-applicable' || bundled
+  let settings: { localSpeechPack?: string } | null = null
+  let settingsUnreadable = false
+  if (policyApplies && bridge?.getSettings) {
+    try {
+      settings = await bridge.getSettings()
+    } catch {
+      // An unreadable pack policy is not a usable resident model.
+      settingsUnreadable = true
+    }
+  }
   const policy = settings?.localSpeechPack
-  return {
+  const facts: FallbackFacts = {
     backupReady: backup?.state === 'ready',
     backup:
       backup && backup.state !== 'not-applicable'
@@ -69,9 +90,11 @@ export async function readFallbackFacts(bridge: FallbackFactsBridge | undefined)
         : null,
     localSpeechPack: policy === 'required' || policy === 'offered' || policy === 'blocked' ? policy : null
   }
+  const resident = !settingsUnreadable && (backup?.state === 'not-applicable' || bundled)
+  return resident ? { ...facts, residentModel: true } : facts
 }
 
-/** `fallbackEligible` with `localAllowed = assertCloudOnlyAllowsEngine(profile, 'parakeet').ok && localSpeechPack !== 'blocked'`. */
+/** Local speech is allowed when the profile permits Parakeet and the pack is not blocked. */
 export function onDeviceFallbackAllowed(input: {
   code: string | null | undefined
   phase: SpeechRouteFallbackPhase
@@ -83,6 +106,7 @@ export function onDeviceFallbackAllowed(input: {
     code: input.code,
     phase: input.phase,
     backupReady: input.facts.backupReady,
+    residentModel: input.facts.residentModel === true,
     localAllowed: assertCloudOnlyAllowsEngine(profile, 'parakeet').ok && input.facts.localSpeechPack !== 'blocked'
   })
 }
@@ -169,7 +193,10 @@ export interface OnDeviceSwitchHost {
   retireCloud(epoch: number): void
   /** The live note and a loading state while Parakeet starts. */
   announce(note: string): void
-  /** Close both channels keeping their streams, make Parakeet the engine, reopen the channels. False when one cannot reopen. */
+  /**
+   * Close both channels keeping their streams, make Parakeet the engine, and reopen the channels.
+   * False when one channel cannot reopen.
+   */
   restartChannels(epoch: number): Promise<boolean>
   /** Load Parakeet. 'closed' means the capture ended while it loaded. */
   loadParakeet(epoch: number): Promise<'ready' | 'closed' | 'unavailable'>
@@ -233,8 +260,8 @@ export function createOnDeviceSwitch(host: OnDeviceSwitchHost) {
     startMessage: (code: string | null | undefined): string => cloudSpeechStartMessage(code, cached?.backup),
     /**
      * Cloud speech failed with `code`. Continue on the on-device backup when the plan allows it; otherwise call
-     * `otherwise` (once, with lean start copy when the backup is still on its way). When the cached facts already say no,
-     * `otherwise` runs synchronously, exactly as the failure path did before this feature existed.
+     * `otherwise` (once, with lean start copy when the backup is still on its way). When the cached facts already
+     * say no, `otherwise` runs synchronously, exactly as the failure path did before this feature existed.
      */
     attempt(code: string | null | undefined, epoch: number, otherwise: (message: string | null) => void): void {
       if (claimedEpoch === epoch) return
@@ -242,7 +269,8 @@ export function createOnDeviceSwitch(host: OnDeviceSwitchHost) {
       const lean = (facts: FallbackFacts | null): string | null =>
         phase === 'start' ? leanStartMessage(code, facts) : null
       const known = cached
-      if (!isFallbackEligibleCode(code) || (known && !known.backupReady)) {
+      const localReady = !!known && (known.backupReady === true || known.residentModel === true)
+      if (!isFallbackEligibleCode(code) || (known && !localReady)) {
         otherwise(lean(known))
         return
       }
