@@ -9426,10 +9426,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         )
       )
 
-      // Catch a stale plaintext graph on disk once encryption is active, deferred after first show (MF-100).
-      bootWork.run('purgeGraphIfEncryptedAndStale', () =>
-        runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
-      )
+      // Catch encryption already on (managed-config or a previous run) with a stale plaintext graph on disk before the
+      // first settingsGet poll. Kept synchronous: a few existsSync calls (see purgeGraphIfEncryptedAndStale).
+      runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
       // FITO-185-X: registerIpc also stays ahead of createWindow — handlers read win/tray lazily at
       // invocation time, and first paint must not race loadURL before settings/auth IPC exists.
       runStep('registerShortcuts', registerShortcuts)
