@@ -3,7 +3,7 @@ import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
-import { getPublishedSettingsObservation } from './settings-observation'
+import { getPublishedSettingsObservation, getSettingsObservationEpoch } from './settings-observation'
 import { registerHighTierAsrModelFetch } from './ipc/asr-model-download'
 import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning'
 import {
@@ -56,6 +56,58 @@ import type { QuitTrace } from './lifecycle/quit-trace'
 
 /** Backup states that still need the authority poll: it is waiting to start, transferring, or about to retry. */
 const BACKUP_WATCHED_STATES: ReadonlySet<string> = new Set(['waiting', 'downloading', 'verifying', 'retrying'])
+
+/** Short TTL for per-chunk download authorization; epoch changes and refresh() invalidate immediately. */
+export const TRANSFER_POLICY_CACHE_TTL_MS = 250
+
+export interface SpeechTransferPolicySnapshot {
+  allows: boolean
+  identity: string
+  selectedEngine: 'whisper' | 'parakeet' | 'apple'
+  selectionIdentity: string
+  cloudOnlyParakeetBlocked: boolean
+}
+
+/**
+ * Coalesces per-chunk `transferStillAuthorized` policy reads during active 600 MB+ downloads so each TCP
+ * chunk does not re-stat settings and throw ENOENT on absent managed-config.json thousands of times/sec.
+ * Invalidates synchronously on any settings observation epoch change, explicit `invalidate()`, or TTL expiry.
+ */
+export function createSpeechTransferPolicyCache(deps: {
+  readEpoch: () => number
+  now?: () => number
+  ttlMs?: number
+  evaluate: () => SpeechTransferPolicySnapshot
+}): {
+  policyAllowsTransfer: () => boolean
+  policyIdentity: () => string
+  selectedEngine: () => 'whisper' | 'parakeet' | 'apple'
+  selectionIdentity: () => string
+  cloudOnlyParakeetBlocked: () => boolean
+  invalidate: () => void
+} {
+  const now = deps.now ?? Date.now
+  const ttlMs = deps.ttlMs ?? TRANSFER_POLICY_CACHE_TTL_MS
+  let cached: { at: number; epoch: number; value: SpeechTransferPolicySnapshot } | null = null
+  const read = (): SpeechTransferPolicySnapshot => {
+    const t = now()
+    const epoch = deps.readEpoch()
+    if (cached && cached.epoch === epoch && t - cached.at < ttlMs) return cached.value
+    const value = deps.evaluate()
+    cached = { at: t, epoch: deps.readEpoch(), value }
+    return value
+  }
+  return {
+    policyAllowsTransfer: () => read().allows,
+    policyIdentity: () => read().identity,
+    selectedEngine: () => read().selectedEngine,
+    selectionIdentity: () => read().selectionIdentity,
+    cloudOnlyParakeetBlocked: () => read().cloudOnlyParakeetBlocked,
+    invalidate: () => {
+      cached = null
+    }
+  }
+}
 
 export function registerOptionalModelProvisioningIpc(options: {
   ipcMain: Electron.IpcMain
@@ -143,13 +195,26 @@ export function startSpeechPackDesktopFromMain(options: {
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
 }) {
-  const policyAllowsTransfer = (): boolean => {
-    const settings = getSettings()
-    return (
-      getPublishedSettingsObservation()?.readable === true &&
-      resolveTrustedSpeechPackPolicy(settings, getAdminLocalSpeechPackPolicy()) !== 'blocked'
-    )
-  }
+  const policyCache = createSpeechTransferPolicyCache({
+    readEpoch: getSettingsObservationEpoch,
+    evaluate: () => {
+      const settings = getSettings()
+      const allows =
+        getPublishedSettingsObservation()?.readable === true &&
+        resolveTrustedSpeechPackPolicy(settings, getAdminLocalSpeechPackPolicy()) !== 'blocked'
+      return {
+        allows,
+        identity: `${getSpeechPackPolicyIdentity()}:${getSpeechPolicyAuthorityStatus(settings).identity}`,
+        selectedEngine: settings.asrEngine,
+        selectionIdentity: getSpeechPackSelectionIdentity(),
+        cloudOnlyParakeetBlocked: !assertCloudOnlyAllowsEngine(
+          resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {}),
+          'parakeet'
+        ).ok
+      }
+    }
+  })
+  const policyAllowsTransfer = policyCache.policyAllowsTransfer
   const lean = shouldArmAutoBackup(options.verifiedPackageContract)
   let egressChecked = { at: 0, allowed: true }
   const egressAllowed = (): boolean => {
@@ -161,13 +226,14 @@ export function startSpeechPackDesktopFromMain(options: {
   const blockReason = (): BackupBlockReason | null =>
     !policyAllowsTransfer()
       ? 'policy'
-      : !assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(getSettings().enterpriseLive ?? {}), 'parakeet').ok
+      : policyCache.cloudOnlyParakeetBlocked()
         ? 'cloud-only'
         : !egressAllowed()
           ? 'egress'
           : null
   return startSpeechPackDesktop({
     ...options,
+    onBeforeRefresh: () => policyCache.invalidate(),
     // The lean installer carries the runtime and downloads only the pinned model data. Parakeet is the default engine, so
     // the first download runs at full speed; a meeting pauses it (capture fence) and it resumes from the partial.
     ...(lean ? { backupStatus: speechBackupStatus } : {}),
@@ -208,15 +274,14 @@ export function startSpeechPackDesktopFromMain(options: {
       : undefined,
     localModelFacts: localModelFactsFromMain,
     offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
-    selectedEngine: () => getSettings().asrEngine,
-    selectionIdentity: getSpeechPackSelectionIdentity,
+    selectedEngine: policyCache.selectedEngine,
+    selectionIdentity: policyCache.selectionIdentity,
     policyAllowsTransfer,
-    policyIdentity: () => {
-      const settings = getSettings()
-      return `${getSpeechPackPolicyIdentity()}:${getSpeechPolicyAuthorityStatus(settings).identity}`
-    },
+    policyIdentity: policyCache.policyIdentity,
     refreshAuthority: async () => {
+      policyCache.invalidate()
       const authority = await readSettingsAtAuthorityBoundary()
+      policyCache.invalidate()
       return (
         authority.readable &&
         resolveTrustedSpeechPackPolicy(authority.settings, authority.localSpeechPack) !== 'blocked'
@@ -279,6 +344,8 @@ export function startSpeechPackDesktop(options: {
   autoBackup?: (service: ReturnType<typeof createSpeechPackService>) => AutoBackup | null
   /** Optional-component offload (G87); absent in tests that only exercise the speech-pack surface. */
   offload?: { receiptsPath: string }
+  /** Optional hook run before each authority poll or explicit refresh (e.g. invalidate cached policy reads). */
+  onBeforeRefresh?: () => void
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerSpeechPackIpc>[0]['assertMainWindow']
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
@@ -312,6 +379,7 @@ export function startSpeechPackDesktop(options: {
   const refresh = (): void => {
     if (closing) return
     try {
+      options.onBeforeRefresh?.()
       service.policyChanged()
       service.selectionChanged()
       service.captureActivityChanged(options.captureActive())

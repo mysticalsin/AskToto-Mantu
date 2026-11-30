@@ -89,7 +89,14 @@ import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJourn
 import { mergeExtraction } from './merge-extraction'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
-import { closeJob, enqueueJobs, isJobAdmissionOpen, runJobInPartition, settleJobCallbacks } from './ingest-job-hooks'
+import {
+  closeJob,
+  currentPartitionId,
+  enqueueJobs,
+  isJobAdmissionOpen,
+  runJobInPartition,
+  settleJobCallbacks
+} from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
 import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
@@ -2082,10 +2089,10 @@ function maybeStartSourceRefresh(): void {
  * alone would miss that window entirely.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
+  if (!currentPartitionId()) return
   try {
     const s = getSettings()
-    const unavailable = await indexUnavailableAsync(s)
-    if (unavailable) {
+    if (await indexUnavailableAsync(s)) {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
@@ -2101,9 +2108,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
         : await startBackfill(undefined, { trigger: 'automatic' })
       if (r.queued > 0) mainLog.info(`[brain] resuming interrupted backfill: ${r.queued} transcripts remaining`)
     } else if (idx.replayPending) {
-      // The backfill portion of an interrupted rebuild already finished (or never had any work) before
-      // the crash, but the journal replay step itself never completed — nothing left to queue, just run
-      // the replay now.
+      // Backfill finished before the crash, but the journal replay step did not — run the replay now.
       void finishRebuildReplay(s).catch((error) => mainLog.error('[brain] pending rebuild replay failed:', error))
     }
   } catch {
@@ -2666,27 +2671,21 @@ export function requestBackfill(options: BackfillStartOptions = {}): BackfillSta
  * content away.
  */
 export async function reconcileMeetingsInBackground(): Promise<void> {
+  if (!currentPartitionId()) return
   try {
     const s = getSettings()
-    const unavailable = await indexUnavailableAsync(s)
-    if (unavailable) {
+    if (await indexUnavailableAsync(s)) {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    // MQA-023: a backfill with jobs still in flight owns the queue and must not be disturbed — but one
-    // whose jobs are all parked (provider lost mid-batch) is exactly what this tick has to revive, so it
-    // no longer bails on hasActiveBackfill() alone. requestBackfill re-pumps the stalled queue below.
+    // MQA-023: revive stalled/parked queues (provider lost mid-batch); only bail while jobs are in flight.
     if (backfillPreparing || sourceRefreshRunning || (hasActiveBackfill() && hasJobsInFlight())) return
     const idx = await readIndexAsync(s)
     const drift = await meetingSourceDrift(s, idx)
-    // D8-1: a missing source (or a refresh already requested) can only be cleared by a rebuild, which
-    // re-extracts everything, so it spends the daily budget. A changed source that is still present
-    // re-extracts only that meeting. Only a usable provider can spend either, so without one nothing is
-    // consumed or wiped.
+    // D8-1: missing source / refresh requires rebuild (daily budget); changed source re-extracts that meeting.
     if (idx.sourceRefreshRequested || drift.missing.length > 0 || drift.changed.length > 0) {
       const rebuild = idx.sourceRefreshRequested || drift.missing.length > 0
-      // The catches below: an async rejection escaping here would be reported as an unhandledRejection →
-      // a false app.crash record on EVERY 60s tick (same as MQA-155).
+      // Catch async rejections so they cannot surface as false app.crash ticks (MQA-155).
       if (!hasUsableProvider(s)) {
         if (rebuild)
           void requestSourceRefresh(s).catch((e) => mainLog.warn('[brain] source refresh request failed:', e))
