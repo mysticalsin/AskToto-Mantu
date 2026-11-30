@@ -14,6 +14,11 @@ import {
   type ChipTone
 } from './custom-mcp-view-model'
 
+const CUSTOM_SERVER_DESC =
+  'Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, ' +
+  'and your organisation can block any server. A tool you tick for Ask receives the question you type; ' +
+  'it is the only thing sent.'
+
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
 const TONE: Record<ChipTone, string> = {
@@ -28,7 +33,7 @@ const TONE: Record<ChipTone, string> = {
  * This panel lists, adds (https only; stdio is policy-managed), refreshes, enables, disables and removes, and
  * lets the owner opt read tools in to Ask research. Tool descriptions are rendered as plain text nodes only.
  */
-export function CustomMcpSection(): JSX.Element {
+export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): JSX.Element | null {
   const [servers, setServers] = useState<CustomMcpView[]>([])
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -101,13 +106,9 @@ export function CustomMcpSection(): JSX.Element {
     }
   }
 
-  return (
-    <Section
-      title="Custom MCP servers"
-      desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server. A tool you tick for Ask receives the question you type; it is the only thing sent."
-      notice="privacy"
-      icon={Plug}
-    >
+  if (embedded && servers.length === 0 && !message) return null
+  const body = (
+    <>
       <div className="flex flex-col gap-2">
         {servers.length === 0 && !message && (
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No custom servers yet.</p>
@@ -219,6 +220,7 @@ export function CustomMcpSection(): JSX.Element {
           )
         })}
 
+        {embedded ? null : (
         <div className="flex flex-col gap-2 rounded-[10px] border border-dashed border-[var(--cl-border)] p-3">
           <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add an https server</span>
           <input
@@ -261,12 +263,24 @@ export function CustomMcpSection(): JSX.Element {
             </button>
           </div>
         </div>
+        )}
         {message && (
           <p role="alert" className="text-[11px] text-amber-300">
             {message}
           </p>
         )}
       </div>
+    </>
+  )
+  if (embedded) return body
+  return (
+    <Section
+      title="Custom MCP servers"
+      desc={CUSTOM_SERVER_DESC}
+      notice="privacy"
+      icon={Plug}
+    >
+      {body}
     </Section>
   )
 }

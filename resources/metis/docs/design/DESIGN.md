@@ -349,17 +349,9 @@ stays false.
 Outlook drafts and CRM notes are user-confirmed. Never auto-send. A disconnected connector shows
 Connect, it does not pretend a send happened.
 
-## ClickUp post-meeting push
-See [CLICKUP-PUSH.md](./CLICKUP-PUSH.md). Confirm creates a task in the last/connected list. Never
-attach a file. Destination is named on screen. Fail loud with ClickUp's error. OAuth redirect is PR 73.
-
-## Connector marks (Settings → Brain)
-ClickUp and Plane use official simple-icons SVG paths (CC0; trademarks remain with the brands). Do not invent marks or scrape PNGs.
-
-- ClickUp: simple-icons `clickup`, official hex `#7B68EE`, source https://clickup.com/brand — `ClickUpMark`.
-- Plane: simple-icons `plane` (commit `978656df6ce854ac04e45351059f8e3db7e34ef4`), official hex `#121212`, source https://plane.so/brand-logos/logo-with-wordmark.svg — `PlaneMark`. Near-black hex is painted as `currentColor` on dark glass so the official path still reads.
-
-See `docs/design/BRAIN-CONNECTORS.md`.
+## Brain connections
+Settings → Brain is the only Connections place. Polo, Odoo, HubSpot, Spotlight Ref and a manual
+custom MCP live there. Read-only sources are not Review push targets. See `docs/design/BRAIN-CONNECTORS.md`.
 
 ## Onboarding flow
 See [ONBOARDING-FLOW.md](./ONBOARDING-FLOW.md). Order: hero → problem → reveal → appearance → setup → personalize → [license] → ready. Loading orb on Your setup. Act 4 heading contrast on KineticGrid.

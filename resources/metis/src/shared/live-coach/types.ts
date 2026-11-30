@@ -88,7 +88,7 @@ export interface CueLine {
  * proposal: nothing is sent until you press its button, and then the existing confirm step in main runs.
  */
 export interface CoachActionProposal {
-  connectionId: 'clickup' | 'plane' | 'bidstack'
+  connectionId: 'bidstack'
   connectionLabel: string
   toolName: string
   args: { title: string; description: string }

@@ -18,11 +18,12 @@
  * The load-time repairs in main/store.ts getSettings (retired providers and models, the overlay layout, the
  * BidStack connection) stay transient on purpose and are not versioned migrations.
  */
+import { withoutRetiredPlaneClickup } from './brain-connectors'
 import { withoutRetiredCommandShortcut } from './retired-command-shortcut'
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 8
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 9
 
 export interface SettingsMigration {
   readonly id: string
@@ -129,6 +130,15 @@ export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
     to: 8,
     up: (raw) => withoutStoredKey(raw, 'homeBoundsByDisplay'),
     removes: ['homeBoundsByDisplay']
+  },
+  // Plane and ClickUp are no longer live connectors. Drop their client ids and their saved rows.
+  // A Polo row and every other setting stay. Secret files are removed separately at launch.
+  {
+    id: 'drop-plane-clickup',
+    from: 8,
+    to: 9,
+    up: withoutRetiredPlaneClickup,
+    removes: ['clickupClientId', 'planeClientId']
   }
 ]
 
@@ -210,6 +220,35 @@ export function stampSettingsVersion(
   return plan.status === 'migrate' && !plan.changesData ? { ...next, [SETTINGS_VERSION_KEY]: plan.to } : next
 }
 
+const runningLocalPrograms = new Set<string>()
+
+/** main/features/brain-connections/local-program.ts reports each live child here, by row id. */
+export function setLocalProgramRunning(id: string, running: boolean): void {
+  if (running) runningLocalPrograms.add(id)
+  else runningLocalPrograms.delete(id)
+}
+
+/**
+ * A local program row reads as connected only while its own child is alive. Nothing spawns on boot, so
+ * after a relaunch the registry is empty and every saved row with a command reads as disconnected with
+ * no tools until its own Connect starts it again. IN PLACE and transient, like the migration below, and
+ * called from it so the one read path in main/store.ts runs both. A row connected in this process stays
+ * connected on every read, because its id is in the registry.
+ */
+export function idleLocalPrograms(
+  raw: Record<string, unknown>,
+  running: ReadonlySet<string> = runningLocalPrograms
+): void {
+  const rows = raw.mcpConnections
+  if (!Array.isArray(rows)) return
+  raw.mcpConnections = rows.map((row: unknown) => {
+    const { id, commandArgv } = (row ?? {}) as { id?: unknown; commandArgv?: unknown }
+    const local = Array.isArray(commandArgv) && commandArgv.length > 0
+    const alive = typeof id === 'string' && running.has(id)
+    return local && !alive ? { ...(row as object), connected: false, tools: [] } : row
+  })
+}
+
 /**
  * Synthesize a `mcpConnections: [{ id: 'bidstack', ... }]` entry from the pre-generalization
  * bidstackEndpointUrl/bidstackConnected/bidstackTools fields, IN PLACE on `raw`. A no-op whenever the
@@ -219,6 +258,7 @@ export function stampSettingsVersion(
  * main/store.ts with no change in behaviour.
  */
 export function migrateLegacyBidstackConnection(raw: Record<string, unknown>): void {
+  idleLocalPrograms(raw)
   if ('mcpConnections' in raw) return
   const legacyUrl = raw.bidstackEndpointUrl
   if (typeof legacyUrl !== 'string' || !legacyUrl.trim()) return

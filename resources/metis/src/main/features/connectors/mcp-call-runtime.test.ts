@@ -154,7 +154,12 @@ describe('mcp call runtime (G64)', () => {
     const refused = await runtime.read({ target: CLICKUP, toolName: 'clickup_create_task', args: {}, transport })
     expect(refused).toMatchObject({ ok: false, refusal: 'read_path_refused_write' })
     expect(transport).not.toHaveBeenCalled()
-    const ran = await runtime.read({ target: CLICKUP, toolName: 'clickup_get_list', args: { list_id: '1' }, transport })
+    const ran = await runtime.read({
+      target: { source: 'builtin', connectionKind: 'hubspot', connectionId: 'hubspot', label: 'HubSpot' },
+      toolName: 'search',
+      args: { query: 'northwind' },
+      transport
+    })
     expect(ran.ok).toBe(true)
     expect(transport).toHaveBeenCalledTimes(1)
     expect(cards).toHaveLength(0)

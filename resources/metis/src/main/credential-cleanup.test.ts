@@ -184,9 +184,9 @@ async function seedProfile(): Promise<void> {
     dustSessionOrigin: 'oauth',
     mcpConnections: [
       {
-        id: 'plane',
-        kind: 'plane',
-        label: 'Plane',
+        id: 'odoo',
+        kind: 'odoo',
+        label: 'Odoo',
         endpointUrl: 'https://plane.example.test/mcp',
         connected: true,
         tools: ['create_issue'],
@@ -319,7 +319,7 @@ describe('G20: production cleanup against a real profile folder', () => {
     expect(s.operatorEnrollState).toBe('unenrolled')
     expect(s.licenseValid).toBe(false)
     expect(s.dustSessionOrigin).toBe('cli')
-    expect(s.mcpConnections[0]).toMatchObject({ id: 'plane', connected: false, tools: [] })
+    expect(s.mcpConnections[0]).toMatchObject({ id: 'odoo', connected: false, tools: [] })
     expect(s.trialStartedAt).toBe(1_700_000_000_000) // not a credential: clearing it would restart the trial
     expect(existsSync(join(userData, 'meetings', 'a-meeting.md'))).toBe(true)
     expect(existsSync(join(userData, '.brain', 'index.json'))).toBe(true)

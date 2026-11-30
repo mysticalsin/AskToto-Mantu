@@ -64,7 +64,14 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   // Home window removed by history-merge 4f12dccda. Grep of this tree: the only 'home.window'
   // hit is the union above. The window module is gone, and history-merge keeps it gone.
   // The old call site (owner-session wiring) went with the window. No dynamic call remains.
-  'home.window'
+  'home.window',
+  // Plane and ClickUp OAuth modules were removed. The names stay so old audit lines still parse.
+  'clickup.oauth.state_mismatch',
+  'clickup.oauth.denied',
+  'clickup.oauth.failed',
+  'plane.oauth.state_mismatch',
+  'plane.oauth.denied',
+  'plane.oauth.failed'
 ])
 
 function isMainSource(file: string): boolean {

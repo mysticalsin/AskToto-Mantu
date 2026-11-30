@@ -20,7 +20,7 @@
  *
  * setMcpRefreshToken/getMcpRefreshToken/clearMcpRefreshToken: a second, independent encrypted slot per
  * connectionId (key-mcp-<id>-refresh.bin) for connections whose credential is an OAuth token pair rather
- * than a pasted API key — today only ClickUp (see main/mcp/clickupOAuth.ts). No legacy fallback needed;
+ * than a pasted API key. No legacy fallback needed;
  * refresh tokens didn't exist before this module did.
  */
 

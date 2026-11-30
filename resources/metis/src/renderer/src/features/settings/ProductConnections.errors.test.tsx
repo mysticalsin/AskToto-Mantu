@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { InlineOrb } from '../../components/AgentStatus'
 import { deferred, mountComponent, textOf, type El, type Mounted } from '../../test-helpers/hook-runtime'
-import { ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
+import { McpConnectionCard } from './ProductConnections'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -16,7 +16,6 @@ vi.mock('react', async (original) =>
 const mcpTestConnection = vi.fn()
 const mcpSaveConnection = vi.fn()
 const mcpDisconnect = vi.fn()
-const mcpClickupConnect = vi.fn()
 const operatorStatus = vi.fn()
 const mounted: Array<{ unmount(): void }> = []
 
@@ -71,13 +70,6 @@ async function fillPolo(card: Card): Promise<void> {
   await card.settle()
 }
 
-function clickup(patch = vi.fn(), connections: PublicSettings['mcpConnections'] = []) {
-  const shell = track(mountComponent(ClickupCard, { settings: settings(connections), patch }))
-  const el = shell.one((e) => typeof e.type === 'function', 'ClickUp card')
-  const card = track(mountComponent(el.type as (props: Record<string, unknown>) => JSX.Element, el.props))
-  return { card, patch }
-}
-
 const poloLink: PublicSettings['mcpConnections'][number] = {
   id: 'bidstack',
   kind: 'bidstack',
@@ -88,38 +80,18 @@ const poloLink: PublicSettings['mcpConnections'][number] = {
   extraHeaders: {}
 }
 
-const clickupLink: PublicSettings['mcpConnections'][number] = {
-  id: 'clickup',
-  kind: 'clickup',
-  label: 'ClickUp',
-  endpointUrl: 'https://mcp.clickup.com/mcp',
-  connected: true,
-  tools: [],
-  extraHeaders: {}
-}
-
 function cardRoot(card: Card): El {
   return card.one((e) => e.type === 'div' && String(e.props.className).includes('rounded-[10px]'), 'card')
-}
-
-async function openAdvanced(card: Card): Promise<void> {
-  button(card, 'Advanced').props.onClick()
-  await card.settle()
-  card.one((e) => e.type === 'input' && e.props.type === 'password', 'key').props.onChange({
-    target: { value: 'fixture-key' }
-  })
-  await card.settle()
 }
 
 beforeEach(() => {
   mcpTestConnection.mockReset()
   mcpSaveConnection.mockReset()
   mcpDisconnect.mockReset()
-  mcpClickupConnect.mockReset()
   operatorStatus.mockReset()
   operatorStatus.mockResolvedValue({ integrations: [], mcpServers: [] })
   vi.stubGlobal('window', {
-    toto: { mcpTestConnection, mcpSaveConnection, mcpDisconnect, mcpClickupConnect, operatorStatus }
+    toto: { mcpTestConnection, mcpSaveConnection, mcpDisconnect, operatorStatus }
   })
 })
 
@@ -460,291 +432,3 @@ describe('McpConnectionCard thrown calls', () => {
   })
 })
 
-describe('built-in product card thrown calls', () => {
-  it('a rejected ClickUp connect renders the error and leaves the card idle', async () => {
-    mcpClickupConnect.mockRejectedValue(new Error('fixture-token'))
-    const { card } = clickup()
-    button(card, 'Connect').props.onClick()
-    await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not connect ClickUp. Try again.')
-    expect(card.text()).not.toContain('fixture-token')
-    expect(card.text()).not.toContain('Waiting for ClickUp')
-    expect(button(card, 'Connect').props.disabled).toBe(false)
-    expect(spinning(card)).toBe(false)
-  })
-
-  it('a ClickUp connect refusal whose error is not text uses the fixed sentence', async () => {
-    mcpClickupConnect.mockResolvedValue({ ok: false, error: { leak: 'fixture-token' } })
-    const { card } = clickup()
-    button(card, 'Connect').props.onClick()
-    await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not connect ClickUp.')
-    expect(card.text()).not.toContain('fixture-token')
-    expect(card.text()).not.toContain('Waiting for ClickUp')
-    expect(button(card, 'Connect').props.disabled).toBe(false)
-    expect(spinning(card)).toBe(false)
-  })
-
-  it('a ClickUp connect that resolves to nothing renders the error and leaves the card idle', async () => {
-    mcpClickupConnect.mockResolvedValue(undefined)
-    const { card } = clickup()
-    button(card, 'Connect').props.onClick()
-    await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not connect ClickUp. Try again.')
-    expect(card.text()).not.toContain('Waiting for ClickUp')
-    expect(button(card, 'Connect').props.disabled).toBe(false)
-  })
-
-  it('a ClickUp connect that lands but whose screen update throws leaves the card idle', async () => {
-    mcpClickupConnect.mockResolvedValue({ ok: true, tools: ['alpha'] })
-    const patch = vi.fn(async () => {
-      throw new Error('fixture-token')
-    })
-    const { card } = clickup(patch)
-    button(card, 'Connect').props.onClick()
-    await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Connected, but the screen could not update. Try again.'
-    )
-    expect(card.text()).not.toContain('fixture-token')
-    expect(card.text()).not.toContain('Waiting for ClickUp')
-    expect(spinning(card)).toBe(false)
-  })
-
-  it('a rejected ClickUp test renders the error and leaves the card idle', async () => {
-    mcpTestConnection.mockRejectedValue(new Error('fixture-token'))
-    const { card } = clickup()
-    await openAdvanced(card)
-    button(card, 'Test connection').props.onClick()
-    await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not connect. Try again.')
-    expect(card.text()).not.toContain('fixture-token')
-    expect(spinning(card)).toBe(false)
-    expect(button(card, 'Test connection').props.disabled).toBe(false)
-  })
-
-  it('ignores a ClickUp test result that arrives after the key changes', async () => {
-    const pending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpTestConnection.mockReturnValue(pending.promise)
-    const { card } = clickup()
-    await openAdvanced(card)
-    button(card, 'Test connection').props.onClick()
-    await card.settle()
-    card.one((e) => e.type === 'input' && e.props.type === 'password', 'key').props.onChange({
-      target: { value: 'replacement-key' }
-    })
-    await card.settle()
-    pending.resolve({ ok: true, tools: ['stale-tool'] })
-    await card.settle()
-    expect(card.text()).not.toContain('stale-tool')
-    expect(button(card, 'Save').props.disabled).toBe(true)
-    expect(spinning(card)).toBe(false)
-  })
-
-  it('keeps waiting for ClickUp when an older test result arrives', async () => {
-    const testPending = deferred<{ ok: boolean; tools: string[] }>()
-    const connectPending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpTestConnection.mockReturnValue(testPending.promise)
-    mcpClickupConnect.mockReturnValue(connectPending.promise)
-    const { card } = clickup()
-    await openAdvanced(card)
-    button(card, 'Test connection').props.onClick()
-    await card.settle()
-    button(card, 'Connect').props.onClick()
-    await card.settle()
-    testPending.resolve({ ok: true, tools: ['stale-tool'] })
-    await card.settle()
-    expect(card.text()).not.toContain('stale-tool')
-    expect(card.text()).toContain('Waiting for ClickUp')
-    expect(button(card, 'Waiting for ClickUp').props.disabled).toBe(true)
-    connectPending.resolve({ ok: true, tools: ['alpha'] })
-    await card.settle()
-    expect(card.text()).not.toContain('stale-tool')
-    expect(card.text()).not.toContain('Waiting for ClickUp')
-  })
-
-  it('a late ClickUp test does not clear a disconnect error', async () => {
-    const pending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpTestConnection.mockReturnValue(pending.promise)
-    mcpDisconnect.mockRejectedValue(new Error('fixture-token'))
-    const { card } = clickup(vi.fn(), [
-      {
-        id: 'clickup',
-        kind: 'clickup',
-        label: 'ClickUp',
-        endpointUrl: 'https://mcp.clickup.com/mcp',
-        connected: true,
-        tools: [],
-        extraHeaders: {}
-      }
-    ])
-    await openAdvanced(card)
-    button(card, 'Test connection').props.onClick()
-    await card.settle()
-    button(card, 'Disconnect').props.onClick()
-    await card.settle()
-    pending.resolve({ ok: true, tools: ['stale-tool'] })
-    await card.settle()
-    expect(card.text()).not.toContain('stale-tool')
-    expect(card.text()).not.toContain('fixture-token')
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not disconnect. Try again.')
-  })
-
-  it('a rejected ClickUp save renders the error and leaves the card idle', async () => {
-    mcpTestConnection.mockResolvedValue({ ok: true, tools: ['alpha'] })
-    mcpSaveConnection.mockRejectedValue(new Error('fixture-token'))
-    const { card } = clickup()
-    await openAdvanced(card)
-    button(card, 'Test connection').props.onClick()
-    await card.settle()
-    button(card, 'Save').props.onClick()
-    await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not save the connection. Try again.'
-    )
-    expect(card.text()).not.toContain('fixture-token')
-    expect(spinning(card)).toBe(false)
-    expect(button(card, 'Test connection').props.disabled).toBe(false)
-  })
-
-  it('a rejected Operator status does not reject the Plane card', async () => {
-    const reasons: unknown[] = []
-    const onUnhandled = (reason: unknown): void => {
-      reasons.push(reason)
-    }
-    process.on('unhandledRejection', onUnhandled)
-    operatorStatus.mockRejectedValue(new Error('fixture-token'))
-    const shell = track(mountComponent(PlaneCard, { settings: settings(), patch: vi.fn() }))
-    await shell.settle()
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    process.off('unhandledRejection', onUnhandled)
-    expect(reasons).toEqual([])
-    expect(shell.text()).not.toContain('fixture-token')
-    const card = shell.one((e) => e.props.kind === 'plane', 'plane')
-    expect(card.props.operatorManaged).toBeUndefined()
-  })
-
-  it('a ClickUp test does not start while connect is still running', async () => {
-    const pending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpClickupConnect.mockReturnValue(pending.promise)
-    const { card } = clickup()
-    await openAdvanced(card)
-    button(card, 'Connect').props.onClick()
-    await card.settle()
-    expect(button(card, 'Test connection').props.disabled).toBe(true)
-    button(card, 'Test connection').props.onClick()
-    expect(mcpTestConnection).not.toHaveBeenCalled()
-    pending.resolve({ ok: false, error: 'Could not connect ClickUp.' })
-    await card.settle()
-    expect(mcpTestConnection).not.toHaveBeenCalled()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not connect ClickUp.')
-    expect(cardRoot(card).props['aria-busy']).toBe(false)
-  })
-
-  it('a second ClickUp connect does not start while the first is still running', async () => {
-    const pending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpClickupConnect.mockReturnValue(pending.promise)
-    const patch = vi.fn()
-    const { card } = clickup(patch)
-    button(card, 'Connect').props.onClick()
-    button(card, 'Connect').props.onClick()
-    expect(mcpClickupConnect).toHaveBeenCalledTimes(1)
-    pending.resolve({ ok: true, tools: ['alpha'] })
-    await card.settle()
-    expect(mcpClickupConnect).toHaveBeenCalledTimes(1)
-    expect(patch).toHaveBeenCalledTimes(1)
-    expect(cardRoot(card).props['aria-busy']).toBe(false)
-    expect(spinning(card)).toBe(false)
-    expect(card.text()).not.toContain('Waiting for ClickUp')
-  })
-
-  it('a ClickUp reconnect that is still running ignores Disconnect', async () => {
-    const pending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpClickupConnect.mockReturnValue(pending.promise)
-    const patch = vi.fn()
-    const { card } = clickup(patch, [clickupLink])
-    button(card, 'Reconnect').props.onClick()
-    await card.settle()
-    expect(cardRoot(card).props['aria-busy']).toBe(true)
-    expect(button(card, 'Disconnect').props.disabled).toBe(true)
-    button(card, 'Disconnect').props.onClick()
-    expect(mcpDisconnect).not.toHaveBeenCalled()
-    pending.resolve({ ok: true, tools: ['alpha'] })
-    await card.settle()
-    expect(mcpDisconnect).not.toHaveBeenCalled()
-    expect(patch).toHaveBeenCalledTimes(1)
-    const saved = patch.mock.calls[0]?.[0] as { mcpConnections: Array<{ connected: boolean }> }
-    expect(saved.mcpConnections[0]?.connected).toBe(true)
-    expect(cardRoot(card).props['aria-busy']).toBe(false)
-  })
-
-  it('a ClickUp save that is still running ignores Disconnect', async () => {
-    const pending = deferred<{ ok: boolean; tools: string[] }>()
-    mcpTestConnection.mockResolvedValue({ ok: true, tools: ['alpha'] })
-    mcpSaveConnection.mockReturnValue(pending.promise)
-    const patch = vi.fn()
-    const { card } = clickup(patch, [clickupLink])
-    await openAdvanced(card)
-    button(card, 'Test connection').props.onClick()
-    await card.settle()
-    button(card, 'Save').props.onClick()
-    await card.settle()
-    expect(button(card, 'Disconnect').props.disabled).toBe(true)
-    button(card, 'Disconnect').props.onClick()
-    expect(mcpDisconnect).not.toHaveBeenCalled()
-    pending.resolve({ ok: true, tools: ['alpha'] })
-    await card.settle()
-    expect(mcpDisconnect).not.toHaveBeenCalled()
-    expect(patch).toHaveBeenCalledTimes(1)
-    expect(button(card, 'Disconnect').props.disabled).toBe(false)
-  })
-
-  it('a ClickUp disconnect that is still running ignores Reconnect', async () => {
-    const pending = deferred<{ ok: boolean }>()
-    mcpDisconnect.mockReturnValue(pending.promise)
-    const patch = vi.fn()
-    const { card } = clickup(patch, [clickupLink])
-    button(card, 'Disconnect').props.onClick()
-    await card.settle()
-    expect(button(card, 'Reconnect').props.disabled).toBe(true)
-    button(card, 'Reconnect').props.onClick()
-    expect(mcpClickupConnect).not.toHaveBeenCalled()
-    pending.resolve({ ok: true })
-    await card.settle()
-    expect(mcpClickupConnect).not.toHaveBeenCalled()
-    const saved = patch.mock.calls[0]?.[0] as { mcpConnections: Array<{ connected: boolean }> }
-    expect(saved.mcpConnections[0]?.connected).toBe(false)
-    expect(cardRoot(card).props['aria-busy']).toBe(false)
-  })
-
-  it('a second ClickUp disconnect does not start while the first is still running', async () => {
-    const pending = deferred<{ ok: boolean }>()
-    mcpDisconnect.mockReturnValue(pending.promise)
-    const { card } = clickup(vi.fn(), [clickupLink])
-    button(card, 'Disconnect').props.onClick()
-    button(card, 'Disconnect').props.onClick()
-    expect(mcpDisconnect).toHaveBeenCalledTimes(1)
-    pending.resolve({ ok: true })
-    await card.settle()
-    expect(mcpDisconnect).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps Disconnect disabled when the key changes during a disconnect', async () => {
-    const pending = deferred<{ ok: boolean }>()
-    mcpDisconnect.mockReturnValue(pending.promise)
-    const { card } = clickup(vi.fn(), [clickupLink])
-    await openAdvanced(card)
-    button(card, 'Disconnect').props.onClick()
-    await card.settle()
-    card.one((e) => e.type === 'input' && e.props.type === 'password', 'key').props.onChange({
-      target: { value: 'replacement-key' }
-    })
-    await card.settle()
-    expect(button(card, 'Disconnect').props.disabled).toBe(true)
-    expect(mcpClickupConnect).not.toHaveBeenCalled()
-    pending.resolve({ ok: true })
-    await card.settle()
-    expect(mcpClickupConnect).not.toHaveBeenCalled()
-    expect(button(card, 'Disconnect').props.disabled).toBe(false)
-  })
-})

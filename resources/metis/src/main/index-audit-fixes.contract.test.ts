@@ -308,7 +308,9 @@ describe('MQA-064 — a failed MCP key write reaches the user instead of wedging
   it('routes the thrown, user-authored diagnostic through the {ok,error} channel the card renders', () => {
     const handler = sliceBetween('ipcMain.handle(IPC.mcpSaveConnection', 'ipcMain.handle(IPC.mcpDisconnect')
     expect(handler).toMatch(/try \{\s*setMcpApiKey\(connectionId, apiKey\)/)
-    expect(handler).toMatch(/return \{\s*ok: false as const,\s*error: error instanceof Error \? error\.message :/)
+    expect(handler).toMatch(
+      /return \{\s*ok: false as const,\s*error: redactConnectorToken\(\s*error instanceof Error \? error\.message :/
+    )
   })
 })
 

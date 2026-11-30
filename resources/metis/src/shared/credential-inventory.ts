@@ -410,8 +410,6 @@ export const INVENTORIED_SETTINGS_KEYS: ReadonlySet<string> = new Set(
  */
 export const REVIEWED_NON_SECRET_SETTINGS_KEYS: Readonly<Record<string, string>> = {
   azureClientId: 'Entra application (client) id: a public identifier, never a secret.',
-  clickupClientId: 'Public OAuth client id of a public (PKCE) client.',
-  planeClientId: 'Public OAuth client id; the client secret lives in key-mcp-plane-client.bin.',
   licenseServerUrl: 'Public licence server address.',
   licenseGateEnabled: 'Feature switch.'
 }

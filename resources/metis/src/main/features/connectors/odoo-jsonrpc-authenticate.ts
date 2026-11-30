@@ -46,7 +46,7 @@ function failure(code: OdooAuthenticateErrorCode, message: string): OdooAuthenti
 }
 
 /** Documented endpoint is `{server}/jsonrpc`. A URL that already ends there is left alone. */
-function odooJsonRpcUrl(baseUrl: string): URL | null {
+export function odooJsonRpcUrl(baseUrl: string): URL | null {
   let url: URL
   try {
     url = new URL(baseUrl)
