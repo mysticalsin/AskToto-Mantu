@@ -340,6 +340,21 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(holds[0].arguments[1].getText(indexSource)).toBe('powerSaveBlocker')
   })
 
+  it('holds native helpers back synchronously, before registerIpc and any window (MF-100)', () => {
+    expect(bootCallback).toBeDefined()
+    const holds = findAll(bootCallback!, (node) => isCallTo(node, 'updater.holdHelpersForUpdateCheck'))
+    expect(holds, 'the synchronous pending step is never called at launch').toHaveLength(1)
+    expect(insideBootJob(holds[0]), 'the pending step must not wait for first show').toBe(false)
+    const firstUse = (name: string): number =>
+      Math.min(
+        ...findAll(bootCallback!, (node) => ts.isIdentifier(node) && node.text === name).map((node) =>
+          node.getStart(indexSource)
+        )
+      )
+    expect(holds[0].getStart(indexSource)).toBeLessThan(firstUse('registerIpc'))
+    expect(holds[0].getStart(indexSource)).toBeLessThan(firstUse('createWindow'))
+  })
+
   it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
     expect(bootCallback).toBeDefined()
     for (const callee of ['updater.reconcileAfterUpdate', 'updater.initAutoUpdate']) {

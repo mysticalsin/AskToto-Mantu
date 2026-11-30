@@ -15,10 +15,11 @@ vi.mock('./update/update-receipt', () => ({
 
 import { app, Notification, type BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
-import { isHelperQuarantined } from './update/helper-quarantine'
+import { isHelperQuarantined, setHelperTrust } from './update/helper-quarantine'
 import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import {
   getUpdateState,
+  holdHelpersForUpdateCheck,
   initAutoUpdate,
   reconcileAfterUpdate,
   requestInstall,
@@ -213,6 +214,23 @@ describe('G86 — update lifecycle', () => {
       'userdata',
       expect.objectContaining({ fromVersion: '0.1.0-test', toVersion: '99.0.0' })
     )
+  })
+
+  describe('holdHelpersForUpdateCheck — the synchronous boot step (MF-100)', () => {
+    it('holds helpers back at once, with no receipt read, until the deferred reconcile releases them', async () => {
+      setHelperTrust('trusted')
+      vi.mocked(readInstallReceipt).mockClear()
+      vi.mocked(readInstallReceipt).mockResolvedValue(null)
+      holdHelpersForUpdateCheck()
+      expect(isHelperQuarantined()).toBe(true) // pending before any queued boot job could have run
+      expect(readInstallReceipt).not.toHaveBeenCalled() // the receipt read stays in the deferred half
+      await reconcileAfterUpdate({
+        userDataDir: () => 'userdata',
+        currentVersion: '2.1.0',
+        reverify: vi.fn(async () => [])
+      })
+      expect(isHelperQuarantined()).toBe(false)
+    })
   })
 
   describe('reconcileAfterUpdate — the first boot after an install', () => {
