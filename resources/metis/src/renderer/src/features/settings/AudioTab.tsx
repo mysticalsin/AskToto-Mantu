@@ -487,7 +487,7 @@ export function AudioTab({
         </div>
         <AudioChoices settings={settings} patch={patch} />
         <MicPicker settings={settings} patch={patch} />
-        {/* Mic-only capture trace — same after-the-fact contract as asrLastFallbackAt in the
+        {/* Mic-only capture trace: same after-the-fact contract as asrLastFallbackAt in the
                       Speech tab: a meeting that requested system audio ran with the microphone only, so
                       the other side's speech is missing from the transcript. Persists until dismissed. */}
         {settings.micOnlyFallbackAt != null && (
