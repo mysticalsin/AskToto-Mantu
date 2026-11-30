@@ -33,6 +33,19 @@ vi.mock('node:child_process', async (importOriginal) => {
       managedBytesRace.captureProbe?.(args)
       if (managedBytesRace.aclOutput !== null) return managedBytesRace.aclOutput
       return (actual.execFileSync as (...a: unknown[]) => unknown)(...args)
+    },
+    execFile: (...args: unknown[]) => {
+      probes.count++
+      managedBytesRace.captureProbe?.(args)
+      const cb = args.find((arg) => typeof arg === 'function') as
+        | ((err: Error | null, stdout: string, stderr: string) => void)
+        | undefined
+      if (managedBytesRace.aclOutput !== null && cb) {
+        const out = managedBytesRace.aclOutput
+        queueMicrotask(() => cb(null, out, ''))
+        return { stdin: { on: () => undefined, end: () => undefined } }
+      }
+      return (actual.execFile as (...a: unknown[]) => unknown)(...args)
     }
   }
 })

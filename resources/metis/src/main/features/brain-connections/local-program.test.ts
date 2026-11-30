@@ -91,8 +91,16 @@ function failingChild(event: 'error' | 'exit'): { spawn: ReturnType<typeof vi.fn
         return child
       }
     },
-    stdout: { on() { return child } },
-    stderr: { on() { return child } },
+    stdout: {
+      on() {
+        return child
+      }
+    },
+    stderr: {
+      on() {
+        return child
+      }
+    },
     exitCode: null as number | null,
     on(name: string, listener: (...args: unknown[]) => void) {
       ;(handlers[name] ??= []).push(listener)
@@ -209,12 +217,40 @@ describe('a confirmed local program is the connection', () => {
     expect(child.kill).toHaveBeenCalledTimes(1)
 
     const again = scriptedChild('Northwind')
-    const second = await connectCustomMcp(localInput, deps(again.spawn, () => 'bbccddeeff001122'))
+    const second = await connectCustomMcp(
+      localInput,
+      deps(again.spawn, () => 'bbccddeeff001122')
+    )
     expect(second.ok).toBe(true)
     onExit()
     onExit()
     expect(again.child.kill).toHaveBeenCalledTimes(1)
     expect(exitOnce).toHaveBeenCalledWith('exit', connectApi.onLocalProgramExit)
+  })
+
+  it('passes a validated Windows SystemRoot and strips parent secrets on win32', async () => {
+    const realPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.stubEnv('SystemRoot', 'C:\\Users\\Public\\evil')
+    vi.stubEnv('WINDIR', 'C:\\Users\\Public\\evil')
+    vi.stubEnv('SystemDrive', 'C:')
+    vi.stubEnv('OPENAI_API_KEY', 'sk-parent-secret')
+    try {
+      const { spawn } = scriptedChild('Northwind')
+      const started = await connectCustomMcp(
+        localInput,
+        deps(spawn, () => 'ccddeeff00112233')
+      )
+      expect(started.ok).toBe(true)
+      const options = spawn.mock.calls[0]?.[2] as { env?: Record<string, string> } | undefined
+      expect(options?.env?.SystemRoot).toBe('C:\\Windows')
+      expect(options?.env?.WINDIR).toBe('C:\\Windows')
+      expect(options?.env?.OPENAI_API_KEY).toBeUndefined()
+      connectApi.stopLocalProgram('ccddeeff00112233')
+    } finally {
+      Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true })
+      vi.unstubAllEnvs()
+    }
   })
 })
 

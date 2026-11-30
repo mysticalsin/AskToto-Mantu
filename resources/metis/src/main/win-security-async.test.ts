@@ -1,8 +1,13 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // The async probe must never touch the synchronous PowerShell path (it would freeze the Electron main process).
 const calls = vi.hoisted(() => ({
   sync: 0,
+  syncCalls: [] as Array<{ command: string; args: string[]; options: Record<string, unknown> }>,
+  syncReply: null as string | null,
   async: [] as Array<{ command: string; options: Record<string, unknown>; stdin: unknown[] }>,
   reply: null as null | { err?: Error; stdout?: string }
 }))
@@ -11,8 +16,10 @@ vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
   return {
     ...actual,
-    execFileSync: () => {
+    execFileSync: (command: string, args: string[], options: Record<string, unknown>) => {
       calls.sync++
+      calls.syncCalls.push({ command, args, options })
+      if (calls.syncReply !== null) return calls.syncReply
       throw new Error('sync probe must not be used')
     },
     execFile: (
@@ -30,7 +37,13 @@ vi.mock('node:child_process', async (importOriginal) => {
 })
 vi.mock('electron')
 
-import { isPathAdminOnlyWritableAsync, WINDOWS_POWERSHELL } from './win-security'
+import {
+  isPathAdminOnlyWritableAsync,
+  lockPathToCurrentUserWin32,
+  readAclForTest,
+  readManagedPolicyAuthorityFile,
+  WINDOWS_POWERSHELL
+} from './win-security'
 
 const REAL_PLATFORM = process.platform
 const setPlatform = (p: NodeJS.Platform): void =>
@@ -38,6 +51,8 @@ const setPlatform = (p: NodeJS.Platform): void =>
 afterEach(() => {
   setPlatform(REAL_PLATFORM)
   calls.sync = 0
+  calls.syncCalls = []
+  calls.syncReply = null
   calls.async = []
   calls.reply = null
 })
@@ -92,5 +107,36 @@ describe('isPathAdminOnlyWritableAsync', () => {
     setPlatform('darwin')
     await expect(isPathAdminOnlyWritableAsync('/opt/x')).resolves.toBe(true)
     expect(calls.async).toHaveLength(0)
+  })
+
+  it('readManagedPolicyAuthorityFile probes ACLs asynchronously without blocking the main thread', async () => {
+    const dir = join(tmpdir(), `wsec-async-policy-${process.pid}`)
+    const file = join(dir, 'managed-config.json')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, '{"requireAuth":true}')
+    try {
+      setPlatform('win32')
+      calls.reply = { stdout: admin }
+      const result = await readManagedPolicyAuthorityFile(file, undefined, true)
+      expect(result.status).toBe('present')
+      expect(calls.sync).toBe(0)
+      expect(calls.async).toHaveLength(1)
+      expect(calls.async[0].options.windowsHide).toBe(true)
+    } finally {
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('passes windowsHide: true on readAcl and lockPathToCurrentUserWin32', () => {
+    setPlatform('win32')
+    calls.syncReply = admin
+    expect(readAclForTest('C:\\ProgramData\\Metis\\managed-config.json')).not.toBeNull()
+    expect(calls.syncCalls[0]?.options.windowsHide).toBe(true)
+
+    calls.syncCalls = []
+    calls.syncReply = ''
+    lockPathToCurrentUserWin32('C:\\Users\\alice\\AppData\\Local\\Temp\\secret.tmp')
+    expect(calls.syncCalls).toHaveLength(1)
+    expect(calls.syncCalls[0]?.options.windowsHide).toBe(true)
   })
 })
