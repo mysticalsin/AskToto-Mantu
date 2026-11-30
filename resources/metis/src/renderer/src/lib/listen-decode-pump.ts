@@ -288,9 +288,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     busy.current = true
     // Epoch at dequeue stops a late decode from writing into the next meeting (MQA-157).
     const jobEpoch = sessionEpochRef.current
-    // The in-flight window keeps the decode-start placeholder. Newer admitted windows already waiting
-    // keep the line on the newest admission instead, so a slow decode cannot hide the latest speech.
-    if (!showNewestWaiting()) beginProvisional(job.speaker)
+    // Start the decode placeholder, then retarget it when a newer admitted window is waiting.
+    beginProvisional(job.speaker)
+    showNewestWaiting()
     if (engineRef.current === 'parakeet') {
       // Parakeet runs in the MAIN process (native addon): hand the window over IPC, get text back. Each window
       // is retried once; if it still fails only that window is lost and the session stays on Parakeet (the

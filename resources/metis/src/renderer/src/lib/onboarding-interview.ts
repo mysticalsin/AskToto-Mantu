@@ -132,14 +132,15 @@ async function createOnce(
   }
   if (!api?.propose || !api.confirm) return []
   const propose = api.propose
-  const confirm = api.confirm
+  // Named confirmProposal so this is not a bare confirm(), which the renderer treats as a native dialog.
+  const confirmProposal = api.confirm
   try {
     return await withTimeout(
       (async () => {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const proposed = await propose(drafts)
           if (!proposed.ok) return []
-          const confirmed = await confirm(proposed.proposalId, proposed.previewHash)
+          const confirmed = await confirmProposal(proposed.proposalId, proposed.previewHash)
           if (confirmed.ok) return [...confirmed.view.createdIds]
           if (confirmed.reason !== 'unknown-proposal' && confirmed.reason !== 'expired') return []
         }
