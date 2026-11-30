@@ -76,4 +76,130 @@ describe('ReviewCoachMount', () => {
     sections[0].props.onJumpTo(T0 + 5000)
     expect(onOpenTranscript).toHaveBeenCalledTimes(1)
   })
+
+  it('links the saved basename with the meeting title', () => {
+    const contextLink = vi.fn(async () => ({ ok: true }))
+    vi.stubGlobal('window', {
+      toto: {
+        outlookWriteStatus: async () => ({ signedIn: true, canDraft: true, canEvent: false }),
+        outlookCreateDraft: vi.fn(),
+        meetingRecord: { edit: vi.fn() },
+        liveCoach: { contextLink }
+      }
+    })
+    show({ enabled: true, snapshot: null })
+    expect(contextLink).toHaveBeenCalledTimes(1)
+    expect(contextLink).toHaveBeenCalledWith({ file: 'a.md', title: 'Weekly sync' })
+  })
+
+  it('links a live review with a null title and retries once when main refuses', async () => {
+    vi.useFakeTimers()
+    try {
+      const contextLink = vi
+        .fn()
+        .mockResolvedValueOnce({ ok: false })
+        .mockResolvedValueOnce({ ok: true })
+      vi.stubGlobal('window', {
+        toto: {
+          outlookWriteStatus: async () => ({ signedIn: true, canDraft: true, canEvent: false }),
+          outlookCreateDraft: vi.fn(),
+          meetingRecord: { edit: vi.fn() },
+          liveCoach: { contextLink }
+        }
+      })
+      mounted = mountComponent(ReviewCoachMount, {
+        lines: LINES,
+        startedAt: T0,
+        savedPath: '/meetings/a.md',
+        meetingTitle: null,
+        coach: { enabled: true, snapshot: null },
+        onOpenTranscript
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(contextLink).toHaveBeenCalledTimes(1)
+      expect(contextLink).toHaveBeenCalledWith({ file: 'a.md', title: null })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(contextLink).toHaveBeenCalledTimes(2)
+      expect(contextLink).toHaveBeenLastCalledWith({ file: 'a.md', title: null })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not retry a null title when the first link is accepted', async () => {
+    vi.useFakeTimers()
+    try {
+      const contextLink = vi.fn(async () => ({ ok: true }))
+      vi.stubGlobal('window', {
+        toto: {
+          outlookWriteStatus: async () => ({ signedIn: true, canDraft: true, canEvent: false }),
+          outlookCreateDraft: vi.fn(),
+          meetingRecord: { edit: vi.fn() },
+          liveCoach: { contextLink }
+        }
+      })
+      mounted = mountComponent(ReviewCoachMount, {
+        lines: LINES,
+        startedAt: T0,
+        savedPath: '/meetings/a.md',
+        meetingTitle: null,
+        coach: { enabled: true, snapshot: null },
+        onOpenTranscript
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(contextLink).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(contextLink).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not retry a null title after the review unmounts', async () => {
+    vi.useFakeTimers()
+    try {
+      const contextLink = vi.fn(async () => ({ ok: false }))
+      vi.stubGlobal('window', {
+        toto: {
+          outlookWriteStatus: async () => ({ signedIn: true, canDraft: true, canEvent: false }),
+          outlookCreateDraft: vi.fn(),
+          meetingRecord: { edit: vi.fn() },
+          liveCoach: { contextLink }
+        }
+      })
+      mounted = mountComponent(ReviewCoachMount, {
+        lines: LINES,
+        startedAt: T0,
+        savedPath: '/meetings/a.md',
+        meetingTitle: null,
+        coach: { enabled: true, snapshot: null },
+        onOpenTranscript
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(contextLink).toHaveBeenCalledTimes(1)
+      mounted?.unmount()
+      mounted = null
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(contextLink).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not link when coaching is off', () => {
+    const contextLink = vi.fn(async () => ({ ok: true }))
+    vi.stubGlobal('window', {
+      toto: {
+        outlookWriteStatus: async () => ({ signedIn: true, canDraft: true, canEvent: false }),
+        outlookCreateDraft: vi.fn(),
+        meetingRecord: { edit: vi.fn() },
+        liveCoach: { contextLink }
+      }
+    })
+    show({ enabled: false, snapshot: null })
+    expect(contextLink).not.toHaveBeenCalled()
+  })
 })

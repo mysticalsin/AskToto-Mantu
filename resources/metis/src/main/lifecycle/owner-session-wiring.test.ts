@@ -126,6 +126,9 @@ describe('owner session wiring', () => {
       LIVE_COACH_IPC.analyze,
       ...[LIVE_COACH_IPC.orgStatus, LIVE_COACH_IPC.consentGet, LIVE_COACH_IPC.briefGet, LIVE_COACH_IPC.briefRefresh],
       ...[LIVE_COACH_IPC.briefInProgress, LIVE_COACH_IPC.consentSet, 'live-coach:model-ready'],
+      LIVE_COACH_IPC.contextGet,
+      LIVE_COACH_IPC.contextLink,
+      LIVE_COACH_IPC.contextPin,
       ...Object.values(COACH_SOURCES_IPC), ...Object.values(COMPANY_INTEL_IPC),
       COACH_EDGE_IPC,
       ...Object.values(DATA_RIGHTS_IPC)

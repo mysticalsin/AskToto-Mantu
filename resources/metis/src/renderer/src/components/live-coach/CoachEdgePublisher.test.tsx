@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IntelBrief } from '@shared/live-coach/company-intel'
 import { initialCoachState } from '@shared/live-coach/engine'
@@ -87,5 +88,92 @@ describe('CoachEdgePublisher', () => {
     const after = publish.mock.calls[publish.mock.calls.length - 1][0]
     expect(after.brief.intel).toEqual(SAMPLE)
     expect(after.brief.result).toEqual({ kind: 'empty' })
+  })
+
+  it('publishes the account context the overlay asked for', async () => {
+    const northwind = {
+      kind: 'ready' as const,
+      company: 'Northwind Example',
+      accountId: 'northwind-example',
+      people: [{ name: 'Avery Quinn', role: 'Operations Lead' }],
+      deals: [],
+      meetings: [],
+      wins: [],
+      news: [],
+      newsGap: 'no-cached-news' as const
+    }
+    const publish = vi.fn(async () => undefined)
+    const contextGet = vi.fn(async () => northwind)
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: { publish, onAct: () => () => undefined },
+        liveCoach: { contextGet }
+      }
+    })
+    const Harness = (): null => {
+      CoachEdgeLivePublisher({
+        coach,
+        listening: false,
+        stopping: false,
+        contentProtection: true,
+        onHideIt: vi.fn()
+      })
+      return null
+    }
+    mounted = mountComponent(Harness, {})
+    await mounted.settle()
+    expect(contextGet).toHaveBeenCalled()
+    const sent = publish.mock.calls.map((call) => call[0])
+    expect(sent.some((view) => view.context?.company === 'Northwind Example')).toBe(true)
+  })
+
+  it('pins once when listening stops, and not when it never started', async () => {
+    const contextPin = vi.fn(async () => undefined)
+    const publish = vi.fn(async () => undefined)
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: { publish, onAct: () => () => undefined },
+        liveCoach: { contextPin }
+      }
+    })
+    const Harness = ({ listening }: { listening: boolean }): null => {
+      CoachEdgeLivePublisher({
+        coach,
+        listening,
+        stopping: false,
+        contentProtection: true,
+        onHideIt: vi.fn()
+      })
+      return null
+    }
+    mounted = mountComponent(Harness, { listening: false })
+    await mounted.settle()
+    expect(contextPin).not.toHaveBeenCalled()
+    mounted.unmount()
+    mounted = mountComponent(Harness, { listening: true })
+    await mounted.settle()
+    expect(contextPin).not.toHaveBeenCalled()
+    mounted.update({ listening: false })
+    await mounted.settle()
+    expect(contextPin).toHaveBeenCalledTimes(1)
+    mounted.update({ listening: false })
+    await mounted.settle()
+    expect(contextPin).toHaveBeenCalledTimes(1)
+  })
+})
+
+const TSX = String.fromCharCode(46, 116, 115, 120)
+const TS = String.fromCharCode(46, 116, 115)
+
+describe('coach context is asked in the overlay and drawn on the edge', () => {
+  it('keeps the ask out of the edge window and its preload', () => {
+    const edge = readFileSync(new URL(`../../coach/CoachEdge${TSX}`, import.meta.url), 'utf8')
+    const publisher = readFileSync(new URL(`./CoachEdgePublisher${TSX}`, import.meta.url), 'utf8')
+    const preload = readFileSync(new URL(`../../../../../src/preload/coach${TS}`, import.meta.url), 'utf8')
+    expect(edge).not.toContain('useCoachContext')
+    expect(edge).not.toContain('contextGet')
+    expect(publisher).toContain('useCoachContext')
+    expect(preload).not.toContain('liveCoach')
+    expect(preload).not.toContain('contextGet')
   })
 })
