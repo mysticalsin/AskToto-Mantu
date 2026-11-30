@@ -123,7 +123,7 @@ export function useLazyViewWarmup(listening: boolean): void {
     idle(() => {
       void preloadView('answer')
       void preloadView('copilot')
-    }, 2000)
+    }, 120)
   }, [])
   useEffect(() => {
     if (listening) idle(() => void preloadView('review'), 1000)

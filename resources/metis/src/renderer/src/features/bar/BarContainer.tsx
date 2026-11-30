@@ -18,7 +18,8 @@ import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
-import { surfaceLabel } from '../../lib/lazy-views'
+import { preloadView, surfaceLabel } from '../../lib/lazy-views'
+import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib/listen-start-window'
 import { dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
 import { resolveOrbMood } from '../../lib/bar-pill-orb'
@@ -76,6 +77,33 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     canTogglePanel,
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
+  const onBarToggleListen = (): void => {
+    prepareListenStartWindow({
+      listening: Boolean(showListeningChrome || listen?.listening),
+      minimized: Boolean(minimized),
+      rightEdgePresentation: Boolean(rightEdgePresentation),
+      view: typeof view === 'string' ? view : '',
+      innerHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
+      resize: (height) => {
+        if (typeof window !== 'undefined') window.toto?.resize?.(height)
+      },
+      preloadCopilot: () => void preloadView('copilot')
+    })
+    toggleListen()
+  }
+  const onBarToggleTranscript = (): void => {
+    prepareTranscriptOpenWindow({
+      transcriptShown: Boolean(view === 'copilot' && !collapsed && transcriptShown),
+      minimized: Boolean(minimized),
+      rightEdgePresentation: Boolean(rightEdgePresentation),
+      innerHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
+      resize: (height) => {
+        if (typeof window !== 'undefined') window.toto?.resize?.(height)
+      },
+      preloadCopilot: () => void preloadView('copilot')
+    })
+    toggleTranscript()
+  }
   return (
     // Root drag is withheld while minimized: ControlPill arms its own drag, and both would double every move.
     <div
@@ -85,6 +113,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       onMouseEnter={onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
       data-settings-surface={overlayShowsSettingsSheet(view, minimized) || undefined}
+      data-surface-view={`${view}:${panelOpen ? 'panel' : 'bar'}:${showListeningChrome ? 'listen' : 'idle'}:${transcriptShown ? 'tx' : 'notx'}`}
       className={[
         'relative flex w-full flex-col gap-2',
         // Settings fills the 880×800 surface (without h-full its last rows clipped); circle rest must not keep
@@ -267,7 +296,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onStop={onStop}
                 busy={(ask?.answer?.streaming || suggest?.answer?.streaming) ?? false}
                 listening={showListeningChrome}
-                onToggleListen={toggleListen}
+                onToggleListen={onBarToggleListen}
                 paused={listen.paused}
                 captureDegraded={listen.captureDegraded}
                 captureHealth={listen.captureHealth}
@@ -283,7 +312,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 body={barBody}
                 onBack={hasAnswer ? clearAnswer : undefined}
                 screenCapturedAt={ctxCapturedAt}
-                onTranscript={toggleTranscript}
+                onTranscript={onBarToggleTranscript}
                 transcriptShown={view === 'copilot' && !collapsed && transcriptShown}
                 customModes={settings?.customModes}
                 canPrewarm={!!settings?.visionAvailable && (settings?.screenAsk ?? true)}

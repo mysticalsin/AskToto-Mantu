@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowUp,
   AudioLines,
@@ -512,7 +512,17 @@ export function RightEdgeSidecar({
             tabIndex={body !== undefined && body !== null ? 0 : undefined}
           >
             {body !== undefined && body !== null ? (
-              <div className="right-edge-sidecar__answer">{body}</div>
+              <div className="right-edge-sidecar__answer">
+                <Suspense
+                  fallback={
+                    <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
+                      Starting live session...
+                    </div>
+                  }
+                >
+                  {body}
+                </Suspense>
+              </div>
             ) : (
               <div className="right-edge-sidecar__empty">
                 <span className="right-edge-sidecar__empty-mark">

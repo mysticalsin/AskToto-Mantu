@@ -8501,6 +8501,7 @@ function registerIpc(): void {
       if (settingsSurfaceOpen()) leaveSettingsSurface()
       // History or another surface took over from Settings: stay open.
       if (mode === 'surface') applyOverlayChrome({ type: 'surface-open' })
+      if (mode === 'surface') lastBarHeight = Math.max(lastBarHeight, 288)
       setWindowMode()
     }
     noteOverlay('settings')

@@ -94,6 +94,9 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     // held back by the 140ms settle debounce meant only for a streaming answer settling in place.
     lastSentRef.current = 0
     lastSentWidthRef.current = 0
+    const readSurfaceView = (): string =>
+      typeof el.getAttribute === 'function' ? (el.getAttribute('data-surface-view') ?? '') : ''
+    let lastSurfaceView = readSurfaceView()
     const push = (h: number, w?: number): void => {
       // Idempotent on height alone unless a width report is present AND changed — a view with no
       // [data-hug-width] element (the common case) never has anything new to say about width.
@@ -150,6 +153,11 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       cancelAnimationFrame(rafRef.current)
       rafRef.current = 0
       microRef.current = false
+      const surfaceView = readSurfaceView()
+      if (surfaceView !== lastSurfaceView) {
+        lastSurfaceView = surfaceView
+        lastSentRef.current = 0
+      }
       const m = measure()
       // Quantize the GROW path to a 24px step so a streaming answer's per-frame growth coalesces into
       // far fewer resize IPCs instead of one per tiny reflow. The shrink branch below stages onto the
@@ -207,7 +215,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     // A data-overlay element mounting/unmounting (e.g. opening the mode picker) doesn't change el's own
     // box size, so ResizeObserver alone never fires for it — watch DOM insert/remove too.
     const mo = new MutationObserver(send)
-    mo.observe(el, { childList: true, subtree: true })
+    mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-view'] })
     moRef.current = mo
     send()
   }, [])
