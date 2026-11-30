@@ -21,7 +21,10 @@ const OPERATOR_BASE_URL = 'https://metis-operator.example.workers.dev'
 const ACTOR_EMAIL = 'owner@example.test'
 
 function jsonResponse(body: unknown, init: { status?: number } = {}): Response {
-  return new Response(JSON.stringify(body), { status: init.status ?? 200, headers: { 'content-type': 'application/json' } })
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: { 'content-type': 'application/json' }
+  })
 }
 
 // ── state token ────────────────────────────────────────────────────────────────────────────────────
@@ -34,7 +37,10 @@ describe('mintOAuthState / verifyOAuthState', () => {
       seen.add(nonce)
       return false
     }
-    const state = await mintOAuthState(SECRET, 'zoho', ACTOR_EMAIL, 'nonce-0001', NOW, { verifier: 'v'.repeat(43), config: { dataCenter: 'accounts.zoho.eu' } })
+    const state = await mintOAuthState(SECRET, 'zoho', ACTOR_EMAIL, 'nonce-0001', NOW, {
+      verifier: 'v'.repeat(43),
+      config: { dataCenter: 'accounts.zoho.eu' }
+    })
     const first = await verifyOAuthState(SECRET, state, NOW + 1000, seenNonce)
     expect(first.ok).toBe(true)
     if (first.ok) {
@@ -77,7 +83,13 @@ describe('mintOAuthState / verifyOAuthState', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(['bad-signature', 'malformed', 'bad-claims']).toContain(result.code)
 
-    const wrongSecretState = await mintOAuthState('a-completely-different-secret', 'googledrive', ACTOR_EMAIL, 'nonce-0005', NOW)
+    const wrongSecretState = await mintOAuthState(
+      'a-completely-different-secret',
+      'googledrive',
+      ACTOR_EMAIL,
+      'nonce-0005',
+      NOW
+    )
     const wrongSecretResult = await verifyOAuthState(SECRET, wrongSecretState, NOW)
     expect(wrongSecretResult.ok).toBe(false)
     if (!wrongSecretResult.ok) expect(wrongSecretResult.code).toBe('bad-signature')
@@ -106,7 +118,10 @@ describe('generatePkce', () => {
     expect(pair.verifier.length).toBeLessThanOrEqual(128)
     expect(pair.verifier).toMatch(/^[A-Za-z0-9_-]+$/)
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pair.verifier)))
-    const expected = btoa(String.fromCharCode(...digest)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+    const expected = btoa(String.fromCharCode(...digest))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '')
     expect(pair.challenge).toBe(expected)
   })
 
@@ -121,9 +136,9 @@ describe('generatePkce', () => {
 
 describe('renderOAuthTemplate', () => {
   it('substitutes verbatim, never percent-encoding (unlike probe.ts REST templating)', () => {
-    expect(renderOAuthTemplate('{instanceUrl}/services/oauth2/token', { instanceUrl: 'https://acme.my.salesforce.com' })).toBe(
-      'https://acme.my.salesforce.com/services/oauth2/token'
-    )
+    expect(
+      renderOAuthTemplate('{instanceUrl}/services/oauth2/token', { instanceUrl: 'https://acme.my.salesforce.com' })
+    ).toBe('https://acme.my.salesforce.com/services/oauth2/token')
   })
 
   it('leaves an unresolved placeholder as empty rather than throwing', () => {
@@ -140,7 +155,9 @@ describe('oauthClientCredentials', () => {
     const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
     expect(oauthClientCredentials(entry, {})).toBeNull()
     expect(oauthClientCredentials(entry, { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id-only' })).toBeNull()
-    expect(oauthClientCredentials(entry, { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'secret' })).toEqual({
+    expect(
+      oauthClientCredentials(entry, { OAUTH_GOOGLEDRIVE_CLIENT_ID: 'id', OAUTH_GOOGLEDRIVE_CLIENT_SECRET: 'secret' })
+    ).toEqual({
       clientId: 'id',
       clientSecret: 'secret'
     })
@@ -160,7 +177,12 @@ describe('exchangeAuthorizationCode', () => {
       expect(body.get('client_secret')).toBe('client-secret')
       expect(body.get('redirect_uri')).toBe(`${OPERATOR_BASE_URL}/v1/admin/connectors/oauth/callback`)
       expect(body.get('code_verifier')).toBe('verifier-value')
-      return jsonResponse({ access_token: 'ya29.token', refresh_token: 'refresh-token', expires_in: 3600, token_type: 'Bearer' })
+      return jsonResponse({
+        access_token: 'ya29.token',
+        refresh_token: 'refresh-token',
+        expires_in: 3600,
+        token_type: 'Bearer'
+      })
     })
     const deps: ProbeDeps = { fetch: fetchImpl as unknown as typeof fetch }
     const result = await exchangeAuthorizationCode(
@@ -185,7 +207,7 @@ describe('exchangeAuthorizationCode', () => {
   it('refuses a private-range token endpoint before ever calling fetch (belt and suspenders on a tampered/self-hosted tokenUrl)', async () => {
     const entry: ConnectorCatalogEntry = {
       ...(getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry),
-      oauth: { ...(getConnectorCatalogEntry('googledrive')!.oauth!), tokenUrl: 'https://169.254.169.254/token' }
+      oauth: { ...getConnectorCatalogEntry('googledrive')!.oauth!, tokenUrl: 'https://169.254.169.254/token' }
     }
     const fetchImpl = vi.fn()
     const result = await exchangeAuthorizationCode(
@@ -202,7 +224,9 @@ describe('exchangeAuthorizationCode', () => {
 
   it('never leaks the client secret in an error message when the token endpoint rejects the request', async () => {
     const entry = getConnectorCatalogEntry('googledrive') as ConnectorCatalogEntry
-    const fetchImpl = vi.fn(async () => new Response('invalid_client: secret client-secret-xyz is wrong', { status: 401 }))
+    const fetchImpl = vi.fn(
+      async () => new Response('invalid_client: secret client-secret-xyz is wrong', { status: 401 })
+    )
     const result = await exchangeAuthorizationCode(
       entry,
       {},
@@ -254,7 +278,14 @@ describe('refreshOAuthToken', () => {
   })
 
   it('refuses a kind with no oauth config, or no auth-code flow, with code not-oauth', async () => {
-    const result = await refreshOAuthToken('hubspot', currentPayload, {}, {}, { fetch: vi.fn() as unknown as typeof fetch }, getConnectorCatalogEntry)
+    const result = await refreshOAuthToken(
+      'hubspot',
+      currentPayload,
+      {},
+      {},
+      { fetch: vi.fn() as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.code).toBe('not-oauth')
   })
@@ -275,7 +306,14 @@ describe('refreshOAuthToken', () => {
 
   it('reports oauth-unconfigured rather than attempting a request when the secrets are unbound', async () => {
     const fetchImpl = vi.fn()
-    const result = await refreshOAuthToken('googledrive', currentPayload, {}, {}, { fetch: fetchImpl as unknown as typeof fetch }, getConnectorCatalogEntry)
+    const result = await refreshOAuthToken(
+      'googledrive',
+      currentPayload,
+      {},
+      {},
+      { fetch: fetchImpl as unknown as typeof fetch },
+      getConnectorCatalogEntry
+    )
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error.code).toBe('oauth-unconfigured')
     expect(fetchImpl).not.toHaveBeenCalled()

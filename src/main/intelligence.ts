@@ -11,8 +11,7 @@ import { devEnv, devToolsEnabled } from './dev-env'
  *  commitments), so it must be excluded from screen capture/share whenever the overlay is.
  *  The env escape hatch is dev/screenshot-only — gated to unpackaged builds so a packaged process can
  *  never have capture protection stripped by `setx ASKTOTO_DISABLE_CP 1` + relaunch. */
-const intelCpOn = (): boolean =>
-  !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
+const intelCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
 
 /** Re-apply Private View to the (open) dashboard window — called from settingsSet when the toggle flips,
  *  same as the overlay's win.setContentProtection() re-apply. */
@@ -104,12 +103,10 @@ export function placeAvoiding(
   return { x, y, width, height }
 }
 
-export function openIntelligenceWindow(avoid?: {
-  x: number
-  y: number
-  width: number
-  height: number
-}): { ok: boolean; error?: string } {
+export function openIntelligenceWindow(avoid?: { x: number; y: number; width: number; height: number }): {
+  ok: boolean
+  error?: string
+} {
   if (intelWin && !intelWin.isDestroyed()) {
     intelWin.show()
     intelWin.focus()

@@ -159,7 +159,10 @@ function collectErrorBits(data: unknown): string | null {
 /** Truncate + strip tokens, Authorization, and known secrets. Never a full prompt. */
 export function redactUpstreamSnippet(text: string, secrets: readonly string[] = []): string {
   let s = scrubKnownSecrets(text, secrets)
-  s = s.replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim()
+  s = s
+    .replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   s = scrubAuthShapes(s)
   s = scrubTokenPatterns(s)
   s = s.slice(0, UPSTREAM_SNIPPET_CAP)

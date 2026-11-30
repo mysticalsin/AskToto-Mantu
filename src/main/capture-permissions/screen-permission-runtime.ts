@@ -30,13 +30,17 @@ export function screenPermission(): ScreenPermission {
     execPath: process.execPath,
     bundleId: APP_BUNDLE_ID,
     launchedAt: Math.round(Date.now() - process.uptime() * 1000),
-    readStatus: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus()),
+    readStatus: () =>
+      process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
     getState: () => getSettings().permissionState,
     setState: (next) => {
       try {
         setSettings({ permissionState: next })
       } catch (e) {
-        mainLog.warn('[permissions] could not persist Screen Recording history:', e instanceof Error ? e.message : String(e))
+        mainLog.warn(
+          '[permissions] could not persist Screen Recording history:',
+          e instanceof Error ? e.message : String(e)
+        )
       }
     },
     loadIdentity: getCodeIdentity,
@@ -50,7 +54,9 @@ export function screenPermission(): ScreenPermission {
 export function initScreenPermission(): void {
   const sp = screenPermission()
   setScreenDiagnosisProvider(() => ({ screenDiagnosis: sp.diagnose(), identity: sp.identity() }))
-  void sp.loadInstallFacts().catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
+  void sp
+    .loadInstallFacts()
+    .catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
 }
 
 /** A deliberate ask (onboarding, the post-Repair boot, the Settings check): on macOS this capture is what

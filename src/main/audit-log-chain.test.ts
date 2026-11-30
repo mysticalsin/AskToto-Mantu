@@ -30,15 +30,17 @@ import { auditLog, auditLogPath, auditChainTip, AUDIT_ARCHIVE_GENERATIONS } from
 import { verifyAuditLines } from '../../scripts/verify-audit-log.mjs'
 
 const readLines = (): string[] =>
-  existsSync(auditLogPath()) ? readFileSync(auditLogPath(), 'utf8')
-    .split('\n')
-    .map((l) => l.replace(/\r$/, ''))
-    .filter((l) => l.length > 0) : []
+  existsSync(auditLogPath())
+    ? readFileSync(auditLogPath(), 'utf8')
+        .split('\n')
+        .map((l) => l.replace(/\r$/, ''))
+        .filter((l) => l.length > 0)
+    : []
 
 afterAll(() => rmSync(logFixture.root, { recursive: true, force: true }))
 
 describe('MQA-232 — every audit record chains to the one before it', () => {
-  it('MQA-331 owns a unique audit fixture instead of deleting another worker\'s scratch trail', () => {
+  it("MQA-331 owns a unique audit fixture instead of deleting another worker's scratch trail", () => {
     expect(auditLogPath()).toBe(join(logFixture.root, 'asktoto-nonapp-logs', 'audit.log'))
   })
 
