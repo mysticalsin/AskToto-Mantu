@@ -74,7 +74,7 @@ export function DictationSection({
   const subDisabled = managed || !on
   const dictationOff = !on && !managed && !cloudOnly
   const dictationOffReasonId = dictationOff ? 'dictation-off-reason' : undefined
-  const clash = chordsClash(chord, holdChord)
+  const clash = voice.enabled === true && chordsClash(chord, holdChord)
   const notice = on ? dictationShortcutNotice(status?.shortcut) : null
   const live = on ? dictationLiveLine(status?.state, status?.message) : null
   const micStatus = permissions?.microphone

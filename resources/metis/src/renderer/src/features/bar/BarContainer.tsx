@@ -1,6 +1,12 @@
-import type { ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { Bar } from '../../components/Bar'
+import {
+  appendSpokenText,
+  createBarSpeakToWriteController,
+  type BarSpeakToWriteController,
+  type BarSpeakToWriteState
+} from '../../lib/bar-speak-to-write'
 import { OverlayToasts, consentListenProps } from '../../components/OverlayToasts'
 import { FeedbackOpenBridge, requestReporter } from '../feedback/ReporterForm'
 import { CoachEdgePublisher } from '../../components/live-coach/CoachEdgePublisher'
@@ -77,6 +83,55 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     canTogglePanel,
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
+  const [speakingToWrite, setSpeakingToWrite] = useState<BarSpeakToWriteState>('idle')
+  const [speakToWriteMessage, setSpeakToWriteMessage] = useState<string | null>(null)
+  const [speakFocusBump, setSpeakFocusBump] = useState(0)
+  const latestInputRef = useRef(typeof input === 'string' ? input : '')
+  latestInputRef.current = typeof input === 'string' ? input : ''
+  const latestSetInputRef = useRef(setInput)
+  latestSetInputRef.current = setInput
+  const latestSettingsRef = useRef(settings)
+  latestSettingsRef.current = settings
+  const speakControllerRef = useRef<BarSpeakToWriteController | null>(null)
+
+  useEffect(() => {
+    const controller = createBarSpeakToWriteController({
+      getAsrBackend: () => latestSettingsRef.current?.asrEngine,
+      getLanguage: () => latestSettingsRef.current?.asrLanguage,
+      getMicDeviceId: () => latestSettingsRef.current?.micDeviceId,
+      parakeetFeed: (samples, speaker, startedAt, partial, language) =>
+        window.toto.parakeetFeed(samples, speaker, startedAt, partial, language),
+      appleSpeechFeed: (samples, speaker, startedAt, partial) =>
+        window.toto.appleSpeechFeed(samples, speaker, startedAt, partial),
+      onStateChange: (nextState, message) => {
+        setSpeakingToWrite(nextState)
+        setSpeakToWriteMessage(message ?? null)
+      },
+      onTranscript: (text) => {
+        const next = appendSpokenText(latestInputRef.current, text)
+        latestInputRef.current = next
+        if (typeof latestSetInputRef.current === 'function') {
+          latestSetInputRef.current(next)
+        }
+        setSpeakFocusBump((n) => n + 1)
+      }
+    })
+    speakControllerRef.current = controller
+    return () => {
+      controller.dispose()
+      speakControllerRef.current = null
+    }
+  }, [])
+
+  const onToggleSpeakToWrite = useCallback(() => {
+    void speakControllerRef.current?.toggle()
+  }, [])
+
+  const onBarReportIssue = useCallback(() => {
+    requestReporter('bug')
+    if (typeof openSettings === 'function') openSettings('about')
+  }, [openSettings])
+
   const onBarToggleListen = (): void => {
     prepareListenStartWindow({
       listening: Boolean(showListeningChrome || listen?.listening),
@@ -343,7 +398,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 panelOpen={panelOpen}
                 onTogglePanel={onTogglePanel}
                 canTogglePanel={canTogglePanel}
-                focusSignal={focusSignal}
+                focusSignal={(focusSignal ?? 0) + speakFocusBump}
+                speakingToWrite={speakingToWrite}
+                speakToWriteMessage={speakToWriteMessage}
+                onToggleSpeakToWrite={onToggleSpeakToWrite}
+                onReportIssue={onBarReportIssue}
               />
             )}
           </div>

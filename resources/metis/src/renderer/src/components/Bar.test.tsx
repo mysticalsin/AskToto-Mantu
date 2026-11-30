@@ -505,3 +505,49 @@ describe('Quick action chips stay inside a 360px card', () => {
     expect(measured.filter((chip) => chip.outside)).toEqual([])
   }, 30_000)
 })
+
+describe('Bar speak-to-write mic button, report issue button, and centered ModePicker', () => {
+  it('renders the press-speak-write Mic button across idle, listening, and transcribing states', () => {
+    const idle = renderToStaticMarkup(<Bar {...props({ speakingToWrite: 'idle', onToggleSpeakToWrite: vi.fn() })} />)
+    expect(idle).toContain('data-bar-speak-to-write="idle"')
+    expect(idle).toContain('aria-label="Speak to write"')
+    expect(idle).toContain('title="Speak to write: press, speak, and Métis writes for you"')
+
+    const listening = renderToStaticMarkup(
+      <Bar {...props({ speakingToWrite: 'listening', onToggleSpeakToWrite: vi.fn() })} />
+    )
+    expect(listening).toContain('data-bar-speak-to-write="listening"')
+    expect(listening).toContain('aria-label="Stop speaking and write"')
+    expect(listening).toContain('aria-pressed="true"')
+    expect(listening).toContain('placeholder="Listening... speak now, click mic to write"')
+
+    const transcribing = renderToStaticMarkup(
+      <Bar {...props({ speakingToWrite: 'transcribing', onToggleSpeakToWrite: vi.fn() })} />
+    )
+    expect(transcribing).toContain('data-bar-speak-to-write="transcribing"')
+    expect(transcribing).toContain('placeholder="Writing what you said..."')
+
+    const readOnly = renderToStaticMarkup(<Bar {...props({ readOnlyInput: true })} />)
+    expect(readOnly).not.toContain('data-bar-speak-to-write')
+  })
+
+  it('renders the Report issue toolbar control when onReportIssue is supplied', () => {
+    const without = renderToStaticMarkup(<Bar {...props()} />)
+    expect(without).not.toContain('data-bar-report-issue')
+
+    const withReport = renderToStaticMarkup(<Bar {...props({ onReportIssue: vi.fn() })} />)
+    expect(withReport).toContain('data-bar-report-issue')
+    expect(withReport).toContain('aria-label="Report issue"')
+    expect(withReport).toContain('title="Report an issue or suggest a feature"')
+  })
+
+  it('centers the ModePicker popover horizontally under the bar instead of anchoring to the left icon', () => {
+    expect(barSrc).not.toContain('modeAnchorLeft')
+    expect(barSrc).toContain('ref={modePopoverRef}')
+    expect(barSrc).toContain('data-overlay')
+    expect(barSrc).toContain('left-1/2')
+    expect(barSrc).toContain('-translate-x-1/2')
+    expect(barSrc).toContain('max-w-[calc(100%-16px)]')
+    expect(barSrc).toContain("style={{ left: '50%' }}")
+  })
+})

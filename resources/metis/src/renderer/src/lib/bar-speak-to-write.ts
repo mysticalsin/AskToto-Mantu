@@ -1,0 +1,444 @@
+/**
+ * Press-speak-write controller for the overlay Bar input.
+ * Captures mono microphone audio in the renderer, releases every MediaStreamTrack
+ * and AudioContext the moment capture stops, downsamples to 16 kHz mono (max 30s),
+ * and feeds the active speech engine via window.toto.
+ */
+
+export type BarSpeakToWriteState = 'idle' | 'listening' | 'transcribing' | 'error'
+
+export const BAR_SPEAK_TARGET_SAMPLE_RATE = 16_000
+export const BAR_SPEAK_MAX_SECONDS = 30
+export const BAR_SPEAK_MAX_SAMPLES = BAR_SPEAK_TARGET_SAMPLE_RATE * BAR_SPEAK_MAX_SECONDS
+export const BAR_SPEAK_MAX_DURATION_MS = BAR_SPEAK_MAX_SECONDS * 1000
+const DEFAULT_ERROR_RESET_MS = 2500
+
+export type SpeakFeedReply =
+  | string
+  | { text?: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }
+  | null
+  | undefined
+
+export interface BarSpeakAudioTrack {
+  stop: () => void
+}
+
+export interface BarSpeakMediaStream {
+  getTracks: () => BarSpeakAudioTrack[]
+}
+
+export interface BarSpeakAudioNode {
+  connect: (destination: unknown) => void
+  disconnect?: () => void
+}
+
+export interface BarSpeakScriptProcessorNode extends BarSpeakAudioNode {
+  onaudioprocess: ((event: { inputBuffer: { getChannelData: (ch: number) => Float32Array } }) => void) | null
+}
+
+export interface BarSpeakAudioContext {
+  sampleRate: number
+  destination: unknown
+  createMediaStreamSource: (stream: BarSpeakMediaStream) => BarSpeakAudioNode
+  createScriptProcessor: (
+    bufferSize: number,
+    inputChannels: number,
+    outputChannels: number
+  ) => BarSpeakScriptProcessorNode
+  close: () => Promise<void> | void
+}
+
+export interface BarSpeakToWriteDeps {
+  getAsrBackend?: () => string | undefined
+  getLanguage?: () => string | undefined
+  getMicDeviceId?: () => string | undefined
+  getUserMedia?: (constraints: MediaStreamConstraints) => Promise<BarSpeakMediaStream>
+  createAudioContext?: () => BarSpeakAudioContext
+  parakeetFeed?: (
+    samples: Float32Array,
+    speaker: string,
+    startedAt?: number,
+    partial?: boolean,
+    language?: string
+  ) => Promise<SpeakFeedReply>
+  appleSpeechFeed?: (
+    samples: Float32Array,
+    speaker: string,
+    startedAt?: number,
+    partial?: boolean
+  ) => Promise<SpeakFeedReply>
+  onStateChange: (state: BarSpeakToWriteState, message?: string | null) => void
+  onTranscript: (text: string) => void
+  maxDurationMs?: number
+  errorResetMs?: number
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
+  clearTimer?: (id: ReturnType<typeof setTimeout>) => void
+  now?: () => number
+}
+
+export interface BarSpeakToWriteController {
+  getState: () => BarSpeakToWriteState
+  start: () => Promise<void>
+  stop: () => Promise<string>
+  toggle: () => Promise<void>
+  cancel: () => void
+  dispose: () => void
+}
+
+/** Joins trimmed spoken text onto an existing input string with a single space when needed. */
+export function appendSpokenText(existing: string, transcript: string): string {
+  const spoken = transcript.trim()
+  if (!spoken) return existing
+  if (!existing) return spoken
+  return /\s$/.test(existing) ? `${existing}${spoken}` : `${existing} ${spoken}`
+}
+
+/** Resamples mono PCM to 16,000 Hz using linear interpolation, capped at 30 seconds. */
+export function downsampleTo16kMono(input: Float32Array, inputSampleRate: number): Float32Array {
+  if (input.length === 0 || !Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
+    return new Float32Array(0)
+  }
+  if (inputSampleRate === BAR_SPEAK_TARGET_SAMPLE_RATE) {
+    return input.slice(0, BAR_SPEAK_MAX_SAMPLES)
+  }
+  const ratio = inputSampleRate / BAR_SPEAK_TARGET_SAMPLE_RATE
+  const outLength = Math.min(BAR_SPEAK_MAX_SAMPLES, Math.max(1, Math.floor(input.length / ratio)))
+  const out = new Float32Array(outLength)
+  for (let i = 0; i < outLength; i += 1) {
+    const srcPos = i * ratio
+    const lo = Math.floor(srcPos)
+    const hi = Math.min(lo + 1, input.length - 1)
+    const frac = srcPos - lo
+    out[i] = input[lo] + (input[hi] - input[lo]) * frac
+  }
+  return out
+}
+
+/** Extracts clean text from a parakeetFeed or appleSpeechFeed response. */
+export function extractSpeakFeedText(reply: SpeakFeedReply): string {
+  if (typeof reply === 'string') return reply.trim()
+  if (reply && typeof reply === 'object' && typeof reply.text === 'string') {
+    return reply.text.trim()
+  }
+  return ''
+}
+
+function mergeChunks(chunks: Float32Array[], maxRawSamples: number): Float32Array {
+  let total = 0
+  for (const chunk of chunks) {
+    total += chunk.length
+    if (total >= maxRawSamples) {
+      total = maxRawSamples
+      break
+    }
+  }
+  if (total === 0) return new Float32Array(0)
+  const out = new Float32Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    if (offset >= total) break
+    const take = Math.min(chunk.length, total - offset)
+    out.set(chunk.subarray(0, take), offset)
+    offset += take
+  }
+  return out
+}
+
+function stopMediaTracks(stream: BarSpeakMediaStream | null): void {
+  if (!stream) return
+  try {
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop()
+      } catch {
+        /* track already stopped */
+      }
+    }
+  } catch {
+    /* ignore stream teardown failure */
+  }
+}
+
+function defaultGetUserMedia(constraints: MediaStreamConstraints): Promise<BarSpeakMediaStream> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return Promise.reject(new Error('Microphone access is unavailable in this environment.'))
+  }
+  return navigator.mediaDevices.getUserMedia(constraints)
+}
+
+function defaultCreateAudioContext(): BarSpeakAudioContext {
+  const Ctor =
+    (typeof window !== 'undefined' &&
+      (window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)) ||
+    (typeof globalThis !== 'undefined' ? globalThis.AudioContext : undefined)
+  if (!Ctor) throw new Error('AudioContext is unavailable in this environment.')
+  return new Ctor() as unknown as BarSpeakAudioContext
+}
+
+export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarSpeakToWriteController {
+  const maxDurationMs = deps.maxDurationMs ?? BAR_SPEAK_MAX_DURATION_MS
+  const errorResetMs = deps.errorResetMs ?? DEFAULT_ERROR_RESET_MS
+  const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id))
+  const now = deps.now ?? (() => Date.now())
+
+  let state: BarSpeakToWriteState = 'idle'
+  let runId = 0
+  let disposed = false
+  let stream: BarSpeakMediaStream | null = null
+  let audioCtx: BarSpeakAudioContext | null = null
+  let sourceNode: BarSpeakAudioNode | null = null
+  let processorNode: BarSpeakScriptProcessorNode | null = null
+  let chunks: Float32Array[] = []
+  let capturedRawSamples = 0
+  let sampleRate = BAR_SPEAK_TARGET_SAMPLE_RATE
+  let startedAt = 0
+  let autoStopTimer: ReturnType<typeof setTimeout> | null = null
+  let errorTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearTimers = (): void => {
+    if (autoStopTimer !== null) {
+      clearTimer(autoStopTimer)
+      autoStopTimer = null
+    }
+    if (errorTimer !== null) {
+      clearTimer(errorTimer)
+      errorTimer = null
+    }
+  }
+
+  const emit = (next: BarSpeakToWriteState, message: string | null = null): void => {
+    if (disposed) return
+    state = next
+    deps.onStateChange(next, message)
+  }
+
+  const emitTemporaryError = (message: string): void => {
+    if (errorTimer !== null) {
+      clearTimer(errorTimer)
+      errorTimer = null
+    }
+    emit('error', message)
+    if (disposed) return
+    errorTimer = setTimer(() => {
+      errorTimer = null
+      if (!disposed && state === 'error') emit('idle', null)
+    }, errorResetMs)
+  }
+
+  const releaseCaptureResources = (): void => {
+    if (autoStopTimer !== null) {
+      clearTimer(autoStopTimer)
+      autoStopTimer = null
+    }
+    if (processorNode) {
+      processorNode.onaudioprocess = null
+      try {
+        processorNode.disconnect?.()
+      } catch {
+        /* ignore */
+      }
+      processorNode = null
+    }
+    if (sourceNode) {
+      try {
+        sourceNode.disconnect?.()
+      } catch {
+        /* ignore */
+      }
+      sourceNode = null
+    }
+    stopMediaTracks(stream)
+    stream = null
+    if (audioCtx) {
+      const ctxToClose = audioCtx
+      audioCtx = null
+      try {
+        const closed = ctxToClose.close()
+        if (closed && typeof (closed as Promise<void>).catch === 'function') {
+          void (closed as Promise<void>).catch(() => undefined)
+        }
+      } catch {
+        /* ignore close errors */
+      }
+    }
+  }
+
+  const start = async (): Promise<void> => {
+    if (disposed || state === 'listening' || state === 'transcribing') return
+    if (errorTimer !== null) {
+      clearTimer(errorTimer)
+      errorTimer = null
+    }
+    const currentRun = ++runId
+    chunks = []
+    capturedRawSamples = 0
+
+    const micDeviceId = deps.getMicDeviceId?.()
+    const audioConstraint: MediaTrackConstraints | boolean = micDeviceId
+      ? { deviceId: { ideal: micDeviceId }, channelCount: 1 }
+      : { channelCount: 1 }
+
+    let acquiredStream: BarSpeakMediaStream
+    try {
+      const getUserMedia = deps.getUserMedia ?? defaultGetUserMedia
+      acquiredStream = await getUserMedia({ audio: audioConstraint })
+    } catch {
+      if (disposed || currentRun !== runId) return
+      emitTemporaryError('Microphone unavailable. Check microphone permission.')
+      return
+    }
+
+    if (disposed || currentRun !== runId) {
+      stopMediaTracks(acquiredStream)
+      return
+    }
+
+    try {
+      const createAudioContext = deps.createAudioContext ?? defaultCreateAudioContext
+      const ctx = createAudioContext()
+      const src = ctx.createMediaStreamSource(acquiredStream)
+      const proc = ctx.createScriptProcessor(4096, 1, 1)
+      const rate = Number.isFinite(ctx.sampleRate) && ctx.sampleRate > 0 ? ctx.sampleRate : BAR_SPEAK_TARGET_SAMPLE_RATE
+      const maxRawSamples = Math.max(1, Math.ceil((rate * maxDurationMs) / 1000))
+
+      stream = acquiredStream
+      audioCtx = ctx
+      sourceNode = src
+      processorNode = proc
+      sampleRate = rate
+      startedAt = now()
+
+      proc.onaudioprocess = (event): void => {
+        if (disposed || currentRun !== runId || state !== 'listening') return
+        const channel = event.inputBuffer.getChannelData(0)
+        if (!channel || channel.length === 0) return
+        const remaining = maxRawSamples - capturedRawSamples
+        if (remaining <= 0) {
+          void stop()
+          return
+        }
+        const slice = channel.length > remaining ? channel.subarray(0, remaining) : channel
+        chunks.push(new Float32Array(slice))
+        capturedRawSamples += slice.length
+        if (capturedRawSamples >= maxRawSamples) {
+          void stop()
+        }
+      }
+
+      src.connect(proc)
+      proc.connect(ctx.destination)
+      emit('listening', null)
+
+      autoStopTimer = setTimer(() => {
+        autoStopTimer = null
+        if (!disposed && currentRun === runId && state === 'listening') {
+          void stop()
+        }
+      }, maxDurationMs)
+    } catch {
+      stopMediaTracks(acquiredStream)
+      releaseCaptureResources()
+      if (!disposed && currentRun === runId) {
+        emitTemporaryError('Could not start microphone capture.')
+      }
+    }
+  }
+
+  const stop = async (): Promise<string> => {
+    if (disposed || state !== 'listening') return ''
+    const currentRun = runId
+    const capturedRate = sampleRate
+    const maxRawSamples = Math.max(1, Math.ceil((capturedRate * maxDurationMs) / 1000))
+    const raw = mergeChunks(chunks, maxRawSamples)
+    chunks = []
+    capturedRawSamples = 0
+
+    // Release microphone and AudioContext immediately so the OS mic indicator never stays on.
+    releaseCaptureResources()
+
+    const samples = downsampleTo16kMono(raw, capturedRate)
+    if (samples.length === 0) {
+      emitTemporaryError('No speech captured. Try again.')
+      return ''
+    }
+
+    emit('transcribing', null)
+
+    const backend = deps.getAsrBackend?.()
+    const useApple = backend === 'apple' || backend === 'apple-speech'
+    const language = deps.getLanguage?.()
+    const normalizedLang = language && language !== 'auto' ? language : undefined
+
+    try {
+      let reply: SpeakFeedReply
+      if (useApple && deps.appleSpeechFeed) {
+        reply = await deps.appleSpeechFeed(samples, 'you', startedAt, false)
+      } else if (deps.parakeetFeed) {
+        reply = await deps.parakeetFeed(samples, 'you', startedAt, false, normalizedLang)
+      } else if (deps.appleSpeechFeed) {
+        reply = await deps.appleSpeechFeed(samples, 'you', startedAt, false)
+      } else {
+        if (!disposed && currentRun === runId) {
+          emitTemporaryError('Speech engine is unavailable.')
+        }
+        return ''
+      }
+
+      if (disposed || currentRun !== runId) return ''
+
+      const text = extractSpeakFeedText(reply)
+      if (!text) {
+        emitTemporaryError('No speech detected. Try again.')
+        return ''
+      }
+      deps.onTranscript(text)
+      emit('idle', null)
+      return text
+    } catch {
+      if (!disposed && currentRun === runId) {
+        emitTemporaryError('Could not transcribe speech. Try again.')
+      }
+      return ''
+    }
+  }
+
+  const toggle = async (): Promise<void> => {
+    if (disposed || state === 'transcribing') return
+    if (state === 'listening') {
+      await stop()
+    } else {
+      await start()
+    }
+  }
+
+  const cancel = (): void => {
+    runId += 1
+    chunks = []
+    capturedRawSamples = 0
+    clearTimers()
+    releaseCaptureResources()
+    if (!disposed && state !== 'idle') {
+      emit('idle', null)
+    }
+  }
+
+  const dispose = (): void => {
+    disposed = true
+    runId += 1
+    chunks = []
+    capturedRawSamples = 0
+    clearTimers()
+    releaseCaptureResources()
+  }
+
+  return {
+    getState: () => state,
+    start,
+    stop,
+    toggle,
+    cancel,
+    dispose
+  }
+}
