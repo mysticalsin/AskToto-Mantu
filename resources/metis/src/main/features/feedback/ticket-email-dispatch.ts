@@ -354,10 +354,12 @@ export async function dispatchFeedbackTicketAndEmail(
   }
 
   const ticketJson = JSON.stringify(ticket, null, 2) + '\n'
+  const emlTicketJson =
+    JSON.stringify({ ...ticket, bundleDir: `Downloads/Metis-Ticket-${ticketId}` }, null, 2) + '\n'
   const diagnosticsLog = formatDiagnosticsLog(ticket, report)
   const attachedLogBytes = Buffer.byteLength(diagnosticsLog, 'utf8')
   const attachedLogFiles = report.diagnostics?.files.length ?? 0
-  const emlContent = buildFeedbackEml(ticket, report, ticketJson, diagnosticsLog, attachedLogName)
+  const emlContent = buildFeedbackEml(ticket, report, emlTicketJson, diagnosticsLog, attachedLogName)
 
   await mkdir(ticketsDir, { recursive: true, mode: 0o700 })
   await writeFile(ticketPath, ticketJson, { encoding: 'utf8', mode: 0o600 })

@@ -110,6 +110,11 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(eml).toContain('filename="Metis-Diagnostics-MFB-A1B2C3D4.log"')
     expect(eml).toContain('filename="ticket.json"')
     expect(eml).toContain('filename="screenshot.jpg"')
+    const ticketPartMatch = eml.match(/filename="ticket\.json"[\s\S]*?\r?\n\r?\n([A-Za-z0-9+/=\r\n]+)/)
+    expect(ticketPartMatch).toBeTruthy()
+    const attachedTicketJson = Buffer.from((ticketPartMatch?.[1] ?? '').replace(/\s+/g, ''), 'base64').toString('utf8')
+    expect(attachedTicketJson).toContain('"bundleDir": "Downloads/Metis-Ticket-MFB-A1B2C3D4"')
+    expect(attachedTicketJson).not.toContain(root)
 
     expect(openExternal).toHaveBeenCalledOnce()
     const url = String(openExternal.mock.calls[0]?.[0] ?? '')
