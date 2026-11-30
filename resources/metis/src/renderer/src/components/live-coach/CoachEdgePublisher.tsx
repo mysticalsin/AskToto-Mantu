@@ -50,6 +50,10 @@ export function CoachEdgeLivePublisher({
     () =>
       window.toto?.coachEdge?.onAct((action) => {
         const { coach: c, brief: b, onHideIt: hide } = latest.current
+        if (action === 'nudge-now') {
+          c.nudgeNow?.()
+          return
+        }
         applyCoachEdgeAction(action, { coach: c, brief: b, hideIt: hide })
       }),
     []

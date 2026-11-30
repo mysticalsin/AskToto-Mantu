@@ -262,6 +262,40 @@ describe('useLiveCoach pre-call context', () => {
     expect('brief' in analyze.mock.calls[0][0]).toBe(false)
   })
 
+  it('wires live meetingContext into analyze brief alongside brief commitments and even without a pre-call brief', async () => {
+    modelReady.mockResolvedValue(true)
+    const meetingContext = {
+      kind: 'ready' as const,
+      company: 'Acme Corp',
+      accountId: 'acme-corp',
+      people: [{ name: 'Dana Reyes', role: 'VP Operations' }],
+      deals: [{ name: 'Q4 Rollout', stage: 'Negotiation' }],
+      meetings: [{ date: '2026-11-10', recap: 'Kickoff aligned on goals', followUps: ['Send SLA'] }],
+      wins: [{ text: 'Saved 30% support time', source: 'Globex' }],
+      news: [{ text: 'Acme expands to Lyon', source: 'Reuters', date: '2026-11-12' }],
+      newsGap: null
+    }
+    await start({ settings: READY, lines: themSaid(), meetingContext })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    const combined = analyze.mock.calls[0][0].brief as string
+    expect(combined).toContain('Account: Acme Corp')
+    expect(combined).toContain('[C1] (Account People) Dana Reyes (VP Operations)')
+    expect(combined).toContain('[C2] (Open Deals) Q4 Rollout (Negotiation)')
+    expect(combined).toContain('You promised: Send the pricing proposal')
+    expect(combined).not.toContain('Company: Acme Corp')
+
+    mounted?.unmount()
+    analyze.mockClear()
+    briefGet.mockResolvedValue({ kind: 'unavailable' })
+    await start({ settings: READY, lines: themSaid(), meetingContext })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    const contextOnly = analyze.mock.calls[0][0].brief as string
+    expect(contextOnly).toContain('Account: Acme Corp')
+    expect(contextOnly).toContain('[C1] (Account People) Dana Reyes (VP Operations)')
+  })
+
   describe('whose brief it is', () => {
     const KEY = '1700000600000'
 

@@ -160,6 +160,39 @@ describe('CoachEdgePublisher', () => {
     await mounted.settle()
     expect(contextPin).toHaveBeenCalledTimes(1)
   })
+
+  it('calls coach.nudgeNow when the edge window sends nudge-now', async () => {
+    let onActCb: ((action: unknown) => void) | null = null
+    const nudgeNow = vi.fn()
+    const publish = vi.fn(async () => undefined)
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: {
+          publish,
+          onAct: (cb: (action: unknown) => void) => {
+            onActCb = cb
+            return () => undefined
+          }
+        },
+        liveCoach: {}
+      }
+    })
+    const Harness = (): null => {
+      CoachEdgeLivePublisher({
+        coach: { ...coach, nudgeNow },
+        listening: true,
+        stopping: false,
+        contentProtection: true,
+        onHideIt: vi.fn()
+      })
+      return null
+    }
+    mounted = mountComponent(Harness, {})
+    await mounted.settle()
+    expect(onActCb).not.toBeNull()
+    onActCb!('nudge-now')
+    expect(nudgeNow).toHaveBeenCalledOnce()
+  })
 })
 
 const TSX = String.fromCharCode(46, 116, 115, 120)

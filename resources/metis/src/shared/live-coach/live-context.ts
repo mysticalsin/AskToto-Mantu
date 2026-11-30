@@ -2,6 +2,7 @@ import { COACH_DIGEST_MAX_CHARS } from './analysis'
 import { BRIEF_QUESTION, type BriefFact, type CoachBrief } from './brief'
 import { LIVE_COACH_COPY } from './copy'
 import type { CoachState } from './engine'
+import type { CoachMeetingContext } from './meeting-context'
 import type { CoachCue, CueLine } from './types'
 
 /** At most one context line in this time. */
@@ -167,4 +168,138 @@ export function briefDigest(brief: CoachBrief | null): string | null {
     size = next
   }
   return kept.length > 0 ? kept.join('\n') : null
+}
+
+/** Strips ASCII control characters, leading `>` quote prefixes on any line, and collapses whitespace cleanly. */
+function cleanBriefText(text: string): string {
+  const withoutControl = Array.from(text, (ch) => {
+    const code = ch.charCodeAt(0)
+    if (code === 10 || code === 13) return ch
+    if (code < 32 || code === 127) return ' '
+    return ch
+  }).join('')
+  return withoutControl
+    .split(/\r?\n/)
+    .map((segment) => segment.replace(/^\s*>+\s*/, ''))
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function contextFactLines(meetingContext: Extract<CoachMeetingContext, { kind: 'ready' }>): {
+  company: string
+  lines: string[]
+} {
+  const company = cleanBriefText(meetingContext.company)
+  const sections: { label: string; text: string }[] = []
+
+  const people = meetingContext.people
+    .map((person) => {
+      const name = cleanBriefText(person.name)
+      if (!name) return ''
+      const role = person.role ? cleanBriefText(person.role) : ''
+      return role ? `${name} (${role})` : name
+    })
+    .filter(Boolean)
+  if (people.length > 0) sections.push({ label: 'Account People', text: people.join(', ') })
+
+  const deals = meetingContext.deals
+    .map((deal) => {
+      const name = cleanBriefText(deal.name)
+      if (!name) return ''
+      const stage = cleanBriefText(deal.stage)
+      return stage ? `${name} (${stage})` : name
+    })
+    .filter(Boolean)
+  if (deals.length > 0) sections.push({ label: 'Open Deals', text: deals.join(', ') })
+
+  const meetings = meetingContext.meetings
+    .map((meeting) => {
+      const date = cleanBriefText(meeting.date)
+      const recap = cleanBriefText(meeting.recap)
+      const followUps = meeting.followUps.map(cleanBriefText).filter(Boolean)
+      if (!recap && followUps.length === 0) return ''
+      const head = date && recap ? `${date}: ${recap}` : recap || date
+      return followUps.length > 0 ? `${head}; open follow-ups: ${followUps.join(', ')}` : head
+    })
+    .filter(Boolean)
+  if (meetings.length > 0) sections.push({ label: 'Previous Meetings', text: meetings.join(' | ') })
+
+  const wins = meetingContext.wins
+    .map((win) => {
+      const text = cleanBriefText(win.text)
+      if (!text) return ''
+      const source = cleanBriefText(win.source)
+      return source ? `${text} (${source})` : text
+    })
+    .filter(Boolean)
+  if (wins.length > 0) sections.push({ label: 'Reference Wins', text: wins.join(' | ') })
+
+  const news = meetingContext.news
+    .map((item) => {
+      const text = cleanBriefText(item.text)
+      if (!text) return ''
+      const meta = [cleanBriefText(item.source), item.date ? cleanBriefText(item.date) : ''].filter(Boolean).join(', ')
+      return meta ? `${text} (${meta})` : text
+    })
+    .filter(Boolean)
+  if (news.length > 0) sections.push({ label: 'Recent News', text: news.join(' | ') })
+
+  const lines: string[] = []
+  if (company) lines.push(`Account: ${company}`)
+  for (const [index, section] of sections.slice(0, 6).entries()) {
+    lines.push(`[C${index + 1}] (${section.label}) ${section.text}`)
+  }
+  return { company, lines }
+}
+
+/**
+ * Composes the bounded plain-data brief sent to the Coach model check: live `CoachMeetingContext` (Account header +
+ * `[C1]..[C6]` structured context facts) followed by any non-duplicate lines from `briefDigest(brief)`.
+ */
+export function composeCoachBrief(
+  brief: CoachBrief | null,
+  meetingContext: CoachMeetingContext | null,
+  maxChars: number = COACH_DIGEST_MAX_CHARS
+): string {
+  if (maxChars <= 0) return ''
+  const contextBlock = meetingContext?.kind === 'ready' ? contextFactLines(meetingContext) : { company: '', lines: [] }
+  const accountLower = contextBlock.company.toLowerCase()
+  const seen = new Set<string>(contextBlock.lines.map((line) => line.toLowerCase()))
+
+  const digest = briefDigest(brief)
+  const extraLines: string[] = []
+  if (digest) {
+    for (const raw of digest.split('\n')) {
+      const line = cleanBriefText(raw)
+      if (!line) continue
+      const lower = line.toLowerCase()
+      if (accountLower && lower === `company: ${accountLower}`) continue
+      if (seen.has(lower)) continue
+      seen.add(lower)
+      extraLines.push(line)
+    }
+  }
+
+  const kept: string[] = []
+  let size = 0
+  const appendLine = (line: string, allowTruncate: boolean): void => {
+    const sep = kept.length > 0 ? 1 : 0
+    const remaining = maxChars - size - sep
+    if (remaining <= 0) return
+    if (line.length <= remaining) {
+      kept.push(line)
+      size += sep + line.length
+      return
+    }
+    if (allowTruncate && remaining >= 24) {
+      const clipped = `${line.slice(0, remaining - 3).trimEnd()}...`
+      kept.push(clipped)
+      size += sep + clipped.length
+    }
+  }
+
+  for (const line of contextBlock.lines) appendLine(line, true)
+  for (const line of extraLines) appendLine(line, false)
+  return kept.join('\n')
 }

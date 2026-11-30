@@ -16,13 +16,14 @@ import {
 import { type ConsentState, coachMayRun, meetingKeyOf } from '@shared/live-coach/consent'
 import {
   CONTEXT_EVERY_MS,
-  briefDigest,
+  composeCoachBrief,
   contextKeysOf,
   contextOffer,
   markContextTaken
 } from '@shared/live-coach/live-context'
+import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { speechLines } from '@shared/live-coach/pace'
-import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
+import { CHECKLIST_ITEMS, INTENSITY, MIN_GAP_FLOOR_MS } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { CaptureDegraded } from '../listen-capture-state'
 import { type CompanyIntelFeed, createCompanyIntelFeed } from './company-intel-feed'
@@ -39,11 +40,28 @@ import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
 const TICK_MS = 1000
-const UNAVAILABLE_PAUSE_MS = 5 * 60_000
-const FAILED_PAUSE_MS = 2 * 60_000
+const UNAVAILABLE_PAUSE_MS = 60_000
+const FAILED_BACKOFF_BASE_MS = 15_000
+const FAILED_BACKOFF_MAX_MS = 60_000
 const FAILURES_BEFORE_PAUSE = 2
 /** A brief older than this belongs to some earlier meeting and is not used in a call. */
 const BRIEF_MAX_AGE_MS = 60 * 60_000
+
+const URGENT_QUESTION_START =
+  /^(?:how|what|why|when|can you|do you|could you|would you|is there|what about|combien|comment|pourquoi|quand|est-ce)\b/i
+const URGENT_SIGNAL_TERMS =
+  /\b(?:price|pricing|budget|costs?|expensive|competitors?|contracts?|timelines?|deadlines?|legal|security|concerns?|worried|risks?|block(?:ed|ing|er|s)?|delay(?:ed|s)?|tarifs?|concurrents?|délais?|risques?)\b/i
+
+/** True when any newly arrived final `them` line contains a direct question or high-signal commercial/risk trigger. */
+export function hasUrgentSignal(lines: readonly TranscriptLine[], sinceIndex: number): boolean {
+  const recent = speechLines(lines).slice(Math.max(0, sinceIndex))
+  for (const line of recent) {
+    if (line.speaker !== 'them') continue
+    const text = line.text.trim()
+    if (text.includes('?') || URGENT_QUESTION_START.test(text) || URGENT_SIGNAL_TERMS.test(text)) return true
+  }
+  return false
+}
 
 /** While no AI is ready, main is asked again every this many ticks: a tool connected mid-call starts the checks. */
 const AI_RECHECK_TICKS = 15
@@ -60,6 +78,7 @@ interface Checks {
   sentCount: number
   inFlight: boolean
   failures: number
+  backoffLevel: number
   pausedUntilMs: number
 }
 const freshChecks = (): Checks => ({
@@ -68,6 +87,7 @@ const freshChecks = (): Checks => ({
   sentCount: 0,
   inFlight: false,
   failures: 0,
+  backoffLevel: 0,
   pausedUntilMs: 0
 })
 
@@ -97,6 +117,8 @@ export interface LiveCoachApi {
   actionNotice?: 'asking' | 'failed' | null
   /** Hold the visible cue while the pointer is on it, and give the time back when it leaves. */
   setHold?(held: boolean): void
+  /** Trigger an immediate contextual model check while live, bypassing the interval cooldown. */
+  nudgeNow?(): void
 }
 
 export interface LiveCoachInput {
@@ -113,6 +135,8 @@ export interface LiveCoachInput {
   recognizerLive?: boolean
   /** The capture's degraded state. A `them` side means the far side is not heard. */
   captureDegraded?: Pick<CaptureDegraded, 'side'> | null
+  /** Live account context (people, open deals, prior meetings, wins, news) fed into Coach AI checks. */
+  meetingContext?: CoachMeetingContext | null
 }
 
 /** No settings, no coach. The person's switch and the organisation's switch must both allow it. */
@@ -189,10 +213,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   }, [])
 
   const check = useCallback(
-    (now: number): void => {
+    (now: number, force = false): void => {
       const cur = input.current
       const before = current.current
-      if (before.status === 'off' || !coachMayRun(consentRef.current as ConsentState)) return
+      if ((force && !cur.listening) || before.status === 'off' || !coachMayRun(consentRef.current as ConsentState)) {
+        return
+      }
       if (aiReadyRef.current !== true) {
         // No model call until main says an AI is ready. Once it said no, the model rows read as a dash.
         if (aiReadyRef.current === false && !before.modelAttempted) publish(markModelUnavailable(before))
@@ -204,18 +230,28 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         c.sentCount = 0
         c.lastT = 0
       }
-      const due = nextAnalysisDue({
-        nowMs: now,
-        lastAtMs: c.lastAtMs,
-        minIntervalMs: INTENSITY[cur.settings?.liveCoachIntensity ?? 'standard'].checkEveryMs,
-        inFlight: c.inFlight,
-        newFinalLines: final - c.sentCount,
-        failures: c.failures,
-        pausedUntilMs: c.pausedUntilMs
-      })
-      const sent = due ? coachWindow(cur.lines, c.lastT) : []
-      const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
       const intensity = cur.settings?.liveCoachIntensity ?? 'standard'
+      let sent = [] as ReturnType<typeof coachWindow>
+      if (force) {
+        if (c.inFlight || final === 0) return
+        sent = coachWindow(cur.lines, c.lastT)
+        if (sent.length === 0) sent = coachWindow(cur.lines, 0)
+      } else {
+        const minIntervalMs = hasUrgentSignal(cur.lines, c.sentCount)
+          ? MIN_GAP_FLOOR_MS
+          : INTENSITY[intensity].checkEveryMs
+        const due = nextAnalysisDue({
+          nowMs: now,
+          lastAtMs: c.lastAtMs,
+          minIntervalMs,
+          inFlight: c.inFlight,
+          newFinalLines: final - c.sentCount,
+          failures: c.failures,
+          pausedUntilMs: c.pausedUntilMs
+        })
+        sent = due ? coachWindow(cur.lines, c.lastT) : []
+      }
+      const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
       if (sent.length === 0) return
       c.inFlight = true
       c.lastAtMs = now
@@ -228,6 +264,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         const at = Date.now()
         if (result.kind === 'ok') {
           c.failures = 0
+          c.backoffLevel = 0
           const insights =
             result.output.insights?.flatMap((insight) => {
               const cue = verifyInsight({
@@ -251,16 +288,19 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         }
         if (result.kind === 'unavailable') {
           c.failures = 0
+          c.backoffLevel = 0
           c.pausedUntilMs = at + UNAVAILABLE_PAUSE_MS
         } else {
           c.failures += 1
           if (c.failures < FAILURES_BEFORE_PAUSE) return
           c.failures = 0
-          c.pausedUntilMs = at + FAILED_PAUSE_MS
+          const delayMs = Math.min(FAILED_BACKOFF_BASE_MS * 2 ** c.backoffLevel, FAILED_BACKOFF_MAX_MS)
+          c.backoffLevel = Math.min(c.backoffLevel + 1, 2)
+          c.pausedUntilMs = at + delayMs
         }
         publish(markModelUnavailable(current.current))
       }
-      const notes = briefDigest(before.brief)
+      const notes = composeCoachBrief(before.brief, cur.meetingContext ?? null)
       void window.toto.liveCoach
         .analyze({
           meetingStartedAt: meetingStart.current,
@@ -582,6 +622,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     },
     [publish]
   )
+  const nudgeNow = useCallback((): void => {
+    check(Date.now(), true)
+  }, [check])
 
   const answerConsent = useCallback((yes: boolean): void => {
     if (consentPending.current) return
@@ -621,7 +664,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       aiReady,
       confirmAction,
       actionNotice,
-      setHold
+      setHold,
+      nudgeNow
     }),
     [
       exposed,
@@ -636,7 +680,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       aiReady,
       confirmAction,
       actionNotice,
-      setHold
+      setHold,
+      nudgeNow
     ]
   )
 }

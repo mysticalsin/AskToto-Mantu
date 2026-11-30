@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
-import { coachEnabled, useLiveCoach, type LiveCoachApi, type LiveCoachInput } from './use-live-coach'
+import { coachEnabled, hasUrgentSignal, useLiveCoach, type LiveCoachApi, type LiveCoachInput } from './use-live-coach'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -97,6 +97,36 @@ describe('coachEnabled', () => {
 
   it('is on when the setting is on and the organisation allows it', () => {
     expect(coachEnabled({ liveCoach: true }, false)).toBe(true)
+  })
+})
+
+describe('hasUrgentSignal', () => {
+  const line = (speaker: 'you' | 'them', text: string, provisional = false): TranscriptLine => ({
+    speaker,
+    text,
+    t: Date.now(),
+    ...(provisional ? { provisional: true } : {})
+  })
+
+  it('detects direct questions in English and French from them', () => {
+    expect(hasUrgentSignal([line('them', 'Can you walk me through onboarding')], 0)).toBe(true)
+    expect(hasUrgentSignal([line('them', 'Est-ce que cela fonctionne sur Mac')], 0)).toBe(true)
+    expect(hasUrgentSignal([line('them', 'Does it integrate with Salesforce?')], 0)).toBe(true)
+    expect(hasUrgentSignal([line('them', 'Combien de temps pour déployer')], 0)).toBe(true)
+  })
+
+  it('detects commercial and risk triggers from them', () => {
+    expect(hasUrgentSignal([line('them', 'That feels quite expensive for Q1')], 0)).toBe(true)
+    expect(hasUrgentSignal([line('them', 'Our legal team has a security concern')], 0)).toBe(true)
+    expect(hasUrgentSignal([line('them', 'Le délai et le tarif nous inquiètent')], 0)).toBe(true)
+    expect(hasUrgentSignal([line('them', 'We are also talking to a competitor')], 0)).toBe(true)
+  })
+
+  it('ignores you lines, provisional lines, already-sent lines, and neutral statements', () => {
+    expect(hasUrgentSignal([line('you', 'What is your budget?')], 0)).toBe(false)
+    expect(hasUrgentSignal([line('them', 'What is your pricing?', true)], 0)).toBe(false)
+    expect(hasUrgentSignal([line('them', 'What is your pricing?'), line('them', 'Sounds fine')], 1)).toBe(false)
+    expect(hasUrgentSignal([line('them', 'We meet every Tuesday morning')], 0)).toBe(false)
   })
 })
 
@@ -363,29 +393,103 @@ describe('useLiveCoach model check', () => {
     expect(analyze).toHaveBeenCalledTimes(1)
   })
 
-  it('stops asking for 2 minutes after two failures in a row and says the model is off', async () => {
+  it('uses bounded exponential backoff (15s -> 30s -> 60s cap) on failures and resets on ok', async () => {
     analyze.mockResolvedValue({ kind: 'failed' })
     const lines = [them(SAID, 2 * SECOND)]
     const m = await start({ settings: READY, lines })
-    await talk(m, lines, 100)
+    // 1st failure at t=1s, 2nd failure at t=11s -> 15s backoff (until t=26s)
+    await talk(m, lines, 24)
     expect(analyze).toHaveBeenCalledTimes(2)
     expect(latest.state.modelAttempted).toBe(true)
     expect(latest.state.modelAvailable).toBe(false)
     expect(latest.state.checklist.tools).toBe('unknown')
-    await talk(m, lines, 50)
-    expect(analyze.mock.calls.length).toBeGreaterThan(2)
+    // Retry #3 fires at t=26s, #4 at t=36s -> 30s backoff (until t=66s)
+    await talk(m, lines, 38)
+    expect(analyze).toHaveBeenCalledTimes(4)
+    // After 30s backoff expires, #5 at t=66s, #6 at t=76s -> 60s cap (until t=136s)
+    await talk(m, lines, 55)
+    expect(analyze).toHaveBeenCalledTimes(6)
+    // After 60s cap expires at t=136s, #7 succeeds -> resets backoffLevel to 0
+    analyze.mockResolvedValueOnce(OK_EMPTY).mockResolvedValue({ kind: 'failed' })
+    await talk(m, lines, 20)
+    expect(analyze).toHaveBeenCalledTimes(7)
+    expect(latest.state.modelAvailable).toBe(true)
+    // Two more failures (#8 at t=146s, #9 at t=156s) trigger 15s backoff (until t=171s), NOT 60s
+    await talk(m, lines, 20)
+    expect(analyze).toHaveBeenCalledTimes(9)
+    await talk(m, lines, 12)
+    expect(analyze).toHaveBeenCalledTimes(9)
+    await talk(m, lines, 5)
+    expect(analyze).toHaveBeenCalledTimes(10)
   })
 
-  it('stops asking for 5 minutes when the model is unavailable, and the model rows go back to a dash', async () => {
+  it('stops asking for 60 seconds when the model is unavailable, and the model rows go back to a dash', async () => {
     analyze.mockResolvedValue({ kind: 'unavailable' })
     const lines = [them(SAID, 2 * SECOND)]
     const m = await start({ settings: READY, lines })
-    await talk(m, lines, 240)
+    await talk(m, lines, 55)
     expect(analyze).toHaveBeenCalledTimes(1)
     expect(latest.state.checklist.tools).toBe('unknown')
     expect(latest.state.modelAttempted).toBe(true)
-    await talk(m, lines, 70)
+    await talk(m, lines, 10)
     expect(analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('fast-triggers within 5 seconds on standard and calm pace when them asks a question or raises an objection', async () => {
+    analyze.mockResolvedValue(OK_EMPTY)
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: { ...READY, liveCoachIntensity: 'calm' }, lines })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    // Neutral line at +4s does NOT trigger at +5s (calm waits 15s)
+    lines.push(them('we usually review the notes on Mondays', 0))
+    m.update({ lines: [...lines] })
+    await run(6 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    // Urgent pricing question from them triggers immediately once 5s floor is met
+    lines.push(them('What is your pricing for the enterprise tier?', 0))
+    m.update({ lines: [...lines] })
+    await run(SECOND)
+    expect(analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('nudgeNow() immediately triggers analyze bypassing cooldown and new-lines gate when live and ready', async () => {
+    analyze.mockResolvedValue(OK_EMPTY)
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: READY, lines })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    // Still inside 10s cooldown and 0 new lines: normal tick would not run, nudgeNow() does!
+    latest.nudgeNow?.()
+    await m.settle()
+    expect(analyze).toHaveBeenCalledTimes(2)
+    // While in-flight, a second nudgeNow() is ignored
+    analyze.mockReturnValue(new Promise(() => {}))
+    latest.nudgeNow?.()
+    latest.nudgeNow?.()
+    await m.settle()
+    expect(analyze).toHaveBeenCalledTimes(3)
+  })
+
+  it('nudgeNow() does nothing without speech lines, when not listening, or when AI is not ready', async () => {
+    analyze.mockResolvedValue(OK_EMPTY)
+    const m = await start({ settings: READY, lines: [] })
+    await run(2 * SECOND)
+    latest.nudgeNow?.()
+    await m.settle()
+    expect(analyze).not.toHaveBeenCalled()
+    m.update({ lines: [them(SAID, 2 * SECOND)], listening: false })
+    await m.settle()
+    latest.nudgeNow?.()
+    await m.settle()
+    expect(analyze).not.toHaveBeenCalled()
+    mounted?.unmount()
+    modelReady.mockResolvedValue(false)
+    await start({ settings: READY, lines: [them(SAID, 2 * SECOND)] })
+    await run(2 * SECOND)
+    latest.nudgeNow?.()
+    await mounted?.settle()
+    expect(analyze).not.toHaveBeenCalled()
   })
 
   it('changes nothing when a result arrives after listening stopped', async () => {
