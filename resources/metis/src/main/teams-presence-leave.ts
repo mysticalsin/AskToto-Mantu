@@ -1,9 +1,5 @@
 import { join } from 'node:path'
-import {
-  subscribeBeforeQuit,
-  subscribeWillQuit,
-  type QuitListenerTarget
-} from './lifecycle/quit-listeners'
+import { subscribeBeforeQuit, subscribeWillQuit, type QuitListenerTarget } from './lifecycle/quit-listeners'
 
 /** On-disk session. The name has no meeting id. The body is thread id and request id only. */
 export const TEAMS_PRESENCE_SESSION_FILE = 'teams-presence-session.json'
@@ -158,6 +154,7 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
   let handedOff: PresenceSession | null = null
   let pending = 0
   let settledLeave = ''
+  let unansweredGen = -1
   let joinTask: Promise<boolean> | null = null
   let chain: Promise<void> = Promise.resolve()
 
@@ -223,7 +220,7 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
   async function post(
     target: ServiceTarget,
     route: 'join' | 'leave',
-    body: PresenceMeeting & { requestId: string } | PresenceSession,
+    body: (PresenceMeeting & { requestId: string }) | PresenceSession,
     session: PresenceSession,
     gen: number,
     authorization: string,
@@ -264,7 +261,8 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
     }
     handedOff = null
     const state = await post(target, 'leave', orphan, orphan, gen, authorization, true)
-    if (!FINISHED.has(state) && !active) await persist(orphan)
+    if (FINISHED.has(state)) await clear(orphan)
+    else if (!active) await persist(orphan)
   }
 
   async function runJoin(target: ServiceTarget, gen: number): Promise<boolean> {
@@ -292,12 +290,18 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
     if (gen !== joinGen || stopWanted || !found) return false
     const authorization = await authorizationPromise
     if (!authorization) return false
+    await loadIdle()
+    if (gen !== joinGen) return false
     replacedThread = found.threadId
     const requestId = deps.randomId()
     if (!GUID.test(requestId)) return false
     const session = { threadId: found.threadId, requestId }
+    if (!active) await persist(session)
+    unansweredGen = gen
     const state = await post(target, 'join', { ...found, requestId }, session, gen, authorization)
+    if (state !== '' && unansweredGen === gen) unansweredGen = -1
     const accepted = ACCEPTED.has(state)
+    if (state !== '' && !accepted) await clear(session)
     if (gen !== joinGen || stopWanted) {
       if (accepted && stopWanted && gen === joinGen) {
         settledLeave = session.requestId
@@ -341,7 +345,8 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
         run = (async () => {
           const authorization = await bearer(target.scope)
           const state = await post(target, 'leave', orphan, orphan, gen, authorization, true)
-          if (!FINISHED.has(state) && !active) await persist(orphan)
+          if (FINISHED.has(state)) await clear(orphan)
+          else if (!active) await persist(orphan)
           return false
         })().finally(() => {
           if (joinTask === run) joinRunning = false
@@ -384,6 +389,7 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
           /* the join handles its own leave */
         }
       }
+      if (unansweredGen === gen) return
       const covered = settledLeave
       settledLeave = ''
       if (active && active.requestId !== covered) await finishLeave(active, gen, await authorization)
@@ -397,6 +403,7 @@ export function createTeamsPresenceLeave(deps: TeamsPresenceLeaveDeps): TeamsPre
         /* the newer join still names its thread */
       }
     }
+    if (unansweredGen === gen) return
     if (previous) await finishLeave(previous, gen, await authorization)
   }
 
