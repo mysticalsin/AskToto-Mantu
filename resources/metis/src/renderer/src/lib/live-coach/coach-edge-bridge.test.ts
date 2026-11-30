@@ -81,6 +81,14 @@ describe('the overlay side of the edge coach', () => {
     expect(() => applyCoachEdgeAction('hover-resume', handlers())).not.toThrow()
   })
 
+  it('forwards nudge-now to coach.nudgeNow when provided', () => {
+    const h = handlers()
+    const nudgeNow = vi.fn()
+    applyCoachEdgeAction('nudge-now', { ...h, coach: { ...h.coach, nudgeNow } })
+    expect(nudgeNow).toHaveBeenCalledOnce()
+    expect(() => applyCoachEdgeAction('nudge-now', handlers())).not.toThrow()
+  })
+
   it('ignores a tap it does not know, so a consent can only come from Accept', () => {
     const h = handlers()
     for (const bad of ['consent', 'accept', '', null, 5, { type: 'consent-accept' }]) applyCoachEdgeAction(bad, h)

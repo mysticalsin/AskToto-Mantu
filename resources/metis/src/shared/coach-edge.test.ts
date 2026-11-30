@@ -131,6 +131,7 @@ describe('coach display edge', () => {
     for (const bad of ['', 'quit', 'DONE', null, 3, {}]) expect(isCoachEdgeAction(bad)).toBe(false)
     expect(isCoachEdgeAction('hover-pause')).toBe(true)
     expect(isCoachEdgeAction('hover-resume')).toBe(true)
+    expect(isCoachEdgeAction('nudge-now')).toBe(true)
   })
 })
 

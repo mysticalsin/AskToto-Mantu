@@ -99,6 +99,7 @@ describe('the right-edge coach window', () => {
     const src = readModuleSource(__dirname, './CoachEdge').text
     expect(src).toContain('actionNotice')
     expect(src).toContain('coachEdgeMachineStep')
+    expect(src).toContain("act('nudge-now')")
     expect(src).not.toContain('placement=')
     expect(src.match(/onMouseEnter/g)).toHaveLength(1)
     expect(src).not.toMatch(/transcript[^\n]{0,80}onMouseEnter/)
