@@ -1,4 +1,5 @@
 import { sweepExpired, type SweepDeps } from './meeting-retention'
+import { existsSync } from 'node:fs'
 import { join, basename, resolve } from 'node:path'
 import { safeMeetingBasename } from './meeting-path'
 import {
@@ -42,7 +43,11 @@ import { UNREADABLE, askRecallRead, isMeetingDocumentType, meetingFiles, readMee
 import { isMeetingConfidentialOnDisk, isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile } from './meeting-files'
 import { getSettings } from './store'
+import { mainLog } from './logger'
+import { brainDir } from './brain/brain-root'
 import { exciseDeletedMeeting } from './brain/ingest'
+import { publishMeetingCard } from './brain/publish'
+import { pruneDeletedMeetingFromGraph } from './graphify'
 import { deleteMeetingWithMemoryPropagation, propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { removeMeetingRecordEdits } from './features/meeting-record'
@@ -300,24 +305,45 @@ export function serialisedByMeeting<A extends unknown[], R extends { ok: boolean
   }
 }
 
+async function cleanupDeletedMeetingDerivedData(settings: Settings, safeName: string): Promise<void> {
+  await publishMeetingCard(settings, safeName).catch((error) => {
+    const detail = error instanceof Error ? error.message : String(error)
+    mainLog.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)
+  })
+  if (existsSync(brainDir(settings))) {
+    await exciseDeletedMeeting(settings, safeName).catch((error) => {
+      const detail = error instanceof Error ? error.message : String(error)
+      mainLog.warn(`[brain] excise failed for a deleted meeting: ${detail}`)
+    })
+  }
+  await pruneDeletedMeetingFromGraph(safeName, settings).catch((error) => {
+    const detail = error instanceof Error ? error.message : String(error)
+    mainLog.warn(`[graphify] prune after a meeting delete failed: ${detail}`)
+  })
+}
+
 /**
- * Delete a saved meeting: remove the .md file from disk and strip its row from index.md.
+ * Delete a saved meeting: remove the .md file from disk, strip its row from index.md,
+ * retract derived brain/wiki data, and deterministically prune it from the knowledge graph.
  * Constrains `file` to the meetings folder via basename() (mirrors the recallOpen guard — no traversal).
  */
 export async function deleteMeeting(file: string): Promise<{ ok: boolean; error?: string }> {
-  const folder = resolveMeetingsFolder(getSettings())
+  const settings = getSettings()
+  const folder = resolveMeetingsFolder(settings)
   const safeName = safeMeetingBasename(file)
   if (!safeName) {
     return { ok: false, error: 'Invalid meeting file name.' }
   }
-  return deleteMeetingInFolder(folder, safeName)
+  return deleteMeetingInFolder(folder, safeName, settings)
 }
 
 /** deleteMeeting for a cancelled import (BRAIN-S1): what the brain derived from the file goes with it, no provider needed. */
 export async function deleteMeetingAndRetract(file: string): Promise<{ ok: boolean; error?: string }> {
   const result = await deleteMeeting(file)
   if (result.ok || result.error === 'Meeting file not found.') {
-    await exciseDeletedMeeting(getSettings(), file).catch(() => undefined)
+    const settings = getSettings()
+    await exciseDeletedMeeting(settings, file).catch(() => undefined)
+    await pruneDeletedMeetingFromGraph(file, settings).catch(() => undefined)
   }
   return result
 }
@@ -329,11 +355,21 @@ export async function deleteMeetingAtPath(settings: Settings, path: string): Pro
   if (!safeName || resolve(path) !== resolve(join(folder, safeName))) {
     return { ok: false, error: 'Meeting path does not match its saved folder.' }
   }
-  return deleteMeetingInFolder(folder, safeName)
+  return deleteMeetingInFolder(folder, safeName, settings)
 }
 
-function deleteMeetingInFolder(folder: string, safeName: string): Promise<{ ok: boolean; error?: string }> {
-  return withMeetingMutation(join(folder, safeName), () => deleteMeetingWithMemoryPropagation(folder, safeName))
+async function deleteMeetingInFolder(
+  folder: string,
+  safeName: string,
+  settings: Settings
+): Promise<{ ok: boolean; error?: string }> {
+  const result = await withMeetingMutation(join(folder, safeName), () =>
+    deleteMeetingWithMemoryPropagation(folder, safeName)
+  )
+  if (result.ok) {
+    await cleanupDeletedMeetingDerivedData(settings, safeName)
+  }
+  return result
 }
 
 // Sanitize a user-typed title for safe storage in YAML frontmatter and a markdown H1: strip

@@ -615,8 +615,13 @@ import {
   requestBackfillRun,
   requestSourceRefresh,
   resumeBackfillIfPending,
-  reconcileMeetingsInBackground
+  reconcileMeetingsInBackground,
+  setIngestSettledHook
 } from './brain/ingest'
+import {
+  ensureDeterministicMeetingGraph,
+  syncDeterministicMeetingsIfNoProvider
+} from './brain/deterministic-extraction'
 import { runConsolidationIfDue } from './brain/consolidate'
 import { isJournalCorruptionBlocked } from './brain/corrections'
 import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
@@ -984,7 +989,7 @@ import {
   hasMcpApiKey,
   clearMcpRefreshToken
 } from './mcp/mcpSecrets'
-import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence } from './graphify'
+import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence, syncGraphFromBrain } from './graphify'
 import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines, type TranscriptLine } from '@shared/ipc'
 import {
   PROVIDERS,
@@ -2284,13 +2289,19 @@ function initializeImportJobs(): void {
           mainLog.error('[speaker-embedding] import-idle release failed:', e)
         )
       }
-      void runIntelligenceIndex('import-idle').catch((e) =>
-        mainLog.error('[intelligence-index] import-idle pass failed:', e)
-      )
+      void runIntelligenceIndex('import-idle')
+        .then(() => syncDeterministicBrainAndGraphOnBoot())
+        .then(() => scheduleRebuild().catch(() => undefined))
+        .catch((e) => mainLog.error('[intelligence-index] import-idle pass failed:', e))
     },
     ...createImportMeetingWriteAdapters({ getSettings, saveMeeting, updateMeetingRecap }),
     deleteMeeting,
-    enqueueIngest,
+    enqueueIngest: async (file, opts, assertAdmission) => {
+      await enqueueIngest(file, opts, assertAdmission)
+      void scheduleRebuild(assertAdmission).catch((e) =>
+        mainLog.warn('[graphify] rebuild after imported meeting failed:', e instanceof Error ? e.message : e)
+      )
+    },
     recordMeetingSummarized,
     recordTimeSavedNote: (words, file) => {
       const mins = estimateNoteTakingMinutes(words)
@@ -5411,6 +5422,9 @@ async function backfillSpeakerNames(
     auditLog('transcript.speakers_backfilled', { named })
     // Re-run extraction now that the transcript names real speakers (shared/brain.ts attributes commitments by name).
     await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
+    void scheduleRebuild().catch((e) =>
+      mainLog.warn('[graphify] rebuild after speaker backfill failed:', e instanceof Error ? e.message : e)
+    )
     return { ok: true, named }
   } catch (e) {
     mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
@@ -9138,9 +9152,19 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             // Product cadence is three named slots (06:00, 12:00, 18:00 America/Toronto), not an hourly
             // consolidation poll. Catch up if Métis was closed across a slot; then arm the next timeout.
             try {
+              wireBrainPostIngestLifecycle()
               wireIntelligenceIndexWork()
             } catch (e) {
               mainLog.warn('[boot] wireIntelligenceIndexWork failed:', e)
+            }
+            try {
+              bootWork.run('syncDeterministicBrainAndGraphOnBoot', () =>
+                syncDeterministicBrainAndGraphOnBoot().catch((e) =>
+                  mainLog.warn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)
+                )
+              )
+            } catch (e) {
+              mainLog.warn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)
             }
             try {
               bootWork.run('catchUpIntelligenceIndexIfNeeded', () =>
@@ -9195,11 +9219,44 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
     })
 }
 
+function currentOwnDomains(): string[] {
+  return deriveOwnDomains({ email: authStatus().email, domain: authStatus().domain })
+}
+
+async function syncDeterministicBrainAndGraphOnBoot(): Promise<void> {
+  if (!currentPartitionId()) return
+  const s = getSettings()
+  const { indexed } = await syncDeterministicMeetingsIfNoProvider(s, { ownDomains: currentOwnDomains() })
+  const synced = await syncGraphFromBrain(s).catch(() => false)
+  if (indexed > 0 || synced) notifySettingsChanged()
+}
+
+function wireBrainPostIngestLifecycle(): void {
+  setIngestSettledHook(async (event) => {
+    if (!event.ok && !event.unreadable && event.source === 'meetings') {
+      await ensureDeterministicMeetingGraph(event.settings, event.file, {
+        force: event.reingest,
+        ownDomains: currentOwnDomains()
+      }).catch((e) =>
+        mainLog.warn('[brain] deterministic fallback extraction failed:', e instanceof Error ? e.message : e)
+      )
+    }
+    await syncGraphFromBrain(event.settings).catch((e) =>
+      mainLog.warn('[graphify] brain graph sync failed:', e instanceof Error ? e.message : e)
+    )
+    notifySettingsChanged()
+  })
+}
+
 function runDeferredBrainBootIfNeeded(): void {
   if (!brainBootDeferredForSignIn || brainBootSafeStart || !currentPartitionId()) return
   brainBootDeferredForSignIn = false
+  wireBrainPostIngestLifecycle()
   void resumeBackfillIfPending().catch((e) => mainLog.warn('[boot] resumeBackfillIfPending failed:', e))
   void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[boot] reconcileMeetingsInBackground failed:', e))
+  void syncDeterministicBrainAndGraphOnBoot().catch((e) =>
+    mainLog.warn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)
+  )
   void catchUpIntelligenceIndexIfNeeded().catch((e) => mainLog.error('[intelligence-index] launch catch-up failed:', e))
   void runConsolidationIfDue().catch((e) => mainLog.warn('[brain] demoted consolidation check failed:', e))
 }

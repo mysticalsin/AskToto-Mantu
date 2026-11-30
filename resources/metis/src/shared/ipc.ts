@@ -1240,19 +1240,17 @@ export const BaseSettingsSchema = z.object({
       budgetPreempt: z.boolean().default(true)
     })
     .default({ preferFreeOnExhaustion: true, budgetPreempt: true }),
-  // Wave 3: batch the brain's LLM extraction into 1-2 passes/day (docs/qa/QUALITY-SCORECARD.md's "Brain
-  // LLM consolidations / active day ≤ 2") instead of a network round trip after every single meeting.
+  // Wave 3: optional batching of the brain's LLM extraction into 1-2 passes/day.
   // main/brain/consolidate.ts owns the pass counting and the timer that drives runConsolidationIfDue;
-  // this is only the user-facing policy. enabled=true by default (batching reduces cloud calls);
-  // preferLocal=false by default so consolidation uses Cloudflare / API providers until Local is opted in.
-  // today's per-meeting behavior, never add one.
+  // this is only the user-facing policy. enabled=false by default so Mantu Intelligence and the
+  // Knowledge Graph build and improve immediately after every saved meeting; preferLocal=false by default.
   brainConsolidation: z
     .object({
-      enabled: z.boolean().default(true),
+      enabled: z.boolean().default(false),
       maxPassesPerDay: z.number().int().min(1).max(4).default(2),
       preferLocal: LocalAiOffSchema
     })
-    .default({ enabled: true, maxPassesPerDay: 2, preferLocal: false }),
+    .default({ enabled: false, maxPassesPerDay: 2, preferLocal: false }),
   // Speaker Intelligence (docs/SPEAKER-INTELLIGENCE-PLAN.md): "who's speaking" labels on THEM transcript lines
   // from on-device voice embeddings (sherpa-onnx, same addon as Parakeet).
   // `enabled` (default on) gives session-local labels: "Speaker N" clusters held in memory for one meeting. The
@@ -1618,7 +1616,7 @@ export const DEFAULT_SETTINGS: Settings = {
     fallback: false
   },
   speakerId: { enabled: true, saveVoiceprints: false },
-  brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false },
+  brainConsolidation: { enabled: false, maxPassesPerDay: 2, preferLocal: false },
   usageStats: { meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 },
   timeSaved: { writeupRatio: 0.2, floorMin: 5, capMin: 30 },
   licenseServerUrl: '',
