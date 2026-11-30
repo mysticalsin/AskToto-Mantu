@@ -139,12 +139,7 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   })
 
   it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {
-    for (const query of [
-      'Voice actions',
-      'hold to talk',
-      'talk shortcut',
-      'dictation'
-    ]) {
+    for (const query of ['Voice actions', 'speech to text', 'hold to talk', 'talk shortcut', 'dictation']) {
       expect(
         searchSettingsTabs(query).map((m) => m.id),
         `search "${query}"`

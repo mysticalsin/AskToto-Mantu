@@ -78,7 +78,6 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
 
-
 const released: ChordWatcherEvent = { type: 'released', reason: 'release' }
 
 interface FakeCapture extends DictationCaptureHost {
@@ -150,13 +149,21 @@ const verified = async (request: DictationInsertRequest) => ({
 })
 
 function setupStandalone(
-  over: Partial<DictationRuntimeDeps> & { stored?: Partial<typeof DEFAULT_VOICE_ACTIONS_SETTINGS>; windowVisible?: boolean } = {}
+  over: Partial<DictationRuntimeDeps> & {
+    stored?: Partial<typeof DEFAULT_VOICE_ACTIONS_SETTINGS>
+    windowVisible?: boolean
+  } = {}
 ) {
   wiringCalls.length = 0
   const capture = fakeCapture()
   const sent: Array<{ channel: string; payload: unknown }> = []
   const notified: string[] = []
-  const state = { meeting: false, voiceBusy: false, lease: null as InputSessionLease | null, visible: over.windowVisible ?? true }
+  const state = {
+    meeting: false,
+    voiceBusy: false,
+    lease: null as InputSessionLease | null,
+    visible: over.windowVisible ?? true
+  }
   const authority = {
     get activeLease() {
       return state.lease
@@ -234,7 +241,9 @@ describe('standalone dictation: listens with the Métis window hidden', () => {
     const h = setupStandalone({ windowVisible: false })
     await dictate(h)
     expect(h.activation.mint).not.toHaveBeenCalled()
-    expect(h.sent.filter((s) => s.channel === VOICE_ACTIONS_IPC.begin || s.channel === VOICE_ACTIONS_IPC.end)).toEqual([])
+    expect(h.sent.filter((s) => s.channel === VOICE_ACTIONS_IPC.begin || s.channel === VOICE_ACTIONS_IPC.end)).toEqual(
+      []
+    )
     expect(h.authority.hardStop).not.toHaveBeenCalled()
   })
 
@@ -243,25 +252,34 @@ describe('standalone dictation: listens with the Métis window hidden', () => {
     h.runtime.start()
     h.fire(armed)
     await flush()
-    for (const reason of ['window-hidden', 'owner-replaced', 'renderer-reset', 'arbitration-preempted', 'device-change'] as const)
+    for (const reason of [
+      'window-hidden',
+      'owner-replaced',
+      'renderer-reset',
+      'arbitration-preempted',
+      'device-change'
+    ] as const)
       h.runtime.onHardStop(reason)
     h.runtime.onRendererReset()
     expect(h.runtime.snapshot().state).toBe('listening')
     expect(h.capture.ends).toEqual([])
   })
 
-  it.each(['sign-out', 'auth-revoked', 'screen-locked', 'system-suspend', 'shutdown'] as const)(
-    '%s still ends it, silently dropping the audio',
-    async (reason) => {
-      const h = setupStandalone()
-      h.runtime.start()
-      h.fire(armed)
-      await flush()
-      h.runtime.onHardStop(reason)
-      expect(h.capture.ends).toEqual([{ turnId: 'turn-a', cancelled: true }])
-      expect(h.runtime.active()).toBe(false)
-    }
-  )
+  it.each([
+    'sign-out',
+    'auth-revoked',
+    'screen-locked',
+    'system-suspend',
+    'shutdown'
+  ] as const)('%s still ends it, silently dropping the audio', async (reason) => {
+    const h = setupStandalone()
+    h.runtime.start()
+    h.fire(armed)
+    await flush()
+    h.runtime.onHardStop(reason)
+    expect(h.capture.ends).toEqual([{ turnId: 'turn-a', cancelled: true }])
+    expect(h.runtime.active()).toBe(false)
+  })
 
   it('does not claim a transcript that came from the main window, and has no use for a lease', async () => {
     const h = setupStandalone()
@@ -435,12 +453,18 @@ describe('standalone dictation: one-sentence reasons', () => {
 
   it('no accessibility permission is named before the microphone opens', async () => {
     const h = setupStandalone()
-    ;(h.ports.target.captureTarget as ReturnType<typeof vi.fn>).mockResolvedValue({ kind: 'unavailable', reason: 'permission' })
+    ;(h.ports.target.captureTarget as ReturnType<typeof vi.fn>).mockResolvedValue({
+      kind: 'unavailable',
+      reason: 'permission'
+    })
     h.runtime.start()
     h.fire(armed)
     await flush()
     expect(h.capture.begins).toEqual([])
-    expect(h.runtime.status()).toMatchObject({ state: 'failed', message: 'Métis needs permission to type into other apps.' })
+    expect(h.runtime.status()).toMatchObject({
+      state: 'failed',
+      message: 'Métis needs permission to type into other apps.'
+    })
   })
 
   it('signed out refuses before anything opens', async () => {
@@ -473,11 +497,15 @@ describe('standalone dictation: the indicator', () => {
   })
 
   it('tells the capture host whether dictation is on, and whether to keep the microphone warm', () => {
-    const off = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } } })
+    const off = setupStandalone({
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } }
+    })
     off.runtime.start()
     expect(off.capture.configured.at(-1)).toEqual({ enabled: false, warmMs: 0, cues: true })
 
-    const warm = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, keepMicWarm: true } } })
+    const warm = setupStandalone({
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, keepMicWarm: true } }
+    })
     warm.runtime.start()
     expect(warm.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 8_000, cues: true })
 
@@ -485,7 +513,9 @@ describe('standalone dictation: the indicator', () => {
     cold.runtime.start()
     expect(cold.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 0, cues: true })
 
-    const quiet = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, sounds: false } } })
+    const quiet = setupStandalone({
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, sounds: false } }
+    })
     quiet.runtime.start()
     expect(quiet.capture.configured.at(-1)).toEqual({ enabled: true, warmMs: 0, cues: false })
   })
@@ -591,7 +621,9 @@ describe('standalone dictation: early arm of the microphone on key-down', () => 
   })
 
   it('arms nothing while dictation is off, busy, under another input session or already listening', async () => {
-    const off = setupStandalone({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } } })
+    const off = setupStandalone({
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } }
+    })
     off.runtime.start()
     pending(off, 'start')
     expect(off.capture.arms).toBe(0)
@@ -630,5 +662,27 @@ describe('standalone dictation: early arm of the microphone on key-down', () => 
     const h = setupStandalone({ capture: undefined })
     h.runtime.start()
     expect(() => pending(h, 'start')).not.toThrow()
+  })
+
+  it('arms and starts standalone dictation over the Settings mic meter probe, preempting the probe', async () => {
+    const h = setupStandalone()
+    const preemptAmbientProbe = vi.fn(() => {
+      h.state.lease = null
+      return true
+    })
+    ;(h.authority as { preemptAmbientProbe?: () => boolean }).preemptAmbientProbe = preemptAmbientProbe
+    h.state.lease = {
+      sessionId: 'b'.repeat(48),
+      source: 'application-probe',
+      purpose: 'conversation',
+      activation: 'ambient'
+    } as InputSessionLease
+    h.runtime.start()
+    pending(h, 'start')
+    expect(h.capture.arms).toBe(1)
+    h.fire(armed)
+    await flush()
+    expect(preemptAmbientProbe).toHaveBeenCalledTimes(1)
+    expect(h.capture.begins).toEqual([{ turnId: 'turn-a', maxMs: 15_000 }])
   })
 })

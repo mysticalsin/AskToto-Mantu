@@ -674,4 +674,50 @@ describe('hold-to-talk through the standalone capture host', () => {
     noCapture.onChordEvent({ type: 'armed' })
     expect(noCapture.snapshot()).toMatchObject({ state: 'failed', reason: 'window_hidden' })
   })
+
+  it('shows the standalone indicator and reveals the parked overlay on an 8x2 Hide hairline', () => {
+    const h = setup({ visible: true })
+    const runtime = createVoiceActionsRuntime({
+      ...h.deps,
+      windowShown: () => false
+    })
+    runtime.start()
+    runtime.onChordEvent({ type: 'armed' })
+    h.capture.sink.capturing('v-1')
+    expect(h.capture.shown.map((s) => s.state)).toContain('starting')
+    expect(h.capture.shown.map((s) => s.state)).toContain('listening')
+    runtime.onChordEvent(h.release)
+    h.capture.sink.transcript('v-1', 'what is on my calendar')
+    expect(h.order).toEqual(['reveal', 'handle'])
+    runtime.notifyOutcome({ kind: 'unsupported' }, 'v-1')
+    expect(h.notified).toEqual(["Métis can't do that by voice yet."])
+  })
+
+  it('arms on key-down and preempts the Settings mic meter probe when a standalone hold starts', () => {
+    const h = setup({ visible: true })
+    const preemptAmbientProbe = vi.fn(() => {
+      h.state.lease = null
+      return true
+    })
+    ;(h.authority as { preemptAmbientProbe?: () => boolean }).preemptAmbientProbe = preemptAmbientProbe
+    h.state.lease = {
+      sessionId: 'a'.repeat(48),
+      source: 'application-probe',
+      purpose: 'conversation',
+      activation: 'ambient'
+    } as InputSessionLease
+    h.runtime.start()
+    h.wiring().onPending?.('start')
+    expect(h.capture.arms).toBe(1)
+    h.emit({ type: 'armed' })
+    expect(preemptAmbientProbe).toHaveBeenCalledTimes(1)
+    expect(h.capture.begins).toHaveLength(1)
+  })
+
+  it('primes Parakeet model presence at boot so non-Parakeet meeting engines do not fail before first poll', () => {
+    const h = setup()
+    expect(h.deps.parakeet.refreshPresence).not.toHaveBeenCalled()
+    h.runtime.start()
+    expect(h.deps.parakeet.refreshPresence).toHaveBeenCalledTimes(1)
+  })
 })

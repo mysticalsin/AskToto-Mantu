@@ -41,8 +41,9 @@ describe('dictation Settings copy', () => {
   })
 
   it('the clash notice names the cause and the way out', () => {
-    expect(DICTATION_COPY.clash).toMatch(/same shortcut as hold to talk/)
-    expect(DICTATION_COPY.clash).toMatch(/Choose a different one/)
+    expect(DICTATION_COPY.clash).toBe(
+      'This is the same shortcut as Speech to text, so dictation is off. Choose a different one.'
+    )
   })
 })
 
@@ -67,7 +68,10 @@ describe('dictation Accessibility card', () => {
 
   it('asks for it, with the button, when it is off or not known yet', () => {
     for (const status of ['denied', 'unknown', undefined] as const) {
-      expect(accessibilityCardView(status), String(status)).toEqual({ allowed: false, text: DICTATION_COPY.accessibilityWhy })
+      expect(accessibilityCardView(status), String(status)).toEqual({
+        allowed: false,
+        text: DICTATION_COPY.accessibilityWhy
+      })
     }
   })
 

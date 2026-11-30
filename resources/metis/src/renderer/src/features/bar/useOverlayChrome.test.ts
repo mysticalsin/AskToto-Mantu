@@ -367,6 +367,27 @@ describe('useOverlayChrome', () => {
     expect(toto.parkAfterHide).not.toHaveBeenCalled()
   })
 
+  it('keeps Hide/Island revealed when a spoken question switches Settings to Answer without parking', async () => {
+    installWindow()
+    toto.parkAfterHide.mockClear()
+    toto.revealWidth.mockClear()
+    const mounted = mountComponent(Probe as never, { input: input({ view: 'settings' }) } as never)
+    await flush()
+    toto.parkAfterHide.mockClear()
+    ;(api.current as Chrome & { revealForVoiceAsk: () => void }).revealForVoiceAsk()
+    mounted.update({ input: input({ view: 'answer' }) })
+    await flush()
+    expect(toto.parkAfterHide).not.toHaveBeenCalled()
+    expect(toto.revealWidth).toHaveBeenCalled()
+    expect(api.current?.autoHide.hovering).toBe(true)
+    expect(api.current?.autoHide.nativeHold).toBe(true)
+    // Shrinking from Settings to the Ask bar fires a DOM mouseleave under a stationary pointer; nativeHold ignores it.
+    api.current?.onOverlayPointerLeave()
+    await flush()
+    expect(api.current?.autoHide.hovering).toBe(true)
+    expect(api.current?.autoHide.graceArmed).toBe(false)
+  })
+
   it('mounts when the main process has no right-edge surface channel', () => {
     installWindow()
     ;(window.toto as { onRightEdgeSurface?: unknown }).onRightEdgeSurface = undefined

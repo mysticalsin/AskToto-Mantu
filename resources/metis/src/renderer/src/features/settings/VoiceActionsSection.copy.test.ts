@@ -12,6 +12,11 @@ describe('Voice actions copy', () => {
     expect(VOICE_ACTIONS_COPY.preview).toBe('Off until you turn it on.')
   })
 
+  it('names Speech to text in the unavailable notice with no dashes', () => {
+    expect(VOICE_ACTIONS_COPY.unavailable).toBe("Speech to text isn't available on this computer yet.")
+    expect(Object.values(VOICE_ACTIONS_COPY).join(' ')).not.toMatch(/[\u2013\u2014]/)
+  })
+
   it('does not keep the toggle restatement or the start hint', () => {
     expect(VOICE_ACTIONS_COPY).not.toHaveProperty('toggleDesc')
     expect(VOICE_ACTIONS_COPY).not.toHaveProperty('conversationStartHint')

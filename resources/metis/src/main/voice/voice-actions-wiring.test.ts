@@ -7,8 +7,18 @@ const seen = vi.hoisted(() => ({
   platforms: [] as unknown[],
   dictionarySubscribers: 0
 }))
+const chromeState = vi.hoisted(() => ({
+  minimized: false,
+  islandResting: false,
+  pinned: false,
+  settingsSurfaceOpen: false,
+  parkLatched: false
+}))
 const hostFor = vi.hoisted(() => ({ host: { tag: 'standalone' } as unknown as DictationCaptureHost | null }))
 
+vi.mock('../features/overlay-state/overlay-state', () => ({
+  readOverlayChrome: () => ({ ...chromeState })
+}))
 vi.mock('./voice-actions-runtime', () => ({
   createVoiceActionsRuntime: (deps: VoiceActionsRuntimeDeps) => {
     seen.deps = deps
@@ -42,6 +52,9 @@ beforeEach(() => {
   seen.deps = null
   seen.platforms.length = 0
   seen.dictionarySubscribers = 0
+  chromeState.minimized = false
+  chromeState.islandResting = false
+  chromeState.settingsSurfaceOpen = false
   hostFor.host = { tag: 'standalone' } as unknown as DictationCaptureHost
 })
 
@@ -93,5 +106,35 @@ describe('production wiring of voice actions', () => {
   it('asks for the standalone host of the runtime platform', () => {
     createVoiceActionsRuntime({ ...base, platform: 'win32' })
     expect(seen.platforms).toEqual(['win32'])
+  })
+
+  it('treats parked Hide/Island, minimized Circle, and open Settings sheets as not showing the voice pill', () => {
+    let visible = true
+    createVoiceActionsRuntime({
+      ...base,
+      window: () => ({
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        webContents: { send: () => undefined }
+      })
+    })
+    const windowShown = (seen.deps as { windowShown?: () => boolean } | null)?.windowShown
+    expect(typeof windowShown).toBe('function')
+    expect(windowShown?.()).toBe(true)
+
+    chromeState.islandResting = true
+    expect(windowShown?.()).toBe(false)
+    chromeState.islandResting = false
+
+    chromeState.minimized = true
+    expect(windowShown?.()).toBe(false)
+    chromeState.minimized = false
+
+    chromeState.settingsSurfaceOpen = true
+    expect(windowShown?.()).toBe(false)
+    chromeState.settingsSurfaceOpen = false
+
+    visible = false
+    expect(windowShown?.()).toBe(false)
   })
 })
