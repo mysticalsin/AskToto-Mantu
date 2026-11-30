@@ -45,6 +45,8 @@ export interface BarSpeakAudioContext {
     inputChannels: number,
     outputChannels: number
   ) => BarSpeakScriptProcessorNode
+  /** Optional zero-gain sink so the processor runs without playing the microphone back. */
+  createGain?: () => BarSpeakAudioNode & { gain: { value: number } }
   close: () => Promise<void> | void
 }
 
@@ -66,6 +68,14 @@ export interface BarSpeakToWriteDeps {
     speaker: string,
     startedAt?: number,
     partial?: boolean
+  ) => Promise<SpeakFeedReply>
+  /** On-device Whisper (best tier for this device). Used when the selected engine is `whisper`. */
+  whisperSherpaFeed?: (
+    samples: Float32Array,
+    speaker: string,
+    startedAt?: number,
+    partial?: boolean,
+    language?: string
   ) => Promise<SpeakFeedReply>
   onStateChange: (state: BarSpeakToWriteState, message?: string | null) => void
   onTranscript: (text: string) => void
@@ -190,6 +200,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let audioCtx: BarSpeakAudioContext | null = null
   let sourceNode: BarSpeakAudioNode | null = null
   let processorNode: BarSpeakScriptProcessorNode | null = null
+  let sinkNode: BarSpeakAudioNode | null = null
   let chunks: Float32Array[] = []
   let capturedRawSamples = 0
   let sampleRate = BAR_SPEAK_TARGET_SAMPLE_RATE
@@ -240,6 +251,14 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         /* ignore */
       }
       processorNode = null
+    }
+    if (sinkNode) {
+      try {
+        sinkNode.disconnect?.()
+      } catch {
+        /* ignore */
+      }
+      sinkNode = null
     }
     if (sourceNode) {
       try {
@@ -328,7 +347,16 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       }
 
       src.connect(proc)
-      proc.connect(ctx.destination)
+      // Route through a muted gain node (as MicLevelMeter does) so the graph runs without playing the mic.
+      const sink = typeof ctx.createGain === 'function' ? ctx.createGain() : null
+      if (sink) {
+        sink.gain.value = 0
+        proc.connect(sink)
+        sink.connect(ctx.destination)
+        sinkNode = sink
+      } else {
+        proc.connect(ctx.destination)
+      }
       emit('listening', null)
 
       autoStopTimer = setTimer(() => {
@@ -368,12 +396,21 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
 
     const backend = deps.getAsrBackend?.()
     const useApple = backend === 'apple' || backend === 'apple-speech'
+    const useWhisper = backend === 'whisper'
     const language = deps.getLanguage?.()
     const normalizedLang = language && language !== 'auto' ? language : undefined
 
     try {
-      let reply: SpeakFeedReply
-      if (useApple && deps.appleSpeechFeed) {
+      let reply: SpeakFeedReply = ''
+      let decoded = false
+      if (useWhisper && deps.whisperSherpaFeed) {
+        reply = await deps.whisperSherpaFeed(samples, 'you', startedAt, false, normalizedLang)
+        // An empty Whisper reply means no tier is installed yet: fall through to Parakeet below.
+        decoded = extractSpeakFeedText(reply).length > 0
+      }
+      if (decoded) {
+        /* Whisper answered */
+      } else if (useApple && deps.appleSpeechFeed) {
         reply = await deps.appleSpeechFeed(samples, 'you', startedAt, false)
       } else if (deps.parakeetFeed) {
         reply = await deps.parakeetFeed(samples, 'you', startedAt, false, normalizedLang)

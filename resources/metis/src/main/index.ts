@@ -4569,7 +4569,8 @@ function reveal(reason: RevealReason, options: { focus?: boolean } = {}): void {
   reveals.trace(reason, () => {
     revealController.reveal(reason, options)
   })
-  setCoachOverlayVisible(true)
+  // Only follow a reveal that actually showed the overlay (a boot-time or missing-window reveal is ignored).
+  setCoachOverlayVisible(Boolean(win && !win.isDestroyed() && win.isVisible()))
   noteOverlay(reason === 'hotkey' ? 'hotkey' : 'toggle') // tray, relaunch, activate, notification: a show request
 }
 

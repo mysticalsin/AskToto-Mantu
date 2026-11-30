@@ -33,7 +33,7 @@ import { isOnboardingBoot } from './lib/onboarding-boot'
 import { settleCompletedOnboardingCompositor } from './lib/idle-compositor'
 import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
-import { ExternalPreBriefPopup } from './components/ExternalPreBriefPopup'
+import { ExternalPreBriefPopup, isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPopup'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
@@ -2277,7 +2277,12 @@ export function App(): JSX.Element {
           onDismiss={dismissExternalPreBrief}
           onOpenCoach={openExternalPreBriefCoach}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
-          overlayHidden={Boolean(overlayPeeked)}
+          overlayHidden={isExternalPreBriefOverlayHidden({
+            overlayPeeked: Boolean(overlayPeeked),
+            overlayLayout,
+            overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed),
+            overlaySpring
+          })}
         />
       }
       setRoot={setRoot}

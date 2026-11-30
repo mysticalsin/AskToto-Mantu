@@ -272,3 +272,64 @@ describe('createBarSpeakToWriteController', () => {
     }
   })
 })
+
+describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () => {
+  const speak = async (deps: Partial<Parameters<typeof createBarSpeakToWriteController>[0]>) => {
+    const env = createFakeAudioEnv(16_000)
+    const onTranscript = vi.fn()
+    const controller = createBarSpeakToWriteController({
+      getUserMedia: async () => env.stream,
+      createAudioContext: () => env.ctx,
+      onStateChange: () => undefined,
+      onTranscript,
+      ...deps
+    })
+    await controller.start()
+    env.pushChunk(new Float32Array(1600).fill(0.1))
+    await controller.stop()
+    return { env, onTranscript }
+  }
+
+  it('a whisper engine transcribes with whisperSherpaFeed and never calls parakeetFeed', async () => {
+    const whisperSherpaFeed = vi.fn(async () => ({ text: 'whisper words' }))
+    const parakeetFeed = vi.fn(async () => 'parakeet words')
+    const { onTranscript } = await speak({ getAsrBackend: () => 'whisper', whisperSherpaFeed, parakeetFeed })
+    expect(whisperSherpaFeed).toHaveBeenCalledOnce()
+    expect(parakeetFeed).not.toHaveBeenCalled()
+    expect(onTranscript).toHaveBeenCalledWith('whisper words')
+  })
+
+  it('falls back to Parakeet when no Whisper tier is installed yet (empty reply)', async () => {
+    const whisperSherpaFeed = vi.fn(async () => '')
+    const parakeetFeed = vi.fn(async () => 'parakeet words')
+    const { onTranscript } = await speak({ getAsrBackend: () => 'whisper', whisperSherpaFeed, parakeetFeed })
+    expect(parakeetFeed).toHaveBeenCalledOnce()
+    expect(onTranscript).toHaveBeenCalledWith('parakeet words')
+  })
+
+  it('a parakeet engine never calls whisperSherpaFeed', async () => {
+    const whisperSherpaFeed = vi.fn(async () => 'nope')
+    const parakeetFeed = vi.fn(async () => 'parakeet words')
+    await speak({ getAsrBackend: () => 'parakeet', whisperSherpaFeed, parakeetFeed })
+    expect(whisperSherpaFeed).not.toHaveBeenCalled()
+  })
+
+  it('routes the processor through a muted gain node so the mic is never played back', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const gain = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }
+    const ctx = { ...env.ctx, createGain: vi.fn(() => gain) }
+    const controller = createBarSpeakToWriteController({
+      getUserMedia: async () => env.stream,
+      createAudioContext: () => ctx,
+      onStateChange: () => undefined,
+      onTranscript: () => undefined,
+      parakeetFeed: async () => 'x'
+    })
+    await controller.start()
+    expect(gain.gain.value).toBe(0)
+    expect(gain.connect).toHaveBeenCalledWith(env.ctx.destination)
+    controller.cancel()
+    expect(gain.disconnect).toHaveBeenCalled()
+    expect(env.trackStop).toHaveBeenCalled()
+  })
+})

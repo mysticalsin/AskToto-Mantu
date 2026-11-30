@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { ExternalPreBriefPopup, remainingPreBriefMs } from './ExternalPreBriefPopup'
+import { ExternalPreBriefPopup, isExternalPreBriefOverlayHidden, remainingPreBriefMs } from './ExternalPreBriefPopup'
 
 const FULL_PAYLOAD: ExternalPreBriefPayload = {
   meetingKey: 'Acme Discovery@2026-11-30T15:00:00.000Z',
@@ -116,5 +116,40 @@ describe('ExternalPreBriefPopup', () => {
     expect(gateIdx).toBeGreaterThan(0)
     const afterGate = appSource.slice(gateIdx)
     expect(afterGate).not.toMatch(/\buse(?:State|Effect|Callback|Memo|Ref|LayoutEffect|Id|Reducer|Context)\s*\(/)
+  })
+})
+
+describe('isExternalPreBriefOverlayHidden (parked Hide layout)', () => {
+  it('hides the popup when Hide layout is parked at rest even though overlayPeeked is false', () => {
+    const hidden = isExternalPreBriefOverlayHidden({
+      overlayPeeked: false,
+      overlayLayout: 'hide',
+      overlaySurfaceRevealed: false,
+      overlaySpring: 'rest'
+    })
+    expect(hidden).toBe(true)
+    const html = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} overlayHidden={hidden} />
+    )
+    expect(html).toBe('')
+  })
+
+  it('shows the popup when Hide layout is revealed or when Bar layout rests visible', () => {
+    expect(
+      isExternalPreBriefOverlayHidden({
+        overlayPeeked: false,
+        overlayLayout: 'hide',
+        overlaySurfaceRevealed: true,
+        overlaySpring: 'settled'
+      })
+    ).toBe(false)
+    expect(
+      isExternalPreBriefOverlayHidden({
+        overlayPeeked: false,
+        overlayLayout: 'bar',
+        overlaySurfaceRevealed: false,
+        overlaySpring: 'rest'
+      })
+    ).toBe(false)
   })
 })

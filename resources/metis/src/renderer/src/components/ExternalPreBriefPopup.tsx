@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Briefcase, CalendarClock, Eye, EyeOff, Sparkles, Users, X } from 'lucide-react'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { overlayRestsHidden, type OverlayLayout } from '@shared/overlay-chrome'
 
 export interface ExternalPreBriefPopupProps {
   payload: ExternalPreBriefPayload | null
@@ -14,6 +15,18 @@ export interface ExternalPreBriefPopupProps {
 
 const FALLBACK_TTL_MS = 5 * 60_000
 const MAX_TTL_MS = 6 * 60_000
+
+
+/** True when the overlay is peeked or parked at rest in Hide layout so the pre-brief hides in sync. */
+export function isExternalPreBriefOverlayHidden(input: {
+  overlayPeeked: boolean
+  overlayLayout: OverlayLayout
+  overlaySurfaceRevealed: boolean
+  overlaySpring: string
+}): boolean {
+  if (input.overlayPeeked) return true
+  return overlayRestsHidden(input.overlayLayout) && !input.overlaySurfaceRevealed && input.overlaySpring === 'rest'
+}
 
 /** Milliseconds until the popup should auto-dismiss at T = 0 (or fallback after 5 min). */
 export function remainingPreBriefMs(startIso: string, nowMs: number = Date.now()): number {
