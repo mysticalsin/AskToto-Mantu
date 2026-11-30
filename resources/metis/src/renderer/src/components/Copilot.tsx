@@ -3,6 +3,7 @@ import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
+import { SpeakerNameChoices } from './SpeakerNameChoices'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { isMeetingAudioNote } from '../lib/listen-preflight'
 import { ListenRightsFix } from './ListenRightsFix'
@@ -28,12 +29,14 @@ const TRANSCRIPT_RENDER_LIMIT = 150
 const TranscriptRow = memo(function TranscriptRow({
   line,
   youLabel,
-  translation
+  translation,
+  choiceLabels
 }: {
   line: TranscriptLine
   youLabel?: string | null
   /** G73: the translation of this exact revision of the line, a separate channel that never rewrites `line.text`. */
   translation?: TranslationEntry | null
+  choiceLabels?: readonly string[]
 }): JSX.Element {
   const label = transcriptDisplayName(line, { youLabel })
   return (
@@ -51,7 +54,10 @@ const TranscriptRow = memo(function TranscriptRow({
           line.provisional ? 'opacity-40' : ''
         ].join(' ')}
       >
-        <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
+        <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">
+          {label}
+          <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />
+        </span>
         {transcriptDisplayText(line)}
         {translation && (
           <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">
@@ -121,6 +127,7 @@ export const Copilot = memo(function Copilot({
   // once the panel can only ever show a scrollable tail of it. Cap the LIVE render to the most recent
   // TRANSCRIPT_RENDER_LIMIT lines; the full transcript is still saved and viewable in the Review screen.
   const truncated = lines.length > TRANSCRIPT_RENDER_LIMIT
+  const choiceLabels = useMemo(() => lines.map((line) => line.name ?? ''), [lines])
   const transcriptRows = useMemo(() => {
     const start = Math.max(0, lines.length - TRANSCRIPT_RENDER_LIMIT)
     const visible = lines.slice(start)
@@ -134,10 +141,11 @@ export const Copilot = memo(function Copilot({
         key={`${l.t}-${start + i}`}
         line={l}
         youLabel={youLabel}
+        choiceLabels={choiceLabels}
         translation={translationFor(translations, l)}
       />
     ))
-  }, [lines, translations])
+  }, [lines, translations, choiceLabels])
 
   // Transcript is hidden during the call; the bar's "Transcript" button drives showTranscript on demand.
   const showTx = showTranscript

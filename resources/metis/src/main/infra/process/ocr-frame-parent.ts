@@ -39,6 +39,7 @@ interface ScreenText {
 interface ScreenReading {
   text: ScreenText
   pictures: NormalizedBox[]
+  speakers?: { name: string; score: number }[]
 }
 
 export interface EncodedFrame {
@@ -66,6 +67,7 @@ interface FrameReply {
   flat?: string | null
   engine?: string
   reason?: unknown
+  speakers?: unknown
 }
 
 
@@ -98,6 +100,22 @@ const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
 
 /** A missing reply or an error is a failed read. An empty result is a blank frame, not a crash. */
+function speakerScoresOf(raw: unknown): { name: string; score: number }[] {
+  if (!Array.isArray(raw)) return []
+  const out: { name: string; score: number }[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const name = (item as { name?: unknown }).name
+    const score = (item as { score?: unknown }).score
+    if (typeof name !== 'string' || typeof score !== 'number' || !Number.isFinite(score)) continue
+    const trimmed = name.trim()
+    if (!trimmed || trimmed.length > 80) continue
+    out.push({ name: trimmed, score: Math.max(0, Math.min(1, score)) })
+    if (out.length >= 16) break
+  }
+  return out
+}
+
 function assertReadable(reply: FrameReply | null): asserts reply is FrameReply {
   if (reply === null || reply.type === 'error') throw new Error('ocr-read-unavailable')
 }
@@ -253,7 +271,12 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       assertReadable(reply)
       noteEngine(reply)
       if (!reply.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
-      return { text: reply.text, pictures: reply.pictures ?? [] }
+      const speakers = speakerScoresOf(reply.speakers)
+      return {
+        text: reply.text,
+        pictures: reply.pictures ?? [],
+        ...(speakers.length ? { speakers } : {})
+      }
     },
     lastEngine() {
       return engine

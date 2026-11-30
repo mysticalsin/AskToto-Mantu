@@ -62,6 +62,8 @@ describe('isSessionSpeakerLabel', () => {
     expect(isSessionSpeakerLabel('Speaker 1')).toBe(true)
     expect(isSessionSpeakerLabel('Speaker 12')).toBe(true)
     expect(isSessionSpeakerLabel(' speaker 3 ')).toBe(true)
+    expect(isSessionSpeakerLabel('Speaker A')).toBe(true)
+    expect(isSessionSpeakerLabel('Speaker AB')).toBe(false)
   })
   it('rejects enrolled or empty names', () => {
     expect(isSessionSpeakerLabel('Jane Doe')).toBe(false)

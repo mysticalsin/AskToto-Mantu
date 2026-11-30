@@ -31,6 +31,8 @@ export interface ScreenText {
 export interface ScreenReading {
   text: ScreenText
   pictures: NormalizedBox[]
+  /** On-device speaking scores. Absent when no name label was scored. Pixels stay in the helper. */
+  speakers?: readonly { name: string; score: number }[]
 }
 
 /** Shorter than this and the screen is image-heavy or empty: there is not enough text to describe it. */
