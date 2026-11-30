@@ -6,7 +6,7 @@
  * starts (or re-attaches system audio) by itself. Ready here is the OS grant (the preflight's rule): the audible
  * self-test never runs during a meeting, onboarding runs it. Windows needs no grant: nothing mounts there.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { combineCaptureRows, type CaptureRightRow } from '@shared/capture-rights'
 import { isWindows } from '../lib/keys'
 import { CaptureRightRowView, useCaptureRights } from './CaptureRightRow'
@@ -39,27 +39,17 @@ function ListenRightsFixMac({ onReady }: { onReady?: () => void }): JSX.Element 
   const row = combineCaptureRows(rows)
   const ready = osGrantedRow(row)
   const wasNotReady = useRef(false)
-  // Already granted on first sight stays quiet, so an error banner is not contradicted. A live grant still announces.
-  const [becameReady, setBecameReady] = useState(false)
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
   useEffect(() => {
     if (!row) return
     if (readyEdge(wasNotReady.current, ready)) {
       wasNotReady.current = false
-      setBecameReady(true)
       onReadyRef.current?.()
     } else if (!ready) wasNotReady.current = true
   }, [ready, row])
-  if (!row) return null
-  if (ready && !wasNotReady.current && !becameReady) return null
-  if (ready) {
-    return (
-      <span role="status" className="text-[11px] text-[color:var(--color-ink-2)]">
-        Meeting audio is on.
-      </span>
-    )
-  }
+  // Off: the one "Turn on Meeting audio" button. Ready, including a live grant: nothing.
+  if (!row || ready) return null
   return (
     <div data-listen-rights-fix>
       <CaptureRightRowView
