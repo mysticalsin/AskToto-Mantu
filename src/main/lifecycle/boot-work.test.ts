@@ -353,6 +353,13 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(calls[0].getStart(indexSource)).toBeLessThan(firstUse('createWindow'))
   })
 
+  it('starts the screen engine only after the update reconcile settles, so its watcher never meets pending helpers (MF-100)', () => {
+    expect(bootCallback).toBeDefined()
+    const bootText = bootCallback!.getText(indexSource)
+    expect(bootText).toMatch(/const updateReconciled = updater\s*\.reconcileAfterUpdate\(createReconcileDeps\(\)\)/)
+    expect(bootText).toMatch(/bootWork\.run\('refreshScreenPreprocess', \(\) =>\s*updateReconciled\.then\(/)
+  })
+
   it('configures the Operator licence service and enrolment synchronously at boot; only the runtime waits (MF-100)', () => {
     expect(bootCallback).toBeDefined()
     const enrol = findAll(bootCallback!, (node) => isCallTo(node, 'startOperatorEnrollment'))
