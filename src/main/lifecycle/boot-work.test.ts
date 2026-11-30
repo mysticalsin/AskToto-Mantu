@@ -217,7 +217,7 @@ describe('createBootWork (M2-0031)', () => {
       'refreshDustSession',
       'purgeGraphIfEncryptedAndStale',
       'initializeImportJobs',
-      'startOperator',
+      'startOperatorRuntime',
       'startMeetingNotifier',
       'reconcileAfterUpdate',
       'initAutoUpdate'

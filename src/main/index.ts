@@ -9470,14 +9470,15 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
       )
       bootWork.run('initializeImportJobs', () => runStep('initializeImportJobs', initializeImportJobs))
-      bootWork.run('startOperator', () => {
-        startOperatorEnrollment({
-          restartRuntime: () => {
-            startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-            startOperatorOverlayPoll(() => getSettings())
-          },
-          notifyChanged: notifySettingsChanged
-        })
+      // Licence-service and enrolment deps are configured synchronously; only the runtime and its polls wait (MF-100).
+      startOperatorEnrollment({
+        restartRuntime: () => {
+          startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
+          startOperatorOverlayPoll(() => getSettings())
+        },
+        notifyChanged: notifySettingsChanged
+      })
+      bootWork.run('startOperatorRuntime', () => {
         startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
         startOperatorOverlayPoll(() => getSettings())
       })
