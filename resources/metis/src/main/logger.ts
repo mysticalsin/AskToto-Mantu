@@ -391,6 +391,8 @@ export type AuditEvent =
   | 'mcp.connected'
   | 'mcp.disconnected'
   | 'mcp.push'
+  | 'mcp.pipedream.app_connected'
+  | 'mcp.pipedream.app_disconnected'
   // Historical OAuth handshake lines. Nothing writes them now. Old audit files still name them.
   | 'clickup.oauth.state_mismatch'
   | 'clickup.oauth.denied'

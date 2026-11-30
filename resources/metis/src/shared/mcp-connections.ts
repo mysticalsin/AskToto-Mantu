@@ -106,3 +106,38 @@ export const McpPushPayloadSchema = z.object({
   meetingFile: z.string().min(1).max(260).optional()
 })
 export type McpPushPayload = z.infer<typeof McpPushPayloadSchema>
+
+export const PipedreamConnectAppPayloadSchema = z.object({
+  appSlug: z.string().min(2, 'Choose a valid Pipedream app.').max(40)
+})
+export type PipedreamConnectAppPayload = z.infer<typeof PipedreamConnectAppPayloadSchema>
+
+export const PipedreamOpenAccountPayloadSchema = z.object({
+  appSlug: z.string().min(2).max(40).optional()
+})
+export type PipedreamOpenAccountPayload = z.infer<typeof PipedreamOpenAccountPayloadSchema>
+
+export const PipedreamDisconnectAppPayloadSchema = z.object({
+  appSlug: z.string().min(2, 'Choose a valid Pipedream app.').max(40)
+})
+export type PipedreamDisconnectAppPayload = z.infer<typeof PipedreamDisconnectAppPayloadSchema>
+
+export interface PipedreamConnectAppResult {
+  ok: boolean
+  connection?: McpConnection
+  tools?: string[]
+  openedUrl?: string
+  error?: string
+}
+
+export interface PipedreamOpenAccountResult {
+  ok: boolean
+  openedUrl?: string
+  error?: string
+}
+
+export interface PipedreamDisconnectAppResult {
+  ok: boolean
+  connection?: McpConnection
+  error?: string
+}

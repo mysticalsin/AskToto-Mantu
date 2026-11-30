@@ -29,10 +29,7 @@ describe('custom MCP preload bridge (G63-1)', () => {
     expect(invoke).not.toHaveBeenCalled()
     await customMcp.catalog()
     await customMcp.draftFromCatalog({ key: 'a'.repeat(24), auth: { type: 'none' } })
-    expect(invoke.mock.calls.map((call) => call[0])).toEqual([
-      'custom-mcp:catalog',
-      'custom-mcp:draft-from-catalog'
-    ])
+    expect(invoke.mock.calls.map((call) => call[0])).toEqual(['custom-mcp:catalog', 'custom-mcp:draft-from-catalog'])
   })
 
   it('setResearchTools sends only the id and tool names, validated', async () => {
@@ -82,5 +79,25 @@ describe('custom MCP preload bridge (G63-1)', () => {
     expect(JSON.stringify(listed)).not.toContain('fixture-token')
     expect(JSON.stringify(removed)).not.toContain('secret@')
     expect(invoke).toHaveBeenCalledTimes(2)
+  })
+
+  it('exposes validated Pipedream plug-and-play IPC methods alongside customMcp', async () => {
+    const invoke = vi.fn(async () => ({ ok: true }))
+    const api = createCustomMcpPreloadApi({ invoke })
+
+    await api.pipedreamConnectApp({ appSlug: 'slack' })
+    await api.pipedreamOpenAccount({ appSlug: 'notion' })
+    await api.pipedreamDisconnectApp({ appSlug: 'slack' })
+    await api.pipedreamCancelConnect()
+
+    expect(invoke.mock.calls).toEqual([
+      ['mcp:pipedream-connect-app', { appSlug: 'slack' }],
+      ['mcp:pipedream-open-account', { appSlug: 'notion' }],
+      ['mcp:pipedream-disconnect-app', { appSlug: 'slack' }],
+      ['mcp:pipedream-cancel-connect', {}]
+    ])
+
+    expect(await api.pipedreamConnectApp({ appSlug: 'a' })).toEqual({ ok: false, error: 'invalid_input' })
+    expect(invoke).toHaveBeenCalledTimes(4)
   })
 })
