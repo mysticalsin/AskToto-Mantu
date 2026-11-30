@@ -4753,7 +4753,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     startForegroundWatcher(onChange, {
       onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
     }),
-  ...ocrCapture.preprocessDeps, // on-device OCR lines + picture regions before any VLM caption (features/screen-ocr)
+  ...ocrCapture.preprocessDeps, // on-device OCR lines and picture regions; the answer sees text only
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.

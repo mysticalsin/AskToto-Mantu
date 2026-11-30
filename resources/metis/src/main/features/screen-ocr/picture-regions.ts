@@ -1,7 +1,7 @@
 /**
  * picture-regions.ts: finds the parts of a screen frame that are pictures rather than text or flat interface:
- * charts, photos, diagrams, video tiles. OCR reads the words; these regions are what it cannot read, so the screen
- * context can say where they are and, when the on-device vision model is installed, what they show.
+ * charts, photos, diagrams, video tiles. OCR reads the words. These regions are the parts it cannot read,
+ * so the screen context can say where they sit. An answer model may describe them only from that text.
  *
  * Method: the frame is cut into a grid of small cells. A cell is "busy" when its pixels vary a lot or are strongly
  * coloured; flat backgrounds, panels and whitespace are not. Cells that hold OCR text are masked out, so a paragraph

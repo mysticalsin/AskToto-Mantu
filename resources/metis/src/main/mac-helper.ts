@@ -513,7 +513,7 @@ export function ocrResultToScreenText(result: OcrResult): ScreenText {
 
 /**
  * Turn a raw helper OCR payload into the screen-context string screen-preprocess caches, or null when the screen
- * has too little text to be worth an OCR-based context (caller falls back to the VLM caption). Same positioned
+ * has too little text to be worth an OCR-based context (the caller says nothing was readable). Same positioned
  * layout as Windows (features/screen-ocr/screen-layout.ts): blocks in reading order, headings, table rows.
  */
 export function buildOcrContext(result: OcrResult): string | null {

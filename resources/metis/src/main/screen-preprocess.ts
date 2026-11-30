@@ -10,7 +10,9 @@
  *    read again. A hold, never longer than 30s, keeps that text fresh while now < holdUntil + TTL.
  *  - A thrown read is not cached, so the next look tries the same frame again. No capture when nothing can read.
  *  - One read at a time. About once a second while the screen is changing, and a hash at least every 6s when
- *    idle. Paused when the screen is locked, the display is asleep, battery saver is on, or this process is busy.
+ *    idle. The timer length follows that cadence. Paused when the screen is locked, the display is asleep,
+ *    the app is hidden, screen context is off, the front app is excluded, a private window is up,
+ *    battery saver is on, or this process is busy.
  *  - Failure backoff (M2-0429): a capture that keeps failing backs off and stops after 5 permission failures.
  *  - Gated: a signed-in session, the `backgroundScreenContext` setting, an on-device reader or a ready local
  *    runtime, Screen Recording already granted on macOS, and a live foreground-window signal.
@@ -24,6 +26,13 @@ import { staticScreenHoldMs } from '../shared/device-budget'
 import { createCaptureBackoff, isPermissionTypeCaptureFailure } from './capture-backoff'
 import { fnv1a, tilesChanged, type FramePrint } from './features/screen-ocr/frame-fingerprint'
 import type { NormalizedBox } from './features/screen-ocr/picture-regions'
+import {
+  appExcluded,
+  createConstantReader,
+  readIntervalMs,
+  shouldReadRegion,
+  regionPlan
+} from './features/screen-ocr/constant-reader'
 import {
   CHANGING_HOLD_MS,
   nextReadCadence,
@@ -55,6 +64,8 @@ export interface ScreenShot {
   ocrImage?: string
   /** Luma print computed with the encode, so the tick does not decode the frame again. */
   print?: FramePrint
+  /** Dirty rectangles from a continuous capture. An empty list means nothing changed. */
+  dirtyRects?: readonly { x: number; y: number; w: number; h: number }[]
 }
 
 export interface ScreenPreprocessDeps {
@@ -99,6 +110,12 @@ export interface ScreenPreprocessDeps {
   cpuSample?: () => number
   /** macOS: Screen Recording already granted. Undefined off darwin. */
   screenCaptureGranted?: () => boolean
+  /** True while Métis itself is hidden. Absent: the reader stays eligible. */
+  appHidden?: () => boolean
+  /** Extra frontmost app ids that must not be read. Our own ids are always excluded. */
+  excludedAppIds?: () => readonly string[]
+  /** A private window that is not the Private View switch. */
+  privateWindow?: () => boolean
   /** Moves when access to the screen is withdrawn (G16). Undefined: no generation to compare. */
   observationGeneration?: () => number
   platform?: NodeJS.Platform | string
@@ -129,6 +146,7 @@ export interface ScreenPreprocess {
     handleWindowChange: (info: ForegroundInfo) => void
     onRefreshTick: () => Promise<void>
     peekCache: () => CacheEntry | null
+    readerStatus: () => string
   }
 }
 
@@ -150,6 +168,50 @@ const OPEN_GATES: ReaderGateSnapshot = {
   listenHeadroomLow: false,
   locked: false,
   displayAsleep: false
+}
+
+type WindowVisibility = { isVisible?: () => boolean }
+
+/** An empty list is not a hide. Every window must be hidden (Cmd-H) before the reader pauses. */
+export function windowsAllHidden(list: readonly WindowVisibility[]): boolean {
+  if (list.length === 0) return false
+  return list.every((win) => win.isVisible?.() === false)
+}
+
+function electronWindows(): readonly WindowVisibility[] {
+  try {
+    // require, not import(): the bytecode build has no dynamic import callback.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as { BrowserWindow?: { getAllWindows?: () => WindowVisibility[] } }
+    const list = electron?.BrowserWindow?.getAllWindows?.()
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+
+let readWindows: () => readonly WindowVisibility[] = electronWindows
+
+/** Tests replace the window list. Production reads Electron. Null restores that read. */
+export function installWindowListForTest(read: (() => readonly WindowVisibility[]) | null): void {
+  readWindows = read ?? electronWindows
+}
+
+function probeAppHidden(): boolean {
+  try {
+    return windowsAllHidden(readWindows())
+  } catch {
+    return false
+  }
+}
+
+function appIsHidden(deps: ScreenPreprocessDeps): boolean {
+  if (!deps.appHidden) return probeAppHidden()
+  try {
+    return deps.appHidden()
+  } catch {
+    return false
+  }
 }
 
 function isPrint(value: unknown): value is FramePrint {
@@ -186,7 +248,9 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   let settingsKey = ''
   let unchangedPasses = 0
   let holdUntil = 0
+  let lastCpu = 0
   const platform = deps.platform ?? process.platform
+  const reader = createConstantReader({ now })
 
   const ocrAvailable = (): boolean => !!(deps.readScreen || deps.extractScreenText)
   const captureAllowed = (): boolean => !deps.screenCaptureGranted || deps.screenCaptureGranted()
@@ -248,9 +312,16 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     forWindowId: string
   ): Promise<'unchanged' | 'updated' | 'deferred' | undefined> {
     if (!eligible()) return
-    if (deps.privateViewOn()) {
+    if (deps.privateViewOn() || deps.privateWindow?.()) {
       forgetScreen()
+      reader.clear()
       force = true
+      return
+    }
+    if (appIsHidden(deps)) return
+    if (appExcluded(forWindowId, deps.excludedAppIds?.() ?? [])) {
+      forgetScreen()
+      reader.clear()
       return
     }
     if (!ocrAvailable()) return
@@ -261,6 +332,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     } catch {
       cpu = 0
     }
+    lastCpu = cpu
     let gates = OPEN_GATES
     try {
       gates = deps.readerGates?.() ?? OPEN_GATES
@@ -286,6 +358,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const hashGap = Math.min(decision.intervalMs, 6_000)
     if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) return 'deferred'
     if (!captureBackoff.canAttempt(now())) return
+    if (!reader.canAttempt(now())) return
     describing = true
     force = false
     try {
@@ -342,8 +415,21 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         stamp(entry.description, hash, forWindowId, at)
         return 'unchanged'
       }
-      // A changed corner is still one read of the whole frame. A crop would replace the screen text
-      // with only that corner.
+      const plan = shot.dirtyRects ? regionPlan(shot.dirtyRects.length) : 'full'
+      if (samePlace && entry && !shouldReadRegion(plan, true)) {
+        const at = now()
+        cache = { ...entry, capturedAt: at, screenHash: hash }
+        lastSuccessAt = at
+        stamp(entry.description, hash, forWindowId, at)
+        reader.remember({
+          text: entry.description,
+          capturedAt: entry.capturedAt,
+          engine: deps.readScreen ? 'rust' : 'system'
+        })
+        reader.noteRecovered()
+        return 'unchanged'
+      }
+      // The Rust reader re-recognises only the changed tiles. The whole frame is the input it diffs.
       const image = shot.ocrImage ?? shot.image
       const read = await readFrame(shot.image, image)
       if (revokedSince('ocr')) {
@@ -352,6 +438,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         return
       }
       if (read.failed) {
+        reader.noteCrash(now())
         forgetScreen()
         force = true
         return
@@ -372,6 +459,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       // The audit log persists to disk, so it never carries the window or app id.
       lastChangeAt = at
       lastSuccessAt = at
+      reader.noteRecovered()
+      reader.remember({ text: description, capturedAt: at, engine: deps.readScreen ? 'rust' : 'system' })
       stamp(description, hash, forWindowId, at, asPrint(print))
       deps.audit?.('screen.preprocess.describe', {
         chars: description.length,
@@ -409,6 +498,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     unchangedPasses = 0
     holdUntil = 0
     forgetScreen()
+    reader.clear()
     force = true
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
@@ -417,7 +507,48 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }, DESCRIBE_DEBOUNCE_MS)
   }
 
+  function waitMs(): number {
+    const changing = lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS
+    let gates = OPEN_GATES
+    try {
+      gates = deps.readerGates?.() ?? OPEN_GATES
+    } catch {
+      gates = OPEN_GATES
+    }
+    const granted = deps.screenCaptureGranted
+    return readIntervalMs({
+      locked: gates.locked,
+      asleep: gates.displayAsleep,
+      hidden: appIsHidden(deps),
+      screenContextOn: deps.getSettings().backgroundScreenContext === true,
+      permission: !granted ? 'unknown' : granted() ? 'granted' : 'revoked',
+      excluded: false,
+      privateWindow: deps.privateViewOn() || deps.privateWindow?.() === true,
+      batterySaver: gates.batterySaver,
+      listenHeadroomLow: gates.listenHeadroomLow,
+      cpuPercent: lastCpu,
+      screenChanging: changing
+    })
+  }
+
+  function arm(): void {
+    if (refreshTimer) clearTimeout(refreshTimer)
+    refreshTimer = setTimeout(() => {
+      refreshTimer = null
+      void onRefreshTick().finally(() => {
+        if (started) arm()
+      })
+    }, waitMs())
+    refreshTimer.unref?.()
+  }
+
   async function onRefreshTick(): Promise<void> {
+    if (deps.screenCaptureGranted && !deps.screenCaptureGranted()) {
+      reader.notePermissionRevoked()
+      deps.audit?.('screen.preprocess.suspended', { failures: 0, reason: 'permission', latched: true })
+      stop()
+      return
+    }
     // A dead watcher can no longer drop the cache when the user switches apps, so stop.
     if (!windowSignalOk()) {
       forgetScreen()
@@ -454,7 +585,9 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       log('warn', '[screen-preprocess] no foreground-window signal — background screen context stays off')
       return
     }
-    refreshTimer = setInterval(onRefreshTick, REFRESH_INTERVAL_MS)
+    reader.notePermissionRestored()
+    reader.markRunning(true)
+    arm()
     log('info', '[screen-preprocess] started (on-device background screen context)')
   }
 
@@ -465,15 +598,17 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       debounceTimer = null
     }
     if (refreshTimer) {
-      clearInterval(refreshTimer)
+      clearTimeout(refreshTimer)
       refreshTimer = null
     }
+    reader.markRunning(false)
     if (watcher) {
       watcher.stop()
       watcher = null
     }
     currentWindowId = null
     forgetScreen()
+    reader.clear()
     unchangedPasses = 0
     holdUntil = 0
     if (activeScreenRing() === ring) publishScreenRing(null)
@@ -495,13 +630,32 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     foreground: () => watcher?.current() ?? null,
     recent: () => ring.recent(),
     currentFreshContext: () => {
-      if (deps.privateViewOn()) {
+      if (deps.privateViewOn() || deps.privateWindow?.()) {
         forgetScreen()
+        reader.clear()
         force = true
         return null
       }
+      if (!windowSignalOk()) {
+        forgetScreen()
+        return null
+      }
       const c = cache
-      if (!c || !c.description) return null
+      if (!c || !c.description) {
+        if (!reader.canAttempt(now())) {
+          const stale = reader.serve(now())
+          // A blank read stores the canned line. Serving it skips a live capture and fails the ask.
+          if (
+            stale &&
+            stale.text.trim() &&
+            stale.text !== NO_SCREEN_TEXT_MESSAGE &&
+            activeWindowId()
+          ) {
+            return { description: stale.text, capturedAt: stale.capturedAt }
+          }
+        }
+        return null
+      }
       if (deps.observationGeneration && c.generation !== deps.observationGeneration()) {
         forgetScreen()
         force = true
@@ -509,12 +663,6 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       }
       const heldFresh = holdUntil > 0 && now() < holdUntil + CONTEXT_TTL_MS
       if (!heldFresh && now() - c.capturedAt > CONTEXT_TTL_MS) return null
-      // The window guard below only works while the watcher is alive to move the window.
-      // A dead watcher freezes the last id, so a stale description would match itself.
-      if (!windowSignalOk()) {
-        forgetScreen()
-        return null
-      }
       const wid = activeWindowId()
       if (wid !== null && wid !== c.windowId) {
         forgetScreen()
@@ -535,7 +683,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       describeForWindow,
       handleWindowChange,
       onRefreshTick,
-      peekCache: () => cache
+      peekCache: () => cache,
+      readerStatus: () => reader.settingsState()
     }
   }
 }
