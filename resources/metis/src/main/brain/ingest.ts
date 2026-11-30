@@ -305,7 +305,7 @@ function runCompletionOnce(
   const isLocal = provider === 'local'
   const req: AskStart = isLocal
     ? ({ id, mode: 'summary', prompt: '', transcript: userText, history: [] } as AskStart)
-    : ({ id, mode: 'recap', prompt: userText, history: [] } as AskStart)
+    : ({ id, mode: 'recap', prompt: userText, transcript: userText, history: [] } as AskStart)
   return new Promise<string>((resolve, reject) => {
     let out = ''
     createStream({

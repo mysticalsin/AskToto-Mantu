@@ -59,7 +59,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     dirs.push(root)
     const userDataPath = join(root, 'userData')
     const downloadsPath = join(root, 'Downloads')
-    const openExternal = vi.fn(async () => undefined)
+    const openExternal = vi.fn(async (_url: string) => undefined)
     const report = sampleReport()
     const rawReportJson = JSON.stringify(report)
 
@@ -112,7 +112,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(eml).toContain('filename="screenshot.jpg"')
 
     expect(openExternal).toHaveBeenCalledOnce()
-    const url = openExternal.mock.calls[0]?.[0] as string
+    const url = String(openExternal.mock.calls[0]?.[0] ?? '')
     expect(url).toBe(result.outlookWebUrl)
     expect(url.startsWith(`${OUTLOOK_WEB_COMPOSE_BASE}?to=`)).toBe(true)
     expect(url.length).toBeLessThanOrEqual(MAX_OUTLOOK_WEB_URL_CHARS)
@@ -169,7 +169,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
   it('opens the .eml draft directly in desktop Outlook with the log file attached when available', async () => {
     const root = await mkdtemp(join(tmpdir(), 'metis-ticket-outlook-eml-'))
     dirs.push(root)
-    const openExternal = vi.fn(async () => undefined)
+    const openExternal = vi.fn(async (_url: string) => undefined)
     const openEmlDraft = vi.fn(async () => true)
     const revealLogFile = vi.fn()
     const report = sampleReport()

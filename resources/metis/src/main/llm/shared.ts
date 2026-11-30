@@ -178,7 +178,7 @@ function baseUserText(req: AskStart): string {
     case 'recap':
       return (
         'Full conversation transcript (labeled THEM = the other person, YOU = me):\n\n"""\n' +
-        clippedTranscript(req.transcript, RECAP_TRANSCRIPT_CAP) +
+        clippedTranscript(req.transcript || req.prompt, RECAP_TRANSCRIPT_CAP) +
         '\n"""\n\nProduce the detailed post-meeting document exactly as instructed.'
       )
     case 'suggest':

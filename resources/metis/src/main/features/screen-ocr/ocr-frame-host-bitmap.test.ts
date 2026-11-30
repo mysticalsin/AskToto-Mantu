@@ -62,7 +62,7 @@ async function boot(): Promise<{
     },
     start() {}
   }
-  ;(process as NodeJS.Process & { parentPort?: HostPort }).parentPort = port
+  Reflect.set(process, 'parentPort', port)
   await import('../../ocr-frame-host')
   return {
     messages,
@@ -74,7 +74,7 @@ async function boot(): Promise<{
 
 describe('ocr frame host reads with a bitmap when nativeImage is missing', () => {
   afterEach(() => {
-    delete (process as NodeJS.Process & { parentPort?: unknown }).parentPort
+    Reflect.deleteProperty(process, 'parentPort')
     vi.resetModules()
     h.ocrRead.mockReset()
     h.extractScreenLines.mockReset()
