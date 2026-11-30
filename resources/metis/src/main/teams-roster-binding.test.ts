@@ -323,6 +323,63 @@ describe('speaker-id applies the roster as a display label only', () => {
     clearTeamsRosterBindings(LIVE)
     expect(labelVoiceCluster(LIVE, 'Speaker 1')).toBe('Speaker 1')
   })
+
+  it('does not attach roster displayName or buffer embeddings when cluster assignment is uncertain', async () => {
+    await publish([NIA])
+    expect(readOf('Speaker 1', 'Nia Q', 1_000)).toBe('Speaker 1')
+    expect(readOf('Speaker 1', 'Nia Q', 2_000)).toBe(NIA)
+
+    let nextUncertain = true
+    let nextLabel = 'Speaker 1'
+    const canSave = vi.fn(() => false)
+    const clusterer: SpeakerClusterer = {
+      assign: () => ({
+        label: nextLabel,
+        isNew: false,
+        similarity: nextUncertain ? 0.42 : 0.85,
+        uncertain: nextUncertain
+      }),
+      size: () => 2,
+      centroid: () => null,
+      mergePass: () => new Map(),
+      reset: () => undefined
+    }
+    const id = createSpeakerId({
+      createExtractor: () => ({
+        compute: async (samples: Float32Array) => (samples.length ? embeddingFor(Math.round(samples[0])) : null)
+      }),
+      storePath: () => join(dir, 'voiceprints.json'),
+      canSaveVoiceprints: canSave,
+      clusterer
+    })
+
+    for (let i = 0; i < 3; i++) {
+      const res = await id.labelWindow(windowFor(0))
+      expect(res).toEqual({ name: 'Speaker 1', source: 'cluster', similarity: 0.42 })
+      expect(res?.displayName).toBeUndefined()
+    }
+    nextLabel = 'Unknown speaker'
+    for (let i = 0; i < 3; i++) {
+      const res = await id.labelWindow(windowFor(1))
+      expect(res).toEqual({ name: 'Unknown speaker', source: 'cluster', similarity: 0.42 })
+      expect(res?.displayName).toBeUndefined()
+    }
+
+    canSave.mockClear()
+    expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: NIA }])).toBe(0)
+    expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Unknown speaker', name: NIA }])).toBe(0)
+    expect(canSave).not.toHaveBeenCalled()
+
+    nextUncertain = false
+    nextLabel = 'Speaker 1'
+    for (let i = 0; i < 3; i++) {
+      const res = await id.labelWindow(windowFor(0))
+      expect(res?.displayName).toBe(NIA)
+    }
+    canSave.mockClear()
+    expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: NIA }])).toBe(0)
+    expect(canSave).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('roster feed and call table', () => {
@@ -441,7 +498,10 @@ describe('roster feed and call table', () => {
   it('deletes an ended call after it is read and does not bring the people back', () => {
     const logs: RosterLog[] = []
     let now = 5_000
-    const table = createRosterTable((entry) => logs.push(entry), () => now)
+    const table = createRosterTable(
+      (entry) => logs.push(entry),
+      () => now
+    )
     table.grant(CALL_A, { requestId: REQ_A, oid: OID_A, tid: TID })
     table.apply(CALL_A, person('p-nia', NIA), now)
     now = 9_000
@@ -465,7 +525,10 @@ describe('roster feed and call table', () => {
   it('ends an idle call on the next read so the desktop can drop it', () => {
     const logs: RosterLog[] = []
     let now = 5_000
-    const table = createRosterTable((entry) => logs.push(entry), () => now)
+    const table = createRosterTable(
+      (entry) => logs.push(entry),
+      () => now
+    )
     table.grant(CALL_A, { requestId: REQ_A, oid: OID_A, tid: TID })
     table.apply(CALL_A, person('p-nia', NIA), now)
     now += IDLE_MS + 1

@@ -1,11 +1,6 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import {
-  UNKNOWN_SPEAKER_LABEL,
-  cosineSimilarity,
-  createSpeakerClusterer,
-  meanEmbedding
-} from './speaker-cluster'
+import { UNKNOWN_SPEAKER_LABEL, cosineSimilarity, createSpeakerClusterer, meanEmbedding } from './speaker-cluster'
 
 /** Deterministic pseudo-voice: a unit-ish vector pointing mostly along `axis`, with small seeded jitter
  *  so same-speaker samples cluster tightly and different-speaker samples stay near-orthogonal. */
@@ -283,7 +278,7 @@ describe('diarization v2 uncertainty at the speaker cap', () => {
     expect(Array.from(c.centroid('Speaker 1')!)).not.toEqual(before)
   })
 
-  it('keeps stickiness at the cap ahead of the unknown bucket and still moves that centroid', () => {
+  it('keeps stickiness at the cap without clearing uncertain or drifting its centroid', () => {
     const c = createSpeakerClusterer({
       threshold: 0.5,
       stickMargin: 0.08,
@@ -293,11 +288,50 @@ describe('diarization v2 uncertainty at the speaker cap', () => {
     c.assign(Float32Array.from([1, 0]))
     const before = Array.from(c.centroid('Speaker 1')!)
     const stayed = c.assign(Float32Array.from([0.45, Math.sqrt(1 - 0.45 * 0.45)]))
-    expect(stayed).toMatchObject({ label: 'Speaker 1', isNew: false, uncertain: false })
+    expect(stayed).toMatchObject({ label: 'Speaker 1', isNew: false, uncertain: true })
     expect(stayed.similarity).toBeGreaterThanOrEqual(0.42)
     expect(stayed.similarity).toBeLessThan(0.5)
     expect(c.size()).toBe(1)
-    expect(Array.from(c.centroid('Speaker 1')!)).not.toEqual(before)
+    expect(Array.from(c.centroid('Speaker 1')!)).toEqual(before)
+  })
+
+  it('does not update centroid or clear uncertain when stickMargin holds at maxSpeakers cap', () => {
+    const c = createSpeakerClusterer({
+      threshold: 0.5,
+      stickMargin: 0.08,
+      unknownFloor: 0.32,
+      maxSpeakers: 2,
+      alpha: 0.5
+    })
+    c.assign(Float32Array.from([1, 0, 0]))
+    c.assign(Float32Array.from([0, 1, 0]))
+    const snap2 = Array.from(c.centroid('Speaker 2')!)
+
+    const weak = c.assign(Float32Array.from([0.2, 0.45, Math.sqrt(1 - 0.04 - 0.2025)]))
+    expect(weak.label).toBe('Speaker 2')
+    expect(weak.isNew).toBe(false)
+    expect(weak.uncertain).toBe(true)
+    expect(weak.similarity).toBeCloseTo(0.45, 5)
+    expect(Array.from(c.centroid('Speaker 2')!)).toEqual(snap2)
+  })
+
+  it('returns Unknown speaker with uncertain: true when stickMargin holds below unknownFloor at cap', () => {
+    const c = createSpeakerClusterer({
+      threshold: 0.38,
+      stickMargin: 0.08,
+      unknownFloor: 0.32,
+      maxSpeakers: 2,
+      alpha: 0.5
+    })
+    c.assign(Float32Array.from([1, 0, 0]))
+    c.assign(Float32Array.from([0, 1, 0]))
+    const snap2 = Array.from(c.centroid('Speaker 2')!)
+
+    const belowFloor = c.assign(Float32Array.from([0.1, 0.31, Math.sqrt(1 - 0.01 - 0.0961)]))
+    expect(belowFloor.label).toBe(UNKNOWN_SPEAKER_LABEL)
+    expect(belowFloor.isNew).toBe(false)
+    expect(belowFloor.uncertain).toBe(true)
+    expect(Array.from(c.centroid('Speaker 2')!)).toEqual(snap2)
   })
 
   it('does not let an unknown window steal the sticky speaker', () => {
