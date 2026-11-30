@@ -20,7 +20,6 @@ import {
   powerMonitor,
   systemPreferences
 } from 'electron'
-import { settleFireAndForget } from './ipc/settle-promise'
 import { join, dirname, resolve, basename } from 'node:path'
 import {
   readFileSync,
@@ -266,7 +265,7 @@ import {
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
 import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
-import { installLinkPolicy } from './features/links'
+import { installLinkPolicy, settleFireAndForget } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
 import {
@@ -8964,7 +8963,7 @@ function registerIpc(): void {
     if (!meetingSendAgreed(input?.meetingId ?? '')) {
       throw new Error('Agree to send this meeting first. Nothing was sent.')
     }
-    const subject = input?.subject ?? ''
+    const subject = encodeURIComponent(input?.subject ?? '')
     const rawBody = input?.body ?? ''
     const MAX_BODY = 1500
     const truncated = rawBody.length > MAX_BODY
@@ -8972,7 +8971,7 @@ function registerIpc(): void {
       ? rawBody.slice(0, MAX_BODY) + '\n\n[Truncated — full text copied to your clipboard.]'
       : rawBody
     if (truncated) clipboard.writeText(rawBody)
-    settleFireAndForget(shell.openExternal(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`))
+    settleFireAndForget(shell.openExternal(`mailto:?subject=${subject}&body=${encodeURIComponent(body)}`))
     return { truncated }
   })
 }
