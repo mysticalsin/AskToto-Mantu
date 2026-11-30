@@ -14,6 +14,7 @@ import { windowPolicy } from '@shared/window-layering'
 import { MarkViewListSchema, SCREEN_MARKS_IPC, type MarkView } from '@shared/screen-marks'
 import type { AnnotationWindowHandle } from '../features/screen-marks/annotation-windows'
 import { devToolsEnabled } from '../dev-env'
+import { placeWindowOn } from '../display-target'
 
 export interface AnnotationWindowOptions {
   bounds: Rect
@@ -69,7 +70,7 @@ export function createAnnotationWindow(opts: AnnotationWindowOptions): Annotatio
   })
   return {
     setBounds: (bounds) => {
-      if (!win.isDestroyed()) win.setBounds(bounds)
+      if (!win.isDestroyed()) placeWindowOn(win, bounds)
     },
     sendMarks: (marks) => {
       latest = marks

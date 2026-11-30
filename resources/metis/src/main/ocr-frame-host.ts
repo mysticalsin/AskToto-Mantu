@@ -31,8 +31,16 @@ interface HostPort {
 
 const port = (process as NodeJS.Process & { parentPort?: HostPort }).parentPort
 
-const win =
-  process.platform === 'win32' && winOcrHelperPresent() ? createWinOcrReader({ log: () => undefined }) : null
+const win = process.platform === 'win32' && winOcrHelperPresent() ? createWinOcrReader({ log: () => undefined }) : null
+
+let winStopped = false
+const stopWinOcr = (): void => {
+  if (winStopped) return
+  winStopped = true
+  win?.stop()
+}
+process.once('SIGTERM', stopWinOcr)
+process.once('disconnect', stopWinOcr)
 
 function speakingScores(img: NativeImage, text: ScreenText): { name: string; score: number }[] {
   try {

@@ -177,7 +177,8 @@ function readAcl(path: string): AclProbe | null {
       input: spec.input,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 8000
+      timeout: 8000,
+      windowsHide: true
     })
     return parseAclOutput(output)
   } catch {
@@ -479,8 +480,8 @@ export async function readManagedPolicyAuthorityFile(
       return { status: 'invalid' }
 
     if (requireAdminTrust && process.platform === 'win32') {
-      // Raw bytes establish fresh policy authority; the legacy path-only helpers keep their short ACL memo.
-      const acl = readAcl(path)
+      // Raw bytes establish fresh policy authority; use the async probe so main never stalls on PowerShell.
+      const acl = await readAclAsync(path)
       const trusted = acl !== null && evaluateAclTrust(acl)
       if (!trusted) {
         warnUntrusted(path)
@@ -541,7 +542,8 @@ export function lockPathToCurrentUserWin32(path: string): void {
     // /inheritance:r drops inherited ACEs; grant only the current user + SYSTEM full control.
     execFileSync(ICACLS, [path, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', `${currentUserGrant()}:(F)`], {
       stdio: 'ignore',
-      timeout: 8000
+      timeout: 8000,
+      windowsHide: true
     })
   } catch {
     /* best-effort: the file already lives under the per-user %TEMP%/userData ACL */

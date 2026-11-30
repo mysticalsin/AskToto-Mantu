@@ -5,12 +5,12 @@
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { setLocalProgramRunning } from '@shared/settings-migrations'
+import { childEnv as buildChildEnv } from '../../child-env'
 import { spawnStdio } from '../../infra/process/stdio-spawn'
 import { killTree, StdioTransport, type StdioChild, type StdioSpawn } from '../custom-mcp'
 
 const FIXED = 'Could not connect. Try again.'
 const CALL_TIMEOUT_MS = 10_000
-const ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE'] as const
 
 type LiveChild = StdioChild & { kill?: (signal?: NodeJS.Signals) => boolean }
 
@@ -24,8 +24,7 @@ let exitHooked = false
 
 function childEnv(): Record<string, string> {
   const env: Record<string, string> = {}
-  for (const key of ENV_KEYS) {
-    const value = process.env[key]
+  for (const [key, value] of Object.entries(buildChildEnv())) {
     if (typeof value === 'string' && value) env[key] = value
   }
   return env

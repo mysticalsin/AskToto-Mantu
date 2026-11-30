@@ -46,7 +46,14 @@ import { childEnv, providerLoginEnv, withCliSearchPath } from './child-env'
 import { resolveComSpec, resolveLoginShell, system32Path } from './windows-system-root'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
-import { CODEX_STREAM, LEAN_CLAUDE_ARGS, cliWarmHooks, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
+import {
+  CODEX_STREAM,
+  LEAN_CLAUDE_ARGS,
+  cliWarmHooks,
+  codexModelArgs,
+  isProtocolLine,
+  withCodexModelFallback
+} from './cli-lean'
 
 const execFileAsync = promisify(execFile)
 
@@ -86,21 +93,13 @@ export function idleWatchdog(
 // Child processes still receive childEnv(), which sets SystemRoot from the same validator. Spawn sites
 // pass an argv array and shell: false.
 
-/** On the Windows `.cmd`-shim path the spawned process is cmd.exe, which in turn launches the real
- *  node/claude (or node/codex) process as a grandchild. Aborting/killing only the immediate child
- *  (cmd.exe) does not cascade to that grandchild — it keeps running to completion, orphaned. `taskkill
- *  /T` recurses the whole process tree rooted at pid; `/F` force-terminates. Best-effort: the process
- *  may have already exited by the time this fires, so failures are swallowed. No-op on non-Windows,
- *  where the plain child.kill() the caller already does is sufficient (no shim indirection).
- *
- *  Exported so every Windows CLI spawn shares one tree-kill. A second copy drifted once (MQA-019)
- *  and stopped killing the grandchild.
- */
+/** Kill a Windows `.cmd`-shim process tree (`taskkill /T /F`, best-effort, hidden window) so grandchild node/CLI
+ *  processes are never orphaned (MQA-019). Exported so every Windows CLI spawn shares one tree-kill.
+ *  No-op off Windows where plain `child.kill()` suffices. */
 export function killWindowsProcessTree(pid: number | undefined): void {
   if (!pid || process.platform !== 'win32') return
-  execFile(system32Path('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { env: childEnv() }, () => {
-    /* best-effort — nothing to do if the tree is already gone */
-  })
+  const opts = { env: childEnv(), windowsHide: true }
+  execFile(system32Path('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], opts, () => undefined)
 }
 
 // ─── Binary resolution: login shell (mac/Linux) or `where` + npm global probe (Windows) ────────
@@ -263,7 +262,8 @@ export async function resolveBin(bin: string): Promise<string | null> {
   const shell = await resolveLoginShell()
   try {
     const { stdout } = await execFileAsync(shell, ['-lc', RESOLVE_BIN_SCRIPT], {
-      env: withCliSearchPath(childEnv({ [RESOLVE_BIN_VAR]: bin })), timeout: 8_000
+      env: withCliSearchPath(childEnv({ [RESOLVE_BIN_VAR]: bin })),
+      timeout: 8_000
     })
     const resolved = stdout.trim() || null
     // Only cache positive hits; null (not-found) must not be cached so that a subsequent

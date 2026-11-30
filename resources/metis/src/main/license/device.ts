@@ -56,7 +56,14 @@ function readTextFile(path: string): string {
 
 function execText(cmd: string, args: string[], timeoutMs = 2000): string {
   try {
-    return clean(execFileSync(cmd, args, { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'ignore'] }))
+    return clean(
+      execFileSync(cmd, args, {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true
+      })
+    )
   } catch {
     return ''
   }
