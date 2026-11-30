@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { OtherModeNote } from './OtherModeNote'
-import { Eye, EyeOff, AudioLines, Copy, Check, AlertTriangle } from 'lucide-react'
+import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
@@ -8,8 +8,8 @@ import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
-import { useFlash } from '../lib/useFlash'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
+import { CopilotCopyControl, resolveCopilotCopy, type CopilotCopyFeedback } from './CopilotCopyControl'
 
 // Cap on how many transcript lines render live in the copilot panel — see the comment above transcriptRows.
 const TRANSCRIPT_RENDER_LIMIT = 150
@@ -100,7 +100,8 @@ export const Copilot = memo(function Copilot({
   onEnd: () => void
 }): JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
-  const [copied, flashCopied] = useFlash(1500)
+  const [copyFeedback, setCopyFeedback] = useState<CopilotCopyFeedback>('idle')
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const translations = useLiveTranslation()
 
   // The transcript only ever grows — remapping the WHOLE array to JSX on every render (a array-index key,
@@ -143,21 +144,29 @@ export const Copilot = memo(function Copilot({
     if (el) el.scrollTop = el.scrollHeight
   }, [lines, showTx])
 
+  useEffect(() => {
+    return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+    }
+  }, [])
+
   // Real flag (state.ts AnswerState.usedScreen), not a label string-match — robust even if a future
   // caller passes a different label alongside a screenshot-grounded answer.
   const isViewedScreen = !!suggestion?.usedScreen
   // Card wears accent fill/border only when there is actual content to show
   const cardHasContent = Boolean(suggestion?.text || suggestion?.streaming)
 
-  const copyText = (): void => {
-    const txt = suggestion?.text
-    if (!txt) return
-    navigator.clipboard
-      .writeText(txt)
-      .then(() => {
-        flashCopied()
-      })
-      .catch(() => {})
+  const copySuggestion = (): void => {
+    void resolveCopilotCopy(suggestion?.text, navigator.clipboard).then((result) => {
+      setCopyFeedback(result.feedback)
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+      copyTimer.current = null
+      if (result.ms <= 0) return
+      copyTimer.current = setTimeout(() => {
+        copyTimer.current = null
+        setCopyFeedback('idle')
+      }, result.ms)
+    })
   }
 
   return (
@@ -232,11 +241,7 @@ export const Copilot = memo(function Copilot({
             )}
             <div className="flex items-center gap-1.5">
               {suggestion?.text && suggestion?.streaming && <AgentStatus kind="working" size="inline" caption />}
-              {suggestion?.text && (
-                <TextButton ariaLabel={copied ? 'Copied' : 'Copy suggestion'} onClick={copyText}>
-                  {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
-                </TextButton>
-              )}
+              {suggestion?.text && <CopilotCopyControl feedback={copyFeedback} onClick={copySuggestion} />}
             </div>
           </div>
         )}
