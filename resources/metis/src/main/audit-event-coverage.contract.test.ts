@@ -60,7 +60,14 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   // No transcript-import feature exists in src/main at all (grepped for any import-adjacent transcript
   // code) — this event predates or outlived a feature that is no longer in the tree.
   // index.ts's own comments say meeting-detect was removed from the app; this event is its last trace.
-  'meeting.detect.degraded'
+  'meeting.detect.degraded',
+  // Plane and ClickUp OAuth modules were removed. The names stay so old audit lines still parse.
+  'clickup.oauth.state_mismatch',
+  'clickup.oauth.denied',
+  'clickup.oauth.failed',
+  'plane.oauth.state_mismatch',
+  'plane.oauth.denied',
+  'plane.oauth.failed'
 ])
 
 /** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */

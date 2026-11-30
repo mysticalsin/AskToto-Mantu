@@ -119,13 +119,22 @@ describe('mcpClient — audited defects', () => {
     expect(net.error).toMatch(/could not reach polo pre-sales/i)
   })
 
-  it('a second connection kind (e.g. Plane) gets its own label in every error branch', async () => {
+  it('a second connection gets its own label in every error branch', async () => {
     sdk.callTool.mockRejectedValueOnce(new Error('MCP error -32001: Request timed out'))
-    const timeout = await pushToMcp(URL_OK, KEY, { 'X-Workspace-slug': 'acme' }, 'push_meeting_recap', {}, 'Plane')
-    expect(timeout.error).toMatch(/timed out connecting to plane/i)
+    const timeout = await pushToMcp(URL_OK, KEY, { 'X-Workspace-slug': 'acme' }, 'push_meeting_recap', {}, 'HubSpot')
+    expect(timeout.error).toMatch(/timed out connecting to hubspot/i)
 
     sdk.callTool.mockRejectedValueOnce(new Error('HTTP 401 Unauthorized'))
-    const auth = await pushToMcp(URL_OK, KEY, { 'X-Workspace-slug': 'acme' }, 'push_meeting_recap', {}, 'Plane')
-    expect(auth.error).toMatch(/plane rejected the api key/i)
+    const auth = await pushToMcp(URL_OK, KEY, { 'X-Workspace-slug': 'acme' }, 'push_meeting_recap', {}, 'HubSpot')
+    expect(auth.error).toMatch(/hubspot rejected the api key/i)
+  })
+
+  it('does not echo a server sentence that contains a token', async () => {
+    const token = 'fixture-token-9f3a-not-a-real-secret'
+    sdk.callTool.mockRejectedValueOnce(new Error(`invalid parameter ${token}`))
+    const refused = await pushToMcp(URL_OK, KEY, NO_EXTRA_HEADERS, 'create_task', {}, 'ClickUp')
+    expect(refused.ok).toBe(false)
+    expect(refused.error).toMatch(/unknown reason/i)
+    expect(refused.error).not.toContain(token)
   })
 })

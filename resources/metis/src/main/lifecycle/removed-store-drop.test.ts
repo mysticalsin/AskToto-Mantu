@@ -8,6 +8,17 @@ describe('dropRemovedConnectorStores', () => {
   it('deletes leftover store files and leaves every other file', async () => {
     const root = mkdtempSync(join(tmpdir(), 'removed-stores-'))
     writeFileSync(join(root, 'settings.json'), '{"temperature":0.2}')
+    writeFileSync(join(root, 'brain-index.json'), '{"keep":true}')
+    for (const name of [
+      'key-mcp-clickup.bin',
+      'key-mcp-clickup-refresh.bin',
+      'key-mcp-clickup-client.bin',
+      'key-mcp-plane.bin',
+      'key-mcp-plane-refresh.bin',
+      'key-mcp-plane-client.bin'
+    ]) {
+      writeFileSync(join(root, name), 'secret')
+    }
     writeFileSync(join(root, 'm365-research.json'), '{"connected":true}')
     writeFileSync(join(root, 'm365-research.json.tmp'), '{}')
     writeFileSync(join(root, 'handoff-nonces.json'), '{}')
@@ -35,6 +46,10 @@ describe('dropRemovedConnectorStores', () => {
     await expect(dropRemovedConnectorStores(null as unknown as string)).resolves.toBeUndefined()
 
     expect(existsSync(join(root, 'settings.json'))).toBe(true)
+    expect(existsSync(join(root, 'brain-index.json'))).toBe(true)
+    expect(existsSync(join(root, 'key-mcp-clickup.bin'))).toBe(false)
+    expect(existsSync(join(root, 'key-mcp-plane.bin'))).toBe(false)
+    expect(existsSync(join(root, 'key-mcp-plane-client.bin'))).toBe(false)
     expect(existsSync(join(root, 'notes.md'))).toBe(true)
     expect(existsSync(join(root, 'routine-notes', 'keep.txt'))).toBe(true)
     expect(existsSync(join(root, 'm365-research.json.bak'))).toBe(true)

@@ -121,13 +121,12 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   // MQA-131: caught by driving the real app — a `<Section title="…">` added without its title landing
   // in the owning tab's `keywords` is invisible to settings search (the INVARIANT documented above
   // TABS). Both task-manager connectors and the resilience card shipped that way.
-  it('MQA-131: finds every connector section on the Intelligence tab by its exact title', () => {
-    for (const title of ['Polo Pre-Sales', 'Plane', 'ClickUp']) {
-      expect(
-        searchSettingsTabs(title).map((m) => m.id),
-        `search "${title}"`
-      ).toContain('intelligence')
+  it('MQA-131: finds every Brain connection by its card name, and not the retired ones', () => {
+    for (const title of ['Polo Pre-Sales', 'Odoo', 'HubSpot', 'Spotlight Ref']) {
+      expect(searchSettingsTabs(title).map((m) => m.id), `search "${title}"`).toContain('intelligence')
     }
+    expect(searchSettingsTabs('Plane')).toEqual([])
+    expect(searchSettingsTabs('ClickUp')).toEqual([])
   })
 
   it('Wave 5: Speech / Brain labels and consolidation search; routing mode is no longer a setting', () => {

@@ -354,11 +354,15 @@ describe('restored disclosures (review fixes)', () => {
     expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
   })
 
-  it('each push card says what it sends', () => {
-    expect(brain).toContain('Sends: meeting recaps.')
-    expect(brain).toContain('Sends: action items as work items.')
-    expect(brain).toContain('Sends: action items as tasks.')
-    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
+  it('each connection says what it gives the coach', () => {
+    expect(brain).toContain('Sends meeting recaps. Nothing sends itself.')
+    expect(brain).toContain('Gives the coach customers and past activity. Read only.')
+    expect(brain).toContain('Gives the coach companies, contacts, deals and notes. Read only.')
+    expect(brain).toContain('Gives the coach your reference projects.')
+    expect(brain).toContain('Needs endpoint')
+    expect(brain).toContain('Gives the coach whatever that server can search.')
+    expect(brain).not.toContain('Sends: action items as work items.')
+    expect(brain).not.toContain('Sends: action items as tasks.')
   })
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {

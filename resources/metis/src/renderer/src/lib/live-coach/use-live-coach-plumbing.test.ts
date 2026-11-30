@@ -177,7 +177,7 @@ describe('useLiveCoach plumbing', () => {
   it('shows a failed action, blocks a second click while it is asking, and clears a success', async () => {
     sourcesList.mockResolvedValue([
       {
-        id: 'clickup',
+        id: 'bidstack',
         label: 'ClickUp',
         role: 'action',
         slot: false,
@@ -216,7 +216,7 @@ describe('useLiveCoach plumbing', () => {
   it('drops an action notice when the cue changes, and ignores the old confirm', async () => {
     sourcesList.mockResolvedValue([
       {
-        id: 'clickup',
+        id: 'bidstack',
         label: 'ClickUp',
         role: 'action',
         slot: false,
