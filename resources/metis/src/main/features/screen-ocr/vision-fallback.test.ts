@@ -38,5 +38,17 @@ describe('createOcrCopyMemory: the sharper OCR copy of the last capture, main-on
     const memory = createOcrCopyMemory({ now: () => 0 })
     memory.remember('frame-a', undefined)
     expect(memory.take('frame-a')).toBeUndefined()
+    expect(memory.printOf('frame-a')).toBeUndefined()
+  })
+
+  it('remembers the capture-time luma print even when no second OCR copy was encoded', () => {
+    let t = 1_000
+    const memory = createOcrCopyMemory({ now: () => t })
+    const print = { tiles: [{ bits: 7n, level: 12 }] }
+    memory.remember('frame-a', undefined, print)
+    expect(memory.printOf('frame-a')).toEqual(print)
+    expect(memory.printOf('frame-b')).toBeUndefined()
+    t = 62_000
+    expect(memory.printOf('frame-a')).toBeUndefined()
   })
 })

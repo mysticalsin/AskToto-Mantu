@@ -117,7 +117,7 @@ describe('Intelligence connections', () => {
     expect(section).not.toContain('title="ClickUp"')
     const html = renderToStaticMarkup(<IntelligenceTab settings={settings()} patch={() => {}} />)
     const rows = [...html.matchAll(/data-connection-row="([^"]+)"/g)]
-    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'pipedream', 'odoo', 'hubspot', 'spotlight-ref', 'custom'])
+    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'odoo', 'hubspot', 'spotlight-ref', 'pipedream', 'custom'])
     for (const row of rows) {
       const start = row.index ?? 0
       const next = html.indexOf('data-connection-row=', start + 1)

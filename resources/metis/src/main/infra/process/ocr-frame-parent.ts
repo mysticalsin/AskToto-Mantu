@@ -70,7 +70,6 @@ interface FrameReply {
   speakers?: unknown
 }
 
-
 type FrameChild = {
   postMessage(message: unknown): void
   on(event: 'message' | 'exit', listener: (payload: unknown) => void): unknown
@@ -93,11 +92,17 @@ export interface OcrFrameParentOptions {
   fork?: () => FrameChild
   /** How long one read may sit before the helper is treated as hung. */
   hangMs?: number
+  /**
+   * With no request for this long the helper process is released. Background reads come at least every 8 s, so it
+   * stays warm while screen context runs; locked, asleep, paused or off, it goes away and the next read starts one.
+   */
+  idleMs?: number
   now?: () => number
 }
 
 const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
+export const OCR_FRAME_IDLE_MS = 120_000
 
 /** A missing reply or an error is a failed read. An empty result is a blank frame, not a crash. */
 function speakerScoresOf(raw: unknown): { name: string; score: number }[] {
@@ -147,6 +152,8 @@ function defaultFork(): FrameChild {
 export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFrameParent {
   const fork = options.fork ?? defaultFork
   const hangMs = options.hangMs ?? 15_000
+  const idleMs = options.idleMs ?? OCR_FRAME_IDLE_MS
+  let idleTimer: ReturnType<typeof setTimeout> | null = null
   const now = options.now ?? (() => Date.now())
   let child: FrameChild | null = null
   let nextId = 1
@@ -219,7 +226,32 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     return current
   }
 
+  const clearIdle = (): void => {
+    if (idleTimer) clearTimeout(idleTimer)
+    idleTimer = null
+  }
+
+  /** Release an idle helper. Not a crash: no backoff, and the next read forks a fresh one at once. */
+  const armIdle = (): void => {
+    clearIdle()
+    if (!child || pending.size > 0 || !(idleMs > 0)) return
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      const idle = child
+      if (!idle || pending.size > 0) return
+      stopping = true
+      child = null
+      try {
+        idle.kill()
+      } catch {
+        // Already gone.
+      }
+    }, idleMs)
+    idleTimer.unref?.()
+  }
+
   const ask = (body: Record<string, unknown>): Promise<FrameReply | null> => {
+    clearIdle()
     const target = ensureChild()
     if (!target) return Promise.resolve(null)
     const id = String(nextId++)
@@ -232,6 +264,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       pending.set(id, (reply) => {
         clearTimeout(timer)
         resolve(reply)
+        armIdle()
       })
       try {
         target.postMessage({ ...body, id })
@@ -285,6 +318,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       return { active: engine, reason }
     },
     stop() {
+      clearIdle()
       stopping = true
       failPending()
       try {

@@ -6,8 +6,9 @@
  *
  * Privacy and cost, enforced here:
  *  - Private View drops the cache and the ring. A capture while it is on is refused.
- *  - Change detection is the downscaled luma print. An unchanged frame refreshes the stamp and does not
- *    read again. A held speaking score is replayed on that tick and on a tick still inside the hash gap.
+ *  - Change detection is the downscaled luma print, checked before any byte hash. An unchanged frame
+ *    refreshes the stamp and is not read again. A held speaking score is replayed on that tick and on a tick
+ *    still inside the hash gap.
  *    A hold, never longer than 30s, keeps that text fresh while now < holdUntil + TTL.
  *  - A thrown read is not cached, so the next look tries the same frame again. No capture when nothing can read.
  *  - One read at a time. About once a second while the screen is changing, and a hash at least every 6s when
@@ -276,11 +277,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     heldSpeakerScores = []
   }
 
-  function noteHeldSpeakers(
-    windowId: string,
-    scores: readonly { name: string; score: number }[],
-    at: number
-  ): void {
+  function noteHeldSpeakers(windowId: string, scores: readonly { name: string; score: number }[], at: number): void {
     const front = watcher?.current()
     const title = front && front.windowId === windowId ? front.title : ''
     const gatePlatform = platform === 'win32' ? 'win32' : platform === 'darwin' ? 'darwin' : 'other'
@@ -380,9 +377,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
   }
 
-  async function describeForWindow(
-    forWindowId: string
-  ): Promise<'unchanged' | 'updated' | 'deferred' | undefined> {
+  async function describeForWindow(forWindowId: string): Promise<'unchanged' | 'updated' | 'deferred' | undefined> {
     if (!eligible()) return
     if (deps.privateViewOn() || deps.privateWindow?.()) {
       forgetScreen()
@@ -461,22 +456,33 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         lastSuccessAt = now()
         return
       }
-      const hash = fnv1a(shot.image)
+      // Change detection is perceptual first. A capture carries the luma print made off the main thread with its
+      // encode, so a caret blink or a ticking clock is matched without hashing ~200 KB of JPEG base64 here.
+      // The exact byte hash is the fallback for a frame without a print, and is taken at most once per frame.
+      let exactHash: number | undefined
+      const frameHash = (): number => (exactHash ??= fnv1a(shot.image))
       const entry = cache
       const samePlace =
         entry !== null &&
         entry.windowId === forWindowId &&
         entry.dispId === shot.dispId &&
         entry.generation === generation
-      if (samePlace && entry.screenHash === hash) {
+      const unchanged = (held: CacheEntry, hash: number): 'unchanged' => {
         const at = now()
-        cache = { ...entry, capturedAt: at }
+        cache = { ...held, capturedAt: at, screenHash: hash }
         lastSuccessAt = at
-        stamp(entry.description, hash, forWindowId, at)
+        stamp(held.description, hash, forWindowId, at)
         replayHeldSpeakers(forWindowId)
         return 'unchanged'
       }
-      let print: unknown = shot.print
+      const shotPrint = asPrint(shot.print)
+      if (samePlace && shotPrint && isPrint(entry.fingerprint)) {
+        // The kept hash stays the one of the frame that was read: its text is what is being served.
+        if (samePrint(entry.fingerprint, shotPrint)) return unchanged(entry, entry.screenHash)
+      } else if (samePlace && entry.screenHash === frameHash()) {
+        return unchanged(entry, entry.screenHash)
+      }
+      let print: unknown = shotPrint ?? shot.print
       if (print == null) {
         try {
           print = await Promise.resolve(deps.fingerprint?.(shot.ocrImage ?? shot.image))
@@ -484,16 +490,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
           print = undefined
         }
       }
-      if (samePlace && samePrint(entry.fingerprint, print)) {
-        const at = now()
-        cache = { ...entry, capturedAt: at, screenHash: hash }
-        lastSuccessAt = at
-        stamp(entry.description, hash, forWindowId, at)
-        replayHeldSpeakers(forWindowId)
-        return 'unchanged'
-      }
+      if (samePlace && !shotPrint && samePrint(entry.fingerprint, print)) return unchanged(entry, frameHash())
       const plan = shot.dirtyRects ? regionPlan(shot.dirtyRects.length) : 'full'
       if (samePlace && entry && !shouldReadRegion(plan, true)) {
+        const hash = frameHash()
         const at = now()
         cache = { ...entry, capturedAt: at, screenHash: hash }
         lastSuccessAt = at
@@ -533,7 +533,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         capturedAt: at,
         windowId: forWindowId,
         dispId: shot.dispId,
-        screenHash: hash,
+        screenHash: frameHash(),
         fingerprint: print,
         generation
       }
@@ -542,7 +542,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       lastSuccessAt = at
       reader.noteRecovered()
       reader.remember({ text: description, capturedAt: at, engine: deps.readScreen ? 'rust' : 'system' })
-      stamp(description, hash, forWindowId, at, asPrint(print))
+      stamp(description, frameHash(), forWindowId, at, asPrint(print))
       deps.audit?.('screen.preprocess.describe', {
         chars: description.length,
         mode: 'ocr',
@@ -729,12 +729,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         if (!reader.canAttempt(now())) {
           const stale = reader.serve(now())
           // A blank read stores the canned line. Serving it skips a live capture and fails the ask.
-          if (
-            stale &&
-            stale.text.trim() &&
-            stale.text !== NO_SCREEN_TEXT_MESSAGE &&
-            activeWindowId()
-          ) {
+          if (stale && stale.text.trim() && stale.text !== NO_SCREEN_TEXT_MESSAGE && activeWindowId()) {
             return { description: stale.text, capturedAt: stale.capturedAt }
           }
         }

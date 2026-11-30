@@ -7,6 +7,7 @@ import { constants, setPriority } from 'node:os'
 import { fingerprintBitmap, type FramePrint } from './features/screen-ocr/frame-fingerprint'
 import { loadOcrNative } from './features/screen-ocr/ocr-native'
 import { createOcrRead, reportServedEngine, RUST_READER_ENABLED, type OcrMode } from './features/screen-ocr/ocr-read'
+import { createFrameDecodeMemo, encodeFrameCopies, type FrameImageOps } from './features/screen-ocr/frame-encode'
 import { findPictureRegions, type NormalizedBox } from './features/screen-ocr/picture-regions'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
 import { scoreSpeakingTiles } from './features/speaker-from-screen/scores'
@@ -42,16 +43,22 @@ const stopWinOcr = (): void => {
 process.once('SIGTERM', stopWinOcr)
 process.once('disconnect', stopWinOcr)
 
-function speakingScores(img: NativeImage, text: ScreenText): { name: string; score: number }[] {
+/** One decoded JPEG. The bitmap is copied out of it once, the first time a step needs pixels. */
+interface DecodedFrame {
+  img: NativeImage
+  width: number
+  height: number
+  bitmap(): Buffer | null
+}
+
+function speakingScores(frame: DecodedFrame, text: ScreenText): { name: string; score: number }[] {
   try {
-    const size = img.getSize()
-    if (size.width < 1 || size.height < 1) return []
-    const data = img.toBitmap()
-    if (data.length < size.width * size.height * 4) return []
+    const data = frame.bitmap()
+    if (!data) return []
     return scoreSpeakingTiles({
       data,
-      width: size.width,
-      height: size.height,
+      width: frame.width,
+      height: frame.height,
       order: 'bgra',
       lines: text.lines
     })
@@ -61,13 +68,47 @@ function speakingScores(img: NativeImage, text: ScreenText): { name: string; sco
 }
 
 function fromBitmap(data: Uint8Array, width: number, height: number): NativeImage | null {
-  const img = nativeImage.createFromBitmap(Buffer.from(data), { width, height, scaleFactor: 1 })
+  const img = nativeImage.createFromBitmap(Buffer.from(data.buffer, data.byteOffset, data.byteLength), {
+    width,
+    height,
+    scaleFactor: 1
+  })
   return img.isEmpty() ? null : img
 }
 
 function fromBase64(image: string): NativeImage | null {
   const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
   return img.isEmpty() ? null : img
+}
+
+function decodeFrame(image: string): DecodedFrame | null {
+  const img = fromBase64(image)
+  if (!img) return null
+  const { width, height } = img.getSize()
+  if (width < 1 || height < 1) return null
+  let pixels: Buffer | null | undefined
+  return {
+    img,
+    width,
+    height,
+    bitmap() {
+      if (pixels === undefined) {
+        const data = img.toBitmap()
+        pixels = data.length >= width * height * 4 ? data : null
+      }
+      return pixels
+    }
+  }
+}
+
+/** A read decodes its JPEG here once. OCR, picture regions and speaking tiles share it; it is dropped after the read. */
+const decoded = createFrameDecodeMemo(decodeFrame)
+
+const nativeOps: FrameImageOps<NativeImage> = {
+  size: (img) => img.getSize(),
+  resize: (img, width, height) => img.resize({ width, height, quality: 'best' }),
+  jpeg: (img, quality) => img.toJPEG(quality),
+  printOf
 }
 
 function wirePrint(print: FramePrint | null): { tiles: Array<{ bits: string; level: number }> } | null {
@@ -82,28 +123,6 @@ function printOf(img: NativeImage): FramePrint | null {
   return fingerprintBitmap(small.toBitmap(), size.width, size.height)
 }
 
-function jpeg(
-  img: NativeImage,
-  maxEdge: number,
-  quality: number
-): { image: string; width: number; height: number } | null {
-  let current = img
-  const size = current.getSize()
-  const edge = Math.max(size.width, size.height)
-  if (edge > maxEdge && edge > 0) {
-    const scale = maxEdge / edge
-    current = current.resize({
-      width: Math.max(1, Math.round(size.width * scale)),
-      height: Math.max(1, Math.round(size.height * scale)),
-      quality: 'best'
-    })
-  }
-  const bytes = current.toJPEG(quality)
-  const out = current.getSize()
-  if (out.width < 1 || out.height < 1 || bytes.length < 1) return null
-  return { image: bytes.toString('base64'), width: out.width, height: out.height }
-}
-
 async function legacyLines(image: string): Promise<ScreenText | null> {
   if (process.platform === 'darwin') return extractScreenLines(image)
   if (!win) return null
@@ -116,13 +135,10 @@ const bridge = createOcrRead({
   enabled: RUST_READER_ENABLED,
   loadNative: loadOcrNative,
   decode(image) {
-    const img = fromBase64(image)
-    if (!img) return null
-    const size = img.getSize()
-    if (size.width < 1 || size.height < 1) return null
-    const data = img.toBitmap()
-    if (data.length < size.width * size.height * 4) return null
-    return { data, width: size.width, height: size.height }
+    const frame = decoded.get(image)
+    const data = frame?.bitmap()
+    if (!frame || !data) return null
+    return { data, width: frame.width, height: frame.height }
   },
   async fallback(image) {
     const text = await legacyLines(image)
@@ -157,16 +173,17 @@ async function readLines(
   }
 }
 
-function picturesOf(img: NativeImage, text: ScreenText): NormalizedBox[] {
-  const size = img.getSize()
-  if (size.width < 1 || size.height < 1 || text.width < 1 || text.height < 1) return []
+function picturesOf(frame: DecodedFrame, text: ScreenText): NormalizedBox[] {
+  if (text.width < 1 || text.height < 1) return []
+  const data = frame.bitmap()
+  if (!data) return []
   const boxes = text.lines.map((line) => ({
     x: line.x / text.width,
     y: line.y / text.height,
     w: line.w / text.width,
     h: line.h / text.height
   }))
-  return findPictureRegions({ data: img.toBitmap(), width: size.width, height: size.height }, boxes)
+  return findPictureRegions({ data, width: frame.width, height: frame.height }, boxes)
 }
 
 async function handle(raw: unknown): Promise<Record<string, unknown>> {
@@ -183,38 +200,46 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
       const visionMaxEdge = Number(msg.visionMaxEdge)
       const img = fromBitmap(msg.bitmap, width, height)
       if (!img) return { id, type: 'result' }
-      const vision = jpeg(img, visionMaxEdge, VISION_JPEG_QUALITY)
-      if (!vision) return { id, type: 'result' }
-      const edge = Math.max(width, height)
-      const ocr = edge > visionMaxEdge ? jpeg(img, OCR_MAX_EDGE, OCR_JPEG_QUALITY) : null
+      // A 5K or 4K frame is resampled once; both JPEGs and the print come from that smaller copy.
+      const copies = encodeFrameCopies(nativeOps, img, {
+        visionMaxEdge,
+        ocrMaxEdge: OCR_MAX_EDGE,
+        visionQuality: VISION_JPEG_QUALITY,
+        ocrQuality: OCR_JPEG_QUALITY
+      })
+      if (!copies) return { id, type: 'result' }
       return {
         id,
         type: 'result',
-        image: vision.image,
-        width: vision.width,
-        height: vision.height,
-        ...(ocr ? { ocrImage: ocr.image } : {}),
-        print: wirePrint(printOf(img))
+        image: copies.vision.image,
+        width: copies.vision.width,
+        height: copies.vision.height,
+        ...(copies.ocr ? { ocrImage: copies.ocr.image } : {}),
+        print: wirePrint(copies.print)
       }
     }
     if (msg.type === 'read' && typeof msg.image === 'string') {
       const mode = msg.mode === 'accurate' ? 'accurate' : 'fast'
-      const img = fromBase64(msg.image)
-      const read = await readLines(msg.image, mode)
-      const engine = read.engine
-      const reason = read.reason
-      if (!img || !read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
-      const pictures = picturesOf(img, read.text)
-      const speakers = speakingScores(img, read.text)
-      return {
-        id,
-        type: 'result',
-        text: read.text,
-        pictures,
-        flat: formatScreenText(read.text, pictures),
-        engine,
-        reason,
-        ...(speakers.length ? { speakers } : {})
+      try {
+        const read = await readLines(msg.image, mode)
+        const engine = read.engine
+        const reason = read.reason
+        const frame = read.text ? decoded.get(msg.image) : null
+        if (!frame || !read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
+        const pictures = picturesOf(frame, read.text)
+        const speakers = speakingScores(frame, read.text)
+        return {
+          id,
+          type: 'result',
+          text: read.text,
+          pictures,
+          flat: formatScreenText(read.text, pictures),
+          engine,
+          reason,
+          ...(speakers.length ? { speakers } : {})
+        }
+      } finally {
+        decoded.clear()
       }
     }
     return { id, type: 'error' }
