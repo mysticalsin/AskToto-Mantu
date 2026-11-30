@@ -15,7 +15,8 @@ export type CommandListeningPillProps = {
 
 function playChime(kind: 'single' | 'double'): void {
   try {
-    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    const Ctx =
+      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (!Ctx) return
     const ctx = new Ctx()
     const beep = (at: number, freq: number): void => {
@@ -106,7 +107,7 @@ export function CommandListeningPill({
           className="no-drag shrink-0 rounded-full px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 hover:text-white"
           onClick={onStop}
         >
-          Esc
+          Stop
         </button>
       ) : null}
     </div>
