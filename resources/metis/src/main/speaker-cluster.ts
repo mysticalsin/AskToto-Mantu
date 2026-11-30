@@ -9,17 +9,20 @@
  * turn boundaries): for each embedding, find the most-similar centroid; if similarity ≥ threshold,
  * assign that speaker and update the centroid with an exponential moving average (recent voice matters
  * more than a stale first impression — VoIP codecs drift); otherwise open a new speaker, up to
- * maxSpeakers (beyond that, assign the nearest anyway — a 9th "speaker" in a business meeting is far
- * more likely threshold noise than a real person).
+ * maxSpeakers (beyond that, a confident match still joins; a weaker one is flagged uncertain, never
+ * updates a centroid, and below unknownFloor is "Unknown speaker" — a 9th "speaker" in a business meeting
+ * is far more likely threshold noise than a real person).
  */
 
 export interface ClusterAssignment {
-  /** Stable session label, "Speaker N" (1-based, in order of first appearance). */
+  /** Stable session label, "Speaker N" (1-based, in order of first appearance), or UNKNOWN_SPEAKER_LABEL. */
   label: string
   /** True when this embedding opened a new cluster. */
   isNew: boolean
-  /** Cosine similarity to the assigned centroid BEFORE the EMA update (1 for a brand-new cluster). */
+  /** Cosine similarity to the assigned (nearest) centroid BEFORE any update (1 for a brand-new cluster). */
   similarity: number
+  /** True when the evidence is below the join threshold at the speaker cap. Uncertain audio never moves a centroid. */
+  uncertain: boolean
 }
 
 export interface SpeakerClusterer {
@@ -50,11 +53,17 @@ export interface ClustererOptions {
   alpha?: number
   /** Soft cap on distinct speakers (see module doc). */
   maxSpeakers?: number
+  /** At the speaker cap, an embedding below this similarity to every centroid is "Unknown speaker". */
+  unknownFloor?: number
 }
 
 const DEFAULT_THRESHOLD = 0.5
 const DEFAULT_ALPHA = 0.2
 const DEFAULT_MAX_SPEAKERS = 8
+const DEFAULT_UNKNOWN_FLOOR = 0.32
+
+/** Label for a window that fits no cluster once the speaker cap is reached. */
+export const UNKNOWN_SPEAKER_LABEL = 'Unknown speaker'
 
 /** Cosine similarity. Returns 0 for degenerate (zero-norm) inputs rather than NaN — a silent/broken
  *  window must never poison a centroid with NaN. */
@@ -89,6 +98,7 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
   const threshold = options.threshold ?? DEFAULT_THRESHOLD
   const alpha = options.alpha ?? DEFAULT_ALPHA
   const maxSpeakers = options.maxSpeakers ?? DEFAULT_MAX_SPEAKERS
+  const unknownFloor = options.unknownFloor ?? DEFAULT_UNKNOWN_FLOOR
 
   let clusters: Array<{ label: string; centroid: Float32Array; count: number }> = []
 
@@ -116,13 +126,18 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
   return {
     assign: (embedding) => {
       const { index, similarity } = nearest(embedding)
-      if (index >= 0 && (similarity >= threshold || clusters.length >= maxSpeakers)) {
+      if (index >= 0 && similarity >= threshold) {
         emaUpdate(index, embedding)
-        return { label: clusters[index].label, isNew: false, similarity }
+        return { label: clusters[index].label, isNew: false, similarity, uncertain: false }
+      }
+      if (index >= 0 && clusters.length >= maxSpeakers) {
+        // At the cap and not a confident match: never force it in, and never let it drift a clean centroid.
+        const label = similarity < unknownFloor ? UNKNOWN_SPEAKER_LABEL : clusters[index].label
+        return { label, isNew: false, similarity, uncertain: true }
       }
       const label = `Speaker ${clusters.length + 1}`
       clusters.push({ label, centroid: Float32Array.from(embedding), count: 1 })
-      return { label, isNew: true, similarity: 1 }
+      return { label, isNew: true, similarity: 1, uncertain: false }
     },
     size: () => clusters.length,
     mergePass: (opts) => {
