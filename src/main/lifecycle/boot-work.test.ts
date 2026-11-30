@@ -386,6 +386,10 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(purge[0].getStart(indexSource)).toBeLessThan(registerIpc[0].getStart(indexSource))
   })
 
+  it('carries no review-process comment about PR dedupe (MF-100)', () => {
+    expect(indexSource.getFullText()).not.toMatch(/per PR dedupe/)
+  })
+
   it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
     expect(bootCallback).toBeDefined()
     for (const callee of ['updater.reconcileAfterUpdate', 'updater.initAutoUpdate']) {
