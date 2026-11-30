@@ -91,6 +91,7 @@ export function LiveCoachMount({
     return <CoachConsentGate onAccept={() => coach.answerConsent(true)} onRefuse={() => coach.answerConsent(false)} />
   }
   if (state.status === 'off') return null
+  const nudgeNow = (coach as { nudgeNow?: () => void }).nudgeNow
   return (
     <section
       aria-label={LIVE_COACH_COPY.settings.title}
@@ -107,6 +108,7 @@ export function LiveCoachMount({
         onDone={coach.done}
         onNotUseful={coach.notUseful}
         {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
+        {...(nudgeNow ? { onNudgeNow: nudgeNow } : {})}
       />
       {privacyRow()}
     </section>

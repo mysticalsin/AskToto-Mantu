@@ -1,10 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Plus, X } from 'lucide-react'
+import { Check, Copy, Plus, X } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
-import { CUE_TTL_MS, type CoachCue } from '@shared/live-coach/types'
+import { CUE_TTL_MS, type CoachCue, type CueType } from '@shared/live-coach/types'
 
 const BUTTON =
   'no-drag cl-focus inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium'
+
+const COPIED_RESET_MS = 1_500
+
+export type CueTone = 'urgent' | 'caution' | 'context' | 'default'
+
+/** Semantic urgency tier for visual hierarchy on CueCard. */
+export function cueTone(type: CueType): CueTone {
+  switch (type) {
+    case 'answer':
+    case 'objection':
+      return 'urgent'
+    case 'risk':
+    case 'close':
+      return 'caution'
+    case 'next-move':
+    case 'action':
+    case 'reference':
+    case 'context':
+      return 'context'
+    default:
+      return 'default'
+  }
+}
 
 interface HairlineAnimation {
   pause(): void
@@ -31,15 +54,52 @@ const reducedMotion = (): boolean =>
 const missingDispatcher = (err: unknown): boolean =>
   err instanceof TypeError && /use(Ref|State|Effect|Callback)|dispatcher/i.test(err.message)
 
+function writeToClipboard(text: string): void {
+  if (typeof navigator === 'undefined') return
+  const clip = navigator.clipboard
+  if (!clip || typeof clip.writeText !== 'function') return
+  void Promise.resolve(clip.writeText(text)).catch(() => undefined)
+}
+
 function liveCueCard({ cue, paused = false, onDone, onNotUseful, onAction }: CueCardProps): JSX.Element {
   const hairRef = useRef<HTMLDivElement | null>(null)
   const animRef = useRef<HairlineAnimation | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [epoch, setEpoch] = useState(0)
+  const [copied, setCopied] = useState(false)
   const bindHairline = useCallback((node: HTMLDivElement | null) => {
     if (node === hairRef.current) return
     hairRef.current = node
     setEpoch((n) => n + 1)
   }, [])
+
+  useEffect(() => {
+    setCopied(false)
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [cue.id])
+
+  const handleCopy = useCallback(
+    (e?: { stopPropagation?: () => void }) => {
+      e?.stopPropagation?.()
+      writeToClipboard(cue.say)
+      setCopied(true)
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null
+        setCopied(false)
+      }, COPIED_RESET_MS)
+    },
+    [cue.say]
+  )
 
   useEffect(() => {
     const el = hairRef.current
@@ -63,7 +123,7 @@ function liveCueCard({ cue, paused = false, onDone, onNotUseful, onAction }: Cue
     else anim.play()
   }, [paused, cue.id, epoch])
 
-  return card({ cue, onDone, onNotUseful, onAction }, bindHairline)
+  return card({ cue, onDone, onNotUseful, onAction }, bindHairline, copied, handleCopy)
 }
 
 /** A chip, the line to say, a short why, and two buttons. Enter on the card is Used it. Escape is Skip. */
@@ -72,21 +132,28 @@ export function CueCard(props: CueCardProps): JSX.Element {
     return liveCueCard(props)
   } catch (err) {
     if (!missingDispatcher(err)) throw err
-    return card(props, null)
+    return card(props, null, false, (e) => {
+      e?.stopPropagation?.()
+      writeToClipboard(props.cue.say)
+    })
   }
 }
 
 function card(
   { cue, onDone, onNotUseful, onAction }: CueCardProps,
-  hairline: ((node: HTMLDivElement | null) => void) | null
+  hairline: ((node: HTMLDivElement | null) => void) | null,
+  copied: boolean,
+  onCopy: (e?: { stopPropagation?: () => void }) => void
 ): JSX.Element {
   const action = cue.action
+  const tone = cueTone(cue.type)
   return (
     <div
       role="status"
       aria-live="polite"
       tabIndex={0}
       data-cue-card
+      data-cue-tone={tone}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault()
@@ -97,14 +164,12 @@ function card(
           onDone()
         }
       }}
-      className="no-drag cl-focus fade-up glass-strong relative flex flex-col gap-3 overflow-hidden rounded-[14px] px-4 py-3.5"
+      className="coach-cue-card no-drag cl-focus fade-up glass-strong relative flex flex-col gap-3 overflow-hidden rounded-[14px] px-4 py-3.5"
     >
       <div className="flex min-w-0 items-center gap-2">
         <span
-          className={
-            'w-fit shrink-0 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium ' +
-            'tracking-wide text-[color:var(--color-ink-2)]'
-          }
+          data-cue-chip
+          className="coach-cue-chip w-fit shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-wide"
         >
           {cue.chip}
         </span>
@@ -117,6 +182,24 @@ function card(
             {cue.citation}
           </span>
         ) : null}
+        <button
+          type="button"
+          data-cue-copy
+          data-copied={copied ? 'true' : 'false'}
+          aria-label={LIVE_COACH_COPY.copyCue.label}
+          title={LIVE_COACH_COPY.copyCue.label}
+          onClick={onCopy}
+          className="coach-cue-copy no-drag cl-focus ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium"
+        >
+          {copied ? (
+            <>
+              <Check size={12} aria-hidden="true" />
+              <span>{LIVE_COACH_COPY.copyCue.copied}</span>
+            </>
+          ) : (
+            <Copy size={12} aria-hidden="true" />
+          )}
+        </button>
       </div>
       <p className="font-serif text-[15px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
       <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
@@ -146,6 +229,13 @@ function card(
           >
             <Check size={15} aria-hidden="true" />
             {LIVE_COACH_COPY.buttons.done}
+            <kbd
+              aria-hidden="true"
+              data-cue-kbd
+              className="coach-cue-kbd ml-0.5 rounded px-1.5 py-0.5 font-sans text-[11px] leading-none"
+            >
+              ↵
+            </kbd>
           </button>
         )}
         <button
@@ -156,12 +246,19 @@ function card(
         >
           <X size={15} aria-hidden="true" />
           {LIVE_COACH_COPY.buttons.notUseful}
+          <kbd
+            aria-hidden="true"
+            data-cue-kbd
+            className="coach-cue-kbd ml-0.5 rounded px-1.5 py-0.5 font-sans text-[11px] leading-none"
+          >
+            Esc
+          </kbd>
         </button>
       </div>
       <div
         ref={hairline ?? undefined}
         aria-hidden="true"
-        className="absolute inset-x-0 bottom-0 h-[2px] origin-left bg-[var(--cl-primary)]"
+        className="coach-cue-hairline absolute inset-x-0 bottom-0 h-[2px] origin-left bg-[var(--cl-primary)]"
       />
     </div>
   )
