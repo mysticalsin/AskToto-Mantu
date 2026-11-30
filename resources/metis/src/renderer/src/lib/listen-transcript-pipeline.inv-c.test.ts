@@ -384,3 +384,38 @@ describe('echo final clears the live partial', () => {
     }
   })
 })
+
+describe('attachSpeakerName user correction guard', () => {
+  it('upgrades automatic Unknown speaker labels while preserving corrected-by-user labels', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { host, pipeline, lines } = pipelineHost(true)
+      const tAuto = pipeline.commitLine('First remote turn.', 'them', 'Unknown speaker')
+      vi.setSystemTime(1_700_000_001_000)
+      const tUserUnknown = pipeline.commitLine('Second remote turn.', 'them', 'Speaker 1')
+      vi.setSystemTime(1_700_000_002_000)
+      const tUserCluster = pipeline.commitLine('Third remote turn.', 'them', 'Speaker 2')
+      expect(tAuto).not.toBeNull()
+      expect(tUserUnknown).not.toBeNull()
+      expect(tUserCluster).not.toBeNull()
+
+      const corrected = lines.map((l) => {
+        if (l.t === tUserUnknown) return { ...l, name: 'Unknown speaker', nameState: 'corrected-by-user' as const }
+        if (l.t === tUserCluster) return { ...l, name: 'Speaker 2', nameState: 'corrected-by-user' as const }
+        return l
+      })
+      ;(host.setLines as (next: TranscriptLine[]) => void)(corrected)
+
+      pipeline.attachSpeakerName(tAuto as number, 'Alice')
+      pipeline.attachSpeakerName(tUserUnknown as number, 'Bob')
+      pipeline.attachSpeakerName(tUserCluster as number, 'Carol')
+
+      expect(lines.find((l) => l.t === tAuto)?.name).toBe('Alice')
+      expect(lines.find((l) => l.t === tUserUnknown)?.name).toBe('Unknown speaker')
+      expect(lines.find((l) => l.t === tUserCluster)?.name).toBe('Speaker 2')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

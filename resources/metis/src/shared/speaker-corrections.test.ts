@@ -143,7 +143,77 @@ describe('applySpeakerCorrection canonical operations', () => {
     expect(res.state.lines.map((l) => l.name)).toEqual(['Speaker 1', 'Speaker 2', 'Tony', 'Alan Turing', 'Speaker 10'])
     expect(res.state.participants).toContain('Speaker 1')
     expect(res.state.participants).toContain('Alan Turing')
+    expect(res.state.recap).toContain('Speaker 1 opened the call')
     expect(res.state.audit[0].affectedLines).toBe(1)
+  })
+
+  it('inserts literal $ patterns in target names across recap, summary, and actionItems', () => {
+    const state: SpeakerCorrectionState = {
+      lines: [{ speaker: 'them', text: 'Hi', t: 1_000, name: 'Speaker 1', utteranceId: 'utt-1' }],
+      participants: ['Speaker 1'],
+      recap: 'Speaker 1 owns the follow-up.',
+      summary: 'Approved by Speaker 1.',
+      actionItems: [{ owner: 'Speaker 1', text: 'Speaker 1 shares notes.' }]
+    }
+    const res = applySpeakerCorrection(state, {
+      kind: 'rename',
+      from: 'Speaker 1',
+      to: 'Ada $& Lovelace',
+      atMs: 2_000
+    })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.state.recap).toBe('Ada $& Lovelace owns the follow-up.')
+    expect(res.state.summary).toBe('Approved by Ada $& Lovelace.')
+    expect(res.state.actionItems).toEqual([{ owner: 'Ada $& Lovelace', text: 'Ada $& Lovelace shares notes.' }])
+  })
+
+  it('rewrites recap, summary, and actionItems when line-scoped ops remove a speaker last line', () => {
+    const twoLine: SpeakerCorrectionState = {
+      lines: [
+        { speaker: 'them', text: 'Hello.', t: 1_000, name: 'Speaker 1', utteranceId: 'utt-a' },
+        { speaker: 'them', text: 'Friday works.', t: 2_000, name: 'Speaker 2', utteranceId: 'utt-b' }
+      ],
+      participants: ['Speaker 1', 'Speaker 2'],
+      recap: 'Speaker 2 proposed Friday.',
+      summary: 'Decision by Speaker 2.',
+      actionItems: [{ owner: 'Speaker 2', text: 'Speaker 2 sends the deck.' }]
+    }
+    const reassigned = applySpeakerCorrection(twoLine, {
+      kind: 'reassign',
+      lineId: 'utt-b',
+      to: 'Nia Quill',
+      atMs: 5_000
+    })
+    expect(reassigned.ok).toBe(true)
+    if (!reassigned.ok) return
+    expect(reassigned.state.participants).toEqual(['Speaker 1', 'Nia Quill'])
+    expect(reassigned.state.recap).toBe('Nia Quill proposed Friday.')
+    expect(reassigned.state.summary).toBe('Decision by Nia Quill.')
+    expect(reassigned.state.actionItems).toEqual([{ owner: 'Nia Quill', text: 'Nia Quill sends the deck.' }])
+
+    const splitAll = applySpeakerCorrection(twoLine, {
+      kind: 'split',
+      lineIds: ['utt-b'],
+      newName: 'Pat Lee',
+      atMs: 6_000
+    })
+    expect(splitAll.ok).toBe(true)
+    if (!splitAll.ok) return
+    expect(splitAll.state.recap).toBe('Pat Lee proposed Friday.')
+    expect(splitAll.state.actionItems).toEqual([{ owner: 'Pat Lee', text: 'Pat Lee sends the deck.' }])
+
+    const markedUnknown = applySpeakerCorrection(twoLine, {
+      kind: 'mark-unknown',
+      target: { lineIds: ['utt-b'] },
+      atMs: 7_000
+    })
+    expect(markedUnknown.ok).toBe(true)
+    if (!markedUnknown.ok) return
+    expect(markedUnknown.state.recap).toBe('Unknown speaker proposed Friday.')
+    expect(markedUnknown.state.actionItems).toEqual([
+      { owner: 'Unknown speaker', text: 'Unknown speaker sends the deck.' }
+    ])
   })
 
   it('reassigns a single line by index or utteranceId without mutating line.speaker', () => {

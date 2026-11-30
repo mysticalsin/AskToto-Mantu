@@ -176,6 +176,15 @@ describe('canUpgradeSpeakerLabel', () => {
     expect(canUpgradeSpeakerLabel('Speaker 3')).toBe(true)
     expect(canUpgradeSpeakerLabel('Unknown speaker 2')).toBe(true)
   })
+  it('treats bare Unknown speaker as an unconfirmed unknown label across upgrade and numbering', () => {
+    expect(isUnknownSpeakerLabel('Unknown speaker')).toBe(true)
+    expect(canUpgradeSpeakerLabel('Unknown speaker')).toBe(true)
+    const out = applyConfirmedSpeakerNames(
+      [{ speaker: 'them' as const, name: 'Unknown speaker', text: 'hello', t: 1 }],
+      {}
+    )
+    expect(out.map((l) => l.name)).toEqual(['Unknown speaker 1'])
+  })
   it('never upgrades a confirmed person name', () => {
     expect(canUpgradeSpeakerLabel('Ada Lovelace')).toBe(false)
     expect(canUpgradeSpeakerLabel('Metis Maintainers')).toBe(false)

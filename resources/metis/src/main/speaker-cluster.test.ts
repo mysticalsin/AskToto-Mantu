@@ -243,6 +243,45 @@ describe('Speaker Diarization v2 uncertainty integrity', () => {
     expect(Array.from(c.centroid('Speaker 1')!)).toEqual(before)
   })
 
+  it('does not update centroid or clear uncertain when stickMargin holds at maxSpeakers cap', () => {
+    const c = createSpeakerClusterer({
+      threshold: 0.5,
+      stickMargin: 0.08,
+      unknownFloor: 0.32,
+      maxSpeakers: 2,
+      alpha: 0.5
+    })
+    c.assign(Float32Array.from([1, 0, 0]))
+    c.assign(Float32Array.from([0, 1, 0]))
+    const snap2 = Array.from(c.centroid('Speaker 2')!)
+
+    const weak = c.assign(Float32Array.from([0.2, 0.45, Math.sqrt(1 - 0.04 - 0.2025)]))
+    expect(weak.label).toBe('Speaker 2')
+    expect(weak.isNew).toBe(false)
+    expect(weak.uncertain).toBe(true)
+    expect(weak.similarity).toBeCloseTo(0.45, 5)
+    expect(Array.from(c.centroid('Speaker 2')!)).toEqual(snap2)
+  })
+
+  it('returns Unknown speaker with uncertain: true when stickMargin holds below unknownFloor at cap', () => {
+    const c = createSpeakerClusterer({
+      threshold: 0.38,
+      stickMargin: 0.08,
+      unknownFloor: 0.32,
+      maxSpeakers: 2,
+      alpha: 0.5
+    })
+    c.assign(Float32Array.from([1, 0, 0]))
+    c.assign(Float32Array.from([0, 1, 0]))
+    const snap2 = Array.from(c.centroid('Speaker 2')!)
+
+    const belowFloor = c.assign(Float32Array.from([0.1, 0.31, Math.sqrt(1 - 0.01 - 0.0961)]))
+    expect(belowFloor.label).toBe(UNKNOWN_SPEAKER_LABEL)
+    expect(belowFloor.isNew).toBe(false)
+    expect(belowFloor.uncertain).toBe(true)
+    expect(Array.from(c.centroid('Speaker 2')!)).toEqual(snap2)
+  })
+
   it('preserves centroid finiteness, L2 stability, and uncertainty monotonicity across random streams', () => {
     const vecArb = fc.array(fc.double({ min: -2, max: 2, noNaN: true, noDefaultInfinity: true }), {
       minLength: 6,

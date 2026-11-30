@@ -1,6 +1,12 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { detectTeamsActiveSpeakers, isTeamsSpeakingAccent, type OcrTextLine, type PixelFrame } from './teams-ring-pixel'
+import {
+  detectTeamsActiveSpeakers,
+  isTeamsSpeakingAccent,
+  type OcrTextLine,
+  type PixelFrame,
+  TEAMS_RING_OCR_KILL_SWITCH
+} from './teams-ring-pixel'
 
 type Rgb = readonly [number, number, number]
 
@@ -190,5 +196,22 @@ describe('Teams speaking-ring and participant-icon pixel detector', () => {
       }),
       { seed: 20261129, numRuns: 300 }
     )
+  })
+
+  it('7. returns empty active speakers immediately when TEAMS_RING_OCR_KILL_SWITCH is 1', () => {
+    const prev = process.env[TEAMS_RING_OCR_KILL_SWITCH]
+    process.env[TEAMS_RING_OCR_KILL_SWITCH] = '1'
+    try {
+      const frame = makeFrame(640, 360, 'bgra')
+      drawTileRing(frame, 24, 40, 260, 200, INDIGO, 3)
+      const alice = tileLabel('Alice Martin', 24, 40, 200)
+      expect(detectTeamsActiveSpeakers(frame, [alice], ['Alice Martin'])).toEqual({
+        active: [],
+        overlap: false
+      })
+    } finally {
+      if (prev === undefined) delete process.env[TEAMS_RING_OCR_KILL_SWITCH]
+      else process.env[TEAMS_RING_OCR_KILL_SWITCH] = prev
+    }
   })
 })
