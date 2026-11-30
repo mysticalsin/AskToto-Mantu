@@ -31,12 +31,25 @@ function setup() {
   return { root, buttons, onDone, onNotUseful, onAction }
 }
 
+function labelOf(node: unknown): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(labelOf).join('')
+  if (typeof node === 'object' && node !== null && 'props' in node) {
+    const props = (node as El).props
+    if (props['aria-hidden'] === true || props['aria-hidden'] === 'true') return ''
+    return labelOf(props.children)
+  }
+  return ''
+}
+
 describe('CueCard with a suggested action', () => {
-  it('shows exactly what will be added and where', () => {
-    expect(textOf(setup().root)).toContain('Add to ClickUp: "Send the pack"')
+  it('shows exactly what will be added and where, with context tone', () => {
+    const { root } = setup()
+    expect(textOf(root)).toContain('Add to ClickUp: "Send the pack"')
+    expect(root.props['data-cue-tone']).toBe('context')
   })
   it('has a confirm button named for the connection, and Skip, and no Used it', () => {
-    const names = setup().buttons.map((b) => textOf(b).trim())
+    const names = setup().buttons.map((b) => labelOf(b).trim())
     expect(names).toContain('Add to ClickUp')
     expect(names).toContain('Skip')
     expect(names).not.toContain('Used it')
@@ -44,23 +57,37 @@ describe('CueCard with a suggested action', () => {
   it('sends only when the person clicks the confirm button', () => {
     const { buttons, onAction } = setup()
     expect(onAction).not.toHaveBeenCalled()
-    buttons.find((b) => textOf(b).trim() === 'Add to ClickUp')?.props.onClick()
+    buttons.find((b) => labelOf(b).trim() === 'Add to ClickUp')?.props.onClick()
     expect(onAction).toHaveBeenCalledTimes(1)
   })
   it('never sends on Enter or any key: Enter on the card is not a confirm', () => {
     const { root, onAction, onDone } = setup()
-    root.props.onKeyDown({ key: 'Enter', target: root, currentTarget: root, preventDefault: () => {}, stopPropagation: () => {} })
+    root.props.onKeyDown({
+      key: 'Enter',
+      target: root,
+      currentTarget: root,
+      preventDefault: () => {},
+      stopPropagation: () => {}
+    })
     expect(onAction).not.toHaveBeenCalled()
     expect(onDone).not.toHaveBeenCalled()
   })
   it('keeps Escape as Skip', () => {
     const { root, onNotUseful } = setup()
-    root.props.onKeyDown({ key: 'Escape', target: root, currentTarget: root, preventDefault: () => {}, stopPropagation: () => {} })
+    root.props.onKeyDown({
+      key: 'Escape',
+      target: root,
+      currentTarget: root,
+      preventDefault: () => {},
+      stopPropagation: () => {}
+    })
     expect(onNotUseful).toHaveBeenCalledTimes(1)
   })
   it('has no confirm button when no handler is given', () => {
     const root = CueCard({ cue, onDone: () => {}, onNotUseful: () => {} }) as unknown as El
-    const names = elementsOf(root).filter((e) => e.type === 'button').map((b) => textOf(b).trim())
+    const names = elementsOf(root)
+      .filter((e) => e.type === 'button')
+      .map((b) => labelOf(b).trim())
     expect(names).not.toContain('Add to ClickUp')
   })
 })

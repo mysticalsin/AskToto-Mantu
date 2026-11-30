@@ -96,4 +96,137 @@
   .coach-card__control {
     transition: none;
   }
+  .coach-cue-copy,
+  .coach-nudge-btn {
+    transition: none;
+  }
+}
+
+/* Live Coach v2 semantic cue hierarchy, copy control, context pills, and nudge trigger. Tokens only. */
+.coach-cue-card {
+  border: 1px solid var(--color-hair);
+  border-left: 3px solid var(--color-hair-strong);
+}
+.coach-cue-chip {
+  background: var(--color-chip-wash);
+  border: 1px solid var(--color-hair);
+  color: var(--color-ink-2);
+}
+.coach-cue-hairline {
+  background: var(--cl-primary);
+}
+
+.coach-cue-card[data-cue-tone="urgent"] {
+  border-color: var(--color-re-chip-line);
+  border-left-color: var(--cl-primary);
+}
+.coach-cue-card[data-cue-tone="urgent"] .coach-cue-chip {
+  background: var(--color-accent-soft);
+  border-color: var(--color-re-chip-border);
+  color: var(--color-ink);
+}
+.coach-cue-card[data-cue-tone="urgent"] .coach-cue-hairline {
+  background: var(--cl-primary);
+}
+
+.coach-cue-card[data-cue-tone="caution"] {
+  border-color: color-mix(in srgb, var(--color-warn) 34%, transparent);
+  border-left-color: var(--color-warn);
+}
+.coach-cue-card[data-cue-tone="caution"] .coach-cue-chip {
+  background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-warn) 42%, transparent);
+  color: var(--color-warn);
+}
+.coach-cue-card[data-cue-tone="caution"] .coach-cue-hairline {
+  background: var(--color-warn);
+}
+
+.coach-cue-card[data-cue-tone="context"] {
+  border-color: color-mix(in srgb, var(--color-cyan) 28%, transparent);
+  border-left-color: var(--color-cyan);
+}
+.coach-cue-card[data-cue-tone="context"] .coach-cue-chip {
+  background: color-mix(in srgb, var(--color-cyan) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-cyan) 32%, transparent);
+  color: var(--color-ink);
+}
+.coach-cue-card[data-cue-tone="context"] .coach-cue-hairline {
+  background: var(--color-cyan);
+}
+
+.coach-cue-copy {
+  background: var(--color-chip-wash);
+  border: 1px solid var(--color-hair);
+  color: var(--color-ink-2);
+  transition:
+    background var(--duration-hover) ease,
+    color var(--duration-hover) ease,
+    border-color var(--duration-hover) ease;
+}
+.coach-cue-copy:hover {
+  background: var(--color-hair-strong);
+  color: var(--color-ink);
+}
+.coach-cue-copy[data-copied="true"] {
+  background: var(--color-success-soft);
+  border-color: color-mix(in srgb, var(--color-success) 45%, transparent);
+  color: var(--color-success);
+}
+
+.coach-cue-kbd {
+  background: var(--color-hair-soft);
+  border: 1px solid var(--color-hair);
+  color: inherit;
+  opacity: 0.85;
+}
+
+.coach-nudge-btn {
+  background: var(--color-chip-wash);
+  border: 1px solid var(--color-re-chip-border);
+  color: var(--color-ink);
+  transition:
+    background var(--duration-hover) ease,
+    border-color var(--duration-hover) ease;
+}
+.coach-nudge-btn:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent-2);
+}
+
+/* Scannable context strip: intentionally zero motion. */
+.coach-ctx__header {
+  border-bottom: 1px solid var(--color-hair);
+}
+.coach-ctx__pill {
+  background: var(--color-chip-wash);
+  border: 1px solid var(--color-hair);
+}
+.coach-ctx__badge {
+  background: var(--color-hair-soft);
+  color: var(--color-ink-2);
+}
+.coach-ctx__deal {
+  background: var(--color-chip-wash-quiet);
+  border: 1px solid var(--color-hair);
+}
+.coach-ctx__stage {
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-re-chip-border);
+  color: var(--color-ink);
+}
+.coach-ctx__meeting {
+  background: var(--color-chip-wash-quiet);
+  border: 1px solid var(--color-hair);
+}
+.coach-ctx__date {
+  background: var(--color-hair-soft);
+  color: var(--color-ink-2);
+}
+.coach-ctx__followup {
+  border-left: 2px solid var(--color-warn);
+}
+.coach-ctx__source {
+  background: var(--color-hair-soft);
+  color: var(--color-ink-3);
 }

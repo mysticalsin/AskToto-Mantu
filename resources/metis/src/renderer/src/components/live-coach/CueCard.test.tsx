@@ -22,13 +22,28 @@ const cue: CoachCue = {
   priority: 40
 }
 
-function setup() {
+/** Accessible text of a node, skipping aria-hidden decorative children like keyboard hints. */
+function labelOf(node: unknown): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(labelOf).join('')
+  if (typeof node === 'object' && node !== null && 'props' in node) {
+    const props = (node as El).props
+    if (props['aria-hidden'] === true || props['aria-hidden'] === 'true') return ''
+    return labelOf(props.children)
+  }
+  return ''
+}
+
+function setup(over: Partial<CoachCue> = {}) {
   const onDone = vi.fn()
   const onNotUseful = vi.fn()
-  const mounted = mountComponent(CueCard, { cue, onDone, onNotUseful })
+  const mounted = mountComponent(CueCard, { cue: { ...cue, ...over }, onDone, onNotUseful })
   const root = (): El => mounted.tree() as El
   const button = (name: string): El => {
-    const found = mounted.all().filter((e) => e.type === 'button').find((b) => textOf(b).trim() === name)
+    const found = mounted
+      .all()
+      .filter((e) => e.type === 'button')
+      .find((b) => labelOf(b).trim() === name)
     expect(found, `a button named ${name}`).toBeDefined()
     return found as El
   }
@@ -115,7 +130,6 @@ describe('CueCard', () => {
     expect(onNotUseful).not.toHaveBeenCalled()
     mounted.unmount()
   })
-
 
   it('renders a citation pill only when the cue has one', () => {
     const plain = mountComponent(CueCard, { cue, onDone: () => {}, onNotUseful: () => {} })
@@ -267,6 +281,79 @@ describe('CueCard citation tooltip', () => {
       expect(citationPill(mounted)?.props.title).toBe(citation)
       mounted.unmount()
     } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('CueCard semantic tone, keyboard hints, and copy phrasing', () => {
+  it('sets semantic data-cue-tone for every cue urgency tier', () => {
+    const cases: Array<[CoachCue['type'], string]> = [
+      ['answer', 'urgent'],
+      ['objection', 'urgent'],
+      ['risk', 'caution'],
+      ['close', 'caution'],
+      ['next-move', 'context'],
+      ['action', 'context'],
+      ['reference', 'context'],
+      ['context', 'context'],
+      ['pace', 'default'],
+      ['clarity', 'default'],
+      ['commitment', 'default'],
+      ['discovery', 'default'],
+      ['next', 'default'],
+      ['recap', 'default']
+    ]
+    for (const [type, expected] of cases) {
+      const { root, mounted } = setup({ type })
+      expect(root().props['data-cue-tone'], type).toBe(expected)
+      mounted.unmount()
+    }
+  })
+
+  it('shows subtle keyboard hints on Used it and Skip that stay aria-hidden', () => {
+    const { button, mounted } = setup()
+    const usedKbd = mounted
+      .all()
+      .filter((node) => node.type === 'kbd')
+      .map((node) => ({ text: textOf(node), hidden: node.props['aria-hidden'], cls: String(node.props.className) }))
+    expect(usedKbd).toContainEqual(expect.objectContaining({ text: '↵', hidden: 'true' }))
+    expect(usedKbd).toContainEqual(expect.objectContaining({ text: 'Esc', hidden: 'true' }))
+    expect(textOf(button('Used it'))).toContain('↵')
+    expect(textOf(button('Skip'))).toContain('Esc')
+    mounted.unmount()
+  })
+
+  it('copies cue.say on click, shows Copied for 1.5s, and does not dismiss the cue', async () => {
+    vi.useFakeTimers()
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      const { onDone, onNotUseful, mounted } = setup()
+      const copyBtn = (): El =>
+        mounted.one((node) => node.type === 'button' && node.props['data-cue-copy'] !== undefined, 'copy button')
+      expect(copyBtn().props['aria-label']).toBe('Copy phrasing')
+      expect(copyBtn().props['data-copied']).toBe('false')
+
+      copyBtn().props.onClick({ stopPropagation: () => {} })
+      await Promise.resolve()
+      expect(writeText).toHaveBeenCalledWith(cue.say)
+      expect(onDone).not.toHaveBeenCalled()
+      expect(onNotUseful).not.toHaveBeenCalled()
+      expect(copyBtn().props['data-copied']).toBe('true')
+      expect(textOf(copyBtn())).toContain('Copied')
+
+      vi.advanceTimersByTime(1499)
+      await Promise.resolve()
+      expect(copyBtn().props['data-copied']).toBe('true')
+
+      vi.advanceTimersByTime(1)
+      await Promise.resolve()
+      expect(copyBtn().props['data-copied']).toBe('false')
+      expect(textOf(copyBtn())).not.toContain('Copied')
+      mounted.unmount()
+    } finally {
+      vi.useRealTimers()
       vi.unstubAllGlobals()
     }
   })

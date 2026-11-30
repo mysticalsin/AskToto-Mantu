@@ -80,5 +80,30 @@ describe('coach context strip', () => {
     expect(html).toContain('data-coach-news')
     expect(html).toContain('Sample warehouse opens.')
     expect(html).not.toContain('animate')
+    expect(html).not.toContain('transition')
+  })
+
+  it('renders scannable account counts, people pills, deal stage chips, and structured meeting follow-ups', () => {
+    const html = renderToStaticMarkup(createElement(CoachContextBody, { value: ready }))
+    expect(html).toContain('data-coach-account')
+    expect(html).toContain('2 people')
+    expect(html).toContain('1 open deal')
+    expect(html).toContain('data-coach-person')
+    expect(html).toContain('data-coach-deal')
+    expect(html).toContain('data-coach-meeting')
+    expect(html).toContain('data-coach-followups')
+    expect(html).toContain('truncate')
+    expect(html).toContain('min-w-0')
+  })
+
+  it('shows the loading state with data-coach-loading and no motion', () => {
+    const html = renderToStaticMarkup(
+      createElement(CoachContextBody, { value: { kind: 'loading', title: 'Northwind sync' } })
+    )
+    expect(html).toContain('data-coach-context')
+    expect(html).toContain('data-coach-loading')
+    expect(html).toContain('Loading Northwind sync')
+    expect(html).not.toContain('animate')
+    expect(html).not.toContain('transition')
   })
 })

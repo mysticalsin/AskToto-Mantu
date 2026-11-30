@@ -155,6 +155,20 @@ describe('LiveCoachMount cue and states', () => {
     expect(panel?.props.actionNotice).toBe('failed')
   })
 
+  it('forwards nudgeNow to the panel when present and omits it when absent', () => {
+    const nudgeNow = vi.fn()
+    const withNudge = { ...coachOf(), aiReady: true, nudgeNow } as LiveCoachApi
+    const panelWith = elementsOf(LiveCoachMount(propsOf({ coach: withNudge }))).find((e) => e.type === LiveCoachPanel)
+    expect(panelWith?.props.onNudgeNow).toBe(nudgeNow)
+    panelWith?.props.onNudgeNow()
+    expect(nudgeNow).toHaveBeenCalledTimes(1)
+
+    const panelWithout = elementsOf(LiveCoachMount(propsOf({ coach: { ...coachOf(), aiReady: true } }))).find(
+      (e) => e.type === LiveCoachPanel
+    )
+    expect(panelWithout?.props.onNudgeNow).toBeUndefined()
+  })
+
   it('says the transcript is unavailable and shows no cue card even when a cue is set', () => {
     const out = html({ coach: coachOf({ ...withCue(), status: 'paused-transcript' }) })
     expect(out).toContain('Coach paused: transcript unavailable.')

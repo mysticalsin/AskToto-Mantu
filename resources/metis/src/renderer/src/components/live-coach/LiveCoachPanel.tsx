@@ -1,3 +1,4 @@
+import { Sparkles } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachState } from '@shared/live-coach/engine'
 import { followUpCount, nextQuestion, visibleCue } from '@shared/live-coach/next-question'
@@ -15,6 +16,7 @@ export function LiveCoachPanel({
   onDone,
   onNotUseful,
   onAction,
+  onNudgeNow,
   actionNotice
 }: {
   variant: 'dock'
@@ -24,6 +26,8 @@ export function LiveCoachPanel({
   onDone(): void
   onNotUseful(): void
   onAction?(): void
+  /** Manual trigger for an immediate contextual check while active with AI ready. */
+  onNudgeNow?(): void
   /** Set while a suggested action is waiting on confirm, or after that confirm failed. */
   actionNotice?: 'asking' | 'failed' | null
 }): JSX.Element {
@@ -31,6 +35,7 @@ export function LiveCoachPanel({
   const question = nextQuestion(state)
   const followUps = followUpCount(state)
   const listening = state.status === 'on' && !cue
+  const canNudge = state.status === 'on' && aiReady === true && Boolean(onNudgeNow)
   const flags = coachStatusFlags(state, aiReady)
   // Main said no AI is ready: that is the reason, so the "checks are off" line (a check was tried and failed) stays out.
   const modelOff = state.modelAttempted && !state.modelAvailable && !flags.noAi
@@ -57,6 +62,19 @@ export function LiveCoachPanel({
         </div>
       )}
       {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
+      {canNudge && (
+        <div className="flex items-center">
+          <button
+            type="button"
+            data-coach-nudge-now
+            onClick={onNudgeNow}
+            className="coach-nudge-btn no-drag cl-focus inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            {copy.nudgeNow}
+          </button>
+        </div>
+      )}
       {!cue && !question && followUps === 0 && !listening && (
         <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>
       )}

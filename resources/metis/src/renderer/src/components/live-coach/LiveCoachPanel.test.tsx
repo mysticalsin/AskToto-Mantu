@@ -36,7 +36,8 @@ function stateOf(over: Partial<CoachState> = {}, visible: CoachCue | null = null
 const html = (
   state: CoachState,
   aiReady?: boolean | null,
-  actionNotice?: 'asking' | 'failed' | null
+  actionNotice?: 'asking' | 'failed' | null,
+  onNudgeNow?: () => void
 ): string =>
   renderToStaticMarkup(
     createElement(LiveCoachPanel, {
@@ -45,7 +46,8 @@ const html = (
       aiReady,
       onDone: vi.fn(),
       onNotUseful: vi.fn(),
-      ...(actionNotice ? { actionNotice } : {})
+      ...(actionNotice ? { actionNotice } : {}),
+      ...(onNudgeNow ? { onNudgeNow } : {})
     })
   )
 const count = (haystack: string, needle: string): number => haystack.split(needle).length - 1
@@ -170,5 +172,23 @@ describe('LiveCoachPanel', () => {
     expect(html(stateOf(), null, 'failed')).toContain(LIVE_COACH_COPY.sources.actionFailed)
     expect(html(stateOf())).not.toContain(LIVE_COACH_COPY.sources.actionAsked)
     expect(html(stateOf())).not.toContain('data-live-coach-action-notice')
+  })
+
+  it('shows the Coach now button only when on, aiReady is true, and onNudgeNow is provided', () => {
+    const nudge = vi.fn()
+    const idleWithNudge = html(stateOf({ status: 'on' }), true, null, nudge)
+    expect(idleWithNudge).toContain('data-coach-nudge-now')
+    expect(idleWithNudge).toContain(LIVE_COACH_COPY.nudgeNow)
+
+    const cueWithNudge = html(stateOf({ status: 'on' }, cue), true, null, nudge)
+    expect(cueWithNudge).toContain('data-coach-nudge-now')
+
+    expect(html(stateOf({ status: 'on' }), true)).not.toContain('data-coach-nudge-now')
+    expect(html(stateOf({ status: 'on' }), false, null, nudge)).not.toContain('data-coach-nudge-now')
+    expect(html(stateOf({ status: 'on' }), null, null, nudge)).not.toContain('data-coach-nudge-now')
+    expect(html(stateOf({ status: 'on' }), undefined, null, nudge)).not.toContain('data-coach-nudge-now')
+    for (const status of ['paused-user', 'paused-quiet', 'paused-transcript', 'off'] as const) {
+      expect(html(stateOf({ status }), true, null, nudge), status).not.toContain('data-coach-nudge-now')
+    }
   })
 })

@@ -104,6 +104,8 @@ describe('live coach copy', () => {
 
   it('has the panel strings', () => {
     expect(LIVE_COACH_COPY.buttons).toEqual({ done: 'Used it', notUseful: 'Skip' })
+    expect(LIVE_COACH_COPY.copyCue).toEqual({ label: 'Copy phrasing', copied: 'Copied' })
+    expect(LIVE_COACH_COPY.nudgeNow).toBe('Coach now')
     expect(LIVE_COACH_COPY.thenAsk).toBe('Then ask')
     expect(LIVE_COACH_COPY.nextLabel).toBe('Next question')
     expect(LIVE_COACH_COPY.followUps).toBe('{n} follow-ups saved for after the call')

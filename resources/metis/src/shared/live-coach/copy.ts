@@ -114,6 +114,8 @@ export const LIVE_COACH_COPY = {
     tiers: { A: 'Official', B: 'Reputable news', C: 'Reference' }
   },
   buttons: { done: 'Used it', notUseful: 'Skip' },
+  copyCue: { label: 'Copy phrasing', copied: 'Copied' },
+  nudgeNow: 'Coach now',
   thenAsk: 'Then ask',
   nextLabel: 'Next question',
   followUps: '{n} follow-ups saved for after the call',
