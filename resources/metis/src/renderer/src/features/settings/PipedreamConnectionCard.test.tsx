@@ -294,9 +294,9 @@ describe('PipedreamConnectionCard (1-click plug-and-play)', () => {
     expect(card.text()).not.toContain(leakToken)
   })
 
-  it('surfaces AI & Connections tab when searching Settings for pipedream, slack, or notion', () => {
-    expect(searchSettingsTabs('pipedream').map((t) => t.id)).toContain('ai')
-    expect(searchSettingsTabs('slack').map((t) => t.id)).toContain('ai')
-    expect(searchSettingsTabs('notion').map((t) => t.id)).toContain('ai')
+  it('surfaces Connections tab when searching Settings for pipedream, slack, or notion', () => {
+    expect(searchSettingsTabs('pipedream').map((t) => t.id)).toContain('connections')
+    expect(searchSettingsTabs('slack').map((t) => t.id)).toContain('connections')
+    expect(searchSettingsTabs('notion').map((t) => t.id)).toContain('connections')
   })
 })

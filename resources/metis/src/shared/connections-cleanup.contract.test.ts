@@ -50,15 +50,16 @@ describe('one Connections section', () => {
     expect(connections).not.toContain('<DustConnectionRow')
   })
 
-  it('sends a connections search to AI & Connections and maps legacy Brain panes there', () => {
+  it('sends a connections search to Connections and keeps Intelligence as its own section', () => {
     const tabs = source('src/renderer/src/features/settings/settings-tabs')
-    const ai = keywordBlock(tabs, 'ai', 'audio')
-    expect(ai).toEqual(
+    const connections = keywordBlock(tabs, 'connections', 'intelligence')
+    expect(connections).toEqual(
       expect.arrayContaining(['connections', 'pipedream', 'odoo', 'hubspot', 'spotlight ref', 'custom mcp'])
     )
-    expect(ai.some((keyword) => keyword.includes('connections'))).toBe(true)
-    expect(ai).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
-    expect(tabs).toMatch(/intelligence:\s*'ai'/)
+    expect(connections.some((keyword) => keyword.includes('connections'))).toBe(true)
+    expect(connections).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
+    expect(tabs).not.toMatch(/'(?:plane|clickup)'/)
+    expect(tabs).toMatch(/id:\s*'intelligence'/)
   })
 })
 

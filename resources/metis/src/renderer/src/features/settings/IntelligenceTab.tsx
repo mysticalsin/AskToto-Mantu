@@ -150,9 +150,12 @@ export function TimeSavedSettings({
   )
 }
 
+export type IntelligenceTabSection = 'all' | 'intelligence' | 'connections'
+
 export function IntelligenceTab({
   settings,
   patch,
+  section = 'all',
   clearKey: _clearKey = async () => {},
   refreshSettings: _refreshSettings = async () => {},
   onOpenIntelligence,
@@ -161,12 +164,15 @@ export function IntelligenceTab({
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
+  section?: IntelligenceTabSection
   clearKey?: (provider: 'dust') => Promise<void>
   refreshSettings?: () => Promise<void>
   onOpenIntelligence?: () => void
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
 }): JSX.Element {
+  const showIntelligence = section === 'all' || section === 'intelligence'
+  const showConnections = section === 'all' || section === 'connections'
   const initialLayout = layoutSnapshot()
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
   const [brainLine, setBrainLine] = useState(initialLayout.line)
@@ -216,6 +222,7 @@ export function IntelligenceTab({
       })
   }
   useEffect(() => {
+    if (!showIntelligence) return
     const read = window.toto.brainStructure
     if (typeof read !== 'function') return
     let alive = true
@@ -250,8 +257,9 @@ export function IntelligenceTab({
       window.clearInterval(id)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [])
+  }, [showIntelligence])
   useEffect(() => {
+    if (!showIntelligence) return
     let alive = true
     void window.toto
       .recallList()
@@ -266,9 +274,9 @@ export function IntelligenceTab({
     return () => {
       alive = false
     }
-  }, [])
+  }, [showIntelligence])
   const recent = (meetings ?? []).slice(0, 6)
-  // MeetingSummary.date is an ISO stamp — render it as a short human date ("Jun 30"), not a log line.
+  // MeetingSummary.date is an ISO stamp: render it as a short human date ("Jun 30"), not a log line.
   const shortDate = (iso: string): string => {
     const d = new Date(iso)
     return isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -276,236 +284,247 @@ export function IntelligenceTab({
 
   return (
     <div className="flex flex-col gap-6">
-      <Section title="Brain">
-        <div className="cl-card flex flex-col gap-2 px-3 py-3">
-          <div
-            aria-live="polite"
-            className={
-              'text-[13px] ' + (brainOk ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--color-danger)]')
-            }
-          >
-            {brainLine}
-          </div>
-          {brainItems.length > 0 ? (
-            <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              {brainItems.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-          ) : null}
-          <button
-            type="button"
-            disabled={brainBusy}
-            className={
-              'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-              'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
-            }
-            onClick={() => {
-              runBrainOp('reorganize')
-            }}
-          >
-            Reorganize
-          </button>
-          {restoreArmed ? (
-            <div className="flex flex-col gap-2">
-              <p className="m-0 text-[12px] text-[color:var(--cl-foreground)]">Restore the previous layout?</p>
-              <div className="flex gap-2">
+      {showIntelligence ? (
+        <>
+          <Section title="Brain">
+            <div className="cl-card flex flex-col gap-2 px-3 py-3">
+              <div
+                aria-live="polite"
+                className={
+                  'text-[13px] ' +
+                  (brainOk ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--color-danger)]')
+                }
+              >
+                {brainLine}
+              </div>
+              {brainItems.length > 0 ? (
+                <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                  {brainItems.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              ) : null}
+              <button
+                type="button"
+                disabled={brainBusy}
+                className={
+                  'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
+                  'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
+                }
+                onClick={() => {
+                  runBrainOp('reorganize')
+                }}
+              >
+                Reorganize
+              </button>
+              {restoreArmed ? (
+                <div className="flex flex-col gap-2">
+                  <p className="m-0 text-[12px] text-[color:var(--cl-foreground)]">Restore the previous layout?</p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={brainBusy}
+                      className={
+                        'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
+                        'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
+                      }
+                      onClick={() => {
+                        if (actionPending.current || layoutSnapshot().busy) return
+                        setRestoreArmed(false)
+                        runBrainOp('restore')
+                      }}
+                    >
+                      Restore previous layout
+                    </button>
+                    <button
+                      type="button"
+                      className="no-drag cl-focus w-fit rounded-[10px] px-3 py-2 text-[12px]"
+                      onClick={() => setRestoreArmed(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
                 <button
                   type="button"
                   disabled={brainBusy}
                   className={
-                    'no-drag cl-focus w-fit rounded-[10px] bg-[var(--cl-primary)] ' +
-                    'px-3 py-2 text-[12px] font-medium text-white disabled:opacity-50'
+                    'no-drag cl-focus w-fit px-3 py-2 text-[12px] ' +
+                    'text-[color:var(--cl-muted-foreground)] disabled:opacity-50'
                   }
                   onClick={() => {
                     if (actionPending.current || layoutSnapshot().busy) return
-                    setRestoreArmed(false)
-                    runBrainOp('restore')
+                    setRestoreArmed(true)
                   }}
                 >
                   Restore previous layout
                 </button>
-                <button
-                  type="button"
-                  className="no-drag cl-focus w-fit rounded-[10px] px-3 py-2 text-[12px]"
-                  onClick={() => setRestoreArmed(false)}
-                >
-                  Cancel
-                </button>
+              )}
+              <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                Copies the folder before moving files.
+              </p>
+            </div>
+          </Section>
+
+          <Section title="Mantu Intelligence">
+            <div className="cl-card flex items-center gap-3 px-3 py-3">
+              <MantuMark size={34} />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Intelligence dashboard</div>
+                <div className="truncate text-[11px] text-[color:var(--cl-muted-foreground)]">
+                  Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
+                  {meetings !== null && meetings.length === 1 ? '' : 's'}.
+                </div>
               </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={brainBusy}
-              className={
-                'no-drag cl-focus w-fit px-3 py-2 text-[12px] ' +
-                'text-[color:var(--cl-muted-foreground)] disabled:opacity-50'
-              }
-              onClick={() => {
-                if (actionPending.current || layoutSnapshot().busy) return
-                setRestoreArmed(true)
-              }}
-            >
-              Restore previous layout
-            </button>
-          )}
-          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Copies the folder before moving files.
-          </p>
-        </div>
-      </Section>
-
-      <Section title="Mantu Intelligence">
-        <div className="cl-card flex items-center gap-3 px-3 py-3">
-          <MantuMark size={34} />
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Intelligence dashboard</div>
-            <div className="truncate text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
-              {meetings !== null && meetings.length === 1 ? '' : 's'}.
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenIntelligence}
-            disabled={!onOpenIntelligence}
-            className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--cl-primary)] px-3 py-2 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-          >
-            <ExternalLink size={13} /> Open
-          </button>
-        </div>
-      </Section>
-
-      <TimeSavedSettings settings={settings} patch={patch} />
-
-      <Section title="Meetings & follow-up" icon={FolderOpen}>
-        <div className="flex flex-col gap-1.5">
-          {meetings === null ? (
-            <div className="cl-card px-3 py-2.5">
-              <AgentStatus kind="searching" size="inline" caption />
-            </div>
-          ) : recent.length === 0 ? (
-            <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              No meetings saved yet. They appear here as soon as one ends.
-            </div>
-          ) : (
-            recent.map((m) => (
               <button
-                key={m.file}
                 type="button"
-                onClick={() => onOpenMeeting?.(m.file)}
-                disabled={!onOpenMeeting}
-                className="no-drag cl-focus cl-card flex items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-white/[0.06] disabled:opacity-60"
+                onClick={onOpenIntelligence}
+                disabled={!onOpenIntelligence}
+                className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--cl-primary)] px-3 py-2 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
-                {m.locked ? (
-                  <Lock
-                    size={14}
-                    className="shrink-0 text-[color:var(--cl-muted-foreground)]"
-                    aria-label="Encrypted, can't be opened on this device"
-                  />
-                ) : (
-                  <FileText size={14} className="shrink-0 text-[color:var(--color-accent-text)]" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]">{m.title}</span>
-                {/* Locked: a real encrypted meeting that couldn't be decrypted on this device — surface it
-                    here too (matches RecallView's row) so the click isn't a silent dead end with no cue. */}
-                {m.locked && (
-                  <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
-                    Locked
-                  </span>
-                )}
-                <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-                  {shortDate(m.date)}
-                  {m.durationMin ? ` · ${m.durationMin} min` : ''}
-                </span>
+                <ExternalLink size={13} /> Open
               </button>
-            ))
-          )}
-          <button
-            type="button"
-            onClick={onOpenHistory}
-            disabled={!onOpenHistory}
-            className="no-drag cl-focus mt-1 flex items-center justify-center gap-1.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50"
-          >
-            {HISTORY_LABEL}
-          </button>
-        </div>
-      </Section>
+            </div>
+          </Section>
 
-      <GraphSection settings={settings} patch={patch} />
+          <TimeSavedSettings settings={settings} patch={patch} />
 
-      <Section title="Brain consolidation" icon={Cpu}>
-        <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
-          <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
-          <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 local time</span>
-        </div>
-        <ToggleRow
-          disabled={settings.managedKeys.includes('brainConsolidation')}
-          label="Extra batch extracts between slots"
-          on={settings.brainConsolidation.enabled}
-          onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}
-        />
-        {settings.brainConsolidation.enabled && (
-          <>
-            <div className="mt-2 flex items-center justify-between gap-3">
-              <span className="text-[12px] text-[color:var(--cl-foreground)]">Max passes per day</span>
-              <select
-                className="no-drag cl-focus rounded-lg border border-[var(--cl-input)] bg-white/[0.04] px-2 py-1 text-[12px]"
-                value={settings.brainConsolidation.maxPassesPerDay}
-                onChange={(e) =>
-                  patch({
-                    brainConsolidation: {
-                      ...settings.brainConsolidation,
-                      maxPassesPerDay: Number(e.target.value) as 1 | 2 | 3 | 4
-                    }
-                  })
-                }
+          <Section title="Meetings & follow-up" icon={FolderOpen}>
+            <div className="flex flex-col gap-1.5">
+              {meetings === null ? (
+                <div className="cl-card px-3 py-2.5">
+                  <AgentStatus kind="searching" size="inline" caption />
+                </div>
+              ) : recent.length === 0 ? (
+                <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                  No meetings saved yet. They appear here as soon as one ends.
+                </div>
+              ) : (
+                recent.map((m) => (
+                  <button
+                    key={m.file}
+                    type="button"
+                    onClick={() => onOpenMeeting?.(m.file)}
+                    disabled={!onOpenMeeting}
+                    className="no-drag cl-focus cl-card flex items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-white/[0.06] disabled:opacity-60"
+                  >
+                    {m.locked ? (
+                      <Lock
+                        size={14}
+                        className="shrink-0 text-[color:var(--cl-muted-foreground)]"
+                        aria-label="Encrypted, can't be opened on this device"
+                      />
+                    ) : (
+                      <FileText size={14} className="shrink-0 text-[color:var(--color-accent-text)]" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]">
+                      {m.title}
+                    </span>
+                    {/* Locked: a real encrypted meeting that couldn't be decrypted on this device; surface it
+                        here too (matches RecallView's row) so the click isn't a silent dead end with no cue. */}
+                    {m.locked && (
+                      <span className="shrink-0 rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                        Locked
+                      </span>
+                    )}
+                    <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                      {shortDate(m.date)}
+                      {m.durationMin ? ` · ${m.durationMin} min` : ''}
+                    </span>
+                  </button>
+                ))
+              )}
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                disabled={!onOpenHistory}
+                className="no-drag cl-focus mt-1 flex items-center justify-center gap-1.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50"
               >
-                {[1, 2, 3, 4].map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+                {HISTORY_LABEL}
+              </button>
             </div>
-          </>
-        )}
-      </Section>
+          </Section>
 
-      <Section title="Published wiki (Dust-readable)" icon={FileText}>
-        <ToggleRow
-          disabled={settings.managedKeys.includes('publishBrainPages')}
-          label="Publish meeting intelligence"
-          desc={wikiPublishDisclosure(settings.encryptTranscripts).copy}
-          on={settings.publishBrainPages}
-          onChange={(v) => patch({ publishBrainPages: v })}
-        />
-        {settings.publishBrainPages && (
-          <div className="cl-card mt-2 px-3 py-2.5">
-            <div className="flex items-center gap-2">
-              <FolderOpen size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
-              <span className="min-w-0 flex-1 text-[12px] text-[color:var(--cl-foreground)]">
-                Give Claude your second brain
-              </span>
+          <GraphSection settings={settings} patch={patch} />
+
+          <Section title="Brain consolidation" icon={Cpu}>
+            <div className="flex items-center justify-between gap-3 px-1 py-1 text-[12px]">
+              <span className="text-[color:var(--cl-muted-foreground)]">Index runs</span>
+              <span className="text-[color:var(--cl-foreground)]">06:00 · 12:00 · 18:00 local time</span>
             </div>
-            <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              The published folder includes a{' '}
-              <span className="font-medium text-[color:var(--cl-foreground)]">CLAUDE.md</span> entry doc that orients
-              Claude. Point Claude at this folder (add it to a Claude Project, open it in Claude Desktop, or sync it via
-              a connector) and Claude reads your meetings, people, and deals directly and surfaces your next steps.
-              Nothing here is a raw transcript.
-            </p>
-            <div className="mt-2">
-              <OpenClaudeFolderButton />
-            </div>
-          </div>
-        )}
-      </Section>
+            <ToggleRow
+              disabled={settings.managedKeys.includes('brainConsolidation')}
+              label="Extra batch extracts between slots"
+              on={settings.brainConsolidation.enabled}
+              onChange={(v) => patch({ brainConsolidation: { ...settings.brainConsolidation, enabled: v } })}
+            />
+            {settings.brainConsolidation.enabled && (
+              <>
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <span className="text-[12px] text-[color:var(--cl-foreground)]">Max passes per day</span>
+                  <select
+                    className="no-drag cl-focus rounded-lg border border-[var(--cl-input)] bg-white/[0.04] px-2 py-1 text-[12px]"
+                    value={settings.brainConsolidation.maxPassesPerDay}
+                    onChange={(e) =>
+                      patch({
+                        brainConsolidation: {
+                          ...settings.brainConsolidation,
+                          maxPassesPerDay: Number(e.target.value) as 1 | 2 | 3 | 4
+                        }
+                      })
+                    }
+                  >
+                    {[1, 2, 3, 4].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+          </Section>
 
-      <BrainConnectionsSection settings={settings} patch={patch} />
+          <Section title="Published wiki (Dust-readable)" icon={FileText}>
+            <ToggleRow
+              disabled={settings.managedKeys.includes('publishBrainPages')}
+              label="Publish meeting intelligence"
+              desc={wikiPublishDisclosure(settings.encryptTranscripts).copy}
+              on={settings.publishBrainPages}
+              onChange={(v) => patch({ publishBrainPages: v })}
+            />
+            {settings.publishBrainPages && (
+              <div className="cl-card mt-2 px-3 py-2.5">
+                <div className="flex items-center gap-2">
+                  <FolderOpen size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+                  <span className="min-w-0 flex-1 text-[12px] text-[color:var(--cl-foreground)]">
+                    Give Claude your second brain
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  The published folder includes a{' '}
+                  <span className="font-medium text-[color:var(--cl-foreground)]">CLAUDE.md</span> entry doc that
+                  orients Claude. Point Claude at this folder (add it to a Claude Project, open it in Claude Desktop, or
+                  sync it via a connector) and Claude reads your meetings, people, and deals directly and surfaces your
+                  next steps. Nothing here is a raw transcript.
+                </p>
+                <div className="mt-2">
+                  <OpenClaudeFolderButton />
+                </div>
+              </div>
+            )}
+          </Section>
+        </>
+      ) : null}
 
-      <OperatorMcpServersSection />
+      {showConnections ? (
+        <>
+          <BrainConnectionsSection settings={settings} patch={patch} />
+
+          <OperatorMcpServersSection />
+        </>
+      ) : null}
     </div>
   )
 }

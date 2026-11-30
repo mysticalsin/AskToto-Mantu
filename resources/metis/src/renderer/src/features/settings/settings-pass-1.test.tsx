@@ -37,7 +37,19 @@ function settings(patch: Partial<PublicSettings> = {}): PublicSettings {
   })
 }
 
-type Tab = 'personalize' | 'ai' | 'audio' | 'meetings' | 'intelligence' | 'coach' | 'privacy' | 'profile' | 'about'
+type Tab =
+  | 'personalize'
+  | 'profile'
+  | 'modes'
+  | 'ai'
+  | 'connections'
+  | 'intelligence'
+  | 'audio'
+  | 'meetings'
+  | 'shortcuts'
+  | 'privacy'
+  | 'about'
+  | 'coach'
 
 function renderTab(tab: Tab): string {
   return renderToStaticMarkup(
@@ -70,18 +82,29 @@ describe('Modes prompt field', () => {
 })
 
 describe('Quit and Sign out', () => {
-  it('renders Quit and Sign out only on General', { timeout: 60_000 }, () => {
+  it('renders Quit and Sign out only on Account', { timeout: 60_000 }, () => {
     const speech = renderTab('audio')
-    const general = renderTab('personalize')
+    const account = renderTab('profile')
     const speechBody = speech.slice(0, speech.indexOf('<footer'))
-    const generalBody = general.slice(0, general.indexOf('<footer'))
+    const accountBody = account.slice(0, account.indexOf('<footer'))
     expect(speechBody).not.toContain('Sign out of Métis')
     expect(speechBody).not.toMatch(/>\s*Quit\s*</)
     expect(speech).not.toContain('Sign out of Métis')
     expect(speech).not.toMatch(/>\s*Quit\s*</)
-    expect(generalBody).toContain('Sign out of Métis')
-    expect(generalBody).toMatch(/>\s*Quit\s*</)
-    const others: Tab[] = ['ai', 'audio', 'privacy', 'about']
+    expect(accountBody).toContain('Sign out of Métis')
+    expect(accountBody).toMatch(/>\s*Quit\s*</)
+    const others: Tab[] = [
+      'personalize',
+      'modes',
+      'ai',
+      'connections',
+      'intelligence',
+      'audio',
+      'meetings',
+      'shortcuts',
+      'privacy',
+      'about'
+    ]
     for (const tab of others) {
       const html = renderTab(tab)
       expect(html, tab).not.toContain('Sign out of Métis')
@@ -100,9 +123,9 @@ describe('settings copy that should leave the tabs', () => {
     expect(profile).not.toContain('License server URL')
   })
 
-  it('finds the renamed CLI section and the merged Connections section from search', () => {
+  it('finds the renamed CLI section and the Connections section from search', () => {
     expect(searchSettingsTabs('AI from your CLI').map((tab) => tab.id)).toContain('ai')
-    expect(searchSettingsTabs('Connections').map((tab) => tab.id)).toContain('ai')
+    expect(searchSettingsTabs('Connections').map((tab) => tab.id)).toContain('connections')
   })
 })
 
@@ -189,5 +212,48 @@ describe('dimmed search tabs', () => {
     const root = readModuleSource(__dirname, './SettingsRoot').text
     expect(root).not.toContain('opacity-40')
     expect(root).toContain('var(--color-ink-3)')
+  })
+})
+
+describe('Settings left sidebar rail and focused sections', () => {
+  it('renders a vertical sidebar tablist with all 11 sections and supports vertical + horizontal arrow keys', () => {
+    const html = renderTab('personalize')
+    expect(html).toContain('role="tablist"')
+    expect(html).toContain('aria-orientation="vertical"')
+    expect(html).toContain('w-[188px]')
+    for (const id of [
+      'personalize',
+      'profile',
+      'modes',
+      'ai',
+      'connections',
+      'intelligence',
+      'audio',
+      'meetings',
+      'shortcuts',
+      'privacy',
+      'about'
+    ]) {
+      expect(html, id).toContain(`id="settings-tab-${id}"`)
+    }
+    const root = readModuleSource(__dirname, './SettingsRoot').text
+    expect(root).toContain("e.key === 'ArrowDown'")
+    expect(root).toContain("e.key === 'ArrowUp'")
+    expect(root).toContain("e.key === 'ArrowRight'")
+    expect(root).toContain("e.key === 'ArrowLeft'")
+  })
+
+  it('splits Connections and Intelligence into distinct low-scroll sections', () => {
+    const connections = renderTab('connections')
+    expect(connections).toContain('data-connection-row="pipedream"')
+    expect(connections).toContain('data-connection-row="odoo"')
+    expect(connections).not.toContain('Brain consolidation')
+    expect(connections).not.toContain('Published wiki (Dust-readable)')
+
+    const intelligence = renderTab('intelligence')
+    expect(intelligence).toContain('Brain consolidation')
+    expect(intelligence).toContain('Published wiki (Dust-readable)')
+    expect(intelligence).not.toContain('data-connection-row="pipedream"')
+    expect(intelligence).not.toContain('data-connection-row="odoo"')
   })
 })
