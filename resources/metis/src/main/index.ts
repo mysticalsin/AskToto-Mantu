@@ -630,7 +630,7 @@ import {
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { createBrainContextOwner } from './brain/context-owner'
-import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
+import { currentPartitionId, followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
   createBrainContextEnvelope,
   unavailableBrainContextEnvelope,
@@ -1248,6 +1248,8 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
 }
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
+let brainBootDeferredForSignIn = false
+let brainBootSafeStart = false
 
 function isMeetingListening(): boolean {
   return inputSessionAuthority.hasMeetingReservation
@@ -6676,6 +6678,7 @@ function registerIpc(): void {
     prewarmCli() // warm the CLI binary cache so the first CLI ask doesn't stall on a login-shell lookup
     refreshScreenPreprocess() // start background screen pre-analysis if eligible now that we're signed in
     voiceActions?.onSignedIn()
+    if (status.ok) runDeferredBrainBootIfNeeded()
     return status
   })
   ipcMain.handle(IPC.authSignOut, async (e) => {
@@ -9001,11 +9004,13 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         // boot-incomplete.json stuck for the next launch.
         try {
           if (earlyDeath) {
+            brainBootSafeStart = true
             mainLog.warn(
               `[boot] safe start — skipping the brain backfill/reconcile resume: ${describeEarlyDeath(earlyDeath)}`
             )
             auditLog('app.error.early_death', { consecutive: earlyDeath.consecutive, recoveryStatus: 'safe_start' })
           } else {
+            if (!currentPartitionId()) brainBootDeferredForSignIn = true
             // Per-step isolation: one failing resume must not skip the remaining boot work or the finally clear.
             try {
               bootWork.run('resumeBackfillIfPending', () =>
@@ -9088,6 +9093,15 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       mainLog.error('[boot] Métis startup failed:', redactSecrets(detail))
       auditLog('app.crash', crashDetail('boot', { message: redactSecrets(e instanceof Error ? e.message : String(e)) }))
     })
+}
+
+function runDeferredBrainBootIfNeeded(): void {
+  if (!brainBootDeferredForSignIn || brainBootSafeStart || !currentPartitionId()) return
+  brainBootDeferredForSignIn = false
+  void resumeBackfillIfPending().catch((e) => mainLog.warn('[boot] resumeBackfillIfPending failed:', e))
+  void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[boot] reconcileMeetingsInBackground failed:', e))
+  void catchUpIntelligenceIndexIfNeeded().catch((e) => mainLog.error('[intelligence-index] launch catch-up failed:', e))
+  void runConsolidationIfDue().catch((e) => mainLog.warn('[brain] demoted consolidation check failed:', e))
 }
 const quitLifecycle = installAppQuitLifecycle(app, {
   speechPackDesktop: () => speechPackDesktop,

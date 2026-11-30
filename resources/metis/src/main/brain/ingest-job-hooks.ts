@@ -1,6 +1,8 @@
 import { isErasureFenced } from '../memory-partition/erasure-fence'
 import { currentPartitionId, runInPartition } from '../memory-partition/memory-access'
 
+export { currentPartitionId }
+
 /** Callbacks a queued job carries (live-save admission fences and receipt joins). Shared shape of `Job` in ingest.ts. */
 export interface JobHooks {
   admissionChecks?: Array<() => void>

@@ -1,10 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  createSpeechTransferPolicyCache,
-  TRANSFER_POLICY_CACHE_TTL_MS
-} from './speech-pack-bootstrap'
+import { createSpeechTransferPolicyCache, TRANSFER_POLICY_CACHE_TTL_MS } from './speech-pack-bootstrap'
 
 describe('createSpeechTransferPolicyCache (per-chunk transfer authorization storm fix)', () => {
   it('coalesces repeated per-chunk policy checks within TTL at the same settings epoch into one evaluation', () => {

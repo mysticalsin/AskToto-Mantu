@@ -12,6 +12,7 @@ import { indexUnavailableAsync as indexUnavailable, loadJson, readJson, writeJso
 import { requestBackfillRun, type BackfillStartResult, type BackfillCompletion } from './ingest'
 import { auditLog, mainLog } from '../logger'
 import { reportDeferred, whenMaintenanceWindowOpens } from '../infra/scheduler/maintenance'
+import { currentPartitionId } from '../memory-partition/memory-access'
 import type { WorkTrigger } from '../infra/scheduler/policy'
 
 /** The machine's current IANA time zone, read on every call so a zone change (travel, DST rules) applies at the
@@ -448,6 +449,7 @@ export async function catchUpIntelligenceIndexIfNeeded(
   now?: number,
   s?: Settings
 ): Promise<IntelligenceIndexResult | { ran: false; queued: 0; reason: 'current' }> {
+  if (!currentPartitionId()) return { ran: false, queued: 0, reason: 'current' }
   await whenMaintenanceWindowOpens()
   const at = now ?? Date.now()
   const settings = s ?? getSettings()

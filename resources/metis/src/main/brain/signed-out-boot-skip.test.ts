@@ -21,7 +21,12 @@ import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-
 import type { MemoryAccess, MemoryPartitions } from '../memory-partition/memory-partitions'
 import { resetSettingsCacheForTests } from '../store'
 import { resetConsolidationLockForTests, runConsolidationIfDue } from './consolidate'
-import { reconcileMeetingsInBackground, resumeBackfillIfPending, whenDrainSettles, whenIndexWritesSettle } from './ingest'
+import {
+  reconcileMeetingsInBackground,
+  resumeBackfillIfPending,
+  whenDrainSettles,
+  whenIndexWritesSettle
+} from './ingest'
 import { catchUpIntelligenceIndexIfNeeded } from './intelligence-index'
 
 function makePartitions(access: () => MemoryAccess): MemoryPartitions {
