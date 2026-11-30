@@ -1,6 +1,6 @@
 /**
  * Owner feedback inbox. The page lists metadata. The drawer is filled when a row is opened.
- * There is no ticket control here; that arrives with the ticket brief.
+ * A validated report shows a work-item draft. Nothing is posted until Create ticket.
  */
 import { esc } from '../index'
 import { relativeTime } from '../primitives'
@@ -33,6 +33,8 @@ export interface FeedbackDetail extends FeedbackListItem {
   decidedAt: number | null
   ticketId: number | null
   ticketUrl: string | null
+  ticketError?: string | null
+  ticketingConfigured?: boolean
 }
 
 const FILTERS = ['new', 'validated', 'rejected', 'ticketed', 'all'] as const
@@ -95,7 +97,14 @@ export function renderFeedbackDetail(detail: FeedbackDetail): string {
     ${diagnostics}
     ${shot}
     ${note}
-    <div class="fb-actions">
+    ${decisionControls(detail)}
+    ${ticketControls(detail)}
+  </article>`
+}
+
+function decisionControls(detail: FeedbackDetail): string {
+  if (detail.status !== 'new') return ''
+  return `<div class="fb-actions">
       <label>Title <input data-feedback-title type="text" maxlength="200"></label>
       <label>Note <input data-feedback-note type="text" maxlength="500"></label>
       <label>Severity
@@ -108,8 +117,54 @@ export function renderFeedbackDetail(detail: FeedbackDetail): string {
       </label>
       <button type="button" data-feedback-validate>Validate</button>
       <button type="button" data-feedback-reject>Reject</button>
-    </div>
-  </article>`
+    </div>`
+}
+
+function ticketControls(detail: FeedbackDetail): string {
+  const href = ticketHref(detail.ticketUrl)
+  if (detail.ticketId != null && href) {
+    return `<p><a href="${esc(href)}">Work item ${esc(String(detail.ticketId))}</a></p>`
+  }
+  if (detail.status !== 'validated') return ''
+  if (detail.ticketingConfigured !== true) return '<p>Ticketing is not configured.</p>'
+  const feature = detail.kind === 'feature'
+  const title = esc(detail.title ?? '')
+  const text = esc(detail.text)
+  return `<div class="fb-ticket">
+      <label>Title <input data-feedback-ticket-title type="text" maxlength="200" value="${title}"></label>
+      <label>Description <textarea data-feedback-ticket-description maxlength="4000">${text}</textarea></label>
+      <label>Type
+        <select data-feedback-ticket-type>
+          <option value="bug"${feature ? '' : ' selected'}>bug</option>
+          <option value="feature"${feature ? ' selected' : ''}>feature</option>
+        </select>
+      </label>
+      <label>Severity
+        <select data-feedback-ticket-severity>
+          <option value="1">1</option>
+          <option value="2" selected>2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+        </select>
+      </label>
+      <label><input data-feedback-ticket-logs type="checkbox" checked> Include logs</label>
+      <label><input data-feedback-ticket-shot type="checkbox"> Include a screenshot</label>
+      <label><input data-feedback-ticket-factory type="checkbox" checked> Factory</label>
+      <p data-feedback-ticket-error role="alert"></p>
+      <button type="button" data-feedback-ticket-create>Create ticket</button>
+    </div>`
+}
+
+function ticketHref(url: string | null): string | null {
+  if (!url) return null
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'dev.azure.com') return null
+    if (parsed.username || parsed.password) return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
 }
 
 function diagnosticFiles(diagnostics: FeedbackDetail['diagnostics']): string {

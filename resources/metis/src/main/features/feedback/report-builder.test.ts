@@ -179,4 +179,21 @@ describe('feedback report builder', () => {
     )
     expect(built.ok).toBe(false)
   })
+
+  it('shows each attached log in the preview, with the secret already scrubbed', () => {
+    const built = buildFeedbackReport(
+      input({
+        bundle: { entries: [{ name: 'app.log', bytes: Buffer.from(`line ${TOKEN}`) }] },
+        mtimes: { 'app.log': 1 }
+      }),
+      redact
+    )
+    expect(built.ok).toBe(true)
+    if (!built.ok) return
+    expect(built.preview.files).toEqual([
+      expect.objectContaining({ name: 'app.log', redactions: 1, text: 'line [redacted key]' })
+    ])
+    expect(JSON.stringify(built.preview)).not.toContain(TOKEN)
+    expect(built.preview.text).not.toContain(TOKEN)
+  })
 })

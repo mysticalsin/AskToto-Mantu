@@ -3,6 +3,7 @@ import type { UpdateInstallResult } from '@shared/update-lifecycle'
 import { UPDATE_DEFERRED_COPY } from '@shared/update-lifecycle'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { deferred, mountComponent, textOf } from '../test-helpers/hook-runtime'
+import { CrashCard } from '../features/feedback/CrashCard'
 import { OverlayToasts, type OverlayToastsProps } from './OverlayToasts'
 import { UpdateReadyToast } from './UpdateReadyToast'
 
@@ -255,5 +256,187 @@ describe('OverlayToasts restart notice', () => {
     await mounted.settle()
     expect(installUpdate).toHaveBeenCalledTimes(2)
     expect(mounted.text()).toContain(NOT_SIGNED_IN)
+  })
+})
+
+interface DictationSnap {
+  revision: number
+  state: string
+  message: null
+  enabled: boolean
+  shortcut: 'running'
+}
+
+function dictationSnap(revision: number, state: string): DictationSnap {
+  return { revision, state, message: null, enabled: true, shortcut: 'running' }
+}
+
+function captureOf(view: ReturnType<typeof mountComponent>): boolean {
+  return view.one((el) => el.type === CrashCard, 'card').props.captureActive === true
+}
+
+function quietToto(extra: Record<string, unknown>): Record<string, unknown> {
+  return {
+    installUpdate: vi.fn(),
+    getQuietPolicy: () =>
+      Promise.resolve({
+        toast: 'allow',
+        sound: 'allow',
+        proactiveSuggestion: 'allow',
+        autoAnswerCard: 'allow',
+        coachCue: 'allow'
+      }),
+    onSettingsChanged: () => () => {},
+    onQuietPolicyChanged: () => () => {},
+    onQuietOutputReleased: () => () => {},
+    quietOutputOffer: () => Promise.resolve(),
+    getShortcutFailures: () => Promise.resolve([]),
+    onShortcutFailures: () => () => {},
+    feedbackCrashAck: extra.feedbackCrashAck,
+    dictationStatus: extra.dictationStatus
+  }
+}
+
+describe('OverlayToasts counts dictation as capture', () => {
+  const listeners = new Set<(status: DictationSnap) => void>()
+  const ack = vi.fn(async () => ({ ok: true }))
+
+  function mountListening(snapshot: DictationSnap): ReturnType<typeof mountComponent> {
+    vi.stubGlobal('window', {
+      addEventListener() {},
+      removeEventListener() {},
+      toto: quietToto({
+        feedbackCrashAck: ack,
+        dictationStatus: {
+          getState: async () => snapshot,
+          onState(cb: (status: DictationSnap) => void) {
+            listeners.add(cb)
+            return () => listeners.delete(cb)
+          }
+        }
+      })
+    })
+    return mountComponent(OverlayToasts, {
+      ...overlayProps(),
+      listening: false,
+      admitting: false,
+      capturing: false,
+      updateReady: { open: false }
+    })
+  }
+
+  afterEach(() => {
+    listeners.clear()
+    ack.mockClear()
+    vi.unstubAllGlobals()
+  })
+
+  it('treats listening dictation as capture and idle dictation as idle', async () => {
+    let snapshot = dictationSnap(1, 'listening')
+    const view = mountListening(snapshot)
+    await view.settle()
+    expect(captureOf(view)).toBe(true)
+    expect(ack).not.toHaveBeenCalled()
+    snapshot = dictationSnap(2, 'idle')
+    for (const listener of listeners) listener(snapshot)
+    await view.settle()
+    expect(captureOf(view)).toBe(false)
+    view.unmount()
+  })
+
+  it('ignores a late dictation snapshot older than one already applied', async () => {
+    const view = mountListening(dictationSnap(2, 'listening'))
+    await view.settle()
+    expect(captureOf(view)).toBe(true)
+    for (const listener of listeners) listener(dictationSnap(1, 'idle'))
+    await view.settle()
+    expect(captureOf(view)).toBe(true)
+    for (const listener of listeners) listener(dictationSnap(3, 'idle'))
+    await view.settle()
+    expect(captureOf(view)).toBe(false)
+    view.unmount()
+  })
+
+  it('stays capturing until the first snapshot, and a null snapshot does not release it', async () => {
+    let resolveState: (value: DictationSnap | null) => void = () => undefined
+    const pending = new Promise<DictationSnap | null>((resolve) => {
+      resolveState = resolve
+    })
+    vi.stubGlobal('window', {
+      addEventListener() {},
+      removeEventListener() {},
+      toto: quietToto({
+        feedbackCrashAck: ack,
+        dictationStatus: {
+          getState: () => pending,
+          onState(cb: (status: DictationSnap) => void) {
+            listeners.add(cb)
+            return () => listeners.delete(cb)
+          }
+        }
+      })
+    })
+    const view = mountComponent(OverlayToasts, {
+      ...overlayProps(),
+      listening: false,
+      admitting: false,
+      capturing: false,
+      updateReady: { open: false }
+    })
+    expect(captureOf(view)).toBe(true)
+    resolveState(null)
+    await view.settle()
+    expect(captureOf(view)).toBe(true)
+    for (const listener of listeners) listener(dictationSnap(3, 'off'))
+    await view.settle()
+    expect(captureOf(view)).toBe(false)
+    view.unmount()
+  })
+
+  it('counts starting, thinking, and inserting as capture, then done and failed as idle', async () => {
+    const view = mountListening(dictationSnap(1, 'starting'))
+    await view.settle()
+    expect(captureOf(view)).toBe(true)
+    for (const state of ['thinking', 'inserting'] as const) {
+      for (const listener of listeners) listener(dictationSnap(2, state))
+      await view.settle()
+      expect(captureOf(view)).toBe(true)
+    }
+    for (const state of ['done', 'failed'] as const) {
+      for (const listener of listeners) listener(dictationSnap(3, state))
+      await view.settle()
+      expect(captureOf(view)).toBe(false)
+    }
+    view.unmount()
+  })
+
+  it('stays capturing when the dictation snapshot cannot be read', async () => {
+    vi.stubGlobal('window', {
+      addEventListener() {},
+      removeEventListener() {},
+      toto: quietToto({
+        feedbackCrashAck: ack,
+        dictationStatus: {
+          getState: async () => {
+            throw new Error('timeout')
+          },
+          onState(cb: (status: DictationSnap) => void) {
+            listeners.add(cb)
+            return () => listeners.delete(cb)
+          }
+        }
+      })
+    })
+    const view = mountComponent(OverlayToasts, {
+      ...overlayProps(),
+      listening: false,
+      admitting: false,
+      capturing: false,
+      updateReady: { open: false }
+    })
+    await view.settle()
+    expect(captureOf(view)).toBe(true)
+    expect(ack).not.toHaveBeenCalled()
+    view.unmount()
   })
 })

@@ -202,6 +202,7 @@ describe('owner feedback inbox', () => {
     expect(packed).not.toContain('seen once')
     expect(audits.filter((a) => a.action === 'feedback.validate')).toHaveLength(1)
     const ticket = await call(`/v1/admin/feedback/${ID}/ticket`, TEST_OWNER_EMAIL, db, 'POST', { title: 'x' })
-    expect(ticket.status).toBe(404)
+    expect(ticket.status).toBe(400)
+    expect(await ticket.json()).toEqual({ ok: false, error: 'invalid ticket' })
   })
 })
