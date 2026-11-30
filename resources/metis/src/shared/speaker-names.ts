@@ -110,10 +110,10 @@ export function isReservedSpeakerName(name: string): boolean {
   return canonicalSpeakerName(name) === OPERATOR_PROFILE_NAME
 }
 
-/** Session cluster labels look like "Speaker 1", "Speaker 12". Enrolled names do not. */
+/** Session labels look like "Speaker 1" or "Speaker A". Enrolled names do not. */
 export function isSessionSpeakerLabel(name: string | undefined | null): boolean {
   if (!name) return false
-  return /^Speaker \d+$/i.test(name.trim())
+  return /^Speaker (?:\d+|[A-Z])$/i.test(name.trim())
 }
 
 /**

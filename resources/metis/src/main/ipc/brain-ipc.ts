@@ -70,6 +70,7 @@ import {
   setDealOutcome,
   slugify as brainSlugify
 } from '../brain/store'
+import { setScreenPeople } from '../features/speaker-from-screen'
 import { setDealDecision } from '../brain/deal-decision-store'
 import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
 import { isDismissedSuggestion } from '@shared/provenance-dismiss'
@@ -361,7 +362,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   ipcMain.handle(IPC.brainEntityNames, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { names: [] }
-    return loadBrainEntityDisplayNames(getSettings())
+    return loadBrainEntityDisplayNames(getSettings()).then((result) => {
+      setScreenPeople(result.names)
+      return result
+    })
   })
   // Deal outcome — the human closes the loop the LLM never may (see DealEntitySchema.outcome). Main-window
   // only: it's a brain WRITE, like brainCommitmentSettle. Same slug convention too: the renderer sends the

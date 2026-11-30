@@ -4,6 +4,7 @@ import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import type { EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { resolveNova3LanguageQuery } from '@shared/cloud-stt-language'
 import { canUpgradeSpeakerLabel } from '@shared/speaker-names'
+import { rememberFeedVoice } from './speaker-voice-memory'
 import {
   listenSpeechEngine,
   speakerEmbedResultIsStale,
@@ -197,6 +198,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
                 dropCommittedLine(committedAt)
                 return
               }
+              if (res?.cluster) rememberFeedVoice(res)
               if (res?.name) attachSpeakerName(committedAt, res.name)
             })
             .catch(() => {})
@@ -376,6 +378,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
                   dropCommittedLine(committedAt)
                   return
                 }
+                if (res?.cluster) rememberFeedVoice(res)
                 if (res?.name) attachSpeakerName(committedAt, res.name)
               })
               .catch(() => {})

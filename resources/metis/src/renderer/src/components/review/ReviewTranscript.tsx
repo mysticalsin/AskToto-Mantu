@@ -8,6 +8,7 @@ import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewMarks } from './ReviewMarks'
 import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
+import { SpeakerNameChoices } from '../SpeakerNameChoices'
 import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
@@ -98,6 +99,7 @@ export function TranscriptDisclosure({
       </button>
     )
   }
+  const choiceLabels = speechLines.map((line) => line.name ?? '')
   return (
     <section>
       <div className="mb-1.5 flex items-center justify-between">
@@ -137,6 +139,7 @@ export function TranscriptDisclosure({
                     }
                   >
                     {speakerDisplay(l)}
+                    <SpeakerNameChoices labels={choiceLabels} current={speakerDisplay(l)} />
                     {speakerConfirmationBadge(l) ? (
                       <span
                         data-speaker-badge="confirmed"

@@ -1,6 +1,6 @@
 /**
  * Utility-process entry for screen frames. Resize, fingerprint, OCR and picture regions run here.
- * Main only receives text. One process stays up. Low priority. No screen text in logs.
+ * Main receives text and speaking scores, not pixels. One process stays up. Low priority. No names in logs.
  */
 import { nativeImage, type NativeImage } from 'electron'
 import { constants, setPriority } from 'node:os'
@@ -9,6 +9,7 @@ import { loadOcrNative } from './features/screen-ocr/ocr-native'
 import { createOcrRead, reportServedEngine, RUST_READER_ENABLED, type OcrMode } from './features/screen-ocr/ocr-read'
 import { findPictureRegions, type NormalizedBox } from './features/screen-ocr/picture-regions'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
+import { scoreSpeakingTiles } from './features/speaker-from-screen/scores'
 import { extractScreenLines } from './mac-helper'
 import { createWinOcrReader, winOcrHelperPresent } from './features/screen-ocr/win-ocr'
 
@@ -32,6 +33,24 @@ const port = (process as NodeJS.Process & { parentPort?: HostPort }).parentPort
 
 const win =
   process.platform === 'win32' && winOcrHelperPresent() ? createWinOcrReader({ log: () => undefined }) : null
+
+function speakingScores(img: NativeImage, text: ScreenText): { name: string; score: number }[] {
+  try {
+    const size = img.getSize()
+    if (size.width < 1 || size.height < 1) return []
+    const data = img.toBitmap()
+    if (data.length < size.width * size.height * 4) return []
+    return scoreSpeakingTiles({
+      data,
+      width: size.width,
+      height: size.height,
+      order: 'bgra',
+      lines: text.lines
+    })
+  } catch {
+    return []
+  }
+}
 
 function fromBitmap(data: Uint8Array, width: number, height: number): NativeImage | null {
   const img = nativeImage.createFromBitmap(Buffer.from(data), { width, height, scaleFactor: 1 })
@@ -178,6 +197,7 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
       const reason = read.reason
       if (!img || !read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
       const pictures = picturesOf(img, read.text)
+      const speakers = speakingScores(img, read.text)
       return {
         id,
         type: 'result',
@@ -185,7 +205,8 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
         pictures,
         flat: formatScreenText(read.text, pictures),
         engine,
-        reason
+        reason,
+        ...(speakers.length ? { speakers } : {})
       }
     }
     return { id, type: 'error' }

@@ -7,12 +7,13 @@
  * Privacy and cost, enforced here:
  *  - Private View drops the cache and the ring. A capture while it is on is refused.
  *  - Change detection is the downscaled luma print. An unchanged frame refreshes the stamp and does not
- *    read again. A hold, never longer than 30s, keeps that text fresh while now < holdUntil + TTL.
+ *    read again. A held speaking score is replayed on that tick and on a tick still inside the hash gap.
+ *    A hold, never longer than 30s, keeps that text fresh while now < holdUntil + TTL.
  *  - A thrown read is not cached, so the next look tries the same frame again. No capture when nothing can read.
  *  - One read at a time. About once a second while the screen is changing, and a hash at least every 6s when
- *    idle. The timer length follows that cadence. Paused when the screen is locked, the display is asleep,
- *    the app is hidden, screen context is off, the front app is excluded, a private window is up,
- *    battery saver is on, or this process is busy.
+ *    idle. A held Teams score is still fed once a second, without a new capture. The timer pauses when the
+ *    screen is locked, the display is asleep, the app is hidden, screen context is off, the front app is
+ *    excluded, a private window is up, battery saver is on, or this process is busy.
  *  - Failure backoff (M2-0429): a capture that keeps failing backs off and stops after 5 permission failures.
  *  - Gated: a signed-in session, the `backgroundScreenContext` setting, an on-device reader or a ready local
  *    runtime, Screen Recording already granted on macOS, and a live foreground-window signal.
@@ -29,16 +30,19 @@ import type { NormalizedBox } from './features/screen-ocr/picture-regions'
 import {
   appExcluded,
   createConstantReader,
+  HASH_INTERVAL_MS,
   readIntervalMs,
   shouldReadRegion,
   regionPlan
 } from './features/screen-ocr/constant-reader'
 import {
   CHANGING_HOLD_MS,
+  CHANGING_INTERVAL_MS,
   nextReadCadence,
   type ReaderGateSnapshot
 } from './features/screen-ocr/read-cadence'
 import { formatScreenText, type ScreenReading } from './features/screen-ocr/screen-layout'
+import { noteScreenScores, screenSpeakerGate } from './features/speaker-from-screen'
 import {
   activeScreenRing,
   createScreenRing,
@@ -249,6 +253,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   let unchangedPasses = 0
   let holdUntil = 0
   let lastCpu = 0
+  let heldSpeakerWindow = ''
+  let heldSpeakerScores: readonly { name: string; score: number }[] = []
   const platform = deps.platform ?? process.platform
   const reader = createConstantReader({ now })
 
@@ -266,6 +272,60 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   function forgetScreen(): void {
     cache = null
     ring.clear()
+    heldSpeakerWindow = ''
+    heldSpeakerScores = []
+  }
+
+  function noteHeldSpeakers(
+    windowId: string,
+    scores: readonly { name: string; score: number }[],
+    at: number
+  ): void {
+    const front = watcher?.current()
+    const title = front && front.windowId === windowId ? front.title : ''
+    const gatePlatform = platform === 'win32' ? 'win32' : platform === 'darwin' ? 'darwin' : 'other'
+    noteScreenScores({
+      platform: gatePlatform,
+      bundleId: platform === 'darwin' ? windowId : '',
+      title,
+      permission: 'granted',
+      screenContextOn: true,
+      excluded: false,
+      privateWindow: false,
+      scores,
+      at
+    })
+  }
+
+  /** Feed the last scores again. The caller is not reading this frame. */
+  function replayHeldSpeakers(windowId: string): void {
+    if (heldSpeakerWindow !== windowId || activeWindowId() !== windowId) return
+    if (heldSpeakerScores.length === 0) return
+    noteHeldSpeakers(windowId, heldSpeakerScores, now())
+  }
+
+  function heldTeamsLive(): boolean {
+    if (!heldSpeakerWindow || heldSpeakerScores.length === 0) return false
+    if (activeWindowId() !== heldSpeakerWindow) return false
+    try {
+      const front = watcher?.current()
+      const title = front && front.windowId === heldSpeakerWindow ? front.title : ''
+      const gatePlatform = platform === 'win32' ? 'win32' : platform === 'darwin' ? 'darwin' : 'other'
+      const capture = deps.screenCaptureGranted
+      const excluded = appExcluded(heldSpeakerWindow, deps.excludedAppIds?.() ?? [])
+      const privateWindow = deps.privateViewOn() || deps.privateWindow?.() === true
+      return screenSpeakerGate({
+        platform: gatePlatform,
+        bundleId: platform === 'darwin' ? heldSpeakerWindow : '',
+        title,
+        permission: !capture || capture() ? 'granted' : 'revoked',
+        screenContextOn: deps.getSettings().backgroundScreenContext === true,
+        excluded,
+        privateWindow
+      }).ok
+    } catch {
+      return false
+    }
   }
 
   function asPrint(value: unknown): FramePrint | undefined {
@@ -283,28 +343,40 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   async function readFrame(
     vision: string,
     ocrImage: string
-  ): Promise<{ text: string | null; pictures: number; failed: boolean }> {
+  ): Promise<{
+    text: string | null
+    pictures: number
+    failed: boolean
+    speakers: readonly { name: string; score: number }[]
+  }> {
+    const empty = {
+      text: null as string | null,
+      pictures: 0,
+      failed: false,
+      speakers: [] as readonly { name: string; score: number }[]
+    }
     if (deps.readScreen) {
       let reading: ScreenReading | null = null
       try {
         reading = await deps.readScreen({ image: vision, ocrImage })
       } catch (err) {
         log('warn', `[screen-preprocess] read failed: ${err instanceof Error ? err.name : 'error'}`)
-        return { text: null, pictures: 0, failed: true }
+        return { ...empty, failed: true }
       }
-      if (!reading) return { text: null, pictures: 0, failed: false }
+      if (!reading) return empty
       return {
         text: formatScreenText(reading.text, reading.pictures),
         pictures: reading.pictures.length,
-        failed: false
+        failed: false,
+        speakers: reading.speakers ?? []
       }
     }
-    if (!deps.extractScreenText) return { text: null, pictures: 0, failed: false }
+    if (!deps.extractScreenText) return empty
     try {
-      return { text: await deps.extractScreenText(ocrImage), pictures: 0, failed: false }
+      return { ...empty, text: await deps.extractScreenText(ocrImage) }
     } catch (err) {
       log('warn', `[screen-preprocess] read failed: ${err instanceof Error ? err.name : 'error'}`)
-      return { text: null, pictures: 0, failed: true }
+      return { ...empty, failed: true }
     }
   }
 
@@ -356,7 +428,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const cacheStale = cache !== null && generationNow !== undefined && cache.generation !== generationNow
     // The idle cadence can wait 8s. A change is still hashed within 6s, which is what the hold promises.
     const hashGap = Math.min(decision.intervalMs, 6_000)
-    if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) return 'deferred'
+    if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) {
+      replayHeldSpeakers(forWindowId)
+      return 'deferred'
+    }
     if (!captureBackoff.canAttempt(now())) return
     if (!reader.canAttempt(now())) return
     describing = true
@@ -398,6 +473,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         cache = { ...entry, capturedAt: at }
         lastSuccessAt = at
         stamp(entry.description, hash, forWindowId, at)
+        replayHeldSpeakers(forWindowId)
         return 'unchanged'
       }
       let print: unknown = shot.print
@@ -413,6 +489,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         cache = { ...entry, capturedAt: at, screenHash: hash }
         lastSuccessAt = at
         stamp(entry.description, hash, forWindowId, at)
+        replayHeldSpeakers(forWindowId)
         return 'unchanged'
       }
       const plan = shot.dirtyRects ? regionPlan(shot.dirtyRects.length) : 'full'
@@ -427,6 +504,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
           engine: deps.readScreen ? 'rust' : 'system'
         })
         reader.noteRecovered()
+        replayHeldSpeakers(forWindowId)
         return 'unchanged'
       }
       // The Rust reader re-recognises only the changed tiles. The whole frame is the input it diffs.
@@ -445,6 +523,9 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       }
       if (activeWindowId() !== forWindowId) return
       const at = now()
+      heldSpeakerWindow = forWindowId
+      heldSpeakerScores = read.speakers.slice(0, 16)
+      if (heldSpeakerScores.length > 0) noteHeldSpeakers(forWindowId, heldSpeakerScores, at)
       const empty = !(read.text && read.text.trim())
       const description = empty ? NO_SCREEN_TEXT_MESSAGE : read.text!
       cache = {
@@ -516,7 +597,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       gates = OPEN_GATES
     }
     const granted = deps.screenCaptureGranted
-    return readIntervalMs({
+    const interval = readIntervalMs({
       locked: gates.locked,
       asleep: gates.displayAsleep,
       hidden: appIsHidden(deps),
@@ -529,6 +610,9 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       cpuPercent: lastCpu,
       screenChanging: changing
     })
+    // The hash stays on the idle wait. The score tick does not, or a held ring never reaches three samples.
+    if (interval === HASH_INTERVAL_MS && heldTeamsLive()) return CHANGING_INTERVAL_MS
+    return interval
   }
 
   function arm(): void {
