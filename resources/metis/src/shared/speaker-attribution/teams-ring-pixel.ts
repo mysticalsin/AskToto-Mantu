@@ -207,6 +207,8 @@ export function detectTeamsActiveSpeakers(
   lines: readonly OcrTextLine[],
   roster: readonly string[] = []
 ): TeamsActiveSpeakersResult {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+  if (env?.[TEAMS_RING_OCR_KILL_SWITCH] === '1') return { active: [], overlap: false }
   const sf = toSafeFrame(frame)
   if (!sf || !Array.isArray(lines) || lines.length === 0) return { active: [], overlap: false }
   const fullWidth = Math.floor(frame.width)

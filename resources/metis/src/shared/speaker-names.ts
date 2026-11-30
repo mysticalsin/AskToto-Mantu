@@ -78,7 +78,7 @@ export function unknownSpeakerLabel(ordinal: number): string {
 
 export function isUnknownSpeakerLabel(name: string | undefined | null): boolean {
   if (!name) return false
-  return new RegExp(`^${UNKNOWN_SPEAKER_PREFIX} \\d+$`, 'i').test(name.trim())
+  return new RegExp(`^${UNKNOWN_SPEAKER_PREFIX}(?: \\d+)?$`, 'i').test(name.trim())
 }
 
 export function isOverlapSpeakerLabel(name: string | undefined | null): boolean {

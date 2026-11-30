@@ -123,7 +123,10 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // commitLine returned), here and in main's ledger. Upgrades placeholders; never overwrites a confirmed name.
   const attachSpeakerName = (t: number, name: string): void => {
     const patch = (list: TranscriptLine[]): TranscriptLine[] | null => {
-      const idx = list.findIndex((l) => l.t === t && l.speaker === 'them' && canUpgradeSpeakerLabel(l.name))
+      const idx = list.findIndex(
+        (l) =>
+          l.t === t && l.speaker === 'them' && l.nameState !== 'corrected-by-user' && canUpgradeSpeakerLabel(l.name)
+      )
       if (idx < 0) return null
       const current = list[idx]?.name
       if (isSpeakerSeparationNotice(name) && current?.trim() && !isSpeakerSeparationNotice(current)) return null
@@ -158,115 +161,115 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // did NOT commit a line (phantom text, a suppressed dupe run, a dead/stopped session), so a caller can
   // skip that follow-up work instead of resolving a name for a line that was never shown.
   const commitLine = (
-      text: string,
-      speaker: Speaker,
-      name?: string,
-      provisional?: boolean,
-      options?: {
-        segmentId?: string
-        providerLanguage?: string
-        preserveProviderText?: boolean
-        speech?: Extract<CloudSpeechEvent, { type: 'segment' }>
-      }
-    ): number | null => {
-      // Drop phantom/hallucinated lines + non-speech sound-event captions ("[BELL RINGS]", "(applause)",
-      // "♪♪♪") before touching state — so they never display live, never reach the recap, never get saved.
-      // Single chokepoint for both the Whisper worker and Parakeet paths.
-      if (!options?.preserveProviderText && isNonSpeechLine(text)) return null
-      // Collapse an intra-line decoder loop BEFORE corrections/casing so those run on the short form.
-      let corrected = options?.preserveProviderText ? text : collapseRepeatedPhrase(text)
-      if (!options?.preserveProviderText) {
-        for (const { re, to } of correctionsRef.current) corrected = corrected.replace(re, to)
-        corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
-        // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
-        if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
-        corrected = applyTranscriptPostPass(corrected)
-        const spoken = corrected
-        const ctx = lineContextFrom(linesRef.current, speaker || 'you')
-        const prepared = textAfterBoundary(spoken, ctx)
-        let polished = polishCommittedLine(spoken, linesRef.current, speaker || 'you', !!provisional)
-        const themEcho =
-          (speaker || 'you') === 'them' &&
-          themEchoIsLive(ctx.otherAt) &&
-          (isLoopbackBleed(ctx.other, spoken) || isLoopbackBleed(ctx.other, prepared.text))
-        // A full copy of the previous line stays, so the head's two-copy repeat guard still counts it.
-        // A live them echo stays empty even when it also repeats that speaker's previous line.
-        if (!polished.trim() && sameSpokenLine(ctx.boundary, spoken) && !themEcho) {
-          polished = applyTranscriptSurface(spoken, { continuation: false, addTerminal: !provisional })
-        }
-        // An echo final is empty, so the same-speaker partial would stay on screen.
-        const sessionOpen = liveNow() || cloudSttFinalizingRef.current
-        if (!polished.trim() && spoken.trim() && !provisional && sessionOpen && themEcho) {
-          dropProvisionalSpeaker('them')
-        }
-        corrected = polished
-      }
-      // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
-      // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay
-      // rejected so an old worker cannot bleed into the next meeting.
-      if (!corrected || (!liveNow() && !cloudSttFinalizingRef.current)) return null
-      // Cross-line repetition-loop guard: same normalized line, same speaker, window after window.
-      if (!options?.preserveProviderText) {
-        const key = repeatKey(corrected)
-        const run = repeatRunRef.current
-        if (key && run.key === key && run.speaker === (speaker || 'you')) {
-          run.count += 1
-          if (run.count > MAX_CONSECUTIVE_DUPES) return null // keep counting so the whole run stays suppressed
-        } else {
-          repeatRunRef.current = { key, speaker: speaker || 'you', count: 1 }
-        }
-      }
-      // Tag the line's spoken language (conservative: undefined unless confident) so mixed-language
-      // meetings can render switch markers for the recap LLM and the saved transcript. Computed here —
-      // the single chokepoint — so Parakeet and Apple Speech lines get tagged exactly like Whisper's.
-      const lang = options?.preserveProviderText
-        ? options.providerLanguage
-        : (detectLanguage(corrected).lang ?? undefined)
-      const existingSegmentAt = options?.segmentId ? cloudSegmentLinesRef.current.get(options.segmentId) : undefined
-      // Two finals that both stay cannot share t. A placeholder or partial may still use Date.now().
-      const newestFinal = durable.reduce((max, line) => (line.t > max ? line.t : max), Number.NEGATIVE_INFINITY)
-      const freshT = provisional ? Date.now() : nextLineTimestamp(Date.now(), newestFinal)
-      const line: TranscriptLine = {
-        speaker: speaker || 'you',
-        text: corrected,
-        t: existingSegmentAt ?? freshT,
-        ...(name ? { name } : {}),
-        ...(lang ? { lang } : {}),
-        ...cloudFinalLineFields(options?.speech, corrected),
-        ...(provisional ? { provisional: true } : {})
-      }
-      // A final window replaces any streaming partial from the same speaker; a newer partial replaces
-      // the previous one so TTFC stays one live caption, not a stack of drafts.
-      const withoutStale = linesRef.current.filter((l) => {
-        if (existingSegmentAt !== undefined) return l.t !== existingSegmentAt
-        if (options?.segmentId) return true
-        return !(l.provisional && l.speaker === line.speaker)
-      })
-      const next = [...withoutStale, line]
-      if (!provisional) rememberFinal(line, existingSegmentAt)
-      const display = next.slice(-LIVE_TRANSCRIPT_CAP)
-      linesRef.current = display
-      setLines(display)
-      if (options?.segmentId) {
-        cloudSegmentLinesRef.current.set(options.segmentId, line.t)
-        evictOldest(cloudSegmentLinesRef.current, 512)
-      }
-      journalCommittedLine(sessionStartedAtRef.current, line)
-      // Coalesced 'them' turn: consume any classified trigger, but the answer card is questions-only.
-      if (provisional) return line.t
-      if (line.speaker === 'them') {
-        themRunRef.current = themRunRef.current ? `${themRunRef.current} ${line.text}` : line.text
-        if (themRunRef.current.length > 600) themRunRef.current = themRunRef.current.slice(-600) // bound memory
-        const trigger = classifyTurn(themRunRef.current)
-        if (trigger) {
-          themRunRef.current = ''
-          if (trigger.kind === 'question') onQRef.current?.(line, trigger)
-        }
-      } else {
-        themRunRef.current = ''
-      }
-      return line.t
+    text: string,
+    speaker: Speaker,
+    name?: string,
+    provisional?: boolean,
+    options?: {
+      segmentId?: string
+      providerLanguage?: string
+      preserveProviderText?: boolean
+      speech?: Extract<CloudSpeechEvent, { type: 'segment' }>
     }
+  ): number | null => {
+    // Drop phantom/hallucinated lines + non-speech sound-event captions ("[BELL RINGS]", "(applause)",
+    // "♪♪♪") before touching state — so they never display live, never reach the recap, never get saved.
+    // Single chokepoint for both the Whisper worker and Parakeet paths.
+    if (!options?.preserveProviderText && isNonSpeechLine(text)) return null
+    // Collapse an intra-line decoder loop BEFORE corrections/casing so those run on the short form.
+    let corrected = options?.preserveProviderText ? text : collapseRepeatedPhrase(text)
+    if (!options?.preserveProviderText) {
+      for (const { re, to } of correctionsRef.current) corrected = corrected.replace(re, to)
+      corrected = applyTermCorrector(termCorrectorRef.current, corrected) // near-miss names, after user corrections
+      // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
+      if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
+      corrected = applyTranscriptPostPass(corrected)
+      const spoken = corrected
+      const ctx = lineContextFrom(linesRef.current, speaker || 'you')
+      const prepared = textAfterBoundary(spoken, ctx)
+      let polished = polishCommittedLine(spoken, linesRef.current, speaker || 'you', !!provisional)
+      const themEcho =
+        (speaker || 'you') === 'them' &&
+        themEchoIsLive(ctx.otherAt) &&
+        (isLoopbackBleed(ctx.other, spoken) || isLoopbackBleed(ctx.other, prepared.text))
+      // A full copy of the previous line stays, so the head's two-copy repeat guard still counts it.
+      // A live them echo stays empty even when it also repeats that speaker's previous line.
+      if (!polished.trim() && sameSpokenLine(ctx.boundary, spoken) && !themEcho) {
+        polished = applyTranscriptSurface(spoken, { continuation: false, addTerminal: !provisional })
+      }
+      // An echo final is empty, so the same-speaker partial would stay on screen.
+      const sessionOpen = liveNow() || cloudSttFinalizingRef.current
+      if (!polished.trim() && spoken.trim() && !provisional && sessionOpen && themEcho) {
+        dropProvisionalSpeaker('them')
+      }
+      corrected = polished
+    }
+    // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
+    // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay
+    // rejected so an old worker cannot bleed into the next meeting.
+    if (!corrected || (!liveNow() && !cloudSttFinalizingRef.current)) return null
+    // Cross-line repetition-loop guard: same normalized line, same speaker, window after window.
+    if (!options?.preserveProviderText) {
+      const key = repeatKey(corrected)
+      const run = repeatRunRef.current
+      if (key && run.key === key && run.speaker === (speaker || 'you')) {
+        run.count += 1
+        if (run.count > MAX_CONSECUTIVE_DUPES) return null // keep counting so the whole run stays suppressed
+      } else {
+        repeatRunRef.current = { key, speaker: speaker || 'you', count: 1 }
+      }
+    }
+    // Tag the line's spoken language (conservative: undefined unless confident) so mixed-language
+    // meetings can render switch markers for the recap LLM and the saved transcript. Computed here —
+    // the single chokepoint — so Parakeet and Apple Speech lines get tagged exactly like Whisper's.
+    const lang = options?.preserveProviderText
+      ? options.providerLanguage
+      : (detectLanguage(corrected).lang ?? undefined)
+    const existingSegmentAt = options?.segmentId ? cloudSegmentLinesRef.current.get(options.segmentId) : undefined
+    // Two finals that both stay cannot share t. A placeholder or partial may still use Date.now().
+    const newestFinal = durable.reduce((max, line) => (line.t > max ? line.t : max), Number.NEGATIVE_INFINITY)
+    const freshT = provisional ? Date.now() : nextLineTimestamp(Date.now(), newestFinal)
+    const line: TranscriptLine = {
+      speaker: speaker || 'you',
+      text: corrected,
+      t: existingSegmentAt ?? freshT,
+      ...(name ? { name } : {}),
+      ...(lang ? { lang } : {}),
+      ...cloudFinalLineFields(options?.speech, corrected),
+      ...(provisional ? { provisional: true } : {})
+    }
+    // A final window replaces any streaming partial from the same speaker; a newer partial replaces
+    // the previous one so TTFC stays one live caption, not a stack of drafts.
+    const withoutStale = linesRef.current.filter((l) => {
+      if (existingSegmentAt !== undefined) return l.t !== existingSegmentAt
+      if (options?.segmentId) return true
+      return !(l.provisional && l.speaker === line.speaker)
+    })
+    const next = [...withoutStale, line]
+    if (!provisional) rememberFinal(line, existingSegmentAt)
+    const display = next.slice(-LIVE_TRANSCRIPT_CAP)
+    linesRef.current = display
+    setLines(display)
+    if (options?.segmentId) {
+      cloudSegmentLinesRef.current.set(options.segmentId, line.t)
+      evictOldest(cloudSegmentLinesRef.current, 512)
+    }
+    journalCommittedLine(sessionStartedAtRef.current, line)
+    // Coalesced 'them' turn: consume any classified trigger, but the answer card is questions-only.
+    if (provisional) return line.t
+    if (line.speaker === 'them') {
+      themRunRef.current = themRunRef.current ? `${themRunRef.current} ${line.text}` : line.text
+      if (themRunRef.current.length > 600) themRunRef.current = themRunRef.current.slice(-600) // bound memory
+      const trigger = classifyTurn(themRunRef.current)
+      if (trigger) {
+        themRunRef.current = ''
+        if (trigger.kind === 'question') onQRef.current?.(line, trigger)
+      }
+    } else {
+      themRunRef.current = ''
+    }
+    return line.t
+  }
 
   const clear = (): void => {
     durable = []
@@ -305,4 +308,3 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     resetSessionState
   }
 }
-

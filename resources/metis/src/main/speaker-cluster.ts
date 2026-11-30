@@ -138,6 +138,10 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
         const clearSwitch =
           index >= 0 && index !== lastIndex && similarity >= threshold && similarity >= staySim + stickMargin
         if (staySim >= threshold - stickMargin && !clearSwitch) {
+          if (clusters.length >= maxSpeakers && staySim < threshold) {
+            const label = staySim < unknownFloor ? UNKNOWN_SPEAKER_LABEL : clusters[lastIndex].label
+            return { label, isNew: false, similarity: staySim, uncertain: true }
+          }
           emaUpdate(lastIndex, embedding)
           return { label: clusters[lastIndex].label, isNew: false, similarity: staySim, uncertain: false }
         }

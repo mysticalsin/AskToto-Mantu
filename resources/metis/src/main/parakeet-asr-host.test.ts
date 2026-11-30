@@ -61,7 +61,9 @@ describe('parakeet-asr-host native boundary', () => {
     const port = new FakePort()
     const events: string[] = []
     let releaseFirst!: () => void
-    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
     class Recognizer {
       createStream() {
         const stream: {
@@ -69,7 +71,9 @@ describe('parakeet-asr-host native boundary', () => {
           acceptWaveform: (input: { samples: Float32Array<ArrayBufferLike> }) => void
         } = {
           samples: new Float32Array(),
-          acceptWaveform: ({ samples }) => { stream.samples = samples }
+          acceptWaveform: ({ samples }) => {
+            stream.samples = samples
+          }
         }
         return stream
       }
@@ -82,7 +86,9 @@ describe('parakeet-asr-host native boundary', () => {
         return { text: stream.samples[0] === 1 ? '  hello  ' : '' }
       }
     }
-    const construct = vi.fn(function () { return new Recognizer() })
+    const construct = vi.fn(function () {
+      return new Recognizer()
+    })
     attachParakeetHost(port, { loadSherpa: () => ({ OfflineRecognizer: construct }), logError: vi.fn() })
 
     port.emit('message', { data: { type: 'transcribe', id: 'g1:r1', files, pcm: Float32Array.from([1]).buffer } })
@@ -103,7 +109,13 @@ describe('parakeet-asr-host native boundary', () => {
   it('reports native construction and decode failures per request instead of returning false silence', async () => {
     const constructPort = new FakePort()
     attachParakeetHost(constructPort, {
-      loadSherpa: () => ({ OfflineRecognizer: class { constructor() { throw new Error('Ort failed') } } }),
+      loadSherpa: () => ({
+        OfflineRecognizer: class {
+          constructor() {
+            throw new Error('Ort failed')
+          }
+        }
+      }),
       logError: vi.fn()
     })
     constructPort.emit('message', { data: { type: 'warmup', id: 'g1:r1', files } })
@@ -112,12 +124,24 @@ describe('parakeet-asr-host native boundary', () => {
 
     const decodePort = new FakePort()
     class BrokenRecognizer {
-      createStream() { return { acceptWaveform: () => {} } }
-      async decodeAsync() { throw new Error('decode failed') }
-      getResult() { return { text: '' } }
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        throw new Error('decode failed')
+      }
+      getResult() {
+        return { text: '' }
+      }
     }
     attachParakeetHost(decodePort, {
-      loadSherpa: () => ({ OfflineRecognizer: class { constructor() { return new BrokenRecognizer() } } }),
+      loadSherpa: () => ({
+        OfflineRecognizer: class {
+          constructor() {
+            return new BrokenRecognizer()
+          }
+        }
+      }),
       logError: vi.fn()
     })
     decodePort.emit('message', { data: { type: 'transcribe', id: 'g1:r2', files, pcm: new Float32Array(1).buffer } })

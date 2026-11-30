@@ -113,7 +113,7 @@ function rewriteMentions(text: string, sources: readonly string[], target: strin
   )
   if (unique.length === 0) return text
   const pattern = unique.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])(?:${pattern})(?![\\p{L}\\p{N}_])`, 'gu'), target)
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])(?:${pattern})(?![\\p{L}\\p{N}_])`, 'gu'), () => target)
 }
 
 function isExcludedParticipant(name: string): boolean {
@@ -207,16 +207,18 @@ export function applySpeakerCorrection<
   })
 
   const remainingNames = new Set(lines.filter((l) => !l.provisional).map((l) => l.name?.trim() ?? ''))
+  const proseSources = lineIds ? [...touchedPrev].filter((n) => !remainingNames.has(n)) : globalSources
+  const proseSet = new Set(proseSources)
   const baseParticipants = [...(state.participants ?? [])]
   const rawParticipants = lineIds
-    ? baseParticipants.filter((p) => !touchedPrev.has(p.trim()) || remainingNames.has(p.trim()))
+    ? baseParticipants.filter((p) => !proseSet.has(p.trim()))
     : baseParticipants.map((p) => (sourceSet.has(p.trim()) ? nextName : p))
   if (affectedLines > 0 && nextName !== UNKNOWN_SPEAKER_NAME) rawParticipants.push(nextName)
 
   const actionItems = (state.actionItems ?? []).map((item) => {
     const owner = item.owner?.trim()
-    const nextOwner = owner && sourceSet.has(owner) ? nextName : item.owner
-    const text = rewriteMentions(item.text, globalSources, nextName)
+    const nextOwner = owner && proseSet.has(owner) ? nextName : item.owner
+    const text = rewriteMentions(item.text, proseSources, nextName)
     return { ...item, ...(nextOwner !== undefined ? { owner: nextOwner } : {}), text }
   })
   const auditEntry: SpeakerCorrectionAuditEntry = { op: cloneOp(op), atMs: op.atMs, affectedLines }
@@ -226,8 +228,8 @@ export function applySpeakerCorrection<
     state: {
       lines,
       participants: dedupeParticipants(rawParticipants),
-      recap: rewriteMentions(state.recap ?? '', globalSources, nextName),
-      summary: rewriteMentions(state.summary ?? '', globalSources, nextName),
+      recap: rewriteMentions(state.recap ?? '', proseSources, nextName),
+      summary: rewriteMentions(state.summary ?? '', proseSources, nextName),
       actionItems,
       audit: [...(state.audit ?? []).map((entry) => ({ ...entry, op: cloneOp(entry.op) })), auditEntry]
     }

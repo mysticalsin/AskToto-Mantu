@@ -119,11 +119,7 @@ export function namesMatch(a: string, b: string): boolean {
  * `requireTwoTokens` is for a bare `Name: words` line outside a captions region, where one word
  * ("Note") is usually chrome rather than a person.
  */
-export function acceptSpeakerName(
-  raw: unknown,
-  roster: readonly string[],
-  requireTwoTokens = false
-): string | null {
+export function acceptSpeakerName(raw: unknown, roster: readonly string[], requireTwoTokens = false): string | null {
   const name = cleanSpeakerText(raw, 80)
   if (name.length < 2 || name.length > 80) return null
   if (!/\p{L}/u.test(name)) return null

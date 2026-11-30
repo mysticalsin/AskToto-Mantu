@@ -495,6 +495,9 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     const enrolled = matchProfile(embedding)
     if (enrolled) return enrolled
     const assigned = session.clusterer.assign(embedding)
+    if (assigned.uncertain) {
+      return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
+    }
     let buf = session.clusterEmbeddings.get(assigned.label)
     if (!buf) {
       buf = []
