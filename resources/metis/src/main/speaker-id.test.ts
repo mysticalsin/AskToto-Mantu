@@ -598,7 +598,7 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     const bridge = new RegExp(
       /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*/.source +
         /startedAt\?: number\s*\):\s*Promise<\{ name\?: string; echo\?: boolean; /.source +
-        /separation\?: 'warming' \| 'unavailable' \}>\s*=>[\s\S]*ipcRenderer\.invoke\(/.source +
+        /cluster\?: string; separation\?: 'warming' \| 'unavailable' \}>\s*=>[\s\S]*ipcRenderer\.invoke\(/.source +
         /IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/.source
     )
     expect(preloadSrc).toMatch(bridge)
