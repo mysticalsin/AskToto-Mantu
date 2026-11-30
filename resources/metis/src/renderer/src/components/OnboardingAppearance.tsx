@@ -46,14 +46,13 @@ function AppearanceLivePreview({
   const showHint = !rightEdgePreview && appearancePreviewShowsHint(presentationLayout, phase)
   const edgeState = appearancePreviewEdgeState(presentationLayout, phase)
   const placementLabel = placement === 'right-edge' ? 'right edge' : 'top'
-  const hitLabel =
-    rightEdgePreview
-      ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
-      : presentationLayout === 'hide'
-        ? `Click the ${placementLabel} to open Hidden`
-        : presentationLayout === 'island'
-          ? 'Hover the pill to open'
-          : 'Bar stays on screen'
+  const hitLabel = rightEdgePreview
+    ? `Hover the right edge ${presentationLayout === 'hide' ? 'zone' : 'rail'} to preview ${presentationLayout === 'hide' ? 'Hidden' : 'Island'}`
+    : presentationLayout === 'hide'
+      ? `Click the ${placementLabel} to open Hidden`
+      : presentationLayout === 'island'
+        ? 'Hover the pill to open'
+        : 'Bar stays on screen'
 
   return (
     <div
@@ -189,13 +188,22 @@ export function OnboardingAppearance({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">
+        <p role="alert" className="m-0 text-center text-[11px] text-[color:var(--color-onboard-error)]">
           {error}
         </p>
       ) : null}
-      {error ? <p role="alert" className="m-0 text-center text-[11px] text-[#ffb4b4]">{error}</p> : null}
+      {error ? (
+        <p role="alert" className="m-0 text-center text-[11px] text-[color:var(--color-onboard-error)]">
+          {error}
+        </p>
+      ) : null}
       {onContinue ? (
-        <button type="button" onClick={onContinue} disabled={saving} className="onboard-cta no-drag focus-ring disabled:opacity-60">
+        <button
+          type="button"
+          onClick={onContinue}
+          disabled={saving}
+          className="onboard-cta no-drag focus-ring disabled:opacity-60"
+        >
           {saving ? 'Saving…' : 'Continue'}
         </button>
       ) : null}

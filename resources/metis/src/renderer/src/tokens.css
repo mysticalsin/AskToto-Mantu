@@ -40,6 +40,17 @@
      so light ink reads over any desktop. */
   --color-coach-surface-top: #15052b;
   --color-coach-surface-bottom: #0c0319;
+  /* Onboarding surfaces and inks (OnboardingAppearance.tsx, onboarding-appearance.css, onboarding-scenes.css). */
+  --color-onboard-error: #ffb4b4;
+  --color-onboard-card-hover: #342050;
+  --color-onboard-card-selected: #3d2468;
+  --color-onboard-title: #fafafa;
+  --color-onboard-ink: #f4f4f5;
+  --color-onboard-cta-ink: #09090b;
+  --color-onboard-preview-top: #2a084c;
+  --color-onboard-preview-bottom: #12041f;
+  --color-onboard-plate: #1a1028;
+  --color-onboard-surface: #24162f;
 
   /* Glass surfaces — neutral dark gray with a faint Mantu-purple undertone (desaturated so the bar reads
      clearly over any desktop), still translucent but opaque enough to stay legible. Accents stay purple.
@@ -188,6 +199,8 @@
   --aw-glass-bot: rgba(16, 6, 36, 0.99);
   --aw-btnfill: rgba(127, 0, 218, 0.45);
   --aw-btnfill-hover: rgba(127, 0, 218, 0.62);
+  /* Shared dark card fill reused by onboarding cards and .metis-pass. */
+  --pass-metal-dark: #2a1840;
 }
 
 .cl-root {

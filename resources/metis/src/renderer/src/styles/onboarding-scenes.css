@@ -52,7 +52,7 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  color: #f4f4f5;
+  color: var(--color-onboard-ink);
   background: rgba(255, 255, 255, 0.12);
   -webkit-backdrop-filter: blur(12px) saturate(160%);
   backdrop-filter: blur(12px) saturate(160%);
@@ -77,7 +77,7 @@
 }
 .onboard-cta.onboard-glass {
   background: rgba(255, 255, 255, 0.14);
-  color: #f4f4f5;
+  color: var(--color-onboard-ink);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.4),
     inset 0 -1px 0 rgba(255, 255, 255, 0.06),
@@ -93,7 +93,7 @@
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
-  color: #f4f4f5;
+  color: var(--color-onboard-ink);
   cursor: pointer;
 }
 /* Hero Skip: quieter than Next. Never a raw text link. */
@@ -153,14 +153,14 @@
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #ffffff;
+  color: var(--cl-foreground);
 }
 .onboard-act4-title {
   margin: 0;
   font-size: 28px;
   font-weight: 700;
   letter-spacing: -0.03em;
-  color: #ffffff;
+  color: var(--cl-foreground);
 }
 .onboard-act4-lead {
   margin: 0;
@@ -184,28 +184,28 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: var(--pass-metal-dark);
   padding: 10px 12px 11px;
   text-align: left;
-  color: #f4f4f5;
+  color: var(--color-onboard-ink);
   opacity: 1;
   transition:
     transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
     background 160ms ease;
 }
 .onboard-persona:hover {
-  background: #342050;
+  background: var(--color-onboard-card-hover);
   transform: scale(1.02);
 }
 .onboard-persona.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: var(--color-onboard-card-selected);
 }
 .onboard-persona-label {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
-  color: #fafafa;
+  color: var(--color-onboard-title);
 }
 .onboard-persona-vibe {
   margin: 4px 0 0;
@@ -242,7 +242,7 @@
   font-size: 26px;
   font-weight: 650;
   letter-spacing: -0.03em;
-  color: #ffffff;
+  color: var(--cl-foreground);
 }
 .onboard-tell-card p {
   margin: 0;
@@ -259,7 +259,7 @@
   font-style: italic;
   font-weight: 500;
   line-height: 1.45;
-  color: #ffffff;
+  color: var(--cl-foreground);
 }
 .onboard-tell-quote--echo {
   max-width: 380px;
@@ -284,7 +284,7 @@
   font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
-  color: #ffffff;
+  color: var(--cl-foreground);
 }
 .onboard-tell-check-box {
   width: 18px;
@@ -316,8 +316,8 @@
   padding: 0 28px;
   border: none;
   border-radius: 999px;
-  background: #f4f4f5;
-  color: #09090b;
+  background: var(--color-onboard-ink);
+  color: var(--color-onboard-cta-ink);
   font-size: 16px;
   font-weight: 600;
   cursor: pointer;
@@ -348,7 +348,7 @@ button.onboard-cta {
   border: none;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
-  color: #f4f4f5;
+  color: var(--color-onboard-ink);
   cursor: pointer;
 }
 .onboard-mute:hover {
@@ -514,7 +514,7 @@ button.onboard-cta {
   padding: 0 18px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
-  background: #2a1840;
+  background: var(--pass-metal-dark);
   color: var(--color-ink);
   font-size: 14px;
   font-weight: 500;
@@ -527,7 +527,7 @@ button.onboard-cta {
 }
 .onboard-interview-chip.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: #3d2468;
+  background: var(--color-onboard-card-selected);
 }
 .onboard-interview-input,
 .onboard-interview-name {
@@ -555,7 +555,7 @@ button.onboard-cta {
   gap: 2px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: #2a1840;
+  background: var(--pass-metal-dark);
   padding: 10px 12px 11px;
   text-align: left;
   color: var(--color-ink);
@@ -627,7 +627,7 @@ button.onboard-cta {
 
 /* Scene cards sit on an opaque fill so the kinetic bed cannot paint through them. */
 .onboard-root .onboard-tell-card {
-  background-color: #2a1840;
+  background-color: var(--pass-metal-dark);
 }
 .onboard-tell-stack {
   display: flex;
@@ -657,7 +657,7 @@ button.onboard-cta {
 .onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
 [data-setup-scene] {
   isolation: isolate;
-  background-color: #1a1028;
+  background-color: var(--color-onboard-plate);
 }
 [data-setup-scene] .glass-strong {
   background-image: none;
@@ -666,17 +666,17 @@ button.onboard-cta {
   backdrop-filter: none;
 }
 .onboard-tour-slot input:not([type='checkbox']) {
-  background-color: #24162f;
+  background-color: var(--color-onboard-surface);
 }
 .onboard-coach [data-testid='coach-edge-preview'] {
   position: relative;
   z-index: 1;
   height: 96px;
   overflow: hidden;
-  background-color: #24162f;
+  background-color: var(--color-onboard-surface);
 }
 .onboard-coach-choice {
   position: relative;
   z-index: 3;
-  background-color: #24162f;
+  background-color: var(--color-onboard-surface);
 }
