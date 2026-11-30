@@ -7,7 +7,7 @@
  * the field (or pressing Return) checks it, and a valid address saves at once.
  */
 import { useEffect, useId, useState } from 'react'
-import { DEFAULT_OPERATOR_URL, resolveOperatorBaseUrl } from '@shared/operator'
+import { DEFAULT_OPERATOR_URL } from '@shared/operator'
 import type { PublicSettings } from '@shared/ipc'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { ctl } from '../../ui/ctl'
@@ -28,10 +28,13 @@ export function operatorUrlError(url: string): string | null {
 
 export function OperatorUrlField({
   value,
+  effectiveUrl,
   disabled,
   patch
 }: {
   value: string
+  /** The address main resolved (it sees METIS_OPERATOR_URL; the renderer has no process.env). */
+  effectiveUrl: string
   disabled: boolean
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
@@ -56,7 +59,6 @@ export function OperatorUrlField({
   }
 
   const usingDefault = value.trim() === ''
-  const effectiveUrl = resolveOperatorBaseUrl({ operatorUrl: value })
 
   return (
     <div className="flex flex-col gap-1 px-1 py-2">

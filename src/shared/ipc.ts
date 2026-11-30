@@ -1466,6 +1466,8 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   hasApiKey: z.boolean(),
   /** Non-secret transport readiness. Raw Operator credentials never reach the renderer. */
   operatorConfigured: z.boolean().optional(),
+  /** Operator base URL main resolves (Settings, then METIS_OPERATOR_URL, then the default); '' if not https. */
+  operatorEffectiveUrl: z.string().optional(),
   operatorLegacyCredentialConfigured: z.boolean().optional(),
   operatorReporting: z.enum(['off-by-policy', 'pending', 'enrolled', 'revoked']).optional(),
   /** Active provider is actually usable (key present AND any provider-specific setup done) — drives the
