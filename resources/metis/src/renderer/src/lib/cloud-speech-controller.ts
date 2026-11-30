@@ -197,12 +197,14 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
     cancellation.cancelBridgeWithin(deadline)
 
   const activeDeadline = createAdjustableDeadline(now)
+  const aborted = createDeferred<void>()
   const invalidate = (code: CloudSpeechFailure['code'], notify = true): void => {
     if (failureCode || disposed) return
     failureCode = code
     stopped = true
     discardStartupSubscription()
     clearUnsent()
+    aborted.resolve(undefined)
     if (notify) reportFailure(code)
     if (started) void cancelBridgeWithin(activeDeadline.current() ?? now() + deadlineMs)
     notifyApplied()
@@ -609,23 +611,22 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
         }
       }
 
-      const flushResult = await activeDeadline.bounded(Promise.all(flushes), deadline, null)
-      if (failureCode) return failure(failureCode, request)
+      if (failureCode || disposed) return failure(failureCode ?? 'CLOSED', request)
+      const onAbort = aborted.promise.then(() => null)
+      const flushResult = await activeDeadline.bounded(Promise.race([Promise.all(flushes), onAbort]), deadline, null)
+      if (failureCode || disposed) return failure(failureCode ?? 'CLOSED', request)
       if (flushResult === null) {
         invalidate('TIMEOUT')
         return failure('TIMEOUT', request)
       }
-      const drained = await activeDeadline.bounded(
-        Promise.all([...inputs.values()].map((input) => input.pumping ?? Promise.resolve())),
-        deadline,
-        null
-      )
+      const pumps = [...inputs.values()].map((input) => input.pumping ?? Promise.resolve())
+      const drained = await activeDeadline.bounded(Promise.race([Promise.all(pumps), onAbort]), deadline, null)
+      if (failureCode || disposed) return failure(failureCode ?? 'CLOSED', request)
       if (drained === null) {
         invalidate('TIMEOUT')
         return failure('TIMEOUT', request)
       }
-      if (disposed || stopped) return failure(failureCode ?? 'CLOSED', request)
-      if (failureCode) return failure(failureCode, request)
+      if (stopped) return failure(failureCode ?? 'CLOSED', request)
 
       const tracks = tracksInOrder.flatMap((track) => {
         const input = inputs.get(track)
@@ -772,6 +773,7 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
     discardStartupSubscription()
     failureCode = failureCode ?? 'CLOSED'
     clearUnsent()
+    aborted.resolve(undefined)
     notifyApplied()
     if (!started) {
       return Promise.resolve(failure('CLOSED', request))
@@ -786,6 +788,7 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
     discardStartupSubscription()
     releaseBrokerPcm(request.captureId)
     clearUnsent()
+    aborted.resolve(undefined)
     notifyApplied()
     if (started && !stopCompleted && !cancellation.hasPending())
       void cancelBridgeWithin(activeDeadline.current() ?? now() + deadlineMs)

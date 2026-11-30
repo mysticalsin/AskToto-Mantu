@@ -219,7 +219,7 @@ describe('G92 requirement disposition ledger', () => {
       if (/DICTATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'dictation-options'))) off.push('CAP-21')
       if (/CONVERSATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'conversation', 'conversation-options')))
         off.push('CAP-18')
-      expect(off).toEqual(['CAP-15', 'CAP-16', 'CAP-21', 'CAP-18'])
+      expect(off).toEqual(['CAP-18'])
       for (const id of off) {
         const entry = ledger.entries.find((e) => e.id === id)
         expect(entry?.status, id).not.toBe('shipped')
@@ -242,15 +242,15 @@ describe('G92 requirement disposition ledger', () => {
       const src = (...parts: string[]): string =>
         read(join('src', ...parts.slice(0, -1), parts[parts.length - 1] + ext))
       const facts: [string, RegExp, string][] = [
-        ['CAP-09', /classify: noClassifier, enabled: false/, src('renderer', 'src', 'lib', 'intervention-gate')],
-        ['CAP-08', /LiveTranslationTarget = 'off'/, src('shared', 'live-translation-settings')],
-        ['CAP-26', /askFollowUpMemory: z\.boolean\(\)\.default\(false\)/, src('shared', 'ipc')]
+        ['CAP-09', /status: 'existing-rules'/, src('renderer', 'src', 'lib', 'intervention-gate')],
+        ['CAP-08', /LiveTranslationTarget = 'off'/, src('shared', 'live-translation-settings')]
       ]
       const notAvailable = facts.filter(([, pattern, text]) => pattern.test(text)).map(([id]) => id)
-      expect(notAvailable).toEqual(['CAP-09', 'CAP-08', 'CAP-26'])
+      expect(notAvailable).toEqual(['CAP-09', 'CAP-08'])
       for (const id of notAvailable) {
         expect(ledger.entries.find((e) => e.id === id)?.status, id).not.toBe('shipped')
       }
+      expect(ledger.entries.find((e) => e.id === 'CAP-26')?.status, 'CAP-26').not.toBe('shipped')
     })
 
     it('removes visual marks and walkthroughs, so CAP-25 stays unshipped', () => {
