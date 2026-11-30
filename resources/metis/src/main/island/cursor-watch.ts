@@ -66,10 +66,7 @@ function finitePoint(point: { x: number; y: number } | null): point is { x: numb
   return point !== null && Number.isFinite(point.x) && Number.isFinite(point.y)
 }
 
-function pointsDiffer(
-  cursor: { x: number; y: number },
-  previous: { x: number; y: number } | null
-): boolean {
+function pointsDiffer(cursor: { x: number; y: number }, previous: { x: number; y: number } | null): boolean {
   if (!finitePoint(cursor) || !finitePoint(previous)) return false
   return previous.x !== cursor.x || previous.y !== cursor.y
 }
@@ -89,9 +86,10 @@ export function cursorWatchSchedule(input: {
   const moved = pointsDiffer(input.cursor, input.previous)
   const resync = cursorOk && input.previous !== null && !previousOk
   const stale = input.now - input.lastGeometryAt >= CURSOR_WATCH_FULL_TICK_MS
-  const geometry = first || moved || resync || stale || input.dwellArmed
+  const fastPoll = first || moved || resync || input.dwellArmed
+  const geometry = fastPoll || stale
   const perfOff = input.perfOff === true || process.env.METIS_PERF_CURSOR_WATCH_OFF === '1'
-  return { geometry, delayMs: geometry || perfOff ? CURSOR_WATCH_INTERVAL_MS : CURSOR_WATCH_IDLE_MS }
+  return { geometry, delayMs: fastPoll || perfOff ? CURSOR_WATCH_INTERVAL_MS : CURSOR_WATCH_IDLE_MS }
 }
 /** Same 150ms intentional-hover threshold as the renderer peek. Native polling must dwell too. Right-edge band. */
 export const CURSOR_REVEAL_DWELL_MS = RE_REVEAL_DWELL_MS
