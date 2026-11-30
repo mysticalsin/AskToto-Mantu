@@ -200,6 +200,10 @@ export function useAskController(deps: AskControllerDeps) {
       openSettings
     ]
   )
+  const screenAskRef = useRef(settings?.screenAsk ?? true)
+  screenAskRef.current = settings?.screenAsk ?? true
+  const openSettingsRef = useRef(openSettings)
+  openSettingsRef.current = openSettings
   const askScreen = useCallback(
     async (
       prompt: string,
@@ -213,7 +217,15 @@ export function useAskController(deps: AskControllerDeps) {
         routeOn?: string
       }
     ): Promise<string | null> => {
-      if (!(settings?.screenAsk ?? true) && !requireProvider('vision')) return null
+      if (!screenAskRef.current) {
+        if (requireProvider('vision')) {
+          openSettingsRef.current(
+            'privacy',
+            'Screen capture is turned off. Enable screen access here to capture your screen.'
+          )
+        }
+        return null
+      }
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch

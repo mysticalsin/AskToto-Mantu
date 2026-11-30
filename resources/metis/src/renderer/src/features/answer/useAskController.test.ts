@@ -52,11 +52,27 @@ const host = vi.hoisted(() => {
       effect.prev = effect.deps ? [...effect.deps] : effect.deps
     }
   }
+  const callbacks: Array<{ fn: unknown; deps: unknown[] | undefined }> = []
+  let cbSlot = 0
+  const useCallback = (fn: unknown, deps?: unknown[]) => {
+    const index = cbSlot++
+    const prev = callbacks[index]
+    const same =
+      prev &&
+      prev.deps &&
+      deps &&
+      prev.deps.length === deps.length &&
+      deps.every((d, i) => Object.is(d, prev.deps![i]))
+    if (same) return prev.fn
+    callbacks[index] = { fn, deps: deps ? [...deps] : deps }
+    return fn
+  }
   const render = <T>(run: () => T): T => {
     let api = undefined as T
     for (let pass = 0; pass < 6; pass += 1) {
       dirty = false
       slot = 0
+      cbSlot = 0
       api = run()
       flush()
       if (!dirty) break
@@ -67,17 +83,19 @@ const host = vi.hoisted(() => {
     state.length = 0
     refs.length = 0
     effects.length = 0
+    callbacks.length = 0
     slot = 0
+    cbSlot = 0
     dirty = false
   }
-  return { useState, useRef, useEffect, render, reset }
+  return { useState, useRef, useEffect, useCallback, render, reset }
 })
 
 vi.mock('react', () => ({
   useState: host.useState,
   useRef: host.useRef,
   useEffect: host.useEffect,
-  useCallback: (fn: unknown) => fn,
+  useCallback: host.useCallback,
   useMemo: (fn: () => unknown) => fn(),
   startTransition: (fn: () => void) => fn()
 }))
@@ -264,6 +282,67 @@ describe('askScreen', () => {
     expect(ocrOnly.openSettings).not.toHaveBeenCalled()
     expect(ocrOnly.ask.run).toHaveBeenCalledWith(
       expect.objectContaining({ mode: 'vision', image: 'img', prompt: 'Help me with what is on my screen.' })
+    )
+  })
+
+  it('refreshes askScreen and capture closures when screenAsk toggles off on a mounted controller', async () => {
+    let liveSettings: Record<string, unknown> = { screenAsk: true, providerReady: false }
+    const openSettings = vi.fn()
+    const ask = askHandle()
+    const suggest = askHandle()
+    const speculative = askHandle()
+    const listen = { lines: [], text: () => '', listening: false, paused: false }
+    const meetingSessionRef = { current: { epoch: 1 } }
+    const mount = () =>
+      host.render(() =>
+        useAskController({
+          ask: ask as never,
+          suggest: suggest as never,
+          speculative: speculative as never,
+          listen: listen as never,
+          settings: liveSettings as never,
+          patch: vi.fn(),
+          auth: { status: { state: 'ready', configured: false } } as never,
+          input: '',
+          setInput: vi.fn(),
+          view: 'answer',
+          setView: vi.fn(),
+          setCollapsed: vi.fn(),
+          minimized: false,
+          unminimize: vi.fn(),
+          revealForVoiceAsk: vi.fn(),
+          mode: 'general',
+          interventionGate: { isCurrent: () => true } as never,
+          onQuestionRef: { current: () => undefined } as never,
+          meetingStartRef: { current: 0 },
+          meetingSessionRef: meetingSessionRef as never,
+          coach: { state: { status: 'off' } } as never,
+          setCaptureError: vi.fn(),
+          setCapturing: vi.fn(),
+          capturingRef: { current: false },
+          setScreenCapturedAt: vi.fn(),
+          setFocusSignal: vi.fn(),
+          openSettings,
+          setOperatorGateNotice: vi.fn()
+        })
+      )
+    const first = mount()
+    await expect(first.capture()).resolves.toBeUndefined()
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    ;(window.toto.capture as ReturnType<typeof vi.fn>).mockClear()
+
+    liveSettings = { screenAsk: false, providerReady: false }
+    const second = mount()
+    await second.capture()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+
+    liveSettings = { screenAsk: false, providerReady: true }
+    const third = mount()
+    await third.capture()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(openSettings).toHaveBeenCalledWith(
+      'privacy',
+      expect.stringMatching(/Screen capture is turned off/i)
     )
   })
 

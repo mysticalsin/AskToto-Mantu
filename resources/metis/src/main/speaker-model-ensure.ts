@@ -20,7 +20,9 @@ import {
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
+import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { mainLog } from './logger'
+import * as storeMod from './store'
 
 export const SPEAKER_MODEL_URL =
   'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
@@ -33,7 +35,7 @@ const IDLE_TIMEOUT_MS = 120_000
 
 export type EnsureSpeakerModelResult =
   | { ok: true; path: string; source: 'bundled' | 'cached' | 'downloaded' }
-  | { ok: false; reason: 'disk-space' | 'network' | 'verify' | 'io'; error: string }
+  | { ok: false; reason: 'cloud-only' | 'disk-space' | 'network' | 'verify' | 'io'; error: string }
 
 export interface EnsureSpeakerModelDeps {
   bundledPath?: string
@@ -42,6 +44,7 @@ export interface EnsureSpeakerModelDeps {
   expectedBytes?: number
   expectedSha256?: string
   headroomBytes?: number
+  isCloudOnly?: () => boolean
   fetchImpl?: typeof net.fetch
   statfsImpl?: (path: string) => { bavail: number; bsize: number }
 }
@@ -169,6 +172,11 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
 
   if (existsSync(bundled)) {
     return { ok: true, path: bundled, source: 'bundled' }
+  }
+  const cloudOnly =
+    deps.isCloudOnly ?? (() => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})))
+  if (cloudOnly()) {
+    return { ok: false, reason: 'cloud-only', error: 'On-device speaker model downloads are disabled under cloud-only policy.' }
   }
   if (await fileMatchesPinned(dest, expectedBytes, expectedSha256)) {
     return { ok: true, path: dest, source: 'cached' }
