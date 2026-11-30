@@ -5,9 +5,10 @@ import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@sh
 import { AudioTab } from './AudioTab'
 
 const hooks = vi.hoisted(() => ({
-  slots: new Map<number, { current: unknown }>(),
-  effects: new Map<number, () => void | (() => void)>(),
+  slots: new Map<string, { current: unknown }>(),
+  effects: new Map<string, () => void | (() => void)>(),
   cleanups: [] as Array<() => void>,
+  scope: 'root',
   next: 0
 }))
 
@@ -15,7 +16,7 @@ vi.mock('thinking-orbs', () => ({ ThinkingOrb: () => null }))
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>()
-  const take = (): number => hooks.next++
+  const take = (): string => `${hooks.scope}#${hooks.next++}`
   return {
     ...actual,
     useContext: () => {
@@ -28,7 +29,7 @@ vi.mock('react', async (importOriginal) => {
     useLayoutEffect: (fn: () => void | (() => void)) => {
       hooks.effects.set(take(), fn)
     },
-    useId: () => `h${take()}`,
+    useId: () => `h-${take()}`,
     useCallback: <T,>(fn: T) => {
       take()
       return fn
@@ -88,14 +89,26 @@ function totoStub() {
   }
 }
 
-function expand(node: ReactNode): ReactNode {
-  if (Array.isArray(node)) return node.map((child) => expand(child))
+function expand(node: ReactNode, path = 'root'): ReactNode {
+  if (Array.isArray(node)) return node.map((child, idx) => expand(child, `${path}[${idx}]`))
   if (!isValidElement(node)) return node
-  const type = node.type as { prototype?: { isReactComponent?: boolean } } | string
+  const type = node.type as { prototype?: { isReactComponent?: boolean }; name?: string } | string
   if (typeof type === 'function' && !type.prototype?.isReactComponent) {
-    return expand((type as (props: Props) => ReactNode)((node as El).props))
+    const scope = `${path}/${type.name || 'fn'}`
+    const prevScope = hooks.scope
+    const prevNext = hooks.next
+    hooks.scope = scope
+    hooks.next = 0
+    let rendered: ReactNode
+    try {
+      rendered = (type as (props: Props) => ReactNode)((node as El).props)
+    } finally {
+      hooks.scope = prevScope
+      hooks.next = prevNext
+    }
+    return expand(rendered, scope)
   }
-  return cloneElement(node, undefined, expand((node as El).props?.children) as ReactNode)
+  return cloneElement(node, undefined, expand((node as El).props?.children, `${path}/${String(type)}`) as ReactNode)
 }
 
 function collect(node: ReactNode, out: El[] = []): El[] {

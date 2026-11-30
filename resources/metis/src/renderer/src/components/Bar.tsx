@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import {
   Image,
   CornerDownLeft,
@@ -15,7 +15,9 @@ import {
   Play,
   Square,
   Brain,
-  FileSearch
+  FileSearch,
+  Mic,
+  Bug
 } from 'lucide-react'
 import { MantuMark } from './MantuMark'
 import { ModePicker } from './ModePicker'
@@ -215,6 +217,14 @@ export interface BarProps {
   /** True only when the Spotlight Ref Dust agent is configured. The control stays visible when false
    *  so the feature remains discoverable; its label and existing unavailable path explain setup. */
   spotlightReady?: boolean
+  /** Press-speak-write state for the input row Mic button. */
+  speakingToWrite?: 'idle' | 'listening' | 'transcribing' | 'error'
+  /** Optional status or error tooltip text for the input row Mic button. */
+  speakToWriteMessage?: string | null
+  /** Toggles press-speak-write capture directly into the Bar input. */
+  onToggleSpeakToWrite?: () => void
+  /** Opens the in-app bug/feature reporter from the Bar toolbar. */
+  onReportIssue?: () => void
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -224,6 +234,8 @@ export interface BarProps {
  *  than the native `title` attribute; `aria-label` keeps it accessible to screen readers. */
 function IconTool({
   title, status,
+  ariaLabel,
+  nativeTitle,
   onClick,
   onMouseEnter,
   onMouseDown,
@@ -237,11 +249,14 @@ function IconTool({
   edgeLeft,
   disabled,
   meetingStart,
+  reportIssue,
   ariaPressed,
   children
 }: {
   title: string
   status?: string
+  ariaLabel?: string
+  nativeTitle?: string
   onClick: () => void
   /** Optional hover hook — used by the Capture tool to pre-warm the OS capture pipeline at the one
    *  moment screen intent is actually signalled (MQA-236: never on text-input focus). */
@@ -270,6 +285,7 @@ function IconTool({
   // "managed" reason stays visible instead of the control just silently doing nothing.
   disabled?: boolean
   meetingStart?: boolean
+  reportIssue?: boolean
   /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
   ariaPressed?: boolean
   children: ReactNode
@@ -278,12 +294,14 @@ function IconTool({
     <div className="group relative inline-flex">
       <button
         type="button"
-        aria-label={title}
+        title={nativeTitle}
+        aria-label={ariaLabel ?? title}
         aria-haspopup={ariaHasPopup ? 'menu' : undefined}
         aria-expanded={ariaExpanded}
         aria-pressed={ariaPressed}
         disabled={disabled}
         data-metis-meeting-start={meetingStart ? '' : undefined}
+        data-bar-report-issue={reportIssue ? '' : undefined}
         onClick={onClick}
         onMouseEnter={onMouseEnter}
         onMouseDown={onMouseDown}
@@ -333,12 +351,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const [modeOpen, setModeOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement>(null)
   const modePopoverRef = useRef<HTMLDivElement>(null)
-  // The outer wrapper is the popover's actual positioned ancestor (it renders as a sibling of
-  // .aw-widget, not inside it) — modeAnchorLeft is computed against this, not the viewport.
-  const wrapRef = useRef<HTMLDivElement>(null)
-  // Horizontal anchor (px from wrapRef's left edge) for the popover below, measured off modeRef's real
-  // position so it originates from the icon that opens it instead of centering under the whole bar.
-  const [modeAnchorLeft, setModeAnchorLeft] = useState<number | null>(null)
   useEffect(() => {
     if (!modeOpen) return
     const onDown = (e: MouseEvent): void => {
@@ -395,26 +407,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   useEffect(() => {
     if (!modeOpen) return
     modePopoverRef.current?.querySelector('button')?.focus()
-  }, [modeOpen])
-
-  // Anchor the popover horizontally to the Mode icon's real position rather than the bar's center —
-  // useLayoutEffect so this lands before paint (no visible snap from a fallback center position).
-  // Clamped against the popover's own measured width so a long custom-mode list can never push it past
-  // the bar's edges even though modeRef itself sits well left of center.
-  useLayoutEffect(() => {
-    if (!modeOpen) return
-    const place = (): void => {
-      const iconRect = modeRef.current?.getBoundingClientRect()
-      const wrapRect = wrapRef.current?.getBoundingClientRect()
-      if (!iconRect || !wrapRect) return
-      const iconCenter = iconRect.left + iconRect.width / 2 - wrapRect.left
-      const half = (modePopoverRef.current?.offsetWidth ?? 0) / 2
-      const margin = 8
-      setModeAnchorLeft(Math.min(Math.max(iconCenter, half + margin), wrapRect.width - half - margin))
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
   }, [modeOpen])
 
   // When a body is present the bar EXPANDS into one surface (big input → body → toolbar at the bottom).
@@ -534,14 +526,18 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             }
           }}
           placeholder={
-            // State-driven: a live meeting reframes it around the conversation; after an answer it invites a follow-up; idle invites any question.
-            props.listening
-              ? hasAnswer
-                ? 'Ask a follow-up about the meeting…'
-                : 'Ask anything about the meeting'
-              : hasAnswer
-                ? 'Ask a follow-up…'
-                : 'Ask anything to Métis!'
+            // State-driven: live speak-to-write feedback takes precedence, then meeting/follow-up/idle copy.
+            props.speakingToWrite === 'listening'
+              ? 'Listening... speak now, click mic to write'
+              : props.speakingToWrite === 'transcribing'
+                ? 'Writing what you said...'
+                : props.listening
+                  ? hasAnswer
+                    ? 'Ask a follow-up about the meeting…'
+                    : 'Ask anything about the meeting'
+                  : hasAnswer
+                    ? 'Ask a follow-up…'
+                    : 'Ask anything to Métis!'
           }
           spellCheck={false}
           aria-label="Ask Métis anything"
@@ -552,6 +548,44 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             expanded ? 'aw-ask-input aw-ask-input--expanded' : 'aw-ask-input'
           ].join(' ')}
         />
+
+        {!props.readOnlyInput && (
+          <button
+            type="button"
+            data-bar-speak-to-write={props.speakingToWrite ?? 'idle'}
+            aria-label={props.speakingToWrite === 'listening' ? 'Stop speaking and write' : 'Speak to write'}
+            aria-pressed={props.speakingToWrite === 'listening'}
+            disabled={props.speakingToWrite === 'transcribing'}
+            title={
+              props.speakingToWrite === 'listening'
+                ? 'Listening... click to write what you said'
+                : props.speakingToWrite === 'transcribing'
+                  ? 'Writing what you said...'
+                  : props.speakingToWrite === 'error'
+                    ? props.speakToWriteMessage || 'Could not transcribe speech. Click to try again.'
+                    : 'Speak to write: press, speak, and Métis writes for you'
+            }
+            onClick={() => props.onToggleSpeakToWrite?.()}
+            className={[
+              'no-drag focus-ring flex-none grid h-[38px] w-[38px] place-items-center rounded-[10px] border transition-colors duration-[var(--duration-hover)]',
+              props.speakingToWrite === 'listening'
+                ? 'border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] text-[color:var(--color-danger)] animate-pulse'
+                : props.speakingToWrite === 'error'
+                  ? 'border-[var(--color-warn)]/40 bg-[var(--color-warn)]/10 text-[color:var(--color-warn)]'
+                  : props.speakingToWrite === 'transcribing'
+                    ? 'cursor-wait border-[var(--color-hair-soft)] bg-white/[0.04] text-[color:var(--color-accent-2)]'
+                    : 'border-transparent bg-white/[0.04] text-[color:var(--color-ink-3)] hover:bg-white/[0.08] hover:text-[color:var(--color-ink)]'
+            ].join(' ')}
+          >
+            {props.speakingToWrite === 'transcribing' ? (
+              <InlineOrb kind="working" />
+            ) : props.speakingToWrite === 'listening' ? (
+              <Square size={14} strokeWidth={ICON_STROKE} fill="currentColor" />
+            ) : (
+              <Mic size={16} strokeWidth={ICON_STROKE} />
+            )}
+          </button>
+        )}
 
         {props.busy ? (
           // Cancels the in-flight answer. It does not end the meeting.
@@ -591,11 +625,15 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.captureHealth,
       props.noSpeechWarning,
       props.value,
+      props.readOnlyInput,
       props.onChange,
       props.canPrewarm,
       props.onSubmit,
       props.busy,
-      props.onStop
+      props.onStop,
+      props.speakingToWrite,
+      props.speakToWriteMessage,
+      props.onToggleSpeakToWrite
     ]
   )
 
@@ -699,6 +737,17 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <Eye size={19} strokeWidth={ICON_STROKE} />
             )}
           </IconTool>
+          {props.onReportIssue && (
+            <IconTool
+              title="Report an issue or suggest a feature"
+              nativeTitle="Report an issue or suggest a feature"
+              ariaLabel="Report issue"
+              reportIssue
+              onClick={props.onReportIssue}
+            >
+              <Bug size={18} strokeWidth={ICON_STROKE} />
+            </IconTool>
+          )}
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
           {props.listening ? (
             <span
@@ -852,6 +901,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.stealth,
       props.onToggleStealth,
       props.stealthLocked,
+      props.onReportIssue,
       props.onToggleListen,
       props.paused,
       props.startedAt,
@@ -873,7 +923,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
 
   return (
     // The flex-col lets additional in-flow elements grow the window as needed.
-    <div ref={wrapRef} className="relative flex w-full flex-col items-stretch gap-1.5">
+    <div className="relative flex w-full flex-col items-stretch gap-1.5">
       <div
         className={[
           'aw-widget w-full',
@@ -920,16 +970,15 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         {toolbarRow}
       </div>
 
-      {/* Mode popover — deliberately a SIBLING of .aw-widget (not nested inside it), because .aw-widget
-          has overflow:hidden for its rounded-corner blur backdrop, which would otherwise clip this.
-          Anchored to modeAnchorLeft (the Mode icon's own measured position, see the layout effect
-          above) rather than centering under the whole bar, so it opens directly under its trigger. */}
+      {/* Mode popover: rendered as a sibling of .aw-widget so overflow:hidden never clips it,
+          and always centered horizontally under the bar so every mode pill stays unclipped. */}
       {modeOpen && (
         <div
           ref={modePopoverRef}
           data-overlay
-          className="glass-strong absolute top-full z-20 mt-1.5 -translate-x-1/2 rounded-[14px] p-1.5"
-          style={{ left: modeAnchorLeft ?? '50%' }}
+          data-bar-mode-popover
+          className="glass-strong absolute left-1/2 top-full z-20 mt-1.5 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[14px] p-1.5"
+          style={{ left: '50%' }}
         >
           <ModePicker
             mode={props.mode}

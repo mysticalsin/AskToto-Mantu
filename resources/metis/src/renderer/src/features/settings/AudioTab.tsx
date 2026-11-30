@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
+import { AlertCircle, AudioLines, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -19,7 +19,6 @@ import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 import { CloudSpeechSection } from './CloudSpeechSection'
 import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
-import { VoiceActionsSection } from './VoiceActionsSection'
 import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
@@ -309,99 +308,11 @@ export function AudioTab({
           </span>
         </div>
       )}
-      <VoiceActionsSection settings={settings} patch={patch} />
-      <DictationSection settings={settings} patch={patch} />
-      <ProactiveControlsSection settings={settings} patch={patch} />
-      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
-        <div className="mb-2">
-          <ManagedChip keys={settings.managedKeys} k="audioSource" />
-        </div>
-        <AudioChoices settings={settings} patch={patch} />
-        <MicPicker settings={settings} patch={patch} />
-        {/* Mic-only capture trace — same after-the-fact contract as asrLastFallbackAt in the
-                      Speech tab: a meeting that requested system audio ran with the microphone only, so
-                      the other side's speech is missing from the transcript. Persists until dismissed. */}
-        {settings.micOnlyFallbackAt != null && (
-          <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              A recent meeting captured your microphone only. The other side&apos;s audio was not recorded
-              {isWindows
-                ? ' (check that the call plays through your default output device)'
-                : ' (usually the Screen Recording permission)'}
-              . {new Date(settings.micOnlyFallbackAt).toLocaleString()}.
-            </span>
-            <span className="flex shrink-0 items-center gap-2">
-              {!isWindows && (
-                <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
-                  Open System Settings
-                </TextButton>
-              )}
-              <TextButton onClick={() => patch({ micOnlyFallbackAt: null })}>Dismiss</TextButton>
-            </span>
-          </div>
-        )}
-      </Section>
-      <Section title="In meetings" icon={Headphones}>
-        <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-            <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
-          </span>
-          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
-          <select
-            aria-labelledby={quietTitleId}
-            aria-describedby={quietHelpId}
-            value={settings.quietMode}
-            onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
-            disabled={settings.managedKeys.includes('quietMode')}
-            className={'w-full ' + ctl}
-          >
-            <option value="off">Off</option>
-            <option value="calls-and-screen-sharing">During calls and screen sharing</option>
-            <option value="always">Always</option>
-          </select>
-        </label>
-        <LiveTranslationRow settings={settings} patch={patch} />
-        <ToggleRow
-          label="Auto-answer"
-          desc="Draft a reply the moment they ask a question."
-          on={settings.autoSuggest}
-          onChange={(v) => patch({ autoSuggest: v })}
-          disabled={settings.managedKeys.includes('autoSuggest')}
-          icon={MessageSquare}
-        />
-        <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <span className="flex items-center gap-2">
-            Auto-answer cooldown · {settings.suggestEverySec}s
-            <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
-          </span>
-          <input
-            type="range"
-            min={5}
-            max={120}
-            step={5}
-            value={settings.suggestEverySec}
-            disabled={settings.managedKeys.includes('suggestEverySec')}
-            onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
-            className={[
-              'no-drag accent-[var(--cl-primary)]',
-              settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
-            ].join(' ')}
-          />
-        </label>
-        <ToggleRow
-          label="Show live transcript"
-          desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
-          on={settings.showLiveTranscript}
-          onChange={(v) => patch({ showLiveTranscript: v })}
-          disabled={settings.managedKeys.includes('showLiveTranscript')}
-        />
-        <ToggleRow
-          label="Show full transcript in review"
-          desc="Off = the end-of-meeting screen shows just the summary; the transcript stays one click away."
-          on={settings.showFullTranscriptInReview}
-          onChange={(v) => patch({ showFullTranscriptInReview: v })}
-          disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
-        />
+      <Section
+        title="Speech engine"
+        desc="Choose the speech engine used for Speak to write and live meeting transcription."
+        icon={AudioLines}
+      >
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
           <>
             <SpeechSlotControl settings={settings} patch={patch} />
@@ -515,8 +426,8 @@ export function AudioTab({
             ))}
           </select>
         </div>
-        {/* Engine broken in this build (native addon failed to load) — distinct from missing
-                      packaged assets, which require a complete installer. */}
+        {/* Engine broken in this build (native addon failed to load): distinct from missing
+            packaged assets, which require a complete installer. */}
         {parakeetAddonError != null && (
           <div className="-mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
             <AlertCircle size={12} className="mt-0.5 shrink-0" />
@@ -567,6 +478,99 @@ export function AudioTab({
             </TextButton>
           </div>
         )}
+      </Section>
+      <DictationSection settings={settings} patch={patch} />
+      <ProactiveControlsSection settings={settings} patch={patch} />
+      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
+        <div className="mb-2">
+          <ManagedChip keys={settings.managedKeys} k="audioSource" />
+        </div>
+        <AudioChoices settings={settings} patch={patch} />
+        <MicPicker settings={settings} patch={patch} />
+        {/* Mic-only capture trace — same after-the-fact contract as asrLastFallbackAt in the
+                      Speech tab: a meeting that requested system audio ran with the microphone only, so
+                      the other side's speech is missing from the transcript. Persists until dismissed. */}
+        {settings.micOnlyFallbackAt != null && (
+          <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              A recent meeting captured your microphone only. The other side&apos;s audio was not recorded
+              {isWindows
+                ? ' (check that the call plays through your default output device)'
+                : ' (usually the Screen Recording permission)'}
+              . {new Date(settings.micOnlyFallbackAt).toLocaleString()}.
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              {!isWindows && (
+                <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
+                  Open System Settings
+                </TextButton>
+              )}
+              <TextButton onClick={() => patch({ micOnlyFallbackAt: null })}>Dismiss</TextButton>
+            </span>
+          </div>
+        )}
+      </Section>
+      <Section title="In meetings" icon={Headphones}>
+        <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+          <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
+            <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
+          </span>
+          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
+          <select
+            aria-labelledby={quietTitleId}
+            aria-describedby={quietHelpId}
+            value={settings.quietMode}
+            onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
+            disabled={settings.managedKeys.includes('quietMode')}
+            className={'w-full ' + ctl}
+          >
+            <option value="off">Off</option>
+            <option value="calls-and-screen-sharing">During calls and screen sharing</option>
+            <option value="always">Always</option>
+          </select>
+        </label>
+        <LiveTranslationRow settings={settings} patch={patch} />
+        <ToggleRow
+          label="Auto-answer"
+          desc="Draft a reply the moment they ask a question."
+          on={settings.autoSuggest}
+          onChange={(v) => patch({ autoSuggest: v })}
+          disabled={settings.managedKeys.includes('autoSuggest')}
+          icon={MessageSquare}
+        />
+        <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+          <span className="flex items-center gap-2">
+            Auto-answer cooldown · {settings.suggestEverySec}s
+            <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
+          </span>
+          <input
+            type="range"
+            min={5}
+            max={120}
+            step={5}
+            value={settings.suggestEverySec}
+            disabled={settings.managedKeys.includes('suggestEverySec')}
+            onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
+            className={[
+              'no-drag accent-[var(--cl-primary)]',
+              settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
+            ].join(' ')}
+          />
+        </label>
+        <ToggleRow
+          label="Show live transcript"
+          desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
+          on={settings.showLiveTranscript}
+          onChange={(v) => patch({ showLiveTranscript: v })}
+          disabled={settings.managedKeys.includes('showLiveTranscript')}
+        />
+        <ToggleRow
+          label="Show full transcript in review"
+          desc="Off = the end-of-meeting screen shows just the summary; the transcript stays one click away."
+          on={settings.showFullTranscriptInReview}
+          onChange={(v) => patch({ showFullTranscriptInReview: v })}
+          disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
+        />
         <ToggleRow
           label="Start-of-recording chime"
           desc="Plays a short tone so everyone knows the moment Métis starts listening."

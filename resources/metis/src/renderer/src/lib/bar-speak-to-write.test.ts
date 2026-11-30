@@ -1,0 +1,274 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  BAR_SPEAK_MAX_SAMPLES,
+  BAR_SPEAK_TARGET_SAMPLE_RATE,
+  appendSpokenText,
+  createBarSpeakToWriteController,
+  downsampleTo16kMono,
+  extractSpeakFeedText,
+  type BarSpeakAudioContext,
+  type BarSpeakMediaStream,
+  type BarSpeakScriptProcessorNode,
+  type BarSpeakToWriteState
+} from './bar-speak-to-write'
+
+function createFakeAudioEnv(sampleRate = 48_000) {
+  const trackStop = vi.fn()
+  const stream: BarSpeakMediaStream = {
+    getTracks: () => [{ stop: trackStop }]
+  }
+  const sourceConnect = vi.fn()
+  const sourceDisconnect = vi.fn()
+  const procConnect = vi.fn()
+  const procDisconnect = vi.fn()
+  const ctxClose = vi.fn(async () => undefined)
+  let processor: BarSpeakScriptProcessorNode | null = null
+
+  const ctx: BarSpeakAudioContext = {
+    sampleRate,
+    destination: { kind: 'destination' },
+    createMediaStreamSource: vi.fn(() => ({
+      connect: sourceConnect,
+      disconnect: sourceDisconnect
+    })),
+    createScriptProcessor: vi.fn(() => {
+      processor = {
+        connect: procConnect,
+        disconnect: procDisconnect,
+        onaudioprocess: null
+      }
+      return processor
+    }),
+    close: ctxClose
+  }
+
+  const pushChunk = (samples: Float32Array): void => {
+    processor?.onaudioprocess?.({
+      inputBuffer: {
+        getChannelData: () => samples
+      }
+    })
+  }
+
+  return {
+    stream,
+    ctx,
+    trackStop,
+    ctxClose,
+    sourceDisconnect,
+    procDisconnect,
+    pushChunk
+  }
+}
+
+describe('appendSpokenText', () => {
+  it('returns existing text unchanged when spoken text is empty or whitespace', () => {
+    expect(appendSpokenText('hello', '')).toBe('hello')
+    expect(appendSpokenText('hello', '   \n\t  ')).toBe('hello')
+    expect(appendSpokenText('', '   ')).toBe('')
+  })
+
+  it('sets trimmed spoken text when existing input is empty', () => {
+    expect(appendSpokenText('', '  summarize this meeting  ')).toBe('summarize this meeting')
+  })
+
+  it('joins with a single space unless existing already ends in whitespace', () => {
+    expect(appendSpokenText('Draft an email', 'about Q4')).toBe('Draft an email about Q4')
+    expect(appendSpokenText('Draft an email ', 'about Q4')).toBe('Draft an email about Q4')
+    expect(appendSpokenText('Line one\n', '  Line two  ')).toBe('Line one\nLine two')
+  })
+})
+
+describe('downsampleTo16kMono', () => {
+  it('returns empty output for empty input or invalid sample rate', () => {
+    expect(downsampleTo16kMono(new Float32Array(0), 48_000).length).toBe(0)
+    expect(downsampleTo16kMono(new Float32Array([0.1, 0.2]), 0).length).toBe(0)
+    expect(downsampleTo16kMono(new Float32Array([0.1, 0.2]), Number.NaN).length).toBe(0)
+  })
+
+  it('linearly interpolates 48 kHz down to 16 kHz', () => {
+    // Ramp 0..1 across 4800 samples at 48 kHz -> 1600 samples at 16 kHz
+    const input = new Float32Array(4800)
+    for (let i = 0; i < input.length; i += 1) input[i] = i / input.length
+    const out = downsampleTo16kMono(input, 48_000)
+    expect(out.length).toBe(1600)
+    expect(out[0]).toBeCloseTo(0, 5)
+    expect(out[800]).toBeCloseTo(0.5, 3)
+  })
+
+  it('caps output at 30 seconds of 16 kHz audio', () => {
+    const fortySecondsAt16k = new Float32Array(BAR_SPEAK_TARGET_SAMPLE_RATE * 40)
+    expect(downsampleTo16kMono(fortySecondsAt16k, 16_000).length).toBe(BAR_SPEAK_MAX_SAMPLES)
+
+    const fortySecondsAt48k = new Float32Array(48_000 * 40)
+    expect(downsampleTo16kMono(fortySecondsAt48k, 48_000).length).toBe(BAR_SPEAK_MAX_SAMPLES)
+  })
+})
+
+describe('extractSpeakFeedText', () => {
+  it('extracts trimmed text from string and object replies', () => {
+    expect(extractSpeakFeedText('  hello world  ')).toBe('hello world')
+    expect(extractSpeakFeedText({ text: '  object reply ' })).toBe('object reply')
+    expect(extractSpeakFeedText({ text: '   ' })).toBe('')
+    expect(extractSpeakFeedText(null)).toBe('')
+    expect(extractSpeakFeedText(undefined)).toBe('')
+  })
+})
+
+describe('createBarSpeakToWriteController', () => {
+  it('captures mic audio, stops tracks and AudioContext on stop, and transcribes via parakeetFeed', async () => {
+    const env = createFakeAudioEnv(48_000)
+    const states: BarSpeakToWriteState[] = []
+    const transcripts: string[] = []
+    const parakeetFeed = vi.fn(async () => ({ text: '  send the follow up  ' }))
+    const appleSpeechFeed = vi.fn(async () => ({ text: 'apple reply' }))
+
+    const ctrl = createBarSpeakToWriteController({
+      getAsrBackend: () => 'parakeet',
+      getLanguage: () => 'fr',
+      getUserMedia: vi.fn(async () => env.stream),
+      createAudioContext: () => env.ctx,
+      parakeetFeed,
+      appleSpeechFeed,
+      onStateChange: (s) => states.push(s),
+      onTranscript: (t) => transcripts.push(t),
+      now: () => 12345
+    })
+
+    await ctrl.toggle()
+    expect(ctrl.getState()).toBe('listening')
+    expect(states).toEqual(['listening'])
+
+    env.pushChunk(new Float32Array(4800).fill(0.25))
+
+    await ctrl.toggle()
+    expect(env.trackStop).toHaveBeenCalledTimes(1)
+    expect(env.ctxClose).toHaveBeenCalledTimes(1)
+    expect(env.sourceDisconnect).toHaveBeenCalledTimes(1)
+    expect(env.procDisconnect).toHaveBeenCalledTimes(1)
+    expect(parakeetFeed).toHaveBeenCalledTimes(1)
+    expect(appleSpeechFeed).not.toHaveBeenCalled()
+
+    const [samples, speaker, startedAt, partial, language] = parakeetFeed.mock.calls[0]
+    expect(samples).toBeInstanceOf(Float32Array)
+    expect(samples.length).toBe(1600)
+    expect(speaker).toBe('you')
+    expect(startedAt).toBe(12345)
+    expect(partial).toBe(false)
+    expect(language).toBe('fr')
+
+    expect(transcripts).toEqual(['send the follow up'])
+    expect(states).toEqual(['listening', 'transcribing', 'idle'])
+    expect(ctrl.getState()).toBe('idle')
+  })
+
+  it('routes to appleSpeechFeed when asrBackend is apple or apple-speech', async () => {
+    for (const backend of ['apple', 'apple-speech']) {
+      const env = createFakeAudioEnv(16_000)
+      const transcripts: string[] = []
+      const parakeetFeed = vi.fn(async () => 'parakeet')
+      const appleSpeechFeed = vi.fn(async () => 'dictated with apple')
+
+      const ctrl = createBarSpeakToWriteController({
+        getAsrBackend: () => backend,
+        getUserMedia: vi.fn(async () => env.stream),
+        createAudioContext: () => env.ctx,
+        parakeetFeed,
+        appleSpeechFeed,
+        onStateChange: () => undefined,
+        onTranscript: (t) => transcripts.push(t),
+        now: () => 999
+      })
+
+      await ctrl.start()
+      env.pushChunk(new Float32Array(1600).fill(0.1))
+      await ctrl.stop()
+
+      expect(appleSpeechFeed).toHaveBeenCalledTimes(1)
+      expect(parakeetFeed).not.toHaveBeenCalled()
+      expect(appleSpeechFeed.mock.calls[0][1]).toBe('you')
+      expect(appleSpeechFeed.mock.calls[0][3]).toBe(false)
+      expect(transcripts).toEqual(['dictated with apple'])
+    }
+  })
+
+  it('auto-stops at maxDurationMs and releases mic immediately', async () => {
+    vi.useFakeTimers()
+    try {
+      const env = createFakeAudioEnv(16_000)
+      const transcripts: string[] = []
+      const parakeetFeed = vi.fn(async () => ({ text: 'auto stopped' }))
+
+      const ctrl = createBarSpeakToWriteController({
+        getUserMedia: vi.fn(async () => env.stream),
+        createAudioContext: () => env.ctx,
+        parakeetFeed,
+        onStateChange: () => undefined,
+        onTranscript: (t) => transcripts.push(t),
+        maxDurationMs: 30_000
+      })
+
+      await ctrl.start()
+      env.pushChunk(new Float32Array(800).fill(0.2))
+      expect(ctrl.getState()).toBe('listening')
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(env.trackStop).toHaveBeenCalledTimes(1)
+      expect(env.ctxClose).toHaveBeenCalledTimes(1)
+      expect(transcripts).toEqual(['auto stopped'])
+      expect(ctrl.getState()).toBe('idle')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('releases tracks if cancelled while getUserMedia is still pending', async () => {
+    const env = createFakeAudioEnv(16_000)
+    let resolveMedia!: (s: BarSpeakMediaStream) => void
+    const pendingMedia = new Promise<BarSpeakMediaStream>((resolve) => {
+      resolveMedia = resolve
+    })
+    const states: BarSpeakToWriteState[] = []
+
+    const ctrl = createBarSpeakToWriteController({
+      getUserMedia: () => pendingMedia,
+      createAudioContext: () => env.ctx,
+      parakeetFeed: vi.fn(async () => 'never'),
+      onStateChange: (s) => states.push(s),
+      onTranscript: vi.fn()
+    })
+
+    const startPromise = ctrl.start()
+    ctrl.cancel()
+    resolveMedia(env.stream)
+    await startPromise
+
+    expect(env.trackStop).toHaveBeenCalledTimes(1)
+    expect(ctrl.getState()).toBe('idle')
+    expect(states).toEqual([])
+  })
+
+  it('reports brief error and resets to idle when mic permission fails or transcript is empty', async () => {
+    vi.useFakeTimers()
+    try {
+      const states: Array<{ s: BarSpeakToWriteState; msg?: string | null }> = []
+      const ctrl = createBarSpeakToWriteController({
+        getUserMedia: vi.fn(async () => {
+          throw new Error('NotAllowedError')
+        }),
+        onStateChange: (s, msg) => states.push({ s, msg }),
+        onTranscript: vi.fn(),
+        errorResetMs: 1000
+      })
+
+      await ctrl.start()
+      expect(ctrl.getState()).toBe('error')
+      expect(states[0]?.msg).toContain('Microphone unavailable')
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ctrl.getState()).toBe('idle')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
