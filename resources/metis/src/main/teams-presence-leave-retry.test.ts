@@ -20,6 +20,7 @@ import {
 const THREAD = '19:meetingabc123@thread.v2'
 const JOIN = 'https://teams.microsoft.com/l/meetup-join/19%3Ameetingabc123%40thread.v2/0'
 const REQUEST = '11111111-1111-4111-8111-111111111111'
+const SEEDED_REQUEST = '22222222-2222-4222-8222-222222222222'
 const BASE = 'https://presence.example.test/service'
 const SCOPE = 'api://presence.example.test/Presence.Join'
 const TOKEN = 'presence-token'
@@ -42,7 +43,7 @@ function memoryIo(): PresenceLeaveIo & { files: Map<string, string> } {
   const files = new Map<string, string>()
   return {
     files,
-    read: async (path) => (files.has(path) ? files.get(path) ?? null : null),
+    read: async (path) => (files.has(path) ? (files.get(path) ?? null) : null),
     write: async (path, text) => {
       files.set(path, text)
     },
@@ -68,12 +69,13 @@ function after(ms: number, signal: AbortSignal | undefined, body: unknown): Prom
   })
 }
 
-/** Production clocks: boundMs is omitted, so quit and sign-out keep their real waits. */
+/** Production clocks when boundMs is omitted, so quit and sign-out keep their real waits. */
 function openPresence(
   io: PresenceLeaveIo,
   calls: Call[],
   fetchImpl: (url: string, init?: PresenceFetchInit) => Promise<Response>,
-  joinSeen: { current: boolean }
+  joinSeen: { current: boolean },
+  boundMs?: number
 ): TeamsPresenceLeave {
   return createTeamsPresenceLeave({
     dir: () => DIR,
@@ -90,7 +92,8 @@ function openPresence(
     meeting: async () => ({ threadId: THREAD, joinWebUrl: JOIN }),
     randomId: () => REQUEST,
     audit: () => undefined,
-    io
+    io,
+    ...(boundMs === undefined ? {} : { boundMs })
   })
 }
 
@@ -106,14 +109,19 @@ describe('Teams presence leave retry', () => {
     const joinGate = new Promise<void>((resolve) => {
       releaseJoin = resolve
     })
-    const presence = openPresence(io, calls, async (url) => {
-      if (url.endsWith('/v1/presence/join')) {
-        await joinGate
-        joinSeen.current = true
-        return json(200, { state: 'announced' })
-      }
-      return json(500, { state: 'unavailable' })
-    }, joinSeen)
+    const presence = openPresence(
+      io,
+      calls,
+      async (url) => {
+        if (url.endsWith('/v1/presence/join')) {
+          await joinGate
+          joinSeen.current = true
+          return json(200, { state: 'announced' })
+        }
+        return json(500, { state: 'unavailable' })
+      },
+      joinSeen
+    )
     presence.beginJoin()
     await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
     const leaving = presence.leaveForStop()
@@ -140,15 +148,20 @@ describe('Teams presence leave retry', () => {
     const calls: Call[] = []
     const io = memoryIo()
     const joinSeen = { current: false }
-    const presence = openPresence(io, calls, (url, init) => {
-      if (url.endsWith('/v1/presence/join')) {
-        return after(2000, init?.signal, { state: 'announced' }).then((response) => {
-          joinSeen.current = true
-          return response
-        })
-      }
-      return Promise.resolve(json(200, { state: 'left' }))
-    }, joinSeen)
+    const presence = openPresence(
+      io,
+      calls,
+      (url, init) => {
+        if (url.endsWith('/v1/presence/join')) {
+          return after(2000, init?.signal, { state: 'announced' }).then((response) => {
+            joinSeen.current = true
+            return response
+          })
+        }
+        return Promise.resolve(json(200, { state: 'left' }))
+      },
+      joinSeen
+    )
     presence.beginJoin()
     await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
     const started = Date.now()
@@ -169,15 +182,20 @@ describe('Teams presence leave retry', () => {
     const joinGate = new Promise<void>((resolve) => {
       releaseJoin = resolve
     })
-    const presence = openPresence(io, calls, async (url) => {
-      if (url.endsWith('/v1/presence/join')) {
-        await joinGate
-        joinSeen.current = true
-        return json(200, { state: 'announced' })
-      }
-      if (!joinSeen.current) return json(200, { state: 'not_joined' })
-      return json(200, { state: 'left' })
-    }, joinSeen)
+    const presence = openPresence(
+      io,
+      calls,
+      async (url) => {
+        if (url.endsWith('/v1/presence/join')) {
+          await joinGate
+          joinSeen.current = true
+          return json(200, { state: 'announced' })
+        }
+        if (!joinSeen.current) return json(200, { state: 'not_joined' })
+        return json(200, { state: 'left' })
+      },
+      joinSeen
+    )
     presence.beginJoin()
     await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
     const quitting = presence.leaveForQuit()
@@ -198,9 +216,9 @@ describe('Teams presence leave retry', () => {
     const presence = openPresence(
       io,
       calls,
-      (url) =>
+      (url, init) =>
         url.endsWith('/v1/presence/join')
-          ? new Promise(() => undefined)
+          ? after(30_000, init?.signal, { state: 'announced' })
           : Promise.resolve(json(200, { state: 'not_joined' })),
       { current: false }
     )
@@ -223,14 +241,19 @@ describe('Teams presence leave retry', () => {
     const joinGate = new Promise<void>((resolve) => {
       releaseJoin = resolve
     })
-    const presence = openPresence(io, calls, async (url) => {
-      if (url.endsWith('/v1/presence/join')) {
-        await joinGate
-        joinSeen.current = true
-        return json(200, { state: 'announced' })
-      }
-      return json(500, { state: 'unavailable' })
-    }, joinSeen)
+    const presence = openPresence(
+      io,
+      calls,
+      async (url) => {
+        if (url.endsWith('/v1/presence/join')) {
+          await joinGate
+          joinSeen.current = true
+          return json(200, { state: 'announced' })
+        }
+        return json(500, { state: 'unavailable' })
+      },
+      joinSeen
+    )
     presence.beginJoin()
     await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
     const raced = await Promise.race([
@@ -256,14 +279,19 @@ describe('Teams presence leave retry', () => {
     const joinGate = new Promise<void>((resolve) => {
       releaseJoin = resolve
     })
-    const presence = openPresence(io, calls, async (url) => {
-      if (url.endsWith('/v1/presence/join')) {
-        await joinGate
-        joinSeen.current = true
-        return json(200, { state: 'announced' })
-      }
-      return json(200, {})
-    }, joinSeen)
+    const presence = openPresence(
+      io,
+      calls,
+      async (url) => {
+        if (url.endsWith('/v1/presence/join')) {
+          await joinGate
+          joinSeen.current = true
+          return json(200, { state: 'announced' })
+        }
+        return json(200, {})
+      },
+      joinSeen
+    )
     presence.beginJoin()
     await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
     const leaving = presence.leaveForStop()
@@ -275,5 +303,60 @@ describe('Teams presence leave retry', () => {
     }
     expect(stored).toEqual({ threadId: THREAD, requestId: REQUEST })
     expect(Object.keys(stored)).toEqual(['threadId', 'requestId'])
+  })
+
+  it('keeps a different seeded session byte for byte and sends no leave when join aborts on quit', async () => {
+    const calls: Call[] = []
+    const io = memoryIo()
+    const seeded = `{"threadId":"${THREAD}", "requestId":"${SEEDED_REQUEST}"}`
+    io.files.set(sessionPath(), seeded)
+    const presence = openPresence(
+      io,
+      calls,
+      (url, init) =>
+        url.endsWith('/v1/presence/join')
+          ? after(10_000, init?.signal, { state: 'announced' })
+          : Promise.resolve(json(200, { state: 'not_joined' })),
+      { current: false },
+      500
+    )
+    presence.beginJoin()
+    await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
+    await presence.leaveForQuit()
+    expect(io.files.get(sessionPath())).toBe(seeded)
+    expect(leaves(calls)).toEqual([])
+  })
+
+  it('persists an unseeded join before fetch settles and leaves it on the next stale pass after abort', async () => {
+    const calls: Call[] = []
+    const io = memoryIo()
+    const presence = openPresence(
+      io,
+      calls,
+      (url, init) =>
+        url.endsWith('/v1/presence/join')
+          ? after(10_000, init?.signal, { state: 'announced' })
+          : Promise.resolve(json(200, { state: 'not_joined' })),
+      { current: false },
+      500
+    )
+    presence.beginJoin()
+    await vi.waitFor(() => expect(joins(calls)).toHaveLength(1))
+    await presence.leaveForQuit()
+    expect(leaves(calls)).toEqual([])
+    const sent = JSON.parse(joins(calls)[0].body) as { threadId: string; requestId: string }
+    const stored = JSON.parse(io.files.get(sessionPath()) ?? 'null') as {
+      threadId: string
+      requestId: string
+    }
+    expect(stored).toEqual({ threadId: sent.threadId, requestId: sent.requestId })
+    const staleCalls: Call[] = []
+    const next = openPresence(io, staleCalls, async () => json(200, { state: 'left' }), { current: true }, 500)
+    await next.leaveStale()
+    expect(leaves(staleCalls)).toHaveLength(1)
+    expect(JSON.parse(leaves(staleCalls)[0].body)).toEqual({
+      threadId: sent.threadId,
+      requestId: sent.requestId
+    })
   })
 })
