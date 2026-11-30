@@ -150,23 +150,29 @@ describe('About footer Support / Send feedback address', () => {
     expect(about).not.toMatch(/<form/)
   })
 
-  it('gives Privacy, Data handling, Support, and Send feedback a focus ring', () => {
+  it('gives Privacy, Data handling, Support, and the report row a focus ring', () => {
     const about = aboutTabSource()
     const linkClass = about.match(/const FOOTER_LINK_CLASS =\s*'([^']*)'/)
     expect(linkClass?.[1]).toContain('focus-ring')
     expect(linkClass?.[1]).toContain('no-drag')
-    for (const label of ['Privacy', 'Data handling', 'Support', 'Send feedback']) {
+    for (const label of ['Privacy', 'Data handling', 'Support']) {
       const at = about.lastIndexOf(label)
       expect(at).toBeGreaterThan(-1)
       const tag = about.slice(about.lastIndexOf('<a', at), at)
       expect(tag).toContain('FOOTER_LINK_CLASS')
     }
+    expect(about).not.toContain('Send feedback')
+    const row = about.lastIndexOf('Report a problem or suggest a feature')
+    expect(row).toBeGreaterThan(-1)
+    const button = about.slice(about.lastIndexOf('<button', row), row)
+    expect(button).toContain('focus-ring')
+    expect(button).toContain('no-drag')
   })
 
-  it('preserves the feedback subject on the configured mailto link', () => {
+  it('keeps Support as the only mailto and does not offer a feedback mailto', () => {
     const about = aboutTabSource()
     expect(about).toMatch(/href=\{`mailto:\$\{email\}`\}/)
-    expect(about).toMatch(/href=\{`mailto:\$\{email\}\?subject=M%C3%A9tis%20feedback`\}/)
+    expect(about).not.toMatch(/subject=M%C3%A9tis%20feedback/)
     expect(about).toMatch(/address=\{METIS_FEEDBACK_EMAIL\}/)
   })
 

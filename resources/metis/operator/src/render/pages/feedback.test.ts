@@ -111,6 +111,43 @@ describe('feedback console', () => {
     expect(admin).not.toContain('data-nav="feedback"')
   })
 
+  it('shows the work-item draft and withholds send until tokens are configured', () => {
+    const validated: FeedbackDetail = {
+      ...detail,
+      status: 'validated',
+      title: 'Overlay freeze',
+      severity: 2,
+      ticketingConfigured: false
+    }
+    const withheld = renderFeedbackDetail(validated)
+    expect(withheld).toContain('app.log')
+    expect(withheld).toContain('boot-sequence-line')
+    expect(withheld.toLowerCase()).toContain('not configured')
+    expect(withheld.toLowerCase()).not.toContain('create ticket')
+    expect(withheld).not.toContain('device-')
+    const ready = renderFeedbackDetail({ ...validated, ticketingConfigured: true })
+    expect(ready).toContain('data-feedback-ticket-create')
+    expect(ready).toContain('Create ticket')
+    expect(ready).toContain('<summary>app.log</summary>')
+    expect(ready).toContain('boot-sequence-line')
+    expect(ready.toLowerCase()).not.toContain('not configured')
+  })
+
+  it('links only an https dev.azure.com work item, with no userinfo', () => {
+    const safe = 'https://dev.azure.com/FictitiousOrg/FictitiousProject/_workitems/edit/42'
+    const linked = renderFeedbackDetail({ ...detail, status: 'ticketed', ticketId: 42, ticketUrl: safe })
+    expect(linked).toContain(`href="${safe}"`)
+    expect(linked.toLowerCase()).not.toContain('create ticket')
+    const hostile = renderFeedbackDetail({
+      ...detail,
+      status: 'ticketed',
+      ticketId: 42,
+      ticketUrl: 'https://user:secret@dev.azure.com/FictitiousOrg/proj/_workitems/edit/42'
+    })
+    expect(hostile).not.toContain('user:secret')
+    expect(hostile).not.toContain('dev.azure.com')
+  })
+
   it('registers the page title, the client boot hook, and the feedback stylesheet', () => {
     const router = readModuleSource(__dirname, '../../../client/router')
     const main = readModuleSource(__dirname, '../../../client/main')

@@ -114,7 +114,8 @@ const RBAC_MATRIX: Row[] = [
   { method: 'GET', path: '/v1/admin/feedback.json', role: 'owner' },
   { method: 'GET', path: `/v1/admin/feedback/${UUID}.json`, role: 'owner' },
   { method: 'GET', path: `/v1/admin/feedback/${UUID}/screenshot`, role: 'owner' },
-  { method: 'POST', path: `/v1/admin/feedback/${UUID}/decision`, role: 'owner', body: {} }
+  { method: 'POST', path: `/v1/admin/feedback/${UUID}/decision`, role: 'owner', body: {} },
+  { method: 'POST', path: `/v1/admin/feedback/${UUID}/ticket`, role: 'owner', body: {} }
 ]
 
 function env(overrides: Partial<Env> = {}): Env {

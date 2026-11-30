@@ -19,6 +19,9 @@ function htmlHas(html: string, sel: string): boolean {
   if (sel === '[data-feedback-title]') return html.includes('data-feedback-title')
   if (sel === '[data-feedback-note]') return html.includes('data-feedback-note')
   if (sel === '[data-feedback-severity]') return html.includes('data-feedback-severity')
+  if (sel === '[data-feedback-ticket-title]') return html.includes('data-feedback-ticket-title')
+  if (sel === '[data-feedback-ticket-description]') return html.includes('data-feedback-ticket-description')
+  if (sel === '[data-feedback-ticket-error]') return html.includes('data-feedback-ticket-error')
   if (sel === '[data-badge="feedback"]') return html.includes('data-badge="feedback"')
   return false
 }
@@ -311,6 +314,77 @@ describe('feedback client page', () => {
     }
   })
 
+  it('shows not configured on open and posts a work item only after Create ticket', async () => {
+    const { section } = await ownerInbox()
+    const report = {
+      id: ID,
+      kind: 'bug',
+      appVersion: '2.20.0',
+      platform: 'darwin',
+      arch: 'arm64',
+      osVersion: '15.0',
+      receivedAt: 1,
+      status: 'validated',
+      severity: 2,
+      title: 'Overlay freeze',
+      text: 'The overlay froze after a click.',
+      crash: null,
+      diagnostics: { files: [{ name: 'app.log', sha256: 'ab', redactions: 1, text: 'boot-sequence-line' }] },
+      hasScreenshot: false,
+      ownerNote: null,
+      decidedAt: 1,
+      ticketId: null,
+      ticketUrl: null,
+      ticketingConfigured: false
+    }
+    let ticketed = false
+    const ticketUrl = 'https://dev.azure.com/FictitiousOrg/_workitems/edit/7'
+    const net = installFetch((call) => {
+      if (call.url.includes('/session')) return {}
+      if (call.url.endsWith(`${ID}.json`)) {
+        return {
+          ok: true,
+          report: ticketed ? { ...report, status: 'ticketed', ticketId: 7, ticketUrl } : report
+        }
+      }
+      if (call.url.includes('/ticket')) {
+        ticketed = true
+        return { ok: true, id: 7, url: ticketUrl }
+      }
+      return { ok: false }
+    })
+    try {
+      await clickOpen(section)
+      const drawer = section.querySelector('[data-feedback-drawer]') as TestEl
+      expect(drawer.innerHTML.toLowerCase()).toContain('not configured')
+      expect(drawer.innerHTML).toContain('app.log')
+      expect(drawer.innerHTML).toContain('boot-sequence-line')
+      expect(net.calls.some((call) => call.url.includes('/ticket'))).toBe(false)
+      report.ticketingConfigured = true
+      await clickOpen(section)
+      expect(drawer.innerHTML).toContain('Create ticket')
+      expect(net.calls.some((call) => call.url.includes('/ticket'))).toBe(false)
+      const first = clickCreate(section)
+      await Promise.resolve()
+      const second = clickCreate(section)
+      await first
+      await second
+      const posts = net.calls.filter((call) => call.url.includes('/ticket'))
+      expect(posts).toHaveLength(1)
+      expect(posts[0]?.method).toBe('POST')
+      const body = JSON.parse(posts[0]?.body ?? '{}') as { includeLogs?: boolean; includeScreenshot?: boolean }
+      expect(body.includeLogs).toBe(true)
+      expect(body.includeScreenshot).toBe(false)
+      expect(JSON.stringify(body)).not.toContain('boot-sequence-line')
+      expect(drawer.innerHTML).toContain('Work item 7')
+      expect(drawer.innerHTML).not.toContain('Create ticket')
+      await clickCreate(section)
+      expect(net.calls.filter((call) => call.url.includes('/ticket'))).toHaveLength(1)
+    } finally {
+      net.restore()
+    }
+  })
+
   it('leaves the drawer in place when the refreshed list is refused', async () => {
     const { section } = await ownerInbox()
     const drawer = section.querySelector('[data-feedback-drawer]') as TestEl
@@ -390,6 +464,34 @@ async function clickValidate(section: TestEl): Promise<void> {
   const listener = section.listeners.find((item) => item.type === 'click')
   await listener?.fn?.({ target: validateTarget() })
   await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function openTarget(): { closest(sel: string): { getAttribute(name: string): string | null } | null } {
+  return {
+    closest(sel: string) {
+      if (sel === '[data-feedback-open]') return { getAttribute: () => ID }
+      return null
+    }
+  }
+}
+
+function createTarget(): { closest(sel: string): { getAttribute(name: string): string | null } | null } {
+  return {
+    closest(sel: string) {
+      if (sel === '[data-feedback-ticket-create]') return { getAttribute: () => '' }
+      return null
+    }
+  }
+}
+
+async function clickOpen(section: TestEl): Promise<void> {
+  const listener = section.listeners.find((item) => item.type === 'click')
+  await listener?.fn?.({ target: openTarget() })
+}
+
+async function clickCreate(section: TestEl): Promise<void> {
+  const listener = section.listeners.find((item) => item.type === 'click')
+  await listener?.fn?.({ target: createTarget() })
 }
 
 async function ownerInbox(newCount = 1): Promise<{ nav: FeedbackEl; section: TestEl }> {
