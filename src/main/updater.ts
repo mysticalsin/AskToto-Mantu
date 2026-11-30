@@ -401,6 +401,15 @@ export interface ReconcileDeps {
 }
 
 /**
+ * Synchronous, I/O-free half of the boot reconcile: hold native helpers back until reconcileAfterUpdate knows
+ * whether an update just installed. index.ts calls it before IPC and the window, since the deferred reconcile
+ * (bootWork) starts only after first show and helper-quarantine defaults to 'trusted'.
+ */
+export function holdHelpersForUpdateCheck(): void {
+  setHelperTrust('pending')
+}
+
+/**
  * Boot after an install. A receipt whose "from" is the running version means the installer did not replace the
  * app (the prior app is intact). "to" means it did: re-verify native helpers, and quarantine them on any failure.
  */
