@@ -219,11 +219,11 @@ No `unpkg` / CDN. Bundle the package.
 - **Sharp backing:** the 64 avatar keeps a 2x backing store on 1x and 2x displays, first frame and live loop alike (`lib/orb-backing.ts`), and is re-sized when the window moves to a display with another pixel ratio.
 - **60fps / no jank:** package draw functions on a time-based clock while the circle is mounted (docked on the idle bar, or alone when minimized). No custom WebGL loop. No layout reads in a frame loop. Hide/Island: **zero** orb rAF (`shouldRunOrbRaf` is false unless Bar). Pause when the overlay is hidden or the canvas is off screen. The overlay runs with `backgroundThrottling: false`, so `document.hidden` never flips; main pushes `overlay:visibility` (show, hide, minimize, restore, tray Show/Hide) to the overlay's own renderer only, and every orb loop stops on it (0 frames) and resumes on show.
 - **Always moving (round 7):** while the OS allows motion, the circle animates in every state,
-  including idle, focused or not. Cadence (`orbFrameBudget`): 60 fps cap for every state;
-  idle rest 60 fps with the overlay's focus or pointer, 30 fps while the user works in
-  another app (same path, lower cadence). Never 0 fps. The decorative idle gate
-  (`metis-decor-paused`) is for the stealth rim only and never stops an orb.
-  Reduced motion is the exception: one still frame, then the loop is stopped.
+  including idle, focused or not. Cadence (`orbFrameBudget`): locked 60 fps cap for every
+  visible state (focused or unfocused, every vsync at 60 Hz and every second vsync at 120 Hz
+  with zero timer jitter; see `docs/design/orb-smooth-cadence.md`). Never 0 fps while visible.
+  The decorative idle gate (`metis-decor-paused`) is for the stealth rim only and never stops
+  an orb. Reduced motion is the exception: one still frame, then the loop is stopped.
 - **Click / drag latency:** expand is synchronous. No `getBoundingClientRect` on pointer-move.
 - **Spring** is for the **Bar** expanding (`--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)`), not for turning the circle into a lozenge. This spring is Bar-circle only. Do not reuse or restyle Hide/Island overlay-spring, peek hover, or park timing.
 - Hide layout and Island layout must not grow a minimize control or a second disk. Hover hit is the camera island square only (DESIGN.md). Hide 8×2 paint and Island 132×15 paint stay.
