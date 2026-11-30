@@ -30,16 +30,41 @@ export interface MeetingAdapter {
   supported: boolean
 }
 
-const TEAMS_BUNDLES = new Set(['com.microsoft.teams', 'com.microsoft.teams2'])
+const TEAMS_BUNDLES = new Set([
+  'com.microsoft.teams',
+  'com.microsoft.teams2',
+  'com.microsoft.teams2.modulehost',
+  'com.microsoft.teams.classic'
+])
+const ZOOM_BUNDLES = new Set(['us.zoom.xos', 'us.zoom.workplace'])
+const WEBEX_BUNDLES = new Set(['com.cisco.webexmeetings', 'com.cisco.webexmeetingsapp', 'com.webex.meetingmanager'])
 
 export function meetingAdapter(input: Pick<GateInput, 'bundleId' | 'title'>): MeetingAdapter | null {
   const bundle = (input.bundleId ?? '').trim().toLowerCase()
   const title = (input.title ?? '').trim().toLowerCase()
-  if (TEAMS_BUNDLES.has(bundle) || title.includes('microsoft teams')) return { id: 'teams', supported: true }
-  if (bundle === 'us.zoom.xos' || title.includes('zoom meeting')) return { id: 'zoom', supported: false }
-  if (title.includes('google meet')) return { id: 'meet', supported: false }
-  if (bundle === 'com.cisco.webexmeetings' || title.includes('webex')) return { id: 'webex', supported: false }
+  if (
+    TEAMS_BUNDLES.has(bundle) ||
+    title.includes('microsoft teams') ||
+    title.includes('| teams') ||
+    title.endsWith('- teams')
+  ) {
+    return { id: 'teams', supported: true }
+  }
+  if (ZOOM_BUNDLES.has(bundle) || title.includes('zoom meeting') || title.includes('zoom workplace')) {
+    return { id: 'zoom', supported: false }
+  }
+  if (title.includes('google meet') || title.includes('meet.google.com')) {
+    return { id: 'meet', supported: false }
+  }
+  if (WEBEX_BUNDLES.has(bundle) || title.includes('webex')) {
+    return { id: 'webex', supported: false }
+  }
   return null
+}
+
+/** Non-null when the foreground window belongs to a recognised meeting app (Teams, Zoom, Meet, Webex). */
+export function isActiveMeetingWindow(input: Pick<GateInput, 'bundleId' | 'title'>): MeetingAppId | null {
+  return meetingAdapter(input)?.id ?? null
 }
 
 export function screenSpeakerGate(

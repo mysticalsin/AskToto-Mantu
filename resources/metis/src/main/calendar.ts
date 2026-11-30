@@ -218,6 +218,79 @@ const isOffCalendar = (ev: unknown): boolean => {
 }
 
 const COACH_HORIZON_MS = 24 * 60 * 60_000
+const ACTIVE_ATTENDEES_PAST_MS = 15 * 60_000
+const ACTIVE_ATTENDEES_FUTURE_MS = 20 * 60_000
+const ATTENDEE_EVENT_SELECT = `${COACH_EVENT_SELECT},organizer`
+
+export interface CalendarAttendeeEntry {
+  name?: string
+  email?: string
+  type?: string
+}
+
+export interface CalendarEventWithAttendees {
+  subject: string
+  startMs: number
+  endMs: number
+  allDay: boolean
+  isCancelled?: boolean
+  response?: string
+  attendees: CalendarAttendeeEntry[]
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
+  const attendees: CalendarAttendeeEntry[] = []
+  const push = (entry: { emailAddress?: { name?: unknown; address?: unknown }; type?: unknown } | null | undefined) => {
+    if (!entry?.emailAddress) return
+    const name = typeof entry.emailAddress.name === 'string' ? entry.emailAddress.name : undefined
+    const email = typeof entry.emailAddress.address === 'string' ? entry.emailAddress.address : undefined
+    const type = typeof entry.type === 'string' ? entry.type.toLowerCase() : undefined
+    if (name || email) attendees.push({ ...(name ? { name } : {}), ...(email ? { email } : {}), ...(type ? { type } : {}) })
+  }
+  if (ev?.organizer) push(ev.organizer)
+  if (Array.isArray(ev?.attendees)) {
+    for (const a of ev.attendees) push(a)
+  }
+  return {
+    subject: typeof ev?.subject === 'string' && ev.subject ? ev.subject : '(no subject)',
+    startMs: Date.parse(`${ev?.start?.dateTime ?? ''}Z`),
+    endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
+    allDay: !!ev?.isAllDay,
+    ...(ev?.isCancelled === true ? { isCancelled: true } : {}),
+    ...(typeof ev?.responseStatus?.response === 'string' ? { response: ev.responseStatus.response.toLowerCase() } : {}),
+    attendees
+  }
+}
+
+/**
+ * Main-only read of events overlapping [now - 15 min, now + 20 min] with attendee names/emails
+ * for live speaker attribution. Never logged; returns null when unavailable.
+ */
+export async function calendarActiveAttendees(nowMs: number): Promise<CalendarEventWithAttendees[] | null> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return null
+  try {
+    const start = new Date(nowMs - ACTIVE_ATTENDEES_PAST_MS).toISOString()
+    const end = new Date(nowMs + ACTIVE_ATTENDEES_FUTURE_MS).toISOString()
+    const url =
+      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
+      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime&$top=15`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { value?: unknown[] }
+    const events = Array.isArray(data.value)
+      ? data.value.filter((ev) => !isOffCalendar(ev)).map(toEventWithAttendees)
+      : []
+    auditLog('calendar.read', { count: events.length })
+    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+  } catch {
+    return null
+  }
+}
 
 /**
  * The next day of events from `nowMs`, with their sensitivity, for the pre-call brief. Read-only, same token and

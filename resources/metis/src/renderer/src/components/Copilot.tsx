@@ -4,6 +4,7 @@ import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { SpeakerNameChoices, useStableSpeakerChoices } from './SpeakerNameChoices'
+import { useMeetingAttendeeNames } from '../lib/use-meeting-attendees'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { isMeetingAudioNote } from '../lib/listen-preflight'
 import { ListenRightsFix } from './ListenRightsFix'
@@ -127,7 +128,8 @@ export const Copilot = memo(function Copilot({
   // once the panel can only ever show a scrollable tail of it. Cap the LIVE render to the most recent
   // TRANSCRIPT_RENDER_LIMIT lines; the full transcript is still saved and viewable in the Review screen.
   const truncated = lines.length > TRANSCRIPT_RENDER_LIMIT
-  const choiceLabels = useStableSpeakerChoices(lines)
+  const meetingAttendees = useMeetingAttendeeNames(listening)
+  const choiceLabels = useStableSpeakerChoices(lines, meetingAttendees)
   const transcriptRows = useMemo(() => {
     const start = Math.max(0, lines.length - TRANSCRIPT_RENDER_LIMIT)
     const visible = lines.slice(start)

@@ -3,7 +3,8 @@
 import { join } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
-import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
+import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
+import { resolveOptionalRuntimeReadiness } from './features/components/speech-pack/runtime-components'
 import {
   SPEAKER_EMBEDDING_DIMENSIONS,
   SPEAKER_MAX_SAMPLES,
@@ -302,17 +303,56 @@ async function activeHostWork<T>(owner: SpeakerEmbeddingOwner, epoch: number, ru
   }
 }
 
+export interface LeanSpeakerEmbeddingDelegate {
+  warmup(model: string): Promise<void>
+  embed(model: string, pcm: ArrayBuffer): Promise<ArrayBuffer>
+}
+
+let leanDelegate: LeanSpeakerEmbeddingDelegate | null = null
+
+/** Register an alternate utility-process delegate (e.g. packaged Parakeet host) for lean packages. */
+export function setLeanSpeakerEmbeddingDelegate(delegate: LeanSpeakerEmbeddingDelegate | null): void {
+  leanDelegate = delegate
+}
+
+async function resolveEmbeddingRoute(): Promise<'legacy' | 'lean-delegate' | 'denied'> {
+  const contract = await getPackageRuntimeContract()
+  if (contract.status === 'invalid') return 'denied'
+  if (contract.profile !== 'lean') return 'legacy'
+  if (!leanDelegate) return 'denied'
+  return resolveOptionalRuntimeReadiness('runtime.asr-sherpa-onnx', contract) === 'ready' ? 'lean-delegate' : 'denied'
+}
+
+function validateEmbeddingBuffer(raw: unknown): Float32Array {
+  if (!(raw instanceof ArrayBuffer)) throw new Error('Speaker helper returned no embedding.')
+  const embedding = new Float32Array(raw)
+  if (embedding.length !== SPEAKER_EMBEDDING_DIMENSIONS) {
+    throw new Error(`Speaker embedding must contain exactly ${SPEAKER_EMBEDDING_DIMENSIONS} values.`)
+  }
+  for (const value of embedding) {
+    if (!Number.isFinite(value)) throw new Error('Speaker embedding values must be finite.')
+  }
+  return new Float32Array(embedding)
+}
+
 export async function speakerEmbeddingAvailable(
   model: string,
   owner: SpeakerEmbeddingOwner = 'live'
 ): Promise<boolean> {
   if (!model) return false
   try {
-    await admitted(owner, 0, async (epoch) => {
-      await assertLegacyRuntimeClosure('speaker embedding')
-      return activeHostWork(owner, epoch, () => requestHost({ type: 'warmup', model }, owner, epoch))
+    return await admitted(owner, 0, async (epoch) => {
+      const route = await resolveEmbeddingRoute()
+      if (route === 'denied') return false
+      if (route === 'lean-delegate') {
+        const delegate = leanDelegate
+        if (!delegate) return false
+        await activeHostWork(owner, epoch, () => delegate.warmup(model))
+        return true
+      }
+      await activeHostWork(owner, epoch, () => requestHost({ type: 'warmup', model }, owner, epoch))
+      return true
     })
-    return true
   } catch (error) {
     if (error instanceof SpeakerEmbeddingBusyError) throw error
     return false
@@ -335,22 +375,16 @@ export async function computeSpeakerEmbedding(
   return admitted(owner, admittedBytes, async (epoch) => {
     // Reserve before this allocation. A busy caller never creates a second PCM buffer.
     const pcm = new Float32Array(samples).buffer
-    try {
-      await assertLegacyRuntimeClosure('speaker embedding')
-    } catch {
-      return null
+    const route = await resolveEmbeddingRoute()
+    if (route === 'denied') return null
+    if (route === 'lean-delegate') {
+      const delegate = leanDelegate
+      if (!delegate) return null
+      return activeHostWork(owner, epoch, async () => validateEmbeddingBuffer(await delegate.embed(model, pcm)))
     }
     return activeHostWork(owner, epoch, async () => {
       const response = await requestHost({ type: 'embed', model, pcm }, owner, epoch)
-      if (!(response.embedding instanceof ArrayBuffer)) throw new Error('Speaker helper returned no embedding.')
-      const embedding = new Float32Array(response.embedding)
-      if (embedding.length !== SPEAKER_EMBEDDING_DIMENSIONS) {
-        throw new Error(`Speaker embedding must contain exactly ${SPEAKER_EMBEDDING_DIMENSIONS} values.`)
-      }
-      for (const value of embedding) {
-        if (!Number.isFinite(value)) throw new Error('Speaker embedding values must be finite.')
-      }
-      return new Float32Array(embedding)
+      return validateEmbeddingBuffer(response.embedding)
     })
   })
 }

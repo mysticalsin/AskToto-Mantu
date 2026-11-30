@@ -46,12 +46,15 @@ import { app } from 'electron'
 import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
 import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import { resolveSpeakerModelPath } from './speaker-model-ensure'
 import { registerVoiceprintCache } from './speaker-id-cache'
 import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { isReservedSpeakerName } from '@shared/speaker-names'
+import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
 import {
   clearTeamsRosterBindings,
+  isLiveRosterSessionId,
   keyedRosterSession,
   labelVoiceCluster,
   LIVE_ROSTER_SESSION,
@@ -59,6 +62,7 @@ import {
   teamsRosterCandidates
 } from './features/speaker-attribution/roster-session'
 import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
+import { resolveSingleAttendeeForLiveCluster } from './features/speaker-attribution/active-meeting-state'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -170,21 +174,7 @@ interface EnrollmentSnapshotState {
 }
 
 export function speakerModelPath(): string {
-  const base = app.isPackaged
-    ? join(process.resourcesPath, 'models')
-    : join(findRepoRoot(__dirname), 'resources', 'models')
-  return join(base, 'speaker', 'embedding.onnx')
-}
-
-function findRepoRoot(startDir: string): string {
-  let dir = startDir
-  for (let i = 0; i < 6; i++) {
-    if (existsSync(join(dir, 'package.json'))) return dir
-    const parent = dirname(dir)
-    if (parent === dir) break
-    dir = parent
-  }
-  return startDir
+  return resolveSpeakerModelPath()
 }
 
 /** Build a lightweight facade over the child-owned native extractor. The parent checks only whether the
@@ -459,9 +449,21 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     return persisted ? Float32Array.from(persisted.centroid) : null
   }
 
+  const hasOtherLiveSession = (exceptId: string): boolean => {
+    for (const active of sessions.values()) {
+      if (active.id !== exceptId && isLiveRosterSessionId(active.id)) return true
+    }
+    return false
+  }
+
   const clearSessionState = (session: SpeakerSessionState): void => {
     clearTeamsRosterBindings(session.id)
-    if (session.id === LIVE_ROSTER_SESSION) resetScreenSpeakers()
+    if (
+      isLiveRosterSessionId(session.id) &&
+      (session.id === LIVE_ROSTER_SESSION || !hasOtherLiveSession(session.id))
+    ) {
+      resetScreenSpeakers()
+    }
     session.operatorBuffer = []
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
@@ -474,6 +476,13 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
   }
 
+  const fallbackOneOnOneLabel = (session: SpeakerSessionState, samples: Float32Array): SpeakerLabel | null => {
+    if (samples.length === 0 || !isLiveRosterSessionId(session.id)) return null
+    const attendee = resolveSingleAttendeeForLiveCluster('Speaker 1', session.clusterer.size())
+    if (!attendee) return null
+    return { name: 'Speaker 1', displayName: attendee, source: 'cluster', similarity: 1 }
+  }
+
   const labelInSession = async (
     session: SpeakerSessionState,
     isCurrent: () => boolean,
@@ -482,15 +491,16 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     resetAfterGap: boolean
   ): Promise<SpeakerLabel | null> => {
     const ex = getExtractor()
-    if (!ex) return null
+    if (!ex) return fallbackOneOnOneLabel(session, samples)
     const epoch = policyEpoch
     const t = now()
     const embedding = await compute(ex, samples, owner)
-    if (!embedding || epoch !== policyEpoch || !isCurrent()) return null
+    if (epoch !== policyEpoch || !isCurrent()) return null
+    if (!embedding) return fallbackOneOnOneLabel(session, samples)
     if (resetAfterGap && session.lastWindowAt && t - session.lastWindowAt > SESSION_GAP_MS) {
       session.clusterer.reset()
       clearTeamsRosterBindings(session.id)
-      if (session.id === LIVE_ROSTER_SESSION) resetScreenSpeakers()
+      if (isLiveRosterSessionId(session.id)) resetScreenSpeakers()
     }
     session.lastWindowAt = t
     if (isEchoBleed(embedding, operatorCentroid(session))) {
@@ -509,9 +519,17 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
     pushCapped(buf, embedding)
     const stable = assigned.label
-    if (session.id === LIVE_ROSTER_SESSION) noteLiveCluster(stable, t, teamsRosterCandidates())
-    const screen = session.id === LIVE_ROSTER_SESSION ? screenSpeakerName(stable) : null
-    const display = screen ?? labelVoiceCluster(session.id, stable)
+    const live = isLiveRosterSessionId(session.id)
+    if (live) noteLiveCluster(stable, t, teamsRosterCandidates())
+    const screen = live ? screenSpeakerName(stable) : null
+    const rosterDisplay = labelVoiceCluster(session.id, stable)
+    const realScreen = screen && !isAnonymousSpeakerName(screen) ? screen : null
+    const realRoster = rosterDisplay !== stable && !isAnonymousSpeakerName(rosterDisplay) ? rosterDisplay : null
+    const oneOnOne =
+      live && !realScreen && !realRoster
+        ? resolveSingleAttendeeForLiveCluster(stable, session.clusterer.size())
+        : null
+    const display = realScreen ?? realRoster ?? oneOnOne ?? screen ?? rosterDisplay
     return {
       name: stable,
       ...(display !== stable ? { displayName: display } : {}),
