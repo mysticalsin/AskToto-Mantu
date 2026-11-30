@@ -85,6 +85,24 @@ describe('buildOcrContext', () => {
     expect(ctx).not.toContain('noise')
   })
 
+  it('keeps unscored Vision lines (confidence 0) when the text itself is real', () => {
+    const ctx = buildOcrContext({
+      width: 1000,
+      height: 500,
+      lines: [
+        line('Quarterly revenue review notes visible on the primary display', 0.8, 0),
+        line('   ', 0.2, 0)
+      ]
+    })
+    expect(ctx).toContain('Quarterly revenue review')
+    const screen = ocrResultToScreenText({
+      width: 1000,
+      height: 500,
+      lines: [line('Quarterly revenue review notes visible on the primary display', 0.8, 0)]
+    })
+    expect(screen.lines).toHaveLength(1)
+  })
+
   it('returns null for a text-poor screen (caller falls back to the VLM caption)', () => {
     expect(buildOcrContext({ width: 1, height: 1, lines: [] })).toBeNull()
     expect(buildOcrContext({ width: 1, height: 1, lines: [line('OK', 0.5)] })).toBeNull()

@@ -51,6 +51,16 @@ import { isHelperQuarantined } from './update/helper-quarantine'
 
 /** Skip lines Vision itself doubts — low-confidence fragments add noise, not context. */
 const OCR_MIN_CONFIDENCE = 0.3
+
+/**
+ * Keep a real line. Fast recognition with language correction off reports confidence 0 for every
+ * line, which means "no score", not "reject this text". A positive score under the floor is still noise.
+ */
+function keepObservedLine(confidence: number, text: string): boolean {
+  if (text.trim().length === 0) return false
+  if (!(confidence > 0)) return true
+  return confidence >= OCR_MIN_CONFIDENCE
+}
 /** screen-metrics is a single NSScreen.screens enumeration with no I/O — generous but bounded so a
  *  hung/misbehaving helper can't stall the overlay's top-anchor path forever. */
 const SCREEN_METRICS_TIMEOUT_MS = 3_000
@@ -507,7 +517,7 @@ export function ocrResultToScreenText(result: OcrResult): ScreenText {
     width,
     height,
     lines: result.lines
-      .filter((l) => l.confidence >= OCR_MIN_CONFIDENCE && l.text.trim().length > 0)
+      .filter((l) => keepObservedLine(l.confidence, l.text))
       .map((l) => {
         const [x, y, w, h] = l.box
         return { text: l.text.trim(), x: x * width, y: (1 - y - h) * height, w: w * width, h: h * height }

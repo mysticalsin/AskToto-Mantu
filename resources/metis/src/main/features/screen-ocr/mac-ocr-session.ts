@@ -101,6 +101,8 @@ export function createMacOcrSession(options: MacOcrSessionOptions = {}): {
     const result = await host.send(`${id}\t${image}`, MAC_OCR_TIMEOUT_MS)
     armIdle()
     if (result.kind !== 'reply') {
+      // The helper may still be on the previous id. Kill it so the next request starts at 1.
+      stop()
       nextId = 1
       note(result.kind)
       return null

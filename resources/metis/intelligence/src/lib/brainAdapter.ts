@@ -106,6 +106,11 @@ interface BrainMeeting {
   sentiment: WinLikelihoodBand
   topics: string[]
   account: { name: string } | null
+  people?: Array<{ name: string }>
+  deal?: { name: string } | null
+  signals?: Array<{ statement?: string; quote?: string }>
+  commitments?: Array<{ text?: string; quote?: string }>
+  feedback?: Array<{ note?: string }>
   // S3b: sales/delivery calls carry the focused-pass block and the deterministic metrics (absent on older meetings).
   call_type?: { category?: string; subtype?: string }
   opportunity?: BrainOpportunity

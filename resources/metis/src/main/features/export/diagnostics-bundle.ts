@@ -58,6 +58,25 @@ export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Pro
       await take(join(info.userData, f), f)
     }
   }
+  const stallRawDir = join(info.userData, 'diagnostics', 'stalls', 'raw')
+  const stallFiles = (await readdir(stallRawDir).catch(() => [] as string[]))
+    .filter((f) => /\.(?:sample|txt|log|json)$/i.test(f))
+    .sort()
+    .slice(-2)
+  for (let i = 0; i < stallFiles.length; i += 1) {
+    const src = join(stallRawDir, stallFiles[i])
+    const alias = `stall-sample-${i + 1}.log`
+    if (seenNames.has(alias)) continue
+    try {
+      const raw = (await readFile(src, 'utf8')).slice(0, 32 * 1024)
+      const redacted = redactDiagnosticsText(raw)
+      seenNames.add(alias)
+      entries.push({ name: alias, bytes: Buffer.from(redacted.text, 'utf8') })
+      redactions[alias] = redacted.counts
+    } catch {
+      /* skip unreadable stall sample */
+    }
+  }
   const sentinel = join(info.userData, 'boot-incomplete.json')
   await take(sentinel, 'boot-incomplete.json')
   await take(join(info.userData, UPGRADE_RECEIPTS_FILE), UPGRADE_RECEIPTS_FILE)

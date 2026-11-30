@@ -76,4 +76,19 @@ describe('MeetingsView empty cadence', () => {
     expect(html).not.toContain('Every ingested meeting')
     expect(html).not.toContain('Empty transcript')
   })
+
+  it('keeps real extracted meetings with topics or account visible via meetingSignal', async () => {
+    const { meetingSignal, meetingHasContent } = await import('../lib/meetingContent')
+    const signal = meetingSignal(
+      {
+        people: [{ name: 'Claire Moreau' }],
+        topics: ['SOC2 compliance'],
+        account: { name: 'Acme Energy' }
+      },
+      [],
+      false
+    )
+    expect(signal.hasTranscript).toBe(true)
+    expect(meetingHasContent({ slug: 'acme-md', file: 'acme.md', ...signal })).toBe(true)
+  })
 })

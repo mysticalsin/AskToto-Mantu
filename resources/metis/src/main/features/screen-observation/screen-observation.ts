@@ -149,7 +149,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
   let suspended = false
   let lastGranted: boolean | null = null
   let lastPrivateView: boolean | null = null
-  let reusable: { shot: ScreenShot; at: number } | null = null
+  let reusable: { shot: ScreenShot; at: number; reason: ScreenCaptureReason } | null = null
   const issued = new Map<string, ScreenObservationIdentity>()
 
   // Coalesce identical requests only. The key carries the generation, so a request made after a revocation
@@ -223,11 +223,15 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     const startedIn = generation
     const displayId = deps.cursorDisplayId()
     const wholeDisplay = scope.kind === 'display'
+    // Ask and screen-check must not reuse a background frame. Those captures skip multi-display
+    // fallback, so a wallpaper monitor would be handed to the next click for the whole reuse window.
+    const interactive = reason === 'ask' || reason === 'check'
     if (
       wholeDisplay &&
       reusable &&
       now() - reusable.at < reuseMs &&
-      reusable.shot.observation.sourceId === screenSourceId(scope, displayId)
+      reusable.shot.observation.sourceId === screenSourceId(scope, displayId) &&
+      !(interactive && reusable.reason === 'background')
     ) {
       if (!quiet) notifySource(reusable.shot.observation.sourceId)
       return reusable.shot
@@ -237,6 +241,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
       const key = JSON.stringify({
         generation: startedIn,
         displayId,
+        lane: reason === 'background' ? 'background' : 'foreground',
         ...(scope.kind === 'region' ? { region: scope.region } : {})
       })
       frame = await sharedCapture(key)
@@ -272,7 +277,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     }
     const shot: ScreenShot = { ...frame, capturedAt, observation }
     remember(observation, frame.image)
-    if (wholeDisplay) reusable = { shot, at: capturedAt }
+    if (wholeDisplay) reusable = { shot, at: capturedAt, reason: reason as ScreenCaptureReason }
     try {
       deps.onIssued?.(shot, {
         reason: reason as ScreenCaptureReason,

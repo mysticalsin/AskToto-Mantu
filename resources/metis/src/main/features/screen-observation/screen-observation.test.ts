@@ -167,6 +167,49 @@ describe('screen observation identity (G16)', () => {
     expect(c.observation.sequence).toBe(2)
   })
 
+  it('does not reuse a background frame for an interactive ask or screen check', async () => {
+    const h = makeHarness()
+    const bg = await h.observation.capture({ reason: 'background' })
+    h.advance(1_000)
+    const ask = await h.observation.capture({ reason: 'ask' })
+    expect(ask.image).not.toBe(bg.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+    h.advance(1_000)
+    const check = await h.observation.capture({ reason: 'check' })
+    expect(check.image).toBe(ask.image)
+    expect(check.image).not.toBe(bg.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+    h.advance(10_000)
+    const again = await h.observation.capture({ reason: 'background' })
+    h.advance(500)
+    const reused = await h.observation.capture({ reason: 'background' })
+    expect(reused.image).toBe(again.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not let a prewarm reuse turn a background frame into the next ask', async () => {
+    const h = makeHarness()
+    const bg = await h.observation.capture({ reason: 'background' })
+    h.advance(100)
+    const warm = await h.observation.capture({ reason: 'prewarm' })
+    expect(warm.image).toBe(bg.image)
+    const ask = await h.observation.capture({ reason: 'ask' })
+    expect(ask.image).not.toBe(bg.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not share an in-flight background capture with an interactive ask', async () => {
+    const h = makeHarness()
+    h.state.defer = true
+    const bg = h.observation.capture({ reason: 'background' })
+    const ask = h.observation.capture({ reason: 'ask' })
+    await tick()
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+    h.release()
+    const [bgShot, askShot] = await Promise.all([bg, ask])
+    expect(bgShot.image).not.toBe(askShot.image)
+  })
+
   it('does not reuse a frame of one display for a cursor on another', async () => {
     const h = makeHarness()
     await h.observation.capture({ reason: 'ask' })

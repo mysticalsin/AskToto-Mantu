@@ -25,6 +25,43 @@ function child() {
 }
 
 describe('OCR frame parent read mode', () => {
+  it('forwards a decoded bitmap to the utility process and omits it when main could not decode', async () => {
+    const sent: Array<Record<string, unknown>> = []
+    let onMessage: ((message: unknown) => void) | null = null
+    const parent = createOcrFrameParent({
+      fork: () => ({
+        postMessage(message: unknown) {
+          const body = message as Record<string, unknown>
+          sent.push(body)
+          onMessage?.({
+            id: body.id,
+            type: 'result',
+            flat: 'sample',
+            text: { width: 4, height: 4, lines: [] },
+            pictures: [],
+            engine: 'rust',
+            reason: 'prebuilt'
+          })
+        },
+        on(event: 'message' | 'exit', listener: (message: unknown) => void) {
+          if (event === 'message') onMessage = listener
+        },
+        kill() {}
+      })
+    })
+    const pixels = { data: Uint8Array.from([1, 2, 3, 4]), width: 1, height: 1 }
+    await parent.readLines('QUJD', pixels)
+    await parent.readAccurate('QUJD', pixels)
+    await parent.readText('QUJD')
+    expect(sent[0]).toMatchObject({ type: 'read', mode: 'fast', width: 1, height: 1 })
+    expect(sent[0]?.bitmap).toBe(pixels.data)
+    expect(sent[1]).toMatchObject({ type: 'read', mode: 'accurate', width: 1, height: 1 })
+    expect(sent[2]).toMatchObject({ type: 'read', mode: 'accurate' })
+    expect(sent[2]?.bitmap).toBeUndefined()
+    expect(parent.engineReport().active).toBe('rust')
+    parent.stop()
+  })
+
   it('asks the utility process for a fast screen read and an accurate image read', async () => {
     const fake = child()
     const parent = createOcrFrameParent({ fork: () => fake })

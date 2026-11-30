@@ -93,4 +93,43 @@ describe('mac OCR session', () => {
     expect(spawn).toHaveBeenCalledTimes(2)
     session.stop()
   })
+
+  it('kills the helper after a timeout so the next request id starts at 1', async () => {
+    const sent: string[] = []
+    const host = {
+      generation: 0,
+      stop: vi.fn(),
+      send: vi.fn(async (body: string) => {
+        sent.push(body)
+        if (sent.length === 1) return { kind: 'timeout' as const }
+        return { kind: 'reply' as const, line: line(1) }
+      })
+    }
+    const session = createMacOcrSession({ host })
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(host.stop).toHaveBeenCalledTimes(1)
+    expect((await session.read(IMAGE))?.width).toBe(32)
+    expect(sent[1]?.startsWith('1\t')).toBe(true)
+    session.stop()
+  })
+
+  it('restarts after a reply id that does not match the request', async () => {
+    const sent: string[] = []
+    const host = {
+      generation: 0,
+      stop: vi.fn(),
+      send: vi.fn(async (body: string) => {
+        sent.push(body)
+        if (sent.length === 1) return { kind: 'reply' as const, line: line(99) }
+        return { kind: 'reply' as const, line: line(1) }
+      })
+    }
+    const session = createMacOcrSession({ host })
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(host.stop).toHaveBeenCalledTimes(1)
+    expect((await session.read(IMAGE))?.lines).toHaveLength(1)
+    expect(sent[0]?.startsWith('1\t')).toBe(true)
+    expect(sent[1]?.startsWith('1\t')).toBe(true)
+    session.stop()
+  })
 })

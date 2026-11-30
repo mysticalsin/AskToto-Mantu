@@ -92,7 +92,11 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     })
 
     expect(await readFile(join(result.bundleDir, 'report.json'), 'utf8')).toBe(rawReportJson)
-    const diagLog = await readFile(join(result.bundleDir, 'diagnostics.log'), 'utf8')
+    const diagLog = await readFile(result.diagnosticsLogPath, 'utf8')
+    expect(result.attachedLogName).toBe('Metis-Diagnostics-MFB-A1B2C3D4.log')
+    expect(result.attachedLogFiles).toBe(1)
+    expect(result.attachedLogBytes).toBeGreaterThan(100)
+    expect(diagLog).toContain('Metis Support Diagnostics Log')
     expect(diagLog).toContain('=== main.log')
     expect(diagLog).toContain('error audio device detached')
     const shot = await readFile(join(result.bundleDir, 'screenshot.jpg'))
@@ -103,8 +107,8 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(eml).toContain('To: twalteur@amaris.com, tberbessou@mantu.com')
     expect(eml).toContain('Subject: [Metis Ticket MFB-A1B2C3D4] Bug Report: Audio capture stalled after sleep.')
     expect(eml).toContain('X-Unsent: 1')
+    expect(eml).toContain('filename="Metis-Diagnostics-MFB-A1B2C3D4.log"')
     expect(eml).toContain('filename="ticket.json"')
-    expect(eml).toContain('filename="diagnostics.log"')
     expect(eml).toContain('filename="screenshot.jpg"')
 
     expect(openExternal).toHaveBeenCalledOnce()
@@ -155,9 +159,33 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     })
 
     expect(result.ok).toBe(true)
+    expect(result.delivery).toBe('outlook-web')
     expect(result.ticket.agentSpec.mode).toBe('build-feature')
     expect(result.mailtoUrl.length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
     expect(result.outlookWebUrl.length).toBeLessThanOrEqual(MAX_OUTLOOK_WEB_URL_CHARS)
     expect(openExternal).toHaveBeenCalledOnce()
+  })
+
+  it('opens the .eml draft directly in desktop Outlook with the log file attached when available', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'metis-ticket-outlook-eml-'))
+    dirs.push(root)
+    const openExternal = vi.fn(async () => undefined)
+    const openEmlDraft = vi.fn(async () => true)
+    const revealLogFile = vi.fn()
+    const report = sampleReport()
+
+    const result = await dispatchFeedbackTicketAndEmail(report, JSON.stringify(report), {
+      userDataPath: join(root, 'userData'),
+      downloadsPath: join(root, 'Downloads'),
+      openExternal,
+      openEmlDraft,
+      revealLogFile
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.delivery).toBe('outlook-desktop-eml')
+    expect(openEmlDraft).toHaveBeenCalledWith(result.emlPath)
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(revealLogFile).not.toHaveBeenCalled()
   })
 })

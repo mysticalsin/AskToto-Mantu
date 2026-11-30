@@ -23,9 +23,17 @@ const PREFILL_TEMPLATES = {
 interface SentReceipt {
   ticketId?: string
   delivery?: FeedbackSendResult['delivery']
+  attachedLogName?: string
+  attachedLogFiles?: number
+  attachedLogBytes?: number
   outlookWebUrl?: string
   mailtoUrl?: string
   copyText?: string
+}
+
+function formatBytesKb(bytes?: number): string {
+  if (typeof bytes !== 'number' || bytes <= 0) return ''
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
 type Segment = (typeof SEGMENTS)[number]
@@ -289,6 +297,9 @@ export function ReporterForm({
           setReceipt({
             ticketId: result.ticketId,
             delivery: result.delivery,
+            attachedLogName: result.attachedLogName,
+            attachedLogFiles: result.attachedLogFiles,
+            attachedLogBytes: result.attachedLogBytes,
             outlookWebUrl: result.outlookWebUrl,
             mailtoUrl: result.mailtoUrl,
             copyText: result.copyText
@@ -449,13 +460,22 @@ export function ReporterForm({
             </span>
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
               {receipt.delivery === 'operator'
-                ? 'Sent to Operator & local bundle saved'
-                : 'Prefilled draft opened in Outlook Web & .eml saved in Downloads'}
+                ? 'Sent to Operator & local log bundle saved'
+                : receipt.delivery === 'outlook-desktop-eml'
+                  ? 'Opened in Outlook with log file attached'
+                  : 'Prefilled in Outlook Web & log file revealed in Downloads'}
             </span>
           </div>
           <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
             To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
           </p>
+          {receipt.attachedLogName ? (
+            <p className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]" data-reporter="attached-log">
+              Attached log file: {receipt.attachedLogName}
+              {typeof receipt.attachedLogFiles === 'number' ? ` (${receipt.attachedLogFiles} files` : ''}
+              {formatBytesKb(receipt.attachedLogBytes) ? `, ${formatBytesKb(receipt.attachedLogBytes)})` : typeof receipt.attachedLogFiles === 'number' ? ')' : ''}
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2 pt-0.5">
             {receipt.outlookWebUrl ? (
               <a

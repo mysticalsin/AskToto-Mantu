@@ -16,8 +16,7 @@ import {
   Square,
   Brain,
   FileSearch,
-  Mic,
-  Bug
+  Mic
 } from 'lucide-react'
 import { MantuMark } from './MantuMark'
 import { ModePicker } from './ModePicker'
@@ -223,8 +222,6 @@ export interface BarProps {
   speakToWriteMessage?: string | null
   /** Toggles press-speak-write capture directly into the Bar input. */
   onToggleSpeakToWrite?: () => void
-  /** Opens the in-app bug/feature reporter from the Bar toolbar. */
-  onReportIssue?: () => void
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -249,7 +246,6 @@ function IconTool({
   edgeLeft,
   disabled,
   meetingStart,
-  reportIssue,
   ariaPressed,
   children
 }: {
@@ -285,7 +281,6 @@ function IconTool({
   // "managed" reason stays visible instead of the control just silently doing nothing.
   disabled?: boolean
   meetingStart?: boolean
-  reportIssue?: boolean
   /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
   ariaPressed?: boolean
   children: ReactNode
@@ -301,7 +296,6 @@ function IconTool({
         aria-pressed={ariaPressed}
         disabled={disabled}
         data-metis-meeting-start={meetingStart ? '' : undefined}
-        data-bar-report-issue={reportIssue ? '' : undefined}
         onClick={onClick}
         onMouseEnter={onMouseEnter}
         onMouseDown={onMouseDown}
@@ -737,17 +731,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <Eye size={19} strokeWidth={ICON_STROKE} />
             )}
           </IconTool>
-          {props.onReportIssue && (
-            <IconTool
-              title="Report an issue or suggest a feature"
-              nativeTitle="Report an issue or suggest a feature"
-              ariaLabel="Report issue"
-              reportIssue
-              onClick={props.onReportIssue}
-            >
-              <Bug size={18} strokeWidth={ICON_STROKE} />
-            </IconTool>
-          )}
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
           {props.listening ? (
             <span
@@ -901,7 +884,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.stealth,
       props.onToggleStealth,
       props.stealthLocked,
-      props.onReportIssue,
       props.onToggleListen,
       props.paused,
       props.startedAt,

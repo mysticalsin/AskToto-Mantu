@@ -8,6 +8,7 @@ import { CallTypeMenu } from '../components/CallTypeMenu'
 import { EmptyState } from '../components/EmptyState'
 import { NeedsCallType } from '../components/NeedsCallType'
 import { useCallTypes } from '../lib/callTypes'
+import { needingRows } from '../lib/needsCallType'
 import { meetingHasContent } from '../lib/meetingContent'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
@@ -59,8 +60,9 @@ export function MeetingsView({ data }: Props) {
     () => new Set(data.account_graph.nodes.filter((n) => n.type === 'account').map((n) => n.id)),
     [data.account_graph.nodes],
   )
+  const needing = useMemo(() => needingRows(callTypes), [callTypes])
 
-  if (withContent.length === 0) {
+  if (withContent.length === 0 && needing.length === 0) {
     return (
       <EmptyState
         title="Meetings"
@@ -75,8 +77,9 @@ export function MeetingsView({ data }: Props) {
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">Meetings</h1>
       <p className="mt-1 text-xs text-white/40">
-        Newest first: {meetings.length} total
-        {density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.
+        {withContent.length > 0
+          ? `Newest first: ${meetings.length} total${density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.`
+          : `${needing.length} meeting${needing.length === 1 ? '' : 's'} waiting for a call type before entering Mantu Intelligence.`}
       </p>
 
       <NeedsCallType
@@ -86,6 +89,7 @@ export function MeetingsView({ data }: Props) {
         onChanged={() => void refresh()}
       />
 
+      {withContent.length > 0 && (
       <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
         <div className="mb-2 flex items-center justify-between text-[11px] uppercase tracking-wide text-white/40">
           <span>Meeting cadence: last 12 weeks</span>
@@ -121,7 +125,9 @@ export function MeetingsView({ data }: Props) {
           </div>
         )}
       </div>
+      )}
 
+      {withContent.length > 0 && (
       <div className="mt-6 space-y-2">
         {meetings.length === 0 ? (
           <p className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-center text-sm text-white/30">
@@ -140,6 +146,7 @@ export function MeetingsView({ data }: Props) {
           ))
         )}
       </div>
+      )}
     </div>
   )
 }

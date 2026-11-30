@@ -57,7 +57,10 @@ export interface FeedbackSendResult {
   status: 'sent' | 'queued' | 'saved' | 'cancelled'
   error?: string
   ticketId?: string
-  delivery?: 'operator' | 'outlook-web' | 'mailto'
+  delivery?: 'operator' | 'outlook-desktop-eml' | 'outlook-web' | 'mailto'
+  attachedLogName?: string
+  attachedLogFiles?: number
+  attachedLogBytes?: number
   outlookWebUrl?: string
   mailtoUrl?: string
   copyText?: string

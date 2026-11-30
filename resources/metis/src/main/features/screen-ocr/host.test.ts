@@ -3,8 +3,9 @@ import type { OcrNativeModule } from './ocr-read'
 import type { ScreenReading, ScreenText } from './screen-layout'
 
 const mocks = vi.hoisted(() => ({
-  readText: vi.fn<(image: string) => Promise<string | null>>(),
-  readLines: vi.fn<(image: string) => Promise<ScreenReading | null>>(),
+  readText: vi.fn<(image: string, pixels?: unknown) => Promise<string | null>>(),
+  readLines: vi.fn<(image: string, pixels?: unknown) => Promise<ScreenReading | null>>(),
+  readAccurate: vi.fn<(image: string, pixels?: unknown) => Promise<ScreenReading | null>>(),
   extractScreenLines: vi.fn<(image: string) => Promise<ScreenText | null>>(),
   loadOcrNative: vi.fn<() => OcrNativeModule | null>(),
   winOcrHelperPresent: vi.fn<() => boolean>(() => false),
@@ -37,6 +38,7 @@ vi.mock('../../infra/process/ocr-frame-parent', () => ({
     encode: vi.fn(async () => null),
     readText: mocks.readText,
     readLines: mocks.readLines,
+    readAccurate: mocks.readAccurate,
     lastEngine: () => 'system' as const,
     engineReport: () => ({ active: 'system' as const, reason: 'load' }),
     stop: vi.fn()
@@ -77,8 +79,9 @@ const SAMPLE_IMAGE = Buffer.from('fake-jpeg-bytes').toString('base64')
 describe('screen-ocr host stability and async-only fallback', () => {
   beforeEach(() => {
     resetMainOcrReaderForTests()
-    mocks.readText.mockReset()
+    mocks.readText.mockReset().mockResolvedValue(null)
     mocks.readLines.mockReset()
+    mocks.readAccurate.mockReset().mockResolvedValue(null)
     mocks.extractScreenLines.mockReset()
     mocks.loadOcrNative.mockReset().mockReturnValue(null)
     mocks.winOcrHelperPresent.mockReset().mockReturnValue(false)
@@ -105,25 +108,63 @@ describe('screen-ocr host stability and async-only fallback', () => {
     expect(mocks.loadOcrNative).not.toHaveBeenCalled()
   })
 
-  it('does NOT run main-process OCR again when utility-process readLines succeeds with 0 text lines (wallpaper/blank)', async () => {
+  it('tries accurate mode and the system helper when fast mode returns no readable text', async () => {
     const emptyValid: ScreenReading = {
       text: { width: 1280, height: 720, lines: [] },
       pictures: []
     }
+    const accurate: ScreenReading = { text: SAMPLE_LINES, pictures: [] }
     mocks.readLines.mockResolvedValue(emptyValid)
-    mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
+    mocks.readAccurate.mockResolvedValueOnce(accurate)
 
-    const result = await readScreen({ image: SAMPLE_IMAGE })
-    expect(result).toEqual(emptyValid)
+    const structured = await readScreen({ image: SAMPLE_IMAGE })
+    expect(structured).toEqual(accurate)
+    expect(mocks.readAccurate).toHaveBeenCalledTimes(1)
     expect(mocks.extractScreenLines).not.toHaveBeenCalled()
     expect(mocks.loadOcrNative).not.toHaveBeenCalled()
 
-    if (screenOcr.read) {
-      const flat = await screenOcr.read(SAMPLE_IMAGE)
-      expect(flat).toBeNull()
-      expect(mocks.extractScreenLines).not.toHaveBeenCalled()
-      expect(mocks.loadOcrNative).not.toHaveBeenCalled()
-    }
+    mocks.readAccurate.mockReset().mockResolvedValue(null)
+    mocks.readText.mockResolvedValueOnce(null)
+    mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
+    if (!screenOcr.read) return
+    const flat = await screenOcr.read(SAMPLE_IMAGE)
+    expect(flat).toContain('Quarterly Revenue Review Q4 Dashboard Summary')
+    expect(mocks.readText).toHaveBeenCalledTimes(1)
+    expect(mocks.extractScreenLines).toHaveBeenCalledWith(SAMPLE_IMAGE)
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
+  })
+
+  it('uses an accurate flat read without calling the system helper when fast text is empty', async () => {
+    mocks.readLines.mockResolvedValue({
+      text: { width: 1280, height: 720, lines: [] },
+      pictures: []
+    })
+    const accurateText =
+      "Text visible on the user's screen (on-device OCR). Quarterly revenue review notes for the board meeting."
+    mocks.readText.mockResolvedValue(accurateText)
+    if (!screenOcr.read) return
+    const flat = await screenOcr.read(SAMPLE_IMAGE)
+    expect(flat).toBe(accurateText)
+    expect(mocks.readText).toHaveBeenCalledTimes(1)
+    expect(mocks.extractScreenLines).not.toHaveBeenCalled()
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
+  })
+
+  it('forwards main-decoded pixels to the utility process and never calls Rust on this thread', async () => {
+    const data = Buffer.alloc(2 * 2 * 4, 7)
+    mocks.createFromBuffer.mockReturnValue({
+      isEmpty: () => false,
+      getSize: () => ({ width: 2, height: 2 }),
+      toBitmap: () => data
+    })
+    mocks.readLines.mockResolvedValue({ text: SAMPLE_LINES, pictures: [] })
+    await readScreen({ image: SAMPLE_IMAGE })
+    const pixels = mocks.readLines.mock.calls[0]?.[1] as { data?: Uint8Array; width?: number; height?: number }
+    expect(pixels?.width).toBe(2)
+    expect(pixels?.height).toBe(2)
+    expect(pixels?.data).toBeInstanceOf(Uint8Array)
+    expect(pixels?.data?.length).toBe(16)
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
   })
 
   it('falls back to out-of-process async helper when frames().readLines returns null', async () => {

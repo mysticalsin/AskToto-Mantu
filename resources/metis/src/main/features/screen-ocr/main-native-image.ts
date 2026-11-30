@@ -33,3 +33,24 @@ export function mainFingerprintBase64(image: string): FramePrint | null {
     return null
   }
 }
+
+/**
+ * BGRA pixels for the OCR utility process. Decoding stays on main because the utility process has no
+ * nativeImage. The Rust reader itself must run off main: host.ts never calls it.
+ */
+export function decodeMainFrame(image: string): { data: Uint8Array; width: number; height: number } | null {
+  if (!hasMainNativeImage() || !image.trim()) return null
+  try {
+    const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
+    if (!img || (typeof img.isEmpty === 'function' && img.isEmpty())) return null
+    const size = img.getSize()
+    const width = size?.width ?? 0
+    const height = size?.height ?? 0
+    if (width < 1 || height < 1) return null
+    const raw = img.toBitmap()
+    if (!raw || raw.length < width * height * 4) return null
+    return { data: Uint8Array.from(raw), width, height }
+  } catch {
+    return null
+  }
+}

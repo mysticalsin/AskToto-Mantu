@@ -484,7 +484,10 @@ describe('ReporterForm', () => {
       ok: true,
       status: 'sent',
       ticketId: 'MFB-1234ABCD',
-      delivery: 'outlook-web',
+      delivery: 'outlook-desktop-eml',
+      attachedLogName: 'Metis-Diagnostics-MFB-1234ABCD.log',
+      attachedLogFiles: 3,
+      attachedLogBytes: 24576,
       outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com',
       mailtoUrl: 'mailto:twalteur@amaris.com?subject=Ticket',
       copyText: 'To: twalteur@amaris.com\nSubject: Ticket'
@@ -494,6 +497,9 @@ describe('ReporterForm', () => {
     await view.settle()
     const receiptEl = view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'sent receipt')
     expect(textOf(receiptEl)).toContain('Ticket MFB-1234ABCD')
+    expect(textOf(receiptEl)).toContain('Opened in Outlook with log file attached')
+    expect(textOf(receiptEl)).toContain('Metis-Diagnostics-MFB-1234ABCD.log')
+    expect(textOf(receiptEl)).toContain('3 files, 24 KB')
     expect(textOf(receiptEl)).toContain('Open in Outlook Web')
     expect(textOf(receiptEl)).toContain('Open in Mail app')
     press(view, 'Copy report')

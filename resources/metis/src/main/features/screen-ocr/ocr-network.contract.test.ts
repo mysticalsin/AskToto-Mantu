@@ -38,6 +38,11 @@ describe('OCR never leaves the device', () => {
     expect(host).toContain('loadOcrNative')
     expect(host).toContain('createOcrRead')
     expect(host).toContain('reportServedEngine')
+    expect(host).toContain('enabled: RUST_READER_ENABLED')
+    expect(host).not.toContain('enabled: RUST_READER_ENABLED && hasNativeImage')
+    const router = readModuleSource(__dirname, './host').text
+    expect(router).not.toContain('loadOcrNative')
+    expect(router).not.toContain('ocrRead')
     expect(host).not.toContain('import(')
     expect(native).toContain('createRequire')
     expect(native).not.toContain('import(')

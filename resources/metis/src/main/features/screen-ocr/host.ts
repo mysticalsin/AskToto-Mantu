@@ -7,7 +7,7 @@ import { extractScreenLines, macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
 import { encodeFrameCopies } from './frame-encode'
 import type { FramePrint } from './frame-fingerprint'
-import { mainFingerprintBase64, mainNativeOps } from './main-native-image'
+import { decodeMainFrame, mainFingerprintBase64, mainNativeOps } from './main-native-image'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
@@ -61,6 +61,13 @@ function isValidScreenReading(reading: ScreenReading | null | undefined): readin
   return Boolean(reading && reading.text.width >= 1 && reading.text.height >= 1)
 }
 
+/** Positioned text worth showing. An empty fast pass is not a finished read. */
+function readableFlat(reading: ScreenReading | null | undefined): string | null {
+  if (!isValidScreenReading(reading)) return null
+  const flat = formatScreenText(reading.text, reading.pictures)
+  return flat && flat.trim().length > 0 ? flat : null
+}
+
 async function mainReadScreen(image: string): Promise<ScreenReading | null> {
   try {
     const text = await mainSystemLines(image)
@@ -72,33 +79,37 @@ async function mainReadScreen(image: string): Promise<ScreenReading | null> {
 }
 
 async function readTextWithFallback(image: string): Promise<string | null> {
+  // Pixels are decoded here. Rust ocr-core runs only in the utility process, never on this thread.
+  const pixels = decodeMainFrame(image)
   try {
-    const primary = await frames().readLines(image)
-    if (isValidScreenReading(primary)) {
-      const flat = formatScreenText(primary.text, primary.pictures)
-      return flat && flat.trim().length > 0 ? flat : null
-    }
+    const primary = await frames().readLines(image, pixels)
+    const flat = readableFlat(primary)
+    if (flat) return flat
   } catch {
-    // Fall through to readText / out-of-process system helper when utility readLines throws.
+    // Fast read failed. Accurate mode and the system helper still get a turn.
   }
   try {
-    const text = await frames().readText(image)
+    const text = await frames().readText(image, pixels)
     if (typeof text === 'string' && text.trim().length > 0) return text
   } catch {
-    // Fall through to out-of-process system helper.
+    // Accurate read failed. The system helper still gets a turn.
   }
-  const fallback = await mainReadScreen(image)
-  if (!fallback) return null
-  const flat = formatScreenText(fallback.text, fallback.pictures)
-  return flat && flat.trim().length > 0 ? flat : null
+  return readableFlat(await mainReadScreen(image))
 }
 
 async function readLinesWithFallback(image: string): Promise<ScreenReading | null> {
+  const pixels = decodeMainFrame(image)
   try {
-    const primary = await frames().readLines(image)
-    if (isValidScreenReading(primary)) return primary
+    const primary = await frames().readLines(image, pixels)
+    if (readableFlat(primary)) return primary
   } catch {
-    // Fall back to out-of-process system helper only when utility process fails or returns null.
+    // Fast read failed. Accurate lines and the system helper still get a turn.
+  }
+  try {
+    const accurate = await frames().readAccurate(image, pixels)
+    if (readableFlat(accurate)) return accurate
+  } catch {
+    // Accurate read failed. The system helper still gets a turn.
   }
   return mainReadScreen(image)
 }

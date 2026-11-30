@@ -531,14 +531,10 @@ describe('Bar speak-to-write mic button, report issue button, and centered ModeP
     expect(readOnly).not.toContain('data-bar-speak-to-write')
   })
 
-  it('renders the Report issue toolbar control when onReportIssue is supplied', () => {
-    const without = renderToStaticMarkup(<Bar {...props()} />)
-    expect(without).not.toContain('data-bar-report-issue')
-
-    const withReport = renderToStaticMarkup(<Bar {...props({ onReportIssue: vi.fn() })} />)
-    expect(withReport).toContain('data-bar-report-issue')
-    expect(withReport).toContain('aria-label="Report issue"')
-    expect(withReport).toContain('title="Report an issue or suggest a feature"')
+  it('keeps the Report issue button out of the floating Bar toolbar', () => {
+    const rendered = renderToStaticMarkup(<Bar {...props()} />)
+    expect(rendered).not.toContain('data-bar-report-issue')
+    expect(rendered).not.toContain('aria-label="Report issue"')
   })
 
   it('centers the ModePicker popover horizontally under the bar instead of anchoring to the left icon', () => {

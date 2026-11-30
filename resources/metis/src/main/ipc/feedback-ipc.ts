@@ -70,6 +70,10 @@ export interface FeedbackIpcDependencies {
   ) => Promise<{
     ok: boolean
     ticketId: string
+    delivery?: 'outlook-desktop-eml' | 'outlook-web' | 'mailto'
+    attachedLogName?: string
+    attachedLogFiles?: number
+    attachedLogBytes?: number
     outlookWebUrl?: string
     mailtoUrl?: string
     copyText?: string
@@ -236,6 +240,13 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
             ...result,
             ticketId: localReceipt.ticketId,
             delivery: 'operator',
+            ...(localReceipt.attachedLogName ? { attachedLogName: localReceipt.attachedLogName } : {}),
+            ...(typeof localReceipt.attachedLogFiles === 'number'
+              ? { attachedLogFiles: localReceipt.attachedLogFiles }
+              : {}),
+            ...(typeof localReceipt.attachedLogBytes === 'number'
+              ? { attachedLogBytes: localReceipt.attachedLogBytes }
+              : {}),
             ...(localReceipt.outlookWebUrl ? { outlookWebUrl: localReceipt.outlookWebUrl } : {}),
             ...(localReceipt.mailtoUrl ? { mailtoUrl: localReceipt.mailtoUrl } : {}),
             ...(localReceipt.copyText ? { copyText: localReceipt.copyText } : {})
@@ -252,7 +263,14 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
           ok: true,
           status: 'sent',
           ticketId: dispatched.ticketId,
-          delivery: dispatched.outlookWebUrl ? 'outlook-web' : 'mailto',
+          delivery: dispatched.delivery ?? (dispatched.outlookWebUrl ? 'outlook-web' : 'mailto'),
+          ...(dispatched.attachedLogName ? { attachedLogName: dispatched.attachedLogName } : {}),
+          ...(typeof dispatched.attachedLogFiles === 'number'
+            ? { attachedLogFiles: dispatched.attachedLogFiles }
+            : {}),
+          ...(typeof dispatched.attachedLogBytes === 'number'
+            ? { attachedLogBytes: dispatched.attachedLogBytes }
+            : {}),
           ...(dispatched.outlookWebUrl ? { outlookWebUrl: dispatched.outlookWebUrl } : {}),
           ...(dispatched.mailtoUrl ? { mailtoUrl: dispatched.mailtoUrl } : {}),
           ...(dispatched.copyText ? { copyText: dispatched.copyText } : {})

@@ -2,6 +2,8 @@
  * Support IPC: the diagnostics export and the feedback reporter, registered together so index.ts
  * does not grow. The tray calls openReporter(), which asks the overlay to show the form.
  */
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { app, shell, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { FEEDBACK_IPC } from '@shared/feedback-ipc'
 import { registerExportIpc, type ExportIpcDependencies } from '../ipc/export-ipc'
@@ -89,6 +91,8 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
       dispatchFeedbackTicketAndEmail(report, rawBody, {
         userDataPath: exportDeps.userDataPath(),
         downloadsPath: exportDeps.downloadsPath(),
+        openEmlDraft: openFeedbackEmlInDesktopOutlook,
+        revealLogFile: (logPath) => shell.showItemInFolder(withoutVerbatimPrefix(logPath)),
         openExternal: (url) => shell.openExternal(url).catch(() => undefined)
       }),
     fetchImpl: globalThis.fetch.bind(globalThis)
@@ -107,6 +111,18 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
       overlay.webContents.send?.(FEEDBACK_IPC.open, {})
     }
   }
+}
+
+function openFeedbackEmlInDesktopOutlook(emlPath: string): Promise<boolean> {
+  if (process.platform !== 'darwin' || !existsSync('/Applications/Microsoft Outlook.app')) {
+    return Promise.resolve(false)
+  }
+  const clean = withoutVerbatimPrefix(emlPath)
+  return new Promise((resolve) => {
+    execFile('open', ['-a', 'Microsoft Outlook', clean], { timeout: 5_000 }, (err) => {
+      resolve(!err)
+    })
+  })
 }
 
 function readOsVersion(): string {

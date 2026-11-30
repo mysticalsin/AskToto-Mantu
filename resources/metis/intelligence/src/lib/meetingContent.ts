@@ -24,8 +24,12 @@ export interface MeetingSignalInput {
   summary?: string
   note?: string
   feedback?: ReadonlyArray<{ note?: string }>
-  signals?: ReadonlyArray<{ quote?: string }>
-  commitments?: ReadonlyArray<{ quote?: string }>
+  signals?: ReadonlyArray<{ quote?: string; statement?: string }>
+  commitments?: ReadonlyArray<{ quote?: string; text?: string }>
+  people?: ReadonlyArray<{ name?: string }>
+  topics?: ReadonlyArray<string>
+  account?: { name?: string } | null
+  deal?: { name?: string } | null
   call_metrics?: { words_you?: number; words_others?: number }
 }
 
@@ -140,9 +144,14 @@ export function meetingSignal(
     ...notes
   ])
   const ownQuote =
-    (meeting.signals ?? []).some((item) => wordsIn(item.quote) > 0) ||
-    (meeting.commitments ?? []).some((item) => wordsIn(item.quote) > 0)
-  const hasTranscript = quoted || ownQuote || wordCount !== undefined
+    (meeting.signals ?? []).some((item) => wordsIn(item.quote) > 0 || wordsIn(item.statement) > 0) ||
+    (meeting.commitments ?? []).some((item) => wordsIn(item.quote) > 0 || wordsIn(item.text) > 0)
+  const hasExtractedEntities =
+    (meeting.people ?? []).some((p) => wordsIn(p?.name) > 0) ||
+    (meeting.topics ?? []).some((t) => wordsIn(t) > 0) ||
+    wordsIn(meeting.account?.name) > 0 ||
+    wordsIn(meeting.deal?.name) > 0
+  const hasTranscript = quoted || ownQuote || hasExtractedEntities || wordCount !== undefined
   const out: MeetingContent = {}
   if (wordCount !== undefined) out.wordCount = wordCount
   if (note) out.note = note

@@ -51,6 +51,10 @@ export interface TicketEmailDispatchDeps {
   userDataPath: string
   downloadsPath: string
   openExternal: (url: string) => Promise<unknown>
+  /** Opens the RFC-5322 .eml draft in a desktop mail client (e.g. Microsoft Outlook) with logs already attached. */
+  openEmlDraft?: (emlPath: string) => Promise<boolean>
+  /** Highlights the log file in Finder/Explorer when falling back to browser compose. */
+  revealLogFile?: (logPath: string) => void
   recipients?: string[]
 }
 
@@ -60,6 +64,11 @@ export interface TicketEmailDispatchResult {
   ticketPath: string
   bundleDir: string
   emlPath: string
+  diagnosticsLogPath: string
+  attachedLogName: string
+  attachedLogFiles: number
+  attachedLogBytes: number
+  delivery: 'outlook-desktop-eml' | 'outlook-web'
   mailtoUrl: string
   outlookWebUrl: string
   copyText: string
@@ -93,13 +102,30 @@ function resolveRecipients(explicit?: string[]): string[] {
   return parsed.length > 0 ? parsed : [...DEFAULT_FEEDBACK_RECIPIENTS]
 }
 
-function formatDiagnosticsLog(report: FeedbackReport): string {
+function formatDiagnosticsLog(ticket: FeedbackTicketV1, report: FeedbackReport): string {
+  const header = [
+    `Metis Support Diagnostics Log`,
+    `Ticket: ${ticket.ticketId} (${kindLabel(ticket.kind)})`,
+    `Created: ${ticket.createdAt}`,
+    `App: Metis ${ticket.app.version} (${ticket.app.platform}/${ticket.app.arch}, OS ${ticket.app.osVersion}, packaged=${ticket.app.packaged})`,
+    crashSummaryLine(ticket.crash),
+    `Recipients: ${ticket.recipients.join(', ')}`,
+    `Summary: ${ticket.summary}`,
+    '',
+    '=== Report Description ===',
+    ticket.description,
+    ''
+  ].join('\n')
+
   const files = report.diagnostics?.files ?? []
-  if (files.length === 0) return 'No diagnostic log files attached.\n'
+  if (files.length === 0) return `${header}\nNo diagnostic log files attached.\n`
   return (
+    header +
+    '\n' +
     files
       .map((file) => `=== ${file.name} (redactions: ${file.redactions}, sha256: ${file.sha256}) ===\n${file.text}`)
-      .join('\n\n') + '\n'
+      .join('\n\n') +
+    '\n'
   )
 }
 
@@ -225,7 +251,8 @@ export function buildFeedbackEml(
   ticket: FeedbackTicketV1,
   report: FeedbackReport,
   ticketJson: string,
-  diagnosticsLog: string
+  diagnosticsLog: string,
+  attachedLogName: string
 ): string {
   const to = ticket.recipients.length > 0 ? ticket.recipients.join(', ') : DEFAULT_FEEDBACK_RECIPIENTS.join(', ')
   const subject = ticketSubject(ticket)
@@ -242,19 +269,19 @@ export function buildFeedbackEml(
     ].join('\r\n'),
     [
       `--${boundary}`,
+      `Content-Type: text/plain; charset="utf-8"; name="${attachedLogName}"`,
+      `Content-Disposition: attachment; filename="${attachedLogName}"`,
+      'Content-Transfer-Encoding: base64',
+      '',
+      wrapBase64(Buffer.from(diagnosticsLog, 'utf8'))
+    ].join('\r\n'),
+    [
+      `--${boundary}`,
       'Content-Type: application/json; name="ticket.json"',
       'Content-Disposition: attachment; filename="ticket.json"',
       'Content-Transfer-Encoding: base64',
       '',
       wrapBase64(Buffer.from(ticketJson, 'utf8'))
-    ].join('\r\n'),
-    [
-      `--${boundary}`,
-      'Content-Type: text/plain; charset="utf-8"; name="diagnostics.log"',
-      'Content-Disposition: attachment; filename="diagnostics.log"',
-      'Content-Transfer-Encoding: base64',
-      '',
-      wrapBase64(Buffer.from(diagnosticsLog, 'utf8'))
     ].join('\r\n')
   ]
 
@@ -287,8 +314,9 @@ export function buildFeedbackEml(
 }
 
 /**
- * Materialize an approvable local feedback ticket, write the redacted bundle directory and
- * RFC-5322 .eml draft to Downloads, and open a prefilled Outlook Web compose window.
+ * Materialize an approvable local feedback ticket, write the redacted bundle directory, full log file,
+ * and RFC-5322 .eml draft to Downloads, then open the .eml draft in Outlook desktop (with the log file
+ * already attached) or fall back to prefilled Outlook Web compose + revealing the log file.
  */
 export async function dispatchFeedbackTicketAndEmail(
   report: FeedbackReport,
@@ -301,6 +329,8 @@ export async function dispatchFeedbackTicketAndEmail(
   const ticketPath = join(ticketsDir, `${ticketId}.json`)
   const bundleDir = join(deps.downloadsPath, `Metis-Ticket-${ticketId}`)
   const emlPath = join(bundleDir, `Metis-Ticket-${ticketId}.eml`)
+  const attachedLogName = `Metis-Diagnostics-${ticketId}.log`
+  const diagnosticsLogPath = join(bundleDir, attachedLogName)
 
   const ticket: FeedbackTicketV1 = {
     schema: FEEDBACK_TICKET_SCHEMA,
@@ -324,8 +354,10 @@ export async function dispatchFeedbackTicketAndEmail(
   }
 
   const ticketJson = JSON.stringify(ticket, null, 2) + '\n'
-  const diagnosticsLog = formatDiagnosticsLog(report)
-  const emlContent = buildFeedbackEml(ticket, report, ticketJson, diagnosticsLog)
+  const diagnosticsLog = formatDiagnosticsLog(ticket, report)
+  const attachedLogBytes = Buffer.byteLength(diagnosticsLog, 'utf8')
+  const attachedLogFiles = report.diagnostics?.files.length ?? 0
+  const emlContent = buildFeedbackEml(ticket, report, ticketJson, diagnosticsLog, attachedLogName)
 
   await mkdir(ticketsDir, { recursive: true, mode: 0o700 })
   await writeFile(ticketPath, ticketJson, { encoding: 'utf8', mode: 0o600 })
@@ -335,6 +367,10 @@ export async function dispatchFeedbackTicketAndEmail(
   await writeFile(join(bundleDir, 'ticket.json'), ticketJson, { encoding: 'utf8', mode: 0o600 })
   await writeFile(join(bundleDir, 'report.json'), rawReportJson, { encoding: 'utf8', mode: 0o600 })
   await writeFile(join(bundleDir, 'diagnostics.log'), diagnosticsLog, {
+    encoding: 'utf8',
+    mode: 0o600
+  })
+  await writeFile(diagnosticsLogPath, diagnosticsLog, {
     encoding: 'utf8',
     mode: 0o600
   })
@@ -348,7 +384,34 @@ export async function dispatchFeedbackTicketAndEmail(
   const mailtoUrl = buildFeedbackMailtoUrl(ticket, report)
   const outlookWebUrl = buildOutlookWebComposeUrl(ticket, report)
   const copyText = buildFeedbackCopyText(ticket, report)
-  await Promise.resolve(deps.openExternal(outlookWebUrl)).catch(() => undefined)
 
-  return { ok: true, ticketId, ticketPath, bundleDir, emlPath, mailtoUrl, outlookWebUrl, copyText, ticket }
+  let delivery: 'outlook-desktop-eml' | 'outlook-web' = 'outlook-web'
+  const openedEml = deps.openEmlDraft ? await Promise.resolve(deps.openEmlDraft(emlPath)).catch(() => false) : false
+  if (openedEml) {
+    delivery = 'outlook-desktop-eml'
+  } else {
+    await Promise.resolve(deps.openExternal(outlookWebUrl)).catch(() => undefined)
+    try {
+      deps.revealLogFile?.(diagnosticsLogPath)
+    } catch {
+      /* best-effort reveal */
+    }
+  }
+
+  return {
+    ok: true,
+    ticketId,
+    ticketPath,
+    bundleDir,
+    emlPath,
+    diagnosticsLogPath,
+    attachedLogName,
+    attachedLogFiles,
+    attachedLogBytes,
+    delivery,
+    mailtoUrl,
+    outlookWebUrl,
+    copyText,
+    ticket
+  }
 }

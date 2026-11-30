@@ -51,22 +51,6 @@ interface DecodedFrame {
   bitmap(): Buffer | null
 }
 
-function speakingScores(frame: DecodedFrame, text: ScreenText): { name: string; score: number }[] {
-  try {
-    const data = frame.bitmap()
-    if (!data) return []
-    return scoreSpeakingTiles({
-      data,
-      width: frame.width,
-      height: frame.height,
-      order: 'bgra',
-      lines: text.lines
-    })
-  } catch {
-    return []
-  }
-}
-
 const hasNativeImage = Boolean(
   nativeImage &&
     typeof nativeImage.createFromBitmap === 'function' &&
@@ -139,14 +123,35 @@ async function legacyLines(image: string): Promise<ScreenText | null> {
   return { width: result.width, height: result.height, lines: result.lines }
 }
 
+/** BGRA from main, for this read only. The utility process has no nativeImage, so it cannot decode JPEGs itself. */
+let suppliedPixels: { data: Buffer; width: number; height: number } | null = null
+
+function pixelsNow(image: string): { data: Buffer; width: number; height: number } | null {
+  if (suppliedPixels && suppliedPixels.data.length >= suppliedPixels.width * suppliedPixels.height * 4) {
+    return suppliedPixels
+  }
+  const frame = decoded.get(image)
+  const data = frame?.bitmap()
+  if (!frame || !data || data.length < frame.width * frame.height * 4) return null
+  return { data, width: frame.width, height: frame.height }
+}
+
+function takeBitmap(msg: Record<string, unknown>): { data: Buffer; width: number; height: number } | null {
+  const width = Number(msg.width)
+  const height = Number(msg.height)
+  const raw = msg.bitmap
+  if (!(raw instanceof Uint8Array) || !(width >= 1) || !(height >= 1)) return null
+  const data = Buffer.from(raw)
+  if (data.length < width * height * 4) return null
+  return { data, width, height }
+}
+
 const bridge = createOcrRead({
-  enabled: RUST_READER_ENABLED && hasNativeImage,
+  // The addon loads here even when Electron nativeImage is missing. OCR still runs off the main thread.
+  enabled: RUST_READER_ENABLED,
   loadNative: loadOcrNative,
   decode(image) {
-    const frame = decoded.get(image)
-    const data = frame?.bitmap()
-    if (!frame || !data) return null
-    return { data, width: frame.width, height: frame.height }
+    return pixelsNow(image)
   },
   async fallback(image) {
     const text = await legacyLines(image)
@@ -165,33 +170,58 @@ async function readLines(
   image: string,
   mode: OcrMode
 ): Promise<{ text: ScreenText | null; engine: 'rust' | 'system' | 'unset'; reason: string }> {
-  const reading = await bridge.ocrRead(image, mode)
-  const reported = reportServedEngine(reading, bridge.status())
-  if (!reading || reading.width < 1 || reading.height < 1) {
-    return { text: null, engine: reported.engine, reason: reported.reason }
+  // No pixels means the Rust reader cannot run. Use the system helper instead of returning a blank miss.
+  if (RUST_READER_ENABLED && pixelsNow(image)) {
+    const reading = await bridge.ocrRead(image, mode)
+    const reported = reportServedEngine(reading, bridge.status())
+    if (reading && reading.width >= 1 && reading.height >= 1) {
+      return {
+        text: {
+          width: reading.width,
+          height: reading.height,
+          lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
+        },
+        engine: reported.engine,
+        reason: reported.reason
+      }
+    }
   }
-  return {
-    text: {
-      width: reading.width,
-      height: reading.height,
-      lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
-    },
-    engine: reported.engine,
-    reason: reported.reason
+  const text = await legacyLines(image)
+  const status = bridge.status()
+  const reason = status.engine === 'rust' ? 'fallback' : status.reason === 'unloaded' ? 'load' : status.reason
+  if (!text || text.width < 1 || text.height < 1) {
+    return { text: null, engine: 'system', reason }
   }
+  return { text, engine: 'system', reason }
 }
 
-function picturesOf(frame: DecodedFrame, text: ScreenText): NormalizedBox[] {
+function picturesOf(pixels: { data: Uint8Array; width: number; height: number }, text: ScreenText): NormalizedBox[] {
   if (text.width < 1 || text.height < 1) return []
-  const data = frame.bitmap()
-  if (!data) return []
+  if (pixels.data.length < pixels.width * pixels.height * 4) return []
   const boxes = text.lines.map((line) => ({
     x: line.x / text.width,
     y: line.y / text.height,
     w: line.w / text.width,
     h: line.h / text.height
   }))
-  return findPictureRegions({ data, width: frame.width, height: frame.height }, boxes)
+  return findPictureRegions({ data: pixels.data, width: pixels.width, height: pixels.height }, boxes)
+}
+
+function speakersOf(
+  pixels: { data: Uint8Array; width: number; height: number },
+  text: ScreenText
+): { name: string; score: number }[] {
+  try {
+    return scoreSpeakingTiles({
+      data: pixels.data,
+      width: pixels.width,
+      height: pixels.height,
+      order: 'bgra',
+      lines: text.lines
+    })
+  } catch {
+    return []
+  }
 }
 
 async function handle(raw: unknown): Promise<Record<string, unknown>> {
@@ -228,14 +258,15 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
     }
     if (msg.type === 'read' && typeof msg.image === 'string') {
       const mode = msg.mode === 'accurate' ? 'accurate' : 'fast'
+      suppliedPixels = takeBitmap(msg)
       try {
         const read = await readLines(msg.image, mode)
         const engine = read.engine
         const reason = read.reason
-        const frame = hasNativeImage && read.text ? decoded.get(msg.image) : null
+        const pixels = read.text ? pixelsNow(msg.image) : null
         if (!read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
-        const pictures = frame ? picturesOf(frame, read.text) : []
-        const speakers = frame ? speakingScores(frame, read.text) : []
+        const pictures = pixels ? picturesOf(pixels, read.text) : []
+        const speakers = pixels ? speakersOf(pixels, read.text) : []
         return {
           id,
           type: 'result',
@@ -247,6 +278,7 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
           ...(speakers.length ? { speakers } : {})
         }
       } finally {
+        suppliedPixels = null
         decoded.clear()
       }
     }

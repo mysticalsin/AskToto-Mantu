@@ -50,6 +50,13 @@ export interface EncodedFrame {
   print: FramePrint | null
 }
 
+/** BGRA pixels decoded on main. The utility process runs OCR on them. Main never calls the Rust reader. */
+export interface OcrFramePixels {
+  data: Uint8Array
+  width: number
+  height: number
+}
+
 interface WirePrint {
   tiles: Array<{ bits: string; level: number }>
 }
@@ -79,8 +86,10 @@ type FrameChild = {
 export interface OcrFrameParent {
   fingerprint(image: string): Promise<FramePrint | null>
   encode(bitmap: Uint8Array, width: number, height: number, visionMaxEdge: number): Promise<EncodedFrame | null>
-  readText(image: string): Promise<string | null>
-  readLines(image: string): Promise<ScreenReading | null>
+  readText(image: string, pixels?: OcrFramePixels | null): Promise<string | null>
+  readLines(image: string, pixels?: OcrFramePixels | null): Promise<ScreenReading | null>
+  /** Accurate mode as positioned lines. `readText` is the same pass as a flat string. */
+  readAccurate(image: string, pixels?: OcrFramePixels | null): Promise<ScreenReading | null>
   /** Content-free: which engine served the last read. */
   lastEngine(): 'rust' | 'system' | 'unset'
   /** Content-free: the engine and why it is the one in use. `reason` is null until a report arrives. */
@@ -123,6 +132,14 @@ function speakerScoresOf(raw: unknown): { name: string; score: number }[] {
 
 function assertReadable(reply: FrameReply | null): asserts reply is FrameReply {
   if (reply === null || reply.type === 'error') throw new Error('ocr-read-unavailable')
+}
+
+function withPixels(body: Record<string, unknown>, pixels?: OcrFramePixels | null): Record<string, unknown> {
+  if (!pixels) return body
+  const { data, width, height } = pixels
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return body
+  if (!data || data.length < width * height * 4) return body
+  return { ...body, bitmap: data, width, height }
 }
 
 function restorePrint(wire: WirePrint | null | undefined): FramePrint | null {
@@ -277,6 +294,23 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     })
   }
 
+  const readStructured = async (
+    mode: 'fast' | 'accurate',
+    image: string,
+    pixels?: OcrFramePixels | null
+  ): Promise<ScreenReading | null> => {
+    const reply = await ask(withPixels({ type: 'read', image, mode }, pixels))
+    assertReadable(reply)
+    noteEngine(reply)
+    if (!reply.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
+    const speakers = speakerScoresOf(reply.speakers)
+    return {
+      text: reply.text,
+      pictures: reply.pictures ?? [],
+      ...(speakers.length ? { speakers } : {})
+    }
+  }
+
   return {
     async fingerprint(image) {
       const reply = await ask({ type: 'fingerprint', image })
@@ -293,23 +327,17 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
         print: restorePrint(reply.print)
       }
     },
-    async readText(image) {
-      const reply = await ask({ type: 'read', image, mode: 'accurate' })
+    async readText(image, pixels) {
+      const reply = await ask(withPixels({ type: 'read', image, mode: 'accurate' }, pixels))
       assertReadable(reply)
       noteEngine(reply)
       return typeof reply.flat === 'string' ? reply.flat : null
     },
-    async readLines(image) {
-      const reply = await ask({ type: 'read', image, mode: 'fast' })
-      assertReadable(reply)
-      noteEngine(reply)
-      if (!reply.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
-      const speakers = speakerScoresOf(reply.speakers)
-      return {
-        text: reply.text,
-        pictures: reply.pictures ?? [],
-        ...(speakers.length ? { speakers } : {})
-      }
+    async readLines(image, pixels) {
+      return readStructured('fast', image, pixels)
+    },
+    async readAccurate(image, pixels) {
+      return readStructured('accurate', image, pixels)
     },
     lastEngine() {
       return engine

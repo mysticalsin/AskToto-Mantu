@@ -129,11 +129,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     void speakControllerRef.current?.toggle()
   }, [])
 
-  const onBarReportIssue = useCallback(() => {
-    requestReporter('bug')
-    if (typeof openSettings === 'function') openSettings('about')
-  }, [openSettings])
-
   const onBarToggleListen = (): void => {
     prepareListenStartWindow({
       listening: Boolean(showListeningChrome || listen?.listening),
@@ -404,7 +399,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 speakingToWrite={speakingToWrite}
                 speakToWriteMessage={speakToWriteMessage}
                 onToggleSpeakToWrite={onToggleSpeakToWrite}
-                onReportIssue={onBarReportIssue}
               />
             )}
           </div>
