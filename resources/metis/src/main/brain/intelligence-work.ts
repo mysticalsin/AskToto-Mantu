@@ -65,9 +65,12 @@ export function startIntelligenceWork(deps: IntelligenceWorkDependencies, reason
       })
   }
   if ('then' in Object(started) && typeof (started as Promise<BackfillRun>).then === 'function') {
-    void (started as Promise<BackfillRun>).then((run) => {
-      initial.result = { ...run.result, ran: !run.result.deferred, recapped: 0 }
-    })
+    void (started as Promise<BackfillRun>).then(
+      (run) => {
+        initial.result = { ...run.result, ran: !run.result.deferred, recapped: 0 }
+      },
+      () => undefined
+    )
   } else {
     const run = started as BackfillRun
     initial.result = { ...run.result, ran: !run.result.deferred, recapped: 0 }

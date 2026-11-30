@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   runIntelligenceIndex: vi.fn(async () => ({ ran: true, queued: 1, recapped: 0 })),
   readBrainDashboard: vi.fn(async () => ({ dashboard: true })),
   loadBrainEntityDisplayNames: vi.fn(async () => ({ names: ['Ada'] })),
-  openIntelligenceWindow: vi.fn(() => ({ ok: true })),
+  openIntelligenceWindow: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
   requestBackfill: vi.fn(async () => ({ queued: 0, deferred: 0 })),
   computeAttention: vi.fn(async () => [] as unknown[]),
   listPreservedBrainIndexes: vi.fn(() => []),
@@ -566,6 +566,14 @@ describe('brain IPC behaviour kept from the entry point', () => {
     const { handler } = setup()
     await handler(IPC.brainOpenDashboard)(event)
     expect(mocks.openIntelligenceWindow).toHaveBeenCalledWith(undefined)
+  })
+
+  it('does not trigger background backfill when opening the dashboard fails', async () => {
+    mocks.openIntelligenceWindow.mockReturnValueOnce({ ok: false, error: 'Mantu Intelligence is missing' })
+    const { handler } = setup()
+    const result = await handler(IPC.brainOpenDashboard)(event)
+    expect(result).toEqual({ ok: false, error: 'Mantu Intelligence is missing' })
+    expect(mocks.requestBackfill).not.toHaveBeenCalled()
   })
 })
 

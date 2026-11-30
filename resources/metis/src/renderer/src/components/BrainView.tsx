@@ -52,7 +52,12 @@ import {
   shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
-import { INTELLIGENCE_STATUS_UNAVAILABLE, startIntelligenceUpdateFromClick } from '@shared/intelligence-pass'
+import {
+  INTELLIGENCE_STATUS_UNAVAILABLE,
+  isSignInError,
+  SIGN_IN_INDEX_COPY,
+  startIntelligenceUpdateFromClick
+} from '@shared/intelligence-pass'
 import { describeMeetingIndexProgress } from './work-progress'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intelligence-update'
@@ -183,18 +188,11 @@ export function BrainView({
   const [record, setRecord] = useState<BrainRecordRef | null>(null)
   // Lifted here so it survives a post-merge navigation; BrainRecordPage remounts on every record change.
   const [recentMerge, setRecentMerge] = useState<RecentMerge | null>(null)
-  // Whether an AI provider is keyed. Backfill silently no-ops in main when false (ingest.ts startBackfill),
-  // so the button must reflect it. Defaults true so it never flashes disabled before the first read.
+  // Readiness flags mirror ingest.ts pickProviderCandidates (cloud/CLI, local fallback, exclusive local summary).
   const [providerReady, setProviderReady] = useState(true)
-  // Métis Local as a safety net: with no cloud/CLI provider (or all down), ingest.ts pickProviderCandidates
-  // still routes to the on-device model, so the readiness gates below must OR this in. Defaults false
-  // (opt-in setting) so nothing flashes enabled before the first read.
   const [localFallbackReady, setLocalFallbackReady] = useState(false)
-  // The OTHER local indexing route: useFor.summary makes local the exclusive extraction provider, independent
-  // of the fallback toggle, so canIndex must OR this in too.
   const [localSummaryReady, setLocalSummaryReady] = useState(false)
-  // Lifetime usage + write-up assumption for the "time saved" card (usageStats survives retention
-  // deletion). See shared/time-saved.ts for the estimate's model.
+  // Lifetime usage + write-up assumption for the "time saved" card (see shared/time-saved.ts).
   const [usageStats, setUsageStats] = useState<Settings['usageStats']>({
     meetingsSummarized: 0,
     conversationMinutes: 0,
@@ -321,13 +319,22 @@ export function BrainView({
     [refresh]
   )
 
-  // Keep compact status polling alive even while idle. A new live ingest can begin after this view mounts;
-  // a full read is only needed when work settles, so this stays responsive without re-reading the brain.
+  // Keep compact status polling alive while visible; pause while hidden and refresh on return.
   const statusWorking = brainStatusIsWorking(status)
   useEffect(() => {
+    const onVisible = (): void => {
+      if (typeof document !== 'undefined' && !document.hidden) void refreshStatus()
+    }
     void refreshStatus()
-    const t = setInterval(() => void refreshStatus(), brainStatusPollInterval(statusWorking))
-    return () => clearInterval(t)
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void refreshStatus()
+    }, brainStatusPollInterval(statusWorking))
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(t)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [statusWorking, refreshStatus])
 
   useEffect(() => {
@@ -371,18 +378,21 @@ export function BrainView({
     }
   }, [refresh])
 
-  // Undo a just-completed merge (the record page's post-merge banner) — restores both sides from the
-  // journal snapshot and lands back on the just-restored (fromId) record.
+  // Undo a just-completed merge and restore both sides from the journal snapshot.
   const undoMerge = useCallback(async (): Promise<void> => {
     if (!recentMerge) return
     const { seq, kind, fromId } = recentMerge
-    const r = await window.toto.brainEntityUnmerge(seq)
-    if (r.ok) {
-      setRecentMerge(null)
-      await refresh()
-      setRecord({ kind, id: fromId })
-    } else {
-      setError(r.error ?? 'Could not undo the merge.')
+    try {
+      const r = await window.toto.brainEntityUnmerge(seq)
+      if (r.ok) {
+        setRecentMerge(null)
+        await refresh()
+        setRecord({ kind, id: fromId })
+      } else {
+        setError(r.error ?? 'Could not undo the merge.')
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     }
   }, [recentMerge, refresh])
 
@@ -417,14 +427,7 @@ export function BrainView({
     [data]
   )
 
-  // Commitment Ledger: every open promise across all deals AND deal-less person ledgers, oldest first
-  // (age = urgency). A meeting with no deal only ever lands its spoken commitments on the SPEAKER's
-  // person ledger (see ingest.ts's mergeExtraction comment: "in a deal-less meeting... such commitments
-  // live ONLY here"), so a deal-only source silently dropped them from this rail. Dedupe by normalized
-  // text+by: the SAME commitment can appear on BOTH a deal's ledger and its speaker's person ledger when
-  // a meeting has both (a deal takes every commitment spoken in the meeting; a person's ledger only takes
-  // the ones THEY spoke) — both copies originate from the identical extracted `c.text`/`c.by`, so a plain
-  // trim+lowercase match is exact here without replicating ingest.ts's fuller commitmentKey.
+  // Open promises across all deals and deal-less person ledgers, oldest first, deduped by normalized text+by.
   const openPromises = useMemo(() => {
     const dedupeKey = (c: LedgerCommitment): string => `${c.text.trim().toLowerCase()}|${c.by.trim().toLowerCase()}`
     const seen = new Set<string>()
@@ -581,11 +584,7 @@ export function BrainView({
         </div>
       ) : record && data ? (
         <BrainRecordPage
-          // Force a genuine remount on every record change (incl. direct record→record transitions:
-          // post-merge onOpenRecord to the survivor, post-undo setRecord to the restored source).
-          // Without this React reuses the instance and leftover local edit state (header rename draft,
-          // each FieldCard's editing/draft/pending) would survive the swap and save to the WRONG entity
-          // — a misattribution the whole correction feature exists to prevent. See recordKey's doc.
+          // Force remount on every record change so local edit drafts never bleed across entities (see recordKey).
           key={recordKey(record)}
           recordRef={record}
           data={data}
@@ -799,11 +798,10 @@ export function BrainView({
               </SectionTitle>
               <div className="flex flex-col gap-1">
                 {openPromises.map((c) => {
-                  const days = c.date ? Math.max(0, Math.floor((Date.now() - Date.parse(c.date)) / 86400000)) : null
+                  const parsed = c.date ? Date.parse(c.date) : Number.NaN
+                  const days = Number.isFinite(parsed) ? Math.max(0, Math.floor((Date.now() - parsed) / 86400000)) : null
                   const yours = c.by === 'you'
-                  // A person-only row (no deal.commitments source, see the useMemo above) has no deal to
-                  // settle against — settleCommitment (ingest.ts) is deal-keyed only, a known limitation,
-                  // not a bug — so the Kept/Broken actions only render for deal-backed rows.
+                  // Person-only rows have no deal to settle against (settleCommitment is deal-keyed only).
                   const dealName = c.deal
                   return (
                     <div
@@ -1076,7 +1074,7 @@ export function BrainView({
             onClick={() => {
               void window.toto
                 .brainOpenDashboard()
-                .catch((e) => ({ ok: false, error: String(e) }))
+                .catch((e) => ({ ok: false, error: isSignInError(e) ? SIGN_IN_INDEX_COPY : String(e) }))
                 .then((r) => {
                   if (!r.ok) setError(r.error || 'Could not open Mantu Intelligence.')
                   else onDashboardOpen?.()

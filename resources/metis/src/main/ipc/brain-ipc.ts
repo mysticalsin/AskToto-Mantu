@@ -151,16 +151,18 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // Opening the full dashboard is an explicit request for current meeting knowledge. Kick off one
     // backlog pass for saved transcripts that predate the brain; new saves already call enqueueIngest.
     // This is deliberately fire-and-forget so a slow OneDrive listing never delays the window itself.
-    void (async () => {
-      try {
-        // Source versions, not only a count of successful filenames, decide whether Intelligence is
-        // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
-        const r = await requestBackfill()
-        auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
-      } catch (err) {
-        mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
-      }
-    })()
+    if (result.ok) {
+      void (async () => {
+        try {
+          // Source versions, not only a count of successful filenames, decide whether Intelligence is
+          // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
+          const r = await requestBackfill()
+          auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
+        } catch (err) {
+          mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
+        }
+      })()
+    }
     return result
   })
   ipcMain.handle(IPC.brainStatus, async (e) => {
