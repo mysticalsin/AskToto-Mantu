@@ -20,9 +20,11 @@ import {
 export {
   attributeWindowSpeaker,
   clearTeamsRosterBindings,
+  isLiveRosterSessionId,
   keyedRosterSession,
   labelVoiceCluster,
   LIVE_ROSTER_SESSION,
+  noteLiveRosterCorrectionForAll,
   noteRosterCorrection,
   remapRosterBindings,
   resetTeamsRosterSession,

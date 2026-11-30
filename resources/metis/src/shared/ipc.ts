@@ -53,6 +53,11 @@ export {
 
 export * from './live-meeting-contracts'
 
+export interface MeetingActiveAttendeesResult {
+  operatorName: string | null
+  attendees: string[]
+}
+
 export type PreservedBrainIndexCopy = {
   id: string
   createdAt: number
@@ -166,6 +171,8 @@ export const IPC = {
   cloudSttInterim: 'cloud-stt:interim',
   // Speaker Intelligence — Whisper's speaker-embedding tap. echo:true means operator loopback bleed.
   speakerEmbed: 'speaker:embed',
+  speakerCorrect: 'speaker:correct',
+  meetingActiveAttendees: 'meeting:active-attendees',
   askStart: 'ask:start',
   askCancel: 'ask:cancel',
   // Explicit "new chat" boundary: clears the main-owned carriers of cross-question state (the server-side

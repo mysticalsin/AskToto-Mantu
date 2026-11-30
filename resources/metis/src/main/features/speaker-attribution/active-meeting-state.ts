@@ -1,0 +1,85 @@
+/**
+ * Pure in-memory state for the active calendar meeting's attendees and operator identity.
+ * Kept free of auth/calendar/logger imports so speaker-id.ts can read 1-on-1 attendee state
+ * without pulling Electron auth or logger side effects into unit tests.
+ */
+import { cleanRosterDisplayName } from '@shared/speaker-attribution/roster-names'
+import { isReservedSpeakerName } from '@shared/speaker-names'
+import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
+
+export interface ActiveMeetingAttendeesSnapshot {
+  operatorName: string | null
+  attendees: string[]
+}
+
+export const RESOURCE_NAME_RE =
+  /\b(?:conf(?:erence)?\s*room|meeting\s*room|board\s*room|zoom\s*room|teams\s*room|notetaker|note\s*taker|recorder|meeting\s*bot|calendar\s*resource)\b/i
+
+let activeContext: ActiveMeetingAttendeesSnapshot = { operatorName: null, attendees: [] }
+
+/** Strip trailing qualifiers like "(External)", "(Company)", "[Guest]" and flip "Last, First" -> "First Last". */
+export function normalizeAttendeeDisplayName(raw: string): string | null {
+  let text = raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!text || text.includes('@')) return null
+  text = text.replace(/\s*(?:\([^)]*\)|\[[^\]]*\])\s*$/g, '').trim()
+  if (!text) return null
+  if (RESOURCE_NAME_RE.test(text)) return null
+  const commaParts = text
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (commaParts.length === 2 && commaParts[0] && commaParts[1]) {
+    text = `${commaParts[1]} ${commaParts[0]}`
+  }
+  const cleaned = cleanRosterDisplayName(text)
+  if (!cleaned) return null
+  if (isAnonymousSpeakerName(cleaned) || isReservedSpeakerName(cleaned)) return null
+  if (RESOURCE_NAME_RE.test(cleaned)) return null
+  return cleaned
+}
+
+export function setActiveMeetingContext(context: ActiveMeetingAttendeesSnapshot): void {
+  const operatorName =
+    typeof context.operatorName === 'string' && context.operatorName.trim() ? context.operatorName.trim() : null
+  const attendees: string[] = []
+  const seen = new Set<string>()
+  for (const item of context.attendees) {
+    const cleaned = typeof item === 'string' ? normalizeAttendeeDisplayName(item) : null
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    attendees.push(cleaned)
+  }
+  activeContext = { operatorName, attendees }
+}
+
+export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
+  return {
+    operatorName: activeContext.operatorName,
+    attendees: [...activeContext.attendees]
+  }
+}
+
+export function clearActiveMeetingState(): void {
+  activeContext = { operatorName: null, attendees: [] }
+}
+
+/** Non-null only when the active calendar meeting has exactly one other human attendee (a 1-on-1). */
+export function activeSingleAttendeeName(): string | null {
+  return activeContext.attendees.length === 1 ? (activeContext.attendees[0] ?? null) : null
+}
+
+/**
+ * 1-on-1 live cluster fallback: resolves `Speaker 1` to the sole human attendee ONLY while the
+ * loopback session has at most one distinct voice cluster. The moment a second distinct voice
+ * cluster appears (`clusterCount > 1`), this returns null so multi-person calls never misattribute.
+ */
+export function resolveSingleAttendeeForLiveCluster(clusterLabel: string, clusterCount: number): string | null {
+  if (clusterCount > 1) return null
+  if (clusterLabel.trim() !== 'Speaker 1') return null
+  return activeSingleAttendeeName()
+}

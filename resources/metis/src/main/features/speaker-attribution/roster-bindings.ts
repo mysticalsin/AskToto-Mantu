@@ -12,6 +12,11 @@ export function keyedRosterSession(sessionKey: string): string {
   return `keyed:${sessionKey}`
 }
 
+/** True for the unkeyed live session and every keyed live meeting (`live:<startedAt>` / `keyed:live:<startedAt>`). */
+export function isLiveRosterSessionId(id: string): boolean {
+  return id === LIVE_ROSTER_SESSION || id.startsWith('live:') || id.startsWith('keyed:live:')
+}
+
 export interface WindowSpeakerRead {
   sessionId: string
   clusterLabel: string
@@ -41,20 +46,27 @@ export function teamsRosterCandidates(): readonly string[] {
 
 export function replaceRosterCandidates(names: readonly string[]): void {
   candidates = [...names]
-  const state = sessions.get(LIVE_ROSTER_SESSION)
-  if (!state) return
   const present = new Set(candidates)
-  for (const [cluster, name] of state.bound) {
-    if (!present.has(name)) state.bound.delete(cluster)
-  }
-  for (const [cluster, pending] of state.pending) {
-    if (!present.has(pending.name)) state.pending.delete(cluster)
+  for (const [id, state] of sessions) {
+    if (!isLiveRosterSessionId(id)) continue
+    for (const [cluster, name] of state.bound) {
+      if (!present.has(name)) state.bound.delete(cluster)
+    }
+    for (const [cluster, pending] of state.pending) {
+      if (!present.has(pending.name)) state.pending.delete(cluster)
+    }
   }
 }
 
 export function clearTeamsRosterBindings(sessionId?: string): void {
   if (sessionId === undefined) {
     sessions.clear()
+    return
+  }
+  if (sessionId === LIVE_ROSTER_SESSION) {
+    for (const id of [...sessions.keys()]) {
+      if (isLiveRosterSessionId(id)) sessions.delete(id)
+    }
     return
   }
   sessions.delete(sessionId)
@@ -67,22 +79,42 @@ export function resetTeamsRosterSession(): void {
 
 export function labelVoiceCluster(sessionId: string, clusterLabel: string): string {
   const state = sessions.get(sessionId)
-  if (!state) return clusterLabel
-  return state.corrected.get(clusterLabel) ?? state.bound.get(clusterLabel) ?? clusterLabel
+  const own = state?.corrected.get(clusterLabel) ?? state?.bound.get(clusterLabel)
+  if (own) return own
+  if (isLiveRosterSessionId(sessionId) && sessionId !== LIVE_ROSTER_SESSION) {
+    const shared = sessions.get(LIVE_ROSTER_SESSION)
+    return shared?.corrected.get(clusterLabel) ?? shared?.bound.get(clusterLabel) ?? clusterLabel
+  }
+  return clusterLabel
 }
 
 export function noteRosterCorrection(sessionId: string, clusterLabel: string, name: string): void {
-  if (sessionId !== LIVE_ROSTER_SESSION) return
+  if (!isLiveRosterSessionId(sessionId)) return
   const cleaned = cleanRosterDisplayName(name)
   if (!cleaned) return
-  const state = liveState()
+  const state = liveState(sessionId)
   state.bound.delete(clusterLabel)
   state.pending.delete(clusterLabel)
   state.corrected.set(clusterLabel, cleaned)
 }
 
+export function noteLiveRosterCorrectionForAll(clusterLabel: string, name: string): void {
+  const cleaned = cleanRosterDisplayName(name)
+  if (!cleaned) return
+  const targets = new Set<string>([LIVE_ROSTER_SESSION])
+  for (const id of sessions.keys()) {
+    if (isLiveRosterSessionId(id)) targets.add(id)
+  }
+  for (const id of targets) {
+    const state = liveState(id)
+    state.bound.delete(clusterLabel)
+    state.pending.delete(clusterLabel)
+    state.corrected.set(clusterLabel, cleaned)
+  }
+}
+
 export function remapRosterBindings(sessionId: string, mapping: ReadonlyMap<string, string>): void {
-  if (sessionId !== LIVE_ROSTER_SESSION) return
+  if (!isLiveRosterSessionId(sessionId)) return
   const state = sessions.get(sessionId)
   if (!state) return
   state.pending.clear()
@@ -93,8 +125,8 @@ export function remapRosterBindings(sessionId: string, mapping: ReadonlyMap<stri
 
 export function attributeWindowSpeaker(read: WindowSpeakerRead): string {
   const cluster = read.clusterLabel
-  if (read.sessionId !== LIVE_ROSTER_SESSION) return cluster
-  const state = liveState()
+  if (!isLiveRosterSessionId(read.sessionId)) return cluster
+  const state = liveState(read.sessionId)
   const corrected = state.corrected.get(cluster)
   if (corrected) return corrected
   const current = state.bound.get(cluster)
@@ -126,11 +158,11 @@ export function attributeWindowSpeaker(read: WindowSpeakerRead): string {
   return cluster
 }
 
-function liveState(): SessionBindings {
-  let state = sessions.get(LIVE_ROSTER_SESSION)
+function liveState(sessionId: string = LIVE_ROSTER_SESSION): SessionBindings {
+  let state = sessions.get(sessionId)
   if (!state) {
     state = { bound: new Map(), pending: new Map(), corrected: new Map() }
-    sessions.set(LIVE_ROSTER_SESSION, state)
+    sessions.set(sessionId, state)
   }
   return state
 }

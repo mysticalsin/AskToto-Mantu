@@ -3,18 +3,23 @@ import type { TranscriptLine } from '@shared/ipc'
 import { isAnonymousSpeakerName, speakerChoices } from '@shared/speaker-screen-names'
 import { requestSpeakerCorrection } from '../lib/speaker-voice-memory'
 
-/** Deduplicated non-anonymous person names from transcript lines in appearance order. */
-export function uniqueSpeakerChoiceLabels(lines: readonly Pick<TranscriptLine, 'name'>[]): string[] {
+/** Deduplicated non-anonymous person names from transcript lines plus optional meeting attendees. */
+export function uniqueSpeakerChoiceLabels(
+  lines: readonly Pick<TranscriptLine, 'name'>[],
+  extraNames: readonly string[] = []
+): string[] {
   const out: string[] = []
   const seen = new Set<string>()
-  for (const line of lines) {
-    const name = line.name?.trim()
-    if (!name || isAnonymousSpeakerName(name)) continue
+  const push = (raw: string | undefined): void => {
+    const name = raw?.trim()
+    if (!name || isAnonymousSpeakerName(name)) return
     const key = name.toLowerCase()
-    if (seen.has(key)) continue
+    if (seen.has(key)) return
     seen.add(key)
     out.push(name)
   }
+  for (const line of lines) push(line.name)
+  for (const name of extraNames) push(name)
   return out
 }
 
@@ -23,17 +28,20 @@ export function uniqueSpeakerChoiceLabels(lines: readonly Pick<TranscriptLine, '
  * reference when new lines arrive from existing or anonymous speakers so React.memo rows do not
  * re-render on every incoming line.
  */
-export function useStableSpeakerChoices(lines: readonly Pick<TranscriptLine, 'name'>[]): readonly string[] {
+export function useStableSpeakerChoices(
+  lines: readonly Pick<TranscriptLine, 'name'>[],
+  extraNames?: readonly string[]
+): readonly string[] {
   const prevRef = useRef<readonly string[]>([])
   return useMemo(() => {
-    const next = uniqueSpeakerChoiceLabels(lines)
+    const next = uniqueSpeakerChoiceLabels(lines, extraNames)
     const prev = prevRef.current
     if (prev.length === next.length && prev.every((item, idx) => item === next[idx])) {
       return prev
     }
     prevRef.current = next
     return next
-  }, [lines])
+  }, [lines, extraNames])
 }
 
 /** Other real names already on this transcript. One click renames the voice. */

@@ -10,6 +10,17 @@ vi.mock('./logger', () => ({
 }))
 
 import { createSpeakerId, type SpeakerEnrollmentSnapshot } from './speaker-id'
+import { noteScreenScores, resetScreenSpeakers } from './features/speaker-from-screen'
+import {
+  attributeWindowSpeaker,
+  keyedRosterSession,
+  resetTeamsRosterSession,
+  replaceRosterCandidates
+} from './features/speaker-attribution/roster-bindings'
+import {
+  clearActiveMeetingState,
+  setActiveMeetingContext
+} from './features/speaker-attribution/active-meeting-state'
 
 function embeddingFor(axis: number): Float32Array {
   const embedding = new Float32Array(8)
@@ -24,9 +35,17 @@ function windowFor(axis: number): Float32Array {
 
 let dir: string
 beforeEach(() => {
+  resetScreenSpeakers()
+  resetTeamsRosterSession()
+  clearActiveMeetingState()
   dir = mkdtempSync(join(tmpdir(), 'speaker-id-session-'))
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  resetScreenSpeakers()
+  resetTeamsRosterSession()
+  clearActiveMeetingState()
+  rmSync(dir, { recursive: true, force: true })
+})
 
 /** An identifier whose user has opted in to saving voiceprints: the behaviour the suites below pin. */
 function makeId(
@@ -306,5 +325,98 @@ describe('keyed transient speaker sessions', () => {
     const fresh = makeId()
     expect(fresh.createSession('live:b')).toBe(true)
     await expect(fresh.labelSessionWindow('live:b', windowFor(4), 'live')).resolves.toMatchObject({ echo: true })
+  })
+
+  it('resolves screen and roster attendee names on real live:<startedAt> sessions without leaking to imports', async () => {
+    let clock = 5_000
+    const id = makeId({ now: () => clock })
+    const liveKey = 'live:1796050000000'
+    expect(id.createSession(liveKey)).toBe(true)
+    expect(id.createSession('import:job-check')).toBe(true)
+
+    replaceRosterCandidates(['Nia Quill', 'Orin Pell'])
+    for (let t = 2_000; t <= 10_000; t += 200) {
+      noteScreenScores({
+        platform: 'darwin',
+        bundleId: 'com.microsoft.teams2',
+        title: 'Microsoft Teams',
+        permission: 'granted',
+        screenContextOn: true,
+        excluded: false,
+        privateWindow: false,
+        scores: [{ name: 'Nia Q', score: 0.92 }],
+        at: t
+      })
+    }
+
+    await id.labelSessionWindow(liveKey, windowFor(0), 'live')
+    clock = 9_000
+    const second = await id.labelSessionWindow(liveKey, windowFor(0), 'live')
+    expect(second).toMatchObject({ name: 'Speaker 1', displayName: 'Nia Quill', source: 'cluster' })
+
+    const liveSessionId = keyedRosterSession(liveKey)
+    expect(
+      attributeWindowSpeaker({
+        sessionId: liveSessionId,
+        clusterLabel: 'Speaker 2',
+        windowName: 'Orin',
+        activeAtMs: 11_000,
+        speechStartMs: 10_900,
+        speechEndMs: 11_100
+      })
+    ).toBe('Speaker 2')
+    expect(
+      attributeWindowSpeaker({
+        sessionId: liveSessionId,
+        clusterLabel: 'Speaker 2',
+        windowName: 'Orin',
+        activeAtMs: 12_000,
+        speechStartMs: 11_900,
+        speechEndMs: 12_100
+      })
+    ).toBe('Orin Pell')
+
+    clock = 13_000
+    const orinLabel = await id.labelSessionWindow(liveKey, windowFor(2), 'live')
+    expect(orinLabel).toMatchObject({ name: 'Speaker 2', displayName: 'Orin Pell', source: 'cluster' })
+
+    // Removing Orin Pell from the active roster clears the binding on the live:<startedAt> session.
+    replaceRosterCandidates(['Nia Quill'])
+    clock = 15_000
+    const afterLeave = await id.labelSessionWindow(liveKey, windowFor(2), 'live')
+    expect(afterLeave?.displayName).not.toBe('Orin Pell')
+
+    // Import sessions never receive screen or roster display names.
+    const imported = await id.labelSessionWindow('import:job-check', windowFor(0), 'import')
+    expect(imported).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
+    expect(imported?.displayName).toBeUndefined()
+  })
+
+  it('attributes 1-on-1 calendar attendee to Speaker 1, stops when Speaker 2 joins, and works while extractor is unavailable', async () => {
+    setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss'] })
+    const id = makeId()
+    const liveKey = 'live:1796050009999'
+    expect(id.createSession(liveKey)).toBe(true)
+
+    const first = await id.labelSessionWindow(liveKey, windowFor(0), 'live')
+    expect(first).toMatchObject({ name: 'Speaker 1', displayName: 'Sera Voss', source: 'cluster' })
+
+    // Safety invariant: the instant a second distinct voice cluster joins, stop assuming 1-on-1.
+    const second = await id.labelSessionWindow(liveKey, windowFor(3), 'live')
+    expect(second).toMatchObject({ name: 'Speaker 2', source: 'cluster' })
+    expect(second?.displayName).toBeUndefined()
+
+    // Fallback when speaker-embedding extractor is unavailable during a 1-on-1 meeting.
+    const noExtractor = createSpeakerId({
+      createExtractor: () => null,
+      storePath: () => join(dir, 'voiceprints-no-ex.json')
+    })
+    expect(noExtractor.createSession('live:1796050010000')).toBe(true)
+    const fallback = await noExtractor.labelSessionWindow('live:1796050010000', windowFor(0), 'live')
+    expect(fallback).toMatchObject({ name: 'Speaker 1', displayName: 'Sera Voss', source: 'cluster' })
+
+    // Without a 1-on-1 attendee, missing extractor still degrades cleanly to null.
+    clearActiveMeetingState()
+    expect(await noExtractor.labelSessionWindow('live:1796050010000', windowFor(0), 'live')).toBeNull()
   })
 })

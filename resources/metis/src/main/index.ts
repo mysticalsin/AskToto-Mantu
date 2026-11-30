@@ -55,7 +55,10 @@ import {
   type MeetingPhaseTransitionDeps
 } from './lifecycle/meeting-phase-wiring'
 import { registerAsrFeedIpc } from './ipc/asr-feed-ipc'
+import { registerMeetingAttendeesIpc } from './ipc/meeting-attendees-ipc'
 import { registerMeetingPhaseIpc } from './ipc/meeting-phase-ipc'
+import { refreshActiveMeetingAttendees } from './features/speaker-attribution/meeting-attendees-context'
+import { ensureSpeakerEmbeddingModel } from './speaker-model-ensure'
 import {
   installAsrVocabularySnapshot,
   noteAsrVocabularyInputsChanged,
@@ -8353,6 +8356,7 @@ function registerIpc(): void {
     onCapturing: (startedAt) => inputSessionAuthority.markMeetingCapturing(startedAt),
     onStartRequested: meetingAutoStart.noteStartRequested
   })
+  registerMeetingAttendeesIpc({ ipcMain, assertMainWindow, requireAuth })
   registerMeetingPhaseIpc({
     ipcMain,
     assertMainWindow,
@@ -8371,7 +8375,12 @@ function registerIpc(): void {
     warmListenPath: () => {
       try {
         noteMeetingListening(true)
-        if (speakerIdProcessingEnabled()) void getSpeakerId().available('live').catch(() => undefined)
+        void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
+        if (speakerIdProcessingEnabled()) {
+          void ensureSpeakerEmbeddingModel()
+            .then(() => getSpeakerId().available('live'))
+            .catch(() => undefined)
+        }
       } catch {
         /* Listen stays up when speaker warmup cannot start */
       }

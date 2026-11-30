@@ -3,7 +3,14 @@
  * Teams is implemented. Zoom, Meet, and Webex keep a slot and do not guess.
  */
 export { isTeamsSpeakingPixel } from './color'
-export { meetingAdapter, screenSpeakerGate, type GateInput, type GateReason, type MeetingAppId } from './gate'
+export {
+  isActiveMeetingWindow,
+  meetingAdapter,
+  screenSpeakerGate,
+  type GateInput,
+  type GateReason,
+  type MeetingAppId
+} from './gate'
 export { listIconBox, tilesFromLabels, type OcrLine, type TileBox } from './tiles'
 export { scoreSpeakingTiles, SPEAKING_SCORE_ON, type NameScore, type PixelOrder, type ScoreFrame } from './scores'
 export { createScoreTracker, SMOOTH_HITS, SMOOTH_ON, SMOOTH_WINDOW, type ScoreSample, type SpeakerEvent } from './track'

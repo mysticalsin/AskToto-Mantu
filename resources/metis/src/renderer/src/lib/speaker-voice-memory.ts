@@ -13,6 +13,36 @@ const map = new Map<string, string>()
 const userLocked = new Set<string>()
 const faceOf = new Map<string, string>()
 const ownerOf = new Map<string, string>()
+let liveMeetingAttendees: string[] = []
+
+export function setLiveMeetingAttendees(names: readonly string[]): void {
+  const next: string[] = []
+  const seen = new Set<string>()
+  for (const raw of names) {
+    const trimmed = typeof raw === 'string' ? raw.trim() : ''
+    if (!trimmed || isAnonymousSpeakerName(trimmed)) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    next.push(trimmed)
+  }
+  liveMeetingAttendees = next
+}
+
+export function getLiveMeetingAttendees(): readonly string[] {
+  return liveMeetingAttendees
+}
+
+export function getUserLockedVoices(): ReadonlySet<string> {
+  return userLocked
+}
+
+function notifyMainSpeakerCorrection(cluster: string, name: string): void {
+  if (typeof window === 'undefined') return
+  const fn = (window as unknown as { toto?: { correctSpeakerName?: (c: string, n: string) => Promise<boolean> } }).toto
+    ?.correctSpeakerName
+  if (typeof fn === 'function') void fn(cluster, name).catch(() => undefined)
+}
 
 export function bindVoiceRewrite(apply: Rewrite): void {
   rewrite = apply
@@ -156,6 +186,7 @@ export function requestSpeakerCorrection(fromLabel: string, name: string): boole
     map.set(root, to)
     userLocked.add(root)
     rewrite(root, to, true)
+    if (isSessionSpeakerLabel(root)) notifyMainSpeakerCorrection(root, to)
   }
   return true
 }

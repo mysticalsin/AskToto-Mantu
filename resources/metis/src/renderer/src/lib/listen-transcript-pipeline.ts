@@ -28,7 +28,15 @@ import {
   textAfterBoundary,
   themEchoIsLive
 } from '@shared/transcript-quality'
-import { bindVoiceRewrite, mappedVoice, rememberVoice, resetVoiceMemory } from './speaker-voice-memory'
+import { resolveLiveSpokenAttendeeBindings } from '@shared/live-speaker-clues'
+import {
+  bindVoiceRewrite,
+  getLiveMeetingAttendees,
+  getUserLockedVoices,
+  mappedVoice,
+  rememberVoice,
+  resetVoiceMemory
+} from './speaker-voice-memory'
 
 /** Next line identity. A repeated millisecond stays unique and strictly after `last`. */
 export function nextLineTimestamp(now: number, last: number): number {
@@ -81,6 +89,21 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
       setLines(nextLines)
     }
   })
+  const applySpokenAttendeeClues = (): void => {
+    const attendees = getLiveMeetingAttendees()
+    if (attendees.length === 0 || durable.length < 2) return
+    const bindings = resolveLiveSpokenAttendeeBindings(durable, attendees, getUserLockedVoices())
+    if (bindings.size === 0) return
+    const correctFn =
+      typeof window !== 'undefined'
+        ? (window as unknown as { toto?: { correctSpeakerName?: (c: string, n: string) => Promise<boolean> } }).toto
+            ?.correctSpeakerName
+        : undefined
+    for (const [cluster, attendeeName] of bindings) {
+      rememberVoice(cluster, attendeeName)
+      if (typeof correctFn === 'function') void correctFn(cluster, attendeeName).catch(() => undefined)
+    }
+  }
   const rememberFinal = (line: TranscriptLine, replacedT: number | undefined): void => {
     const kept = replacedT !== undefined ? durable.filter((item) => item.t !== replacedT) : durable
     durable = [...kept, line]
@@ -168,6 +191,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     if (!next) return
     linesRef.current = next
     setLines(next)
+    applySpokenAttendeeClues()
   }
   // Operator echo through loopback: drop the line here and in main's ledger.
   const dropCommittedLine = (t: number): void => {
@@ -282,6 +306,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     journalCommittedLine(sessionStartedAtRef.current, line)
     // Coalesced 'them' turn: consume any classified trigger, but the answer card is questions-only.
     if (provisional) return line.t
+    applySpokenAttendeeClues()
     if (line.speaker === 'them') {
       themRunRef.current = themRunRef.current ? `${themRunRef.current} ${line.text}` : line.text
       if (themRunRef.current.length > 600) themRunRef.current = themRunRef.current.slice(-600) // bound memory
