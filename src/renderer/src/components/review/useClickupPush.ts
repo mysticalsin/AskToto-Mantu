@@ -9,6 +9,7 @@ import {
   type CrmPushPhase
 } from '../../lib/review-push-memory'
 import { PUSH_FAILED_COPY } from './review-confirmations'
+import { meetingFileId, meetingSendAgreed, requestMeetingSendCard } from '../../lib/meeting-send-consent'
 
 /**
  * MQA-092 / Q07 — a ClickUp push that landed before the meeting had a file yet. Same one-slot design and guard as
@@ -34,11 +35,12 @@ const baseName = (path: string): string => path.split(/[/\\]/).pop() || path
 export function useClickupPush(args: {
   clickupConn: McpConnection | undefined
   savedPath: string | null | undefined
+  startedAt?: number | null
   confidentialFlag: boolean
   payload: CrmPayload
   clickupPushedKey: string | undefined
 }) {
-  const { clickupConn, savedPath, confidentialFlag, payload, clickupPushedKey } = args
+  const { clickupConn, savedPath, startedAt, confidentialFlag, payload, clickupPushedKey } = args
   const [resolvedDest, setResolvedDest] = useState('')
   const [resolving, setResolving] = useState(false)
   const discoveringRef = useRef(false)
@@ -99,9 +101,14 @@ export function useClickupPush(args: {
       setState({ phase: 'error', error: 'ClickUp could not name the destination.' })
       return
     }
-    // The payload that was actually sent: the recap can move on while the call is in flight.
     const sent = payload
     const file = savedPath
+    const meetingId = meetingFileId(file, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setState({ phase: 'error', error: 'Agree to send this meeting first.' })
+      return
+    }
     setState({ phase: 'sending', error: null })
     let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
     try {
@@ -109,6 +116,7 @@ export function useClickupPush(args: {
         connectionId: 'clickup',
         toolName: 'clickup_create_task',
         args: { name: sent.title, title: sent.title, description: sent.summary, confidential: confidentialFlag },
+        meetingId,
         ...(file ? { meetingFile: baseName(file) } : {})
       })
     } catch {

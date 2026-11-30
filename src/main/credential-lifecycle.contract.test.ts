@@ -6,6 +6,7 @@ import { readModuleSource } from '../test-helpers/module-source'
 import { isProfileRecoveryFileName } from './profile-recovery-files'
 
 const index = readModuleSource(__dirname, './index').text
+const publicSettings = readModuleSource(__dirname, './public-settings').text
 
 /** The body of `function name(...) {...}` or an `ipcMain.handle(IPC.x, ...)` block, up to the next top-level marker. */
 function sliceFrom(source: string, marker: string, length = 3500): string {
@@ -16,7 +17,7 @@ function sliceFrom(source: string, marker: string, length = 3500): string {
 
 describe('G20: main wires the credential lifecycle at the real boundaries', () => {
   it('builds renderer-facing settings through the inventory redaction, not a hand-kept list', () => {
-    const body = sliceFrom(index, 'function publicSettings(): PublicSettings {', 9000)
+    const body = sliceFrom(publicSettings, 'export function buildPublicSettings', 9000)
     expect(body).toMatch(/\.\.\.redactCredentialSettings\(s\)/)
     expect(body).not.toMatch(/operatorLicenseToken: ''/)
     expect(body).not.toMatch(/operatorIngestSecret: ''/)

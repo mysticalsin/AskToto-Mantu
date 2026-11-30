@@ -25,6 +25,17 @@ on:
       - 'operator/**'
       - 'cloudflare-proxy/**'
       - 'meeting-bot/**'
+      # Meeting YAML durability is asserted by the quality suite. A change that only
+      # touches these files would otherwise never start the required checks.
+      - 'src/main/features/meetings/meeting-save-document.ts'
+      - 'src/main/features/meetings/meeting-save-document.yamlsafe.test.ts'
+      - 'src/main/whisper-import.ts'
+      - 'src/main/meeting-language-switch.test.ts'
+      - 'src/main/apple-speech-language.ts'
+      - 'src/main/meeting-send-consent.ts'
+      - 'src/shared/meeting-language-adaptation.ts'
+      - 'src/renderer/src/lib/listen.ts'
+      - 'src/renderer/src/lib/listen-language-probe.ts'
   workflow_dispatch:
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the

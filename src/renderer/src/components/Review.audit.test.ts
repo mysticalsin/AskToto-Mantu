@@ -169,14 +169,17 @@ describe('Review.tsx — next steps and cold-call coaching cannot strand or dupl
   // MQA-142: the parsed action items were cached until the meeting changed, so editing the recap left the
   // panel pushing the user's OLD wording.
   it('MQA-142: the next-steps cache is keyed to the recap text it was parsed from', () => {
-    expect(src).toMatch(/setNextStepsSource\(source\)/)
-    const open = src.indexOf('const openNextSteps = async')
-    const openBody = src.slice(open, open + 500)
-    expect(openBody).toMatch(/nextStepsData && nextStepsSource === recapText/)
+    const loader = readModuleSource(__dirname, './review/next-step-copy').text
+    expect(loader).toMatch(/setNextStepsSource\(source\)/)
+    const open = loader.indexOf('const openNextSteps = async')
+    const openBody = loader.slice(open, open + 500)
+    expect(openBody).toMatch(/nextStepsData && input\.nextStepsSource === input\.recapText/)
     // An edit under an already-open panel re-reads rather than serving stale items.
-    expect(src).toMatch(/nextStepsSource !== null && nextStepsSource !== recapText\) void loadNextSteps\(\)/)
+    expect(loader).toMatch(
+      /input\.nextStepsSource !== null && input\.nextStepsSource !== input\.recapText\) void loadNextSteps\(\)/
+    )
     // ...but never mid-stream, which would be a fetch storm on non-final text.
-    expect(src).toMatch(/nextStepsLoading \|\| recap\?\.streaming\) return/)
+    expect(loader).toMatch(/nextStepsLoading \|\| input\.streaming\) return/)
   })
 })
 
@@ -273,7 +276,7 @@ describe('the deferred CRM marker — a push that beat its own autosave (MQA-092
 
 describe('Review.tsx — ClickUp create-task destination (CLICKUP-PUSH.md)', () => {
   // The ClickUp panel lives in its own hook and section (Q07 extraction), so the contract spans all three modules.
-  const src = ['./Review', './review/useClickupPush', './review/ReviewClickupSection']
+  const src = ['./Review', './review/useClickupPush', './review/ReviewClickupSection', './review/next-step-copy']
     .map((specifier) => readModuleSource(__dirname, specifier).text)
     .join('\n')
 
@@ -292,7 +295,7 @@ describe('Review.tsx — ClickUp create-task destination (CLICKUP-PUSH.md)', () 
 
   it('names an already-connected dest on Push click, never a mount effect', () => {
     expect(src).toMatch(/mcpClickupDiscoverDestination/)
-    expect(src).toMatch(/void ensureClickupDest\(\)/)
+    expect(src).toMatch(/const openNextSteps = async[\s\S]*?ensureClickupDest\(\)/)
     const effects = src.match(/useEffect\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\)/g) ?? []
     expect(effects.length).toBeGreaterThan(0)
     for (const block of effects) {

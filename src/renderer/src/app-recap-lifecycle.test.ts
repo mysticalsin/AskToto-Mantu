@@ -321,6 +321,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     ...ui,
     mode: 'meeting',
     modesUsedFor: () => ['meeting'],
+    noteSavedMeetingSend: vi.fn(),
     savedPath: null,
     saveAttempts: 0,
     ask: {

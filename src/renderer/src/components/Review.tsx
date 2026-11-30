@@ -1,30 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import {
-  Copy,
-  Check,
-  ListTree,
-  FolderOpen,
-  RotateCcw,
-  Save,
-  Play,
-  Download,
-  Clock,
-  Mail,
-  Send,
-  AlertCircle,
-  ArrowLeft,
-  Pencil,
-  X,
-  Sparkles,
-  Trash2,
-  Lock,
-  PhoneCall
-} from 'lucide-react'
+import * as reviewIcon from './review/review-icons'
 import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
+import { meetingFileId, meetingSendAgreed, requestMeetingSendCard } from '../lib/meeting-send-consent'
 import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
+import { nextStepDescription as describeNextStep, useNextStepLoader } from './review/next-step-copy'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { talkStats } from '@shared/talkstats'
@@ -93,18 +75,8 @@ export {
 } from './review/review-recap'
 export type { EditedRecap } from './review/review-recap'
 
-/**
- * MQA-092 — a push that landed before the meeting had a file yet.
- *
- * The push panel needs only `recapText`, not a saved path, and a LIVE meeting's `savedPath` stays null
- * until autosave lands — which can be deferred behind up to 5 retries with backoff. A push in that
- * window has nothing to stamp the marker onto, so without this it is remembered for the session and
- * forgotten at quit: the one case where the durable half would silently not apply.
- *
- * One slot, because only the live meeting can have a null savedPath and there is only ever one of those.
- * The flush below is guarded on the fingerprint matching the CURRENT payload, which makes writing it to
- * the wrong file impossible by construction: navigate to a different meeting and its payload hashes
- * differently, so nothing is written.
+/** MQA-092: a push before the file exists. Live savedPath can still be null while autosave retries, so
+ * the marker lives in one slot and flushes only when the fingerprint still matches this payload.
  */
 let pendingCrmMarker: string | null = null
 
@@ -513,8 +485,13 @@ export const Review = memo(function Review({
   const [followupCopied, flashFollowupCopied] = useFlash(1500)
   const [outlookDraftLocalError, setOutlookDraftLocalError] = useState<string | null>(null)
   const outlookDraftIntentSnapshot = useMemo(
-    () => outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: followupText }),
-    [outlookDraftMeeting, outlookDraftSubject, followupText]
+    () =>
+      outlookDraftIntent(outlookDraftMeeting, {
+        subject: outlookDraftSubject,
+        body: followupText,
+        meetingId: meetingFileId(savedPath, startedAt)
+      }),
+    [outlookDraftMeeting, outlookDraftSubject, followupText, savedPath, startedAt]
   )
   const outlookDraftSession = useSyncExternalStore(
     (listener) => outlookDraftLifecycle.subscribe(outlookDraftIntentSnapshot, listener),
@@ -605,6 +582,12 @@ export const Review = memo(function Review({
       setPushState({ phase: 'error', error: 'This meeting is marked confidential. CRM push is blocked.' })
       return
     }
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setPushState({ phase: 'error', error: 'Agree to send this meeting first.' })
+      return
+    }
     // Remember the payload that was actually sent — recapText can move on (an edit, a regeneration) while
     // the call is in flight, and the CRM holds what left here, not what the screen shows when it lands.
     const payload = crmPayload
@@ -616,6 +599,7 @@ export const Review = memo(function Review({
         connectionId: 'bidstack',
         toolName: pushTool,
         args: { ...payload, confidential: confidentialFlag },
+        meetingId,
         ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
       })
     } catch {
@@ -648,6 +632,7 @@ export const Review = memo(function Review({
   const clickup = useClickupPush({
     clickupConn,
     savedPath,
+    startedAt,
     confidentialFlag,
     payload: crmPayload,
     clickupPushedKey
@@ -684,54 +669,26 @@ export const Review = memo(function Review({
     setStepStatus({})
   }, [savedPath])
 
-  const loadNextSteps = async (): Promise<void> => {
-    setNextStepsLoading(true)
-    setNextStepsFetchError(null)
-    try {
-      const source = recapText
-      const r = await window.toto.exportRecapJson(source)
-      setNextStepsData(r.actionItems)
-      setNextStepsSource(source) // remember WHICH recap these items came from (see the effect below)
-      setItemChecked(Object.fromEntries(r.actionItems.map((_, i) => [i, true])))
-      setItemTitle(Object.fromEntries(r.actionItems.map((it, i) => [i, it.text])))
-      setStepStatus({}) // different items — a previous run's per-item sent/error marks no longer apply
-    } catch (e) {
-      setNextStepsFetchError(e instanceof Error ? e.message : 'Could not read action items from this recap.')
-    } finally {
-      setNextStepsLoading(false)
-    }
-  }
+  const { loadNextSteps, openNextSteps } = useNextStepLoader({
+    recapText,
+    streaming: !!recap?.streaming,
+    nextStepsOpen,
+    nextStepsLoading,
+    nextStepsData,
+    nextStepsSource,
+    ensureClickupDest,
+    setNextStepsOpen,
+    setNextStepsLoading,
+    setNextStepsFetchError,
+    setNextStepsData,
+    setNextStepsSource,
+    setItemChecked,
+    setItemTitle,
+    setStepStatus
+  })
 
-  const openNextSteps = async (): Promise<void> => {
-    setNextStepsOpen(true)
-    void ensureClickupDest()
-    // Lazy-fetch, and re-fetch when the recap has changed since the cache was built — mirrors the CRM
-    // panel's cost discipline without letting it serve items that no longer match what the user sees.
-    if (nextStepsLoading || (nextStepsData && nextStepsSource === recapText)) return
-    await loadNextSteps()
-  }
-
-  // The recap changed UNDER an already-open panel (the user edited it, or regenerated it). The cached
-  // action items describe text that no longer exists, so pushing them would send the user's OLD wording
-  // to their tracker. Re-read instead. Skipped mid-stream: a regenerating recap changes on every delta,
-  // and re-parsing each one would be a fetch storm for text that is not final yet.
-  useEffect(() => {
-    if (!nextStepsOpen || nextStepsLoading || recap?.streaming) return
-    if (nextStepsSource !== null && nextStepsSource !== recapText) void loadNextSteps()
-    // loadNextSteps is re-created every render; the guard above is what makes this converge.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recapText, nextStepsOpen, nextStepsLoading, nextStepsSource, recap?.streaming])
-
-  const nextStepDescription = (item: RecapExport['actionItems'][number]): string => {
-    const lines = [
-      item.text,
-      '',
-      `From meeting: ${meetingMeta?.title || 'Untitled meeting'} (${meetingMeta?.date || new Date(startedAt ?? Date.now()).toISOString()})`
-    ]
-    if (item.owner) lines.push(`Owner: ${item.owner}`)
-    if (item.dueDateText) lines.push(`Mentioned due: ${item.dueDateText}`)
-    return lines.join('\n')
-  }
+  const nextStepDescription = (item: RecapExport['actionItems'][number]): string =>
+    describeNextStep(item, meetingMeta, startedAt)
 
   const nextStepArgs = (item: RecapExport['actionItems'][number], i: number, connId: string): NextStepArgs => {
     const title = (itemTitle[i] ?? item.text).trim().slice(0, 300) || item.text.slice(0, 300)
@@ -767,6 +724,12 @@ export const Review = memo(function Review({
       setNextStepsFetchError('This meeting is marked confidential. Task push is blocked.')
       return
     }
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setNextStepsFetchError('Agree to send this meeting first.')
+      return
+    }
     const items = nextStepsData.map((it, i) => ({ item: it, i })).filter(({ i }) => itemChecked[i])
     const conns = taskConnections.filter((c) => connChecked[c.id] ?? true)
     for (const { item, i } of items) {
@@ -783,6 +746,7 @@ export const Review = memo(function Review({
             connectionId: conn.id,
             toolName: tool,
             args: { ...args, confidential: confidentialFlag },
+            meetingId,
             ...(savedPath ? { meetingFile: savedPath.split(/[/\\]/).pop() || savedPath } : {})
           })
         } catch {
@@ -824,9 +788,15 @@ export const Review = memo(function Review({
   // attachments are a separate, later phase gated on Microsoft Graph scope consent.
   const openFollowupInMail = (): void => {
     setMailError(null)
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setMailError('Agree to send this meeting first.')
+      return
+    }
     const subject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
     window.toto
-      .openMailDraft({ subject, body: followupText })
+      .openMailDraft({ subject, body: followupText, meetingId })
       .catch((e) => setMailError(`Couldn't open your mail app: ${e instanceof Error ? e.message : String(e)}`))
   }
 
@@ -853,6 +823,12 @@ export const Review = memo(function Review({
 
   const createOutlookDraft = async (): Promise<void> => {
     if (!followupText.trim()) return
+    const meetingId = meetingFileId(savedPath, startedAt)
+    if (!meetingSendAgreed(meetingId)) {
+      requestMeetingSendCard(meetingId)
+      setOutlookDraftLocalError('Agree to send this meeting first.')
+      return
+    }
     if (!outlook?.signedIn || !outlook.canDraft) {
       setOutlookDraftLocalError(
         outlook?.signedIn
@@ -919,7 +895,7 @@ export const Review = memo(function Review({
           {onResume && (
             <span data-metis-meeting-start>
               <Chip
-                icon={Play}
+                icon={reviewIcon.Play}
                 onClick={() => {
                   void (async () => {
                     if (await guardRecapEditNavigation()) onResume()
@@ -934,18 +910,22 @@ export const Review = memo(function Review({
           {onSave && (
             // A missing recap must not block saving captured speech: keyless, cancelled-before-token and
             // hollow-summary sessions still have an ASR transcript worth keeping.
-            <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
+            <TextButton
+              icon={reviewIcon.Save}
+              onClick={onSave}
+              disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}
+            >
               Save
             </TextButton>
           )}
           {onDiscard && (
-            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
+            <TextButton icon={reviewIcon.Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
               Disregard
             </TextButton>
           )}
           {onDone && (
             <Chip
-              icon={isPastMeeting ? ArrowLeft : RotateCcw}
+              icon={isPastMeeting ? reviewIcon.ArrowLeft : reviewIcon.RotateCcw}
               onClick={() => {
                 void (async () => {
                   if (await guardRecapEditNavigation()) onDone()
@@ -976,7 +956,7 @@ export const Review = memo(function Review({
           onClick={onOpenFolder}
           className="no-drag focus-ring flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-3 py-2 text-left text-[12px] hover:bg-[var(--color-success)]/16"
         >
-          <FolderOpen size={14} className="text-[var(--color-success)]" />
+          <reviewIcon.FolderOpen size={14} className="text-[var(--color-success)]" />
           <span className="flex-1 text-[color:var(--color-ink-2)]">
             Saved to your meetings folder for Dust follow-up.
           </span>
@@ -1002,7 +982,7 @@ export const Review = memo(function Review({
                 : 'border-[var(--color-hair-soft)] bg-white/[0.02] hover:bg-white/[0.05]'
             ].join(' ')}
           >
-            <Lock
+            <reviewIcon.Lock
               size={13}
               className={confidentialFlag ? 'text-[var(--color-danger)]' : 'text-[color:var(--color-ink-3)]'}
             />
@@ -1025,7 +1005,7 @@ export const Review = memo(function Review({
               role="alert"
               className="flex items-start gap-1.5 px-1 text-[11px] text-[var(--color-danger)]"
             >
-              <AlertCircle size={13} className="mt-px shrink-0" />
+              <reviewIcon.AlertCircle size={13} className="mt-px shrink-0" />
               <span className="flex-1">{confidentialError.message}</span>
               <TextButton onClick={() => void changeConfidential(confidentialError.target)} disabled={confidentialBusy}>
                 Try Again
@@ -1047,17 +1027,17 @@ export const Review = memo(function Review({
       <section ref={summaryRef} tabIndex={-1} aria-live="polite" aria-atomic="false">
         <div className="mb-1.5 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            <ListTree size={12} /> Summary
+            <reviewIcon.ListTree size={12} /> Summary
           </div>
           {editingRecap ? (
             // Edit mode toolbar: Save / Cancel. Replaces Copy/Export, which don't apply mid-edit.
             <div className="flex items-center gap-1">
               <Chip onClick={() => void saveRecap()} variant="accent" disabled={recapSaving}>
-                {recapSaving ? <InlineOrb kind="writing" /> : <Check size={13} />}
+                {recapSaving ? <InlineOrb kind="writing" /> : <reviewIcon.Check size={13} />}
                 {recapSaving ? 'Saving' : 'Save'}
               </Chip>
               <TextButton onClick={cancelEditRecap} disabled={recapSaving}>
-                <X size={11} /> Cancel
+                <reviewIcon.X size={11} /> Cancel
               </TextButton>
             </div>
           ) : (
@@ -1068,7 +1048,11 @@ export const Review = memo(function Review({
                   click can't self-cancel the in-flight generation. */}
               {isPastMeeting && !recapText && !recap?.error && onGenerateRecap && (
                 <Chip onClick={onGenerateRecap} variant="accent" disabled={recap?.streaming}>
-                  {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
+                  {recap?.streaming ? (
+                    <AgentStatus kind="writing" size="inline" caption />
+                  ) : (
+                    <reviewIcon.Sparkles size={13} />
+                  )}
                   {recap?.streaming ? null : 'Generate recap'}
                 </Chip>
               )}
@@ -1077,14 +1061,18 @@ export const Review = memo(function Review({
                   one can still be annotated. */}
               {isPastMeeting && !recap?.error && (
                 <TextButton onClick={startEditRecap} title="Edit these notes">
-                  <Pencil size={11} /> Edit
+                  <reviewIcon.Pencil size={11} /> Edit
                 </TextButton>
               )}
               {recapText && !recap?.error && (
                 <>
                   {/* Accent-filled so the primary "copy the recap" action is unmissable on the review screen. */}
                   <Chip onClick={copyNotes} variant="accent">
-                    {notesCopied ? <Check size={13} className="text-white" /> : <Copy size={13} />}
+                    {notesCopied ? (
+                      <reviewIcon.Check size={13} className="text-white" />
+                    ) : (
+                      <reviewIcon.Copy size={13} />
+                    )}
                     {notesCopied ? 'Copied' : 'Copy Summary'}
                   </Chip>
                   {/* Regenerate — re-run the recap from the same transcript when the generated summary is wrong
@@ -1104,7 +1092,7 @@ export const Review = memo(function Review({
                       disabled={recap?.streaming}
                       title="Regenerate this summary from the transcript"
                     >
-                      {recap?.streaming ? <InlineOrb kind="writing" /> : <RotateCcw size={11} />}
+                      {recap?.streaming ? <InlineOrb kind="writing" /> : <reviewIcon.RotateCcw size={11} />}
                       {recap?.streaming
                         ? 'Regenerating'
                         : recapStatus === 'incomplete'
@@ -1116,7 +1104,11 @@ export const Review = memo(function Review({
                     onClick={exportJson}
                     title="Copy structured JSON (decisions + action items) for Jira/Asana/Notion"
                   >
-                    {jsonCopied ? <Check size={11} className="text-[var(--color-success)]" /> : <Download size={11} />}
+                    {jsonCopied ? (
+                      <reviewIcon.Check size={11} className="text-[var(--color-success)]" />
+                    ) : (
+                      <reviewIcon.Download size={11} />
+                    )}
                     {jsonCopied ? 'Copied' : 'Export JSON'}
                   </TextButton>
                   <RecapPdfExportButton markdown={recapText} title={meetingMeta?.title} />
@@ -1177,7 +1169,7 @@ export const Review = memo(function Review({
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
                 <TextButton
-                  icon={RotateCcw}
+                  icon={reviewIcon.RotateCcw}
                   onClick={() => {
                     summaryRef.current?.focus()
                     onRetryRecap?.()
@@ -1199,7 +1191,7 @@ export const Review = memo(function Review({
             <div className="text-[13px] text-[color:var(--color-ink-2)]">No summary text was generated.</div>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onRetryRecap}>
+                <TextButton icon={reviewIcon.RotateCcw} onClick={onRetryRecap}>
                   Retry summary
                 </TextButton>
               </div>
@@ -1238,10 +1230,10 @@ export const Review = memo(function Review({
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-              <PhoneCall size={12} /> Cold call coaching
+              <reviewIcon.PhoneCall size={12} /> Cold call coaching
             </div>
             {coldCall.coaching?.error && coldCall.onRetryCoaching && (
-              <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
+              <TextButton icon={reviewIcon.RotateCcw} onClick={coldCall.onRetryCoaching}>
                 Retry
               </TextButton>
             )}
@@ -1256,7 +1248,7 @@ export const Review = memo(function Review({
                   {coldCall.booking?.error ? (
                     <div className="flex items-center gap-1.5">
                       <div className="text-[12px] text-[var(--color-danger)]">{coldCall.booking.error}</div>
-                      <TextButton icon={RotateCcw} onClick={coldCall.onBookMeetings}>
+                      <TextButton icon={reviewIcon.RotateCcw} onClick={coldCall.onBookMeetings}>
                         Retry
                       </TextButton>
                     </div>
@@ -1269,7 +1261,7 @@ export const Review = memo(function Review({
                       )}
                       {!coldCall.booking.streaming && (
                         <div className="flex items-center gap-1.5">
-                          <TextButton icon={RotateCcw} onClick={coldCall.onBookMeetings}>
+                          <TextButton icon={reviewIcon.RotateCcw} onClick={coldCall.onBookMeetings}>
                             Redo
                           </TextButton>
                         </div>
@@ -1277,7 +1269,7 @@ export const Review = memo(function Review({
                     </div>
                   ) : (
                     <Chip onClick={coldCall.onBookMeetings} variant="accent">
-                      <Send size={13} /> Book meetings
+                      <reviewIcon.Send size={13} /> Book meetings
                     </Chip>
                   )}
                 </div>
@@ -1295,7 +1287,7 @@ export const Review = memo(function Review({
                 No coaching notes yet. Nothing was transcribed from this call.
               </span>
               {coldCall.onRetryCoaching && (
-                <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
+                <TextButton icon={reviewIcon.RotateCcw} onClick={coldCall.onRetryCoaching}>
                   Generate
                 </TextButton>
               )}
@@ -1308,7 +1300,7 @@ export const Review = memo(function Review({
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-              <Mail size={12} /> Follow-up
+              <reviewIcon.Mail size={12} /> Follow-up
             </div>
             {!followupDraft && (
               <div className="flex items-center gap-2">
@@ -1324,7 +1316,7 @@ export const Review = memo(function Review({
                   </label>
                 )}
                 <Chip onClick={onGenerateFollowup} variant="accent">
-                  <Mail size={13} /> Email recap
+                  <reviewIcon.Mail size={13} /> Email recap
                 </Chip>
               </div>
             )}
@@ -1333,7 +1325,7 @@ export const Review = memo(function Review({
             <div className="flex flex-col gap-2">
               <div className="text-[13px] text-[var(--color-danger)]">{followupDraft.error}</div>
               <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onGenerateFollowup}>
+                <TextButton icon={reviewIcon.RotateCcw} onClick={onGenerateFollowup}>
                   Retry
                 </TextButton>
               </div>
@@ -1359,11 +1351,15 @@ export const Review = memo(function Review({
               />
               <div className="flex items-center gap-1.5">
                 <TextButton onClick={copyFollowup}>
-                  {followupCopied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
+                  {followupCopied ? (
+                    <reviewIcon.Check size={11} className="text-[var(--color-success)]" />
+                  ) : (
+                    <reviewIcon.Copy size={11} />
+                  )}
                   {followupCopied ? 'Copied' : 'Copy'}
                 </TextButton>
                 <TextButton onClick={openFollowupInMail} disabled={!followupText}>
-                  <Mail size={11} /> Open in Mail
+                  <reviewIcon.Mail size={11} /> Open in Mail
                 </TextButton>
                 {outlook?.signedIn && outlook.canDraft ? (
                   <TextButton
@@ -1372,7 +1368,7 @@ export const Review = memo(function Review({
                       !followupText || outlookDraftSession.phase === 'saving' || outlookDraftSession.phase === 'saved'
                     }
                   >
-                    <Mail size={11} />{' '}
+                    <reviewIcon.Mail size={11} />{' '}
                     {outlookDraftSession.phase === 'saved'
                       ? 'Draft created'
                       : outlookDraftSession.phase === 'saving'
@@ -1385,10 +1381,10 @@ export const Review = memo(function Review({
                       setOutlookDraftLocalError('Connect Outlook in Settings → Calendar. Métis will not send mail.')
                     }
                   >
-                    <Mail size={11} /> Connect Outlook
+                    <reviewIcon.Mail size={11} /> Connect Outlook
                   </TextButton>
                 )}
-                <TextButton icon={RotateCcw} onClick={onGenerateFollowup}>
+                <TextButton icon={reviewIcon.RotateCcw} onClick={onGenerateFollowup}>
                   Regenerate
                 </TextButton>
               </div>
@@ -1408,11 +1404,11 @@ export const Review = memo(function Review({
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-              <Send size={12} /> CRM
+              <reviewIcon.Send size={12} /> CRM
             </div>
             {bidstackConnected && !pushOpen && !crmPushed && !confidentialFlag && (
               <Chip onClick={() => setPushOpen(true)} variant="accent">
-                <Send size={13} /> Push to CRM
+                <reviewIcon.Send size={13} /> Push to CRM
               </Chip>
             )}
             {confidentialFlag && bidstackConnected && (
@@ -1426,7 +1422,7 @@ export const Review = memo(function Review({
             </div>
           ) : crmPushed ? (
             <div className="flex items-center gap-1.5 text-[13px] text-[var(--color-success)]">
-              <Check size={13} /> Pushed to Polo Pre-Sales.
+              <reviewIcon.Check size={13} /> Pushed to Polo Pre-Sales.
             </div>
           ) : pushOpen ? (
             <div className="flex flex-col gap-2">
@@ -1476,7 +1472,7 @@ export const Review = memo(function Review({
 
               {pushState.phase === 'error' && pushState.error && (
                 <div className="flex items-start gap-1.5 text-[11px] text-[var(--color-danger)]">
-                  <AlertCircle size={13} className="mt-px shrink-0" />
+                  <reviewIcon.AlertCircle size={13} className="mt-px shrink-0" />
                   <span>{pushState.error}</span>
                 </div>
               )}
@@ -1488,7 +1484,7 @@ export const Review = memo(function Review({
                     Cancel plus the "reported no tools" note, so the button is never a silent no-op. */}
                 {pushTool && (
                   <Chip onClick={() => void sendToCrm()} variant="accent" disabled={pushState.phase === 'sending'}>
-                    {pushState.phase === 'sending' ? <InlineOrb kind="connecting" /> : <Send size={13} />}
+                    {pushState.phase === 'sending' ? <InlineOrb kind="connecting" /> : <reviewIcon.Send size={13} />}
                     {pushState.phase === 'sending' ? 'Pushing…' : 'Confirm push'}
                   </Chip>
                 )}
@@ -1515,11 +1511,11 @@ export const Review = memo(function Review({
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-              <ListTree size={12} /> Next steps
+              <reviewIcon.ListTree size={12} /> Next steps
             </div>
             {!nextStepsOpen && !confidentialFlag && (
               <Chip onClick={() => void openNextSteps()} variant="accent">
-                <ListTree size={13} /> Book next steps
+                <reviewIcon.ListTree size={13} /> Book next steps
               </Chip>
             )}
             {confidentialFlag && (
@@ -1533,7 +1529,7 @@ export const Review = memo(function Review({
                 <AgentStatus kind="searching" size="inline" caption />
               ) : nextStepsFetchError ? (
                 <div className="flex items-start gap-1.5 text-[11px] text-[var(--color-danger)]">
-                  <AlertCircle size={13} className="mt-px shrink-0" />
+                  <reviewIcon.AlertCircle size={13} className="mt-px shrink-0" />
                   <span>{nextStepsFetchError}</span>
                 </div>
               ) : nextStepsData && nextStepsData.length === 0 ? (
@@ -1654,7 +1650,7 @@ export const Review = memo(function Review({
                                 <span>{conn.label}</span>
                                 {done ? (
                                   <span className="flex items-center gap-1 text-[var(--color-success)]">
-                                    <Check size={11} /> Sent
+                                    <reviewIcon.Check size={11} /> Sent
                                   </span>
                                 ) : status?.phase === 'sending' ? (
                                   <span className="flex items-center gap-1 text-[color:var(--color-ink-3)]">
@@ -1673,7 +1669,7 @@ export const Review = memo(function Review({
                               </div>
                               {status?.phase === 'error' && status.error && (
                                 <div className="mt-1 flex items-start gap-1.5 text-[11px] text-[var(--color-danger)]">
-                                  <AlertCircle size={12} className="mt-px shrink-0" />
+                                  <reviewIcon.AlertCircle size={12} className="mt-px shrink-0" />
                                   <span>{status.error}</span>
                                 </div>
                               )}
@@ -1685,7 +1681,7 @@ export const Review = memo(function Review({
 
                   <div className="flex items-center gap-1.5">
                     <Chip onClick={() => void confirmNextSteps()} variant="accent" disabled={pushingNextSteps}>
-                      {pushingNextSteps ? <InlineOrb kind="connecting" /> : <ListTree size={13} />}
+                      {pushingNextSteps ? <InlineOrb kind="connecting" /> : <reviewIcon.ListTree size={13} />}
                       {pushingNextSteps ? 'Pushing…' : 'Confirm push'}
                     </Chip>
                     <TextButton onClick={() => setNextStepsOpen(false)}>Cancel</TextButton>
@@ -1714,7 +1710,7 @@ export const Review = memo(function Review({
       {recentMeetings.length > 0 && (
         <section className="mt-1">
           <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            <Clock size={11} /> Recent meetings
+            <reviewIcon.Clock size={11} /> Recent meetings
           </div>
           <div className="scroll-thin flex max-h-[220px] flex-col gap-0.5 overflow-y-auto rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
             {groupByDate(recentMeetings).map(([date, items]) => (

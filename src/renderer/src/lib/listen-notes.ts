@@ -68,9 +68,6 @@ export const cloudTrackReconnectingMessage = (side: CaptureSide): string =>
 export const cloudTrackLostMessage = (side: CaptureSide): string =>
   `Cloud transcription for ${sideLabel(side)} stopped. Stop and start listening to reconnect.`
 
-/** A language change while a cloud session is live: the socket is not reopened until the next start. */
-export const CLOUD_LANGUAGE_NEXT_START_MSG = 'The new speech language applies the next time you start listening.'
-
 /** Windows queued while the speech model was still loading and the queue overflowed (not "fell behind"). */
 export const LOADING_DROPPED_MSG = 'The speech model is still loading, so early audio was skipped.'
 

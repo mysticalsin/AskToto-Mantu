@@ -165,6 +165,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['import-job-store.ts::job-${jobId}.hold.json', store('import-jobs')],
   ['import-job-store.ts::job-${jobId}.json', store('import-jobs')],
   ['index.ts::act1-dom.json', store('logs')],
+  ['index.ts::meeting-send-consent.json', store('meeting-send-consent.json')],
   ['index.ts::export-receipts.jsonl', store('export-receipts.jsonl')],
   ['index.ts::settings.json', store('settings.json')],
   ['index.ts::smoke-park-state.json', store('smoke-park-state.json')],

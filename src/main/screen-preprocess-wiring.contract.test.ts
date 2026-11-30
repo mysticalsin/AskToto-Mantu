@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { readModuleSource } from '../test-helpers/module-source'
 
 /**
  * Source-contract tests for how the background screen pre-analysis engine is WIRED (MQA-178, MQA-179).
@@ -82,7 +83,10 @@ describe('MQA-209 — arming at boot must not raise the macOS Screen Recording p
 
 describe('MQA-179 — Settings reads the engine’s own gate, not a second expression', () => {
   it('MQA-179 — backgroundScreenReady is derived from screenPreprocess.canRun()', () => {
-    expect(indexSrc).toContain('backgroundScreenReady: screenPreprocess.canRun()')
+    expect(indexSrc).toContain('screenCanRun: () => screenPreprocess.canRun()')
+    expect(readModuleSource(__dirname, './public-settings').text).toContain(
+      'backgroundScreenReady: deps.screenCanRun()'
+    )
   })
 
   it('MQA-179 — the old settings-only expression is gone (it ignored the macOS OCR engine)', () => {

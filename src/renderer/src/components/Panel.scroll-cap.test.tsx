@@ -22,8 +22,7 @@ import {
  * Same class of bug as MQA-198 (in-bar answer), sibling surface, different reserve.
  */
 
-const read = (...p: string[]): string =>
-  readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
+const read = (...p: string[]): string => readFileSync(join(__dirname, ...p), 'utf8').replace(/\r\n/g, '\n')
 
 function stubAvail(availHeight: number): void {
   vi.stubGlobal('window', { screen: { availHeight } })
@@ -45,9 +44,7 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
   it('MQA-291 — stays under the workArea-48 ceiling main clamps to, on every display size', () => {
     for (const avail of DISPLAYS) {
       const cap = panelMaxHeight(avail)
-      expect(cap + PANEL_CHROME_PX + RESIZE_QUANTIZE_PX).toBeLessThanOrEqual(
-        avail - WINDOW_BOTTOM_RESERVE_PX
-      )
+      expect(cap + PANEL_CHROME_PX + RESIZE_QUANTIZE_PX).toBeLessThanOrEqual(avail - WINDOW_BOTTOM_RESERVE_PX)
     }
   })
 
@@ -102,6 +99,6 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
     expect(panel).toMatch(/data-panel-scroll/)
     // Transcript is intentionally not a nested 300px box — one panel scroll for the whole recap.
     expect(review).toMatch(/No inner scroll/)
-    expect(review).toMatch(/<ListTree[\s\S]*Summary/)
+    expect(review).toMatch(/<(?:reviewIcon\.)?ListTree[\s\S]*Summary/)
   })
 })

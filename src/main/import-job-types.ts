@@ -136,6 +136,9 @@ export interface ImportJobManagerDeps {
   ) => void | Promise<void>
   /** Returns a persisted-meeting recap or undefined when no provider is configured. */
   generateRecap: (job: ImportJob) => Promise<string | undefined>
+  /** When set, brain ingest of this import waits for Agree. Absent in unit tests, which still enqueue. */
+  meetingSendAgreed?: (id: string) => boolean
+  onMeetingSendNeeded?: (id: string) => void
   updateRecap: (file: string, recap: string, recapStatus: 'complete', beforeReplace?: () => void) => Promise<void>
   /** Credit the durable time-saved counters for one summarized meeting (main/store.ts). Optional so the
    *  import-jobs unit tests need not wire it; the live app always provides it. */

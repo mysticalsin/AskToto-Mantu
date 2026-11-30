@@ -700,7 +700,7 @@ const api = {
   // Manual releases-feed check for Settings → About → Updates (works on every build, incl. unsigned mac).
   checkForUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.updateCheck),
 
-  openMailDraft: (input: { subject: string; body: string }): Promise<{ truncated: boolean }> =>
+  openMailDraft: (input: { subject: string; body: string; meetingId?: string }): Promise<{ truncated: boolean }> =>
     ipcRenderer.invoke(IPC.openMailDraft, input),
   recapPdf: (input: { markdown: string; title?: string }): Promise<RecapPdfResult> =>
     ipcRenderer.invoke(IPC.recapPdf, input),
