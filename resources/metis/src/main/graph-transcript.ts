@@ -33,7 +33,7 @@ const CALENDAR_LOOKUP_PAD_MS = 15 * 60_000
 // per-hop bounds would still let a socket that goes dead mid-request (dropping proxy, wifi roam, resume
 // from sleep) hold a user-invoked "backfill speakers" in Review for 4x as long — and unbounded, 4x
 // undici's 300 s default is ~20 minutes of a spinner. 15 s is the house bound for an outbound token/Graph
-// exchange (mcp/clickupOAuth.ts's FETCH_TIMEOUT_MS); overrunning it degrades to the same quiet null as
+// exchange; overrunning it degrades to the same quiet null as
 // every other failure here.
 const CHAIN_TIMEOUT_MS = 15_000
 

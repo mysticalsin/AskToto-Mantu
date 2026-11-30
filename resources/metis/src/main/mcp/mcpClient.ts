@@ -168,7 +168,7 @@ async function resolveAllowed(hostname: string, guard?: AddressGuard): Promise<L
  * forms are handled. A pinned tunnel calls this for an IP-literal host as well, and `lookup` returns the
  * literal unchanged — validateEndpointUrl has already refused a metadata literal before this ever runs.
  */
-function sessionLookup(guard?: AddressGuard): LookupFunction {
+export function sessionLookup(guard?: AddressGuard): LookupFunction {
   const pinned = new Map<string, Promise<LookupAddress[]>>()
   return (hostname, options, callback) => {
     let answer = pinned.get(hostname)
@@ -237,12 +237,7 @@ function classifyError(e: unknown, endpointUrl: string, label: string): string {
   if (blob.includes('invalid url') || blob.includes('failed to parse url')) {
     return `"${endpointUrl}" is not a valid URL.`
   }
-  // Unclassified failure shape — never return stack traces or module paths. ClickUp tool validation
-  // (invalid parameters, missing list_id) must stay ClickUp's own sentence, not "unknown reason".
-  if (label === 'ClickUp') {
-    const trimmed = raw.replace(/\s+/g, ' ').trim().slice(0, 500)
-    if (trimmed && !/node_modules|at Object\.|at async /.test(trimmed)) return trimmed
-  }
+  // Unclassified failure shape — never return the server's own sentence, a stack, or a module path.
   return `${label} connection failed for an unknown reason. Check the endpoint and API key.`
 }
 
@@ -315,7 +310,7 @@ async function withClient<T>(
   // creates a fresh DustAPI per stream.
   const transport = new StreamableHTTPClientTransport(new URL(endpointUrl), {
     requestInit: {
-      headers: options.headers ?? { Authorization: `Bearer ${apiKey}`, ...extraHeaders }
+      headers: options.headers ?? { ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}), ...extraHeaders }
     },
     // Every request on this transport, including the SDK's own event-stream GET (which never sees
     // `requestInit` above), refuses a redirect — forced here, not left to `requestInit`, so it actually
@@ -449,12 +444,13 @@ export async function connectMcp(
   endpointUrl: string,
   apiKey: string,
   extraHeaders: Record<string, string>,
-  label: string
+  label: string,
+  options?: { allowEmptyKey?: boolean }
 ): Promise<McpConnectResult> {
   const url = (endpointUrl || '').trim()
   const key = (apiKey || '').trim()
   if (!url) return { ok: false, error: `Enter the ${label} MCP endpoint URL first.` }
-  if (!key) return { ok: false, error: `Enter the ${label} API key first.` }
+  if (!key && !options?.allowEmptyKey) return { ok: false, error: `Enter the ${label} API key first.` }
   const urlError = validateEndpointUrl(url, label)
   if (urlError) return { ok: false, error: urlError }
 
@@ -484,13 +480,16 @@ export async function pushToMcp(
   extraHeaders: Record<string, string>,
   toolName: string,
   args: Record<string, unknown>,
-  label: string
+  label: string,
+  options?: { allowEmptyKey?: boolean }
 ): Promise<McpPushResult> {
   const url = (endpointUrl || '').trim()
   const key = (apiKey || '').trim()
   const tool = (toolName || '').trim()
   if (!url) return { ok: false, error: `${label} endpoint is not configured. Set it up in Settings first.` }
-  if (!key) return { ok: false, error: `${label} API key is not configured. Set it up in Settings first.` }
+  if (!key && !options?.allowEmptyKey) {
+    return { ok: false, error: `${label} API key is not configured. Set it up in Settings first.` }
+  }
   if (!tool) return { ok: false, error: `No ${label} tool selected to push to.` }
   const urlError = validateEndpointUrl(url, label)
   if (urlError) return { ok: false, error: urlError }

@@ -6,7 +6,17 @@
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 
-const FILES = ['m365-research.json', 'm365-research.json.tmp', 'handoff-nonces.json'] as const
+const FILES = [
+  'm365-research.json',
+  'm365-research.json.tmp',
+  'handoff-nonces.json',
+  'key-mcp-clickup.bin',
+  'key-mcp-clickup-refresh.bin',
+  'key-mcp-clickup-client.bin',
+  'key-mcp-plane.bin',
+  'key-mcp-plane-refresh.bin',
+  'key-mcp-plane-client.bin'
+] as const
 const DIRS = ['routines', 'suggestions'] as const
 
 export async function dropRemovedConnectorStores(root: string): Promise<void> {
