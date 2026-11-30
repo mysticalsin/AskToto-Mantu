@@ -9016,9 +9016,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       installScreenObservationSignals(powerMonitor, screen, screenObservation, mainLog) // lock/sleep/display drop captures
       const bootWork = createBootWork() // M2-0031: non-first-paint work starts after first show, under the pool cap
       bootWorkGate = bootWork
-      // Not deferred: helpers go 'pending' synchronously before IPC and the window; the receipt read finishes long before
-      // boot jobs that start helper consumers (refreshScreenPreprocess) run after first show (MF-100).
-      updater.reconcileAfterUpdate(createReconcileDeps()).catch((e) => mainLog.warn('[updater] reconcile failed', e))
+      // Not deferred: helpers go 'pending' synchronously before IPC and the window; helper consumers await it (MF-100).
+      const updateReconciled = updater
+        .reconcileAfterUpdate(createReconcileDeps())
+        .catch((e) => mainLog.warn('[updater] reconcile failed', e))
       bootWork.run('startVoiceActions', () => voiceActions?.start())
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
       ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json')) // sync: only sets the path
@@ -9468,7 +9469,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // IPC must be live first so the renderer's getSettings() is not blocked waiting on preprocess.
       // Silent on macOS by construction: eligibility now requires the Screen Recording grant to ALREADY exist
       // (screenCaptureGranted above), so this reconcile can never be what raises the TCC prompt (MQA-209).
-      bootWork.run('refreshScreenPreprocess', () => runStep('refreshScreenPreprocess', refreshScreenPreprocess))
+      bootWork.run('refreshScreenPreprocess', () =>
+        updateReconciled.then(() => runStep('refreshScreenPreprocess', refreshScreenPreprocess))
+      )
       // Synchronous OneDrive fs work (mkdir + two writeFileSync on first run) that nothing needs before the first show:
       // saveMeeting/saveNote create the folder themselves on first use.
       bootWork.run('ensureMeetingsFolder', () =>
