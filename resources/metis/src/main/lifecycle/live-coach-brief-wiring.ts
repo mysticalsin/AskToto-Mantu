@@ -4,6 +4,8 @@ import { BrowserWindow, type App } from 'electron'
 import type { AccountEntity } from '@shared/brain'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
+import { readAliasMap } from '../brain/corrections'
+import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetings } from '../brain/publish'
 import {
@@ -13,6 +15,7 @@ import {
   loadPerson,
   readIndexAsync,
   writeAccount,
+  writeDeal,
   writeIndex,
   writePerson
 } from '../brain/store'
@@ -71,7 +74,21 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
     },
     person: loadPerson,
     deal: loadDeal,
-    ownOrg: () => orgOfAddress(authStatus().email)
+    ownOrg: () => orgOfAddress(authStatus().email),
+    ownDomains: () => deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain }),
+    aliasToAccount() {
+      const settings = readableSettings()
+      const out = new Map<string, string>()
+      if (!settings) return out
+      try {
+        for (const [key, entry] of readAliasMap(settings)) {
+          if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
+        }
+      } catch {
+        return out
+      }
+      return out
+    }
   })
   // Once the QA harness has stood in a calendar it is the only one read, so a calendar cached before the seed cannot hide it.
   const calendar = createCounterpartSource({ events: calendarUpcomingForCoach })
@@ -175,6 +192,7 @@ export async function seedBrainIntoProfile(
   return seedBrainFixture(fixture, {
     writeAccount: (slug, account) => writeAccount(settings, slug, account),
     writePerson: (slug, person) => writePerson(settings, slug, person),
+    writeDeal: (slug, deal) => writeDeal(settings, slug, deal),
     writeMeeting: (file, markdown) =>
       writeSaved(join(resolveMeetingsFolder(settings), file), markdown, !!settings.encryptTranscripts),
     readIndex: () => readIndexAsync(settings),

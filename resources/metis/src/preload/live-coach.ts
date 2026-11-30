@@ -14,6 +14,10 @@ import {
   type BriefInProgressReply,
   type BriefResult
 } from '../shared/live-coach/brief'
+import {
+  CoachMeetingContextSchema,
+  type CoachMeetingContext
+} from '../shared/live-coach/meeting-context'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
 import {
   COACH_SOURCES_IPC,
@@ -130,6 +134,12 @@ export function createLiveCoachPreloadApi(
     briefInProgressDetail(meetingKey: string): Promise<BriefInProgressReply>
     /** Main says a brief is ready for the next meeting. Returns the unsubscribe. */
     onBriefDue(listener: (meetingKey: string) => void): () => void
+    /** Account context for the meeting under way. Malformed answers are unavailable. */
+    contextGet(): Promise<CoachMeetingContext>
+    /** Asks main to attach a saved meeting file. A null title uses the account that was pinned or shown. */
+    contextLink(request: { file: string; title: string | null }): Promise<{ ok: boolean }>
+    /** Freezes the account on screen. No payload. A later calendar change does not clear it. */
+    contextPin(): Promise<void>
     /** The connections the person can switch on for the coach. An unreadable reply is an empty list. */
     sourcesList(): Promise<CoachSourceStatus[]>
     /** Tips from the allowed connections for this meeting. An unreadable reply is no tips. */
@@ -270,6 +280,29 @@ export function createLiveCoachPreloadApi(
           return parsed.success ? parsed.data.brief : null
         } catch {
           return null
+        }
+      },
+      async contextGet() {
+        try {
+          const parsed = CoachMeetingContextSchema.safeParse(await ipc.invoke(LIVE_COACH_IPC.contextGet))
+          return parsed.success ? parsed.data : { kind: 'unavailable' as const }
+        } catch {
+          return { kind: 'unavailable' as const }
+        }
+      },
+      async contextLink(request) {
+        try {
+          const answer = (await ipc.invoke(LIVE_COACH_IPC.contextLink, request)) as { ok?: boolean } | undefined
+          return { ok: answer?.ok === true }
+        } catch {
+          return { ok: false }
+        }
+      },
+      async contextPin() {
+        try {
+          await ipc.invoke(LIVE_COACH_IPC.contextPin)
+        } catch {
+          return
         }
       },
       onBriefDue(listener) {

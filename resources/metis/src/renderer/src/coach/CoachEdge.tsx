@@ -21,6 +21,7 @@ import {
   type CoachEdgePhase
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
@@ -291,6 +292,7 @@ export function CoachEdge(): JSX.Element | null {
       view={view}
       coach={coach}
       brief={brief}
+      context={view.context ?? null}
       phase={machine.phase}
       hasUnreadCue={machine.hasUnreadCue}
       rootRef={rootRef}
@@ -357,6 +359,7 @@ export function CoachEdgeSurface({
   view,
   coach,
   brief,
+  context,
   phase,
   hasUnreadCue = false,
   rootRef,
@@ -376,6 +379,7 @@ export function CoachEdgeSurface({
   view: CoachEdgeView
   coach: LiveCoachApi
   brief: CoachBriefApi
+  context?: CoachMeetingContext | null
   phase: CoachEdgePhase
   hasUnreadCue?: boolean
   rootRef?: Ref<HTMLDivElement>
@@ -463,6 +467,7 @@ export function CoachEdgeSurface({
               listening={view.listening}
               stopping={view.stopping}
               minimized={false}
+              context={context}
             />
           </div>
         </div>

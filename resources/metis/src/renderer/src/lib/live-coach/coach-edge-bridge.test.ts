@@ -36,7 +36,20 @@ describe('the overlay side of the edge coach', () => {
       brief: { shown: true }
     })
     expect(structuredClone(v)).toEqual(v)
+    expect(v.context).toBeNull()
     const again = { coach, brief, listening: true, stopping: false, contentProtection: true }
+    const northwind = {
+      kind: 'ready' as const,
+      company: 'Northwind Example',
+      accountId: 'northwind-example',
+      people: [],
+      deals: [],
+      meetings: [],
+      wins: [],
+      news: [],
+      newsGap: 'no-cached-news' as const
+    }
+    expect(coachEdgeView({ ...again, context: northwind }).context).toEqual(northwind)
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'asking' } }).actionNotice).toBe('asking')
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: null } }).actionNotice).toBeNull()
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'nope' as 'failed' } }).actionNotice).toBeNull()

@@ -180,8 +180,10 @@ describe('the production brief', () => {
     const io = mocks.portSpy.mock.calls[0]![0] as Record<string, unknown>
     expect(Object.keys(io).sort()).toEqual([
       'accounts',
+      'aliasToAccount',
       'confidential',
       'deal',
+      'ownDomains',
       'ownOrg',
       'person',
       'recallStatus',
