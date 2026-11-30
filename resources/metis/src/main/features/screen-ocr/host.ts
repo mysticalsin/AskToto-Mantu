@@ -1,11 +1,12 @@
-import { app } from 'electron'
+import { app, nativeImage, type NativeImage } from 'electron'
 import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-summary'
 import { ocrFrames } from '../../infra/process/ocr-frame-parent'
 import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
 import { mainLog } from '../../logger'
 import { macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
-import type { FramePrint } from './frame-fingerprint'
+import { encodeFrameCopies, type FrameImageOps } from './frame-encode'
+import { fingerprintBitmap, type FramePrint } from './frame-fingerprint'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
@@ -115,6 +116,28 @@ function armRelease(): void {
   releaseTimer.unref?.()
 }
 
+const mainNativeOps: FrameImageOps<NativeImage> = {
+  size: (img) => img.getSize(),
+  resize: (img, width, height) => img.resize({ width, height, quality: 'best' }),
+  jpeg: (img, quality) => img.toJPEG(quality),
+  printOf: (img) => {
+    const small = img.resize({ width: 32, height: 32, quality: 'good' })
+    const sz = small.getSize()
+    return sz.width >= 1 && sz.height >= 1 ? fingerprintBitmap(small.toBitmap(), sz.width, sz.height) : null
+  }
+}
+
+function mainFingerprintBase64(image: string): FramePrint | null {
+  if (!nativeImage || typeof nativeImage.createFromBuffer !== 'function') return null
+  try {
+    const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
+    if (img.isEmpty()) return null
+    return mainNativeOps.printOf(img)
+  } catch {
+    return null
+  }
+}
+
 function askDeps(redact: boolean): {
   latest: typeof ringLatest
   redact: boolean
@@ -127,8 +150,9 @@ function askDeps(redact: boolean): {
     redact,
     log: (message) => mainLog.warn(message),
     now: () => Date.now(),
-    // Reuse the capture-time luma print synchronously when available; only hit the frame helper on uncached frames.
-    framePrint: (image) => ocrCopies.printOf(image) ?? frames().fingerprint(image)
+    // Reuse the capture-time luma print synchronously when available; fall back to main NativeImage if utility lacks it.
+    framePrint: async (image) =>
+      ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image)
   }
 }
 
@@ -136,19 +160,38 @@ function askDeps(redact: boolean): {
 export const ocrCapture = {
   maxEdge: captureMaxEdge,
   strip: withoutOcrImage,
-  /** Resize and fingerprint off the main thread. Returns the vision JPEG, the OCR copy, and the luma print. */
-  encodeFrame: (
+  /** Resize and fingerprint off the main thread when available, with main NativeImage fallback when utility lacks Skia. */
+  encodeFrame: async (
     bitmap: Uint8Array,
     width: number,
     height: number,
-    visionMaxEdge: number
+    visionMaxEdge: number,
+    fallbackImage?: NativeImage
   ): Promise<{
     image: string
     width: number
     height: number
     ocrImage?: string
     print: FramePrint | null
-  } | null> => frames().encode(bitmap, width, height, visionMaxEdge),
+  } | null> => {
+    const encoded = await frames().encode(bitmap, width, height, visionMaxEdge)
+    if (encoded && encoded.width >= 1 && encoded.height >= 1 && encoded.image) return encoded
+    if (!fallbackImage) return encoded
+    const copies = encodeFrameCopies(mainNativeOps, fallbackImage, {
+      visionMaxEdge,
+      ocrMaxEdge: OCR_MAX_EDGE,
+      visionQuality: 72,
+      ocrQuality: 90
+    })
+    if (!copies) return null
+    return {
+      image: copies.vision.image,
+      width: copies.vision.width,
+      height: copies.vision.height,
+      ...(copies.ocr ? { ocrImage: copies.ocr.image } : {}),
+      print: copies.print
+    }
+  },
   /** Holds a fresh frame's OCR copy and luma print until the ask reads it (main-only); returns the frame. */
   remember: <T extends { image: string; ocrImage?: string; print?: FramePrint | null }>(frame: T): T => {
     ocrCopies.remember(frame.image, frame.ocrImage, frame.print)

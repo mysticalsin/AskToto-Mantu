@@ -227,7 +227,11 @@ import { configureSidecarRegistry, createSidecarRegistry } from './infra/process
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
-import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
+import {
+  releaseSpeakerEmbedding,
+  killSpeakerEmbeddingHostForQuit,
+  setLeanSpeakerEmbeddingDelegate
+} from './speaker-embedding-client'
 import {
   clampAxis,
   clampHeight as islandClampHeight,
@@ -803,6 +807,7 @@ import {
   parakeetTranscribe, importParakeetLanguage,
   whisperSherpaTranscribe,
   parakeetRelease,
+  parakeetSpeakerEmbeddingDelegate,
   peekParakeetHostFault,
   killParakeetHostForQuit
 } from './parakeet'
@@ -4667,7 +4672,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   let img = src.thumbnail
   if (region) img = cropNormalizedRegion(img, region)
   const sz = img.getSize()
-  const encoded = await ocrCapture.encodeFrame(img.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE)
+  const encoded = await ocrCapture.encodeFrame(img.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE, img)
   if (!encoded || encoded.width < 1 || encoded.height < 1 || !encoded.image) {
     throw new Error('Screen capture returned an empty image. Try again in a moment.')
   }
@@ -8469,6 +8474,7 @@ function registerIpc(): void {
         noteMeetingListening(true)
         void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
         if (speakerIdProcessingEnabled()) {
+          setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
           void ensureSpeakerEmbeddingModel()
             .then(() => getSpeakerId().available('live'))
             .catch(() => undefined)

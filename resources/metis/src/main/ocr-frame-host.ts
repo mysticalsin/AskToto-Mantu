@@ -67,7 +67,14 @@ function speakingScores(frame: DecodedFrame, text: ScreenText): { name: string; 
   }
 }
 
+const hasNativeImage = Boolean(
+  nativeImage &&
+    typeof nativeImage.createFromBitmap === 'function' &&
+    typeof nativeImage.createFromBuffer === 'function'
+)
+
 function fromBitmap(data: Uint8Array, width: number, height: number): NativeImage | null {
+  if (!hasNativeImage) return null
   const img = nativeImage.createFromBitmap(Buffer.from(data.buffer, data.byteOffset, data.byteLength), {
     width,
     height,
@@ -77,6 +84,7 @@ function fromBitmap(data: Uint8Array, width: number, height: number): NativeImag
 }
 
 function fromBase64(image: string): NativeImage | null {
+  if (!hasNativeImage) return null
   const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
   return img.isEmpty() ? null : img
 }
@@ -132,7 +140,7 @@ async function legacyLines(image: string): Promise<ScreenText | null> {
 }
 
 const bridge = createOcrRead({
-  enabled: RUST_READER_ENABLED,
+  enabled: RUST_READER_ENABLED && hasNativeImage,
   loadNative: loadOcrNative,
   decode(image) {
     const frame = decoded.get(image)
@@ -224,10 +232,10 @@ async function handle(raw: unknown): Promise<Record<string, unknown>> {
         const read = await readLines(msg.image, mode)
         const engine = read.engine
         const reason = read.reason
-        const frame = read.text ? decoded.get(msg.image) : null
-        if (!frame || !read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
-        const pictures = picturesOf(frame, read.text)
-        const speakers = speakingScores(frame, read.text)
+        const frame = hasNativeImage && read.text ? decoded.get(msg.image) : null
+        if (!read.text) return { id, type: 'result', text: null, pictures: [], flat: null, engine, reason }
+        const pictures = frame ? picturesOf(frame, read.text) : []
+        const speakers = frame ? speakingScores(frame, read.text) : []
         return {
           id,
           type: 'result',
