@@ -396,15 +396,13 @@ describe('mic-only capture degradation stays visible', () => {
   it("the Bar's Heard-live chip flips to an honest amber Mic-only/No-mic state while degraded", () => {
     expect(bar).toMatch(/captureDegraded\?: CaptureDegraded \| null/)
     expect(bar).toMatch(/props\.captureDegraded\.side === 'them' \? 'Mic only' : 'No mic'/)
-    // Degradation retains priority, but the tooltip starts with its note and appends safe mic and
-    // recognizer facts; paused capture intentionally omits every live-status detail.
+    // A plain capture note stays on the hover. Rates, engines, and preflight wording stay off it.
     const heardLiveChip = bar.slice(
       sourceIndexOf(bar, '/* "Heard live" chip'),
       sourceIndexOf(bar, 'className={[', sourceIndexOf(bar, '/* "Heard live" chip'))
     )
-    expect(heardLiveChip).toMatch(
-      /title=\{\s*!props\.paused\s*\?\s*\[\s*props\.captureDegraded\?\.note \?\? null,[\s\S]*?Live microphone: \$\{props\.captureHealth\.selectionOutcome\}[\s\S]*?Transcription: \$\{props\.recognizerStatus\.model[\s\S]*?\]\s*\.filter\(Boolean\)[\s\S]*?:\s*undefined\s*\}/
-    )
+    expect(heardLiveChip).toMatch(/title=\{heardLiveChipTitle\(/)
+    expect(heardLiveChip).not.toMatch(/Hz|preflight|Live microphone:|Transcription:|recognizerStatus/)
     expect(bar).toMatch(
       /props\.captureDegraded \|\|\s*props\.noSpeechWarning \|\|\s*props\.captureHealth\?\.selectionOutcome === 'fallback-default'/
     )
