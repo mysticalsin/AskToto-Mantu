@@ -295,7 +295,6 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'refreshAndPersistDust',
     'purgeGraphIfEncryptedAndStale',
     'initializeImportJobs',
-    'startOperatorEnrollment',
     'startOperatorRuntime',
     'startOperatorOverlayPoll',
     'startMeetingNotifier'
@@ -353,6 +352,13 @@ describe('boot wiring in index.ts (M2-0518)', () => {
       )
     expect(holds[0].getStart(indexSource)).toBeLessThan(firstUse('registerIpc'))
     expect(holds[0].getStart(indexSource)).toBeLessThan(firstUse('createWindow'))
+  })
+
+  it('configures the Operator licence service and enrolment synchronously at boot; only the runtime waits (MF-100)', () => {
+    expect(bootCallback).toBeDefined()
+    const enrol = findAll(bootCallback!, (node) => isCallTo(node, 'startOperatorEnrollment'))
+    expect(enrol, 'startOperatorEnrollment is never started at launch').toHaveLength(1)
+    expect(insideBootJob(enrol[0]), 'configureOperatorLicenseService would stay a no-op until first show').toBe(false)
   })
 
   it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
