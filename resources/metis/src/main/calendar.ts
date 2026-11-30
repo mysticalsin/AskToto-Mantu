@@ -95,12 +95,38 @@ function toEvent(ev: any): CalendarEvent {
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toAlertEvent(ev: any): CalendarEvent {
+  const base = toEvent(ev)
+  const attendeeList = Array.isArray(ev?.attendees)
+    ? ev.attendees.map((a: { emailAddress?: { name?: unknown; address?: unknown } }) => ({
+        name: typeof a?.emailAddress?.name === 'string' ? a.emailAddress.name : undefined,
+        email: typeof a?.emailAddress?.address === 'string' ? a.emailAddress.address : undefined
+      }))
+    : undefined
+  const sensitivity = typeof ev?.sensitivity === 'string' ? ev.sensitivity.toLowerCase() : ''
+  const isPrivate = sensitivity === 'private' || sensitivity === 'confidential'
+  return {
+    ...base,
+    ...(attendeeList ? { attendeeList } : {}),
+    ...(isPrivate ? { isPrivate: true } : {})
+  }
+}
+
 export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
   // Legacy renderer path keeps the token-only contract (getGraphToken); health metadata is connector-only.
   const token = await getGraphToken(['Calendars.Read'])
   if (!token) return { ok: false, needsConsent: true }
-  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(token, tz)
+  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(token, tz, toEvent)
   return legacy
+}
+
+/** Main-only variant for the meeting alert scheduler: includes attendeeList and privacy flag without exposing them to AgendaView IPC. */
+export async function calendarTodayForAlert(tz: string): Promise<CalendarTodayResult> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return { ok: false, needsConsent: true }
+  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(token, tz, toAlertEvent)
+  return result
 }
 
 export type CalendarConnectorResult = CalendarTodayResult & {
@@ -223,7 +249,12 @@ export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarE
   }
 }
 
-async function fetchCalendarToday(token: string, tz: string): Promise<CalendarConnectorResult> {
+async function fetchCalendarToday(
+  token: string,
+  tz: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mapper: (ev: any) => CalendarEvent = toEvent
+): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
   try {
@@ -246,7 +277,7 @@ async function fetchCalendarToday(token: string, tz: string): Promise<CalendarCo
       }
     }
     const data = (await res.json()) as { value?: unknown[] }
-    const events = Array.isArray(data.value) ? data.value.map(toEvent) : []
+    const events = Array.isArray(data.value) ? data.value.map(mapper) : []
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies
     return { ok: true, events, healthSignal: 'operation_succeeded' }
   } catch {

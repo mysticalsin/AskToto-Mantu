@@ -33,6 +33,8 @@ import { isOnboardingBoot } from './lib/onboarding-boot'
 import { settleCompletedOnboardingCompositor } from './lib/idle-compositor'
 import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
+import { ExternalPreBriefPopup } from './components/ExternalPreBriefPopup'
+import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import {
   useAsk,
@@ -209,6 +211,8 @@ export function App(): JSX.Element {
   latestSettingsRef.current = settings
   const [commandState, setCommandState] = useState<MetisCommandState>({ proposalId: null })
   useEffect(() => window.toto.onMetisCommandState(setCommandState), [])
+  const [externalPreBrief, setExternalPreBrief] = useState<ExternalPreBriefPayload | null>(null)
+  useEffect(() => window.toto?.onExternalPreBrief?.(setExternalPreBrief) ?? (() => {}), [])
   // The live, user-rebindable Capture accelerator — Bar/Answer's tooltip must reflect an override or a
   // clear, not the shipped default, so this resolves it the same way Settings' Shortcuts panel does
   // (an explicit override, falling back to DEFAULT_SHORTCUTS) instead of a hardcoded literal. Declared
@@ -2254,8 +2258,25 @@ export function App(): JSX.Element {
       brainBody
     ) : null
 
+  const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
+  const openExternalPreBriefCoach = useCallback(() => {
+    setExternalPreBrief(null)
+    if (coachOn && typeof window.toto?.coachEdge?.open === 'function') {
+      void window.toto.coachEdge.open()
+    } else {
+      setView('brain')
+    }
+  }, [coachOn, setView])
+
   return (
     <BarContainer
+      externalPreBrief={
+        <ExternalPreBriefPopup
+          payload={externalPreBrief}
+          onDismiss={dismissExternalPreBrief}
+          onOpenCoach={openExternalPreBriefCoach}
+        />
+      }
       setRoot={setRoot}
       minimized={minimized}
       windowDrag={windowDrag}

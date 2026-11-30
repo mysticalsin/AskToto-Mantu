@@ -35,6 +35,7 @@ export { commandSpeechPanelView } from '../../components/command-speech-panel-mo
 
 export interface BarContainerProps {
   overlayToasts?: ReactNode
+  externalPreBrief?: ReactNode
   controlPill?: ReactNode
   bar?: ReactNode
   apiKeyNotice?: ReactNode | null
@@ -42,7 +43,7 @@ export interface BarContainerProps {
 }
 
 export function BarContainer(props: BarContainerProps): JSX.Element {
-  const { overlayToasts, controlPill, apiKeyNotice, ...raw } = props
+  const { overlayToasts, externalPreBrief, controlPill, apiKeyNotice, ...raw } = props
   const {
     setRoot, minimized, windowDrag, onOverlayPointerEnter,
     onOverlayPointerLeave, view, rightEdgeDockVisible, overlayPeeked,
@@ -158,6 +159,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         }}
       />
       )}
+      {externalPreBrief}
       <CoachEdgePublisher
         coach={coach}
         listening={listen.listening}

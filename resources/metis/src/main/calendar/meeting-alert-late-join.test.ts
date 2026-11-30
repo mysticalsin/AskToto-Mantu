@@ -65,7 +65,7 @@ describe('meeting alert late join', () => {
     gate.finish({ ok: true, events: [event('Planning', start)] })
     await flight
     expect(slow.notify).toHaveBeenCalledTimes(1)
-    expect(slow.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning is starting now')
+    expect(slow.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
     expect(slow.warn).not.toHaveBeenCalled()
     slow.advance(20_000)
     await slow.tick()
@@ -90,7 +90,7 @@ describe('meeting alert late join', () => {
     insideGate.finish({ ok: true, events: [event('Planning', insideStart)] })
     await insideFlight
     expect(inside.notify).toHaveBeenCalledTimes(1)
-    expect(inside.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning is starting now')
+    expect(inside.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
 
     const outside = harness()
     const outsideStart = outside.at(100_000)
@@ -116,13 +116,13 @@ describe('meeting alert late join', () => {
     gate.finish({ ok: true, events: [event('Planning', start)] })
     await flight
     expect(h.notify).toHaveBeenCalledTimes(1)
-    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning is starting now')
+    expect(h.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
   })
 
   it('notifies when the landing jumps back into the window and no poll was queued', async () => {
     const h = harness()
     h.advance(120_000)
-    const start = h.at(-70_000)
+    const start = h.at(-95_000)
     const gate = pendingResult()
     h.fetchToday.mockResolvedValue({ ok: true, events: [event('Planning', start)] })
     h.fetchToday.mockImplementationOnce(() => gate.promise)
@@ -131,7 +131,7 @@ describe('meeting alert late join', () => {
     gate.finish({ ok: true, events: [event('Planning', start)] })
     await flight
     expect(h.notify).toHaveBeenCalledTimes(1)
-    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning starts in less than a minute')
+    expect(h.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
     h.advance(40_000)
     await h.tick()
     expect(h.notify).toHaveBeenCalledTimes(1)
@@ -144,11 +144,11 @@ describe('meeting alert late join', () => {
     h.fetchToday.mockResolvedValue({ ok: true, events: [event('Planning', start)] })
     h.fetchToday.mockImplementationOnce(() => gate.promise)
     const flight = h.tick()
-    h.advance(90_000)
+    h.advance(95_000)
     gate.finish({ ok: true, events: [event('Planning', start)] })
     await flight
     expect(h.notify).toHaveBeenCalledTimes(1)
-    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning starts in less than a minute')
+    expect(h.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
     h.advance(30_000)
     await h.tick()
     expect(h.notify).toHaveBeenCalledTimes(1)
@@ -156,24 +156,24 @@ describe('meeting alert late join', () => {
 
   it('keeps the in-window body when the fetch then lands after the grace', async () => {
     const h = harness()
-    const start = h.at(80_000)
+    const start = h.at(35_000)
     const gate = pendingResult()
     h.fetchToday.mockResolvedValue({ ok: true, events: [event('Planning', start)] })
     h.fetchToday.mockImplementationOnce(() => gate.promise)
     const flight = h.tick()
     h.advance(30_000)
     await h.tick()
-    h.advance(70_000)
+    h.advance(40_000)
     gate.finish({ ok: true, events: [event('Planning', start)] })
     await flight
     expect(h.notify).toHaveBeenCalledTimes(1)
-    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning starts in less than a minute')
+    expect(h.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
   })
 
   it('late-reminds only the meeting whose window the fetch covered', async () => {
     const h = harness()
     const planning = h.at(100_000)
-    const budget = h.at(250_000)
+    const budget = h.at(215_000)
     const events = [event('Planning', planning), event('Budget', budget)]
     const drift = { subject: 'Drift', start: 'not-a-date', allDay: false, attendees: 0 } as unknown as CalendarEvent
     const missing = { subject: 'Notes', allDay: false, attendees: 0 } as unknown as CalendarEvent
@@ -186,11 +186,11 @@ describe('meeting alert late join', () => {
     gate.finish({ ok: true, events: [events[0], drift, missing, events[1]] })
     await flight
     expect(h.notify).toHaveBeenCalledTimes(1)
-    expect(h.notify).toHaveBeenCalledWith('Meeting starting soon', 'Planning is starting now')
+    expect(h.notify).toHaveBeenCalledWith('Meeting starting now', 'Planning is starting now')
     h.advance(80_000)
     await h.tick()
     expect(h.notify).toHaveBeenCalledTimes(2)
-    expect(h.notify).toHaveBeenLastCalledWith('Meeting starting soon', 'Budget starts in less than a minute')
+    expect(h.notify).toHaveBeenLastCalledWith('Meeting starting now', 'Budget is starting now')
   })
 
   it('does not late-remind a duplicate start, an empty agenda, or a fetch that lands after sign-out', async () => {
@@ -207,7 +207,6 @@ describe('meeting alert late join', () => {
     expect(dup.notify).toHaveBeenCalledTimes(1)
 
     const empty = harness()
-    const emptyStart = empty.at(100_000)
     const emptyGate = pendingResult()
     empty.fetchToday.mockResolvedValue({ ok: true, events: [] })
     empty.fetchToday.mockImplementationOnce(() => emptyGate.promise)

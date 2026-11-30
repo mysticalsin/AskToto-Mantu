@@ -1,4 +1,5 @@
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import { classifyExternalMeeting, type ExternalMeetingInfo } from '@shared/mantu-domains'
 import { BoundedSet } from '../bounded-set'
 import { AUTOSTART_EARLY_MS, AUTOSTART_GRACE_MS } from './meeting-autostart'
 
@@ -6,15 +7,36 @@ export { bindMeetingAutoStartHost } from './meeting-autostart-host'
 
 const CACHE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 5 * 60_000
-const WINDOW_MS = 60_000
+/** Fires when the meeting actually starts (T = 0, with a 10 s lead for poll alignment). */
+export const START_ALERT_WINDOW_MS = 10_000
 const TOO_LATE_MS = -30_000
-// A landing past the 30 s grace still reminds until this far past the start, matching the early window.
+// A landing past the 30 s grace still reminds until this far past the start, matching late-join recovery.
 const LATE_JOIN_MS = 60_000
-const NOW_MS = 5_000
+/** 5-minute external pre-meeting recap lead window (T - 5 min down to T - 1 min). */
+export const EXTERNAL_PREBRIEF_LEAD_MS = 5 * 60_000
+export const EXTERNAL_PREBRIEF_FLOOR_MS = 60_000
 
-/** The notification body from the real time left (D2-9, D9-5): never a fixed "1 minute". */
+const START_ALERT_TITLE = 'Meeting starting now'
+
+/** The notification body from the real time left (D2-9, D9-5): says starting now at T = 0. */
 export function meetingAlertBody(subject: string, msUntil: number): string {
-  return msUntil <= NOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
+  return msUntil <= START_ALERT_WINDOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
+}
+
+function isPrivateOrConfidential(ev: CalendarEvent): boolean {
+  if (ev.isPrivate === true) return true
+  const sensitivity = (ev as { sensitivity?: unknown }).sensitivity
+  if (typeof sensitivity === 'string') {
+    const normalized = sensitivity.trim().toLowerCase()
+    if (normalized === 'private' || normalized === 'confidential') return true
+  }
+  return false
+}
+
+function attendeesForClassification(ev: CalendarEvent): readonly { name?: string; email?: string }[] | undefined {
+  if (Array.isArray(ev.attendeeList)) return ev.attendeeList
+  if (Array.isArray(ev.attendees)) return ev.attendees as unknown as readonly { name?: string; email?: string }[]
+  return undefined
 }
 
 export interface MeetingAlertDeps {
@@ -30,6 +52,10 @@ export interface MeetingAlertDeps {
   fetchToday: (tz: string) => Promise<CalendarTodayResult>
   /** Shows the OS notification; clicking it reveals the overlay and starts nothing. */
   notify: (title: string, body: string) => void
+  /** Signed-in user's own domain(s) considered internal alongside Mantu Group and all its brands. */
+  ownDomains?: () => readonly string[]
+  /** Fired once at T - 5 min for non-private meetings with external attendees. */
+  onExternalPreBrief?: (ev: CalendarEvent, info: ExternalMeetingInfo) => void | Promise<void>
   /** The meetingAutoRecord setting. The tick also runs for it when meeting alerts are off. */
   autoStartEnabled?: () => boolean
   /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
@@ -57,18 +83,16 @@ function remindLateJoin(
     const key = `${ev.subject}@${ev.start}`
     if (notifiedKeys.has(key)) continue
     notifiedKeys.add(key)
-    notify('Meeting starting soon', meetingAlertBody(ev.subject, startMs - landed))
+    notify(START_ALERT_TITLE, meetingAlertBody(ev.subject, startMs - landed))
   }
 }
 
 /**
  * One tick of the meeting notifier, run on main's 30 s interval (the timer stays in index.ts). Owns the
- * agenda cache, the previous-poll edge trigger and the dedupe set, all bound to the auth generation. A consent
- * failure, an error or a thrown fetch is remembered for five minutes, so an unavailable calendar is not
- * re-requested every tick (D9-6). A same-owner tick that starts during the fetch returns without a second
- * request. Its poll time is applied only if that owner still holds the result, and the poll clock only
- * moves forward. A fetch that was already in flight across the alert window still shows one late-join
- * reminder when it lands more than 30 s after the start, and not after 60 s.
+ * agenda cache, the previous-poll edge trigger and the dedupe sets, all bound to the auth generation.
+ * Dual-stage schedule:
+ *  - T - 5 min (300 s down to 60 s): external-only pre-meeting recap via `onExternalPreBrief`.
+ *  - T = 0 (10 s lead down to 30 s grace + 60 s in-flight late-join): "Meeting starting now" alert for all meetings.
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
   let cache: { events: CalendarEvent[]; ts: number } | null = null
@@ -78,6 +102,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
   const startedKeys = new BoundedSet<string>(1_000)
+  const preBriefKeys = new BoundedSet<string>(1_000)
   // One fetch at a time per owner. 0 means idle. A newer owner may run beside an older fetch.
   let activeFlight = 0
   let nextFlight = 0
@@ -93,6 +118,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     prevPollMs = 0
     notifiedKeys.clear()
     startedKeys.clear()
+    preBriefKeys.clear()
   }
 
   async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
@@ -141,12 +167,39 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       if (!Number.isFinite(startMs)) continue
       const msUntil = startMs - now
       const prevMsUntil = prev > 0 ? startMs - prev : Number.POSITIVE_INFINITY
-      // A second edge, at the start itself: the first poll that reaches it (or finds it within the late-join grace).
+      const key = `${ev.subject}@${ev.start}`
+
+      // Stage 1: T - 5 min external-only pre-meeting recap (skips internal and private/confidential events).
+      if (
+        alertOn &&
+        deps.onExternalPreBrief &&
+        msUntil <= EXTERNAL_PREBRIEF_LEAD_MS &&
+        msUntil > EXTERNAL_PREBRIEF_FLOOR_MS &&
+        !ev.allDay &&
+        !isPrivateOrConfidential(ev) &&
+        !preBriefKeys.has(key)
+      ) {
+        const info = classifyExternalMeeting(attendeesForClassification(ev), deps.ownDomains?.())
+        if (info.isExternal) {
+          preBriefKeys.add(key)
+          try {
+            const pending = deps.onExternalPreBrief(ev, info)
+            if (pending && typeof (pending as Promise<void>).catch === 'function') {
+              void (pending as Promise<void>).catch((e) =>
+                deps.warn('[meeting-notifier] external pre-brief failed:', e instanceof Error ? e.message : String(e))
+              )
+            }
+          } catch (e) {
+            deps.warn('[meeting-notifier] external pre-brief failed:', e instanceof Error ? e.message : String(e))
+          }
+        }
+      }
+
+      // Auto-record edge at meeting start.
       const inStartWindow = msUntil <= AUTOSTART_EARLY_MS && msUntil >= -AUTOSTART_GRACE_MS
       if (autoStartOn && inStartWindow && prevMsUntil > AUTOSTART_EARLY_MS) {
-        const startKey = `${ev.subject}@${ev.start}`
-        if (!startedKeys.has(startKey)) {
-          startedKeys.add(startKey)
+        if (!startedKeys.has(key)) {
+          startedKeys.add(key)
           try {
             deps.onEventStart?.(ev)
           } catch (e) {
@@ -154,13 +207,13 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
           }
         }
       }
-      // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
-      if (!alertOn || msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
-      if (prevMsUntil <= WINDOW_MS) continue
-      const key = `${ev.subject}@${ev.start}`
+
+      // Stage 2: T = 0 start alert (edge trigger on first poll crossing START_ALERT_WINDOW_MS).
+      if (!alertOn || msUntil < TOO_LATE_MS || msUntil > START_ALERT_WINDOW_MS) continue
+      if (prevMsUntil <= START_ALERT_WINDOW_MS) continue
       if (notifiedKeys.has(key)) continue
       notifiedKeys.add(key)
-      deps.notify('Meeting starting soon', meetingAlertBody(ev.subject, msUntil))
+      deps.notify(START_ALERT_TITLE, meetingAlertBody(ev.subject, msUntil))
     }
   }
 
