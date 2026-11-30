@@ -23,7 +23,7 @@ import {
 // %APPDATA%/asktoto/logs/main.log, the file support reads to diagnose a field crash. `process.type` is
 // electron-log's OWN main/node discriminator (its src/index.js), so reusing it here cannot disagree with
 // which path resolver it picked. Anything that is not the app logs to a scratch directory instead.
-const isAppMainProcess = process.type === 'browser'
+const isAppMainProcess = process.type === 'browser' && typeof app?.getPath === 'function'
 
 /** Where log files go when this code is NOT the installed app's main process (tests, node scripts). */
 const nonAppLogDir = join(tmpdir(), 'asktoto-nonapp-logs')

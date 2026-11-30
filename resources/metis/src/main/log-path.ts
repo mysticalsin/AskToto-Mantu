@@ -6,7 +6,7 @@ import { chromiumProfilePath } from './lifecycle/profile-path'
 
 function unpackaged(): boolean {
   try {
-    return app.isPackaged !== true
+    return app ? app.isPackaged !== true : false
   } catch {
     return false
   }
@@ -21,7 +21,7 @@ if (unpackaged() && process.env.ASKTOTO_SELFTEST && !process.env.ASKTOTO_USERDAT
 // Default logs are prefixed in applyResolvedChromiumProfile, after the unpackaged `-dev` suffix.
 // Pinning them here would cache the unsuffixed directory for the rest of the process.
 const isolatedRoot = process.env.ASKTOTO_USERDATA?.trim()
-if (isolatedRoot) {
+if (isolatedRoot && typeof app?.setPath === 'function') {
   try {
     app.setPath('logs', chromiumProfilePath(join(isolatedRoot, 'logs')))
   } catch {

@@ -159,4 +159,22 @@ describe('ensureSpeakerEmbeddingModel', () => {
     expect(existsSync(dest)).toBe(false)
     expect(existsSync(`${dest}.partial`)).toBe(false)
   })
+
+  it('returns cloud-only without calling fetchImpl when isCloudOnly is true', async () => {
+    const bundled = join(dir, 'missing-bundled.onnx')
+    const dest = join(dir, 'models', 'speaker', 'embedding.onnx')
+    const fetchImpl = vi.fn() as unknown as typeof electron.net.fetch
+
+    const result = await ensureSpeakerEmbeddingModel({
+      bundledPath: bundled,
+      destPath: dest,
+      isCloudOnly: () => true,
+      fetchImpl
+    })
+
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.reason).toBe('cloud-only')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(existsSync(dest)).toBe(false)
+  })
 })

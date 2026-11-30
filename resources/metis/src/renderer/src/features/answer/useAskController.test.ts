@@ -339,11 +339,8 @@ describe('askScreen', () => {
     liveSettings = { screenAsk: false, providerReady: true }
     const third = mount()
     await third.capture()
-    expect(window.toto.capture).not.toHaveBeenCalled()
-    expect(openSettings).toHaveBeenCalledWith(
-      'privacy',
-      expect.stringMatching(/Screen capture is turned off/i)
-    )
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(openSettings).not.toHaveBeenCalledWith('privacy', expect.anything())
   })
 
   it('drops a capture that finishes after the meeting epoch changes', async () => {

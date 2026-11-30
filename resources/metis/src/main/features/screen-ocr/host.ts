@@ -3,17 +3,20 @@ import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-
 import { ocrFrames } from '../../infra/process/ocr-frame-parent'
 import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
 import { mainLog } from '../../logger'
-import { macHelperPresent } from '../../mac-helper'
+import { extractScreenLines, macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
 import { encodeFrameCopies, type FrameImageOps } from './frame-encode'
 import { fingerprintBitmap, type FramePrint } from './frame-fingerprint'
+import { loadOcrNative } from './ocr-native'
+import { createOcrRead, RUST_READER_ENABLED, type OcrMode, type OcrReader } from './ocr-read'
+import { findPictureRegions, type NormalizedBox } from './picture-regions'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
 import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk } from './screen-ask'
-import type { ScreenReading } from './screen-layout'
+import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
-import { winOcrHelperPresent } from './win-ocr'
+import { createWinOcrReader, winOcrHelperPresent, type WinOcrReader } from './win-ocr'
 import {
   CAPTURE_FOLLOW_UP_TTL_MS,
   createOcrCopyMemory,
@@ -24,6 +27,138 @@ import {
 export { screenTerms } from './screen-terms'
 
 const frames = (): ReturnType<typeof ocrFrames> => ocrFrames()
+
+let mainOcrReader: OcrReader | null = null
+let mainWinOcr: WinOcrReader | null = null
+let mainWinStopWired = false
+
+function hasMainNativeImage(): boolean {
+  return Boolean(nativeImage && typeof nativeImage.createFromBuffer === 'function')
+}
+
+function decodeMainFrame(image: string): { data: Buffer; width: number; height: number } | null {
+  if (!hasMainNativeImage()) return null
+  try {
+    const img = nativeImage.createFromBuffer(Buffer.from(image, 'base64'))
+    if (img.isEmpty()) return null
+    const { width, height } = img.getSize()
+    if (width < 1 || height < 1) return null
+    const data = img.toBitmap()
+    if (data.length < width * height * 4) return null
+    return { data, width, height }
+  } catch {
+    return null
+  }
+}
+
+async function mainSystemLines(image: string): Promise<ScreenText | null> {
+  if (process.platform === 'darwin') return extractScreenLines(image)
+  if (process.platform === 'win32' && winOcrHelperPresent()) {
+    if (!mainWinOcr) {
+      mainWinOcr = createWinOcrReader({ log: (message) => mainLog.warn(message) })
+      if (!mainWinStopWired && typeof app?.once === 'function') {
+        mainWinStopWired = true
+        app.once('before-quit', () => mainWinOcr?.stop())
+      }
+    }
+    const result = await mainWinOcr.readLines(image)
+    if (!result) return null
+    return { width: result.width, height: result.height, lines: result.lines }
+  }
+  return null
+}
+
+function getMainOcrReader(): OcrReader {
+  if (!mainOcrReader) {
+    mainOcrReader = createOcrRead({
+      enabled: RUST_READER_ENABLED && hasMainNativeImage(),
+      loadNative: loadOcrNative,
+      decode: decodeMainFrame,
+      async fallback(image) {
+        const text = await mainSystemLines(image)
+        if (!text) return null
+        return {
+          width: text.width,
+          height: text.height,
+          lines: text.lines.map((line) => ({ ...line, confidence: 1 })),
+          engine: 'system',
+          cache: 'fallback'
+        }
+      }
+    })
+  }
+  return mainOcrReader
+}
+
+/** Drops cached main-process fallback readers so unit tests run isolated. */
+export function resetMainOcrReaderForTests(): void {
+  mainWinOcr?.stop()
+  mainWinOcr = null
+  mainOcrReader = null
+}
+
+function hasReadableLines(reading: ScreenReading | null | undefined): reading is ScreenReading {
+  return Boolean(
+    reading &&
+      reading.text.width > 0 &&
+      reading.text.height > 0 &&
+      reading.text.lines.some((line) => line.text.trim().length > 0)
+  )
+}
+
+function mainPictureRegions(image: string, text: ScreenText): NormalizedBox[] {
+  if (text.width < 1 || text.height < 1) return []
+  const frame = decodeMainFrame(image)
+  if (!frame) return []
+  const boxes = text.lines.map((line) => ({
+    x: line.x / text.width,
+    y: line.y / text.height,
+    w: line.w / text.width,
+    h: line.h / text.height
+  }))
+  return findPictureRegions(frame, boxes)
+}
+
+async function mainReadScreen(image: string, mode: OcrMode): Promise<ScreenReading | null> {
+  try {
+    const reading = await getMainOcrReader().ocrRead(image, mode)
+    if (!reading || reading.width < 1 || reading.height < 1) return null
+    const text: ScreenText = {
+      width: reading.width,
+      height: reading.height,
+      lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
+    }
+    const pictures = mainPictureRegions(image, text)
+    return { text, pictures }
+  } catch {
+    return null
+  }
+}
+
+async function readTextWithFallback(image: string): Promise<string | null> {
+  try {
+    const text = await frames().readText(image)
+    if (typeof text === 'string' && text.trim().length > 0) return text
+  } catch {
+    // Fall back to main-process OCR when the utility process is unavailable or errors.
+  }
+  const fallback = await mainReadScreen(image, 'accurate')
+  if (!fallback) return null
+  const flat = formatScreenText(fallback.text, fallback.pictures)
+  return flat && flat.trim().length > 0 ? flat : null
+}
+
+async function readLinesWithFallback(image: string): Promise<ScreenReading | null> {
+  let primary: ScreenReading | null = null
+  try {
+    primary = await frames().readLines(image)
+    if (hasReadableLines(primary)) return primary
+  } catch {
+    // Fall back to main-process OCR when the utility process is unavailable or errors.
+  }
+  const fallback = await mainReadScreen(image, 'fast')
+  return hasReadableLines(fallback) ? fallback : (primary ?? fallback)
+}
 
 function currentOcrEngine() {
   const report = frames().engineReport()
@@ -40,21 +175,15 @@ export function ocrCheckEngine(): string {
   return ocrEngineLabel(currentOcrEngine())
 }
 
-/** The process-wide OCR engine. Reads go to the frame helper, which owns the one platform OCR process. */
+/** The process-wide OCR engine. Reads try the frame utility process first, with main-process fallback. */
 export const screenOcr = createScreenOcr({
   platform: process.platform,
   helperPresent: macHelperPresent,
-  extract: (image) => frames().readText(image),
-  extractLines: (image) =>
-    frames()
-      .readLines(image)
-      .then((reading) => reading?.text ?? null),
+  extract: (image) => readTextWithFallback(image),
+  extractLines: (image) => readLinesWithFallback(image).then((reading) => reading?.text ?? null),
   windowsHelperPresent: () => winOcrHelperPresent(),
-  windowsRead: (image) => frames().readText(image),
-  windowsReadLines: (image) =>
-    frames()
-      .readLines(image)
-      .then((reading) => reading?.text ?? null)
+  windowsRead: (image) => readTextWithFallback(image),
+  windowsReadLines: (image) => readLinesWithFallback(image).then((reading) => reading?.text ?? null)
 })
 
 /**
@@ -92,7 +221,7 @@ function ringLatest(): { text: string; confirmedAt: number; print?: FramePrint |
  */
 export async function readScreen(shot: { image: string; ocrImage?: string }): Promise<ScreenReading | null> {
   if (!screenOcr.readLines) return null
-  return frames().readLines(shot.ocrImage ?? shot.image)
+  return readLinesWithFallback(shot.ocrImage ?? shot.image)
 }
 
 const ocrCopies = createOcrCopyMemory()
