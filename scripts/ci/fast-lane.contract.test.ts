@@ -14,6 +14,7 @@ describe('fast PR lane', () => {
     expect(workflow).toContain('runs-on: ubuntu-latest\n')
     expect(workflow).toContain('timeout-minutes: 8\n')
     expect(workflow).toContain('      - name: Related tests\n        timeout-minutes: 3\n')
+    expect(workflow).toContain('node scripts/ci/select-fast-lane-files.mjs')
     expect(workflow).toContain('npx vitest related --run --passWithNoTests')
     expect(workflow).toContain('actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0')
     expect(workflow).toContain('actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0')

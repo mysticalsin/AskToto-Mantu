@@ -33,9 +33,9 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: |
-          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD")
+          mapfile -t files < <(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD" | node scripts/ci/select-fast-lane-files.mjs)
           if [ "${#files[@]}" -eq 0 ]; then
-            echo "no changed files"
+            echo "no code files for related tests"
             exit 0
           fi
           npx vitest related --run --passWithNoTests "${files[@]}"
