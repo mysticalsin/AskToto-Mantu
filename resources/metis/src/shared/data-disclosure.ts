@@ -490,6 +490,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/teams-meeting-notice']
   },
   {
+    id: 'teams-presence-session',
+    kind: 'personal',
+    title: 'Teams bot session',
+    reads: 'Teams thread id and request id for the meeting bot, so stop, quit, crash, and sign-out can hang up.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail:
+      'Posted to the configured presence service with the thread id and request id when the bot joins or leaves.',
+    retention: 'Until the bot leaves the call, or you erase app data.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-presence-session.json'],
+    evidence: ['src/main/teams-presence-leave']
+  },
+  {
     id: 'app-components',
     kind: 'app-component',
     title: 'Speech and AI models',
