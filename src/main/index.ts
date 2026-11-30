@@ -9013,8 +9013,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       updater.holdHelpersForUpdateCheck() // sync, ahead of IPC and the window; reconcileAfterUpdate (deferred) releases it
       bootWork.run('startVoiceActions', () => voiceActions?.start())
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
-      const consentFile = join(app.getPath('userData'), 'meeting-send-consent.json')
-      bootWork.run('ensureMeetingSendConsentFile', () => ensureMeetingSendConsentFile(consentFile))
+      ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json')) // sync: only sets the path
       // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
       bootWork.run('startAvailableMemorySampler', () => {
