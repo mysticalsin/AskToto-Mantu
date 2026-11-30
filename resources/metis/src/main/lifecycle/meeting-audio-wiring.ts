@@ -5,6 +5,7 @@ import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contract
 import { applyTermCorrector, compileTermCorrector } from '@shared/asr-term-corrector'
 import { applyTranscriptPostPass } from '@shared/transcript-post-pass'
 import { collapseRepeatedPhrase, isNonSpeechLine } from '@shared/transcript-filter'
+import { polishSavedLine } from '@shared/transcript-quality'
 import { createCarefulPassPowerReader } from '../careful-pass-power-reader'
 import { createCarefulPassService, type CarefulPassService } from '../features/meetings/careful-pass-service'
 import { readCrashedMeetingFile, writeCrashedMeetingFile } from '../features/meetings/meeting-audio-draft'
@@ -129,7 +130,8 @@ export function bootstrapMeetingAudio(
       ),
     clean: (text) => {
       if (!text || isNonSpeechLine(text)) return ''
-      return applyTranscriptPostPass(applyTermCorrector(corrector, collapseRepeatedPhrase(text)))
+      const passed = applyTranscriptPostPass(applyTermCorrector(corrector, collapseRepeatedPhrase(text)))
+      return passed ? polishSavedLine(passed, corrector) : ''
     },
     modelReady: () => parakeetModelReady(),
     readPower: createCarefulPassPowerReader()
