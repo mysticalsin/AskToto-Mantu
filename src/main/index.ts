@@ -9307,7 +9307,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
 
       // Register ASR IPC before protocol.handle/createWindow; the bundled-status probe is primed after first show.
       runStep('speechPackIpc', () => {
-        // Keep speech-pack-bootstrap.ts untouched per PR dedupe; IPC wiring stays synchronous.
         speechPackDesktop = startSpeechPackDesktopFromMain({
           resourcesRoot,
           packaged: app.isPackaged,
