@@ -42,6 +42,7 @@ describe('About footer focus and empty feedback address', () => {
     expect(status).not.toMatch(/aria-hidden|hidden|sr-only/)
     expect(html).not.toContain(MAIL)
     expect(html).not.toContain('Send feedback')
+    expect(html).toContain('Report a problem or suggest a feature')
     expect(html).not.toMatch(/\bSupport\b/)
     expect(html).not.toContain('<form')
     expect(html).not.toContain('<input')
@@ -62,19 +63,17 @@ describe('About footer focus and empty feedback address', () => {
     expect(address('qa@example.com\n')).toBe('qa@example.com')
   })
 
-  it('renders Support and Send feedback with a focus ring when an address is set', () => {
+  it('renders Support with a focus ring and no feedback mailto when an address is set', () => {
     const marked = footer('qa@example.com')
     expect(marked).not.toContain(STATUS)
     expect(marked).not.toContain('<form')
+    expect(marked).not.toContain('Send feedback')
+    expect(marked).not.toContain('subject=')
     const support = anchor(marked, 'Support')
-    const send = anchor(marked, 'Send feedback')
     expect(support).toContain(`href="${MAIL}qa@example.com"`)
     expect(support).toContain('focus-ring')
     expect(support).toContain('no-drag')
-    expect(send).toContain(`href="${MAIL}qa@example.com?subject=M%C3%A9tis%20feedback"`)
-    expect(send).toContain('focus-ring')
-    expect(send).toContain('no-drag')
-    expect(marked.match(new RegExp(MAIL, 'g'))).toHaveLength(2)
+    expect(marked.match(new RegExp(MAIL, 'g'))).toHaveLength(1)
   })
 
   it('treats a whitespace-only address as empty and shows the one status', () => {
@@ -90,7 +89,8 @@ describe('About footer focus and empty feedback address', () => {
   it('trims a padded address into the mailto and does not show the empty status', () => {
     const marked = footer('  qa@example.com  ')
     expect(marked).toContain(`href="${MAIL}qa@example.com"`)
-    expect(marked).toContain('subject=M%C3%A9tis%20feedback')
+    expect(marked).not.toContain('subject=')
+    expect(marked).not.toContain('Send feedback')
     expect(marked).not.toContain(`${MAIL}%20`)
     expect(marked).not.toContain(STATUS)
     expect(anchor(marked, 'Support')).toContain('focus-ring')
@@ -100,7 +100,8 @@ describe('About footer focus and empty feedback address', () => {
     const marked = footer('not-an-email')
     expect(marked).toContain(`href="${MAIL}not-an-email"`)
     expect(marked).not.toContain(STATUS)
-    expect(anchor(marked, 'Send feedback')).toContain('focus-ring')
+    expect(marked).not.toContain('Send feedback')
+    expect(anchor(marked, 'Support')).toContain('focus-ring')
   })
 
   it('escapes a hostile address inside the mailto and does not add a form', () => {
@@ -122,7 +123,8 @@ describe('About footer focus and empty feedback address', () => {
         expect(empty).toContain(STATUS)
         expect(empty).not.toContain(MAIL)
         expect(anchor(linked, 'Support')).toContain('focus-ring')
-        expect(anchor(linked, 'Send feedback')).toContain('subject=M%C3%A9tis%20feedback')
+        expect(linked).not.toContain('Send feedback')
+        expect(linked).not.toContain('subject=')
       }
     } finally {
       if (previous) Object.defineProperty(process, 'platform', previous)
