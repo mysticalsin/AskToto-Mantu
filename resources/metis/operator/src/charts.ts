@@ -5,21 +5,6 @@ import type { MapCountry, MapDot, MixBar } from './dashboard'
 
 const MONO = ['#2a2a2e', '#3f3f46', '#71717a', '#a1a1aa', '#e4e4e7']
 
-export function sparklineArea(values: number[], w = 220, h = 56): string {
-  if (!values.length || values.every((v) => v === 0)) {
-    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><line x1="0" y1="${h - 2}" x2="${w}" y2="${h - 2}" stroke="var(--hair)" /></svg>`
-  }
-  const max = Math.max(...values, 1)
-  const step = values.length > 1 ? w / (values.length - 1) : w
-  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * (h - 4) - 2).toFixed(1)}`)
-  const d = `M0,${h} L${pts.join(' L')} L${w},${h} Z`
-  const line = `M${pts.join(' L')}`
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <path d="${d}" fill="url(#spark-fill)" />
-    <path d="${line}" fill="none" stroke="var(--chart-4)" stroke-width="1.5" />
-  </svg>`
-}
-
 export function sparklineLine(values: number[], w = 220, h = 56): string {
   if (!values.length || values.every((v) => v === 0)) {
     return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="var(--hair)" /></svg>`
