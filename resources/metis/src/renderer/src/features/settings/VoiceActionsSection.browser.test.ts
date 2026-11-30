@@ -174,8 +174,8 @@ describe('Settings › Speech › Voice actions (V06)', () => {
   const toggle = () => page.getByRole('switch', { name: 'Use voice actions', exact: true })
   const conversationToggle = () => page.getByRole('switch', { name: 'Enable continuous conversation', exact: true })
   const conversationStart = () => page.getByRole('button', { name: 'Start conversation', exact: true })
-  const change = () => page.getByRole('button', { name: /^Change hold to talk shortcut/ })
-  const recorder = () => page.getByRole('textbox', { name: 'Hold to talk shortcut' })
+  const change = () => page.getByRole('button', { name: /^Change speech to text shortcut/ })
+  const recorder = () => page.getByRole('textbox', { name: 'Speech to text shortcut' })
   const hold = async (key: string, ms: number): Promise<void> => {
     await page.keyboard.down(key)
     if (ms > 0) await page.waitForTimeout(ms)
@@ -442,7 +442,7 @@ describe('Settings › Speech › Voice actions (V06)', () => {
       await page.keyboard.press('Tab')
       await page.locator('[data-voice-chord-recorder="idle"]').waitFor()
       expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')).not.toBe(
-        'Hold to talk shortcut'
+        'Speech to text shortcut'
       )
       expect((await inspect()).patches).toEqual([])
       expect(
