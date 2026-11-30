@@ -392,6 +392,8 @@ export function createListenAudioChannels(
         track.onended = (): void => {
           const latest = host()
           if (!latest.isLive() || latest.isStopping() || current[speaker] !== channel) return
+          // A paused mic stays registered until Resume. An ended track or a mute past the grace both wait there.
+          if (speaker === 'you' && latest.isPaused() && (track.readyState === 'ended' || track.muted)) return
           latest.onUnexpectedTrackEnd(speaker, track, channel!)
         }
         // A mic that stays muted past the grace period is treated like a lost track: re-acquire it.
