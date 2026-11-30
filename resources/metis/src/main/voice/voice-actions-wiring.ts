@@ -12,6 +12,7 @@ import {
 } from '../features/dictation-capture'
 import { createDictationTermCache } from '../features/dictation-capture/dictation-term-cache'
 import type { DictationVocabularyEntry } from '../features/dictation-capture/term-source'
+import { readOverlayChrome } from '../features/overlay-state/overlay-state'
 import {
   createVoiceActionsRuntime as createRuntime,
   type VoiceActionsRuntime,
@@ -39,6 +40,14 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   const capture = deps.dictation?.capture ?? shared?.dictation ?? undefined
   return createRuntime({
     ...deps,
+    windowShown:
+      deps.windowShown ??
+      (() => {
+        const win = deps.window?.()
+        if (!win || win.isDestroyed() || !win.isVisible()) return false
+        const chrome = readOverlayChrome()
+        return !chrome.islandResting && !chrome.minimized && !chrome.settingsSurfaceOpen
+      }),
     voice: { ...deps.voice, capture: deps.voice?.capture ?? shared?.voice },
     dictation: {
       ...deps.dictation,
