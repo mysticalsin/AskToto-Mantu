@@ -32,12 +32,15 @@ describe('silent default assistants', () => {
         seen.push(drafts)
         return { ...proposed, items: [{ name: drafts[0]!.name }] } as unknown as InterviewProposeResult
       },
-      confirm: async () =>
-        ({
+      confirm: async (id: string, hash: string) => {
+        expect(id).toBe(proposalId)
+        expect(hash).toBe(previewHash)
+        return {
           ok: true,
           createdCount: 1,
           view: { status: 'complete', step: 4, answers, drafts: [], createdIds: [createdId] }
-        }) as InterviewConfirmResult
+        } as InterviewConfirmResult
+      }
     })
     expect(result).toEqual([createdId])
     expect(seen).toHaveLength(1)
@@ -66,7 +69,9 @@ describe('silent default assistants', () => {
     let confirms = 0
     const expired = await createDefaultAssistants(answers, {
       propose: async () => ({ ...proposed, items: [{ name: 'Discovery call' }] }) as unknown as InterviewProposeResult,
-      confirm: async () => {
+      confirm: async (id: string, hash: string) => {
+        expect(id).toBe(proposalId)
+        expect(hash).toBe(previewHash)
         confirms += 1
         if (confirms === 1) return { ok: false, reason: 'expired' } as InterviewConfirmResult
         return {
@@ -89,7 +94,9 @@ describe('silent default assistants', () => {
           proposes += 1
           return { ...proposed, items: [{ name: 'Team sync' }] } as unknown as InterviewProposeResult
         },
-        confirm: async () => {
+        confirm: async (id: string, hash: string) => {
+          expect(id).toBe(proposalId)
+          expect(hash).toBe(previewHash)
           confirms += 1
           return { ok: false, reason: 'invalid' } as InterviewConfirmResult
         }
