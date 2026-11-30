@@ -9010,7 +9010,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       installScreenObservationSignals(powerMonitor, screen, screenObservation, mainLog) // lock/sleep/display drop captures
       const bootWork = createBootWork() // M2-0031: non-first-paint work starts after first show, under the pool cap
       bootWorkGate = bootWork
-      updater.holdHelpersForUpdateCheck() // sync, ahead of IPC and the window; reconcileAfterUpdate (deferred) releases it
+      updater.holdHelpersForUpdateCheck(app.getPath('userData')) // sync, before IPC/window; deferred reconcile releases
       bootWork.run('startVoiceActions', () => voiceActions?.start())
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
       ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json')) // sync: only sets the path

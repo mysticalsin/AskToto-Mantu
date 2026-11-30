@@ -18,7 +18,7 @@ import {
   type StagedVerifyDeps,
   type UpdateEvent
 } from './update/update-lifecycle'
-import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import { clearInstallReceipt, hasInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
 // Via logger.ts, never `electron-log` directly: logger.ts is where the app's logging policy lives,
 // including the redirect that keeps a non-app process (a vitest worker) out of the installed app's
@@ -401,12 +401,13 @@ export interface ReconcileDeps {
 }
 
 /**
- * Synchronous, I/O-free half of the boot reconcile: hold native helpers back until reconcileAfterUpdate knows
- * whether an update just installed. index.ts calls it before IPC and the window, since the deferred reconcile
- * (bootWork) starts only after first show and helper-quarantine defaults to 'trusted'.
+ * Synchronous half of the boot reconcile: when an install receipt is on disk, hold native helpers back until
+ * reconcileAfterUpdate re-verifies them. index.ts calls it before IPC and the window, since the deferred reconcile
+ * (bootWork) starts only after first show and helper-quarantine defaults to 'trusted'. A boot with no receipt is
+ * not after an install and never holds: boot-queued helper consumers would otherwise start against 'pending'.
  */
-export function holdHelpersForUpdateCheck(): void {
-  setHelperTrust('pending')
+export function holdHelpersForUpdateCheck(userDataDir: string): void {
+  if (hasInstallReceipt(userDataDir)) setHelperTrust('pending')
 }
 
 /**
@@ -415,9 +416,9 @@ export function holdHelpersForUpdateCheck(): void {
  */
 export async function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
   const dir = deps.userDataDir()
-  // Synchronous, before the first await: helpers are held back until the receipt says whether an update just
-  // installed. Released again below the moment we know nothing needs re-checking.
-  setHelperTrust('pending')
+  // Synchronous, before the first await: with a receipt on disk, helpers are held back until it says whether an
+  // update just installed. Released again below the moment we know nothing needs re-checking.
+  holdHelpersForUpdateCheck(dir)
   const receipt = await readInstallReceipt(dir)
   const outcome = reconcileBootReceipt(receipt, deps.currentVersion)
   if (!receipt || outcome !== 'post-verify') {
