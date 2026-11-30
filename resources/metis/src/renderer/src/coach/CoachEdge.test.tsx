@@ -19,6 +19,7 @@ const view = (over: Partial<CoachEdgeView> = {}): CoachEdgeView => ({
   aiReady: true,
   harness: false,
   brief: { shown: false, loading: false, result: null },
+  context: null,
   ...over
 })
 const coachOf = (v: CoachEdgeView): LiveCoachApi => ({

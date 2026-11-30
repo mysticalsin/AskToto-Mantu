@@ -7,8 +7,11 @@ export interface QaLine {
 
 export type ShareSignal = 'sharing' | 'none' | 'unknown'
 
-/** The brain fixtures the harness can write: one account with two people, one past meeting and one objection. */
-export const QA_BRAIN_FIXTURES = ['acme-account', 'acme-account-confidential'] as const
+/**
+ * The brain fixtures the harness can write. Acme is one account, two people and one meeting.
+ * Northwind Example is the end-to-end account: two meetings, one open deal, two people, one win.
+ */
+export const QA_BRAIN_FIXTURES = ['acme-account', 'acme-account-confidential', 'northwind-example'] as const
 export type QaBrainFixture = (typeof QA_BRAIN_FIXTURES)[number]
 
 /** Channels the QA harness owns. Main registers them only in an unpackaged run started with the harness flag. */
