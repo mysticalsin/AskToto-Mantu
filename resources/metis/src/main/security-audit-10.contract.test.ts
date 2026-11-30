@@ -343,7 +343,7 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
     const save = sliceBetween('ipcMain.handle(IPC.mcpSaveConnection', 'ipcMain.handle(IPC.mcpDisconnect')
     expect(save).toMatch(/denyIfLimited\('mcp-outbound'\)/)
 
-    const push = sliceBetween('ipcMain.handle(IPC.mcpPush', 'ipcMain.handle(IPC.mcpClickupConnect')
+    const push = sliceBetween('ipcMain.handle(IPC.mcpPush', 'ipcMain.handle(IPC.authStatus')
     expect(push).toMatch(/denyIfLimited\('mcp-outbound'\)/)
     expect(push).toMatch(/const conn = s\.mcpConnections\.find/)
     expect(push.indexOf('skipped_confidential')).toBeLessThan(push.indexOf('recordOperatorCrmSend'))

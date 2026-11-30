@@ -412,11 +412,9 @@ describe('SettingsSchema', () => {
     expect(DEFAULT_SETTINGS.mcpConnections).toEqual([])
   })
 
-  it('defaults planeClientId to empty (main-owned DCR cache)', () => {
-    expect(DEFAULT_SETTINGS.planeClientId).toBe('')
-    expect(SettingsSchema.parse({ ...DEFAULT_SETTINGS }).planeClientId).toBe('')
-    expect(IPC.mcpPlaneConnect).toBe('mcp:planeConnect')
-    expect(IPC.mcpClickupDiscoverDestination).toBe('mcp:clickupDiscoverDestination')
+  it('does not keep Plane or ClickUp as settings or IPC', () => {
+    expect('planeClientId' in DEFAULT_SETTINGS || 'clickupClientId' in DEFAULT_SETTINGS).toBe(false)
+    expect('mcpPlaneConnect' in IPC || 'mcpClickupConnect' in IPC || 'mcpClickupDiscoverDestination' in IPC).toBe(false)
   })
 
   it('defaults asrQuality to best (live Whisper uses the large multilingual model)', () => {
@@ -456,38 +454,38 @@ describe('McpConnectionSchema', () => {
     if (r.success) expect(r.data).toEqual(conn)
   })
 
-  it('round-trips a Plane-kind connection carrying the X-Workspace-slug extra header', () => {
+  it('round-trips a HubSpot connection and a custom id, and rejects Plane and ClickUp', () => {
     const conn = {
-      id: 'plane',
-      kind: 'plane' as const,
-      label: 'Plane',
-      endpointUrl: 'https://mcp.plane.so/http/api-key/mcp',
+      id: 'hubspot',
+      kind: 'hubspot' as const,
+      label: 'HubSpot',
+      endpointUrl: 'https://mcp.hubspot.com/mcp',
       connected: true,
-      tools: ['workitem'],
-      extraHeaders: { 'X-Workspace-slug': 'acme' }
+      tools: ['search'],
+      extraHeaders: {}
     }
     const r = McpConnectionSchema.safeParse(conn)
     expect(r.success).toBe(true)
     if (r.success) expect(r.data).toEqual(conn)
+    const custom = McpConnectionSchema.safeParse({
+      id: 'c-0123456789abcdef',
+      kind: 'custom',
+      label: 'Notes'
+    })
+    expect(custom.success).toBe(true)
+    expect(McpConnectionSchema.safeParse({ id: 'clickup', kind: 'clickup', label: 'ClickUp' }).success).toBe(false)
+    expect(McpConnectionSchema.safeParse({ id: 'plane', kind: 'plane', label: 'Plane' }).success).toBe(false)
   })
 
-  it('accepts the schema-reserved clickup kind (no UI/IPC wiring yet, but the shape parses)', () => {
-    expect(McpConnectionSchema.safeParse({ id: 'clickup', kind: 'clickup', label: 'ClickUp' }).success).toBe(true)
-  })
-
-  it('stores the last ClickUp list on the connection (destination is main-owned)', () => {
+  it('stores the last successful sync on the connection', () => {
     const r = McpConnectionSchema.safeParse({
-      id: 'clickup',
-      kind: 'clickup',
-      label: 'ClickUp',
-      clickupListId: '901419032720',
-      clickupListName: 'Project 1'
+      id: 'odoo',
+      kind: 'odoo',
+      label: 'Odoo',
+      lastSyncAt: 1_700_000_000_000
     })
     expect(r.success).toBe(true)
-    if (r.success) {
-      expect(r.data.clickupListId).toBe('901419032720')
-      expect(r.data.clickupListName).toBe('Project 1')
-    }
+    if (r.success) expect(r.data.lastSyncAt).toBe(1_700_000_000_000)
   })
 
   it('rejects an unknown kind and an empty id/label', () => {
@@ -510,7 +508,7 @@ describe('McpConnectionSchema', () => {
       )
     }
     // The real ids still pass on each of those entry points.
-    for (const id of ['bidstack', 'plane', 'clickup']) {
+    for (const id of ['bidstack', 'odoo', 'hubspot', 'spotlight-ref', 'c-0123456789abcdef']) {
       expect(McpDisconnectPayloadSchema.safeParse({ connectionId: id }).success, `disconnect ${id}`).toBe(true)
       expect(McpPushPayloadSchema.safeParse({ connectionId: id, toolName: 't', args: {} }).success, `push ${id}`).toBe(
         true
@@ -519,7 +517,7 @@ describe('McpConnectionSchema', () => {
   })
 
   it('defaults endpointUrl/connected/tools/extraHeaders when only id+kind+label are given', () => {
-    const r = McpConnectionSchema.safeParse({ id: 'plane', kind: 'plane', label: 'Plane' })
+    const r = McpConnectionSchema.safeParse({ id: 'spotlight-ref', kind: 'spotlight-ref', label: 'Spotlight Ref' })
     expect(r.success).toBe(true)
     if (r.success) {
       expect(r.data.endpointUrl).toBe('')
@@ -558,7 +556,7 @@ describe('McpTestConnectionPayloadSchema / McpSaveConnectionPayloadSchema / McpD
   })
 
   it('defaults extraHeaders to {} when omitted, and accepts it when given (Plane workspace header)', () => {
-    const base = { connectionId: 'plane', endpointUrl: 'https://mcp.plane.so/http/api-key/mcp', apiKey: 'sk-abc' }
+    const base = { connectionId: 'hubspot', endpointUrl: 'https://mcp.hubspot.com/mcp', apiKey: 'sk-abc' }
     const r1 = McpTestConnectionPayloadSchema.safeParse(base)
     expect(r1.success).toBe(true)
     if (r1.success) expect(r1.data.extraHeaders).toEqual({})
@@ -596,7 +594,7 @@ describe('McpTestConnectionPayloadSchema / McpSaveConnectionPayloadSchema / McpD
   })
 
   it('Disconnect only requires a connectionId', () => {
-    expect(McpDisconnectPayloadSchema.safeParse({ connectionId: 'plane' }).success).toBe(true)
+    expect(McpDisconnectPayloadSchema.safeParse({ connectionId: 'odoo' }).success).toBe(true)
     expect(McpDisconnectPayloadSchema.safeParse({}).success).toBe(false)
   })
 })
@@ -661,7 +659,7 @@ describe('McpPushPayloadSchema', () => {
 
   it('accepts string/number/boolean/null primitive values within bounds', () => {
     const r = McpPushPayloadSchema.safeParse({
-      connectionId: 'plane',
+      connectionId: 'hubspot',
       toolName: 'x',
       args: { title: 'ok', count: 3, active: true, note: null }
     })

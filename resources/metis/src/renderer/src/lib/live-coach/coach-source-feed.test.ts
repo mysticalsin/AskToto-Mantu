@@ -16,8 +16,8 @@ const row = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
   ...over
 })
 const clickup = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
-  id: 'clickup',
-  label: 'ClickUp',
+  id: 'bidstack',
+  label: 'Polo Pre-Sales',
   role: 'action',
   slot: false,
   connected: true,
@@ -224,7 +224,7 @@ describe('coach source feed: suggested actions never write', () => {
 
 describe('confirmCueAction: the one place a suggestion is sent, only on a click', () => {
   const action = {
-    connectionId: 'clickup' as const,
+    connectionId: 'bidstack' as const,
     connectionLabel: 'ClickUp',
     toolName: 'clickup_create_task',
     args: { title: 'Send the pack', description: 'From a call: "Send the pack"' },
@@ -240,7 +240,7 @@ describe('confirmCueAction: the one place a suggestion is sent, only on a click'
     expect(await confirmCueAction({ action }, push)).toBe(true)
     expect(push).toHaveBeenCalledTimes(1)
     expect(push).toHaveBeenCalledWith({
-      connectionId: 'clickup',
+      connectionId: 'bidstack',
       toolName: 'clickup_create_task',
       args: action.args
     })

@@ -11,7 +11,7 @@ const cue: CoachCue = {
   say: 'Add this to ClickUp?',
   why: 'You promised it on this call. Nothing is added until you confirm.',
   action: {
-    connectionId: 'clickup',
+    connectionId: 'bidstack',
     connectionLabel: 'ClickUp',
     toolName: 'clickup_create_task',
     args: { title: 'Send the pack', description: 'From a call: "Send the pack"' },

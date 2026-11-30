@@ -387,59 +387,27 @@ describe('Set up Dust signs in through the browser', () => {
   })
 })
 
-describe('BRAIN-CONNECTORS — one-click ClickUp and Plane, Polo form stays', () => {
-  const product = blockAfter('function ProductConnectCard(', '\nexport function ClickupCard(')
+describe('BRAIN-CONNECTORS — one Connections section, Polo form stays', () => {
   const polo = blockAfter('function McpConnectionCard(', '\nexport const primaryBtnStyle')
-  const intelligence = blockAfter('function IntelligenceTab(', '\nexport function GraphSection(')
-  const productCopy = product.replace(/^\s*\/\/.*$/gm, '')
+  const section = readFileSync(join(__dirname, '../features/settings/BrainConnectionsSection.tsx'), 'utf8')
 
-  it('ClickUp and Plane default cards have no MCP URL field', () => {
-    const clickup = blockAfter('function ClickupCard(', '\nexport function PlaneCard(')
-    const plane = blockAfter('function PlaneCard(', '\nexport const OPERATOR_ENTITLEMENT_LABELS')
-    expect(productCopy).not.toMatch(/MCP endpoint URL/)
-    expect(clickup).toMatch(/<ClickUpMark/)
-    expect(plane).toMatch(/<PlaneMark/)
-    expect(intelligence).toMatch(/<ClickupCard /)
-    expect(intelligence).toMatch(/<PlaneCard /)
-  })
-
-  it('ClickUp Connect is the default CTA — no endpoint or key input until Advanced opens', () => {
-    expect(product).toMatch(/\{connecting \? waitingLabel : 'Connect'\}/)
-    expect(product).toMatch(/advanced \? \(/)
-    expect(product).toMatch(/API key/)
-    const keyInput = product.indexOf('type="password"')
-    const advancedGate = product.indexOf('{advanced ? (')
-    expect(keyInput).toBeGreaterThan(advancedGate)
-  })
-
-  it('Polo Pre-Sales still has the existing URL + key + Test + Save form', () => {
+  it('Polo Pre-Sales still has the URL, key, Test and Save form', () => {
     expect(polo).toMatch(/MCP endpoint URL/)
     expect(polo).toMatch(/API key/)
     expect(polo).toMatch(/Test connection/)
     expect(polo).toMatch(/Save/)
-    expect(intelligence).toMatch(/kind="bidstack"/)
-    expect(intelligence).toMatch(/defaultLabel="Polo Pre-Sales"/)
-    expect(intelligence).not.toMatch(/kind="plane"/)
+    expect(section).toMatch(/kind="bidstack"/)
+    expect(section).toMatch(/defaultLabel="Polo Pre-Sales"/)
+    expect(section).toMatch(/data-connection-row="odoo"/)
+    expect(section).toMatch(/data-connection-row="hubspot"/)
+    expect(section).toMatch(/data-connection-row="spotlight-ref"/)
+    expect(section).toMatch(/data-connection-row="custom"/)
+    expect(section).not.toMatch(/kind="plane"|kind="clickup"|<PlaneCard|<ClickupCard/)
   })
 
-  it('never auto-sends: product-connect cards have no useEffect that connects or pushes', () => {
-    expect(product).not.toMatch(/useEffect/)
-    expect(product).not.toMatch(/mcpPush/)
-    expect(product).toMatch(/onClick=\{\(\) => void runConnect\(\)\}/)
-  })
-
-  it('ClickUp connected line names the destination list when known', () => {
-    expect(product).toMatch(/Tasks go to \$\{conn\.clickupListName\}/)
-    expect(product).toMatch(/clickupListName: r\.clickupListName/)
-  })
-
-  it('official marks are the vendored simple-icons paths, not Lucide stand-ins', () => {
-    const clickup = readFileSync(join(__dirname, 'brand/ClickUpMark.tsx'), 'utf8')
-    const plane = readFileSync(join(__dirname, 'brand/PlaneMark.tsx'), 'utf8')
-    expect(clickup).toMatch(/#7B68EE/)
-    expect(clickup).toMatch(/M2 18\.439l3\.69-2\.828/)
-    expect(plane).toMatch(/currentColor/)
-    expect(plane).toMatch(/M0 5\.358a\.854/)
+  it('does not start a local program from the card', () => {
+    expect(section).not.toMatch(/spawn\(|exec\(|execFile\(/)
+    expect(section).toMatch(/commandConfirmed/)
   })
 })
 

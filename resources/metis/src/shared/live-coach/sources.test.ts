@@ -24,8 +24,8 @@ const tip = (over: Partial<CoachSourceTip> = {}): CoachSourceTip => ({
 })
 
 const target = (over: Partial<CoachSourceStatus> = {}): CoachSourceStatus => ({
-  id: 'clickup',
-  label: 'ClickUp',
+  id: 'bidstack',
+  label: 'Polo Pre-Sales',
   role: 'action',
   slot: false,
   connected: true,
@@ -293,11 +293,11 @@ describe('actionCueFor', () => {
     const cue = actionCueFor(commitment(), [target()], 1000)
     expect(cue?.type).toBe('action')
     expect(cue?.action).toMatchObject({
-      connectionId: 'clickup',
+      connectionId: 'bidstack',
       toolName: 'clickup_create_task',
       args: { title: 'I will send the security pack by Friday' }
     })
-    expect(cue?.action?.preview).toContain('ClickUp')
+    expect(cue?.action?.preview).toContain('Polo Pre-Sales')
     expect(cue?.action?.preview).toContain('security pack')
   })
   it('does nothing for their promise, a non-commitment, or without an allowed connection', () => {
@@ -339,6 +339,6 @@ describe('the engine takes source cues as candidates', () => {
   it('carries the action on the cue, unchanged', () => {
     const cue = actionCueFor(commitment(), [target()], 60_000)
     const state = coachStep(initialCoachState(), input({ sourceCues: cue ? [cue] : [] }))
-    expect(state.arbiter.visible?.action?.connectionId).toBe('clickup')
+    expect(state.arbiter.visible?.action?.connectionId).toBe('bidstack')
   })
 })

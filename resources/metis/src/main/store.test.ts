@@ -918,13 +918,13 @@ describe('store', () => {
           bidstackTools: ['push_meeting_recap'],
           mcpConnections: [
             {
-              id: 'plane',
-              kind: 'plane',
-              label: 'Plane',
-              endpointUrl: 'https://mcp.plane.so/http/api-key/mcp',
+              id: 'odoo',
+              kind: 'odoo',
+              label: 'Odoo',
+              endpointUrl: 'https://odoo.example.test/mcp',
               connected: true,
-              tools: ['workitem'],
-              extraHeaders: { 'X-Workspace-slug': 'acme' }
+              tools: ['search'],
+              extraHeaders: {}
             }
           ]
         }),
@@ -934,13 +934,13 @@ describe('store', () => {
       const s = getSettings()
       expect(s.mcpConnections).toEqual([
         {
-          id: 'plane',
-          kind: 'plane',
-          label: 'Plane',
-          endpointUrl: 'https://mcp.plane.so/http/api-key/mcp',
+          id: 'odoo',
+          kind: 'odoo',
+          label: 'Odoo',
+          endpointUrl: 'https://odoo.example.test/mcp',
           connected: true,
-          tools: ['workitem'],
-          extraHeaders: { 'X-Workspace-slug': 'acme' }
+          tools: ['search'],
+          extraHeaders: {}
         }
       ])
     })

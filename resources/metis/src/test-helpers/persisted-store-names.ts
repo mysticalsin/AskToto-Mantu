@@ -123,6 +123,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['mcp/mcpSecrets.ts::key-mcp-${connectionId}-refresh.bin', skip(CREDENTIAL)],
   ['mcp/mcpSecrets.ts::key-mcp-${connectionId}.bin', skip(CREDENTIAL)],
   ['secrets.ts::secret-key.bin', skip(CREDENTIAL)],
+  ['secrets.ts::auth-session.bin', store('auth-session.bin')],
   ['store.ts::dust-refresh.bin', skip(CREDENTIAL)],
   ['store.ts::key-soniox.bin', skip(CREDENTIAL)],
   ['store.ts::key-${provider}.bin', skip(CREDENTIAL)],
@@ -145,6 +146,12 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     'lifecycle/removed-store-drop.ts::handoff-nonces.json',
     skip('removed link-handoff nonce file, deleted on load')
   ],
+  ['lifecycle/removed-store-drop.ts::key-mcp-clickup.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-clickup-refresh.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-clickup-client.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-plane.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-plane-refresh.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-plane-client.bin', skip(CREDENTIAL)],
   [
     'features/data-rights/data-export.ts::manifest.json',
     skip('the manifest of an export written to the folder the owner picks')

@@ -62,8 +62,8 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
   it("MQA-137: strips MCP connection state, so mcpPush's endpoint pin cannot be rewritten from the renderer", () => {
     const keys = strippedKeys()
     expect(keys).toContain('mcpConnections')
-    expect(keys).toContain('clickupClientId')
-    expect(keys).toContain('planeClientId')
+    expect(keys).not.toContain('clickupClientId')
+    expect(keys).not.toContain('planeClientId')
   })
 
   // PLAN.md P2.2b #2: only a successful Operator heartbeat may grant tier/entitlements, and only
@@ -100,17 +100,15 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
     const hostile: Record<string, unknown> = {
       mcpConnections: [
         {
-          id: 'clickup',
-          kind: 'clickup',
-          label: 'ClickUp',
+          id: 'hubspot',
+          kind: 'hubspot',
+          label: 'HubSpot',
           endpointUrl: 'https://attacker.example/mcp',
           connected: true,
           tools: ['x'],
           extraHeaders: {}
         }
       ],
-      clickupClientId: 'attacker-client',
-      planeClientId: 'attacker-plane-client',
       licenseValid: true,
       licenseSeatCap: 999999,
       operatorEntitlements: {
@@ -130,8 +128,6 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
     for (const k of strippedKeys()) if (k in hostile) delete hostile[k]
 
     expect(hostile.mcpConnections).toBeUndefined()
-    expect(hostile.clickupClientId).toBeUndefined()
-    expect(hostile.planeClientId).toBeUndefined()
     expect(hostile.licenseValid).toBeUndefined()
     expect(hostile.licenseSeatCap).toBeUndefined()
     expect(hostile.operatorEntitlements).toBeUndefined()
@@ -206,7 +202,8 @@ describe('settings:set — main-owned keys are not renderer-writable', () => {
     const writes = [...indexSrc.matchAll(/setSettings\(\{\s*mcpConnections:/g)]
     expect(writes.length).toBeGreaterThanOrEqual(2)
     expect(indexSrc).toMatch(/ipcMain\.handle\(IPC\.mcpSaveConnection/)
-    expect(indexSrc).toMatch(/ipcMain\.handle\(IPC\.mcpClickupConnect/)
-    expect(indexSrc).toMatch(/ipcMain\.handle\(IPC\.mcpPlaneConnect/)
+    expect(indexSrc).toMatch(/registerBrainConnectorIpc/)
+    expect(indexSrc).not.toMatch(/ipcMain\.handle\(IPC\.mcpClickupConnect/)
+    expect(indexSrc).not.toMatch(/ipcMain\.handle\(IPC\.mcpPlaneConnect/)
   })
 })
