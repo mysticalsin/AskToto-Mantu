@@ -7362,12 +7362,33 @@ function registerIpc(): void {
         }
         if (hold.release()) return
       }
+      // Privacy-by-design pre-gate: evaluate foreground exclusions BEFORE ambient context, followUp
+      // (`groundScreenAsk` rewrites `req.mode` to 'answer' and deletes `req.image`), or vision OCR.
+      const wasVisionAsk = req.mode === 'vision' || Boolean(req.image)
+      const frontBefore = screenPreprocess.foreground()
+      const preScreenExclusion = isSensitiveScreenTarget({
+        appId: frontBefore?.windowId ?? '',
+        appName: frontBefore?.title ?? '',
+        windowTitle: frontBefore?.title ?? '',
+        privateViewOn: privateViewOn()
+      })
+      if (preScreenExclusion.excluded) {
+        ocrCapture.forget()
+        if (preScreenExclusion.reason === 'private-view') liveScreenIntel().clear()
+        if (wasVisionAsk) {
+          req.screenContext = undefined
+          req.image = undefined
+          return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+        }
+      }
       // Screen fast-path (M13, MQA-009, MQA-180): main's own cached description; the manifest names it ambient.
-      let screenGrounded = applyAmbientScreenContext(req, {
-        fresh: () => screenPreprocess.currentFreshContext(),
-        redact: s.redactSensitive,
-        log: (message) => mainLog.warn(message)
-      }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
+      let screenGrounded = preScreenExclusion.excluded
+        ? false
+        : applyAmbientScreenContext(req, {
+            fresh: () => screenPreprocess.currentFreshContext(),
+            redact: s.redactSensitive,
+            log: (message) => mainLog.warn(message)
+          }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
       const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
@@ -7377,45 +7398,36 @@ function registerIpc(): void {
       if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
       // A pasted, attached or captured frame is read on device. Pixels never reach a model.
       if (req.mode === 'vision' && req.image) {
-        const frontBefore = screenPreprocess.foreground()
-        const preCheck = isSensitiveScreenTarget({
-          appId: frontBefore?.windowId ?? '',
-          appName: frontBefore?.title ?? '',
-          windowTitle: frontBefore?.title ?? '',
+        screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
+      }
+      // Post-OCR privacy gate + Live Screen Intelligence observation (runs for BOTH followUp/groundScreenAsk
+      // and direct textOnlyAsk, regardless of whether groundScreenAsk already rewrote req.mode to 'answer').
+      const rawScreenCtx: unknown = req.screenContext
+      const freshScreenText = typeof rawScreenCtx === 'string' ? rawScreenCtx.trim() : ''
+      if (freshScreenText && freshScreenText !== NO_SCREEN_TEXT_MESSAGE) {
+        const frontNow = screenPreprocess.foreground()
+        const freshLines = freshScreenText.split('\n')
+        const postScreenExclusion = isSensitiveScreenTarget({
+          appId: frontNow?.windowId ?? '',
+          appName: frontNow?.title ?? '',
+          windowTitle: frontNow?.title ?? '',
+          ocrLines: freshLines,
           privateViewOn: privateViewOn()
         })
-        if (preCheck.excluded) {
+        if (postScreenExclusion.excluded) {
           req.screenContext = undefined
           req.image = undefined
-          if (preCheck.reason === 'private-view') liveScreenIntel().clear()
-          return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
-        }
-        screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
-        const rawFreshCtx: unknown = req.screenContext
-        const freshText = typeof rawFreshCtx === 'string' ? rawFreshCtx.trim() : ''
-        if (freshText && freshText !== NO_SCREEN_TEXT_MESSAGE) {
-          const front = screenPreprocess.foreground()
-          const freshLines = freshText.split('\n')
-          const postCheck = isSensitiveScreenTarget({
-            appId: front?.windowId ?? '',
-            appName: front?.title ?? '',
-            windowTitle: front?.title ?? '',
-            ocrLines: freshLines,
-            privateViewOn: privateViewOn()
-          })
-          if (postCheck.excluded) {
-            req.screenContext = undefined
-            req.image = undefined
-            if (postCheck.reason === 'private-view') liveScreenIntel().clear()
-            return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
-          }
+          ocrCapture.forget()
+          if (postScreenExclusion.reason === 'private-view') liveScreenIntel().clear()
+          if (wasVisionAsk) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+        } else {
           try {
             liveScreenIntel().observe({
               timestamp: Date.now(),
-              appId: front?.windowId ?? '',
-              appName: front?.title ?? '',
-              windowTitle: front?.title ?? '',
-              visualHash: `vision-${Date.now().toString(16)}`,
+              appId: frontNow?.windowId ?? '',
+              appName: frontNow?.title ?? '',
+              windowTitle: frontNow?.title ?? '',
+              visualHash: `screen-${Date.now().toString(16)}`,
               ocrLines: freshLines,
               privateViewOn: privateViewOn()
             })
@@ -7423,8 +7435,8 @@ function registerIpc(): void {
               .deltas.recentDeltas(4)
               .filter((d) => d.eventType !== 'initial' && d.addedLines.length > 0)
               .map((d) => `- ${d.application || d.windowTitle || 'Screen'}: ${d.addedLines.slice(0, 3).join(' | ')}`)
-            if (recentChanges.length > 0 && !freshText.includes('Recent screen changes:')) {
-              req.screenContext = `${freshText}\n\nRecent screen changes:\n${recentChanges.join('\n').slice(0, 1200)}`
+            if (recentChanges.length > 0 && !freshScreenText.includes('Recent screen changes:')) {
+              req.screenContext = `${freshScreenText}\n\nRecent screen changes:\n${recentChanges.join('\n').slice(0, 1200)}`
             }
           } catch {
             /* keep primary OCR context intact */

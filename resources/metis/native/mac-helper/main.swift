@@ -131,13 +131,42 @@ func fail(_ message: String) -> Never {
 
 // MARK: - watch-frontmost
 
-func emitFrontmost(_ app: NSRunningApplication?) {
+private var lastEmittedFrontmost = ""
+
+func frontmostWindowTitle(pid: pid_t) -> String {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return ""
+    }
+    for info in list {
+        guard let ownerPid = info[kCGWindowOwnerPID as String] as? Int32, ownerPid == pid else { continue }
+        let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+        if layer != 0 { continue }
+        if let raw = info[kCGWindowName as String] as? String {
+            let cleaned = raw
+                .replacingOccurrences(of: "\t", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
+        }
+    }
+    return ""
+}
+
+func emitFrontmost(_ app: NSRunningApplication?, deduplicate: Bool = false) {
     guard let app else { return }
     // Tabs are the field separator — strip them from free-text fields (same rule as the PS watcher).
     let bundle = (app.bundleIdentifier ?? "pid-\(app.processIdentifier)")
         .replacingOccurrences(of: "\t", with: " ")
     let name = (app.localizedName ?? "").replacingOccurrences(of: "\t", with: " ")
-    print("\(bundle)\t\(app.processIdentifier)\t\(name)")
+    let winTitle = frontmostWindowTitle(pid: app.processIdentifier)
+    let display = winTitle.isEmpty || winTitle.caseInsensitiveCompare(name) == .orderedSame
+        ? name
+        : "\(name) - \(winTitle)"
+    let line = "\(bundle)\t\(app.processIdentifier)\t\(display)"
+    if deduplicate && line == lastEmittedFrontmost { return }
+    lastEmittedFrontmost = line
+    print(line)
     fflush(stdout)
 }
 
@@ -157,6 +186,10 @@ func watchFrontmost() -> Never {
         queue: .main
     ) { note in
         emitFrontmost(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+    // Also notice same-app window switches (e.g. opening an Incognito / Private Browsing window in Chrome/Safari).
+    Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+        emitFrontmost(NSWorkspace.shared.frontmostApplication, deduplicate: true)
     }
     RunLoop.main.run()
     exit(0)
