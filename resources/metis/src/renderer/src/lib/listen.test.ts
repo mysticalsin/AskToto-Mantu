@@ -565,7 +565,12 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
       switchRun: { lang: 'English', count: 1, stray: 1, strayLang: 'Spanish' },
       shouldPin: false
     })
-    const next = advanceLanguageProbe({ detected: 'French', pinnedLang: null, switchRun: stray.switchRun, switchAfter: 2 })
+    const next = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: null,
+      switchRun: stray.switchRun,
+      switchAfter: 2
+    })
     expect(next).toEqual({ pinnedLang: null, switchRun: { lang: 'French', count: 1 }, shouldPin: false })
   })
 
@@ -662,7 +667,9 @@ describe('speakerEmbedResultIsStale — late Whisper labels stay in their meetin
 
 describe('cloud them named WHO — attach upgrades + embed after final', () => {
   it('attachSpeakerName upgrades session/unknown placeholders via canUpgradeSpeakerLabel', () => {
-    expect(listenSrc).toMatch(/l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/)
+    expect(listenSrc).toMatch(
+      /l\.t === t && l\.speaker === 'them' && l\.nameState !== 'corrected-by-user' && canUpgradeSpeakerLabel\(l\.name\)/
+    )
     expect(listenSrc).toMatch(/import \{ canUpgradeSpeakerLabel \} from '@shared\/speaker-names'/)
   })
 
