@@ -92,10 +92,14 @@ function findRepoRoot(startDir: string): string {
   return startDir
 }
 
-/** Absolute path where the helper binary lives for THIS run (packaged resources vs repo checkout) —
- *  same dual resolution local-runtime.ts uses for llama-server. */
-export function macHelperPath(): string {
-  if (app.isPackaged) return join(process.resourcesPath, 'mac-helper', 'metis-mac-helper')
+/** Absolute path where the helper binary lives for THIS run (packaged resources vs repo checkout).
+ *  Safe inside Electron utilityProcess where `app` is undefined: falls back to checking `app.asar` in resourcesPath. */
+export function macHelperPath(options?: { isPackaged?: boolean; resourcesPath?: string }): string {
+  const resPath = options?.resourcesPath ?? (typeof process.resourcesPath === 'string' ? process.resourcesPath : '')
+  const packaged =
+    options?.isPackaged ??
+    (Boolean(app?.isPackaged) || (resPath.length > 0 && existsSync(join(resPath, 'app.asar'))))
+  if (packaged && resPath.length > 0) return join(resPath, 'mac-helper', 'metis-mac-helper')
   return join(findRepoRoot(__dirname), 'resources', 'mac-helper', 'metis-mac-helper')
 }
 

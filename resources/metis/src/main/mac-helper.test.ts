@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
@@ -109,6 +110,47 @@ describe('buildOcrContext', () => {
 describe('macHelperPath / macHelperPresent', () => {
   it('resolves inside the repo checkout when unpackaged', () => {
     expect(macHelperPath().endsWith(join('resources', 'mac-helper', 'metis-mac-helper'))).toBe(true)
+  })
+
+  it('resolves packaged resources path when isPackaged is undefined and app.asar exists in resourcesPath', () => {
+    const resDir = mkdtempSync(join(tmpdir(), 'mac-helper-packaged-'))
+    try {
+      writeFileSync(join(resDir, 'app.asar'), '')
+      expect(macHelperPath({ isPackaged: undefined, resourcesPath: resDir })).toBe(
+        join(resDir, 'mac-helper', 'metis-mac-helper')
+      )
+    } finally {
+      rmSync(resDir, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves repo checkout path when isPackaged is undefined and app.asar is absent', () => {
+    const resDir = mkdtempSync(join(tmpdir(), 'mac-helper-dev-'))
+    try {
+      expect(macHelperPath({ isPackaged: undefined, resourcesPath: resDir }).endsWith(
+        join('resources', 'mac-helper', 'metis-mac-helper')
+      )).toBe(true)
+    } finally {
+      rmSync(resDir, { recursive: true, force: true })
+    }
+  })
+
+  it('never throws when electron app is undefined (utilityProcess environment)', async () => {
+    const resDir = mkdtempSync(join(tmpdir(), 'mac-helper-utility-'))
+    const prevResourcesPath = process.resourcesPath
+    try {
+      writeFileSync(join(resDir, 'app.asar'), '')
+      vi.resetModules()
+      vi.doMock('electron', () => ({ app: undefined }))
+      Object.defineProperty(process, 'resourcesPath', { value: resDir, configurable: true })
+      const mod = await import('./mac-helper')
+      expect(mod.macHelperPath()).toBe(join(resDir, 'mac-helper', 'metis-mac-helper'))
+    } finally {
+      Object.defineProperty(process, 'resourcesPath', { value: prevResourcesPath, configurable: true })
+      vi.doUnmock('electron')
+      vi.resetModules()
+      rmSync(resDir, { recursive: true, force: true })
+    }
   })
 
   it('is never present on non-darwin platforms', () => {
