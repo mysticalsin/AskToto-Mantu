@@ -1039,11 +1039,9 @@ export const BaseSettingsSchema = z.object({
   meetingAutoRecord: z.boolean().default(false),
   teamsChatNotice: z.boolean().default(true), // on unless the user turns it off
   teamsChatNoticeSetByUser: z.boolean().default(false), // stored choice marker; the Settings toggle sets it with teamsChatNotice
+  teamsPresenceUrl: z.string().default(''), teamsPresenceScope: z.string().default(''),
   keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
-  // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
-  // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
-  // Métis's own screen capture.
   contentProtection: z.boolean(),
   // Private View: Métis itself won't look at (or send) YOUR screen while this is on — gates the
   // whole capture pipeline in main. Split from contentProtection on 2026-07-06: one flag carried both
@@ -1555,6 +1553,8 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingAutoRecord: false,
   teamsChatNotice: true,
   teamsChatNoticeSetByUser: false,
+  teamsPresenceUrl: '',
+  teamsPresenceScope: '',
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,

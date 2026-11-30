@@ -598,6 +598,11 @@ import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
 import { tellTeamsMeetingChat } from './teams-meeting-notice'
+import {
+  installTeamsPresenceLifecycle,
+  leaveTeamsPresenceBefore,
+  teamsPresenceLeave
+} from './teams-presence-leave-wire'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
@@ -1283,7 +1288,7 @@ function bindMeetingPhaseSideEffects(): void {
     getWindow: () => win,
     getSpeechDesktop: () => speechDesktop,
     navigationEpoch: () => speechNavigationEpoch,
-    noteRecordingOff: () => noteListening(false),
+    noteRecordingOff: () => { noteListening(false); void teamsPresenceLeave.leaveForStop() },
     revokeScreen: () => screenObservation.revoke('session-ended'),
     bumpSpeechPack: () => { speechPackCaptureRevision += 1 },
     refreshSpeechPack: () => speechPackDesktop?.refresh(),
@@ -3296,7 +3301,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // MQA-038: the reloaded window never sends listeningState(false). Reset Dust, the tray, and power save here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
-    setListeningActive(false)
+    setListeningActive(false); void teamsPresenceLeave.leaveForStop()
     lastPlainAskAt = 0
     audioSelfTest = false
     setAudioArmed(false)
@@ -4996,10 +5001,7 @@ const shortcutActions: Record<string, () => void> = {
   'scroll-right': () => moveBy(60, 0)
 }
 
-// Reserved macOS escape hatch. This intentionally stays outside Settings' configurable shortcuts:
-// it must keep its meaning even if a user imports or edits shortcut settings. It asks for a graceful
-// app quit first, so `before-quit` below keeps its bounded transcript flush. If Electron's main process
-// itself is unresponsive, macOS's native Option+Command+Escape remains the recovery path.
+// Reserved macOS escape hatch outside Settings shortcuts. Quit stays graceful so before-quit can flush.
 const EMERGENCY_FORCE_QUIT_ACCELERATOR = 'Command+Control+Escape'
 
 // Only the hosted, unpackaged QA smoke passes this fixed switch. The observer writes closed enum tokens only.
@@ -5007,11 +5009,7 @@ const quitTrace = createQuitTrace(!app.isPackaged && app.commandLine.hasSwitch('
   process.stdout.write(`${line}\n`)
 })
 
-// Every child process this app spawns that the OS does not end with it, in teardown order: the producers of
-// local-model work (screen pre-analysis, which owns the foreground watcher, import decodes, and the ASR/
-// speaker-embedding utilityProcess hosts they use) before the runtimes they feed. The packaged smoke
-// (M2-0231) caught these utilityProcess hosts surviving quit on Windows, so each gets its own explicit,
-// signal-only kill here rather than trusting Electron to end them on its own.
+// Sidecars stop in teardown order. Packaged smoke showed utilityProcess hosts surviving quit.
 const stopAllSidecars = createStopAll(
   [
     { name: 'screen-preprocess', stop: () => screenPreprocess.stop() },
@@ -6803,7 +6801,9 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
+    await teamsPresenceLeave.leaveForSignOut()
     const status = await authSignIn()
+    if (status.ok) void teamsPresenceLeave.leaveStale()
     if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
     // The session is already saved. Account-switch cleanup still runs before enrolment, but a
     // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
@@ -6823,7 +6823,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
-    authSignOut()
+    await leaveTeamsPresenceBefore(authSignOut)
     setSettings({ microsoftAuth: 'signedOut' })
     if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
     await importJobs?.cancelAll()
@@ -8471,13 +8471,12 @@ function registerIpc(): void {
         /* Listen stays up when speaker warmup cannot start */
       }
     },
-    noteListeningStopped: () => {
-      noteMeetingListening(false)
-    },
+    noteListeningStopped: () => { noteMeetingListening(false); void teamsPresenceLeave.leaveForStop() },
     onMeetingStart: () => {
       if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
       resetDustConversation()
       const s = getSettings()
+      void teamsPresenceLeave.beginJoin()
       void tellTeamsMeetingChat(s.teamsChatNotice)
       const dustKey = getApiKey('dust')
       const baseAgent = (s.providerModels['dust'] || '').trim()
@@ -9230,6 +9229,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       auditLog('app.crash', crashDetail('boot', { message: redactSecrets(e instanceof Error ? e.message : String(e)) }))
     })
 }
+installTeamsPresenceLifecycle(app)
 const quitLifecycle = installAppQuitLifecycle(app, {
   speechPackDesktop: () => speechPackDesktop,
   beginInputShutdown: () => {
