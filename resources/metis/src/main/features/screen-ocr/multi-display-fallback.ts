@@ -1,13 +1,14 @@
 /**
- * Multi-display empty-screen fallback for one-shot screen capture.
+ * Multi-display source matching and empty-screen fallback for one-shot screen capture.
  *
- * When a user keeps the Métis bar on a secondary monitor that has only desktop wallpaper (and Métis
- * itself is hidden from capture via contentProtection), moving the cursor to click Capture Screen
- * makes cursorDisplayId() point at that blank monitor while their real work windows sit on their
- * primary or other display. `desktopCapturer.getSources({ types: ['screen'] })` already returns
- * thumbnails for all connected displays in one OS call; if the cursor's display has no readable
- * text, this helper checks the remaining displays (primary display first) and selects the first
- * display with visible text, flagging `matched: undefined` so `displayMismatch` stays accurate.
+ * Ensures Capture Screen and Summarize Screen work reliably on ANY connected display (built-in,
+ * external 4K, ultrawide, portrait, AirPlay/Sidecar, USB-C docks, macOS & Windows):
+ * 1. `matchDisplaySource` resolves the requested display across `source.display_id`, `source.id`
+ *    (`screen:<id>:0`), and ordinal display index when Electron leaves `display_id` blank.
+ * 2. `selectReadableDisplayCapture` checks the cursor display first; if it has only blank wallpaper
+ *    or empty desktop menu-bar chrome (e.g. macOS "Finder File Edit View Go Window Help 18:45"), it
+ *    scans remaining connected displays (primary display first) and selects the display with real
+ *    visible window content, flagging `switched: true` so `displayMismatch` stays accurate.
  */
 
 export interface EncodedDisplayFrame {
@@ -18,15 +19,112 @@ export interface EncodedDisplayFrame {
   print: unknown
 }
 
+export interface ScreenSourceLike {
+  id?: string
+  display_id?: string
+}
+
 const MIN_READABLE_NON_SPACE_CHARS = 3
 
-/** True when OCR extracted meaningful visible text rather than blank wallpaper noise. */
+/** Standard empty-desktop menu-bar / taskbar / clock / battery tokens that appear even on blank monitors. */
+const MENU_BAR_CHROME_WORDS = new Set([
+  'finder',
+  'file',
+  'edit',
+  'view',
+  'go',
+  'window',
+  'help',
+  'apple',
+  'mon',
+  'tue',
+  'wed',
+  'thu',
+  'fri',
+  'sat',
+  'sun',
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'may',
+  'jun',
+  'jul',
+  'aug',
+  'sep',
+  'oct',
+  'nov',
+  'dec',
+  'am',
+  'pm',
+  'search',
+  'start',
+  'eng',
+  'fra'
+])
+
+/** Parse a numeric display id out of an Electron desktopCapturer source id such as `screen:69733382:0`. */
+export function parseDisplayIdFromSourceId(sourceId: string | undefined): string {
+  if (typeof sourceId !== 'string') return ''
+  const match = /^screen:(\d+)(?::\d+)?$/i.exec(sourceId.trim())
+  return match ? match[1] : ''
+}
+
+/** Resolve the best display id string carried by a desktopCapturer source. */
+export function resolveSourceDisplayId(source: ScreenSourceLike): string {
+  const direct = String(source.display_id ?? '').trim()
+  if (direct) return direct
+  return parseDisplayIdFromSourceId(source.id)
+}
+
+/**
+ * Match a requested Electron Display to its desktopCapturer source across macOS and Windows.
+ * Falls back cleanly from exact `display_id` -> `source.id` (`screen:<id>:0`) -> ordinal display index.
+ */
+export function matchDisplaySource<TSource extends ScreenSourceLike>(
+  sources: readonly TSource[],
+  requestedDisplayId: number,
+  allDisplays: readonly { id: number }[]
+): TSource | undefined {
+  const reqKey = String(requestedDisplayId)
+  const byDisplayId = sources.find((s) => String(s.display_id ?? '').trim() === reqKey)
+  if (byDisplayId) return byDisplayId
+
+  const bySourceId = sources.find((s) => parseDisplayIdFromSourceId(s.id) === reqKey)
+  if (bySourceId) return bySourceId
+
+  if (sources.length > 0 && sources.length === allDisplays.length) {
+    const idx = allDisplays.findIndex((d) => d.id === requestedDisplayId)
+    if (idx >= 0 && idx < sources.length) return sources[idx]
+  }
+  return undefined
+}
+
+/** True when OCR extracted meaningful visible text rather than 1-2 char wallpaper noise. */
 export function hasReadableScreenText(text: string | null | undefined): boolean {
   if (typeof text !== 'string') return false
   return text.replace(/\s+/g, '').length >= MIN_READABLE_NON_SPACE_CHARS
 }
 
-export async function selectReadableDisplayCapture<TSource extends { display_id?: string }>(opts: {
+/**
+ * Score substantive non-chrome screen text so an empty monitor showing only the macOS menu bar
+ * (`Finder File Edit View Go Window Help Mon Nov 30 18:45 100%`) still falls back to a monitor
+ * that has real application windows open.
+ */
+export function substantiveScreenTextScore(text: string | null | undefined): number {
+  if (typeof text !== 'string' || !text.trim()) return 0
+  const cleaned = text
+    .replace(/\b\d{1,2}:\d{2}(:\d{2})?\b/g, ' ')
+    .replace(/\b\d{1,3}%/g, ' ')
+    .replace(/\b\d{1,2}\b/g, ' ')
+  const tokens = cleaned
+    .split(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9]+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && !MENU_BAR_CHROME_WORDS.has(w.toLowerCase()))
+  return tokens.reduce((sum, w) => sum + w.length, 0)
+}
+
+export async function selectReadableDisplayCapture<TSource extends ScreenSourceLike>(opts: {
   src: TSource
   matched: TSource | undefined
   sources: readonly TSource[]
@@ -36,15 +134,16 @@ export async function selectReadableDisplayCapture<TSource extends { display_id?
 }): Promise<{
   src: TSource
   matched: TSource | undefined
+  switched: boolean
   encoded: EncodedDisplayFrame | null
 }> {
   const { sources, primaryDisplayId, encodeSource, readText } = opts
   const initialEncoded = await encodeSource(opts.src)
   if (!initialEncoded || initialEncoded.width < 1 || initialEncoded.height < 1 || !initialEncoded.image) {
-    return { src: opts.src, matched: opts.matched, encoded: initialEncoded }
+    return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
   }
-  if (sources.length <= 1 || !opts.matched || typeof readText !== 'function') {
-    return { src: opts.src, matched: opts.matched, encoded: initialEncoded }
+  if (sources.length <= 1 || typeof readText !== 'function') {
+    return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
   }
 
   let initialText: string | null = null
@@ -53,16 +152,19 @@ export async function selectReadableDisplayCapture<TSource extends { display_id?
   } catch {
     initialText = null
   }
-  if (hasReadableScreenText(initialText)) {
-    return { src: opts.src, matched: opts.matched, encoded: initialEncoded }
+  const initialReadable = hasReadableScreenText(initialText)
+  const initialSubstantive = substantiveScreenTextScore(initialText)
+  // Fast path: cursor display already has substantive non-chrome text.
+  if (initialReadable && initialSubstantive >= 3) {
+    return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
   }
 
   const primaryKey = primaryDisplayId !== undefined ? String(primaryDisplayId) : ''
   const others = sources
     .filter((candidate) => candidate !== opts.src)
     .sort((a, b) => {
-      const aPrimary = primaryKey !== '' && String(a.display_id ?? '') === primaryKey ? 0 : 1
-      const bPrimary = primaryKey !== '' && String(b.display_id ?? '') === primaryKey ? 0 : 1
+      const aPrimary = primaryKey !== '' && resolveSourceDisplayId(a) === primaryKey ? 0 : 1
+      const bPrimary = primaryKey !== '' && resolveSourceDisplayId(b) === primaryKey ? 0 : 1
       return aPrimary - bPrimary
     })
 
@@ -71,10 +173,13 @@ export async function selectReadableDisplayCapture<TSource extends { display_id?
       const altEncoded = await encodeSource(candidate)
       if (!altEncoded || altEncoded.width < 1 || altEncoded.height < 1 || !altEncoded.image) continue
       const altText = await readText(altEncoded.ocrImage ?? altEncoded.image)
-      if (hasReadableScreenText(altText)) {
+      const altReadable = hasReadableScreenText(altText)
+      const altSubstantive = substantiveScreenTextScore(altText)
+      if (altReadable && (altSubstantive > initialSubstantive || (!initialReadable && altReadable))) {
         return {
           src: candidate,
           matched: undefined,
+          switched: true,
           encoded: altEncoded
         }
       }
@@ -83,5 +188,5 @@ export async function selectReadableDisplayCapture<TSource extends { display_id?
     }
   }
 
-  return { src: opts.src, matched: opts.matched, encoded: initialEncoded }
+  return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
 }

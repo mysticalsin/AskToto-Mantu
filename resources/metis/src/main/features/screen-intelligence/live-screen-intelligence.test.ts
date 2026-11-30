@@ -24,7 +24,10 @@ describe('Live Screen Intelligence subsystem', () => {
     expect(isSensitiveScreenTarget({ appName: 'Bitwarden' }).excluded).toBe(true)
     expect(isSensitiveScreenTarget({ windowTitle: 'New Incognito Window - Chrome' }).excluded).toBe(true)
     expect(isSensitiveScreenTarget({ privateViewOn: true }).reason).toBe('private-view')
-    expect(isSensitiveScreenTarget({ appId: 'com.mantu.asktoto' }).excluded).toBe(true)
+    // Clicking the Métis bar focuses Métis itself, while contentProtection hides Métis from OS capture
+    // so the underlying user screen remains readable.
+    expect(isSensitiveScreenTarget({ appId: 'com.mantu.asktoto' }).excluded).toBe(false)
+    expect(isSensitiveScreenTarget({ appId: 'com.mantu.asktoto.qa', appName: 'Metis QA' }).excluded).toBe(false)
     expect(isSensitiveScreenTarget({ appName: 'Google Chrome', windowTitle: 'Acme Renewal CRM' }).excluded).toBe(false)
 
     expect(isPasswordAccessibilityNode('AXSecureTextField')).toBe(true)
@@ -211,6 +214,35 @@ describe('Live Screen Intelligence subsystem', () => {
     expect(engine.store.count()).toBe(beforeIncognito)
     expect(engine.searchHistory('Secret banking')).toHaveLength(0)
     expect(engine.searchHistory('Confidential payroll')).toHaveLength(0)
+
+    // Non-browser apps (IDE, Terminal, docs, or Metis bar focus) mentioning "Incognito" or "1Password" in prose
+    // must NEVER be falsely blocked from screen OCR!
+    const ideDelta = engine.observe({
+      timestamp: clock + 5_000,
+      appId: 'com.microsoft.VSCode',
+      appName: 'Code',
+      windowTitle: 'privacy.ts - Metis',
+      visualHash: 'hash-ide-docs',
+      ocrLines: [
+        'privacy.ts - Metis',
+        'Blocks Incognito windows and 1Password vaults cleanly',
+        'export function isSensitiveScreenTarget(input)'
+      ]
+    })
+    expect(ideDelta).not.toBeNull()
+    expect(ideDelta?.meaningful).toBe(true)
+
+    // Focusing Metis itself (clicking Capture screen / Summarize screen) must also allow reading the screen behind Metis
+    const metisClickDelta = engine.observe({
+      timestamp: clock + 7_000,
+      appId: 'com.mantu.asktoto.qa',
+      appName: 'Metis QA',
+      windowTitle: 'Metis QA',
+      visualHash: 'hash-behind-metis',
+      ocrLines: ['Q4 Board Presentation', 'Revenue target: EUR 42M']
+    })
+    expect(metisClickDelta).not.toBeNull()
+    expect(metisClickDelta?.meaningful).toBe(true)
     engine.close()
   })
 })

@@ -1,12 +1,15 @@
 /**
  * Privacy-by-design exclusion policy for Live Screen Intelligence.
- * Blocks password managers, private/incognito windows, password fields, and Métis's own windows
- * before any screen text is indexed, delta-diffed, or stored.
+ * Blocks password managers, private/incognito windows, and password fields before any
+ * screen text is indexed, delta-diffed, or stored.
+ *
+ * NOTE: Métis's own bundle IDs (`com.mantu.asktoto*`) are intentionally NOT excluded here:
+ * Métis hides its own overlay from OS screen capture via `contentProtection`, so when the
+ * user clicks Capture Screen / Summarize Screen (focusing Métis), OS capture reads the user's
+ * work window behind Métis. Excluding Métis here broke every Capture Screen / Summarize Screen click.
  */
 
 export const DEFAULT_EXCLUDED_APPS: readonly string[] = [
-  'com.mantu.asktoto',
-  'com.mantu.asktoto.qa',
   'com.1password.1password',
   'com.agilebits.onepassword7',
   'com.bitwarden.desktop',
@@ -28,7 +31,10 @@ export const DEFAULT_EXCLUDED_APPS: readonly string[] = [
 const PRIVATE_WINDOW_RE =
   /\b(inprivate|incognito|you['’]?ve gone incognito|you are in incognito|private browsing|private window|tor browser|navigation priv[ée]e|fen[êe]tre priv[ée]e)\b/i
 
-const PASSWORD_MANAGER_CHROME_RE = /\b(1password|bitwarden|keepassxc|keychain access|lastpass vault|dashlane|proton pass)\b/i
+const BROWSER_APP_RE =
+  /\b(chrome|safari|edge|edgemac|firefox|brave|arc|opera|vivaldi|orion|chromium|tor browser|browser)\b/i
+
+const PASSWORD_MANAGER_HEADER_RE = /^(1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(\s+[\d.]+)?$/i
 
 const PASSWORD_ROLE_RE = /\b(axsecuretextfield|password|secret|passcode|pinfield)\b/i
 
@@ -51,20 +57,30 @@ function normalizeId(value: string | undefined): string {
   return (value ?? '').trim().toLowerCase()
 }
 
+function isBrowserTarget(appId?: string, appName?: string): boolean {
+  const combined = `${appId ?? ''} ${appName ?? ''}`.trim()
+  return combined.length > 0 && BROWSER_APP_RE.test(combined)
+}
+
 /**
  * Inspect top chrome/header OCR lines for private-browsing or password-manager indicators.
- * Essential on macOS where `watch-frontmost` reports `bundleId` + `localizedName` (e.g. "Google Chrome")
- * rather than the per-window AX title ("New Tab - Incognito").
+ * Scoped to web browsers for Incognito/InPrivate chrome markers and short standalone app headers
+ * for password managers so docs, IDEs, chats, or slides merely mentioning those words are NEVER blocked.
  */
-export function containsPrivateBrowserChrome(lines: readonly string[] | undefined): 'private-window' | 'excluded-app' | null {
+export function containsPrivateBrowserChrome(
+  lines: readonly string[] | undefined,
+  appId?: string,
+  appName?: string
+): 'private-window' | 'excluded-app' | null {
   if (!lines || lines.length === 0) return null
+  const browser = isBrowserTarget(appId, appName)
   let checked = 0
   for (const raw of lines) {
     const trimmed = raw.trim()
     if (!trimmed) continue
     checked += 1
-    if (PRIVATE_WINDOW_RE.test(trimmed)) return 'private-window'
-    if (checked <= 6 && PASSWORD_MANAGER_CHROME_RE.test(trimmed)) return 'excluded-app'
+    if (browser && PRIVATE_WINDOW_RE.test(trimmed)) return 'private-window'
+    if (checked <= 5 && trimmed.length <= 32 && PASSWORD_MANAGER_HEADER_RE.test(trimmed)) return 'excluded-app'
     if (checked >= 12) break
   }
   return null
@@ -89,7 +105,7 @@ export function isSensitiveScreenTarget(input: ScreenExclusionInput): ScreenExcl
       return { excluded: true, reason: 'excluded-app' }
     }
   }
-  const ocrReason = containsPrivateBrowserChrome(input.ocrLines)
+  const ocrReason = containsPrivateBrowserChrome(input.ocrLines, input.appId, input.appName)
   if (ocrReason) return { excluded: true, reason: ocrReason }
   return { excluded: false, reason: null }
 }

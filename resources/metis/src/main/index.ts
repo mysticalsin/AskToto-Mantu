@@ -211,7 +211,11 @@ import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
 import { diagnosticsIdentity, ocrCapture, ocrCheckEngine, screenOcr, type OcrCopy } from './features/screen-ocr/host'
-import { selectReadableDisplayCapture } from './features/screen-ocr/multi-display-fallback'
+import {
+  matchDisplaySource,
+  resolveSourceDisplayId,
+  selectReadableDisplayCapture
+} from './features/screen-ocr/multi-display-fallback'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
@@ -4633,7 +4637,8 @@ type CapturedScreen = { image: string; width: number; height: number; dispId: nu
 let interactiveCaptureDepth = 0
 
 async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen & OcrCopy> {
-  const disp = screen.getAllDisplays().find(({ id }) => id === displayId)
+  const allDisplays = screen.getAllDisplays()
+  const disp = allDisplays.find(({ id }) => id === displayId)
   if (!disp) throw new Error('The selected display changed before Métis could capture it. Try again.')
   const sf = disp.scaleFactor || 1
   // Vision copy: 1280px q72 JPEG (faster upload, less prefill). On-device OCR reads a sharper copy (ocrCapture).
@@ -4642,10 +4647,15 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   const fullW = Math.round(disp.size.width * sf)
   const fullH = Math.round(disp.size.height * sf)
   const capScale = region ? 1 : Math.min(1, CAPTURE_EDGE / Math.max(fullW, fullH)) // a region is cropped at full resolution first
-  const thumbnailSize = {
-    width: Math.max(1, Math.round(fullW * capScale)),
-    height: Math.max(1, Math.round(fullH * capScale))
-  }
+  // On multi-display setups, use a square bounding box (CAPTURE_EDGE x CAPTURE_EDGE) so desktopCapturer
+  // preserves every monitor's native aspect ratio (landscape, portrait, 4K, ultrawide) at full OCR sharpness.
+  const thumbnailSize =
+    !region && allDisplays.length > 1
+      ? { width: CAPTURE_EDGE, height: CAPTURE_EDGE }
+      : {
+          width: Math.max(1, Math.round(fullW * capScale)),
+          height: Math.max(1, Math.round(fullH * capScale))
+        }
   // `not-determined` must still reach desktopCapturer: on macOS the tiny ScreenCaptureKit probe is what
   // registers this app with TCC and lets the system show its first permission prompt. A known denial,
   // however, cannot recover by retrying and must never fall through to a text-only vision answer.
@@ -4663,18 +4673,17 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
         )
     }
   )
-  // Match the source to the display under the cursor. With one available source it is necessarily the
-  // requested display. With several, never fall back to an arbitrary one: sending another monitor to a
-  // provider is worse than asking the user to retry after a display-topology change.
+  // Match the source to the display under the cursor across display_id, source.id (`screen:<id>:0`),
+  // and ordinal display index so external, USB-C, AirPlay, and Windows multi-monitor setups always resolve.
   // MQA-110: this real capture just proved whether screen recording works right now — fold that back
   // into the readiness cache so a permission revoked after the boot probe stops reporting stale 'granted'.
   noteScreenCaptureOutcome(sources.length > 0)
   screenPerm.screenPermission().noteOutcome(sources.length > 0)
-  let matched = sources.find((s) => String(s.display_id) === String(disp.id))
+  let matched = matchDisplaySource(sources, disp.id, allDisplays)
   if (!matched && sources.length > 1) {
     auditLog('capture.display_mismatch', {
       requested: String(disp.id),
-      available: sources.map((s) => String(s.display_id))
+      available: sources.map((s) => resolveSourceDisplayId(s))
     })
     throw new Error('Métis could not identify the selected display. Check your display connection and try again.')
   }
@@ -4693,7 +4702,8 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
     return ocrCapture.encodeFrame(thumb.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE, thumb)
   }
   let encoded: Awaited<ReturnType<typeof encodeThumbnail>>
-  if (!region && interactiveCaptureDepth > 0 && sources.length > 1 && matched) {
+  let switchedDisplay = false
+  if (!region && interactiveCaptureDepth > 0 && sources.length > 1) {
     const picked = await selectReadableDisplayCapture({
       src,
       matched,
@@ -4704,6 +4714,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
     })
     src = picked.src
     matched = picked.matched
+    switchedDisplay = picked.switched
     encoded = picked.encoded as Awaited<ReturnType<typeof encodeThumbnail>>
   } else {
     encoded = await encodeThumbnail(src)
@@ -4715,8 +4726,8 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   // sources, so the cursor's own monitor can be filtered out (asleep/waking, HDR switch, protected content) while another
   // survives. Flag it (CaptureResult's field; the renderer's soft "captured a different monitor" notice consumes it)
   // rather than send the other monitor to the vision provider silently. A blank display_id proves nothing: no mismatch.
-  const capturedId = String(src.display_id ?? '')
-  const displayMismatch = !matched && capturedId !== ''
+  const capturedId = resolveSourceDisplayId(src)
+  const displayMismatch = switchedDisplay || (!matched && capturedId !== '')
   // Report the display actually captured, not the one requested: that makes getScreenshot's "captured a different
   // display" guard a real check, and keeps a wrong-monitor frame from being cached under the cursor's display.
   const dispId = /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
