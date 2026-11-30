@@ -3,6 +3,7 @@ import {
   SPEAKER_SEPARATION_WARMING,
   systemSpeakerFeed
 } from '@shared/speaker-names'
+import { rememberVoice } from './speaker-voice-memory'
 
 export interface SettledSpeakerLabel {
   name?: string
@@ -55,7 +56,9 @@ export function followWarmingSpeaker(input: WarmingFollowUp): void {
         return
       }
       if (cluster === SPEAKER_SEPARATION_WARMING && roster === '') return
-      input.attach(systemSpeakerFeed(res, false).name)
+      const visible = systemSpeakerFeed(res, false).name
+      if (cluster) rememberVoice(cluster, visible)
+      input.attach(visible)
     })
     .catch(() => {
       if (input.currentEpoch() !== epoch) return

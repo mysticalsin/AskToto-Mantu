@@ -405,7 +405,7 @@ const api = {
     samples: Float32Array,
     speaker: string,
     startedAt?: number
-  ): Promise<{ name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
+  ): Promise<{ name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }> =>
     ipcRenderer.invoke(IPC.speakerEmbed, { samples, speaker, startedAt }),
 
   ask: (req: AskStart): Promise<void> => ipcRenderer.invoke(IPC.askStart, req),

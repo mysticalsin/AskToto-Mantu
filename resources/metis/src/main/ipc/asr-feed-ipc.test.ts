@@ -408,7 +408,56 @@ describe('asr feed handlers', () => {
     })
     await expect(
       feed(IPC.speakerEmbed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })
-    ).resolves.toEqual({ name: 'Nia Moss' })
+    ).resolves.toEqual({ name: 'Nia Moss', cluster: 'Speaker 1' })
+  })
+
+  it('keeps the voice key when the visible label is Speaker A', async () => {
+    const settings = () => ({ asrLanguage: 'en', speakerId: { enabled: true } })
+    const them = { samples: speech(), speaker: 'them', startedAt: 1 }
+    const { feed } = await loadFeeds({
+      getSettings: vi.fn(settings),
+      labelThemAudio: vi.fn(async () => ({ name: 'Speaker 1', displayName: 'Speaker A' })),
+      parakeetTranscribe: vi.fn(async () => 'hello'),
+      appleSpeechTranscribe: vi.fn(async () => 'hello')
+    })
+    await expect(feed(IPC.speakerEmbed)(event(), them)).resolves.toEqual({
+      name: 'Speaker A',
+      cluster: 'Speaker 1'
+    })
+    await expect(feed(IPC.parakeetFeed)(event(), them)).resolves.toEqual({
+      text: 'hello',
+      name: 'Speaker A',
+      cluster: 'Speaker 1'
+    })
+    await expect(feed(IPC.appleSpeechFeed)(event(), them)).resolves.toEqual({
+      text: 'hello',
+      name: 'Speaker A',
+      cluster: 'Speaker 1'
+    })
+
+    const you = await loadFeeds({
+      getSettings: vi.fn(settings),
+      labelThemAudio: vi.fn(async () => ({ name: 'Speaker 1', displayName: 'You' }))
+    })
+    const youRes = await you.feed(IPC.speakerEmbed)(event(), them)
+    expect(youRes).toEqual({ name: 'You' })
+    expect(youRes).not.toHaveProperty('cluster')
+
+    const themLabel = await loadFeeds({
+      getSettings: vi.fn(settings),
+      labelThemAudio: vi.fn(async () => ({ name: 'Speaker 1', displayName: 'Them' }))
+    })
+    const themRes = await themLabel.feed(IPC.speakerEmbed)(event(), them)
+    expect(themRes).toEqual({ name: 'Them' })
+    expect(themRes).not.toHaveProperty('cluster')
+
+    const notice = await loadFeeds({
+      getSettings: vi.fn(settings),
+      labelThemAudio: vi.fn(async () => ({ name: 'Speaker separation unavailable' }))
+    })
+    const noticeRes = await notice.feed(IPC.speakerEmbed)(event(), them)
+    expect(noticeRes).toEqual({ name: 'Speaker separation unavailable', separation: 'unavailable' })
+    expect(noticeRes).not.toHaveProperty('cluster')
   })
 
   it('keeps silence unlabeled and turns a thrown embed into the unavailable notice', async () => {

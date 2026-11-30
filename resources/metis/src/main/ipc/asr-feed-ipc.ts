@@ -7,7 +7,8 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { IPC } from '@shared/ipc'
-import { systemSpeakerFeed } from '@shared/speaker-names'
+import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
+import { isSessionSpeakerLabel, systemSpeakerFeed } from '@shared/speaker-names'
 
 interface FeedPayload {
   samples?: unknown
@@ -79,6 +80,14 @@ function separationEnabled(settings: FeedSettings): boolean {
   return settings.speakerId?.enabled === true
 }
 
+/** Voice key for a real name or a session face such as Speaker A. You, Them, and notices stay unlabeled. */
+function voiceCluster(label: SpeakerLabel | null, visible: string): { cluster?: string } {
+  const cluster = typeof label?.name === 'string' ? label.name.trim() : ''
+  if (!isSessionSpeakerLabel(cluster) || cluster === visible) return {}
+  if (isAnonymousSpeakerName(visible) && !isSessionSpeakerLabel(visible)) return {}
+  return { cluster }
+}
+
 async function withinBudget(
   task: Promise<SpeakerLabel | null>
 ): Promise<{ label: SpeakerLabel | null; timedOut: boolean }> {
@@ -111,7 +120,7 @@ function finishFeed(
   if (label?.echo) return { text: '', echo: true }
   if (labeling && enabled && text) {
     const visible = systemSpeakerFeed(label, raced.timedOut)
-    if (visible.kind === 'name') return { text, name: visible.name }
+    if (visible.kind === 'name') return { text, name: visible.name, ...voiceCluster(label, visible.name) }
     if (visible.separation === 'warming' && pending) {
       const result = {
         text,
@@ -219,7 +228,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
       if (label?.echo) return { echo: true as const }
       if (separationEnabled(getSettings())) {
         const visible = systemSpeakerFeed(label, false)
-        if (visible.kind === 'name') return { name: visible.name }
+        if (visible.kind === 'name') return { name: visible.name, ...voiceCluster(label, visible.name) }
         return { name: visible.name, separation: visible.separation }
       }
       if (label) return { name: label.name }
