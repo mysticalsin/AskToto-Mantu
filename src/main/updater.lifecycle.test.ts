@@ -17,7 +17,12 @@ vi.mock('./update/update-receipt', () => ({
 import { app, Notification, type BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { isHelperQuarantined, setHelperTrust } from './update/helper-quarantine'
-import { clearInstallReceipt, hasInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import {
+  clearInstallReceipt,
+  hasInstallReceipt,
+  readInstallReceipt,
+  writeInstallReceipt
+} from './update/update-receipt'
 import {
   getUpdateState,
   holdHelpersForUpdateCheck,

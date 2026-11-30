@@ -18,7 +18,12 @@ import {
   type StagedVerifyDeps,
   type UpdateEvent
 } from './update/update-lifecycle'
-import { clearInstallReceipt, hasInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import {
+  clearInstallReceipt,
+  hasInstallReceipt,
+  readInstallReceipt,
+  writeInstallReceipt
+} from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
 // Via logger.ts, never `electron-log` directly: logger.ts is where the app's logging policy lives,
 // including the redirect that keeps a non-app process (a vitest worker) out of the installed app's

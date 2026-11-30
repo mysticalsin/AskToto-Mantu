@@ -565,7 +565,9 @@ describe('transport split (O08)', () => {
 // renderer never saw before, so only origin + path may cross: no userinfo, query or fragment.
 describe('operatorUrlForDisplay', () => {
   it('drops userinfo, query and fragment', () => {
-    expect(operatorUrlForDisplay('https://user:pw@ops.example.com/api/?token=x#frag')).toBe('https://ops.example.com/api')
+    expect(operatorUrlForDisplay('https://user:pw@ops.example.com/api/?token=x#frag')).toBe(
+      'https://ops.example.com/api'
+    )
   })
   it('keeps a plain https base unchanged', () => {
     expect(operatorUrlForDisplay('https://ops.example.com')).toBe('https://ops.example.com')

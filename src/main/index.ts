@@ -5389,6 +5389,12 @@ function notifySettingsChanged(): void {
   if (win && !win.isDestroyed()) win.webContents.send(IPC.settingsChanged)
 }
 
+/** Re-enrolment restart (not a launch start): the boot callback starts the runtime only through bootWork. */
+function restartOperatorRuntime(): void {
+  startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
+  startOperatorOverlayPoll(() => getSettings())
+}
+
 function operatorRuntimeHooks() {
   return {
     onCrmRetry: (ids: string[]) => applyOperatorCrmRetries(ids),
@@ -9468,13 +9474,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       )
       bootWork.run('initializeImportJobs', () => runStep('initializeImportJobs', initializeImportJobs))
       // Licence-service and enrolment deps are configured synchronously; only the runtime and its polls wait (MF-100).
-      startOperatorEnrollment({
-        restartRuntime: () => {
-          startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-          startOperatorOverlayPoll(() => getSettings())
-        },
-        notifyChanged: notifySettingsChanged
-      })
+      startOperatorEnrollment({ restartRuntime: restartOperatorRuntime, notifyChanged: notifySettingsChanged })
       bootWork.run('startOperatorRuntime', () => {
         startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
         startOperatorOverlayPoll(() => getSettings())
