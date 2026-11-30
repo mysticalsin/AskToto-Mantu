@@ -1,14 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import { isReadOnlyMcpKind, mcpEndpointError } from './brain-connectors'
-import { BUILTIN_MCP_KINDS, McpConnectionSchema, McpSaveConnectionPayloadSchema } from './mcp-connections'
+import {
+  BUILTIN_MCP_KINDS,
+  McpConnectionSchema,
+  McpSaveConnectionPayloadSchema,
+  PipedreamConnectAppPayloadSchema,
+  PipedreamDisconnectAppPayloadSchema,
+  PipedreamOpenAccountPayloadSchema
+} from './mcp-connections'
 import {
   PIPEDREAM_APP_SLUG_RE,
   PIPEDREAM_CONNECT_URL,
   PIPEDREAM_CURATED_APPS,
   PIPEDREAM_MCP_ENDPOINT,
+  PIPEDREAM_OAUTH_MCP_ENDPOINT,
+  PIPEDREAM_PORTAL_URL,
   buildPipedreamExtraHeaders,
   filterPipedreamApps,
+  isTrustedPipedreamUrl,
   normalizePipedreamAppSlug,
+  pipedreamAppAccountUrl,
   pipedreamAppDisplayName,
   prioritizePipedreamTools
 } from './pipedream-apps'
@@ -162,5 +173,27 @@ describe('Pipedream MCP schema and push permissions', () => {
       pipedreamApps: Array.from({ length: 17 }, (_, i) => `app_${i}`)
     })
     expect(tooMany.success).toBe(false)
+  })
+
+  it('builds trusted Pipedream portal URLs and validates OAuth MCP endpoints and payloads', () => {
+    expect(PIPEDREAM_OAUTH_MCP_ENDPOINT).toBe('https://mcp.pipedream.net/v2')
+    expect(PIPEDREAM_PORTAL_URL).toBe('https://mcp.pipedream.com')
+    expect(mcpEndpointError('pipedream', PIPEDREAM_OAUTH_MCP_ENDPOINT)).toBeNull()
+    expect(pipedreamAppAccountUrl('Slack')).toBe('https://mcp.pipedream.com/?app=slack')
+    expect(pipedreamAppAccountUrl('../bad')).toBe('https://mcp.pipedream.com')
+    expect(pipedreamAppAccountUrl()).toBe('https://mcp.pipedream.com')
+
+    expect(isTrustedPipedreamUrl('https://mcp.pipedream.com/?app=slack')).toBe(true)
+    expect(isTrustedPipedreamUrl('https://pipedream.com/_static/connect.html?token=ctok_1')).toBe(true)
+    expect(isTrustedPipedreamUrl('https://mcp.pipedream.net/v2')).toBe(true)
+    expect(isTrustedPipedreamUrl('http://mcp.pipedream.com')).toBe(false)
+    expect(isTrustedPipedreamUrl('https://evil.example/pipedream.com')).toBe(false)
+    expect(isTrustedPipedreamUrl('https://user:pass@mcp.pipedream.com')).toBe(false)
+
+    expect(PipedreamConnectAppPayloadSchema.safeParse({ appSlug: 'slack' }).success).toBe(true)
+    expect(PipedreamConnectAppPayloadSchema.safeParse({ appSlug: 'x' }).success).toBe(false)
+    expect(PipedreamOpenAccountPayloadSchema.safeParse({}).success).toBe(true)
+    expect(PipedreamOpenAccountPayloadSchema.safeParse({ appSlug: 'notion' }).success).toBe(true)
+    expect(PipedreamDisconnectAppPayloadSchema.safeParse({ appSlug: 'slack' }).success).toBe(true)
   })
 })

@@ -4,7 +4,9 @@
  */
 
 export const PIPEDREAM_MCP_ENDPOINT = 'https://remote.mcp.pipedream.net'
+export const PIPEDREAM_OAUTH_MCP_ENDPOINT = 'https://mcp.pipedream.net/v2'
 export const PIPEDREAM_CONNECT_URL = 'https://mcp.pipedream.net'
+export const PIPEDREAM_PORTAL_URL = 'https://mcp.pipedream.com'
 export const PIPEDREAM_APP_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/
 export const PIPEDREAM_MAX_APPS = 16
 
@@ -177,4 +179,28 @@ export function prioritizePipedreamTools(
   }
   ordered.push(...rest)
   return ordered
+}
+
+/** Browser URL for linking or managing a Pipedream MCP app account. */
+export function pipedreamAppAccountUrl(appSlug?: string): string {
+  const slug = appSlug ? normalizePipedreamAppSlug(appSlug) : null
+  return slug ? `${PIPEDREAM_PORTAL_URL}/?app=${encodeURIComponent(slug)}` : PIPEDREAM_PORTAL_URL
+}
+
+/** True only for HTTPS URLs hosted on pipedream.com or pipedream.net with no embedded credentials. */
+export function isTrustedPipedreamUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim())
+    if (parsed.protocol !== 'https:') return false
+    if (parsed.username || parsed.password) return false
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+    return (
+      host === 'pipedream.com' ||
+      host.endsWith('.pipedream.com') ||
+      host === 'pipedream.net' ||
+      host.endsWith('.pipedream.net')
+    )
+  } catch {
+    return false
+  }
 }

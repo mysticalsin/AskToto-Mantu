@@ -950,6 +950,8 @@ import {
   redactConnectorToken
 } from '@shared/brain-connectors'
 import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
+import { registerPipedreamConnectIpc } from './ipc/pipedream-connect-ipc'
+import { cancelActivePipedreamOAuth } from './mcp/pipedream-oauth'
 import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
 import {
   estimateEmailSummaryMinutes,
@@ -6581,6 +6583,7 @@ function registerIpc(): void {
     const parsed = McpDisconnectPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
     const { connectionId } = parsed.data
+    if (connectionId === 'pipedream') cancelActivePipedreamOAuth()
     const keyRemoved = releaseBrainConnection(connectionId)
     // Clears a leftover refresh file when one exists. Current connectors store an API key only.
     const refreshRemoved = clearMcpRefreshToken(connectionId)
@@ -6707,6 +6710,20 @@ function registerIpc(): void {
     setMcpApiKey,
     connectMcp: (url, apiKey, headers, label) =>
       connectMcp(url, apiKey, headers, label, { allowEmptyKey: apiKey.trim().length === 0 }),
+    auditLog: (event, meta) => {
+      auditLog(event, meta)
+    }
+  })
+
+  registerPipedreamConnectIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    denyIfLimited,
+    rateLimitMessage: RATE_LIMIT_USER_MESSAGE,
+    getSettings,
+    setSettings,
+    openExternal: (url) => shell.openExternal(url),
     auditLog: (event, meta) => {
       auditLog(event, meta)
     }

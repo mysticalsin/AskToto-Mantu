@@ -369,6 +369,10 @@ export const IPC = {
   mcpSaveConnection: 'mcp:saveConnection',
   mcpDisconnect: 'mcp:disconnect',
   mcpPush: 'mcp:push',
+  pipedreamConnectApp: 'mcp:pipedream-connect-app',
+  pipedreamOpenAccount: 'mcp:pipedream-open-account',
+  pipedreamDisconnectApp: 'mcp:pipedream-disconnect-app',
+  pipedreamCancelConnect: 'mcp:pipedream-cancel-connect',
   operatorOpen: 'operator:open',
   // Operator seat license (METIS-OP-1) pairing (PLAN.md P2.2b): local format parse + jti/last4/exp
   // extraction only — the Worker verifies the signature and hands back tier/entitlements on the next

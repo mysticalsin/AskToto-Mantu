@@ -1,5 +1,6 @@
 import type { McpConnection } from '@shared/mcp-connections'
 import { getMcpApiKey } from '../../mcp/mcpSecrets'
+import { resolvePipedreamBearerToken } from '../../mcp/pipedream-oauth'
 import { pushTransport, type McpTransport } from './mcp-call-runtime'
 
 /**
@@ -12,7 +13,7 @@ export function createMcpPushTransport(
   }
 ): McpTransport {
   return async (toolName, args) => {
-    const key = getMcpApiKey(conn.id)
+    const key = conn.id === 'pipedream' ? await resolvePipedreamBearerToken() : getMcpApiKey(conn.id)
     const headers = { ...conn.extraHeaders }
     const named = conn.authHeaderName?.trim()
     if (named && key && !/^authorization$/i.test(named)) headers[named] = key

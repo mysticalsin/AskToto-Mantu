@@ -12,6 +12,18 @@ import {
   type CustomMcpResponse,
   type CustomMcpView
 } from '../shared/custom-mcp'
+import { IPC } from '../shared/ipc'
+import {
+  PipedreamConnectAppPayloadSchema,
+  PipedreamDisconnectAppPayloadSchema,
+  PipedreamOpenAccountPayloadSchema,
+  type PipedreamConnectAppPayload,
+  type PipedreamConnectAppResult,
+  type PipedreamDisconnectAppPayload,
+  type PipedreamDisconnectAppResult,
+  type PipedreamOpenAccountPayload,
+  type PipedreamOpenAccountResult
+} from '../shared/mcp-connections'
 
 const INVALID = { ok: false, error: 'invalid_input' } as const
 type Schema<T> = { safeParse(raw: unknown): { success: true; data: T } | { success: false } }
@@ -23,9 +35,7 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
     /** Content-free tiles for the servers the admin policy admits. */
     catalog(): Promise<CustomMcpResponse<{ entries: CustomMcpCatalogEntry[] }>>
     /** Draft one admitted server. The renderer sends a key, never a path or URL. */
-    draftFromCatalog(
-      input: CustomMcpDraftFromCatalogPayload
-    ): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
+    draftFromCatalog(input: CustomMcpDraftFromCatalogPayload): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     /** Asks main to show the confirm card; resolves with the owner's decision. The renderer never sees an approval id. */
     requestEnable(id: string, allowedTools?: string[]): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
     refresh(id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>>
@@ -34,6 +44,10 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
     /** Opts read tools in to Ask research ("Use for Ask"). Main refuses non-read or non-query tools. */
     setResearchTools(id: string, tools: string[]): Promise<CustomMcpResponse>
   }
+  pipedreamConnectApp(payload: PipedreamConnectAppPayload): Promise<PipedreamConnectAppResult>
+  pipedreamOpenAccount(payload?: PipedreamOpenAccountPayload): Promise<PipedreamOpenAccountResult>
+  pipedreamDisconnectApp(payload: PipedreamDisconnectAppPayload): Promise<PipedreamDisconnectAppResult>
+  pipedreamCancelConnect(): Promise<{ ok: boolean }>
 } {
   // Validate on the way out so a malformed call never reaches main; main validates again and owns every decision.
   const call = async <T, R>(schema: Schema<T> | null, channel: string, payload: unknown): Promise<R> => {
@@ -55,8 +69,7 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
       list: () => call(null, CUSTOM_MCP_IPC.list, {}),
       draft: (input) => call(CustomMcpDraftPayloadSchema, CUSTOM_MCP_IPC.draft, input),
       catalog: () => call(null, CUSTOM_MCP_IPC.catalog, {}),
-      draftFromCatalog: (input) =>
-        call(CustomMcpDraftFromCatalogPayloadSchema, CUSTOM_MCP_IPC.draftFromCatalog, input),
+      draftFromCatalog: (input) => call(CustomMcpDraftFromCatalogPayloadSchema, CUSTOM_MCP_IPC.draftFromCatalog, input),
       requestEnable: (id, allowedTools) =>
         call(CustomMcpRequestEnablePayloadSchema, CUSTOM_MCP_IPC.requestEnable, {
           id,
@@ -67,6 +80,10 @@ export function createCustomMcpPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
       remove: (id) => call(CustomMcpIdPayloadSchema, CUSTOM_MCP_IPC.remove, { id }),
       setResearchTools: (id, tools) =>
         call(CustomMcpSetResearchToolsPayloadSchema, CUSTOM_MCP_IPC.setResearchTools, { id, tools })
-    }
+    },
+    pipedreamConnectApp: (payload) => call(PipedreamConnectAppPayloadSchema, IPC.pipedreamConnectApp, payload),
+    pipedreamOpenAccount: (payload) => call(PipedreamOpenAccountPayloadSchema, IPC.pipedreamOpenAccount, payload ?? {}),
+    pipedreamDisconnectApp: (payload) => call(PipedreamDisconnectAppPayloadSchema, IPC.pipedreamDisconnectApp, payload),
+    pipedreamCancelConnect: () => call(null, IPC.pipedreamCancelConnect, {})
   }
 }
