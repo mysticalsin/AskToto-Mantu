@@ -103,6 +103,68 @@ export function stitchEmbed(previous: Float32Array | null | undefined, next: Flo
   return out
 }
 
+export interface EmbedRingBuffer {
+  readonly capacity: number
+  readonly length: number
+  push(frame: Float32Array): void
+  replace(frame: Float32Array): void
+  read(): Float32Array
+  clear(): void
+}
+
+/** Pre-allocated ring buffer for 100 ms cloud frames: zero allocations per frame, linear copy only on final embed. */
+export function createEmbedRingBuffer(cap = 96_000): EmbedRingBuffer {
+  const capacity = Math.max(0, Math.trunc(cap))
+  const buf = new Float32Array(capacity)
+  let writePos = 0
+  let filled = 0
+  const push = (frame: Float32Array): void => {
+    if (capacity === 0 || frame.length === 0) return
+    if (frame.length >= capacity) {
+      buf.set(frame.subarray(frame.length - capacity), 0)
+      writePos = 0
+      filled = capacity
+      return
+    }
+    const first = Math.min(frame.length, capacity - writePos)
+    buf.set(frame.subarray(0, first), writePos)
+    const rest = frame.length - first
+    if (rest > 0) buf.set(frame.subarray(first), 0)
+    writePos = (writePos + frame.length) % capacity
+    filled = Math.min(capacity, filled + frame.length)
+  }
+  return {
+    get capacity() {
+      return capacity
+    },
+    get length() {
+      return filled
+    },
+    push,
+    replace(frame: Float32Array): void {
+      writePos = 0
+      filled = 0
+      push(frame)
+    },
+    read(): Float32Array {
+      if (filled === 0) return new Float32Array(0)
+      const out = new Float32Array(filled)
+      if (filled < capacity || writePos === 0) {
+        out.set(buf.subarray(0, filled), 0)
+      } else {
+        const tail = capacity - writePos
+        out.set(buf.subarray(writePos, capacity), 0)
+        out.set(buf.subarray(0, writePos), tail)
+      }
+      return out
+    },
+    clear(): void {
+      writePos = 0
+      filled = 0
+    }
+  }
+}
+
 const recoveringChannels = new WeakMap<object, Set<string>>()
 
 /** Channels whose PCM must stay in the renderer until that cloud track is open again. */

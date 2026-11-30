@@ -36,6 +36,7 @@ const DICTATION_RESERVE_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT
 const MAX_PENDING_REQUESTS = 16
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
 const DEFAULT_EXIT_TIMEOUT_MS = 5_000
+export const PARAKEET_IDLE_UNLOAD_MS = 90_000
 
 interface ModelFiles {
   encoder: string
@@ -66,6 +67,7 @@ interface HostGeneration {
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
   exitTimer: NodeJS.Timeout | null
+  idleTimer: NodeJS.Timeout | null
 }
 
 /** A bounded-capacity rejection. Callers may retry the same immutable audio window later. */
@@ -117,6 +119,7 @@ async function admitted<T>(
   if (useReserve && dictationReserveBytes + bytes > DICTATION_RESERVE_BYTES) throw new ParakeetBusyError()
   if (!sharedFits && !useReserve) throw new ParakeetBusyError()
   const revision = operationRevision
+  if (current) clearIdleTimer(current)
   admittedRequests++
   if (useReserve) dictationReserveBytes += bytes
   else admittedPcmBytes += bytes
@@ -126,7 +129,39 @@ async function admitted<T>(
     if (useReserve) dictationReserveBytes -= bytes
     else admittedPcmBytes -= bytes
     admittedRequests--
+    if (admittedRequests === 0 && current?.state === 'active' && current.pending.size === 0) {
+      armIdleTimer(current)
+    }
   }
+}
+
+function clearIdleTimer(generation: HostGeneration): void {
+  if (!generation.idleTimer) return
+  clearTimeout(generation.idleTimer)
+  generation.idleTimer = null
+}
+
+function armIdleTimer(generation: HostGeneration): void {
+  clearIdleTimer(generation)
+  if (generation.state !== 'active' || generation.pending.size > 0 || admittedRequests > 0 || current !== generation) {
+    return
+  }
+  const timer = setTimeout(() => {
+    generation.idleTimer = null
+    if (
+      generation.state !== 'active' ||
+      generation.pending.size > 0 ||
+      admittedRequests > 0 ||
+      current !== generation
+    ) {
+      return
+    }
+    void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
+      mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
+    })
+  }, PARAKEET_IDLE_UNLOAD_MS)
+  timer.unref?.()
+  generation.idleTimer = timer
 }
 
 function asError(error: unknown): Error {
@@ -142,6 +177,7 @@ function failPending(generation: HostGeneration, error: Error): void {
 }
 
 function finishTermination(generation: HostGeneration): void {
+  clearIdleTimer(generation)
   if (generation.exitTimer) clearTimeout(generation.exitTimer)
   generation.exitTimer = null
   if (current === generation) current = null
@@ -153,6 +189,7 @@ function finishTermination(generation: HostGeneration): void {
 }
 
 function handleExit(generation: HostGeneration, code: number | null): void {
+  clearIdleTimer(generation)
   if (generation.state === 'active') {
     failPending(generation, new Error(`The Parakeet helper exited unexpectedly (code ${code ?? 'unknown'}).`))
     if (current === generation) current = null
@@ -175,7 +212,8 @@ function spawnGeneration(): HostGeneration {
     termination: null,
     resolveTermination: null,
     rejectTermination: null,
-    exitTimer: null
+    exitTimer: null,
+    idleTimer: null
   }
   child.stderr?.on('data', (chunk: Buffer) => mainLog.warn('[parakeet-host]', chunk.toString('utf8').trim()))
   child.stdout?.on('data', () => {})
@@ -188,6 +226,7 @@ function spawnGeneration(): HostGeneration {
     clearTimeout(pending.timer)
     if (response.type === 'result') pending.resolve(response)
     else pending.reject(new Error(response.message || 'Parakeet processing failed.'))
+    if (generation.pending.size === 0 && admittedRequests === 0) armIdleTimer(generation)
   })
   child.on('exit', (code) => handleExit(generation, code))
   current = generation
@@ -224,6 +263,7 @@ async function activeGeneration(
 }
 
 function terminateGeneration(generation: HostGeneration, pendingError: Error): Promise<void> {
+  clearIdleTimer(generation)
   if (generation.termination) return generation.termination
   generation.state = 'releasing'
   failPending(generation, pendingError)
@@ -284,6 +324,7 @@ async function requestHost(
     assertCurrentOperation(revision)
   }
   if (generation.pending.size >= MAX_PENDING_REQUESTS) throw new ParakeetBusyError()
+  clearIdleTimer(generation)
   const id = `g${generation.number}:r${nextRequest++}`
   return new Promise<HostResponse>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -462,6 +503,7 @@ export async function parakeetRelease(): Promise<void> {
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1
+  if (current) clearIdleTimer(current)
   try {
     current?.child.kill()
   } catch (error) {

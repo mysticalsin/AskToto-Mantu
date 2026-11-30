@@ -72,27 +72,45 @@ export function extractSpeechSpan(
   return samples.subarray(from, to)
 }
 
-function modelCandidates(baseDir?: string, resourcesPath?: string): string[] {
+function modelCandidates(
+  baseDir?: string,
+  resourcesPath?: string,
+  extraDirs?: readonly string[],
+  userDataPath?: string
+): string[] {
   const resPath = resourcesPath ?? (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   const root = baseDir ?? resolve(__dirname, '..', '..')
-  const list: string[] = [
-    join(root, 'resources', 'models', 'vad', 'silero_vad.onnx'),
-    join(root, 'models', 'vad', 'silero_vad.onnx')
-  ]
+  const list: string[] = []
+  if (extraDirs) {
+    for (const dir of extraDirs) {
+      if (!dir) continue
+      list.push(join(dir, 'silero_vad.onnx'), join(dir, 'vad', 'silero_vad.onnx'))
+    }
+  }
+  list.push(join(root, 'resources', 'models', 'vad', 'silero_vad.onnx'), join(root, 'models', 'vad', 'silero_vad.onnx'))
   if (resPath) {
     list.push(
       join(resPath, 'models', 'vad', 'silero_vad.onnx'),
       join(resPath, 'resources', 'models', 'vad', 'silero_vad.onnx')
     )
   }
+  const userData = userDataPath ?? process.env.ASKTOTO_USERDATA
+  if (userData) {
+    list.push(join(userData, 'models', 'vad', 'silero_vad.onnx'))
+  }
   return [...new Set(list)]
 }
 
 export function resolveSileroVadModelPath(
   baseDir?: string,
-  deps?: { existsSync?: (path: string) => boolean; resourcesPath?: string }
+  deps?: {
+    existsSync?: (path: string) => boolean
+    resourcesPath?: string
+    extraDirs?: readonly string[]
+    userDataPath?: string
+  }
 ): string | null {
-  const candidates = modelCandidates(baseDir, deps?.resourcesPath)
+  const candidates = modelCandidates(baseDir, deps?.resourcesPath, deps?.extraDirs, deps?.userDataPath)
   if (!deps?.existsSync) return candidates[0] ?? null
   for (const candidate of candidates) {
     if (deps.existsSync(candidate)) return candidate
@@ -100,8 +118,13 @@ export function resolveSileroVadModelPath(
   return null
 }
 
-export async function probeSileroVadModelPath(baseDir?: string, resourcesPath?: string): Promise<string | null> {
-  for (const candidate of modelCandidates(baseDir, resourcesPath)) {
+export async function probeSileroVadModelPath(
+  baseDir?: string,
+  resourcesPath?: string,
+  extraDirs?: readonly string[],
+  userDataPath?: string
+): Promise<string | null> {
+  for (const candidate of modelCandidates(baseDir, resourcesPath, extraDirs, userDataPath)) {
     try {
       const info = await stat(candidate)
       if (info.isFile() && info.size > 0) return candidate
@@ -177,7 +200,8 @@ export function createSileroVadGate(deps: SileroVadGateDeps = {}): SileroVadGate
         vad.flush()
         const segments: SileroSpeechSegment[] = []
         while (!vad.isEmpty()) {
-          segments.push(vad.front())
+          // MQA-237: false forces an ordinary copied ArrayBuffer; Electron forbids N-API external buffers.
+          segments.push(vad.front(false))
           vad.pop()
         }
         vad.reset()

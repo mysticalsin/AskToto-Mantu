@@ -88,7 +88,7 @@ import {
   type ListenSessionState
 } from './listen-phase-reducer'
 export type { AudioSource, ListenApi } from './listen-api-types'
-import { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
+import { feedEmptyIsEcho, trimQueue, type EmbedRingBuffer } from './listen-queue-policy'
 import type { TurnTrigger } from './listen-question'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 export {
@@ -402,11 +402,7 @@ export function useListen(
   const pendingWhisperStartedAtRef = useRef<number | undefined>(undefined)
   // Cloud STT: last 'them' window audio kept so onCloudSttFinal can voiceprint after commit
   // (mapCloudFinalToLine already stamps Speaker N / Unknown — attachSpeakerName upgrades it).
-  const lastThemEmbedRef = useRef<{
-    audio: Float32Array
-    startedAt?: number
-    epoch: number
-  } | null>(null)
+  const lastThemEmbedRef = useRef<{ ring: EmbedRingBuffer; startedAt?: number; epoch: number } | null>(null)
   // Trailing run of consecutive 'them' speech (joined) since the last 'you' turn or last auto-answer fire.
   // The auto-answer endpoints on this COALESCED turn rather than a single VAD window, so a question split
   // across windows by a mid-sentence hesitation pause (more likely now the endpoint is a snappy 0.6s) still

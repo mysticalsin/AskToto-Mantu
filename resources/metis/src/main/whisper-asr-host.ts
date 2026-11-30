@@ -22,7 +22,9 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { existsSync } from 'node:fs'
+import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
+import { listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 import {
   buildWhisperDecoderInputIds,
   buildWhisperInitialPrompt,
@@ -99,6 +101,16 @@ function loadTransformers(): any | null {
   return transformersModule
 }
 
+export function whisperSessionOptions(
+  cpuCount: number = cpus().length,
+  totalMemoryBytes: number = totalmem()
+): { intraOpNumThreads: number; interOpNumThreads: 1 } {
+  return {
+    intraOpNumThreads: listeningAsrThreads(cpuCount, marketedRamGB(totalMemoryBytes)),
+    interOpNumThreads: 1
+  }
+}
+
 async function ensureAsr(): Promise<any> {
   if (asr) return asr
   if (loadingAsr) return loadingAsr
@@ -115,7 +127,11 @@ async function ensureAsr(): Promise<any> {
   env.allowRemoteModels = false // offline-only, same guarantee as the renderer's bundled worker
   env.useBrowserCache = false
   console.error(`[whisper-asr-host] loading ${tier.id} from ${root ?? modelsPath}`)
-  loadingAsr = pipeline('automatic-speech-recognition', tier.id, { dtype: tier.dtype, revision: MODEL_REVISION })
+  loadingAsr = pipeline('automatic-speech-recognition', tier.id, {
+    dtype: tier.dtype,
+    revision: MODEL_REVISION,
+    session_options: whisperSessionOptions()
+  })
     .then((p: any) => {
       asr = p
       return p

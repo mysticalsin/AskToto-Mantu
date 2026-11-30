@@ -368,10 +368,10 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         // upgrade mirrors Whisper echo handling so enrolled names replace session placeholders.
         if (committedAt !== null && line.speaker === 'them' && canUpgradeSpeakerLabel(line.name)) {
           const emb = lastThemEmbedRef.current
-          if (emb?.audio?.length && !speakerEmbedResultIsStale(emb.epoch, sessionEpochRef.current)) {
+          if (emb?.ring.length && !speakerEmbedResultIsStale(emb.epoch, sessionEpochRef.current)) {
             const speakerEpoch = emb.epoch
             void window.toto
-              .speakerEmbed(emb.audio, 'them', emb.startedAt)
+              .speakerEmbed(emb.ring.read(), 'them', emb.startedAt)
               .then((res) => {
                 if (speakerEmbedResultIsStale(speakerEpoch, sessionEpochRef.current)) return
                 if (res?.echo) {

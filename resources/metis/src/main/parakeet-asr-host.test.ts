@@ -735,10 +735,10 @@ describe('parakeet-asr-host native boundary', () => {
     const pcm = () => new Float32Array(16_000 * 2).fill(0.02).buffer
     port.emit('message', { data: { type: 'transcribe', id: 'r1', files, pcm: pcm() } })
     await waitForCount(port, 1)
-    expect(probedDirs).toEqual([['/tmp']])
+    expect(probedDirs).toEqual([['/models']])
     expect(decodeSpy).toHaveBeenCalledTimes(1)
 
-    availableModel = '/tmp/silero_vad.onnx'
+    availableModel = '/models/silero_vad.onnx'
     nowMs += 10_000
     port.emit('message', { data: { type: 'transcribe', id: 'r2', files, pcm: pcm() } })
     await waitForCount(port, 2)
@@ -747,7 +747,7 @@ describe('parakeet-asr-host native boundary', () => {
     nowMs += 25_000
     port.emit('message', { data: { type: 'transcribe', id: 'r3', files, pcm: pcm() } })
     await waitForCount(port, 3)
-    expect(probedDirs).toEqual([['/tmp'], ['/tmp']])
+    expect(probedDirs).toEqual([['/models'], ['/models']])
     expect(decodeSpy).toHaveBeenCalledTimes(2)
     expect(port.sent[2]).toEqual({ type: 'result', id: 'r3', text: '' })
   })

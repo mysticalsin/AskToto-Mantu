@@ -19,6 +19,7 @@ const REQUEST_TIMEOUT_MS = 15_000
  *  2026-11-18: five first embeds timed out together at 15 s). Its requests get this budget instead. */
 const COLD_START_TIMEOUT_MS = 60_000
 const EXIT_TIMEOUT_MS = 5_000
+export const SPEAKER_EMBEDDING_IDLE_UNLOAD_MS = 90_000
 
 interface PendingRequest {
   resolve(response: SpeakerEmbeddingHostResponse): void
@@ -40,6 +41,7 @@ interface Generation {
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
   exitTimer: NodeJS.Timeout | null
+  idleTimer: NodeJS.Timeout | null
   /** True once the helper has answered any request: its model is loaded. */
   warm: boolean
 }
@@ -90,7 +92,37 @@ function failPending(generation: Generation, error: Error): void {
   generation.pending.clear()
 }
 
+function clearIdleTimer(generation: Generation): void {
+  if (!generation.idleTimer) return
+  clearTimeout(generation.idleTimer)
+  generation.idleTimer = null
+}
+
+function armIdleTimer(generation: Generation): void {
+  clearIdleTimer(generation)
+  if (generation.state !== 'active' || generation.pending.size > 0 || admittedRequests > 0 || current !== generation) {
+    return
+  }
+  const timer = setTimeout(() => {
+    generation.idleTimer = null
+    if (
+      generation.state !== 'active' ||
+      generation.pending.size > 0 ||
+      admittedRequests > 0 ||
+      current !== generation
+    ) {
+      return
+    }
+    void terminateGeneration(generation, new Error('Speaker embedding idle timeout.')).catch((error) => {
+      mainLog.warn('[speaker-embedding] idle helper did not exit:', asError(error).message)
+    })
+  }, SPEAKER_EMBEDDING_IDLE_UNLOAD_MS)
+  timer.unref?.()
+  generation.idleTimer = timer
+}
+
 function finishTermination(generation: Generation): void {
+  clearIdleTimer(generation)
   if (generation.exitTimer) clearTimeout(generation.exitTimer)
   generation.exitTimer = null
   if (current === generation) current = null
@@ -102,6 +134,7 @@ function finishTermination(generation: Generation): void {
 }
 
 function handleExit(generation: Generation, code: number | null): void {
+  clearIdleTimer(generation)
   if (generation.state === 'active') {
     failPending(generation, new Error(`The speaker embedding helper exited unexpectedly (code ${code ?? 'unknown'}).`))
     if (current === generation) current = null
@@ -125,6 +158,7 @@ function spawnGeneration(): Generation {
     resolveTermination: null,
     rejectTermination: null,
     exitTimer: null,
+    idleTimer: null,
     warm: false
   }
   child.stderr?.on('data', (chunk: Buffer) => mainLog.warn('[speaker-embedding-host]', chunk.toString('utf8').trim()))
@@ -139,6 +173,7 @@ function spawnGeneration(): Generation {
     clearTimeout(pending.timer)
     if (response.type === 'result') pending.resolve(response)
     else pending.reject(new Error(response.message || 'Speaker embedding failed.'))
+    if (generation.pending.size === 0 && admittedRequests === 0) armIdleTimer(generation)
   })
   child.on('exit', (code) => handleExit(generation, code))
   current = generation
@@ -146,6 +181,7 @@ function spawnGeneration(): Generation {
 }
 
 function terminateGeneration(generation: Generation, error: Error): Promise<void> {
+  clearIdleTimer(generation)
   if (generation.termination) return generation.termination
   generation.state = 'releasing'
   failPending(generation, error)
@@ -194,6 +230,7 @@ async function requestHost(
   // No await between the epoch check, generation choice and pending-map insertion: release cannot race
   // a reserved request into an untracked fresh child on this single JS event loop.
   const generation = current?.state === 'active' ? current : spawnGeneration()
+  clearIdleTimer(generation)
   const id = `g${generation.number}:r${requestNumber++}`
   return new Promise<SpeakerEmbeddingHostResponse>((resolve, reject) => {
     const timer = setTimeout(
@@ -231,6 +268,7 @@ async function admitted<T>(
     throw new SpeakerEmbeddingBusyError()
   }
   const epoch = ownerEpoch[owner]
+  if (current) clearIdleTimer(current)
   admittedRequests++
   admittedPcmBytes += bytes
   try {
@@ -238,6 +276,9 @@ async function admitted<T>(
   } finally {
     admittedPcmBytes -= bytes
     admittedRequests--
+    if (admittedRequests === 0 && current?.state === 'active' && current.pending.size === 0) {
+      armIdleTimer(current)
+    }
   }
 }
 
@@ -345,6 +386,7 @@ export async function releaseSpeakerEmbedding(
 export function killSpeakerEmbeddingHostForQuit(): void {
   ownerEpoch.live++
   ownerEpoch.import++
+  if (current) clearIdleTimer(current)
   try {
     current?.child.kill()
   } catch (error) {

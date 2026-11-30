@@ -279,6 +279,11 @@ async function transcribeRemote(
     const timer = setTimeout(() => {
       pending.delete(id)
       reject(new Error('Whisper transcription timed out.'))
+      if (host === child) {
+        void requestHostStop().catch((err) => {
+          mainLog.warn('[whisper-host] timed-out helper stop failed:', err)
+        })
+      }
     }, HOST_REQUEST_TIMEOUT_MS)
     pending.set(id, { resolve, reject, timer })
     try {

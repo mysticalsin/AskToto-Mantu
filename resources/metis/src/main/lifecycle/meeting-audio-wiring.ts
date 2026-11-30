@@ -35,7 +35,7 @@ import { startMeetingAudioSweep } from '../infra/scheduler/meeting-audio-sweep'
 import { registerMeetingAudioIpc } from '../ipc/meeting-audio-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { carefulFrenchRequest, majorityTranscriptLanguage } from '../french-decode-hint'
-import { parakeetModelReady, parakeetTranscribe } from '../parakeet'
+import { parakeetModelReady, parakeetRelease, parakeetTranscribe } from '../parakeet'
 import type { SettingsObservation } from '../settings-observation'
 
 export interface MeetingAudioWiringDeps {
@@ -134,7 +134,8 @@ export function bootstrapMeetingAudio(
       return passed ? polishSavedLine(passed, corrector) : ''
     },
     modelReady: () => parakeetModelReady(),
-    readPower: createCarefulPassPowerReader()
+    readPower: createCarefulPassPowerReader(),
+    releaseRecognizer: parakeetRelease
   })
   registerMeetingAudioIpc({
     ipcMain: deps.ipcMain,

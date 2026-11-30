@@ -30,11 +30,11 @@ import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
 import {
   cloudHold,
+  createEmbedRingBuffer,
   dropHeldCloudAudio,
   feedEmptyIsEcho,
   nextJob,
   offerWindow,
-  stitchEmbed,
   takeCloudJob,
   trackCloudPush,
   trimQueue
@@ -258,14 +258,15 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         // stitch; a buffer over 1,600 samples replaces the copy. The pushed audio stays the frame.
         if (job.speaker === 'them') {
           const previous = lastThemEmbedRef.current
-          const prior =
-            previous?.epoch === sessionEpochRef.current && job.audio.length <= 1_600 ? previous.audio : null
-          lastThemEmbedRef.current = {
-            audio: job.audio.slice(),
-            startedAt: job.startedAt,
-            epoch: sessionEpochRef.current
+          if (previous?.ring && previous.epoch === sessionEpochRef.current) {
+            if (job.audio.length <= 1_600) previous.ring.push(job.audio)
+            else previous.ring.replace(job.audio)
+            previous.startedAt = job.startedAt
+          } else {
+            const ring = createEmbedRingBuffer(96_000)
+            ring.push(job.audio)
+            lastThemEmbedRef.current = { ring, startedAt: job.startedAt, epoch: sessionEpochRef.current }
           }
-          lastThemEmbedRef.current.audio = stitchEmbed(prior, job.audio, 96_000)
         }
         const pushEpoch = sessionEpochRef.current
         // Capture identity is part of the dispatched PCM request. The main process can then reject an
