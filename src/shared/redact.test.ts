@@ -20,6 +20,13 @@ describe('redactSecrets', () => {
     expect(redactSecrets('call 415-555-2671')).toBe('call 415-555-2671')
   })
 
+  it('redacts GitLab personal access tokens and PRIVATE-TOKEN headers', () => {
+    const token = 'glpat-AbCdEf0123456789abcd'
+    expect(redactSecrets(`GitLab rejected ${token}`)).toBe('GitLab rejected [redacted key]')
+    expect(redactSecrets(`PRIVATE-TOKEN: ${token}`)).not.toContain(token)
+    expect(redactSecrets('PRIVATE-TOKEN: notapattern123456')).not.toContain('notapattern123456')
+  })
+
   it('redacts recognised API keys / tokens', () => {
     expect(redactSecrets(`key ${syntheticKey('sk-ant-')}`)).toContain('[redacted key]')
     expect(redactSecrets('ghp_0123456789abcdefghijABCDEFG')).toBe('[redacted key]')

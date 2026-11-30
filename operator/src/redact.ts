@@ -27,6 +27,8 @@ const SECRET_KEYS = new Set([
 
 const TOKEN_RE = [
   /bearer\s+[a-z0-9._\-+/=]{8,}/i,
+  /\bglpat-[a-z0-9_-]{20,}/i,
+  /\bprivate-token\s*[:=]\s*\S+/i,
   /\bsk-[a-z0-9_-]{10,}/i,
   /\bsk-ant-[a-z0-9_-]{8,}/i,
   /\bsk-proj-[a-z0-9_-]{8,}/i,
@@ -157,7 +159,10 @@ function collectErrorBits(data: unknown): string | null {
 /** Truncate + strip tokens, Authorization, and known secrets. Never a full prompt. */
 export function redactUpstreamSnippet(text: string, secrets: readonly string[] = []): string {
   let s = scrubKnownSecrets(text, secrets)
-  s = s.replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim()
+  s = s
+    .replace(/[\r\n\t\x00-\x1f\x7f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
   s = scrubAuthShapes(s)
   s = scrubTokenPatterns(s)
   s = s.slice(0, UPSTREAM_SNIPPET_CAP)
