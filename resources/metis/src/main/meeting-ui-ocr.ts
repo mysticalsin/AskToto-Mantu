@@ -1,9 +1,17 @@
 /**
- * On-device OCR of one meeting window. Images stay in this process.
+ * On-device OCR and active-speaker highlight fusion for one meeting window.
+ * Images and pixel buffers stay in this process.
  * A missing Screen Recording grant, a blank frame, or a failed read is no name.
  */
 import { desktopCapturer, systemPreferences } from 'electron'
-import { observationsFromOcr, type SpeakerObservation } from '@shared/speaker-attribution'
+import {
+  TEAMS_RING_OCR_KILL_SWITCH,
+  detectTeamsActiveSpeakers,
+  foldSpeakerName,
+  observationsFromOcr,
+  type OcrTextLine,
+  type SpeakerObservation
+} from '@shared/speaker-attribution'
 import { screenOcr } from './features/screen-ocr/host'
 
 const THUMB = { width: 1280, height: 720 }
@@ -31,10 +39,16 @@ export function pickMeetingWindowTitle(names: readonly string[], title: string):
   return best
 }
 
-export async function readMeetingWindowOcr(hint: { atMs: number; title?: string }): Promise<SpeakerObservation[]> {
+export async function readMeetingWindowOcr(hint: {
+  atMs: number
+  title?: string
+  roster?: readonly string[]
+}): Promise<SpeakerObservation[]> {
   const title = (hint.title ?? '').trim().slice(0, 200)
   if (title.length < 2 || !screenGranted()) return []
   let image: string | null = null
+  let bitmap: Uint8Array | null = null
+  let width = 0
   let height = 0
   try {
     const sources = await within(
@@ -51,12 +65,30 @@ export async function readMeetingWindowOcr(hint: { atMs: number; title?: string 
       title
     )
     const source = picked ? sources.find((item) => item.name === picked) : undefined
-    const thumb = source?.thumbnail
+    const thumb = source?.thumbnail as
+      | {
+          isEmpty(): boolean
+          getSize(): { width: number; height: number }
+          toJPEG(quality: number): Buffer
+          toBitmap?: () => Buffer
+        }
+      | undefined
     if (!thumb || thumb.isEmpty()) return []
     const size = thumb.getSize()
     if (size.width < 16 || size.height < 16) return []
     image = thumb.toJPEG(80).toString('base64')
+    width = size.width
     height = size.height
+    if (process.env[TEAMS_RING_OCR_KILL_SWITCH] !== '1' && typeof thumb.toBitmap === 'function') {
+      try {
+        const raw = thumb.toBitmap()
+        if (raw && raw.byteLength >= width * height * 4) {
+          bitmap = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+        }
+      } catch {
+        bitmap = null
+      }
+    }
   } catch {
     return []
   }
@@ -65,10 +97,35 @@ export async function readMeetingWindowOcr(hint: { atMs: number; title?: string 
   try {
     const text = await within(readLines(image), OCR_TIMEOUT_MS)
     if (!text || text.lines.length === 0) return []
-    return observationsFromOcr(text.lines, hint.atMs, [], height || text.height)
+    const roster = hint.roster ?? []
+    const captions = observationsFromOcr(text.lines, hint.atMs, roster, height || text.height)
+    if (!bitmap || width < 16 || height < 16) return captions
+    const lines = scaleLines(text.lines, text.width, text.height, width, height)
+    const visual = detectTeamsActiveSpeakers({ data: bitmap, width, height, format: 'bgra' }, lines, roster)
+    if (!visual.overlap && visual.active.length === 1) {
+      const name = visual.active[0].name
+      const folded = foldSpeakerName(name)
+      if (!captions.some((item) => foldSpeakerName(item.name) === folded)) {
+        return [...captions, { atMs: hint.atMs, kind: 'tile', name }]
+      }
+    }
+    return captions
   } catch {
     return []
   }
+}
+
+function scaleLines(
+  lines: readonly OcrTextLine[],
+  srcW: number,
+  srcH: number,
+  dstW: number,
+  dstH: number
+): readonly OcrTextLine[] {
+  if (!(srcW > 0) || !(srcH > 0) || (srcW === dstW && srcH === dstH)) return lines
+  const sx = dstW / srcW
+  const sy = dstH / srcH
+  return lines.map((l) => ({ text: l.text, x: l.x * sx, y: l.y * sy, w: l.w * sx, h: l.h * sy }))
 }
 
 function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
