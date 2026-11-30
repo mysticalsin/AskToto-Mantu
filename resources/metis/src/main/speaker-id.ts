@@ -256,7 +256,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   const now = deps.now ?? (() => Date.now())
   const storePath = deps.storePath ?? (() => join(app.getPath('userData'), 'voiceprints.json'))
   const canSaveVoiceprints = deps.canSaveVoiceprints ?? (() => false)
-  const legacyClusterer = deps.clusterer ?? createSpeakerClusterer()
+  const legacyClusterer = deps.clusterer ?? createSpeakerClusterer({ stickMargin: 0.08 })
   const createExtractor = deps.createExtractor ?? buildSherpaExtractor
 
   // Lazy, memoized extractor — the model file may be provisioned after startup, so a null probe is
@@ -273,7 +273,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const newSessionState = (
     id: string,
-    clusterer: SpeakerClusterer = createSpeakerClusterer()
+    clusterer: SpeakerClusterer = createSpeakerClusterer({ stickMargin: 0.08 })
   ): SpeakerSessionState => ({
     id,
     clusterer,
