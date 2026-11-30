@@ -38,19 +38,19 @@ const REFUSAL_COPY: Readonly<Record<McpRefusal, string>> = {
 
 export interface McpTarget {
   source: McpToolSource
-  /** `clickup`, `bidstack` or `plane` for the built-in connections; an Operator or custom connection id otherwise. */
+  /** Built-in kind, or an Operator or custom connection id. */
   connectionKind: string
   connectionId: string
   /** Shown on the confirm card. */
   label: string
 }
 
-/** A saved first-party connection (BidStack, ClickUp, Plane) as a call target. */
+/** A saved connection as a call target. */
 export function mcpTargetFor(conn: { id: string; kind: string; label: string }): McpTarget {
   return { source: 'builtin', connectionKind: conn.kind, connectionId: conn.id, label: conn.label }
 }
 
-/** The moved `pushToMcp` plus the ClickUp/Plane 401-refresh retry. The refresh retry reuses the same approval. */
+/** The moved `pushToMcp`. The caller passes the approval idempotency key. */
 export type McpTransport = (
   toolName: string,
   args: Record<string, unknown>,
@@ -100,14 +100,15 @@ export interface McpCallRuntime {
   read(request: McpReadRequest): Promise<McpCallResult>
 }
 
-/** The plain transport: one `pushToMcp` call. ClickUp/Plane wrap it with their 401 refresh inside the same closure. */
+/** The plain transport: the one `pushToMcp` call outside the client. */
 export function pushTransport(
   endpointUrl: string,
   apiKey: string,
   extraHeaders: Record<string, string>,
-  label: string
+  label: string,
+  options?: { allowEmptyKey?: boolean }
 ): McpTransport {
-  return (toolName, args) => pushToMcp(endpointUrl, apiKey, extraHeaders, toolName, args, label)
+  return (toolName, args) => pushToMcp(endpointUrl, apiKey, extraHeaders, toolName, args, label, options)
 }
 
 const customClassifiers: { custom: McpEffectClassifier | null } = { custom: null }

@@ -351,32 +351,91 @@ describe('cache per meeting', () => {
   })
 })
 
+describe('Odoo feeds the coach without an MCP tool list', () => {
+  const odoo = {
+    id: 'odoo',
+    kind: 'odoo',
+    label: 'Odoo',
+    endpointUrl: 'https://odoo.example.test',
+    connected: true,
+    tools: [] as string[],
+    extraHeaders: {},
+    odooDatabase: 'acme',
+    odooLogin: 'reader'
+  } satisfies McpConnection
+
+  it('asks Odoo when the switch is on even with no search tool', async () => {
+    const readBrain = vi.fn(async () => ['Northwind'])
+    const withRead = createCoachSources({
+      registry: { list: async () => [] },
+      service: { callTool: vi.fn() } as never,
+      settings: () => ({
+        liveCoach: true,
+        liveCoachSources: { odoo: true },
+        redactSensitive: true,
+        mcpConnections: [odoo]
+      }),
+      redact: (s) => s,
+      readBrain
+    })
+    expect((await withRead.list()).find((row) => row.id === 'odoo')?.note).toBe('ready')
+    const tips = await ask(withRead, 'Northwind', 1000, [])
+    expect(readBrain).toHaveBeenCalledTimes(1)
+    expect(tips.map((tip) => tip.title)).toContain('Northwind')
+  })
+
+  it('does not ask HubSpot when it has no read tool', async () => {
+    const readBrain = vi.fn(async () => ['Northwind'])
+    const hubspot = {
+      ...odoo,
+      id: 'hubspot',
+      kind: 'hubspot',
+      label: 'HubSpot',
+      tools: [] as string[]
+    } satisfies McpConnection
+    const sources = createCoachSources({
+      registry: { list: async () => [] },
+      service: { callTool: vi.fn() } as never,
+      settings: () => ({
+        liveCoach: true,
+        liveCoachSources: { hubspot: true },
+        redactSensitive: true,
+        mcpConnections: [hubspot]
+      }),
+      redact: (s) => s,
+      readBrain
+    })
+    expect(await ask(sources, 'Northwind', 1000, [])).toEqual([])
+    expect(readBrain).not.toHaveBeenCalled()
+  })
+})
+
 describe('push connections (actions only)', () => {
   const conn = (over: Partial<McpConnection> = {}): McpConnection =>
     ({
-      id: 'clickup',
-      kind: 'clickup',
-      label: 'ClickUp',
+      id: 'bidstack',
+      kind: 'bidstack',
+      label: 'Polo Pre-Sales',
       endpointUrl: 'https://x.example/mcp',
       connected: true,
-      tools: ['clickup_create_task'],
+      tools: ['push_meeting_recap'],
       extraHeaders: {},
       ...over
     }) as McpConnection
   it('lists a connected push connection as an action target with its push tool, off by default', async () => {
     const { sources, callTool } = setup({ regs: [], conns: [conn()] })
-    const row = (await sources.list()).find((s) => s.id === 'clickup')
-    expect(row).toMatchObject({ role: 'action', connected: true, allowed: false, pushTool: 'clickup_create_task' })
+    const row = (await sources.list()).find((s) => s.id === 'bidstack')
+    expect(row).toMatchObject({ role: 'action', connected: true, allowed: false, pushTool: 'push_meeting_recap' })
     expect(await ask(sources)).toEqual([])
     expect(callTool).not.toHaveBeenCalled()
   })
   it('does not list one that is not connected', async () => {
     const { sources } = setup({ regs: [], conns: [conn({ connected: false })] })
-    expect((await sources.list()).some((s) => s.id === 'clickup')).toBe(false)
+    expect((await sources.list()).some((s) => s.role === 'action' && s.id === 'bidstack')).toBe(false)
   })
   it('reflects the switch', async () => {
-    const { sources } = setup({ regs: [], conns: [conn()], allowed: { clickup: true } })
-    expect((await sources.list()).find((s) => s.id === 'clickup')?.allowed).toBe(true)
+    const { sources } = setup({ regs: [], conns: [conn()], allowed: { bidstack: true } })
+    expect((await sources.list()).find((s) => s.id === 'bidstack')?.allowed).toBe(true)
   })
 })
 

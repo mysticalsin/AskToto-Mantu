@@ -168,8 +168,8 @@ describe('Soniox cloud speech is removed', () => {
     expect(plan.status).toBe('migrate')
     if (plan.status !== 'migrate') return
     expect(plan.from).toBe(2)
-    expect(plan.to).toBe(8)
-    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(8)
+    expect(plan.to).toBe(9)
+    expect(CURRENT_SETTINGS_SCHEMA_VERSION).toBe(9)
     expect(plan.changesData).toBe(true)
     expect(plan.applied).toEqual([
       'drop-suggestions-enabled',
@@ -177,8 +177,7 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds'
-    ])
+      'drop-home-bounds', 'drop-plane-clickup'])
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
     expect(plan.raw).not.toHaveProperty('tapControl')
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
@@ -256,8 +255,7 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds'
-    ])
+      'drop-home-bounds', 'drop-plane-clickup'])
     expect(plan.changesData).toBe(true)
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
     expect(plan.raw.suggestionsEnabled).toBe(true)
@@ -286,8 +284,7 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds'
-    ])
+      'drop-home-bounds', 'drop-plane-clickup'])
     expect(bothPlan.changesData).toBe(true)
     expect(bothPlan.raw).not.toHaveProperty('suggestionsEnabled')
     expect(bothPlan.raw.cloudSttProvider).toBe('unconfigured')
@@ -311,13 +308,12 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds'
-    ])
+      'drop-home-bounds', 'drop-plane-clickup'])
     expect(quietPlan.raw.cloudSttProvider).toBe('cloudflare-nova3')
     expect(quietPlan.raw.suggestionsEnabled).toBe(false)
     expect(quietPlan.raw.asrEngine).toBe('parakeet')
     expect(stampSettingsVersion(quiet, { ...quiet, overlayOpacity: 0.4 })).toMatchObject({
-      [SETTINGS_VERSION_KEY]: 8,
+      [SETTINGS_VERSION_KEY]: 9,
       cloudSttProvider: 'cloudflare-nova3',
       suggestionsEnabled: false,
       overlayOpacity: 0.4
@@ -365,8 +361,11 @@ describe('Soniox cloud speech is removed', () => {
     }
 
     expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 9, cloudSttProvider: 'soniox' })).toEqual({
+      status: 'current'
+    })
+    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 10, cloudSttProvider: 'soniox' })).toEqual({
       status: 'future',
-      version: 9
+      version: 10
     })
     expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: '3', cloudSttProvider: 'soniox' }).status).toBe('invalid')
     const versionSix = planSettingsMigration({
@@ -375,14 +374,19 @@ describe('Soniox cloud speech is removed', () => {
     })
     expect(versionSix.status).toBe('migrate')
     if (versionSix.status === 'migrate') {
-      expect(versionSix.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds'])
+      expect(versionSix.applied).toEqual(['drop-metis-command-shortcut', 'drop-home-bounds', 'drop-plane-clickup'])
       expect(versionSix.changesData).toBe(false)
       expect(versionSix.raw.cloudSttProvider).toBe('soniox')
-      expect(versionSix.to).toBe(8)
+      expect(versionSix.to).toBe(9)
     }
-    expect(planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, cloudSttProvider: 'soniox' })).toEqual({
-      status: 'current'
+    const atEight = planSettingsMigration({ [SETTINGS_VERSION_KEY]: 8, cloudSttProvider: 'soniox' })
+    expect(atEight).toMatchObject({
+      status: 'migrate',
+      applied: ['drop-plane-clickup'],
+      changesData: false,
+      to: 9
     })
+    if (atEight.status === 'migrate') expect(atEight.raw.cloudSttProvider).toBe('soniox')
   })
 
   it('drops tap control and an exact soniox provider from one legacy file, in that order', () => {
@@ -406,8 +410,7 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds'
-    ])
+      'drop-home-bounds', 'drop-plane-clickup'])
     expect(plan.changesData).toBe(true)
     expect(plan.raw).not.toHaveProperty('tapControl')
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')

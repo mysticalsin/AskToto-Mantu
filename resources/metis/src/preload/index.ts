@@ -5,6 +5,7 @@ import { createFeaturePreloadApis } from './feature-apis'
 import { createActivationDrop, currentWindowRole, gateMainOnlyApis } from '../shared/window-role'
 import { metisPerfFlags } from '../shared/perf-onboarding-compositor'
 import { createStartDenialTracker, type MeetingStartDenial } from './meeting-start-denial'
+import { BRAIN_CONNECTOR_IPC } from '../shared/brain-connectors'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import { OVERLAY_ASK_TYPING } from '../shared/overlay-ask-typing'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
@@ -512,7 +513,6 @@ const api = {
   // frontmatter, so a relaunch cannot re-arm "Push to CRM" and file a duplicate record.
   recallSetCrmPushed: (file: string, key: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.recallSetCrmPushed, { file, key }),
-  // Q07: the same durable record for ClickUp and "Book next steps" pushes (an enum field, a base-36 key).
   recallSetPushMarker: (file: string, field: PushMarkerField, key: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.recallSetPushMarker, { file, field, key }),
   // Speaker Intelligence: manually (re)trigger the Teams-transcript speaker-name backfill for a past
@@ -706,7 +706,6 @@ const api = {
     ipcRenderer.invoke(IPC.openMailDraft, input),
   recapPdf: (input: { markdown: string; title?: string }): Promise<RecapPdfResult> =>
     ipcRenderer.invoke(IPC.recapPdf, input),
-
   mcpTestConnection: (payload: McpTestConnectionPayload): Promise<McpConnectResult> =>
     ipcRenderer.invoke(IPC.mcpTestConnection, payload),
   mcpSaveConnection: (payload: McpSaveConnectionPayload): Promise<McpConnectResult> =>
@@ -714,13 +713,14 @@ const api = {
   mcpDisconnect: (payload: McpDisconnectPayload): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.mcpDisconnect, payload),
   mcpPush: (payload: McpPushPayload): Promise<McpPushResult> => ipcRenderer.invoke(IPC.mcpPush, payload),
-  // Runs the whole ClickUp OAuth 2.1 + PKCE consent flow (opens the system browser) and, on success,
-  // returns the same shape mcpTestConnection/mcpSaveConnection do — main has already persisted the
-  // tokens and upserted the mcpConnections entry by the time this resolves.
-  mcpClickupConnect: (): Promise<McpConnectResult> => ipcRenderer.invoke(IPC.mcpClickupConnect),
-  // Names the ClickUp list (last successful, else last-updated). Does not create a task.
-  mcpClickupDiscoverDestination: (): Promise<McpConnectResult> => ipcRenderer.invoke(IPC.mcpClickupDiscoverDestination),
-  mcpPlaneConnect: (): Promise<McpConnectResult> => ipcRenderer.invoke(IPC.mcpPlaneConnect),
+  brainOdooConnect: (
+    payload: { baseUrl: string; database: string; login: string; apiKey: string }
+  ): Promise<McpConnectResult> => ipcRenderer.invoke(BRAIN_CONNECTOR_IPC.odooConnect, payload),
+  brainCustomConnect: (payload: {
+    label: string; endpointUrl: string; apiKey: string; authHeaderName: string
+    commandArgv: string[]; commandConfirmed: boolean; connectionId?: string
+  }): Promise<McpConnectResult & { connections?: import('@shared/mcp-connections').McpConnection[] }> =>
+    ipcRenderer.invoke(BRAIN_CONNECTOR_IPC.customConnect, payload),
   timeSavedRead: (): Promise<{
     savedMinutes: number
     byKind: Record<'note-taking' | 'second-brain' | 'email-summary' | 'mcp-push', number>

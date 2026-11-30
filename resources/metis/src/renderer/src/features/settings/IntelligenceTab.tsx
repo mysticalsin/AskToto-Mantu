@@ -8,7 +8,6 @@ import {
   FolderOpen,
   Link2,
   Lock,
-  MessageSquare,
   Network,
   RefreshCw,
   Timer
@@ -34,15 +33,9 @@ import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
-import { activePillStyle, ClickupCard, McpConnectionCard, PlaneCard } from './ProductConnections'
-import { CustomMcpSection } from './CustomMcpSection'
+import { activePillStyle } from './ProductConnections'
+import { BrainConnectionsSection } from './BrainConnectionsSection'
 import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
-import { AiConnectCard } from '../../components/AiConnectCard'
-import { DustConnectionRow } from './connections/DustConnectionRow'
-
-function dustSignOutUnavailable(): Promise<void> {
-  return Promise.reject(new Error('Dust sign-out is unavailable.'))
-}
 
 /**
  * Mantu Intelligence tab — everything "what my meetings know" in one place: the Intelligence dashboard
@@ -160,8 +153,8 @@ export function TimeSavedSettings({
 export function IntelligenceTab({
   settings,
   patch,
-  clearKey = dustSignOutUnavailable,
-  refreshSettings = async () => {},
+  clearKey: _clearKey = async () => {},
+  refreshSettings: _refreshSettings = async () => {},
   onOpenIntelligence,
   onOpenHistory,
   onOpenMeeting
@@ -497,51 +490,7 @@ export function IntelligenceTab({
         )}
       </Section>
 
-      <Section title="Connections" icon={Link2}>
-        <div className="flex flex-col gap-3">
-          <AiConnectCard
-            settings={settings}
-            patch={async (p) => {
-              patch(p)
-              return settings
-            }}
-            variant="settings"
-          />
-          <DustConnectionRow
-            settings={settings}
-            patch={patch}
-            clearKey={clearKey}
-            refresh={refreshSettings}
-          />
-          <div data-connection-row="bidstack" className="flex items-start gap-2.5">
-            <MessageSquare
-              size={16}
-              className="mt-3 shrink-0 text-[color:var(--cl-primary)]"
-              aria-hidden
-            />
-            <div className="min-w-0 flex-1">
-              <McpConnectionCard
-                settings={settings}
-                patch={patch}
-                kind="bidstack"
-                defaultLabel="Polo Pre-Sales"
-                title="Polo Pre-Sales · your CRM"
-                desc="Sends: meeting recaps. Nothing sends itself."
-                endpointPlaceholder="http://localhost:4001/mcp"
-                apiKeyHint="Bearer token from Polo Pre-Sales → Developer access → API keys (mcp + write scope)"
-              />
-            </div>
-          </div>
-          <div data-connection-row="plane">
-            <PlaneCard settings={settings} patch={patch} />
-          </div>
-          <div data-connection-row="clickup">
-            <ClickupCard settings={settings} patch={patch} />
-          </div>
-        </div>
-      </Section>
-
-      <CustomMcpSection />
+      <BrainConnectionsSection settings={settings} patch={patch} />
 
       <OperatorMcpServersSection />
     </div>

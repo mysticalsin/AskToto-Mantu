@@ -108,7 +108,7 @@ describe('action notices', () => {
     const cue = {
       id: 'c1',
       action: {
-        connectionId: 'clickup' as const,
+        connectionId: 'bidstack' as const,
         connectionLabel: 'ClickUp',
         toolName: 'clickup_create_task',
         args: { title: 'send the deck', description: '' },

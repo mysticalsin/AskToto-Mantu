@@ -362,15 +362,6 @@ export const IPC = {
   mcpSaveConnection: 'mcp:saveConnection',
   mcpDisconnect: 'mcp:disconnect',
   mcpPush: 'mcp:push',
-  // ClickUp's connection has no endpoint/key form to Test/Save — one button runs the whole OAuth 2.1
-  // + PKCE flow (browser consent) and, on success, upserts an mcpConnections entry exactly like
-  // mcpSaveConnection does for a pasted key. Reuses mcpDisconnect/mcpPush unchanged.
-  mcpClickupConnect: 'mcp:clickupConnect',
-  // Names the last/connected ClickUp list without creating a task. Used when the seat was already
-  // connected before dest storage existed, so Review can show `Task in {list}` before Confirm.
-  mcpClickupDiscoverDestination: 'mcp:clickupDiscoverDestination',
-  // Plane Connect — same shape as ClickUp: one button, OAuth 2.1 + PKCE + DCR, pinned hosted MCP URL.
-  mcpPlaneConnect: 'mcp:planeConnect',
   operatorOpen: 'operator:open',
   // Operator seat license (METIS-OP-1) pairing (PLAN.md P2.2b): local format parse + jti/last4/exp
   // extraction only — the Worker verifies the signature and hands back tier/entitlements on the next
@@ -1199,14 +1190,6 @@ export const BaseSettingsSchema = z.object({
   // old single-connection bidstackEndpointUrl/bidstackConnected/bidstackTools fields — see
   // migrateLegacyBidstackConnection in main/store.ts for how an existing user's data carries forward.
   mcpConnections: z.array(McpConnectionSchema).max(10).default([]),
-  // ClickUp's Dynamic Client Registration (RFC 7591) client_id: public, not a secret, so it lives in plain settings.
-  // ClickUp binds each client_id to the exact redirect_uri of its registration (no RFC 8252 port flexibility), so each
-  // Connect run in clickupOAuth.ts registers a fresh client for its loopback URI and stores the id here for token
-  // refresh; a leftover portless/mismatched client_id is never reused for /authorize.
-  clickupClientId: z.string().default(''),
-  // Plane DCR client_id — public, like clickupClientId. The matching client_secret is encrypted in
-  // mcpSecrets (`key-mcp-plane-client.bin`) because Plane's token endpoint requires client_secret_post.
-  planeClientId: z.string().default(''),
   // Local AI is removed from the product. The shape stays so an old settings.json still parses, but every
   // flag that could route work on-device reads false whatever a profile, a write or a managed policy says.
   localLlm: z
@@ -1611,8 +1594,6 @@ export const DEFAULT_SETTINGS: Settings = {
   dustTokenMintedAt: 0,
   cliNoticeAck: false,
   mcpConnections: [],
-  clickupClientId: '',
-  planeClientId: '',
   localLlm: {
     enabled: false,
     modelId: BUNDLED_LOCAL_MODEL_ID,
@@ -1998,8 +1979,8 @@ export interface McpConnectResult {
   ok: boolean
   error?: string
   tools?: string[]
-  clickupListId?: string
-  clickupListName?: string
+  id?: string
+  lastSyncAt?: number
 }
 
 /** Result of pushing to an MCP tool. */

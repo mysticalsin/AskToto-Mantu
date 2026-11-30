@@ -109,14 +109,15 @@ describe('settings copy that should leave the tabs', () => {
 describe('Intelligence connections', () => {
   it('merges connector cards into one section and gives every row an icon', () => {
     const tab = readModuleSource(__dirname, './IntelligenceTab').text
-    const body = tab.slice(tab.indexOf('export function IntelligenceTab'), tab.indexOf('export function OperatorMcp'))
-    expect(body).toContain('title="Connections"')
-    expect(body).not.toContain('title="Polo Pre-Sales"')
-    expect(body).not.toContain('title="Plane"')
-    expect(body).not.toContain('title="ClickUp"')
+    const section = readModuleSource(__dirname, './BrainConnectionsSection').text
+    expect(tab).toContain('<BrainConnectionsSection')
+    expect(tab).not.toContain('title="Connections"')
+    expect(section.match(/title="Connections"/g)).toHaveLength(1)
+    expect(section).not.toContain('title="Plane"')
+    expect(section).not.toContain('title="ClickUp"')
     const html = renderToStaticMarkup(<IntelligenceTab settings={settings()} patch={() => {}} />)
     const rows = [...html.matchAll(/data-connection-row="([^"]+)"/g)]
-    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'plane', 'clickup'])
+    expect(rows.map((row) => row[1])).toEqual(['bidstack', 'odoo', 'hubspot', 'spotlight-ref', 'custom'])
     for (const row of rows) {
       const start = row.index ?? 0
       const next = html.indexOf('data-connection-row=', start + 1)

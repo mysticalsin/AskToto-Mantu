@@ -1,5 +1,6 @@
 import type { App, IpcMain } from 'electron'
 import type { BriefService } from '../features/live-coach/brief-service'
+import { readSavedBrainConnection } from '../features/brain-connections/read-live'
 import { createCoachSources } from '../features/live-coach/coach-sources'
 import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
 import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
@@ -200,7 +201,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
                 mcpConnections: s.mcpConnections
               }
             },
-            redact: (text) => deps.providerDeps().redactSecrets(text)
+            redact: (text) => deps.providerDeps().redactSecrets(text),
+            readBrain: readSavedBrainConnection
           })
         }
       : {})

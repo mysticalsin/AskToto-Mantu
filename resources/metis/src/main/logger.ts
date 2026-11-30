@@ -391,8 +391,7 @@ export type AuditEvent =
   | 'mcp.connected'
   | 'mcp.disconnected'
   | 'mcp.push'
-  // ClickUp / Plane OAuth 2.1+PKCE handshake itself (main/mcp/clickupOAuth.ts, planeOAuth.ts) —
-  // distinct from the generic mcp.connected above, which fires once the resulting token is actually saved.
+  // Historical OAuth handshake lines. Nothing writes them now. Old audit files still name them.
   | 'clickup.oauth.state_mismatch'
   | 'clickup.oauth.denied'
   | 'clickup.oauth.failed'
