@@ -265,7 +265,7 @@ import {
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
 import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
-import { installLinkPolicy } from './features/links'
+import { installLinkPolicy, settleFireAndForget } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
 import {
@@ -5932,7 +5932,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.operatorOpen, (e) => {
     assertMainWindow(e)
     const url = resolveOperatorBaseUrl(getSettings())
-    if (url) void shell.openExternal(url)
+    if (url) settleFireAndForget(shell.openExternal(url))
   })
   // A candidate licence is verified by the service before it replaces a working credential (operator-license-service.ts).
   ipcMain.handle(IPC.operatorLicenseActivate, async (e, payload: unknown) => {
@@ -5999,7 +5999,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     const target = cloudflareConnectTarget(getSettings())
     if (!target.ok) return target
-    void shell.openExternal(target.href)
+    settleFireAndForget(shell.openExternal(target.href))
     return target
   })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
@@ -8963,7 +8963,7 @@ function registerIpc(): void {
     if (!meetingSendAgreed(input?.meetingId ?? '')) {
       throw new Error('Agree to send this meeting first. Nothing was sent.')
     }
-    const subject = input?.subject ?? ''
+    const subject = encodeURIComponent(input?.subject ?? '')
     const rawBody = input?.body ?? ''
     const MAX_BODY = 1500
     const truncated = rawBody.length > MAX_BODY
@@ -8971,7 +8971,7 @@ function registerIpc(): void {
       ? rawBody.slice(0, MAX_BODY) + '\n\n[Truncated — full text copied to your clipboard.]'
       : rawBody
     if (truncated) clipboard.writeText(rawBody)
-    void shell.openExternal(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`)
+    settleFireAndForget(shell.openExternal(`mailto:?subject=${subject}&body=${encodeURIComponent(body)}`))
     return { truncated }
   })
 }
