@@ -63,7 +63,7 @@ export function DustSignInCard({
     <section
       data-dust-card="1"
       aria-label="Dust"
-      className="flex flex-col gap-2 rounded-[12px] border border-[var(--cl-border)] bg-white/[0.02] p-3"
+      className="cl-card flex min-w-0 flex-col gap-2 px-4 py-4"
     >
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
         <KeyRound size={14} aria-hidden="true" />

@@ -38,7 +38,6 @@ import { prettyModel, providerLimitLabel } from './ai-section-labels'
 import { effectiveProviderPriority, pickReadyProvider } from './provider-readiness'
 import { ApiKeyOne } from './ApiKeyOne'
 import { AccountSection } from './AccountSection'
-import { AskSourceNote } from './AskSourceNote'
 import { DustSignInCard } from '../dust-signin/DustSignInCard'
 
 // Providers excluded from generic provider tiles because they have dedicated setup cards.
@@ -386,7 +385,12 @@ export function AiSection({
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-5">
       {Object.keys(settings.modelPolicyCapabilities).length === 0 && (
-        <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3 text-[12px] text-[color:var(--cl-muted-foreground)]">
+        <div
+          className={[
+            'flex items-center gap-2 rounded-[10px] border border-[var(--cl-border)]',
+            'bg-white/[0.02] px-4 py-3 text-[12px] text-[color:var(--cl-muted-foreground)]'
+          ].join(' ')}
+        >
           <ShieldCheck size={14} className="shrink-0" />
           <span>
             Models: not managed. This device uses its own model settings until the owner sets a policy on the Operator
@@ -395,7 +399,12 @@ export function AiSection({
         </div>
       )}
       {askChatPolicy && (
-        <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] p-3 text-[12px] text-[color:var(--cl-foreground)]">
+        <div
+          className={[
+            'flex items-center gap-2 rounded-[10px] border border-[var(--cl-primary)]/30',
+            'bg-[var(--cl-primary-soft)] px-4 py-3 text-[12px] text-[color:var(--cl-foreground)]'
+          ].join(' ')}
+        >
           <ShieldCheck size={14} className="shrink-0 text-[color:var(--cl-primary)]" />
           <span>
             Managed by your organization: Ask/chat uses{' '}
@@ -445,7 +454,7 @@ export function AiSection({
           plus its full key card below whenever it's the one currently answering questions. */}
       <div
         className={[
-          'flex min-w-0 items-center justify-between gap-2 rounded-[10px] border p-3',
+          'flex min-w-0 items-center justify-between gap-2 rounded-[10px] border px-4 py-4',
           provider === 'anthropic'
             ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40'
             : anthropicAllowed
@@ -906,15 +915,7 @@ function CliIntegration({
     void window.toto.cliVerifySessions()
   }, [])
 
-  // One-time notice: show when cliNoticeAck is false and any CLI was just connected
-  const [noticeDismissed, setNoticeDismissed] = useState(false)
   const anyCli = CLI_PROVIDER_IDS.some((id) => !!cliConnected[id])
-  const showNotice = !settings.cliNoticeAck && !noticeDismissed && anyCli
-
-  const dismissNotice = (): void => {
-    setNoticeDismissed(true)
-    patch({ cliNoticeAck: true })
-  }
 
   // Disconnect Métis from a CLI provider. Clears the connected flag (the CLI itself is left installed, it is the
   // user's own tool) and, if it was the active provider, switches to a ready one.
@@ -939,25 +940,6 @@ function CliIntegration({
   return (
     <Section title="AI from your CLI" chip="Local install" icon={Link2}>
       <div className="flex flex-col gap-3">
-        <AskSourceNote settings={settings} patch={patch} />
-        {/* One-time notice */}
-        {showNotice && (
-          <div className="flex items-start justify-between gap-2 rounded-[8px] border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)]/50 px-3 py-2.5">
-            <span className="text-[11px] leading-snug text-[color:var(--cl-foreground)]">
-              This uses your local CLI login. Depending on the tool, answers may use your subscription or API credits.
-            </span>
-            <button
-              type="button"
-              onClick={dismissNotice}
-              aria-label="Dismiss notice"
-              className="no-drag cl-focus shrink-0 rounded text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-            >
-              <X size={13} />
-            </button>
-          </div>
-        )}
-
-        {/* The one card: Claude Code, Codex, Gemini (and Cursor agent, Grok, Dust when found) */}
         <AiConnectCard
           settings={settings}
           patch={async (p) => {
@@ -967,22 +949,20 @@ function CliIntegration({
           variant="settings"
           onDisconnect={disconnectCli}
         />
-
         {/* CLI-vs-API priority — only meaningful once a CLI is connected alongside an API provider. */}
         {anyCli && (
-          <div className="flex items-center justify-between gap-3 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
-            <div className="flex flex-col gap-0.5 pr-2">
-              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Priority</span>
-              <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                {effectiveProviderPriority(settings) === 'cli'
-                  ? 'Use a connected CLI first (your subscription), fall back to your API key.'
-                  : 'Use your chosen API provider first, fall back to a CLI.'}
-              </span>
-            </div>
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              <span className="font-medium text-[color:var(--cl-foreground)]">Priority</span>
+              {' · '}
+              {effectiveProviderPriority(settings) === 'cli'
+                ? 'Connected CLI first, then your API key.'
+                : 'API key first, then a CLI.'}
+            </span>
             <div
               role="radiogroup"
               aria-label="Provider priority"
-              className="flex shrink-0 items-center rounded-[8px] border border-[var(--cl-border)] bg-white/[0.03] p-0.5"
+              className="flex shrink-0 items-center rounded-[8px] border border-[var(--cl-border)] p-0.5"
             >
               {(['cli', 'api'] as const).map((opt) => (
                 <button
@@ -992,7 +972,8 @@ function CliIntegration({
                   aria-checked={effectiveProviderPriority(settings) === opt}
                   onClick={() => patch({ providerPriority: opt })}
                   className={[
-                    'no-drag cl-focus rounded-[6px] px-3 py-1 text-[12px] font-medium transition-colors',
+                    'no-drag cl-focus rounded-[6px] px-3 py-1 text-[12px] font-medium',
+                    'transition-colors motion-reduce:transition-none',
                     effectiveProviderPriority(settings) === opt
                       ? 'bg-[var(--cl-primary)] text-white'
                       : 'text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]'
