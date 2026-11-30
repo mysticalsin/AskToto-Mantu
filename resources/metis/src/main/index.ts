@@ -774,7 +774,13 @@ import {
   stopAuthRevalidationForQuit
 } from './auth'
 import { handoffAfterSignIn } from './auth-sign-in-handoff'
-import { calendarToday } from './calendar'
+import { calendarToday, calendarTodayForAlert } from './calendar'
+import { deriveOwnDomains } from './brain/own-domains'
+import {
+  buildExternalPreBrief,
+  externalPreBriefNotificationText,
+  loadExternalPreBriefContext
+} from './calendar/external-prebrief'
 import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting-alert'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
@@ -5134,11 +5140,13 @@ const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof
 }
 
 /**
- * Native notification scheduler: a system notification ~1 minute before each calendar event. Polls every 30 s;
- * calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
+ * Native notification scheduler: dual-stage alerts — a 5-minute external pre-meeting recap popup for
+ * external meetings and a T = 0 start alert for all meetings. Polls every 30 s; calendar/meeting-alert.ts
+ * owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
  */
 function startMeetingNotifier(): void {
   if (notifTimer) return
+  const ownDomains = (): string[] => deriveOwnDomains({ email: authStatus().email, domain: authStatus().domain })
   const tick = createMeetingAlert({
     now: Date.now, autoStartEnabled: meetingAutoStart.enabled, onEventStart: meetingAutoStart.onEventStart,
     enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
@@ -5146,7 +5154,28 @@ function startMeetingNotifier(): void {
     authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    fetchToday: calendarToday,
+    fetchToday: calendarTodayForAlert,
+    ownDomains,
+    onExternalPreBrief: async (ev, info) => {
+      const payload = await buildExternalPreBrief(ev, info, (meeting, ext) =>
+        loadExternalPreBriefContext(meeting, ext, ownDomains())
+      )
+      const targetWin = win && !win.isDestroyed() && getSettings().onboardingDone === true ? win : null
+      if (targetWin) {
+        targetWin.webContents.send(IPC.externalPreBrief, payload)
+      }
+      if (!targetWin || !targetWin.isVisible() || islandResting()) {
+        try {
+          showQuietNotification({
+            title: `${payload.company} in ${payload.minutesUntil} min`,
+            body: externalPreBriefNotificationText(payload),
+            onClick: () => reveal('notification-click', { focus: false })
+          })
+        } catch {
+          /* notifications may be blocked by the OS */
+        }
+      }
+    },
     notify: (title, body) => {
       try {
         showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })

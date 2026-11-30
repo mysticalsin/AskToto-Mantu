@@ -146,6 +146,7 @@ export const IPC = {
   authSignIn: 'auth:signIn',
   authSignOut: 'auth:signOut',
   calendarToday: 'calendar:today',
+  externalPreBrief: 'calendar:external-pre-brief',
   parakeetStatus: 'parakeet:status',
   parakeetEnsure: 'parakeet:ensure',
   parakeetFeed: 'parakeet:feed',
@@ -1778,6 +1779,12 @@ export interface DustAgent {
   modelId?: string
 }
 
+/** A single calendar attendee entry (populated in main for external pre-brief classification). */
+export interface CalendarAttendee {
+  name?: string
+  email?: string
+}
+
 /** A single calendar event for today's agenda (read-only, from Microsoft Graph). */
 export interface CalendarEvent {
   subject: string
@@ -1788,6 +1795,10 @@ export interface CalendarEvent {
   online: boolean // has an online-meeting join link
   joinUrl?: string
   attendees: number
+  /** Main-process attendee list for external-domain classification (omitted from AgendaView IPC). */
+  attendeeList?: CalendarAttendee[]
+  /** True when Graph marks the event private or confidential (skipped by external pre-brief). */
+  isPrivate?: boolean
 }
 
 /** Result of pulling today's Outlook/M365 agenda. needsConsent → prompt a one-click connect (sign-in). */
