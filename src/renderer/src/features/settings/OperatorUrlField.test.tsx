@@ -5,14 +5,22 @@ import { DEFAULT_OPERATOR_URL } from '@shared/operator'
 import { OPERATOR_URL_INVALID, OperatorUrlField, operatorUrlError } from './OperatorUrlField'
 
 describe('OperatorUrlField (MF-107)', () => {
-  const renderField = (value: string): string =>
-    renderToStaticMarkup(createElement(OperatorUrlField, { value, disabled: false, patch: vi.fn() }))
+  // `effectiveUrl` is resolved in main (which sees METIS_OPERATOR_URL); the renderer has no process.env.
+  const renderField = (value: string, effectiveUrl: string = DEFAULT_OPERATOR_URL): string =>
+    renderToStaticMarkup(createElement(OperatorUrlField, { value, effectiveUrl, disabled: false, patch: vi.fn() }))
 
   it('clearly states the built-in default is in use and displays it outside placeholder when empty', () => {
     const html = renderField('')
     expect(html).toContain('Built-in default in use')
     const withoutPlaceholder = html.replace(/placeholder="[^"]*"/g, '')
     expect(withoutPlaceholder).toContain(`Active address: ${DEFAULT_OPERATOR_URL}`)
+  })
+
+  it('shows the address main resolved (a METIS_OPERATOR_URL override), not DEFAULT_OPERATOR_URL', () => {
+    const override = 'https://env-operator.example.invalid'
+    const html = renderField('', override).replace(/placeholder="[^"]*"/g, '')
+    expect(html).toContain(`Active address: ${override}`)
+    expect(html).not.toContain(`Active address: ${DEFAULT_OPERATOR_URL}`)
   })
 
   it('treats whitespace-only values as using the built-in default', () => {
