@@ -585,6 +585,7 @@ import { buildPrewarmMessages } from './llm/prewarm'
 import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
 import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
+import { getLiveScreenIntelligence } from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
 import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
@@ -4786,6 +4787,11 @@ function askVisionForScreenCheck(
 // On-device pre-analysis of the screen on window/content change, so a "what's on my screen" ask answers from
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
+const liveScreenIntel = () =>
+  getLiveScreenIntelligence({
+    store: { dbPath: join(app.getPath('userData'), 'screen-intelligence.sqlite'), maxEvents: 500 }
+  })
+
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
   getSettings: () => {
@@ -4822,7 +4828,21 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     return screenObservation.generation()
   },
   log: (level, message) => (level === 'warn' ? mainLog.warn(message) : mainLog.info(message)),
-  audit: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
+  audit: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data),
+  onScreenObserved: (obs) => {
+    try {
+      liveScreenIntel().observe(obs)
+    } catch {
+      /* bounded non-fatal telemetry/delta store */
+    }
+  },
+  onScreenCleared: () => {
+    try {
+      liveScreenIntel().clear()
+    } catch {
+      /* non-fatal */
+    }
+  }
 })
 
 /** Reconcile background screen preprocessing with canRun() on boot, settings, sign-in, session clear,
@@ -7344,6 +7364,31 @@ function registerIpc(): void {
       // A pasted, attached or captured frame is read on device. Pixels never reach a model.
       if (req.mode === 'vision' && req.image) {
         screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
+        const rawFreshCtx: unknown = req.screenContext
+        const freshText = typeof rawFreshCtx === 'string' ? rawFreshCtx.trim() : ''
+        if (freshText && freshText !== NO_SCREEN_TEXT_MESSAGE) {
+          try {
+            const front = screenPreprocess.foreground()
+            liveScreenIntel().observe({
+              timestamp: Date.now(),
+              appId: front?.windowId ?? '',
+              appName: front?.title ?? '',
+              windowTitle: front?.title ?? '',
+              visualHash: `vision-${Date.now().toString(16)}`,
+              ocrLines: freshText.split('\n'),
+              privateViewOn: privateViewOn()
+            })
+            const recentChanges = liveScreenIntel()
+              .deltas.recentDeltas(4)
+              .filter((d) => d.eventType !== 'initial' && d.addedLines.length > 0)
+              .map((d) => `- ${d.application || d.windowTitle || 'Screen'}: ${d.addedLines.slice(0, 3).join(' | ')}`)
+            if (recentChanges.length > 0 && !freshText.includes('Recent screen changes:')) {
+              req.screenContext = `${freshText}\n\nRecent screen changes:\n${recentChanges.join('\n').slice(0, 1200)}`
+            }
+          } catch {
+            /* keep primary OCR context intact */
+          }
+        }
       }
       if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
@@ -9350,6 +9395,11 @@ const quitLifecycle = installAppQuitLifecycle(app, {
     hardStopInputSession('shutdown')
     inputSessionAuthority.shutdown()
     voiceActions?.dispose()
+    try {
+      liveScreenIntel().close()
+    } catch {
+      /* non-fatal shutdown */
+    }
   },
   setBootPowerSaveBlock,
   endBootWatch,

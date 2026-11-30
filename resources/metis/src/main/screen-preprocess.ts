@@ -51,6 +51,7 @@ import {
   type ScreenSnap
 } from './features/screen-ocr/screen-ring'
 import { NO_SCREEN_TEXT_MESSAGE } from './features/screen-ocr/empty-screen'
+import { isSensitiveScreenTarget, type LiveScreenObservation } from './features/screen-intelligence'
 
 export { fnv1a }
 
@@ -130,6 +131,10 @@ export interface ScreenPreprocessDeps {
   audit?: (event: string, data?: Record<string, unknown>) => void
   /** Marketed RAM in GiB. Absent: this module reads the machine. Tests inject a fixed class. */
   advertisedRamGB?: () => number
+  /** Unified Live Screen Intelligence hook: records structured context deltas & SQLite events. */
+  onScreenObserved?: (obs: LiveScreenObservation) => void
+  /** Called whenever Private View / excluded app / revocation clears the live screen context. */
+  onScreenCleared?: () => void
 }
 
 export interface ScreenContext {
@@ -275,6 +280,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     ring.clear()
     heldSpeakerWindow = ''
     heldSpeakerScores = []
+    deps.onScreenCleared?.()
   }
 
   function noteHeldSpeakers(windowId: string, scores: readonly { name: string; score: number }[], at: number): void {
@@ -386,7 +392,16 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       return
     }
     if (appIsHidden(deps)) return
-    if (appExcluded(forWindowId, deps.excludedAppIds?.() ?? [])) {
+    const frontInfo = watcher?.current()
+    const sensitive = isSensitiveScreenTarget({
+      appId: forWindowId,
+      appName: frontInfo?.title,
+      windowTitle: frontInfo?.title,
+      privateViewOn: deps.privateViewOn(),
+      privateWindow: deps.privateWindow?.(),
+      extraExcludedApps: deps.excludedAppIds?.()
+    })
+    if (sensitive.excluded || appExcluded(forWindowId, deps.excludedAppIds?.() ?? [])) {
       forgetScreen()
       reader.clear()
       return
@@ -543,6 +558,20 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       reader.noteRecovered()
       reader.remember({ text: description, capturedAt: at, engine: deps.readScreen ? 'rust' : 'system' })
       stamp(description, frameHash(), forWindowId, at, asPrint(print))
+      if (!empty) {
+        const frontNow = watcher?.current()
+        deps.onScreenObserved?.({
+          timestamp: at,
+          appId: forWindowId,
+          appName: frontNow?.title ?? '',
+          windowTitle: frontNow?.title ?? '',
+          visualHash: frameHash().toString(16),
+          ocrLines: description.split('\n'),
+          privateViewOn: deps.privateViewOn(),
+          privateWindow: deps.privateWindow?.(),
+          extraExcludedApps: deps.excludedAppIds?.()
+        })
+      }
       deps.audit?.('screen.preprocess.describe', {
         chars: description.length,
         mode: 'ocr',

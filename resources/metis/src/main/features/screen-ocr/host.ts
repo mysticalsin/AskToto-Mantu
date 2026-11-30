@@ -108,6 +108,9 @@ async function readLinesWithFallback(image: string): Promise<ScreenReading | nul
   try {
     const accurate = await frames().readAccurate(image, pixels)
     if (readableFlat(accurate)) return accurate
+    // Utility-process OCR succeeded and confirmed a blank/text-free frame: return it directly
+    // instead of falling through to the 8-17s macOS helper fallback on wallpapers/empty screens.
+    if (isValidScreenReading(accurate)) return accurate
   } catch {
     // Accurate read failed. The system helper still gets a turn.
   }
