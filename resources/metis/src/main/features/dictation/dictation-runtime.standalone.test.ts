@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { IPC } from '@shared/ipc'
 import type { InputSessionLease } from '@shared/input-session'
+import { InputSessionAuthority } from '../../input-session-authority'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS, voiceChordMask } from '@shared/voice-actions-settings'
 import { MODIFIER_BITS } from '@shared/voice/modifier-mask'
 import { VOICE_ACTIONS_IPC } from '@shared/voice/voice-turn'
@@ -630,5 +632,88 @@ describe('standalone dictation: early arm of the microphone on key-down', () => 
     const h = setupStandalone({ capture: undefined })
     h.runtime.start()
     expect(() => pending(h, 'start')).not.toThrow()
+  })
+
+  it('holds the mic slot while standalone dictation listens and gives it back on release', async () => {
+    let n = 0
+    let notify: (reason: import('@shared/input-session').InputSessionStopReason) => void = () => undefined
+    const authority = new InputSessionAuthority({
+      now: () => 1_700_000_000_000,
+      token: () => (++n).toString(16).padStart(48, '0'),
+      onHardStop: (reason) => notify(reason)
+    })
+    const owner = {
+      webContentsId: 7,
+      frameId: '12:3',
+      isTopFrame: true as const,
+      authSessionGeneration: 3,
+      contextRevision: 9
+    }
+    const probe = {
+      source: 'application-probe' as const,
+      purpose: 'conversation' as const,
+      activation: 'ambient' as const
+    }
+    const h = setupStandalone({ authority })
+    notify = (reason) => h.runtime.onHardStop(reason)
+    h.runtime.start()
+    expect(authority.start(owner, probe).ok).toBe(true)
+    pending(h, 'start')
+    h.fire(armed)
+    await flush()
+    expect(authority.start(owner, probe)).toEqual({ ok: false, reason: 'busy' })
+    authority.hardStop('window-hidden')
+    expect(h.runtime.snapshot().state).toBe('listening')
+    expect(authority.start(owner, probe)).toEqual({ ok: false, reason: 'busy' })
+    h.fire(released)
+    expect(h.sent.some((m) => m.channel === IPC.inputSessionRevoked)).toBe(true)
+    expect(authority.start(owner, probe).ok).toBe(true)
+  })
+
+  it('releases the dictation mic slot on cancel and on capture failure', async () => {
+    for (const end of ['escape', 'fail'] as const) {
+      let n = 0
+      const authority = new InputSessionAuthority({
+        now: () => 1_700_000_000_000,
+        token: () => (++n).toString(16).padStart(48, '0')
+      })
+      const owner = {
+        webContentsId: 7,
+        frameId: '12:3',
+        isTopFrame: true as const,
+        authSessionGeneration: 3,
+        contextRevision: 9
+      }
+      const probe = {
+        source: 'application-probe' as const,
+        purpose: 'conversation' as const,
+        activation: 'ambient' as const
+      }
+      const h = setupStandalone({ authority })
+      h.runtime.start()
+      expect(authority.start(owner, probe).ok).toBe(true)
+      h.fire(armed)
+      await flush()
+      expect(authority.start(owner, probe)).toEqual({ ok: false, reason: 'busy' })
+      if (end === 'escape') h.capture.sink.abandon('escape')
+      else h.capture.sink.failed('turn-a', 'microphone_denied')
+      expect(authority.start(owner, probe).ok).toBe(true)
+    }
+  })
+
+  it('arms and starts standalone dictation over a Settings probe lease', async () => {
+    const h = setupStandalone()
+    h.state.lease = {
+      sessionId: 'b'.repeat(48),
+      source: 'application-probe',
+      purpose: 'conversation',
+      activation: 'ambient'
+    } as InputSessionLease
+    h.runtime.start()
+    pending(h, 'start')
+    expect(h.capture.arms).toBe(1)
+    h.fire(armed)
+    await flush()
+    expect(h.capture.begins).toEqual([{ turnId: 'turn-a', maxMs: 15_000 }])
   })
 })

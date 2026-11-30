@@ -19,7 +19,7 @@ export const DICTATION_COPY = {
   cloudOnly: 'Your organization requires cloud speech. Dictation uses on-device speech.',
   chordLabel: 'Dictation',
   chordHint: 'Hold the shortcut, speak, then let go.',
-  clash: 'This is the same shortcut as hold to talk, so dictation is off. Choose a different one.',
+  clash: 'This is the same shortcut as Speech to text, so dictation is off. Choose a different one.',
   languageLabel: 'Language',
   languageDesc: 'Auto picks the language from what you say. Choose one if Auto gets it wrong.',
   toggleModeLabel: 'Press once to start, again to stop',

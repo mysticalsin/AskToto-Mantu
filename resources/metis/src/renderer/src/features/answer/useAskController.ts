@@ -53,6 +53,8 @@ export interface AskControllerDeps {
   setCollapsed: Dispatch<SetStateAction<boolean>>
   minimized: boolean
   unminimize: () => void
+  /** Opens a parked Hide/Island or Settings sheet when a spoken question arrives. */
+  revealForVoiceAsk?: () => void
   mode: ConversationMode
   interventionGate: InterventionGate
   onQuestionRef: { current: OnQuestion }
@@ -72,7 +74,8 @@ export interface AskControllerDeps {
 export function useAskController(deps: AskControllerDeps) {
   const {
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
-    setCollapsed, minimized, unminimize, mode, interventionGate, onQuestionRef, meetingStartRef,
+    setCollapsed, minimized, unminimize, revealForVoiceAsk, mode, interventionGate, onQuestionRef,
+    meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
     setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
   } = deps
@@ -112,7 +115,10 @@ export function useAskController(deps: AskControllerDeps) {
     gates: () => ({
       blocked: voiceAskBlocked(settings, auth.status),
       providerReady: () => requireProvider(),
-      expand: () => (minimized ? unminimize() : undefined)
+      expand: () => {
+        if (minimized) unminimize()
+        revealForVoiceAsk?.()
+      }
     })
   })
   useEffect(() => {

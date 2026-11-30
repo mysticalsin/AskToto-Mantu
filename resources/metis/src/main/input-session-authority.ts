@@ -237,6 +237,17 @@ export class InputSessionAuthority {
     this.#commit({ phase: 'idle', startedAt: null, endedBy: null })
   }
 
+  /**
+   * Drop the Settings microphone meter so a hold can open the mic.
+   * A wake word lease and any explicit lease stay put.
+   */
+  preemptAmbientProbe(): boolean {
+    const lease = this.#active?.lease
+    if (lease?.activation !== 'ambient' || lease.source !== 'application-probe') return false
+    this.#revokeActive('arbitration-preempted')
+    return true
+  }
+
   /** Drop an old lease when main observes a new account generation or renderer context revision. */
   reconcileContext(context: Pick<TrustedInputOwner, 'authSessionGeneration' | 'contextRevision'>): void {
     if (

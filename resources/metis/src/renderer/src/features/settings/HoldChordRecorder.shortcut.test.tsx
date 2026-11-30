@@ -50,10 +50,12 @@ function expectFullShortcut(html: string, chips: readonly string[]): void {
 describe('Speech shortcut row', () => {
   it('renders the whole shortcut and Change on one line', () => {
     const mac = markup()
+    expect(mac).toContain('>Speech to text</div>')
+    expect(mac).not.toContain('Hold to talk')
     expect(mac).toContain('>Change</button>')
     expect(mac).not.toMatch(/Change…|Change\.\.\./)
     expectFullShortcut(mac, ['Right ⌘'])
-    expect(mac).toContain('Change hold to talk shortcut, now Right Command')
+    expect(mac).toContain('Change speech to text shortcut, now Right Command')
   })
 
   it('shows every key of a multi-key shortcut on macOS and Windows', () => {

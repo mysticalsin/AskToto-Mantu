@@ -22,6 +22,7 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'cloudflare account id',
   // Voice actions (V06)
   'voice actions',
+  'speech to text',
   'hold to talk',
   'talk shortcut',
   'push to talk',

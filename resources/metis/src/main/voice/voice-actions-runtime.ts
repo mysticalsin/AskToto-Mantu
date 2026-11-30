@@ -11,6 +11,7 @@ import { Notification } from 'electron'
 import type { ClarifyDropReason } from './clarify-protocol'
 import type { CommandMicAvailabilityResult, CommandSpeechResult } from '@shared/command-speech'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { IPC } from '@shared/ipc'
 import type { InputSessionLease, InputSessionStopReason } from '@shared/input-session'
 import { resolveDictationSounds } from '@shared/dictation-options'
 import {
@@ -29,11 +30,15 @@ import type { CommandMicActivationAuthority, CommandMicActivationFrame } from '.
 import type { DictationStatus } from '@shared/dictation-status'
 import {
   createDictationRuntime,
+  holdStandaloneMicSlot,
+  releaseStandaloneMicSlot,
+  standaloneSlotReleaseEvent,
   standaloneStopApplies,
   type DictationCaptureFailure,
   type DictationCaptureHost,
   type DictationCaptureSink,
-  type DictationHostPorts
+  type DictationHostPorts,
+  type StandaloneMicSlot
 } from '../features/dictation'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
@@ -67,11 +72,14 @@ export interface VoiceActionsRuntimeDeps {
   /** The stored settings; `voiceActions` has the managed policy already overlaid by the store. */
   getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
-  authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'>
+  authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'> &
+    Partial<Pick<InputSessionAuthority, 'preemptAmbientProbe' | 'start' | 'stop'>>
   activation: Pick<CommandMicActivationAuthority, 'mintFromHardware' | 'revokeHardware'>
   /** Main's own main-window frame; never a renderer-supplied value. */
   mainFrame(): CommandMicActivationFrame | null
   window(): WindowLike | null | undefined
+  /** True only when the Ask bar itself is shown, not a parked 8x2 hairline, a minimized Circle, or Settings. */
+  windowShown?(): boolean
   onboardingActive(): boolean
   /** The same availability the activation authority and IPC handlers use (engine-decoupled). */
   availability(): CommandMicAvailabilityResult
@@ -110,9 +118,9 @@ export interface VoiceActionsRuntimeDeps {
   }
   /**
    * Hold-to-talk through the standalone capture host (the same window dictation listens in). With it a voice turn
-   * starts as fast as a dictation (the microphone is armed at key-down), needs no visible Métis window, no
-   * hardware activation and no lease of the main window, and the renderer is never asked to open a microphone. Without
-   * it (a test, a platform with no host) the turn opens its microphone in the main window as before.
+   * starts as fast as a dictation (the microphone is armed at key-down), needs no visible Métis window and no
+   * hardware activation, and the renderer is never asked to open a microphone. The turn holds the shared mic slot
+   * until it ends. Without the host the turn opens its microphone in the main window as before.
    */
   voice?: {
     capture?: DictationCaptureHost
@@ -204,6 +212,9 @@ const RECORDER_MAX_MS = 120_000
 const isVoiceLease = (lease: InputSessionLease | null): lease is InputSessionLease =>
   lease !== null && lease.source === 'push-to-talk' && lease.purpose === 'command'
 
+const isAmbientProbe = (lease: InputSessionLease | null): boolean =>
+  lease !== null && lease.activation === 'ambient' && lease.source === 'application-probe'
+
 export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceActionsRuntime {
   const send = (channel: string, payload: unknown): void => {
     const win = deps.window()
@@ -216,6 +227,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   }
   const voice = (): VoiceActionsSettings | undefined => deps.getSettings().voiceActions
   const windowShown = (): boolean => {
+    if (deps.windowShown) return deps.windowShown()
     const win = deps.window()
     return Boolean(win && !win.isDestroyed() && win.isVisible())
   }
@@ -271,7 +283,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
           session.canStart() &&
           !capture.busy() &&
           !dictation.active() &&
-          deps.authority.activeLease === null
+          (deps.authority.activeLease === null || isAmbientProbe(deps.authority.activeLease))
         ) {
           capture.arm?.()
           voiceArmed = true
@@ -291,6 +303,32 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       },
       onStatus: () => session.onChordStatus()
     })
+  let micSlot: StandaloneMicSlot | null = null
+  let slotOp = false
+  const holdMicSlot = (previous: StandaloneMicSlot | null = null): void => {
+    if (!capture || slotOp) return
+    slotOp = true
+    try {
+      const next = holdStandaloneMicSlot(deps.authority, previous)
+      if (next) micSlot = next
+    } finally {
+      slotOp = false
+    }
+  }
+  const releaseMicSlot = (announce: boolean): void => {
+    const held = micSlot
+    micSlot = null
+    if (!held || !releaseStandaloneMicSlot(deps.authority, held) || !announce) return
+    send(IPC.inputSessionRevoked, standaloneSlotReleaseEvent(held))
+  }
+  /** The authority already dropped the slot (a hide). Take it back unless this call is inside `start`. */
+  const restoreMicSlot = (): void => {
+    if (!micSlot || slotOp) return
+    if (deps.authority.activeLease?.sessionId === micSlot.sessionId) return
+    const previous = micSlot
+    micSlot = null
+    holdMicSlot(previous)
+  }
   const session: VoiceSession = new VoiceSession({
     settings: () => ({ enabled: effectiveEnabled() }),
     chord,
@@ -310,8 +348,8 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       },
       availability: () => deps.availability()
     },
-    // A standalone turn has no lease and no main-window activation: the held chord (the watcher's verdict, delivered to
-    // `onChordEvent` by main alone) opens the turn, and the capture host is bound to that turn's id.
+    // A standalone turn holds the mic slot, not a renderer lease, and no main-window activation. The held chord opens
+    // the turn, and the capture host is bound to that turn's id.
     standalone: capture !== null,
     activation: capture
       ? { mint: () => true, revoke: () => undefined }
@@ -333,12 +371,16 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
         revealedTurnId = null
         stopKeepAlive()
         // A voice turn never keeps the microphone warm afterwards, whatever dictation chose.
-        if (capture) capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
-        else send(VOICE_ACTIONS_IPC.begin, payload)
+        if (capture) {
+          holdMicSlot()
+          capture.begin({ turnId: payload.turnId, maxMs: payload.maxMs, warm: false })
+        } else send(VOICE_ACTIONS_IPC.begin, payload)
       },
       end: (payload) => {
-        if (capture) capture.end(payload)
-        else send(VOICE_ACTIONS_IPC.end, payload)
+        if (capture) {
+          releaseMicSlot(true)
+          capture.end(payload)
+        } else send(VOICE_ACTIONS_IPC.end, payload)
       },
       state: (snapshot) => {
         send(VOICE_ACTIONS_IPC.state, snapshot)
@@ -470,6 +512,10 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   }
   return {
     start() {
+      if (Date.now() - presenceCheckedAt >= PRESENCE_RECHECK_MS) {
+        presenceCheckedAt = Date.now()
+        void deps.parakeet.refreshPresence()
+      }
       chord.start()
       session.refresh()
       configureCapture()
@@ -498,8 +544,14 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       const dropped = CLARIFY_DROPPING_STOPS[reason]
       if (dropped) deps.turns?.dropClarification?.(dropped)
       chord.onInputSessionStop(reason)
-      // The main window hiding or its lease changing cannot end a turn that is not in that window.
-      if (!capture || standaloneStopApplies(reason)) session.onHardStop(reason)
+      // The main window hiding or its lease changing cannot end a turn that is not in that window. The slot is
+      // already gone when this runs from the authority; take it back so the meter stays dark for the rest of the turn.
+      // An owner change must not re-take it: that start is still on the stack and would recurse.
+      if (!capture || standaloneStopApplies(reason)) {
+        releaseMicSlot(false)
+        session.onHardStop(reason)
+      } else if (reason !== 'owner-replaced') restoreMicSlot()
+      else releaseMicSlot(false)
       dictation.onHardStop(reason)
     },
     onMeetingReserved() {

@@ -82,9 +82,15 @@ vi.mock('react', () => ({
   startTransition: (fn: () => void) => fn()
 }))
 
+const voiceAskSeen = vi.hoisted(() => ({
+  deps: null as { gates(): { expand(): void; blocked: boolean; providerReady(): boolean } } | null
+}))
+
 vi.mock('../../lib/use-conversation-bridge', () => ({
   useConversationBridge: () => undefined,
-  useVoiceAsk: () => undefined
+  useVoiceAsk: (d: { gates(): { expand(): void; blocked: boolean; providerReady(): boolean } }) => {
+    voiceAskSeen.deps = d
+  }
 }))
 
 vi.mock('../../lib/conversation-memory', () => ({
@@ -670,5 +676,19 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     await api.assist()
     expect(setCaptureError).toHaveBeenCalledWith('Screen recording permission denied')
     expect(suggest.run).not.toHaveBeenCalled()
+  })
+
+  it('expands both Circle minimize and parked Hide/Settings chrome when a spoken question arrives', () => {
+    const unminimize = vi.fn()
+    const revealForVoiceAsk = vi.fn()
+    render({
+      minimized: true,
+      unminimize,
+      revealForVoiceAsk,
+      settings: { onboardingDone: true, providerReady: true }
+    })
+    voiceAskSeen.deps?.gates().expand()
+    expect(unminimize).toHaveBeenCalledTimes(1)
+    expect(revealForVoiceAsk).toHaveBeenCalledTimes(1)
   })
 })
