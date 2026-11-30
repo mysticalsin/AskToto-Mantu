@@ -15,6 +15,8 @@ describe('token-free events', () => {
     expect(looksLikeSecret(syntheticSecretLikeText())).toBe(true)
     expect(looksLikeSecret('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.signaturexx')).toBe(true)
     expect(looksLikeSecret('a'.repeat(64).replace(/a/g, 'ab').slice(0, 64))).toBe(true)
+    expect(looksLikeSecret('glpat-AbCdEf0123456789abcd')).toBe(true)
+    expect(looksLikeSecret('PRIVATE-TOKEN: notapattern123456')).toBe(true)
     expect(looksLikeSecret('interview')).toBe(false)
     expect(looksLikeSecret('darwin')).toBe(false)
     expect(looksLikeSecret('CA')).toBe(false)
