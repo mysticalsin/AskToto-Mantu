@@ -5,12 +5,17 @@ import { mountComponent, type Mounted } from '../test-helpers/hook-runtime'
 
 /**
  * Pins F9: Listen's rights fix never runs the audible self-test during a meeting, never mounts the hook on
- * Windows, stays quiet when meeting audio was already granted on mount, and announces a live grant once.
+ * Windows, stays quiet when meeting audio was already granted, and stays quiet after a live grant too.
+ * The only copy is "Turn on Meeting audio" while the grant is still off. onReady still fires once per edge.
  */
 const flags = vi.hoisted(() => ({ windows: false }))
 const hook = vi.hoisted(() => ({
   useCaptureRights: vi.fn(),
-  viewProps: null as null | { meetingLive?: boolean }
+  viewProps: null as null | {
+    meetingLive?: boolean
+    hideLabel?: boolean
+    row?: { buttonLabel?: string | null }
+  }
 }))
 
 vi.mock('react', async (original) =>
@@ -23,9 +28,13 @@ vi.mock('../lib/keys', () => ({
 }))
 vi.mock('./CaptureRightRow', () => ({
   useCaptureRights: hook.useCaptureRights,
-  CaptureRightRowView: (props: { meetingLive?: boolean }) => {
+  CaptureRightRowView: (props: {
+    meetingLive?: boolean
+    hideLabel?: boolean
+    row?: { buttonLabel?: string | null }
+  }) => {
     hook.viewProps = props
-    return null
+    return props.row?.buttonLabel || null
   }
 }))
 
@@ -83,10 +92,12 @@ describe('ListenRightsFix', () => {
     flags.windows = true
     const mounted = mountListen()
     expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(mounted.text()).not.toContain('Turn on Meeting audio')
     expect(hook.useCaptureRights).not.toHaveBeenCalled()
   })
 
-  it('returns null when the row is already OS-granted on mount', () => {
+  it('returns null when the row is already OS-granted on mount', async () => {
     const onReady = vi.fn()
     hook.useCaptureRights.mockReturnValue(
       bag([rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })])
@@ -96,7 +107,17 @@ describe('ListenRightsFix', () => {
     expect(onReady).not.toHaveBeenCalled()
     hook.useCaptureRights.mockReturnValue(bag([rightsRow({ fix: 'test', buttonLabel: 'Test meeting audio' })]))
     const testing = mountListen({ onReady })
+    expect(testing.text()).toBe('')
     expect(testing.text()).not.toContain('Meeting audio is on.')
+    expect(onReady).not.toHaveBeenCalled()
+    const state = bag([])
+    hook.useCaptureRights.mockReturnValue(state)
+    const polled = mountListen({ onReady })
+    expect(polled.text()).toBe('')
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    polled.update({})
+    await polled.settle()
+    expect(polled.text()).toBe('')
     expect(onReady).not.toHaveBeenCalled()
   })
 
@@ -109,20 +130,264 @@ describe('ListenRightsFix', () => {
     expect(hook.viewProps?.meetingLive).toBe(true)
   })
 
-  it('renders "Meeting audio is on." and fires onReady once after a live grant', async () => {
+  it('shows Turn on Meeting audio while off and nothing after a live grant', async () => {
     const onReady = vi.fn()
     const state = bag([rightsRow()])
     hook.useCaptureRights.mockReturnValue(state)
     const mounted = mountListen({ onReady })
-    expect(mounted.text()).not.toContain('Meeting audio is on.')
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    expect(hook.viewProps?.hideLabel).toBe(true)
+    expect(mounted.all().some((el) => el.props.role === 'status')).toBe(false)
     expect(mounted.all().some((el) => el.props['data-listen-rights-fix'] !== undefined)).toBe(true)
+    expect(onReady).not.toHaveBeenCalled()
     state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
     mounted.update({})
     await mounted.settle()
-    expect(mounted.text()).toContain('Meeting audio is on.')
+    expect(mounted.text()).toBe('')
+    expect(mounted.all().some((el) => el.props.role === 'status')).toBe(false)
+    expect(mounted.all().some((el) => el.props['data-listen-rights-fix'] !== undefined)).toBe(false)
     expect(onReady).toHaveBeenCalledTimes(1)
     mounted.update({})
     await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the same one line for the Settings step, then nothing once granted', async () => {
+    const onReady = vi.fn()
+    const state = bag([rightsRow({ fix: 'open-settings', buttonLabel: 'Open System Settings' })])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    expect(mounted.text()).not.toContain('Open System Settings')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows nothing when a live grant leaves only the self-test', async () => {
+    const onReady = vi.fn()
+    const state = bag([rightsRow()])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    state.rows = [rightsRow({ status: 'needs-ok', fix: 'test', buttonLabel: 'Test meeting audio' })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(mounted.text()).not.toContain('Test meeting audio')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps Reopen wording while off and shows nothing once that grant lands', async () => {
+    const onReady = vi.fn()
+    const state = bag([rightsRow({ fix: 'reopen', buttonLabel: 'Reopen now' })])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Reopen now')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('brings the off line back if the grant is lost, then stays silent on the next grant', async () => {
+    const onReady = vi.fn()
+    const state = bag([rightsRow()])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(onReady).toHaveBeenCalledTimes(1)
+    state.rows = [rightsRow({ fix: 'ask', buttonLabel: 'Allow' })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    expect(onReady).toHaveBeenCalledTimes(1)
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(onReady).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders nothing after a grant when onReady is omitted', async () => {
+    const state = bag([rightsRow()])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen()
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.all()).toEqual([])
+  })
+
+  it('stays silent when a ready row still carries a stale ask label', async () => {
+    const onReady = vi.fn()
+    const state = bag([rightsRow()])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'ask', buttonLabel: 'Allow' })]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Turn on Meeting audio')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Repair while off and nothing when the ready text is the old sentence', async () => {
+    const onReady = vi.fn()
+    const state = bag([rightsRow({ fix: 'repair', buttonLabel: 'Repair', hint: 'Check the setting' })])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Repair')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    state.rows = [
+      rightsRow({ status: 'ready', statusText: 'Meeting audio is on.', fix: 'none', buttonLabel: null, hint: null })
+    ]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.all().some((el) => el.props.role === 'status')).toBe(false)
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays silent when screen and meeting audio become ready in one update', async () => {
+    const onReady = vi.fn()
+    const state = bag([
+      rightsRow({ kind: 'screen', label: 'Screen' }),
+      rightsRow({ statusText: 'Needs your OK' })
+    ])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    state.rows = [
+      rightsRow({
+        kind: 'screen',
+        label: 'Screen',
+        status: 'ready',
+        statusText: 'Ready',
+        fix: 'none',
+        buttonLabel: null
+      }),
+      rightsRow({ status: 'ready', statusText: 'Meeting audio is on.', fix: 'none', buttonLabel: null })
+    ]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows an in-place grant on the same row object without a status line', () => {
+    const onReady = vi.fn()
+    const row = rightsRow({ statusText: 'Needs your OK' })
+    const state = bag([row])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    row.status = 'ready'
+    row.statusText = 'Meeting audio is on.'
+    row.fix = 'none'
+    row.buttonLabel = null
+    mounted.update({})
+    expect(mounted.text()).toBe('')
+    expect(mounted.all().some((el) => el.props.role === 'status')).toBe(false)
+    expect(onReady).toHaveBeenCalledTimes(1)
+    row.status = 'needs-ok'
+    row.statusText = 'Needs your OK'
+    row.fix = 'ask'
+    row.buttonLabel = 'Allow'
+    mounted.update({})
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the line while busy, and a later onReady is not called again', async () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    const props: { onReady?: () => void } = { onReady: first }
+    const state = bag([rightsRow()])
+    state.busyKind = 'meetingAudio'
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen(props)
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    expect(hook.viewProps?.hideLabel).toBe(true)
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    state.busyKind = 'meetingAudio'
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Working')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(first).toHaveBeenCalledTimes(1)
+    props.onReady = second
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
+  })
+
+  it('stays on the ask while a screen row is blocked, then shows nothing when it clears', async () => {
+    const onReady = vi.fn()
+    const state = bag([
+      rightsRow({
+        kind: 'screen',
+        label: 'Screen',
+        status: 'blocked',
+        statusText: 'Blocked by your organisation',
+        fix: 'ask',
+        buttonLabel: 'Allow'
+      }),
+      rightsRow()
+    ])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(onReady).not.toHaveBeenCalled()
+    state.rows = [
+      rightsRow({
+        kind: 'screen',
+        label: 'Screen',
+        status: 'ready',
+        statusText: 'Ready',
+        fix: 'none',
+        buttonLabel: null
+      }),
+      rightsRow({ status: 'ready', statusText: 'Ready', fix: 'test', buttonLabel: 'Test meeting audio' })
+    ]
+    mounted.update({})
+    await mounted.settle()
+    expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Test meeting audio')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
+    expect(onReady).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders nothing when the grant listener throws', () => {
+    const onReady = vi.fn(() => {
+      throw new Error('listener failed')
+    })
+    const state = bag([rightsRow()])
+    hook.useCaptureRights.mockReturnValue(state)
+    const mounted = mountListen({ onReady })
+    expect(mounted.text()).toBe('Turn on Meeting audio')
+    state.rows = [rightsRow({ status: 'ready', statusText: 'Ready', fix: 'none', buttonLabel: null })]
+    expect(() => mounted.update({})).toThrow('listener failed')
+    expect(mounted.text()).toBe('')
+    expect(mounted.text()).not.toContain('Meeting audio is on')
     expect(onReady).toHaveBeenCalledTimes(1)
   })
 })
