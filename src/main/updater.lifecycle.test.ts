@@ -75,6 +75,7 @@ describe('G86 — update lifecycle', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     resetUpdateLifecycleForTests()
+    vi.mocked(hasInstallReceipt).mockReset().mockReturnValue(false) // no install receipt unless a test says so
     busy = []
     send.mockClear()
     vi.mocked(Notification).mockClear()
@@ -220,7 +221,7 @@ describe('G86 — update lifecycle', () => {
   describe('holdHelpersForUpdateCheck — the synchronous boot step (MF-100)', () => {
     it('with an install receipt on disk, holds helpers back at once, with no receipt read, until the deferred reconcile releases them', async () => {
       setHelperTrust('trusted')
-      vi.mocked(hasInstallReceipt).mockReturnValue(true)
+      vi.mocked(hasInstallReceipt).mockClear().mockReturnValue(true)
       vi.mocked(readInstallReceipt).mockClear()
       vi.mocked(readInstallReceipt).mockResolvedValue(null)
       holdHelpersForUpdateCheck('userdata')

@@ -7,8 +7,8 @@ import { describe, expect, it } from 'vitest'
 describe('public settings carry the effective Operator URL (MF-107)', () => {
   const read = (...parts: string[]): string => readFileSync(join(__dirname, ...parts), 'utf8')
 
-  it('buildPublicSettings resolves it in main, with the process environment', () => {
-    expect(read('public-settings.ts')).toMatch(/operatorEffectiveUrl:\s*resolveOperatorBaseUrl\(s\)/)
+  it('buildPublicSettings resolves it in main, with the process environment, and strips userinfo, query and fragment', () => {
+    expect(read('public-settings.ts')).toMatch(/operatorEffectiveUrl:\s*operatorUrlForDisplay\(resolveOperatorBaseUrl\(s\)\)/)
   })
 
   it('the public settings schema declares it', () => {

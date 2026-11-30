@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  operatorUrlForDisplay,
   cacheBadge,
   cloudflareConnectHref,
   DEFAULT_OPERATOR_URL,
@@ -557,5 +558,22 @@ describe('transport split (O08)', () => {
   it('an unconfigured install is not managed', () => {
     expect(operatorManagedSeat({ operatorUrl: URL_OK }, null, none)).toBe(false)
     expect(operatorManagedSeat({}, null, none)).toBe(false)
+  })
+})
+
+// The effective Operator URL is shown in Settings (renderer). It may come from METIS_OPERATOR_URL, which the
+// renderer never saw before, so only origin + path may cross: no userinfo, query or fragment.
+describe('operatorUrlForDisplay', () => {
+  it('drops userinfo, query and fragment', () => {
+    expect(operatorUrlForDisplay('https://user:pw@ops.example.com/api/?token=x#frag')).toBe('https://ops.example.com/api')
+  })
+  it('keeps a plain https base unchanged', () => {
+    expect(operatorUrlForDisplay('https://ops.example.com')).toBe('https://ops.example.com')
+    expect(operatorUrlForDisplay('https://ops.example.com:8443/v1')).toBe('https://ops.example.com:8443/v1')
+  })
+  it('returns empty for empty, non-https or unparsable input', () => {
+    expect(operatorUrlForDisplay('')).toBe('')
+    expect(operatorUrlForDisplay('http://ops.example.com')).toBe('')
+    expect(operatorUrlForDisplay('https://')).toBe('')
   })
 })
