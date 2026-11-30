@@ -29,8 +29,8 @@ function titles(nodes: El[]): string[] {
   return nodes.map((el) => el.props.title).filter((title): title is string => typeof title === 'string')
 }
 
-describe('AiSection without Other providers', () => {
-  it('does not render the Other providers section and keeps Cloudflare on its own', () => {
+describe('AiSection without Other providers or Model provider grid', () => {
+  it('removes Experience: more models, Model provider, Other providers, and standalone Anthropic card', () => {
     const m = mountComponent(AiSection, {
       settings: settings(),
       patch: async () => settings(),
@@ -40,9 +40,16 @@ describe('AiSection without Other providers', () => {
       testKey: async () => ({ ok: true })
     })
     const found = titles(m.all())
+    const text = textOf(m.tree())
     expect(found).not.toContain('Other providers')
-    expect(textOf(m.tree())).not.toContain('Other providers')
+    expect(found).not.toContain('Experience: more models')
+    expect(found).not.toContain('Model provider')
+    expect(text).not.toContain('Other providers')
+    expect(text).not.toContain('Experience: more models')
+    expect(text).not.toContain('Model provider')
+    expect(text).not.toContain('Use this')
     expect(found).toContain('Cloudflare · AI Gateway')
+    expect(m.all().some((el) => (el.type as { name?: string }).name === 'ApiKeyOne')).toBe(true)
     expect(m.all().some((el) => (el.type as { name?: string }).name === 'ResilienceSection')).toBe(true)
     expect(m.all().some((el) => el.type && (el.type as { name?: string }).name === 'AccountSection')).toBe(true)
     expect(m.all().some((el) => el.type && (el.type as { name?: string }).name === 'DustSignInCard')).toBe(true)

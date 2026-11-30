@@ -24,4 +24,10 @@ describe('Settings › About › Thanks', () => {
     expect(credit).toBeGreaterThan(html.indexOf('Yanez Sondagur'))
     expect(html).toMatch(/<p [^>]*>By <a [^>]*>Tony Walteur<\/a><\/p>/)
   })
+
+  it('frames the Greek mythology story with the Μῆτις subtitle badge and centered card width', () => {
+    expect(html).toContain('Μῆτις · Greek Mythology')
+    expect(html).toContain('max-w-[460px]')
+    expect(html).toContain('Titaness of wisdom and deep counsel')
+  })
 })

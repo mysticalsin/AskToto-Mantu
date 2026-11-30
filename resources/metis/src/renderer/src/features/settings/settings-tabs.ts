@@ -72,7 +72,6 @@ export const TABS: SettingsTab[] = [
       'thinking mode',
       'model',
       'your account',
-      'model provider',
       'cli integration', // search alias: the card title is now "AI from your CLI"
       'ai from your cli',
       'fallback',

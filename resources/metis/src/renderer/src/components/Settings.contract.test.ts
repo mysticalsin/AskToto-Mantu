@@ -13,12 +13,7 @@ import { describe, it, expect } from 'vitest'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../ui/PanelLoading'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import {
-  pickReadyProvider,
-  detectHint,
-  SETTINGS_CONTENT_SCROLL_CLASS,
-  settingsScrollClipsOverflowX
-} from './Settings'
+import { pickReadyProvider, detectHint, SETTINGS_CONTENT_SCROLL_CLASS, settingsScrollClipsOverflowX } from './Settings'
 import { licenseErrorMessage as onboardingLicenseErrorMessage } from './OnboardingExperience'
 import { licenseErrorMessage as gateLicenseErrorMessage } from './LicenseGate'
 
@@ -101,8 +96,8 @@ describe('disconnectDust() clears dustTokenMintedAt (finding 4)', () => {
   })
 })
 
-describe('the Custom provider tile can actually be selected (finding 5)', () => {
-  const block = blockAfter('{shown.map((id) => (', '))}\n          </div>')
+describe('the Custom provider can actually be selected (finding 5)', () => {
+  const block = blockAfter('const activateSaved = (id: ProviderId)', '\n  return (')
 
   it(
     "seeds a valid https:// customBaseUrl alongside provider:'custom' so SettingsSchema's refine " +
@@ -616,9 +611,9 @@ describe('M2-0412 fleet model policy — "managed by your organization" banner',
     expect(block).toMatch(/set on the Operator portal/)
   })
 
-  it('never lets the provider tiles below silently offer a choice outside the fleet policy', () => {
+  it('never lets provider controls silently offer a choice outside the fleet policy', () => {
     expect(source).toContain('const providerLocked = locked || modelPolicyLocked')
-    expect(source).toContain('locked={providerLocked}')
+    expect(source).toContain('providerLocked ? null')
     expect(source).toContain('disabled={providerLocked}')
     expect(source).toContain('askChatPolicy.provider')
     expect(source).toContain('askChatPolicy.model')

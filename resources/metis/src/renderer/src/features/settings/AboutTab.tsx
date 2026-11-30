@@ -82,9 +82,14 @@ export function AboutTab(): JSX.Element {
         {reportKind ? <ReporterForm initialKind={reportKind} onCancel={() => setReportKind(null)} /> : null}
       </div>
       <Section title="Why “Métis”" icon={Sparkles}>
-        <div className="flex flex-col items-center gap-2 pb-1 text-center">
+        <div className="mx-auto flex max-w-[460px] flex-col items-center gap-3 rounded-[12px] border border-[var(--cl-border)] bg-[var(--cl-primary-soft)]/25 px-5 py-4 text-center">
           <MetisMark size={76} />
-          <p className="text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)]">{WHY_METIS_COPY}</p>
+          <span className="inline-flex items-center rounded-full border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px] font-medium tracking-wide text-[color:var(--cl-primary)]">
+            Μῆτις · Greek Mythology
+          </span>
+          <p className="text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)] max-w-[460px]">
+            {WHY_METIS_COPY}
+          </p>
         </div>
       </Section>
       <Section title="Thanks" icon={CircleCheck}>

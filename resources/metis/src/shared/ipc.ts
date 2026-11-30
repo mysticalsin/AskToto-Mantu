@@ -120,6 +120,7 @@ export const IPC = {
   setApiKey: 'settings:setApiKey',
   clearApiKey: 'settings:clearApiKey',
   testApiKey: 'settings:testApiKey',
+  detectApiKey: 'settings:detect-api-key',
   dustListAgents: 'dust:listAgents',
   // Native OAuth sign-in (no CLI, no system Node.js) — see main/dust-oauth.ts.
   dustLoginBegin: 'dust:loginBegin',
@@ -1088,11 +1089,10 @@ export const BaseSettingsSchema = z.object({
    *  fresh stretch of conversation; the Settings toggle says so ("uses more credits"). */
   instantSuggestions: z.boolean().default(true),
   /** Background screen preprocessing: when the foreground window changes, quietly analyze the screen with
-   *  the ON-DEVICE model and cache the description, so "What's on my screen" answers from pre-computed text
-   *  instead of a cold capture + full-image round trip. On-device only — nothing extra is sent to the cloud;
-   *  Private View hard-blocks it. Default OFF — explicit opt-in. Continuous screen reading is its own
-   *  consent decision, and it also requires Local AI to be enabled (itself off by default). */
-  backgroundScreenContext: z.boolean().default(false),
+   *  the on-device OCR reader and cache the description, so "What's on my screen" answers from pre-computed text
+   *  instead of a cold capture round trip. On-device only: nothing extra is sent to the cloud; Private View,
+   *  screen-recording permission, lock/sleep, battery-saver, CPU guards, and the Settings toggle gate it. */
+  backgroundScreenContext: z.boolean().default(true),
   // How see-through the overlay's glass background is. A multiplier on the default glass alpha values
   // (see --glass-fill etc. in styles.css) — 1 = today's default look, lower = more transparent (see more
   // of what's behind), higher = more opaque/solid (easier to read over a busy desktop). Values above 1
@@ -1564,7 +1564,7 @@ export const DEFAULT_SETTINGS: Settings = {
   uiSounds: true,
   quickActionsRainbow: true,
   instantSuggestions: true,
-  backgroundScreenContext: false,
+  backgroundScreenContext: true,
   overlayOpacity: 1,
   autoHideOverlay: true,
   overlayLayout: 'hide',
@@ -1735,8 +1735,22 @@ export const TestApiKeyPayloadSchema = z.object({
   key: z.string()
 })
 
+export const DetectApiKeyPayloadSchema = z.object({
+  key: z.string().max(4096)
+})
+
 export interface TestKeyResponse {
   ok: boolean
+  error?: string
+  models?: string[]
+}
+
+export interface DetectApiKeyResponse {
+  ok: boolean
+  provider?: ProviderId
+  models?: string[]
+  defaultModel?: string
+  candidates?: ProviderId[]
   error?: string
 }
 

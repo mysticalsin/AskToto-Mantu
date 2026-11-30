@@ -55,6 +55,7 @@ import { parseEgressAllowlist } from './net/egress-policy'
 // so this adds no startup cost; it just makes the key-test + Dust-agent-list paths bytecode-safe.
 import { createDustApi, scrubDustLogText } from './llm/dust-client'
 import { probeApiKey, scrubKey } from './api-key-probe'
+import { fetchProviderModels } from './api-key-detect'
 import { stripProxyFaultMarker } from './llm/retry'
 import { applyOverlayMigrations } from '@shared/overlay-chrome'
 import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
@@ -966,6 +967,7 @@ export function clearApiKey(provider: ProviderId): void {
 export interface TestKeyResult {
   ok: boolean
   error?: string
+  models?: string[]
 }
 
 export async function testApiKey(provider: ProviderId, key: string): Promise<TestKeyResult> {
@@ -1017,6 +1019,8 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
       if (!probed.ok) {
         return { ok: false, error: stripProxyFaultMarker(probed.error || 'Could not verify this key.') }
       }
+      const models = await fetchProviderModels(provider, trimmed, baseURL)
+      return models.length > 0 ? { ok: true, models } : { ok: true }
     }
     return { ok: true }
   } catch (e) {

@@ -47,6 +47,7 @@ import {
   type StreamError,
   type StreamMeta,
   type TestKeyResponse,
+  type DetectApiKeyResponse,
   type DustAgentsResponse,
   type DustDeviceLoginStart,
   type DustDevicePollResult,
@@ -264,6 +265,7 @@ const api = {
     ipcRenderer.invoke(IPC.restoreEmbeddedCloudflareKey),
   testApiKey: (provider: ProviderId, key: string): Promise<TestKeyResponse> =>
     ipcRenderer.invoke(IPC.testApiKey, { provider, key }),
+  detectApiKey: (key: string): Promise<DetectApiKeyResponse> => ipcRenderer.invoke(IPC.detectApiKey, { key }),
   dustListAgents: (): Promise<DustAgentsResponse> => ipcRenderer.invoke(IPC.dustListAgents),
   // Native OAuth sign-in (no CLI, no system Node.js) — begin opens the browser + returns the user code to
   // show; poll is called repeatedly at the returned interval until it resolves 'ok' with a workspace list;

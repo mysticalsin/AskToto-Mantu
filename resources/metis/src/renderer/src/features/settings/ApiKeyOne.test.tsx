@@ -4,7 +4,13 @@
  */
 import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings, type TestKeyResponse } from '@shared/ipc'
+import {
+  DEFAULT_SETTINGS,
+  PublicSettingsSchema,
+  type DetectApiKeyResponse,
+  type PublicSettings,
+  type TestKeyResponse
+} from '@shared/ipc'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { ApiKeyOne } from './ApiKeyOne'
 
@@ -91,6 +97,7 @@ const shared = 'sk-' + 'x'.repeat(24)
 function mount(props: {
   settings?: PublicSettings
   testKey?: (provider: ProviderId, key: string) => Promise<TestKeyResponse>
+  detectKey?: (key: string) => Promise<DetectApiKeyResponse>
   saveKey?: (provider: ProviderId, key: string) => Promise<void>
   clearKey?: (provider: ProviderId) => Promise<void>
   confirmRemove?: ProviderId | null
@@ -98,6 +105,7 @@ function mount(props: {
 }) {
   hooks.slots.clear()
   const testKey = vi.fn(props.testKey ?? (async () => ({ ok: true }) as TestKeyResponse))
+  const detectKey = props.detectKey ? vi.fn(props.detectKey) : undefined
   const saveKey = vi.fn(props.saveKey ?? (async () => {}))
   const clearKey = vi.fn(props.clearKey ?? (async () => {}))
   const patch = vi.fn()
@@ -112,6 +120,7 @@ function mount(props: {
       saveKey,
       clearKey,
       testKey,
+      ...(detectKey ? { detectKey } : {}),
       patch,
       recoverEncryptedProfile: async () => ({ ok: true }),
       confirmRemove: props.confirmRemove ?? null,
@@ -126,7 +135,7 @@ function mount(props: {
     if (!found) throw new Error('missing key field')
     return found
   }
-  return { view, input, testKey, saveKey, clearKey, patch, onArmRemove, onCancelRemove, onActivate }
+  return { view, input, testKey, detectKey, saveKey, clearKey, patch, onArmRemove, onCancelRemove, onActivate }
 }
 
 async function paste(input: El, text: string): Promise<void> {
@@ -607,5 +616,61 @@ describe('ApiKeyOne', () => {
     await dust.props.onClick()
     await flush()
     expect(ui.patch).toHaveBeenCalledWith({ provider: 'dust' })
+  })
+
+  it('auto-detects a bare sk- key via detectKey, saves, activates, and populates live models', async () => {
+    const ui = mount({
+      settings: settings({ hasKeys: { deepseek: true }, keyTails: { deepseek: '9999' } }),
+      detectKey: async () => ({
+        ok: true,
+        provider: 'deepseek',
+        models: ['deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-live-preview'],
+        defaultModel: 'deepseek-v4-flash'
+      })
+    })
+    await paste(ui.input(), shared)
+    expect(ui.detectKey).toHaveBeenCalledWith(shared)
+    expect(ui.saveKey).toHaveBeenCalledWith('deepseek', shared)
+    expect(ui.patch).toHaveBeenCalledWith({ provider: 'deepseek' })
+    const after = ui.view()
+    expect(after.text).toContain('DeepSeek')
+    expect(after.text).toContain('Works ✓')
+    expect(after.text).toContain('deepseek-live-preview')
+    expect(after.classes.join(' ')).not.toMatch(/animate-/)
+  })
+
+  it('falls back to manual provider choice pills when auto-detection cannot verify a bare sk- key', async () => {
+    const ui = mount({
+      detectKey: async () => ({
+        ok: false,
+        error: 'Could not verify this key automatically. Pick a provider below.',
+        candidates: ['openai', 'deepseek', 'custom']
+      })
+    })
+    await paste(ui.input(), shared)
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    const after = ui.view()
+    expect(after.text).toContain('Could not verify this key automatically. Pick a provider below.')
+    const group = after.all.find((el) => el.props.role === 'group')
+    expect(group?.props['aria-label']).toBe('Which provider is this key for?')
+  })
+
+  it('refreshes live models when Test succeeds on a saved provider card and supports quick model pills', async () => {
+    const ui = mount({
+      settings: settings({ hasKeys: { openai: true }, provider: 'openai', keyTails: { openai: '1234' } }),
+      testKey: async () => ({ ok: true, models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4.5-live'] })
+    })
+    const test = ui.view().all.find((el) => el.props['aria-label'] === 'Test GPT · OpenAI connection')
+    if (!test) throw new Error('missing Test')
+    await test.props.onClick()
+    await flush()
+    const after = ui.view()
+    expect(after.text).toContain('gpt-4.5-live')
+    const pill = after.all.find((el) => el.type === 'button' && textOf(el.props.children) === 'gpt-4o-mini')
+    if (!pill) throw new Error('missing quick model pill')
+    pill.props.onClick()
+    expect(ui.patch).toHaveBeenCalledWith(
+      expect.objectContaining({ providerModels: expect.objectContaining({ openai: 'gpt-4o-mini' }) })
+    )
   })
 })

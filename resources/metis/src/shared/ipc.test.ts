@@ -267,13 +267,12 @@ describe('SettingsSchema', () => {
     expect(parsed.timeSaved.writeupRatio).toBe(0.2)
   })
 
-  it('defaults backgroundScreenContext OFF — continuous screen capture is its own opt-in', () => {
-    expect(DEFAULT_SETTINGS.backgroundScreenContext).toBe(false)
-    expect(SettingsSchema.parse(DEFAULT_SETTINGS).backgroundScreenContext).toBe(false)
-    // Local AI is also off by default — both must stay false so a fresh install never starts
-    // continuous screen capture as a side effect of another default.
+  it('defaults backgroundScreenContext ON while keeping localLlm OFF', () => {
+    expect(DEFAULT_SETTINGS.backgroundScreenContext).toBe(true)
+    expect(SettingsSchema.parse(DEFAULT_SETTINGS).backgroundScreenContext).toBe(true)
+    const { backgroundScreenContext: _omit, ...withoutBg } = DEFAULT_SETTINGS
+    expect(SettingsSchema.parse(withoutBg).backgroundScreenContext).toBe(true)
     expect(DEFAULT_SETTINGS.localLlm.enabled).toBe(false)
-    expect(DEFAULT_SETTINGS.localLlm.enabled && DEFAULT_SETTINGS.backgroundScreenContext).toBe(false)
   })
 
   it('a fresh install labels speakers in the meeting but saves no voiceprints', () => {

@@ -82,6 +82,7 @@ import {
   SetApiKeyPayloadSchema,
   ClearApiKeyPayloadSchema,
   TestApiKeyPayloadSchema,
+  DetectApiKeyPayloadSchema,
   McpTestConnectionPayloadSchema,
   McpSaveConnectionPayloadSchema,
   McpDisconnectPayloadSchema,
@@ -140,6 +141,7 @@ import {
   migrateSettingsFileOnBoot
 } from './store'
 import { keyTailMap } from './api-key-tails'
+import { detectAndFetchModels } from './api-key-detect'
 import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
@@ -6203,6 +6205,18 @@ function registerIpc(): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = TestApiKeyPayloadSchema.parse(payload)
     return testApiKey(parsed.provider, parsed.key)
+  })
+
+  ipcMain.handle(IPC.detectApiKey, (e, payload: unknown) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = DetectApiKeyPayloadSchema.parse(payload)
+    const settings = getSettings()
+    return detectAndFetchModels(parsed.key, {
+      allowedProviders: getAllowedProviders(),
+      baseUrlFor: (id) => providerBaseUrl(id, settings),
+      testProvider: (provider, key) => testApiKey(provider, key)
+    })
   })
 
   // --- Dust integration ---
