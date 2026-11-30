@@ -177,7 +177,11 @@ export function resolveCoachAccount(
 }
 
 function companyWords(name: string): string[] {
-  return name.trim().toLowerCase().split(/\s+/).filter((word) => word.length > 0)
+  return name
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word.length > 0)
 }
 
 /** True when every word of `lead` is the same leading run in `full`. */
@@ -332,7 +336,7 @@ export function createCoachContextReader(deps: {
   const budgetMs = deps.budgetMs ?? COACH_CONTEXT_BUDGET_MS
   const cacheMs = deps.cacheMs ?? COACH_CONTEXT_CACHE_MS
   let gen = 0
-  let cached: { at: number; key: string; value: CoachMeetingContext } | null = null
+  let cached: { at: number; key: string; subject: string; value: CoachMeetingContext } | null = null
   /** The read that already passed the budget. A later ask for the same meeting waits on it. */
   let lateJob: Promise<CoachContextLoad> | null = null
   let lateKey = ''
@@ -342,23 +346,20 @@ export function createCoachContextReader(deps: {
     now >= cached.at &&
     now - cached.at <= cacheMs &&
     cached.value.kind !== 'unavailable'
-  const store = (
-    stamp: number,
-    key: string,
-    value: CoachMeetingContext,
-    queryTitle: string
-  ): CoachMeetingContext => {
+  const store = (stamp: number, key: string, value: CoachMeetingContext, queryTitle: string): CoachMeetingContext => {
     if (stamp !== gen) return value
-    if (value.kind !== 'unavailable') cached = { at: deps.now(), key, value }
+    if (value.kind !== 'unavailable') cached = { at: deps.now(), key, subject: queryTitle, value }
     deps.onValue?.(value, key, queryTitle)
     return value
   }
   const open = async (): Promise<{ key: string; load: () => Promise<CoachContextLoad> }> => {
     if (deps.session) return deps.session()
     const key = await Promise.resolve(deps.key?.() ?? '')
-    const load = deps.load ?? (async () => {
-      throw new Error('coach context has no load')
-    })
+    const load =
+      deps.load ??
+      (async () => {
+        throw new Error('coach context has no load')
+      })
     return { key, load }
   }
   return {
@@ -381,7 +382,10 @@ export function createCoachContextReader(deps: {
           return { kind: 'unavailable' }
         }
       }
-      if (fresh(now, key) && cached) return cached.value
+      if (fresh(now, key) && cached) {
+        deps.onValue?.(cached.value, key, cached.subject)
+        return cached.value
+      }
       if (lateKey !== key) lateJob = null
       lateKey = key
       const job = lateJob ?? Promise.resolve().then(() => opened.load())
@@ -404,8 +408,9 @@ export function createCoachContextReader(deps: {
           void job.finally(() => {
             if (lateJob === job) lateJob = null
           })
-          const answer = cached?.key === key ? cached.value : ({ kind: 'unavailable' } as const)
-          if (stamp === gen && answer.kind !== 'ready') deps.onValue?.(answer, key, '')
+          const hit = cached?.key === key ? cached : null
+          const answer = hit ? hit.value : ({ kind: 'unavailable' } as const)
+          if (stamp === gen) deps.onValue?.(answer, key, hit ? hit.subject : '')
           return answer
         }
         if (lateJob === job) lateJob = null

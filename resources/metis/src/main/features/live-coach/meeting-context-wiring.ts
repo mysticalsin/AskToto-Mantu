@@ -64,14 +64,12 @@ async function pickMeeting(
   const open = events
     .filter(
       (event) =>
-        !event.allDay &&
-        event.endMs > now &&
-        event.sensitivity !== 'private' &&
-        event.sensitivity !== 'confidential'
+        !event.allDay && event.endMs > now && event.sensitivity !== 'private' && event.sensitivity !== 'confidential'
     )
     .sort((a, b) => a.startMs - b.startMs)
-  const started = open.filter((event) => event.startMs <= now + EARLY_JOIN_MS)
-  const pick = [...started].sort((a, b) => b.startMs - a.startMs)[0] ?? open[0]
+  const inProgress = open.filter((event) => event.startMs <= now)
+  const early = open.find((event) => event.startMs <= now + EARLY_JOIN_MS)
+  const pick = [...inProgress].sort((a, b) => b.startMs - a.startMs)[0] ?? early ?? open[0]
   if (!pick) return null
   return { title: pick.subject, orgs: pick.attendeeOrgs, domains: pick.attendeeDomains ?? [] }
 }
@@ -131,85 +129,82 @@ export function createProductionCoachContext(host: {
     query: CoachContextQuery
     news: readonly CoachContextNews[] | null
   }> {
-      const settings = readableSettings()
-      const empty: CoachContextQuery = { title: '', orgs: [], domains: [], ownDomains: [] }
-      const blank = {
-        accounts: [],
-        peopleByAccount: {},
-        dealsByAccount: {},
-        meetingsByAccount: {},
-        followUpsByAccount: {},
-        wins: []
+    const settings = readableSettings()
+    const empty: CoachContextQuery = { title: '', orgs: [], domains: [], ownDomains: [] }
+    const blank = {
+      accounts: [],
+      peopleByAccount: {},
+      dealsByAccount: {},
+      meetingsByAccount: {},
+      followUpsByAccount: {},
+      wins: []
+    }
+    if (!settings || !meeting) {
+      const query = meeting
+        ? {
+            ...empty,
+            title: meeting.title,
+            orgs: meeting.orgs,
+            domains: meeting.domains,
+            ownDomains: deriveOwnDomains(authStatus())
+          }
+        : empty
+      return { library: blank, query, news: scopedNews(meeting ? companyGuess(query) : null) }
+    }
+    const slugs = (await loadEntitySlugs(settings, 'account')).slice(0, MAX_ACCOUNTS)
+    const loaded = (await Promise.all(slugs.map((slug) => loadAccount(settings, slug)))).filter(
+      (account): account is AccountEntity => account !== null
+    )
+    const query: CoachContextQuery = {
+      title: meeting.title,
+      orgs: meeting.orgs,
+      domains: meeting.domains,
+      ownDomains: deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain })
+    }
+    const hidden = await readConfidentialMeetings(settings).catch(() => new Set<string>())
+    const library: CoachContextLibrary = {
+      accounts: loaded.map((account) => ({
+        id: account.id,
+        name: account.name,
+        aliases: account.aliases,
+        sector: account.sector
+      })),
+      peopleByAccount: {},
+      dealsByAccount: {},
+      meetingsByAccount: {},
+      followUpsByAccount: {},
+      wins: loaded.flatMap((account) =>
+        account.win_reasons
+          .filter((win) => win.statement.trim())
+          .map((win) => ({
+            accountId: account.id,
+            sector: account.sector,
+            text: win.statement,
+            source: account.meetings.find((item) => item.file === win.meeting)?.title || account.name
+          }))
+      ),
+      hiddenFiles: hidden,
+      aliasToAccount: aliasMap(settings)
+    }
+    const matched = resolveCoachAccount(library.accounts, query, library.aliasToAccount)
+    const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
+    if (account) {
+      const [people, deals] = await Promise.all([peopleOf(settings, account), dealsOf(settings, account)])
+      library.peopleByAccount = {
+        [account.id]: people.map((person) => ({ name: person.name, role: person.role }))
       }
-      if (!settings || !meeting) {
-        const query = meeting
-          ? {
-              ...empty,
-              title: meeting.title,
-              orgs: meeting.orgs,
-              domains: meeting.domains,
-              ownDomains: deriveOwnDomains(authStatus())
-            }
-          : empty
-        return { library: blank, query, news: scopedNews(meeting ? companyGuess(query) : null) }
+      library.dealsByAccount = {
+        [account.id]: deals.map((deal) => ({ name: deal.name, stage: deal.stage, outcome: deal.outcome }))
       }
-      const slugs = (await loadEntitySlugs(settings, 'account')).slice(0, MAX_ACCOUNTS)
-      const loaded = (await Promise.all(slugs.map((slug) => loadAccount(settings, slug)))).filter(
-        (account): account is AccountEntity => account !== null
-      )
-      const query: CoachContextQuery = {
-        title: meeting.title,
-        orgs: meeting.orgs,
-        domains: meeting.domains,
-        ownDomains: deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain })
+      library.meetingsByAccount = { [account.id]: account.meetings }
+      library.followUpsByAccount = {
+        [account.id]: [...people.flatMap((person) => person.commitments), ...deals.flatMap((deal) => deal.commitments)]
+          .filter((item) => item.status === 'open' && item.text.trim())
+          .map((item) => ({ meetingFile: item.meeting, text: item.text }))
       }
-      const hidden = await readConfidentialMeetings(settings).catch(() => new Set<string>())
-      const library: CoachContextLibrary = {
-        accounts: loaded.map((account) => ({
-          id: account.id,
-          name: account.name,
-          aliases: account.aliases,
-          sector: account.sector
-        })),
-        peopleByAccount: {},
-        dealsByAccount: {},
-        meetingsByAccount: {},
-        followUpsByAccount: {},
-        wins: loaded.flatMap((account) =>
-          account.win_reasons
-            .filter((win) => win.statement.trim())
-            .map((win) => ({
-              accountId: account.id,
-              sector: account.sector,
-              text: win.statement,
-              source: account.meetings.find((item) => item.file === win.meeting)?.title || account.name
-            }))
-        ),
-        hiddenFiles: hidden,
-        aliasToAccount: aliasMap(settings)
-      }
-      const matched = resolveCoachAccount(library.accounts, query, library.aliasToAccount)
-      const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
-      if (account) {
-        const [people, deals] = await Promise.all([peopleOf(settings, account), dealsOf(settings, account)])
-        library.peopleByAccount = {
-          [account.id]: people.map((person) => ({ name: person.name, role: person.role }))
-        }
-        library.dealsByAccount = {
-          [account.id]: deals.map((deal) => ({ name: deal.name, stage: deal.stage, outcome: deal.outcome }))
-        }
-        library.meetingsByAccount = { [account.id]: account.meetings }
-        library.followUpsByAccount = {
-          [account.id]: [
-            ...people.flatMap((person) => person.commitments),
-            ...deals.flatMap((deal) => deal.commitments)
-          ]
-            .filter((item) => item.status === 'open' && item.text.trim())
-            .map((item) => ({ meetingFile: item.meeting, text: item.text }))
-        }
-      }
-      const label = matched?.name ?? companyGuess(query)
-      return { library, query, news: scopedNews(label) }
+    }
+    const label = matched?.name ?? companyGuess(query)
+    return { library, query, news: scopedNews(label) }
   }
   async function commit(snap: Shown, file: string): Promise<boolean> {
     const settings = readableSettings()
