@@ -4622,6 +4622,8 @@ function handleSmokeReopenProbe(commandLine: readonly string[]): boolean {
 // --- Screen capture (identity, revocation and reuse live in features/screen-observation) --------------------
 type CapturedScreen = { image: string; width: number; height: number; dispId: number; displayMismatch: boolean }
 
+let interactiveCaptureDepth = 0
+
 async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen & OcrCopy> {
   const disp = screen.getAllDisplays().find(({ id }) => id === displayId)
   if (!disp) throw new Error('The selected display changed before Métis could capture it. Try again.')
@@ -4683,7 +4685,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
     return ocrCapture.encodeFrame(thumb.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE, thumb)
   }
   let encoded: Awaited<ReturnType<typeof encodeThumbnail>>
-  if (!region && sources.length > 1 && matched) {
+  if (!region && interactiveCaptureDepth > 0 && sources.length > 1 && matched) {
     const picked = await selectReadableDisplayCapture({
       src,
       matched,
@@ -4757,7 +4759,11 @@ const screenObservation = createScreenObservation({
 
 /** The one way to take a frame. The phase names the trigger; an unknown phase is not admitted (idle = no capture). */
 function getScreenshot(phase?: string, scope?: ScreenScope) {
-  return screenObservation.capture({ reason: captureReasonForPhase(phase) ?? 'unadmitted', phase, scope })
+  const interactive = phase === undefined || phase === 'screen-check'
+  if (interactive) interactiveCaptureDepth += 1
+  return screenObservation.capture({ reason: captureReasonForPhase(phase) ?? 'unadmitted', phase, scope }).finally(() => {
+      if (interactive) interactiveCaptureDepth = Math.max(0, interactiveCaptureDepth - 1)
+    })
 }
 
 /** Fill the cache + warm the OS capture pipeline ahead of a real ask. Fire-and-forget; auth-gated. */

@@ -7,15 +7,7 @@ import { extractScreenLines, macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
 import { encodeFrameCopies } from './frame-encode'
 import type { FramePrint } from './frame-fingerprint'
-import {
-  decodeMainFrame,
-  hasMainNativeImage,
-  mainFingerprintBase64,
-  mainNativeOps,
-  mainPictureRegions
-} from './main-native-image'
-import { loadOcrNative } from './ocr-native'
-import { createOcrRead, RUST_READER_ENABLED, type OcrMode, type OcrReader } from './ocr-read'
+import { mainFingerprintBase64, mainNativeOps } from './main-native-image'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
@@ -34,10 +26,14 @@ export { screenTerms } from './screen-terms'
 
 const frames = (): ReturnType<typeof ocrFrames> => ocrFrames()
 
-let mainOcrReader: OcrReader | null = null
 let mainWinOcr: WinOcrReader | null = null
 let mainWinStopWired = false
 
+/**
+ * Out-of-process async OCR fallback for main. NEVER load or invoke synchronous Rust ocr-core on
+ * Electron's main thread (Thread 0): ocr-core spins nested CFRunLoopRunSpecificWithOptions on the
+ * calling thread, which can stall or deadlock AppKit's main runloop.
+ */
 async function mainSystemLines(image: string): Promise<ScreenText | null> {
   if (process.platform === 'darwin') return extractScreenLines(image)
   if (process.platform === 'win32' && winOcrHelperPresent()) {
@@ -55,55 +51,21 @@ async function mainSystemLines(image: string): Promise<ScreenText | null> {
   return null
 }
 
-function getMainOcrReader(): OcrReader {
-  if (!mainOcrReader) {
-    mainOcrReader = createOcrRead({
-      enabled: RUST_READER_ENABLED && hasMainNativeImage(),
-      loadNative: loadOcrNative,
-      decode: decodeMainFrame,
-      async fallback(image) {
-        const text = await mainSystemLines(image)
-        if (!text) return null
-        return {
-          width: text.width,
-          height: text.height,
-          lines: text.lines.map((line) => ({ ...line, confidence: 1 })),
-          engine: 'system',
-          cache: 'fallback'
-        }
-      }
-    })
-  }
-  return mainOcrReader
-}
-
 /** Drops cached main-process fallback readers so unit tests run isolated. */
 export function resetMainOcrReaderForTests(): void {
   mainWinOcr?.stop()
   mainWinOcr = null
-  mainOcrReader = null
 }
 
-function hasReadableLines(reading: ScreenReading | null | undefined): reading is ScreenReading {
-  return Boolean(
-    reading &&
-      reading.text.width > 0 &&
-      reading.text.height > 0 &&
-      reading.text.lines.some((line) => line.text.trim().length > 0)
-  )
+function isValidScreenReading(reading: ScreenReading | null | undefined): reading is ScreenReading {
+  return Boolean(reading && reading.text.width >= 1 && reading.text.height >= 1)
 }
 
-async function mainReadScreen(image: string, mode: OcrMode): Promise<ScreenReading | null> {
+async function mainReadScreen(image: string): Promise<ScreenReading | null> {
   try {
-    const reading = await getMainOcrReader().ocrRead(image, mode)
-    if (!reading || reading.width < 1 || reading.height < 1) return null
-    const text: ScreenText = {
-      width: reading.width,
-      height: reading.height,
-      lines: reading.lines.map((line) => ({ text: line.text, x: line.x, y: line.y, w: line.w, h: line.h }))
-    }
-    const pictures = mainPictureRegions(image, text)
-    return { text, pictures }
+    const text = await mainSystemLines(image)
+    if (!text || text.width < 1 || text.height < 1) return null
+    return { text, pictures: [] }
   } catch {
     return null
   }
@@ -111,27 +73,34 @@ async function mainReadScreen(image: string, mode: OcrMode): Promise<ScreenReadi
 
 async function readTextWithFallback(image: string): Promise<string | null> {
   try {
+    const primary = await frames().readLines(image)
+    if (isValidScreenReading(primary)) {
+      const flat = formatScreenText(primary.text, primary.pictures)
+      return flat && flat.trim().length > 0 ? flat : null
+    }
+  } catch {
+    // Fall through to readText / out-of-process system helper when utility readLines throws.
+  }
+  try {
     const text = await frames().readText(image)
     if (typeof text === 'string' && text.trim().length > 0) return text
   } catch {
-    // Fall back to main-process OCR when the utility process is unavailable or errors.
+    // Fall through to out-of-process system helper.
   }
-  const fallback = await mainReadScreen(image, 'accurate')
+  const fallback = await mainReadScreen(image)
   if (!fallback) return null
   const flat = formatScreenText(fallback.text, fallback.pictures)
   return flat && flat.trim().length > 0 ? flat : null
 }
 
 async function readLinesWithFallback(image: string): Promise<ScreenReading | null> {
-  let primary: ScreenReading | null = null
   try {
-    primary = await frames().readLines(image)
-    if (hasReadableLines(primary)) return primary
+    const primary = await frames().readLines(image)
+    if (isValidScreenReading(primary)) return primary
   } catch {
-    // Fall back to main-process OCR when the utility process is unavailable or errors.
+    // Fall back to out-of-process system helper only when utility process fails or returns null.
   }
-  const fallback = await mainReadScreen(image, 'fast')
-  return hasReadableLines(fallback) ? fallback : (primary ?? fallback)
+  return mainReadScreen(image)
 }
 
 function currentOcrEngine() {
@@ -326,7 +295,8 @@ export const ocrCapture = {
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
   preprocessDeps: {
     readScreen: screenOcr.readLines ? readScreen : undefined,
-    fingerprint: (image: string): Promise<FramePrint | null> => frames().fingerprint(image),
+    fingerprint: async (image: string): Promise<FramePrint | null> =>
+      ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image),
     readerGates: createReaderGates(),
     cpuSample: createCpuSample()
   }

@@ -74,7 +74,7 @@ const SAMPLE_LINES: ScreenText = {
 
 const SAMPLE_IMAGE = Buffer.from('fake-jpeg-bytes').toString('base64')
 
-describe('screen-ocr host dual-path fallback', () => {
+describe('screen-ocr host stability and async-only fallback', () => {
   beforeEach(() => {
     resetMainOcrReaderForTests()
     mocks.readText.mockReset()
@@ -105,7 +105,28 @@ describe('screen-ocr host dual-path fallback', () => {
     expect(mocks.loadOcrNative).not.toHaveBeenCalled()
   })
 
-  it('falls back to main-process OCR when frames().readLines returns null', async () => {
+  it('does NOT run main-process OCR again when utility-process readLines succeeds with 0 text lines (wallpaper/blank)', async () => {
+    const emptyValid: ScreenReading = {
+      text: { width: 1280, height: 720, lines: [] },
+      pictures: []
+    }
+    mocks.readLines.mockResolvedValue(emptyValid)
+    mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
+
+    const result = await readScreen({ image: SAMPLE_IMAGE })
+    expect(result).toEqual(emptyValid)
+    expect(mocks.extractScreenLines).not.toHaveBeenCalled()
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
+
+    if (screenOcr.read) {
+      const flat = await screenOcr.read(SAMPLE_IMAGE)
+      expect(flat).toBeNull()
+      expect(mocks.extractScreenLines).not.toHaveBeenCalled()
+      expect(mocks.loadOcrNative).not.toHaveBeenCalled()
+    }
+  })
+
+  it('falls back to out-of-process async helper when frames().readLines returns null', async () => {
     mocks.readLines.mockResolvedValue(null)
     mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
 
@@ -115,18 +136,21 @@ describe('screen-ocr host dual-path fallback', () => {
     if (process.platform === 'darwin') {
       expect(mocks.extractScreenLines).toHaveBeenCalledWith(SAMPLE_IMAGE)
     }
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
   })
 
-  it('falls back to main-process OCR when frames().readLines rejects', async () => {
+  it('falls back to out-of-process async helper when frames().readLines rejects', async () => {
     mocks.readLines.mockRejectedValue(new Error('ocr-read-unavailable'))
     mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
 
     const result = await readScreen({ image: SAMPLE_IMAGE })
     expect(result?.text.lines).toHaveLength(2)
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
   })
 
-  it('falls back to main-process OCR for screenOcr.read when frames().readText returns null or whitespace', async () => {
-    mocks.readText.mockResolvedValueOnce(null).mockResolvedValueOnce('   \n  ')
+  it('falls back to out-of-process async helper for screenOcr.read when utility process returns null or rejects', async () => {
+    mocks.readLines.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('utility-down'))
+    mocks.readText.mockResolvedValue(null)
     mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
 
     if (!screenOcr.read) return
@@ -135,45 +159,13 @@ describe('screen-ocr host dual-path fallback', () => {
 
     const second = await screenOcr.read(SAMPLE_IMAGE)
     expect(second).toContain('All enterprise accounts remain on track')
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
   })
 
-  it('falls back to main-process OCR for screenOcr.read when frames().readText rejects', async () => {
-    mocks.readText.mockRejectedValue(new Error('ocr-read-unavailable'))
-    mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
-
-    if (!screenOcr.read) return
-    const text = await screenOcr.read(SAMPLE_IMAGE)
-    expect(text).toContain('Quarterly Revenue Review Q4 Dashboard Summary')
-  })
-
-  it('uses main-process Rust ocr-core when native addon loads and utility process returns null', async () => {
+  it('NEVER loads or invokes synchronous Rust ocr-core on the Electron main thread (prevents CFRunLoop main-thread hang)', async () => {
     mocks.readLines.mockResolvedValue(null)
-    const width = 4
-    const height = 4
-    const bitmap = Buffer.alloc(width * height * 4, 255)
-    mocks.createFromBuffer.mockReturnValue({
-      isEmpty: () => false,
-      getSize: () => ({ width, height }),
-      toBitmap: () => bitmap
-    })
-    const ocrRead = vi.fn(async () => ({
-      ok: true,
-      code: 'ok',
-      width,
-      height,
-      lines: [
-        {
-          text: 'Rust native main-process OCR fallback line with plenty of text',
-          x: 0,
-          y: 0,
-          w: 4,
-          h: 2,
-          confidence: 0.98
-        }
-      ],
-      cache: 'full',
-      engine: 'rust'
-    }))
+    mocks.extractScreenLines.mockResolvedValue(SAMPLE_LINES)
+    const ocrRead = vi.fn()
     mocks.loadOcrNative.mockReturnValue({
       ocrRead,
       tileHashes: vi.fn(() => []),
@@ -187,8 +179,8 @@ describe('screen-ocr host dual-path fallback', () => {
     })
 
     const result = await readScreen({ image: SAMPLE_IMAGE })
-    expect(ocrRead).toHaveBeenCalledTimes(1)
-    expect(result?.text.lines[0]?.text).toBe('Rust native main-process OCR fallback line with plenty of text')
-    expect(mocks.extractScreenLines).not.toHaveBeenCalled()
+    expect(ocrRead).not.toHaveBeenCalled()
+    expect(mocks.loadOcrNative).not.toHaveBeenCalled()
+    expect(result?.text.lines).toHaveLength(2)
   })
 })

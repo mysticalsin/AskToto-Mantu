@@ -538,7 +538,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         generation
       }
       // The audit log persists to disk, so it never carries the window or app id.
-      lastChangeAt = at
+      if (!empty || entry?.description !== description) lastChangeAt = at
       lastSuccessAt = at
       reader.noteRecovered()
       reader.remember({ text: description, capturedAt: at, engine: deps.readScreen ? 'rust' : 'system' })
