@@ -150,7 +150,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         onCancelConsent={() => { if (dropsMeetingStartGrant('cancel')) setConsentReminderOpen(false) }}
         onDismissConsent={() => { if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false) }}
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
-        onOpenShortcuts={() => openSettings('profile')}
+        onOpenShortcuts={() => openSettings('personalize')}
         onOpenSpeechSettings={() => openSettings('audio')}
         onOpenReport={() => {
           requestReporter('crash')
