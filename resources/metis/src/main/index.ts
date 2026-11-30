@@ -6342,6 +6342,7 @@ function registerIpc(): void {
     odoo: 'Odoo',
     hubspot: 'HubSpot',
     'spotlight-ref': 'Spotlight Ref',
+    pipedream: 'Pipedream',
     custom: 'Custom MCP'
   }
   function mcpLabelFor(connectionId: string): string {
@@ -6490,6 +6491,7 @@ function registerIpc(): void {
       setMcpApiKey(connectionId, apiKey)
       const s = getSettings()
       const previous = s.mcpConnections.find((c) => c.id === connectionId)
+      const nextPipedreamApps = parsed.data.pipedreamApps ?? previous?.pipedreamApps
       const entry: McpConnection = {
         id: connectionId,
         kind: kindParsed.data,
@@ -6501,7 +6503,8 @@ function registerIpc(): void {
         lastSyncAt: Date.now(),
         ...(previous?.odooDatabase ? { odooDatabase: previous.odooDatabase } : {}),
         ...(previous?.odooLogin ? { odooLogin: previous.odooLogin } : {}),
-        ...(previous?.authHeaderName ? { authHeaderName: previous.authHeaderName } : {})
+        ...(previous?.authHeaderName ? { authHeaderName: previous.authHeaderName } : {}),
+        ...(nextPipedreamApps && nextPipedreamApps.length > 0 ? { pipedreamApps: nextPipedreamApps } : {})
       }
       setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== connectionId), entry] })
     } catch (error) {

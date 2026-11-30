@@ -63,6 +63,7 @@ import {
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
 import { isReadOnlyMcpKind } from '@shared/brain-connectors'
+import { pipedreamAppDisplayName, prioritizePipedreamTools } from '@shared/pipedream-apps'
 import { ReviewCoachMount, type ReviewCoachInput } from './review/ReviewCoachMount'
 import { ReviewDebrief } from './review/ReviewDebrief'
 import { useConfirm } from '../ui/confirm-context'
@@ -759,6 +760,11 @@ export const Review = memo(function Review({
     }
   }
 
+  const pushToolOptionsFor = (conn: McpConnection): Array<{ name: string; label: string }> =>
+    conn.kind === 'pipedream'
+      ? prioritizePipedreamTools(conn.tools, conn.pipedreamApps ?? [])
+      : conn.tools.map((name) => ({ name, label: name }))
+
   const runNextStepPushes = async (): Promise<void> => {
     if (!nextStepsData) return
     if (confidentialFlag) {
@@ -770,7 +776,7 @@ export const Review = memo(function Review({
     const conns = taskConnections.filter((c) => connChecked[c.id] ?? true)
     for (const { item, i } of items) {
       for (const conn of conns) {
-        const tool = connTool[conn.id] || conn.tools[0]
+        const tool = connTool[conn.id] || pushToolOptionsFor(conn)[0]?.name
         if (!tool) continue
         const args = nextStepArgs(item, i, conn.id)
         const key = `${i}:${conn.id}`
@@ -1548,7 +1554,8 @@ export const Review = memo(function Review({
                   <div className="flex flex-col gap-2">
                     {taskConnections.map((conn) => {
                       const checked = connChecked[conn.id] ?? true
-                      const tool = connTool[conn.id] || conn.tools[0] || ''
+                      const options = pushToolOptionsFor(conn)
+                      const tool = connTool[conn.id] || options[0]?.name || ''
                       return (
                         <div
                           key={conn.id}
@@ -1562,17 +1569,29 @@ export const Review = memo(function Review({
                             />
                             {conn.label}
                           </label>
+                          {conn.kind === 'pipedream' && (conn.pipedreamApps?.length ?? 0) > 0 && (
+                            <div className="flex flex-wrap gap-1 pl-6 text-[11px] text-[color:var(--color-ink-3)]">
+                              {conn.pipedreamApps?.map((slug) => (
+                                <span
+                                  key={slug}
+                                  className="rounded-full border border-[var(--color-hair-soft)] bg-white/[0.04] px-2 py-0.5 text-[color:var(--color-ink-2)]"
+                                >
+                                  {pipedreamAppDisplayName(slug)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {checked && (
                             <div className="flex flex-col gap-1.5 pl-6">
-                              {conn.tools.length > 0 ? (
+                              {options.length > 0 ? (
                                     <select
                                       value={tool}
                                       onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
                                       className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
                                     >
-                                      {conn.tools.map((t) => (
-                                        <option key={t} value={t}>
-                                          {t}
+                                      {options.map((opt) => (
+                                        <option key={opt.name} value={opt.name}>
+                                          {opt.label}
                                         </option>
                                       ))}
                                     </select>
