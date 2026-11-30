@@ -7303,6 +7303,24 @@ function registerIpc(): void {
       // refuses (with copy) what nothing may serve. Failover order and Private View read its result unchanged.
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
+      const ocrScreenFallbackText = (): string | null => {
+        if (!allowCrossProviderFailover(req)) return null
+        const raw = typeof req.screenContext === 'string' ? req.screenContext.trim() : ''
+        if (!raw || raw === NO_SCREEN_TEXT_MESSAGE) return null
+        if (!screenGrounded && !req.wantsScreenContext) return null
+        return raw
+      }
+      const tryOcrScreenFallback = (): boolean => {
+        const ocrText = ocrScreenFallbackText()
+        if (!ocrText) return false
+        const text = ocrCapture.formatFallback(ocrText, req.prompt)
+        turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true })
+        askTiming.firstVisible(req.id)
+        turn.send(IPC.streamDelta, { id: req.id, text })
+        turn.send(IPC.streamDone, { id: req.id })
+        return true
+      }
+      if (route.unavailable && tryOcrScreenFallback()) return
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
       // Pick the next eligible keyed provider not yet tried — the waterfall target when the primary (e.g.
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
@@ -7349,6 +7367,8 @@ function registerIpc(): void {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
+          // Never fail over to a provider known to be usage-capped or out of credit.
+          if (p !== 'local' && Boolean(cappedNotice(p, PROVIDERS[p].label))) return false
           // Métis Local: routingMode-aware primary eligibility (localPrimaryEligibleFor) so Routing mode
           // → Local can fail over / serve without per-mode useFor toggles. 'api' mode keeps local out of
           // the healthy mid-walk (fallback/floor still catch last-resort below). Out-of-scope modes
@@ -7554,9 +7574,14 @@ function registerIpc(): void {
                           ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
                           : ''
         // A provider known to be capped (usage limit or credit, reset on record) is never asked again until the reset.
+        const isCapped = provider !== 'local' && Boolean(cappedNotice(provider, def.label))
         const ineligible = (provider !== 'local' && cappedNotice(provider, def.label)) || ineligibleBase
         if (ineligible) {
           if (attempted.length === 0) {
+            // Capped provider (usage limit or spent credit): fail over immediately to any healthy uncapped LLM.
+            if (isCapped && allowCrossProviderFailover(req) && failover(attempted.concat(provider), true)) {
+              return
+            }
             // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
             // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
             // immediately (no failover on a first-attempt ineligibility, unlike runtime failures). With a
@@ -7597,8 +7622,16 @@ function registerIpc(): void {
             ) {
               return
             }
+            if (
+              ocrScreenFallbackText() !== null &&
+              failover(attempted.concat(provider), undefined)
+            ) {
+              return
+            }
+            if (tryOcrScreenFallback()) return
             turn.send(IPC.streamError, { id: req.id, message: ineligible })
           } else if (!failover(attempted.concat(provider), undefined)) {
+            if (tryOcrScreenFallback()) return
             turn.send(IPC.streamError, { id: req.id, message: ineligible })
           }
           return
@@ -7753,6 +7786,7 @@ function registerIpc(): void {
           // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
           if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree)) return
+          if (!gotToken && tryOcrScreenFallback()) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
           // Reaching here means failover found NO backup — so an exhaustion message names the limit and

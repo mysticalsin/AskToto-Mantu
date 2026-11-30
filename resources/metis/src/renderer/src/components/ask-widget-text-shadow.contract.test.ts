@@ -131,10 +131,10 @@ describe('ask widget text has no shadow (UX-10)', () => {
   })
 
   it.each([
-    ['empty idle', {}, 'Ask anything about your screen', false],
-    ['blank value', { value: '   ' }, 'Ask anything about your screen', false],
-    ['long value', { value: 'q'.repeat(400) }, 'Ask anything about your screen', false],
-    ['markup value', { value: '<&"\'' }, 'Ask anything about your screen', false],
+    ['empty idle', {}, 'Ask anything to Métis!', false],
+    ['blank value', { value: '   ' }, 'Ask anything to Métis!', false],
+    ['long value', { value: 'q'.repeat(400) }, 'Ask anything to Métis!', false],
+    ['markup value', { value: '<&"\'' }, 'Ask anything to Métis!', false],
     ['listening', { listening: true }, 'Ask anything about the meeting', false],
     [
       'listening follow-up',
@@ -144,8 +144,8 @@ describe('ask widget text has no shadow (UX-10)', () => {
     ],
     ['follow-up', { hasAnswer: true }, 'Ask a follow-up…', false],
     ['expanded answer', { body: 'Noted.', hasAnswer: true }, 'Ask a follow-up…', true],
-    ['busy', { busy: true, value: '' }, 'Ask anything about your screen', false],
-    ['read only', { readOnlyInput: true }, 'Ask anything about your screen', false],
+    ['busy', { busy: true, value: '' }, 'Ask anything to Métis!', false],
+    ['read only', { readOnlyInput: true }, 'Ask anything to Métis!', false],
     ['paused', { listening: true, paused: true }, 'Ask anything about the meeting', false]
   ] as const)('rendered ask input (%s) has no text-shadow', (_name, overrides, placeholder, expanded) => {
     const input = renderedAskInput(overrides)

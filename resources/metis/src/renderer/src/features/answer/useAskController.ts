@@ -213,7 +213,7 @@ export function useAskController(deps: AskControllerDeps) {
         routeOn?: string
       }
     ): Promise<string | null> => {
-      if (!requireProvider('vision')) return null
+      if (!(settings?.screenAsk ?? true) && !requireProvider('vision')) return null
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch

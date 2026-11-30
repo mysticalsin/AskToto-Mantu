@@ -246,8 +246,8 @@ describe('askScreen', () => {
     expect(api.pendingUserRef.current).toEqual({ id: 'run-1', q: 'Look here' })
   })
 
-  it('returns null before any capture when the provider is not ready or a capture is already in flight', async () => {
-    const blocked = render({ settings: {} })
+  it('returns null before any capture when screenAsk is off without a ready provider, or when a capture is already in flight', async () => {
+    const blocked = render({ settings: { screenAsk: false } })
     await expect(blocked.api.askScreen('Look')).resolves.toBeNull()
     expect(window.toto.capture).not.toHaveBeenCalled()
     expect(blocked.setCapturing).not.toHaveBeenCalled()
@@ -255,6 +255,16 @@ describe('askScreen', () => {
     busy.capturingRef.current = true
     await expect(busy.api.askScreen('Look')).resolves.toBeNull()
     expect(window.toto.capture).not.toHaveBeenCalled()
+  })
+
+  it('captures for on-device OCR when screenAsk is enabled even with no configured LLM provider', async () => {
+    const ocrOnly = render({ settings: {} })
+    await expect(ocrOnly.api.askScreen('Help me with what is on my screen.')).resolves.toBe('run-1')
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(ocrOnly.openSettings).not.toHaveBeenCalled()
+    expect(ocrOnly.ask.run).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'vision', image: 'img', prompt: 'Help me with what is on my screen.' })
+    )
   })
 
   it('drops a capture that finishes after the meeting epoch changes', async () => {
@@ -401,7 +411,7 @@ describe('askScreen', () => {
     expect(ask.run).toHaveBeenCalledWith(expect.objectContaining({ mode: 'vision', image: '', prompt: 'First' }))
   })
 
-  it('keeps an in-flight capture when the provider becomes unready, and the next call bails', async () => {
+  it('keeps an in-flight capture when the provider becomes unready with screenAsk off, and the next call bails', async () => {
     const first = render()
     let release: (shot: { image: string; capturedAt: number }) => void = () => undefined
     window.toto.capture = vi.fn(
@@ -411,7 +421,7 @@ describe('askScreen', () => {
         })
     )
     const pending = first.api.askScreen('Look')
-    const next = render({ settings: {} })
+    const next = render({ settings: { screenAsk: false } })
     await expect(next.api.askScreen('Again')).resolves.toBeNull()
     release({ image: 'img', capturedAt: 4 })
     await expect(pending).resolves.toBe('run-1')

@@ -534,14 +534,14 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             }
           }}
           placeholder={
-            // State-driven: a live meeting reframes it around the conversation; after an answer it invites a follow-up; idle it points at the screen.
+            // State-driven: a live meeting reframes it around the conversation; after an answer it invites a follow-up; idle invites any question.
             props.listening
               ? hasAnswer
                 ? 'Ask a follow-up about the meeting…'
                 : 'Ask anything about the meeting'
               : hasAnswer
                 ? 'Ask a follow-up…'
-                : 'Ask anything about your screen'
+                : 'Ask anything to Métis!'
           }
           spellCheck={false}
           aria-label="Ask Métis anything"
