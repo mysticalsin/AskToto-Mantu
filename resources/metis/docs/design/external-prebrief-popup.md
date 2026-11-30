@@ -8,29 +8,22 @@ Give users a fast, private, scannable recap five minutes before an external meet
 
 This feature respects `DESIGN.md` (overlay tokens, dark glass, no em dashes, no raw hex literals, top-center placement, non-activating reveal, and strict on-device privacy).
 
-## Internal Mantu Group and Brand Domains
+## Internal Mantu Group and Official Brand Domains (`mantu.com/brands`)
 
-Meetings where every valid human attendee belongs to one of these canonical lowercase domains (or any subdomain such as `fr.amaris.com`) or the signed-in user's own domain(s) are classified as **internal** and never trigger the 5-minute external pre-brief popup:
+Meetings where every valid human attendee belongs to one of these canonical lowercase domains (or any subdomain such as `agence.mantu.com`, `valuement.mantu.com`, or `fr.amaris.com`) or the signed-in user's own domain(s) are classified as **internal** and never trigger the 5-minute external pre-brief popup:
 
-- `mantu.com`
-- `mantu-group.com`
-- `amaris.com`
-- `amaris.io`
-- `littlebigconnection.com`
-- `pulsar.ai`
-- `aigora.ai`
-- `wemanity.com`
-- `pictime-groupe.com`
-- `pictime.com`
-- `easi.net`
-- `dextra.fr`
-- `clevy.io`
-- `wecraftapps.com`
-- `future-thinking.com`
-- `co-efficiency.com`
-- `novencia.com`
-- `solutec.fr`
-- `beijaflore.com`
+- `mantu.com` (Mantu Group, Agence Mantu `agence.mantu.com`, Valuement `valuement.mantu.com`)
+- `amaris.com` (Amaris Consulting)
+- `littlebigconnection.com` (LittleBig Connection)
+- `portalia.fr` (Portalia)
+- `elevenvms.com` (Eleven VMS)
+- `b-a-w.com` (Business at Work)
+- `valuement.com` (Valuement)
+- `sollan.com` (Sollan)
+- `wemean.com` (WEMEAN)
+- `arneo.io` (Arneo)
+- `novelab.io` (Novelab)
+- `revibe-events.com` (Revibe)
 
 Resource room and automated calendar addresses (such as `*.resource.calendar.google.com`, `*.group.calendar.google.com`, `noreply@*`, `no-reply@*`, `donotreply@*`, and malformed entries) are ignored during external classification.
 

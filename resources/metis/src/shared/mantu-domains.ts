@@ -1,28 +1,24 @@
 /**
- * Canonical Mantu Group and brand domain classifier for external-meeting detection.
+ * Canonical Mantu Group and official brand domain classifier for external-meeting detection.
+ * Verified against https://www.mantu.com/brands (Mantu parent + 12 official brands:
+ * Amaris Consulting, LittleBig Connection, Portalia, Eleven VMS, Business at Work,
+ * Valuement, Sollan, WEMEAN, Agence Mantu [agence.mantu.com], Arneo, Novelab, Revibe).
  * Pure, dependency-free, and safe to share across main, preload, and renderer.
  */
 
 export const MANTU_BRAND_DOMAINS = [
   'mantu.com',
-  'mantu-group.com',
   'amaris.com',
-  'amaris.io',
   'littlebigconnection.com',
-  'pulsar.ai',
-  'aigora.ai',
-  'wemanity.com',
-  'pictime-groupe.com',
-  'pictime.com',
-  'easi.net',
-  'dextra.fr',
-  'clevy.io',
-  'wecraftapps.com',
-  'future-thinking.com',
-  'co-efficiency.com',
-  'novencia.com',
-  'solutec.fr',
-  'beijaflore.com'
+  'portalia.fr',
+  'elevenvms.com',
+  'b-a-w.com',
+  'valuement.com',
+  'sollan.com',
+  'wemean.com',
+  'arneo.io',
+  'novelab.io',
+  'revibe-events.com'
 ] as const
 
 export interface ExternalAttendee {

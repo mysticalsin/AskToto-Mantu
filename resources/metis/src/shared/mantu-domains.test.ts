@@ -2,52 +2,55 @@ import { describe, expect, it } from 'vitest'
 import { classifyExternalMeeting, isInternalMantuDomain, MANTU_BRAND_DOMAINS } from './mantu-domains'
 
 describe('MANTU_BRAND_DOMAINS', () => {
-  it('contains the canonical lowercase list of Mantu Group and all brand domains', () => {
+  it('contains only the verified official Mantu Group and brand domains from mantu.com/brands', () => {
     expect(MANTU_BRAND_DOMAINS).toEqual([
       'mantu.com',
-      'mantu-group.com',
       'amaris.com',
-      'amaris.io',
       'littlebigconnection.com',
-      'pulsar.ai',
-      'aigora.ai',
-      'wemanity.com',
-      'pictime-groupe.com',
-      'pictime.com',
-      'easi.net',
-      'dextra.fr',
-      'clevy.io',
-      'wecraftapps.com',
-      'future-thinking.com',
-      'co-efficiency.com',
-      'novencia.com',
-      'solutec.fr',
-      'beijaflore.com'
+      'portalia.fr',
+      'elevenvms.com',
+      'b-a-w.com',
+      'valuement.com',
+      'sollan.com',
+      'wemean.com',
+      'arneo.io',
+      'novelab.io',
+      'revibe-events.com'
     ])
   })
 })
 
 describe('isInternalMantuDomain', () => {
-  it('matches exact Mantu brand domains from emails or bare domains regardless of case or trailing dot', () => {
+  it('matches exact official Mantu brand domains from emails or bare domains regardless of case or trailing dot', () => {
     expect(isInternalMantuDomain('tony@amaris.com')).toBe(true)
     expect(isInternalMantuDomain('ALICE@MANTU.COM.')).toBe(true)
-    expect(isInternalMantuDomain('Wemanity.com')).toBe(true)
-    expect(isInternalMantuDomain('beijaflore.com.')).toBe(true)
     expect(isInternalMantuDomain('ops@littlebigconnection.com')).toBe(true)
-    expect(isInternalMantuDomain('lead@pulsar.ai')).toBe(true)
-    expect(isInternalMantuDomain('dev@aigora.ai')).toBe(true)
+    expect(isInternalMantuDomain('consultant@portalia.fr')).toBe(true)
+    expect(isInternalMantuDomain('team@elevenvms.com')).toBe(true)
+    expect(isInternalMantuDomain('lead@b-a-w.com')).toBe(true)
+    expect(isInternalMantuDomain('analyst@valuement.com')).toBe(true)
+    expect(isInternalMantuDomain('pm@sollan.com')).toBe(true)
+    expect(isInternalMantuDomain('partner@wemean.com')).toBe(true)
+    expect(isInternalMantuDomain('creative@arneo.io')).toBe(true)
+    expect(isInternalMantuDomain('xr@novelab.io')).toBe(true)
+    expect(isInternalMantuDomain('events@revibe-events.com.')).toBe(true)
   })
 
-  it('matches subdomains of any Mantu brand domain', () => {
+  it('matches subdomains of Mantu brand domains including Agence Mantu and Valuement', () => {
     expect(isInternalMantuDomain('user@fr.amaris.com')).toBe(true)
-    expect(isInternalMantuDomain('mail.eu.mantu.com')).toBe(true)
-    expect(isInternalMantuDomain('sub.pictime-groupe.com.')).toBe(true)
+    expect(isInternalMantuDomain('studio@agence.mantu.com')).toBe(true)
+    expect(isInternalMantuDomain('contact@valuement.mantu.com.')).toBe(true)
   })
 
-  it('does not falsely match suffix-spoofed external domains', () => {
+  it('treats non-Mantu consultancies and suffix-spoofed domains as external', () => {
     expect(isInternalMantuDomain('fakeamaris.com')).toBe(false)
     expect(isInternalMantuDomain('user@notmantu.com')).toBe(false)
     expect(isInternalMantuDomain('alice@acme.com')).toBe(false)
+    expect(isInternalMantuDomain('consultant@wemanity.com')).toBe(false)
+    expect(isInternalMantuDomain('dev@solutec.fr')).toBe(false)
+    expect(isInternalMantuDomain('it@beijaflore.com')).toBe(false)
+    expect(isInternalMantuDomain('lead@novencia.com')).toBe(false)
+    expect(isInternalMantuDomain('ops@easi.net')).toBe(false)
   })
 
   it('matches extraOwnDomains and their subdomains', () => {
@@ -69,8 +72,8 @@ describe('classifyExternalMeeting', () => {
     const res = classifyExternalMeeting(
       [
         { name: 'Tony', email: 'tony@amaris.com' },
-        { name: 'Marie', email: 'marie@fr.mantu.com' },
-        { name: 'Paul', email: 'paul@wemanity.com' },
+        { name: 'Marie', email: 'marie@agence.mantu.com' },
+        { name: 'Paul', email: 'paul@littlebigconnection.com' },
         { name: 'Owner', email: 'owner@myorg.co' }
       ],
       ['myorg.co']

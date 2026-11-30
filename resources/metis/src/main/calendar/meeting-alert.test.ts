@@ -232,7 +232,7 @@ describe('createMeetingAlert 5-minute external pre-brief', () => {
         event('Mantu Internal Sync', start, {
           attendeeList: [
             { name: 'Tony', email: 'tony@amaris.com' },
-            { name: 'Marie', email: 'marie@wemanity.com' },
+            { name: 'Marie', email: 'marie@littlebigconnection.com' },
             { name: 'Owner', email: 'owner@custom-own.io' }
           ]
         })
