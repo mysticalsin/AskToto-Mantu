@@ -27,11 +27,12 @@ export type CoachOrgStatus = z.infer<typeof CoachOrgStatusSchema>
 export const COACH_WINDOW_MAX_LINES = 80
 export const COACH_WINDOW_MAX_CHARS = 3000
 /** The pre-call notes that ride along with a check: one short block of quoted data. */
-export const COACH_DIGEST_MAX_CHARS = 1200
+export const COACH_DIGEST_MAX_CHARS = 2400
 /** Lines this close before the last one already sent are sent again, so a sentence cut across two reads stays whole. */
 const CONTEXT_MS = 60_000
 const LINE_MAX_CHARS = 600
 const MIN_QUOTE_CHARS = 12
+const MIN_QUOTE_WORDS = 4
 
 const ItemSchema = z.enum(CHECKLIST_ITEMS)
 const SideSchema = z.enum(['you', 'them'])
@@ -53,16 +54,19 @@ export type CoachSentLine = z.infer<typeof SentLineSchema>
 
 const InsightSchema = z.object({
   kind: z.enum(['objection', 'answer', 'risk', 'next-move', 'recap']),
-  say: z.string().max(120),
-  why: z.string().max(120),
+  say: z.string().max(160),
+  why: z.string().max(140),
   evidenceQuote: z.string().max(240),
-  sourceRef: z.string().regex(/^[BI][1-4]$/).optional(),
+  sourceRef: z
+    .string()
+    .regex(/^[BIC][1-6]$/)
+    .optional(),
   confidence: z.number().min(0).max(1)
 })
 
 const SourceFactSchema = z
   .object({
-    ref: z.string().regex(/^[BI][1-4]$/),
+    ref: z.string().regex(/^[BIC][1-6]$/),
     source: z.string().max(80),
     date: z.string().max(40).nullable(),
     text: z.string().max(800)
@@ -94,7 +98,7 @@ export const CoachAnalyzeResultSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('ok'),
     output: CoachModelOutputSchema,
-    sources: z.array(SourceFactSchema).max(8).optional()
+    sources: z.array(SourceFactSchema).max(14).optional()
   }),
   z.object({ kind: z.literal('unavailable') }),
   z.object({ kind: z.literal('failed') })
@@ -106,13 +110,27 @@ export interface VerifiedAnalysis {
   captures: CaptureItem[]
 }
 
-const normalize = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim()
+/** Normalizes casing, smart quotes, dashes, and punctuation for ASR-tolerant quote grounding. */
+export function normalizeQuote(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/[\u2013\u2014]/g, ' ')
+    .replace(/[^\p{L}\p{N}%']+/gu, ' ')
+    .replace(/'+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
-/** The sent line that holds `quote`, or null. A short quote proves nothing, so it never matches. */
+const quoteWordCount = (text: string): number => (text === '' ? 0 : text.split(' ').length)
+
+/** The sent line that holds `quote`, or null. Needs at least 4 contiguous words and 12 normalized chars. */
 function lineHolding(quote: string, sent: readonly CoachSentLine[]): CoachSentLine | null {
-  const wanted = normalize(quote)
-  if (wanted.length < MIN_QUOTE_CHARS) return null
-  return sent.find((line) => normalize(line.text).includes(wanted)) ?? null
+  const wanted = normalizeQuote(quote)
+  if (wanted.length < MIN_QUOTE_CHARS || quoteWordCount(wanted) < MIN_QUOTE_WORDS) return null
+  const needle = ` ${wanted} `
+  return sent.find((line) => ` ${normalizeQuote(line.text)} `.includes(needle)) ?? null
 }
 
 /**

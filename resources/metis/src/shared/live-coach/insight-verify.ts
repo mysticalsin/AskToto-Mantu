@@ -1,4 +1,4 @@
-import type { CoachSentLine } from './analysis'
+import { type CoachSentLine, normalizeQuote } from './analysis'
 import { LIVE_COACH_COPY } from './copy'
 import { injectionLike } from './sources'
 import { type CoachCue, type CoachIntensity, INTENSITY } from './types'
@@ -14,7 +14,8 @@ const PRIORITY = {
 
 const STALE_MS = 35_000
 const CITE_MAX = 56
-const LINE_MAX = 90
+const SAY_MAX = 140
+const WHY_MAX = 120
 const numberTokens = (text: string): string[] => text.match(/\d+(?:[.,]\d+)?%?/g) ?? []
 const LINK_OR_DASH = /https?:\/\/|@|[\r\n]|\u2014|\u2013/
 
@@ -59,7 +60,11 @@ const normalize = (text: string): string => text.toLowerCase().replace(/\s+/g, '
 const words = (text: string): number => (text === '' ? 0 : text.split(' ').length)
 
 export function cueTokens(text: string): string[] {
-  const parts = normalize(text).replace(/[^a-z0-9%]+/g, ' ').trim().split(/\s+/).filter(Boolean)
+  const parts = normalize(text)
+    .replace(/[^a-z0-9%]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
   return [...new Set(parts)].sort()
 }
 
@@ -94,9 +99,10 @@ function dirty(text: string): boolean {
 }
 
 function matchedLine(quote: string, sent: readonly CoachSentLine[], kind: InsightDraft['kind']): CoachSentLine | null {
-  const wanted = normalize(quote)
+  const wanted = normalizeQuote(quote)
   if (wanted.length < 12 || words(wanted) < 4) return null
-  const hits = sent.filter((line) => normalize(line.text).includes(wanted))
+  const needle = ` ${wanted} `
+  const hits = sent.filter((line) => ` ${normalizeQuote(line.text)} `.includes(needle))
   if (kind === 'objection') return hits.find((line) => line.speaker === 'them') ?? null
   return hits[0] ?? null
 }
@@ -125,8 +131,8 @@ export function verifyInsight(input: {
   const hay = `${line.text}\n${entry?.text ?? ''}`
   const found = [...numberTokens(sayFull), ...numberTokens(whyFull)]
   for (const token of found) if (!hasNumber(hay, token)) return null
-  const say = sayFull.slice(0, LINE_MAX).trimEnd()
-  const why = whyFull.slice(0, LINE_MAX).trimEnd()
+  const say = sayFull.slice(0, SAY_MAX).trimEnd()
+  const why = whyFull.slice(0, WHY_MAX).trimEnd()
   if (say === '' || why === '') return null
   const tokens = cueTokens(`${say} ${why}`)
   const recent = input.recentTokens ?? []

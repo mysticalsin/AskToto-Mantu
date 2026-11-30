@@ -72,10 +72,42 @@ describe('verifyAnalysis', () => {
     expect(out.checklist).toEqual([{ item: 'impact', t: T0 + 1000, quote: 'eats two days of my team' }])
   })
 
-  it('ignores case and extra spaces', () => {
+  it('ignores case, extra spaces, smart quotes, dashes and minor punctuation while requiring 4 words and 12 chars', () => {
     const out = verifyAnalysis({ ...empty, checklist: [{ item: 'pain', quote: 'THE  weekly   REPORTING eats' }] }, sent)
     expect(out.checklist).toHaveLength(1)
     expect(out.checklist[0].t).toBe(T0 + 1000)
+
+    const punctuated: CoachSentLine[] = [
+      { speaker: 'them', text: 'Wait — honestly, isn’t the weekly-reporting eating two days?', t: T0 + 2000 },
+      { speaker: 'you', text: 'I’ll send you the draft proposal, on Thursday!', t: T0 + 9000 }
+    ]
+    const matched = verifyAnalysis(
+      {
+        ...empty,
+        checklist: [{ item: 'pain', quote: 'isnt the weekly reporting eating two days' }],
+        captures: [
+          {
+            kind: 'commitment',
+            text: 'Send draft Thursday',
+            quote: "I'll send you the draft proposal on Thursday",
+            by: 'you'
+          }
+        ]
+      },
+      punctuated
+    )
+    expect(matched.checklist).toEqual([
+      { item: 'pain', t: T0 + 2000, quote: 'isnt the weekly reporting eating two days' }
+    ])
+    expect(matched.captures).toHaveLength(1)
+    expect(matched.captures[0].t).toBe(T0 + 9000)
+
+    // Still rejects under 4 words even if >= 12 normalized chars
+    const shortWords = verifyAnalysis(
+      { ...empty, checklist: [{ item: 'pain', quote: 'weekly reporting eating' }] },
+      punctuated
+    )
+    expect(shortWords.checklist).toEqual([])
   })
 })
 
@@ -159,7 +191,8 @@ describe('schemas', () => {
     const long = [{ ...request.lines[0], text: 'y'.repeat(601) }]
     expect(CoachAnalyzeRequestSchema.safeParse({ ...request, lines: long }).success).toBe(false)
   })
-  it('accepts the pre-call notes as one string up to the cap, and nothing longer or of another type', () => {
+  it('accepts the pre-call notes as one string up to the 2400 cap, and nothing longer or of another type', () => {
+    expect(COACH_DIGEST_MAX_CHARS).toBe(2400)
     const ok = (brief: unknown): boolean => CoachAnalyzeRequestSchema.safeParse({ ...request, brief }).success
     expect(ok('Company: Acme Corp')).toBe(true)
     expect(ok('y'.repeat(COACH_DIGEST_MAX_CHARS))).toBe(true)
@@ -202,5 +235,45 @@ describe('schemas', () => {
     })
     expect(ok.success).toBe(true)
     if (ok.success && ok.data.kind === 'ok') expect(ok.data.sources?.[0]?.ref).toBe('B1')
+
+    // C1..C6 context refs, up to 160/140 say/why, and up to 14 sources total
+    const ctxInsight = {
+      ...insight,
+      say: 'a'.repeat(160),
+      why: 'b'.repeat(140),
+      sourceRef: 'C6'
+    }
+    expect(CoachModelOutputSchema.safeParse({ checklist: [], captures: [], insights: [ctxInsight] }).success).toBe(true)
+    expect(
+      CoachModelOutputSchema.safeParse({
+        checklist: [],
+        captures: [],
+        insights: [{ ...ctxInsight, say: 'a'.repeat(161) }]
+      }).success
+    ).toBe(false)
+    expect(
+      CoachModelOutputSchema.safeParse({
+        checklist: [],
+        captures: [],
+        insights: [{ ...ctxInsight, why: 'b'.repeat(141) }]
+      }).success
+    ).toBe(false)
+    expect(
+      CoachModelOutputSchema.safeParse({ checklist: [], captures: [], insights: [{ ...ctxInsight, sourceRef: 'C7' }] })
+        .success
+    ).toBe(false)
+    const fourteen = [
+      ...['B1', 'B2', 'B3', 'B4'],
+      ...['I1', 'I2', 'I3', 'I4'],
+      ...['C1', 'C2', 'C3', 'C4', 'C5', 'C6']
+    ].map((ref) => ({ ref, source: 'Src', date: null, text: 'Fact' }))
+    expect(CoachAnalyzeResultSchema.safeParse({ kind: 'ok', output: empty, sources: fourteen }).success).toBe(true)
+    expect(
+      CoachAnalyzeResultSchema.safeParse({
+        kind: 'ok',
+        output: empty,
+        sources: [...fourteen, { ref: 'B5', source: 'Extra', date: null, text: 'Too many' }]
+      }).success
+    ).toBe(false)
   })
 })
