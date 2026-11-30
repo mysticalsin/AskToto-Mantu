@@ -630,6 +630,3 @@ export function auditChainTip(): { seq: number; prev: string } {
 export function auditLogPath(): string {
   return auditFilePath()
 }
-
-/** Basename pattern of a rotated audit generation — shared with scripts/verify-audit-log.mjs. */
-export const AUDIT_ARCHIVE_PATTERN = /^audit-\d+\.log$/

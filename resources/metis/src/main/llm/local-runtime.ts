@@ -145,19 +145,6 @@ export interface SpawnArgsInput {
  * is the load-bearing prompt-cache mechanism instead. `--reasoning off` is mandatory — without it Qwen3.5
  * emits into `reasoning_content` and `content` comes back empty.
  */
-/**
- * llama-server slots (`--parallel`). Exported because ROUTING needs it: with every slot busy, a further
- * request queues inside the sidecar and produces no tokens until one frees, which the ask path cannot
- * tell apart from a hung model — measured, a third concurrent ask sat for 48s and then failed with
- * "Stream timed out — no response from the model." Callers use this to route elsewhere instead of waiting.
- */
-export const LOCAL_PARALLEL_SLOTS = 2
-
-/** True when every sidecar slot is already serving a stream, so a new one would only queue. */
-export function atCapacity(): boolean {
-  return activeStreamCount >= LOCAL_PARALLEL_SLOTS
-}
-
 /** MQA-270 (B5): threads for llama-server, leaving headroom for everything else. Unpinned, llama.cpp's
  *  `-t -1` resolves to EVERY physical core — measured n_threads=8 on an 8-core box — which on a 4-core
  *  laptop starves the Electron renderer and the Parakeet ASR worker simultaneously: the "Metis lags"
