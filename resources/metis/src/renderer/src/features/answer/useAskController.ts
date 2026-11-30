@@ -219,7 +219,7 @@ export function useAskController(deps: AskControllerDeps) {
       })
       capturingRef.current = true
       try {
-        if ((settings?.backgroundScreenContext ?? false) && settings?.providerReady) {
+        if (settings?.backgroundScreenContext) {
           try {
             const ctx = await window.toto.screenContext()
             if (stale()) return null
@@ -291,7 +291,7 @@ export function useAskController(deps: AskControllerDeps) {
         setCapturing(false)
       }
     },
-    [ask.run, requireProvider, settings?.backgroundScreenContext, settings?.providerReady, listen]
+    [ask.run, requireProvider, settings?.backgroundScreenContext, listen]
   )
 
   const assist = useCallback(async (): Promise<void> => {

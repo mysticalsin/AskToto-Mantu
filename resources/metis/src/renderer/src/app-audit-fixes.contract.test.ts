@@ -229,7 +229,7 @@ describe('MQA-099 — the double-capture guard is armed, not just cleared', () =
 
   it('drops `capturing` from the callback deps so the guard cannot go stale', () => {
     expect(source).toMatch(
-      sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, settings?.providerReady, listen]')
+      sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, listen]')
     )
   })
 })
