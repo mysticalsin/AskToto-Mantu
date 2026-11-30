@@ -267,6 +267,16 @@ describe('askScreen', () => {
     expect(ask.run).not.toHaveBeenCalled()
   })
 
+  it('uses the screen-text cache when the cloud provider is not the reader', async () => {
+    const hit = render({
+      settings: { providerReady: false, localFallbackReady: true, backgroundScreenContext: true }
+    })
+    window.toto.screenContext = vi.fn(async () => ({ capturedAt: 4 }))
+    await hit.api.askScreen('Look')
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(hit.ask.run).toHaveBeenCalledWith(expect.objectContaining({ mode: 'answer', wantsScreenContext: true }))
+  })
+
   it('uses a fresh screen description and falls through when that description is empty', async () => {
     const hit = render({ settings: { providerReady: true, backgroundScreenContext: true } })
     window.toto.screenContext = vi.fn(async () => ({ capturedAt: 9 }))
