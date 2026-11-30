@@ -34,6 +34,8 @@ export interface FeedbackPreviewFile {
   bytes: number
   sha256: string
   redactions: number
+  /** Scrubbed file bytes. The same text the report would attach. */
+  text?: string
 }
 
 export interface FeedbackPreview {

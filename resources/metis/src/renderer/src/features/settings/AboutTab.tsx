@@ -3,6 +3,7 @@ import appPackage from '../../../../../package.json'
 import { MantuLogo } from '../../components/MantuLogo'
 import { MetisMark } from '../../components/MetisMark'
 import { Section } from '../../ui/Section'
+import { ReporterForm, useReporterOpen } from '../feedback/ReporterForm'
 import { DiagnosticsSection } from './DiagnosticsSection'
 import { UpdatesSection } from './SupportBundleSection'
 
@@ -21,7 +22,7 @@ export const FEEDBACK_ADDRESS_STATUS = 'No feedback address in this build.'
 
 const FOOTER_LINK_CLASS = 'no-drag focus-ring transition-colors hover:text-[color:var(--cl-foreground)]'
 
-/** Mailto links when this build has an address, otherwise one status. Not a form. */
+/** Support mailto when this build has an address, otherwise one status. Not a form. */
 export function AboutFooterLinks({ address }: { address: string }): JSX.Element {
   const email = feedbackAddress(address)
   if (!email) {
@@ -37,10 +38,6 @@ export function AboutFooterLinks({ address }: { address: string }): JSX.Element 
       <span aria-hidden>·</span>
       <a href={`mailto:${email}`} className={FOOTER_LINK_CLASS}>
         Support
-      </a>
-      <span aria-hidden>·</span>
-      <a href={`mailto:${email}?subject=M%C3%A9tis%20feedback`} className={FOOTER_LINK_CLASS}>
-        Send feedback
       </a>
     </>
   )
@@ -65,6 +62,7 @@ export const WHY_METIS_COPY =
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
 export function AboutTab(): JSX.Element {
+  const [reportKind, setReportKind] = useReporterOpen()
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">
@@ -73,6 +71,16 @@ export function AboutTab(): JSX.Element {
                     every build (including ones that can't auto-install) can still discover a release. */}
       <UpdatesSection />
       <DiagnosticsSection />
+      <div className="flex flex-col items-stretch gap-3 text-left">
+        <button
+          type="button"
+          onClick={() => setReportKind('bug')}
+          className="no-drag focus-ring self-center rounded-[10px] px-3 py-2 text-[13px] font-medium"
+        >
+          Report a problem or suggest a feature
+        </button>
+        {reportKind ? <ReporterForm initialKind={reportKind} onCancel={() => setReportKind(null)} /> : null}
+      </div>
       <Section title="Why “Métis”" icon={Sparkles}>
         <div className="flex flex-col items-center gap-2 pb-1 text-center">
           <MetisMark size={76} />

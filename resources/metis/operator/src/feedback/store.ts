@@ -55,6 +55,7 @@ export interface FeedbackDetailRow extends FeedbackListItem {
   decidedAt: number | null
   ticketId: number | null
   ticketUrl: string | null
+  ticketError: string | null
 }
 
 export interface FeedbackDecision {
@@ -85,6 +86,7 @@ interface DetailSql extends ListRow {
   decided_at: number | null
   ticket_id: number | null
   ticket_url: string | null
+  ticket_error: string | null
 }
 
 const LIST_COLUMNS = `id, kind, app_version, platform, arch, os_version, received_at, status, severity, owner_title`
@@ -194,7 +196,7 @@ export async function listFeedback(db: D1DatabaseLike, status: string): Promise<
 export async function getFeedback(db: D1DatabaseLike, id: string): Promise<FeedbackDetailRow | null> {
   const row = await db
     .prepare(
-      `SELECT ${LIST_COLUMNS}, text, crash_json, owner_note, decided_at, ticket_id, ticket_url
+      `SELECT ${LIST_COLUMNS}, text, crash_json, owner_note, decided_at, ticket_id, ticket_url, ticket_error
        FROM feedback_reports WHERE id = ?`
     )
     .bind(id)
@@ -217,8 +219,14 @@ export async function getFeedback(db: D1DatabaseLike, id: string): Promise<Feedb
     ownerNote: row.owner_note,
     decidedAt: row.decided_at,
     ticketId: row.ticket_id,
-    ticketUrl: row.ticket_url
+    ticketUrl: row.ticket_url,
+    ticketError: row.ticket_error
   }
+}
+
+export async function setFeedbackTicketError(db: D1DatabaseLike, id: string, error: string): Promise<void> {
+  const text = error.replace(/[\r\n\u0000]/g, ' ').trim().slice(0, 300)
+  await db.prepare(`UPDATE feedback_reports SET ticket_error = ? WHERE id = ?`).bind(text, id).run()
 }
 
 export async function getFeedbackBlob(
