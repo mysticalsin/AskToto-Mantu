@@ -57,8 +57,8 @@ describe('verifyInsight', () => {
       citation: '[Acme Kickoff, 10 Nov]',
       priority: CUE_PRIORITY.answer
     })
-    expect(answer?.say.length).toBeLessThanOrEqual(90)
-    expect(answer?.why.length).toBeLessThanOrEqual(90)
+    expect(answer?.say.length).toBeLessThanOrEqual(140)
+    expect(answer?.why.length).toBeLessThanOrEqual(120)
 
     const objection = run({
       kind: 'objection',
@@ -153,17 +153,55 @@ describe('verifyInsight', () => {
     expect(run({ kind: 'risk', sourceRef: undefined }, { sent: [old] })?.type).toBe('risk')
   })
 
-  it('matches a quote ignoring case and spaces, caps lines at 90, and stamps a known source on a risk', () => {
+  it('matches a quote ignoring case, spaces, punctuation, smart quotes and dashes, caps say at 140 and why at 120, and stamps B/I/C sources', () => {
     const messy: CoachSentLine = {
       speaker: 'them',
-      text: 'We said THE   RENEWAL   IS IN MAY THIS YEAR today.',
+      text: 'Wait — we said “THE   RENEWAL, isn’t it, IS IN MAY THIS YEAR?” today.',
       t: LINE.t
     }
-    expect(run({}, { sent: [messy] })?.type).toBe('answer')
-    const long = 'Please confirm the renewal owner and the date before anyone leaves the room today thanks a lot'
-    const capped = run({ say: long })
-    expect(capped?.say.length).toBeLessThanOrEqual(90)
-    expect(capped?.say.startsWith('Please confirm the renewal owner')).toBe(true)
+    expect(run({ evidenceQuote: 'the renewal isnt it is in may this year' }, { sent: [messy] })?.type).toBe('answer')
+
+    const punctLine: CoachSentLine = {
+      speaker: 'them',
+      text: 'Wait: we said the renewal—is in May, this year!',
+      t: LINE.t
+    }
+    expect(run({ evidenceQuote: 'the renewal is in may this year' }, { sent: [punctLine] })?.type).toBe('answer')
+
+    const sharpSay =
+      'Ask Claire whether the May renewal unlocks the platform expansion budget so legal can review terms before Friday.'
+    const sharpWhy =
+      'Your kickoff notes and open deal pipeline both tie expansion sign-off directly to the May renewal.'
+    const kept = run({ say: sharpSay, why: sharpWhy })
+    expect(kept?.say).toBe(sharpSay)
+    expect(kept?.why).toBe(sharpWhy)
+
+    const tooLongSay = 'Please confirm the renewal owner and exact scope '.repeat(4)
+    const tooLongWhy = 'Because legal and procurement both need signed terms '.repeat(4)
+    const capped = run({ say: tooLongSay, why: tooLongWhy })
+    expect(capped?.say.length).toBeLessThanOrEqual(140)
+    expect(capped?.why.length).toBeLessThanOrEqual(120)
+    expect(capped?.say.length).toBeGreaterThan(90)
+    expect(capped?.why.length).toBeGreaterThan(90)
+
+    const ctxSource: InsightSource = {
+      ref: 'C2',
+      source: 'Open Deals',
+      date: '2026-11-15',
+      text: 'Platform Expansion EUR 250k in Proposal stage.'
+    }
+    const ctxAnswer = run(
+      {
+        kind: 'answer',
+        say: 'Reference the 250k Platform Expansion proposal already open with their team.',
+        why: 'Open Deals shows it is in Proposal stage.',
+        sourceRef: 'C2'
+      },
+      { sources: [SOURCE, ctxSource] }
+    )
+    expect(ctxAnswer?.citation).toBe('[Open Deals, 2026-11-15]')
+    expect(ctxAnswer?.type).toBe('answer')
+
     const cited = run({ kind: 'risk', say: 'The fee is 12%.', why: 'The kickoff note names it.', sourceRef: 'B1' })
     expect(cited?.citation).toBe('[Acme Kickoff, 10 Nov]')
     const dropped = run({ kind: 'risk', say: 'Name the open point.', why: 'It can change the deal.', sourceRef: 'I3' })
@@ -181,10 +219,7 @@ describe('verifyInsight', () => {
     expect(jaccardSimilarity(mine, previous)).toBeGreaterThanOrEqual(0.55)
     expect(run({ kind: 'next-move', say, why, sourceRef: undefined }, { recentTokens: [previous] })).toBeNull()
     const noise = Array.from({ length: 9 }, (_, i) => cueTokens(`unrelated topic number ${i} only`))
-    const crowded = run(
-      { kind: 'next-move', say, why, sourceRef: undefined },
-      { recentTokens: [...noise, previous] }
-    )
+    const crowded = run({ kind: 'next-move', say, why, sourceRef: undefined }, { recentTokens: [...noise, previous] })
     expect(crowded).toBeNull()
     expect(run({ kind: 'next-move', say, why, sourceRef: undefined }, { recentTokens: noise })?.type).toBe('next-move')
     expect(jaccardSimilarity(cueTokens('zebra quilt'), cueTokens('budget monday'))).toBeLessThan(0.55)

@@ -1,15 +1,73 @@
 import { shortDate } from '@shared/live-coach/company-intel'
 
-export const BRAIN_BUDGET_MS = 150
+export const BRAIN_BUDGET_MS = 350
+const CACHE_TTL_MS = 15_000
+const CACHE_MAX = 16
 const CAP = { brain: 4, brainChars: 800, intel: 4, intelChars: 600, query: 240, source: 80, date: 40 }
 const VERIFIED = new Set(['ok', 'partition-empty'])
 export type BrainSearchHit = { text: string; source: string; date: string | null }
 export type BrainLookup =
   | { ok: true; hits: BrainSearchHit[] }
   | { ok: false; reason: 'unverified' | 'failed' | 'empty' }
+export type GroundedFactRef =
+  | 'B1'
+  | 'B2'
+  | 'B3'
+  | 'B4'
+  | 'B5'
+  | 'B6'
+  | 'I1'
+  | 'I2'
+  | 'I3'
+  | 'I4'
+  | 'I5'
+  | 'I6'
+  | 'C1'
+  | 'C2'
+  | 'C3'
+  | 'C4'
+  | 'C5'
+  | 'C6'
 export interface GroundedFact extends BrainSearchHit {
-  ref: 'B1' | 'B2' | 'B3' | 'B4' | 'I1' | 'I2' | 'I3' | 'I4'
-  kind: 'brain' | 'intel'
+  ref: GroundedFactRef
+  kind: 'brain' | 'intel' | 'context'
+}
+
+interface CacheEntry {
+  at: number
+  hits: BrainSearchHit[]
+}
+
+const brainCache = new Map<string, CacheEntry>()
+
+/** Clears the in-memory Brain grounding cache (mainly for tests). */
+export function clearCoachGroundingCache(): void {
+  brainCache.clear()
+}
+
+function cacheKey(query: string, redactSensitive: boolean): string {
+  return `${redactSensitive ? '1' : '0'}:${query.toLowerCase().replace(/\s+/g, ' ').trim()}`
+}
+
+function readBrainCache(key: string, now: number): BrainSearchHit[] | null {
+  const entry = brainCache.get(key)
+  if (!entry) return null
+  if (now < entry.at || now - entry.at >= CACHE_TTL_MS) {
+    brainCache.delete(key)
+    return null
+  }
+  return entry.hits
+}
+
+function writeBrainCache(key: string, hits: BrainSearchHit[], now: number): void {
+  for (const [k, entry] of brainCache) {
+    if (now < entry.at || now - entry.at >= CACHE_TTL_MS) brainCache.delete(k)
+  }
+  if (!brainCache.has(key) && brainCache.size >= CACHE_MAX) {
+    const oldest = brainCache.keys().next().value
+    if (oldest !== undefined) brainCache.delete(oldest)
+  }
+  brainCache.set(key, { at: now, hits })
 }
 export interface GroundingDeps {
   brainSearch: (query: string) => Promise<BrainLookup>
@@ -93,7 +151,7 @@ function asFacts(items: BrainSearchHit[], kind: 'brain' | 'intel', maxN: number,
   }
   return out
 }
-async function lookupBrain(query: string, deps: GroundingDeps): Promise<BrainSearchHit[]> {
+async function lookupBrain(query: string, deps: GroundingDeps): Promise<{ ok: boolean; hits: BrainSearchHit[] }> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const fail = (): BrainLookup => ({ ok: false, reason: 'failed' })
   try {
@@ -103,31 +161,37 @@ async function lookupBrain(query: string, deps: GroundingDeps): Promise<BrainSea
       timer = setTimeout(() => resolve({ ok: false, reason: 'failed' }), BRAIN_BUDGET_MS)
     })
     const raced = await Promise.race([settled, timeout])
-    return raced.ok && Array.isArray(raced.hits) ? raced.hits : []
+    return raced.ok && Array.isArray(raced.hits) ? { ok: true, hits: raced.hits } : { ok: false, hits: [] }
   } finally {
     if (timer) clearTimeout(timer)
   }
 }
 
-/** On-device Brain plus cached company intel. Brain past 150ms, or an unverified owner, contributes nothing. */
+/** On-device Brain plus cached company intel. Brain past 350ms, or an unverified owner, contributes nothing. */
 export async function gatherCoachGrounding(
-  input: { lines: readonly { speaker: string; text: string }[]; redactSensitive: boolean },
+  input: { lines: readonly { speaker: string; text: string }[]; redactSensitive: boolean; companyHint?: string | null },
   deps: GroundingDeps
 ): Promise<GroundedFact[]> {
   const held = deps.intelHeld()
-  const hits = await lookupBrain(coachGroundingQuery(input.lines, held?.company ?? null), deps)
+  const company = held?.company?.trim() || input.companyHint?.trim() || null
+  const query = coachGroundingQuery(input.lines, company)
+  const now = deps.now()
+  const key = cacheKey(query, input.redactSensitive)
   const stamp = (text: string, source: string, date: string | null): BrainSearchHit => ({
     text,
     source: clip(source, CAP.source) || 'Notes',
     date: date?.trim() ? clip(shortDate(date.trim()), CAP.date) || null : null
   })
+  let brainHits = readBrainCache(key, now)
+  if (!brainHits) {
+    const looked = await lookupBrain(query, deps)
+    brainHits = looked.hits.map((hit) =>
+      stamp(input.redactSensitive ? deps.redact(hit.text) : hit.text, hit.source, hit.date)
+    )
+    if (looked.ok) writeBrainCache(key, brainHits, now)
+  }
   return [
-    ...asFacts(
-      hits.map((hit) => stamp(input.redactSensitive ? deps.redact(hit.text) : hit.text, hit.source, hit.date)),
-      'brain',
-      CAP.brain,
-      CAP.brainChars
-    ),
+    ...asFacts(brainHits, 'brain', CAP.brain, CAP.brainChars),
     ...asFacts(
       (held?.bullets ?? []).map((bullet) => stamp(bullet.text, bullet.sourceName, bullet.date)),
       'intel',

@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BRAIN_BUDGET_MS,
   brainLookupFrom,
+  clearCoachGroundingCache,
   coachGroundingQuery,
   gatherCoachGrounding,
   type BrainLookup,
@@ -31,6 +32,14 @@ const lines = [
 ]
 
 describe('gatherCoachGrounding', () => {
+  beforeEach(() => {
+    clearCoachGroundingCache()
+  })
+
+  it('uses a 350ms brain budget', () => {
+    expect(BRAIN_BUDGET_MS).toBe(350)
+  })
+
   it('returns at most four brain facts and four intel facts with authoritative refs', async () => {
     const brain = Array.from({ length: 6 }, (_, i) => hit(`Brain fact ${i} `.repeat(20), `Meeting ${i}`, '1 Jan'))
     const bullets = Array.from({ length: 6 }, (_, i) => ({
@@ -57,7 +66,7 @@ describe('gatherCoachGrounding', () => {
     expect(facts.length).toBeGreaterThan(0)
   })
 
-  it('returns no brain facts when the lookup is slower than 150ms, unverified, or throws', async () => {
+  it('returns no brain facts when the lookup is slower than 350ms, unverified, or throws', async () => {
     const slow = gatherCoachGrounding(
       { lines, redactSensitive: false },
       deps({ brainSearch: () => new Promise<BrainLookup>(() => {}) })
@@ -159,6 +168,78 @@ describe('gatherCoachGrounding', () => {
     expect(brain?.date).toBe('D'.repeat(40))
     expect(intel?.source).toBe('N'.repeat(80))
     expect(intel?.date).toBe('12 Nov')
+  })
+
+  it('scopes brain search with companyHint when intelHeld is null', async () => {
+    const search = vi.fn(
+      async (_query: string) => ({ ok: true, hits: [hit('Budget approved for Q2.')] }) satisfies BrainLookup
+    )
+    const facts = await gatherCoachGrounding(
+      { lines, redactSensitive: false, companyHint: 'Acme Robotics' },
+      deps({ brainSearch: search, intelHeld: () => null })
+    )
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(search.mock.calls[0]?.[0]).toMatch(/^Acme Robotics What is the renewal date\?/)
+    expect(facts).toEqual([expect.objectContaining({ ref: 'B1', kind: 'brain', text: 'Budget approved for Q2.' })])
+  })
+
+  it('caches brain lookups for 15s by normalized query and redactSensitive, evicting past 16 entries', async () => {
+    let clock = 10_000
+    const search = vi.fn(async (q: string) => ({ ok: true, hits: [hit(`Fact for ${q}`)] }) satisfies BrainLookup)
+    const d = deps({ brainSearch: search, intelHeld: () => null, now: () => clock })
+
+    // First call hits brainSearch
+    await gatherCoachGrounding(
+      { lines: [{ speaker: 'them', text: 'What is the renewal date?' }], redactSensitive: false },
+      d
+    )
+    expect(search).toHaveBeenCalledTimes(1)
+
+    // Equivalent normalized query within 15s reuses cache
+    clock = 24_999
+    const cached = await gatherCoachGrounding(
+      { lines: [{ speaker: 'them', text: '  what  is the RENEWAL date?  ' }], redactSensitive: false },
+      d
+    )
+    expect(search).toHaveBeenCalledTimes(1)
+    expect(cached[0]?.text).toBe('Fact for What is the renewal date?')
+
+    // Different redactSensitive misses cache
+    await gatherCoachGrounding(
+      { lines: [{ speaker: 'them', text: 'What is the renewal date?' }], redactSensitive: true },
+      d
+    )
+    expect(search).toHaveBeenCalledTimes(2)
+
+    // At 15s TTL boundary, entry is stale and re-queries
+    clock = 25_000
+    await gatherCoachGrounding(
+      { lines: [{ speaker: 'them', text: 'What is the renewal date?' }], redactSensitive: false },
+      d
+    )
+    expect(search).toHaveBeenCalledTimes(3)
+
+    // Bounded to 16 entries: filling 16 more distinct queries evicts the oldest
+    clearCoachGroundingCache()
+    search.mockClear()
+    for (let i = 0; i < 17; i++) {
+      await gatherCoachGrounding(
+        { lines: [{ speaker: 'them', text: `Distinct topic number ${i}` }], redactSensitive: false },
+        d
+      )
+    }
+    expect(search).toHaveBeenCalledTimes(17)
+    // Entry 0 was evicted; entry 16 is still cached
+    await gatherCoachGrounding(
+      { lines: [{ speaker: 'them', text: 'Distinct topic number 16' }], redactSensitive: false },
+      d
+    )
+    expect(search).toHaveBeenCalledTimes(17)
+    await gatherCoachGrounding(
+      { lines: [{ speaker: 'them', text: 'Distinct topic number 0' }], redactSensitive: false },
+      d
+    )
+    expect(search).toHaveBeenCalledTimes(18)
   })
 })
 

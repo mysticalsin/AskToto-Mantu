@@ -118,6 +118,11 @@ describe('coachSystemPrompt', () => {
     expect(prompt).toMatch(/JSON/)
     expect(prompt).toMatch(/exact/i)
     expect(prompt).toMatch(/empty arrays/)
+    expect(prompt).toMatch(/EU AI Act Art\. 5\(1\)\(f\)/)
+    expect(prompt).toMatch(/C1\.\.C6/)
+    expect(prompt).toMatch(/140/)
+    expect(prompt).toMatch(/120/)
+    expect(prompt).not.toMatch(/[\u2013\u2014]/)
     expect(prompt).not.toContain('weekly reporting')
   })
 })
@@ -134,12 +139,18 @@ describe('coachSystemPrompt with pre-call notes', () => {
 })
 
 describe('coachCandidates', () => {
-  it('moves the command line tools to the front, keeping each group in order', () => {
-    expect(coachCandidates(['dust', 'anthropic', 'claude-cli', 'codex-cli'])).toEqual([
-      'claude-cli',
-      'codex-cli',
+  it('places direct API providers first and command line tools after as fallback, keeping each group in order', () => {
+    expect(coachCandidates(['claude-cli', 'dust', 'codex-cli', 'anthropic'])).toEqual([
       'dust',
-      'anthropic'
+      'anthropic',
+      'claude-cli',
+      'codex-cli'
+    ])
+    expect(coachCandidates(['dust', 'anthropic', 'claude-cli', 'codex-cli'])).toEqual([
+      'dust',
+      'anthropic',
+      'claude-cli',
+      'codex-cli'
     ])
   })
 
@@ -161,7 +172,7 @@ describe('createCoachAnalyzeFn', () => {
     expect(transcript).toContain('Them: the weekly reporting eats two days, key sk-abc123')
     expect(transcript.indexOf('Checklist items still open:')).toBeLessThan(transcript.indexOf('Them:'))
     expect(call.req.id).toBe('coach-1700000000000-1700000009000')
-    expect(call.idleMs).toBe(6_000)
+    expect(call.idleMs).toBe(8_000)
     expect(call.model).toBe(PROVIDERS.anthropic.fastModel)
     expect(call.system).not.toContain('weekly reporting')
   })
@@ -255,16 +266,38 @@ describe('createCoachAnalyzeFn', () => {
     const asked = (t: ReturnType<typeof build>): string[] =>
       t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
 
-    it('tries a connected command line tool before the company assistant provider', async () => {
+    it('tries direct HTTP API providers before a connected command line tool', async () => {
       const t = build(REPLY, connected)
       await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
-      expect(asked(t)[0]).toBe('claude-cli')
+      expect(asked(t)[0]).toBe('dust')
+      expect((t.createStream.mock.calls[0][0] as StreamOpts).idleMs).toBe(8_000)
     })
 
-    it('falls through to the company assistant provider when the tool fails', async () => {
-      const t = build(REPLY, connected, null, ['claude-cli'])
+    it('falls through to a connected command line tool when direct API providers fail', async () => {
+      const t = build(REPLY, connected, ['dust', 'anthropic', 'claude-cli'], ['dust', 'anthropic'])
       await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
-      expect(asked(t).slice(0, 2)).toEqual(['claude-cli', 'dust'])
+      expect(asked(t)).toEqual(['dust', 'anthropic', 'claude-cli'])
+    })
+
+    it('uses a 12s deadline when only CLI candidates are available', async () => {
+      const createStream = vi.fn((opts: StreamOpts) => {
+        opts.handlers.onDelta(REPLY)
+        opts.handlers.onDone({})
+        return { abort: () => {} }
+      })
+      const analyze = createCoachAnalyzeFn({
+        getSettings: () => settings({ cliConnected: { 'claude-cli': true } as Settings['cliConnected'] }),
+        getApiKey: () => '',
+        getAllowedProviders: () => null,
+        providerBaseUrl: () => '',
+        redactSecrets: (t) => t,
+        createStream: createStream as never,
+        getPolicy: () => null
+      })
+      await expect(analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
+      const call = createStream.mock.calls[0][0] as StreamOpts
+      expect(call.providerId).toBe('claude-cli')
+      expect(call.idleMs).toBe(12_000)
     })
 
     it('starts with the company assistant provider when no tool is connected', async () => {
@@ -337,7 +370,7 @@ describe('createCoachAnalyzeFn', () => {
       systemParts?: { cachedPrefix: string; volatile: string }
       systemCacheTtl?: string
     }
-    expect(call.idleMs).toBe(6_000)
+    expect(call.idleMs).toBe(8_000)
     expect(call.systemCacheTtl).toBe('1h')
     expect(call.systemParts?.cachedPrefix).toMatch(/UNTRUSTED/)
     expect(call.systemParts?.cachedPrefix).toMatch(/insights/)
@@ -364,6 +397,57 @@ describe('createCoachAnalyzeFn', () => {
     const localOnly = build(REPLY, {}, ['local'])
     await expect(localOnly.analyze(request, signal)).resolves.toEqual({ kind: 'unavailable' })
     expect(analyze).toBeTypeOf('function')
+  })
+
+  it('extracts Account companyHint for grounding and parses [C1]..[C6] context facts into sources', async () => {
+    const gather = vi.fn(async () => [
+      {
+        ref: 'B1' as const,
+        kind: 'brain' as const,
+        text: 'Renewal is in May.',
+        source: 'Acme Kickoff',
+        date: '10 Nov'
+      }
+    ])
+    const { createStream } = build(REPLY)
+    const analyze = createCoachAnalyzeFn(
+      {
+        getSettings: () => settings({ redactSensitive: true }),
+        getApiKey: () => 'k',
+        getAllowedProviders: () => null,
+        providerBaseUrl: () => '',
+        redactSecrets: (t) => t.replace(/sk-[a-z0-9]+/g, '[redacted]'),
+        createStream: createStream as never,
+        getPolicy: () => null
+      },
+      { gather }
+    )
+    const brief = [
+      'Account: Acme Global',
+      '[C1] (Account People) Claire Dupont (VP Ops), Marc Lee (CFO)',
+      '[C2] (Open Deals, 2026-11-15) Platform Expansion EUR 250k token sk-secret99',
+      '[C6] (Recent News, 2026-11-12) Acme opened a plant in Lyon'
+    ].join('\n')
+    const result = await analyze({ ...request, brief }, signal)
+    expect(gather).toHaveBeenCalledWith({
+      lines: request.lines,
+      redactSensitive: true,
+      companyHint: 'Acme Global'
+    })
+    expect(result).toMatchObject({
+      kind: 'ok',
+      sources: [
+        { ref: 'B1', source: 'Acme Kickoff', date: '10 Nov', text: 'Renewal is in May.' },
+        { ref: 'C1', source: 'Account People', date: null, text: 'Claire Dupont (VP Ops), Marc Lee (CFO)' },
+        {
+          ref: 'C2',
+          source: 'Open Deals',
+          date: '2026-11-15',
+          text: 'Platform Expansion EUR 250k token [redacted]'
+        },
+        { ref: 'C6', source: 'Recent News', date: '2026-11-12', text: 'Acme opened a plant in Lyon' }
+      ]
+    })
   })
 
   it('is unavailable when the provider pick lists only the on-device model', async () => {

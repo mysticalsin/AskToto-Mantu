@@ -358,4 +358,68 @@ describe('arbiter', () => {
     expect(s.recentTokens.some((set) => set.includes('p0'))).toBe(false)
     expect(s.recentTokens.some((set) => set.includes('p10'))).toBe(true)
   })
+
+  describe('urgent grounded preemption', () => {
+    it('lets an urgent answer or objection preempt a low-priority cue after 5s on standard and calm', () => {
+      for (const lowType of ['next', 'discovery', 'context', 'next-move'] as const) {
+        let s = offer(initialArbiter(), [mk(lowType, `low-${lowType}`, T)], T, false, INTENSITY.standard)
+        expect(s.visible?.key).toBe(`low-${lowType}`)
+        s = offer(s, [mk('answer', 'ans-1', T + 4_999)], T + 4_999, false, INTENSITY.standard)
+        expect(s.visible?.key).toBe(`low-${lowType}`)
+        s = tick(s, T + 5_000, false, INTENSITY.standard)
+        expect(s.visible?.key).toBe('ans-1')
+        expect(s.feedback.timedOut).toBe(1)
+      }
+
+      let calm = offer(initialArbiter(), [mk('next', 'low-next', T)], T, false, INTENSITY.calm)
+      expect(calm.visible?.key).toBe('low-next')
+      calm = offer(calm, [mk('answer', 'ans-urgent', T + 4_999)], T + 4_999, false, INTENSITY.calm)
+      expect(calm.visible?.key).toBe('low-next')
+      calm = tick(calm, T + 5_000, false, INTENSITY.calm)
+      expect(calm.visible?.key).toBe('ans-urgent')
+      expect(calm.feedback.timedOut).toBe(1)
+
+      let obj = offer(initialArbiter(), [mk('next', 'low-next', T)], T, false, INTENSITY.calm)
+      obj = offer(obj, [mk('objection', 'obj-1', T + 5_000)], T + 5_000, false, INTENSITY.calm)
+      expect(obj.visible?.key).toBe('obj-1')
+    })
+
+    it('lets an urgent grounded cue appear after 5s when no cue is visible', () => {
+      let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, INTENSITY.calm)
+      s = arbiterStep(s, { type: 'feedback', verdict: 'done', nowMs: T + 1_000 }, INTENSITY.calm)
+      expect(s.visible).toBeNull()
+      s = offer(s, [mk('answer', 'ans-1', T + 4_999)], T + 4_999, false, INTENSITY.calm)
+      expect(s.visible).toBeNull()
+      s = tick(s, T + 5_000, false, INTENSITY.calm)
+      expect(s.visible?.key).toBe('ans-1')
+    })
+
+    it('keeps normal gap when visible cue is medium/high priority (>= 30) or incoming cue is not urgent (< 50)', () => {
+      let s = offer(initialArbiter(), [mk('pace', 'p1', T)], T, false, INTENSITY.standard)
+      s = offer(s, [mk('answer', 'ans-1', T + 5_000)], T + 5_000, false, INTENSITY.standard)
+      expect(s.visible?.key).toBe('p1')
+      s = tick(s, T + 9_999, false, INTENSITY.standard)
+      expect(s.visible?.key).toBe('p1')
+      s = tick(s, T + 10_000, false, INTENSITY.standard)
+      expect(s.visible?.key).toBe('ans-1')
+
+      let lowIncoming = offer(initialArbiter(), [mk('next', 'n1', T)], T, false, INTENSITY.standard)
+      lowIncoming = offer(lowIncoming, [mk('risk', 'r1', T + 5_000)], T + 5_000, false, INTENSITY.standard)
+      expect(lowIncoming.visible?.key).toBe('n1')
+      lowIncoming = tick(lowIncoming, T + 10_000, false, INTENSITY.standard)
+      expect(lowIncoming.visible?.key).toBe('r1')
+    })
+
+    it('preserves hover-hold (pausedAtMs) even when an urgent grounded cue is waiting', () => {
+      let s = offer(initialArbiter(), [mk('next', 'n1', T)], T, false, INTENSITY.standard)
+      s = arbiterStep(s, { type: 'hold', held: true, nowMs: T + 1_000 }, INTENSITY.standard)
+      s = offer(s, [mk('answer', 'ans-1', T + 5_000)], T + 5_000, false, INTENSITY.standard)
+      s = tick(s, T + 12_000, false, INTENSITY.standard)
+      expect(s.visible?.key).toBe('n1')
+      expect(s.queue.map((c) => c.key)).toEqual(['ans-1'])
+      s = arbiterStep(s, { type: 'hold', held: false, nowMs: T + 13_000 }, INTENSITY.standard)
+      s = tick(s, T + 13_000, false, INTENSITY.standard)
+      expect(s.visible?.key).toBe('ans-1')
+    })
+  })
 })

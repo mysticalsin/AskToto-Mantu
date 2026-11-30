@@ -7,6 +7,8 @@ const QUEUE_MAX = 3
 const MUTE_AFTER_NOT_USEFUL = 2
 const RECENT_TOKEN_SETS = 10
 const SIMILAR_AT = 0.55
+const URGENT_PRIORITY = 50
+const LOW_PRIORITY_LIMIT = 30
 const INSIGHT_TYPES = new Set<CueType>(['answer', 'objection', 'risk', 'next-move', 'recap'])
 
 /** Least time before the same grounded kind may show again. A recap is once per meeting. */
@@ -128,10 +130,16 @@ function settle(state: ArbiterState, nowMs: number, quiet: boolean, cfg: Intensi
   const queue = next.queue.filter((c) => usable(next, c, cfg, nowMs))
   next = queue.length === next.queue.length ? next : { ...next, queue }
   if (next.pausedAtMs !== null && next.visible !== null) return next
-  const gap = Math.min(Math.max(cfg.minGapMs, MIN_GAP_FLOOR_MS), MAX_GAP_MS)
-  if (quiet || nowMs - next.lastShownAtMs < gap) return next
+  if (quiet) return next
   const pick = next.queue.find((c) => !next.seenKeys.includes(c.key))
   if (!pick) return next
+  const gap = Math.min(Math.max(cfg.minGapMs, MIN_GAP_FLOOR_MS), MAX_GAP_MS)
+  const urgentPreempt =
+    INSIGHT_TYPES.has(pick.type) &&
+    pick.priority >= URGENT_PRIORITY &&
+    (next.visible === null || next.visible.priority < LOW_PRIORITY_LIMIT)
+  const requiredGap = urgentPreempt ? MIN_GAP_FLOOR_MS : gap
+  if (nowMs - next.lastShownAtMs < requiredGap) return next
   // A visible cue gives way once the next one is due: one cue at a time, never a stack.
   const feedback = next.visible ? { ...next.feedback, timedOut: next.feedback.timedOut + 1 } : next.feedback
   return {
