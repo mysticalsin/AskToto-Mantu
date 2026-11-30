@@ -569,3 +569,109 @@ describe('stale partial already behind its final', () => {
     expect(feeds).toEqual([finalAudio.length])
   })
 })
+
+describe('window boundary on the live commit path', () => {
+  it('drops the repeated word and keeps the later window time', async () => {
+    engineResponsePromises = [
+      Promise.resolve({ text: 'Please confirm the budget is three', name: 'Alice' }),
+      Promise.resolve({ text: 'three point five million euros by friday', name: 'Alice' })
+    ]
+    const onQuestion = vi.fn()
+    await startSession('parakeet', onQuestion)
+    await emitCaption('parakeet', '', false)
+    await emitCaption('parakeet', '', false)
+    const api = render(onQuestion, 'parakeet')
+    expect(api.lines.map((line) => line.text)).toEqual([
+      'Please confirm the budget is three.',
+      'point five million euros by Friday.'
+    ])
+    expect(api.lines[1]?.t).toBeGreaterThanOrEqual(api.lines[0]?.t ?? 0)
+  })
+})
+
+describe('whisper echo final clears the partial caption', () => {
+  it('drops the them partial when the final only repeats you', async () => {
+    const you = 'Please send the revised plan tomorrow.'
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    const worker = workers.at(-1)
+    const worklet = worklets.at(-1)
+    if (!worker || !worklet) throw new Error('whisper capture was not opened')
+
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({ type: 'text', text: you, speaker: 'you', partial: false })
+    await settlePromises()
+
+    vi.setSystemTime(fixedNow + 1_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: true })
+    await settlePromises()
+    worker.emit({ type: 'text', text: 'please send the revised', speaker: 'them', partial: true })
+    await settlePromises()
+    let api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([you, 'please send the revised'])
+
+    vi.setSystemTime(fixedNow + 2_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({
+      type: 'text',
+      text: 'please send the revised plan tomorrow',
+      speaker: 'them',
+      partial: false
+    })
+    await settlePromises()
+    api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([you])
+    expect(api.lines[0]?.provisional).toBeUndefined()
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+
+  it('drops the them partial when a stitched final is only the you line', async () => {
+    const them = 'We should ship the fix today.'
+    const you = 'Please send the revised plan tomorrow.'
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    const worker = workers.at(-1)
+    const worklet = worklets.at(-1)
+    if (!worker || !worklet) throw new Error('whisper capture was not opened')
+
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({ type: 'text', text: them, speaker: 'them', partial: false })
+    await settlePromises()
+    vi.setSystemTime(fixedNow + 1_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({ type: 'text', text: you, speaker: 'you', partial: false })
+    await settlePromises()
+
+    vi.setSystemTime(fixedNow + 2_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: true })
+    await settlePromises()
+    worker.emit({
+      type: 'text',
+      text: 'ship the fix today please send the revised',
+      speaker: 'them',
+      partial: true
+    })
+    await settlePromises()
+    let api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([them, you, 'please send the revised'])
+
+    vi.setSystemTime(fixedNow + 3_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({
+      type: 'text',
+      text: 'ship the fix today please send the revised plan tomorrow',
+      speaker: 'them',
+      partial: false
+    })
+    await settlePromises()
+    api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([them, you])
+    expect(api.lines.some((line) => line.provisional)).toBe(false)
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+})
