@@ -22,6 +22,7 @@ import {
 } from './parakeet-decode-config'
 import { parakeetDecodeConfig } from './parakeet-hotwords'
 import { createSileroVadGate, probeSileroVadModelPath, type SileroVadGate } from './silero-vad-gate'
+import { computeSherpaEmbeddingInProcess, warmupSherpaEmbeddingInProcess } from './speaker-embed-sherpa'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -62,6 +63,8 @@ function isWhisperFiles(files: ModelFiles): files is WhisperSherpaModelFiles {
 /** `language` is accepted and ignored: this offline recognizer does not change its transcript for a language tag. */
 type HostRequest =
   | { type: 'probe'; id: string }
+  | { type: 'speaker-warmup'; id: string; model: string }
+  | { type: 'speaker-embed'; id: string; model: string; pcm: ArrayBuffer }
   | { type: 'warmup'; id: string; files: ModelFiles; vocabulary?: string[]; language?: string }
   | {
       type: 'transcribe'
@@ -220,6 +223,18 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       if (request.type === 'probe') {
         addon()
         port.postMessage({ type: 'result', id: request.id })
+        return
+      }
+      if (request.type === 'speaker-warmup') {
+        if (typeof request.model !== 'string' || !request.model.trim()) throw new Error('Invalid speaker model path.')
+        warmupSherpaEmbeddingInProcess(addon(), request.model)
+        port.postMessage({ type: 'result', id: request.id })
+        return
+      }
+      if (request.type === 'speaker-embed') {
+        if (typeof request.model !== 'string' || !request.model.trim()) throw new Error('Invalid speaker model path.')
+        const embedding = await computeSherpaEmbeddingInProcess(addon(), request.model, request.pcm as ArrayBuffer)
+        port.postMessage({ type: 'result', id: request.id, embedding })
         return
       }
       if ((request.type !== 'warmup' && request.type !== 'transcribe') || !validFiles(request.files)) {

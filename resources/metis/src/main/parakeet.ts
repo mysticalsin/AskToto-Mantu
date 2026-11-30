@@ -67,6 +67,7 @@ interface HostResponse {
   type?: string
   id?: string
   text?: string
+  embedding?: ArrayBuffer
   message?: string
 }
 
@@ -315,6 +316,8 @@ function terminateGeneration(generation: HostGeneration, pendingError: Error): P
 async function requestHost(
   request:
     | { type: 'probe' }
+    | { type: 'speaker-warmup'; model: string }
+    | { type: 'speaker-embed'; model: string; pcm: ArrayBuffer }
     | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string }
     | {
         type: 'transcribe'
@@ -327,8 +330,10 @@ async function requestHost(
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
   let requestForHost = request
-  const isWhisper = request.type !== 'probe' && isWhisperHostFiles(request.files)
-  const desiredKey = request.type === 'probe' ? null : hostModelKey(request.files)
+  const isAux =
+    request.type === 'probe' || request.type === 'speaker-warmup' || request.type === 'speaker-embed'
+  const isWhisper = !isAux && isWhisperHostFiles(request.files)
+  const desiredKey = isAux ? null : hostModelKey(request.files)
   // Switching between Parakeet and Sherpa Whisper (or across Whisper tiers) recycles the helper so
   // only one large native recognizer is ever resident in memory.
   if (desiredKey && current?.state === 'active' && current.modelKey !== null && current.modelKey !== desiredKey) {
@@ -336,12 +341,14 @@ async function requestHost(
     assertCurrentOperation(revision)
   }
   const prepareBeforeSpawn =
-    request.type === 'probe' || isWhisper
+    isAux || isWhisper
       ? undefined
       : async (): Promise<void> => {
           const dir = await modelDir()
           assertCurrentOperation(revision)
-          requestForHost = { ...request, files: modelFiles(dir) }
+          if (request.type === 'warmup' || request.type === 'transcribe') {
+            requestForHost = { ...request, files: modelFiles(dir) }
+          }
         }
   let generation = await activeGeneration(prepareBeforeSpawn, revision)
   assertCurrentOperation(revision)
@@ -573,6 +580,22 @@ export function killParakeetHostForQuit(): void {
     current?.child.kill()
   } catch (error) {
     mainLog.warn('[parakeet] quit-time kill failed:', asError(error).message)
+  }
+}
+
+/** Delegate for lean packages to run CAM++ speaker embeddings inside the isolated sherpa-onnx ASR host. */
+export const parakeetSpeakerEmbeddingDelegate = {
+  warmup: async (model: string): Promise<void> => {
+    await assertPackagedParakeetRuntime()
+    await requestHost({ type: 'speaker-warmup', model })
+  },
+  embed: async (model: string, pcm: ArrayBuffer): Promise<ArrayBuffer> => {
+    await assertPackagedParakeetRuntime()
+    const response = await requestHost({ type: 'speaker-embed', model, pcm })
+    if (!(response.embedding instanceof ArrayBuffer)) {
+      throw new Error('Speaker helper returned no embedding.')
+    }
+    return response.embedding
   }
 }
 
