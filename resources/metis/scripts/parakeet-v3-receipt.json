@@ -1,0 +1,165 @@
+{
+  "at": "2026-11-27T17:07:23.439Z",
+  "machineThreads": 4,
+  "cores": 10,
+  "ramGB": 32,
+  "coremlProviderToken": false,
+  "modelPresent": true,
+  "missing": [],
+  "fixtures": {
+    "en": {
+      "baselineText": "Ask not what your country can do for you, ask what you can do for your country.",
+      "baselineMs": 214,
+      "noTailText": "Ask not what your country can do for you, ask what you can do for your country.",
+      "noTailMs": 192,
+      "noTailIdentical": true,
+      "firstPartialMs": 75,
+      "audioSec": 3.85,
+      "wer": 0
+    },
+    "fr": {
+      "baselineText": "Ne vous demandez pas ce que votre pays peut faire pour vous, demandez-vous plutôt ce que vous pouvez faire pour lui.",
+      "baselineMs": 258,
+      "noTailText": "Ne vous demandez pas ce que votre pays peut faire pour vous. Demandez-vous plutôt ce que vous pouvez faire pour lui.",
+      "noTailMs": 333,
+      "noTailIdentical": false,
+      "firstPartialMs": 84,
+      "audioSec": 4.97
+    },
+    "es": {
+      "baselineText": "No preguntes qué puede hacer tu país por ti, pregunta qué puedes hacer tú por tu país.",
+      "baselineMs": 302,
+      "noTailText": "No preguntes qué puede hacer tu país por ti, pregunta qué puedes hacer tú por tu país.",
+      "noTailMs": 1498,
+      "noTailIdentical": true,
+      "firstPartialMs": 73,
+      "audioSec": 5.33
+    },
+    "de": {
+      "baselineText": "Alles hat ein Ende, nur die Wurst hat zwei.",
+      "baselineMs": 162,
+      "noTailText": "Alles hat ein Ende, nur die Wurst hat zwei.",
+      "noTailMs": 247,
+      "noTailIdentical": true,
+      "firstPartialMs": 102,
+      "audioSec": 2.75
+    }
+  },
+  "candidates": [
+    {
+      "id": "chunk",
+      "textIdentical": false,
+      "ms": 271,
+      "baselineMs": 214
+    },
+    {
+      "id": "threads-1",
+      "rows": {
+        "en": {
+          "identical": true,
+          "ms": 329,
+          "baselineMs": 214
+        },
+        "fr": {
+          "identical": true,
+          "ms": 457,
+          "baselineMs": 258
+        },
+        "es": {
+          "identical": true,
+          "ms": 471,
+          "baselineMs": 302
+        },
+        "de": {
+          "identical": true,
+          "ms": 259,
+          "baselineMs": 162
+        }
+      }
+    },
+    {
+      "id": "threads-2",
+      "rows": {
+        "en": {
+          "identical": true,
+          "ms": 208,
+          "baselineMs": 214
+        },
+        "fr": {
+          "identical": true,
+          "ms": 295,
+          "baselineMs": 258
+        },
+        "es": {
+          "identical": true,
+          "ms": 278,
+          "baselineMs": 302
+        },
+        "de": {
+          "identical": true,
+          "ms": 171,
+          "baselineMs": 162
+        }
+      }
+    },
+    {
+      "id": "beam-4",
+      "rows": {
+        "en": {
+          "identical": true,
+          "ms": 345,
+          "baselineMs": 214
+        },
+        "fr": {
+          "identical": true,
+          "ms": 351,
+          "baselineMs": 258
+        },
+        "es": {
+          "identical": true,
+          "ms": 340,
+          "baselineMs": 302
+        },
+        "de": {
+          "identical": true,
+          "ms": 221,
+          "baselineMs": 162
+        }
+      }
+    },
+    {
+      "id": "hotwords-beam",
+      "rows": {
+        "en": {
+          "identical": true,
+          "ms": 225,
+          "baselineMs": 214
+        },
+        "fr": {
+          "identical": true,
+          "ms": 271,
+          "baselineMs": 258
+        },
+        "es": {
+          "identical": true,
+          "ms": 283,
+          "baselineMs": 302
+        },
+        "de": {
+          "identical": true,
+          "ms": 172,
+          "baselineMs": 162
+        }
+      }
+    },
+    {
+      "id": "coreml",
+      "skipped": "provider token absent; a request would fall back to cpu"
+    },
+    {
+      "id": "fp16",
+      "skipped": "no fp16 file in the verified manifest; a second encoder would exceed the 900 MB RAM cap"
+    }
+  ],
+  "rssBytesAfterBaselineLoad": 1599504384
+}
