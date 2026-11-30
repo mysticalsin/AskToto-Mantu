@@ -18,6 +18,15 @@ import type { CloudSpeechEvent } from '@shared/cloud-speech'
 import { cloudFinalLineFields } from './cloud-speech-listen'
 import { applyTermCorrector, compileTermCorrector } from './asr-term-corrector'
 import { classifyTurn } from './listen-question'
+import {
+  applyTranscriptSurface,
+  isLoopbackBleed,
+  lineContextFrom,
+  polishCommittedLine,
+  sameSpokenLine,
+  textAfterBoundary,
+  themEchoIsLive
+} from '@shared/transcript-quality'
 
 /** Next line identity. A repeated millisecond stays unique and strictly after `last`. */
 export function nextLineTimestamp(now: number, last: number): number {
@@ -172,6 +181,25 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
         // Entity-casing bias runs AFTER corrections so an explicit user correction always wins.
         if (entityCasingRef.current.length) corrected = applyEntityCasingCompiled(entityCasingRef.current, corrected)
         corrected = applyTranscriptPostPass(corrected)
+        const spoken = corrected
+        const ctx = lineContextFrom(linesRef.current, speaker || 'you')
+        const prepared = textAfterBoundary(spoken, ctx)
+        let polished = polishCommittedLine(spoken, linesRef.current, speaker || 'you', !!provisional)
+        const themEcho =
+          (speaker || 'you') === 'them' &&
+          themEchoIsLive(ctx.otherAt) &&
+          (isLoopbackBleed(ctx.other, spoken) || isLoopbackBleed(ctx.other, prepared.text))
+        // A full copy of the previous line stays, so the head's two-copy repeat guard still counts it.
+        // A live them echo stays empty even when it also repeats that speaker's previous line.
+        if (!polished.trim() && sameSpokenLine(ctx.boundary, spoken) && !themEcho) {
+          polished = applyTranscriptSurface(spoken, { continuation: false, addTerminal: !provisional })
+        }
+        // An echo final is empty, so the same-speaker partial would stay on screen.
+        const sessionOpen = liveNow() || cloudSttFinalizingRef.current
+        if (!polished.trim() && spoken.trim() && !provisional && sessionOpen && themEcho) {
+          dropProvisionalSpeaker('them')
+        }
+        corrected = polished
       }
       // During a cloud provider's bounded graceful close, main may still deliver the protocol's final
       // transcript. Accept only that explicitly marked tail window; all other stopped-session results stay

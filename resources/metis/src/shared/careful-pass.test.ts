@@ -102,4 +102,131 @@ describe('mergeCarefulWindows', () => {
     mergeCarefulWindows(lines, [{ startMs: 1_000, endMs: 5_000, text: 'ABC' }], { speaker: 'them' })
     expect(lines).toEqual(copy)
   })
+
+  it('drops a duplicated word at a window boundary and keeps both commit times', () => {
+    const lines = [
+      line(5_000, 'please confirm the budget is three'),
+      line(9_000, 'three point five million euros by friday')
+    ]
+    const windows: CarefulWindow[] = [
+      { startMs: 1_000, endMs: 5_000, text: 'Please confirm the budget is three' },
+      { startMs: 5_000, endMs: 9_000, text: 'three point five million euros by Friday.' }
+    ]
+    const out = mergeCarefulWindows(lines, windows, { speaker: 'them' })
+    expect(out.lines.map((l) => l.t)).toEqual([5_000, 9_000])
+    expect(out.lines.map((l) => l.text)).toEqual([
+      'Please confirm the budget is three',
+      'point five million euros by Friday.'
+    ])
+    expect(windows[1]?.startMs).toBe(5_000)
+    expect(windows[1]?.endMs).toBe(9_000)
+  })
+
+  it('does not write a careful window that repeats the other channel at the same time', () => {
+    const you = line(5_000, 'Please send the revised plan tomorrow.', { speaker: 'you' })
+    const them = line(5_200, 'keep the live words here today')
+    const out = mergeCarefulWindows(
+      [you, them],
+      [{ startMs: 4_000, endMs: 6_000, text: 'Please send the revised plan tomorrow.' }],
+      { speaker: 'them' }
+    )
+    expect(out.lines).toEqual([you, them])
+    expect(out.inserted).toBe(0)
+    expect(out.replaced).toBe(0)
+    const later = mergeCarefulWindows(
+      [you],
+      [{ startMs: 40_000, endMs: 46_000, text: 'Please send the revised plan tomorrow.' }],
+      { speaker: 'them' }
+    )
+    expect(later.inserted).toBe(1)
+    expect(later.lines.map((l) => l.text)).toEqual([
+      'Please send the revised plan tomorrow.',
+      'Please send the revised plan tomorrow.'
+    ])
+  })
+
+  it('does not insert a stitched tail that is the other channel', () => {
+    const them = line(5_000, 'We should ship the fix today.')
+    const you = line(6_000, 'Please send the revised plan tomorrow.', { speaker: 'you' })
+    const out = mergeCarefulWindows(
+      [them, you],
+      [
+        { startMs: 1_000, endMs: 5_000, text: 'We should ship the fix today.' },
+        { startMs: 5_000, endMs: 9_000, text: 'ship the fix today please send the revised plan tomorrow' },
+        {
+          startMs: 9_000,
+          endMs: 14_000,
+          text: 'please send the revised plan tomorrow we will review the budget on monday'
+        }
+      ],
+      { speaker: 'them' }
+    )
+    expect(out.inserted).toBe(1)
+    expect(out.lines.filter((l) => l.speaker === 'them').map((l) => l.text)).toEqual([
+      'We should ship the fix today.',
+      'we will review the budget on monday'
+    ])
+    expect(out.lines.filter((l) => l.speaker === 'you').map((l) => l.text)).toEqual([
+      'Please send the revised plan tomorrow.'
+    ])
+  })
+
+  it('still inserts that stitched tail when the other channel is older than four seconds', () => {
+    const you = line(1_000, 'Please send the revised plan tomorrow.', { speaker: 'you' })
+    const out = mergeCarefulWindows(
+      [you],
+      [
+        { startMs: 40_000, endMs: 44_000, text: 'We should ship the fix today.' },
+        { startMs: 44_000, endMs: 50_000, text: 'ship the fix today please send the revised plan tomorrow' }
+      ],
+      { speaker: 'them' }
+    )
+    expect(out.inserted).toBe(2)
+    expect(out.lines.map((l) => l.text)).toEqual([
+      'Please send the revised plan tomorrow.',
+      'We should ship the fix today.',
+      'please send the revised plan tomorrow'
+    ])
+  })
+
+  it('still omits an exact echo when a later window continues that sentence', () => {
+    const them = line(5_000, 'Please send the notes today.')
+    const you = line(6_000, 'Please send the revised plan tomorrow.', { speaker: 'you' })
+    const out = mergeCarefulWindows(
+      [them, you],
+      [
+        { startMs: 1_000, endMs: 5_000, text: 'Please send the notes today.' },
+        { startMs: 5_000, endMs: 9_000, text: 'Please send the revised plan tomorrow.' },
+        {
+          startMs: 9_000,
+          endMs: 14_000,
+          text: 'the revised plan tomorrow we will review the budget on monday'
+        }
+      ],
+      { speaker: 'them' }
+    )
+    expect(out.lines.filter((l) => l.speaker === 'them').map((l) => l.text)).toEqual([
+      'Please send the notes today.',
+      'the revised plan tomorrow we will review the budget on monday'
+    ])
+    expect(out.lines.filter((l) => l.speaker === 'you').map((l) => l.text)).toEqual([
+      'Please send the revised plan tomorrow.'
+    ])
+  })
+
+  it('drops a blank stitched window and a window whose end is not after its start', () => {
+    const them = line(5_000, 'We should ship the fix today.')
+    const out = mergeCarefulWindows(
+      [them],
+      [
+        { startMs: 1_000, endMs: 5_000, text: 'We should ship the fix today.' },
+        { startMs: 5_000, endMs: 9_000, text: 'ship the fix today' },
+        { startMs: 9_000, endMs: 9_000, text: 'a zero length window stays out' },
+        { startMs: 12_000, endMs: 8_000, text: 'a backwards window stays out' }
+      ],
+      { speaker: 'them' }
+    )
+    expect(out.inserted).toBe(0)
+    expect(out.lines.map((l) => l.text)).toEqual(['We should ship the fix today.'])
+  })
 })
