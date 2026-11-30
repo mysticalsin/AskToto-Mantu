@@ -66,6 +66,16 @@ export function themTracksLookDead(tracks: { readyState: string; muted: boolean 
 }
 
 /**
+ * Resume reopens the microphone when its channel is gone, or no audio track is still live and unmuted.
+ * A live unmuted track stays warm across a plug that did not end it. A mute with no ended event still
+ * needs a new capture: the pause path does not re-acquire, so Resume is the only recovery.
+ */
+export function pausedMicNeedsRecovery(tracks: readonly { readyState: string; muted?: boolean }[] | null): boolean {
+  if (!tracks) return true
+  return !tracks.some((track) => track.readyState === 'live' && track.muted !== true)
+}
+
+/**
  * Acquire the microphone, honouring a chosen deviceId when one is set. If that specific device has gone
  * away (e.g. AirPods disconnected), fall back to the system default so a meeting never loses its mic over
  * a device that vanished. Empty deviceId means "follow the system default" from the start.
@@ -356,6 +366,7 @@ export const DEVICE_CHANGE_DEBOUNCE_MS = 250
 /** Coordinates device recovery without owning capture policy or UI state. */
 export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): ListenAudioRecovery {
   let micRecovering = false
+  let micRecoveryQueued = false
   let systemRecovering = false
   let deviceChangeTimer: ReturnType<typeof setTimeout> | null = null
   let retryAttempts = 0
@@ -371,15 +382,27 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
   const attemptMic = async (): Promise<void> => {
     const current = host()
     const epoch = current.currentEpoch()
-    if (!current.admissionOpen(epoch) || micRecovering) return
+    if (!current.admissionOpen(epoch) || current.isPaused() || micRecovering) return
     micRecovering = true
     try {
       const meetingStartedAt = host().meetingStartedAt()
       if (!meetingStartedAt) return
+      // A dead channel still counts as present. Release it before acquire so a failed reopen can retry.
+      if (host().hasChannel('you')) {
+        const retired = await host().retireMicForRecovery(epoch)
+        const after = host()
+        if (!after.admissionOpen(epoch) || after.isPaused()) return
+        if (!retired && after.hasChannel('you')) return
+      }
       const mic = await host().acquireMic(host().micDeviceId(), meetingStartedAt, host().captureSignal?.())
-      if (!host().admissionOpen(epoch)) {
-        if (mic.release) await mic.release()
-        else host().stopStream(mic.stream)
+      if (!host().admissionOpen(epoch) || host().isPaused()) {
+        // The meeting already refused this capture. A release error must not look like a lost microphone.
+        try {
+          if (mic.release) await mic.release()
+          else host().stopStream(mic.stream)
+        } catch {
+          /* the follow-up below reopens only if Resume still needs a mic */
+        }
         return
       }
       const opened = await host().openChannel('you', mic.stream, epoch, mic)
@@ -390,7 +413,7 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
       micAttempts = 0
       host().micRecoverySucceeded()
     } catch {
-      if (!host().admissionOpen(epoch)) return
+      if (!host().admissionOpen(epoch) || host().isPaused()) return
       host().publishMicRecoveryFailure(epoch)
       host().micRecoveryFailed()
       micAttempts += 1
@@ -406,19 +429,41 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
         () => {
           micRetryTimer = null
           const latest = host()
-          if (!latest.admissionOpen(epoch) || !latest.wantsMic() || latest.hasChannel('you')) return
+          if (!latest.admissionOpen(epoch) || latest.isPaused() || !latest.wantsMic() || latest.hasChannel('you'))
+            return
           void attemptMic()
         },
         sysRetryDelayMs(micAttempts - 1)
       )
     } finally {
       micRecovering = false
+      // Resume can call recoverMic while this attempt is still releasing a mic it refused because of Pause.
+      // A return here would swallow the attempt's result, so the follow-up is only scheduled.
+      const runQueued = micRecoveryQueued
+      micRecoveryQueued = false
+      const latest = host()
+      if (
+        runQueued &&
+        latest.currentEpoch() === epoch &&
+        latest.admissionOpen(epoch) &&
+        !latest.isPaused() &&
+        latest.wantsMic() &&
+        !latest.hasChannel('you')
+      ) {
+        micAttempts = 0
+        clearMicRetry()
+        void attemptMic()
+      }
     }
   }
 
   // Every externally triggered recovery (track end, device change) starts a fresh retry budget.
   const recoverMic = async (): Promise<void> => {
-    if (micRecovering) return
+    if (micRecovering) {
+      micRecoveryQueued = true
+      return
+    }
+    micRecoveryQueued = false
     micAttempts = 0
     clearMicRetry()
     await attemptMic()
@@ -500,16 +545,17 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
       deviceChangeTimer = setTimeout(() => {
         deviceChangeTimer = null
         const latest = host()
-        if (!latest.admissionOpen(originEpoch)) return
-        if (latest.hasChannel('you')) {
+        if (!latest.admissionOpen(originEpoch) || latest.isStopping()) return
+        // A plug while paused must not drop the warm mic or open a replacement that lights the indicator.
+        if (latest.hasChannel('you') && !latest.isPaused()) {
           void latest
             .retireMicForRecovery(originEpoch)
             .then((retired) => {
               const current = host()
-              if (retired && current.admissionOpen(originEpoch)) current.recoverMicNow()
+              if (retired && current.admissionOpen(originEpoch) && !current.isPaused()) current.recoverMicNow()
             })
             .catch(() => {})
-        } else if (latest.wantsMic() && !micRecovering) {
+        } else if (!latest.isPaused() && latest.wantsMic() && !micRecovering) {
           // The mic channel was lost (a failed or exhausted recovery) and a device just changed: a headset
           // came back or an input was plugged in. Give recovery a fresh budget (D2-3).
           latest.recoverMicNow()

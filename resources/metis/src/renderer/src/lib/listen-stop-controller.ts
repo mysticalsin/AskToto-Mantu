@@ -12,8 +12,10 @@ import {
 import {
   releaseBrokerRetainedCapture,
   type BrokerRetainedCapture,
-  type ListenAudioChannel
+  type ListenAudioChannel,
+  type ListenSpeaker
 } from './listen-audio-channels'
+import { pausedMicNeedsRecovery } from './listen-audio-recovery'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { RecognizerStatus } from './listen-recognizer-status'
 import { unheldLength } from './listen-queue-policy'
@@ -289,9 +291,15 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     }
     commitSession({ type: 'RESUME', epoch: sessionEpochRef.current, reopen: false })
     notifyMeetingPhase('resume')
-    for (const ch of Object.values(channels.current)) {
-      void ch?.ctx.resume().catch(() => {})
-    }
+    // Read these live. useListen assigns them after this controller is constructed.
+    const you = channels.current.you
+    const wantsMic = Boolean(getHost().wantsMicRef?.current)
+    const recoverYou = wantsMic && pausedMicNeedsRecovery(you ? you.stream.getAudioTracks() : null)
+    if (recoverYou) void getHost().audioRecovery?.recoverMic?.()
+    const resumable: Partial<Record<ListenSpeaker, ListenAudioChannel>> = {}
+    if (you && !recoverYou) resumable.you = you
+    if (channels.current.them) resumable.them = channels.current.them
+    resumeListenChannels(resumable)
     // Re-arm the 'them' watchdog (paused above) so a still-silent 'them' channel gets a fresh
     // THEM_WATCHDOG_MS window post-resume instead of staying permanently disarmed. No-op if 'them' isn't
     // open, or if it already emitted audio before the pause (the channel manager checks its first-window state).
