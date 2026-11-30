@@ -55,6 +55,7 @@ interface WirePrint {
 
 interface FrameReply {
   id?: string
+  type?: string
   print?: WirePrint | null
   image?: string
   width?: number
@@ -65,7 +66,6 @@ interface FrameReply {
   flat?: string | null
   engine?: string
   reason?: unknown
-  type?: string
 }
 
 
@@ -89,6 +89,17 @@ export interface OcrFrameParent {
 
 export interface OcrFrameParentOptions {
   fork?: () => FrameChild
+  /** How long one read may sit before the helper is treated as hung. */
+  hangMs?: number
+  now?: () => number
+}
+
+const RESTART_BASE_MS = 250
+const RESTART_MAX_MS = 8_000
+
+/** A missing reply or an error is a failed read. An empty result is a blank frame, not a crash. */
+function assertReadable(reply: FrameReply | null): asserts reply is FrameReply {
+  if (reply === null || reply.type === 'error') throw new Error('ocr-read-unavailable')
 }
 
 function restorePrint(wire: WirePrint | null | undefined): FramePrint | null {
@@ -117,10 +128,15 @@ function defaultFork(): FrameChild {
 
 export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFrameParent {
   const fork = options.fork ?? defaultFork
+  const hangMs = options.hangMs ?? 15_000
+  const now = options.now ?? (() => Date.now())
   let child: FrameChild | null = null
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
   let reason: string | null = null
+  let crashes = 0
+  let retryAt = 0
+  let stopping = false
   const pending = new Map<string, (reply: FrameReply | null) => void>()
 
   const noteEngine = (reply: FrameReply | null): void => {
@@ -134,15 +150,33 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     pending.clear()
   }
 
+  const penalize = (current: FrameChild | null): void => {
+    crashes += 1
+    const delay = Math.min(RESTART_MAX_MS, RESTART_BASE_MS * 2 ** Math.min(crashes - 1, 5))
+    retryAt = now() + delay
+    if (current && child === current) {
+      child = null
+      try {
+        current.kill()
+      } catch {
+        // Already gone.
+      }
+    }
+    failPending()
+  }
+
   const ensureChild = (): FrameChild | null => {
+    if (now() < retryAt) return null
     if (child) return child
     try {
       child = fork()
     } catch {
       return null
     }
+    stopping = false
     const current = child
     current.on('message', (message: unknown) => {
+      if (child !== current) return
       const reply = message as FrameReply
       if (!reply || typeof reply !== 'object') return
       if (reply.type === 'engine') {
@@ -153,11 +187,16 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       const done = pending.get(reply.id)
       if (!done) return
       pending.delete(reply.id)
+      if (reply.type !== 'error') {
+        crashes = 0
+        retryAt = 0
+      }
       done(reply)
     })
     current.on('exit', () => {
-      if (child === current) child = null
-      failPending()
+      if (stopping || child !== current) return
+      child = null
+      penalize(null)
     })
     return current
   }
@@ -169,8 +208,9 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(id)
+        penalize(target)
         resolve(null)
-      }, 15_000)
+      }, hangMs)
       pending.set(id, (reply) => {
         clearTimeout(timer)
         resolve(reply)
@@ -180,6 +220,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       } catch {
         clearTimeout(timer)
         pending.delete(id)
+        penalize(target)
         resolve(null)
       }
     })
@@ -203,13 +244,15 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     },
     async readText(image) {
       const reply = await ask({ type: 'read', image, mode: 'accurate' })
+      assertReadable(reply)
       noteEngine(reply)
-      return typeof reply?.flat === 'string' ? reply.flat : null
+      return typeof reply.flat === 'string' ? reply.flat : null
     },
     async readLines(image) {
       const reply = await ask({ type: 'read', image, mode: 'fast' })
+      assertReadable(reply)
       noteEngine(reply)
-      if (!reply?.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
+      if (!reply.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
       return { text: reply.text, pictures: reply.pictures ?? [] }
     },
     lastEngine() {
@@ -219,6 +262,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       return { active: engine, reason }
     },
     stop() {
+      stopping = true
       failPending()
       try {
         child?.kill()

@@ -20,7 +20,7 @@ const READING: ScreenReading = {
   ]
 }
 
-/** A minimal engine around the structured reader, with a fake vision model that captions crops. */
+/** A reader plus a fetch spy. The spy must stay idle: pictures are OCR text, never a model call. */
 function harness(opts: { localReady?: boolean; reading?: ScreenReading | null; activeStreams?: number } = {}) {
   let current: ForegroundInfo | null = null
   const readScreen = vi.fn(async (_shot: { image: string; ocrImage?: string }) =>
