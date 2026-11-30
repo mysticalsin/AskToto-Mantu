@@ -8,6 +8,7 @@ import { createScreenOcr } from './engine'
 import type { FramePrint } from './frame-fingerprint'
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
+import { formatOcrScreenFallback } from './ocr-screen-summary'
 import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk } from './screen-ask'
 import type { ScreenReading } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
@@ -197,6 +198,7 @@ export const ocrCapture = {
     releaseFrame()
     screenTextMemory.forget()
   },
+  formatFallback: formatOcrScreenFallback,
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
   preprocessDeps: {
     readScreen: screenOcr.readLines ? readScreen : undefined,
