@@ -292,7 +292,6 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'voiceActions',
     'pruneCrashLogs',
     'refreshAndPersistDust',
-    'purgeGraphIfEncryptedAndStale',
     'initializeImportJobs',
     'startOperatorRuntime',
     'startOperatorOverlayPoll',
@@ -367,6 +366,24 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(insideBootJob(ensure[0]), 'a setMeetingSendChoice before first show would not be persisted').toBe(false)
     const registerIpc = findAll(bootCallback!, (node) => ts.isIdentifier(node) && node.text === 'registerIpc')
     expect(ensure[0].getStart(indexSource)).toBeLessThan(registerIpc[0].getStart(indexSource))
+  })
+
+  it('purges a stale plaintext graph synchronously, before the IPC handlers can serve a settings poll (MF-100)', () => {
+    expect(bootCallback).toBeDefined()
+    const purge = findAll(
+      bootCallback!,
+      (node) =>
+        isCallTo(node, 'purgeGraphIfEncryptedAndStale') &&
+        node.arguments[0]?.getText(indexSource) === "'encryption-active-boot'"
+    )
+    expect(purge, 'the boot purge is never started at launch').toHaveLength(1)
+    expect(insideBootJob(purge[0]), 'the boot purge must not wait for first show').toBe(false)
+    const registerIpc = findAll(
+      bootCallback!,
+      (node) => isCallTo(node, 'runStep') && node.arguments[0]?.getText(indexSource) === "'registerIpc'"
+    )
+    expect(registerIpc).toHaveLength(1)
+    expect(purge[0].getStart(indexSource)).toBeLessThan(registerIpc[0].getStart(indexSource))
   })
 
   it('defers updater boot init behind bootWork after window creation (MF-100)', () => {
