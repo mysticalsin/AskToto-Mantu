@@ -159,4 +159,13 @@ describe('meeting phase IPC', () => {
     expect(deps.setListeningActive).not.toHaveBeenCalled()
     expect(deps.releaseParakeet).not.toHaveBeenCalled()
   })
+
+  it('forwards one accepted Listen stop to onMeetingStop and ignores a start', async () => {
+    const onMeetingStop = vi.fn(() => new Promise(() => undefined))
+    const { handler } = setup({ onMeetingStop })
+    await expect(handler(IPC.listeningState)(event(), { on: true, startedAt: 8 })).resolves.toBe(true)
+    expect(onMeetingStop).not.toHaveBeenCalled()
+    await expect(handler(IPC.listeningState)(event(), { on: false, startedAt: 8 })).resolves.toBe(true)
+    expect(onMeetingStop).toHaveBeenCalledTimes(1)
+  })
 })

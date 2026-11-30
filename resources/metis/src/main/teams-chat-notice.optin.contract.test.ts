@@ -91,8 +91,9 @@ describe('Teams chat notice is on by default', () => {
 
   it('posts nothing unless Listen passes an actual true', async () => {
     const index = read('index.ts')
-    const calls = index.match(/tellTeamsMeetingChat\([^)]*\)/g) ?? []
-    expect(calls).toEqual(['tellTeamsMeetingChat(s.teamsChatNotice)'])
+    expect(index).toContain('teamsMeetingPresence.onStart(s)')
+    expect(index).not.toMatch(/tellTeamsMeetingChat\(/)
+    expect(index).not.toMatch(/onStart\(\s*(true|false)\s*\)/)
     expect(index).not.toContain(MARKER)
     const deps = (): TeamsNoticeDeps => ({
       now: () => Date.now(),
@@ -618,10 +619,11 @@ describe('Teams chat notice is on for a new profile', () => {
     }
   )
 
-  it('Listen start passes the saved setting, never a literal', () => {
+  it('Listen start passes the saved settings, never a literal', () => {
     const index = read('index.ts')
-    const calls = index.match(/tellTeamsMeetingChat\([^)]*\)/g) ?? []
-    expect(calls).toEqual(['tellTeamsMeetingChat(s.teamsChatNotice)'])
+    expect(index).toContain('teamsMeetingPresence.onStart(s)')
+    expect(index).not.toMatch(/tellTeamsMeetingChat\(/)
+    expect(index).not.toMatch(/onStart\(\s*(true|false)\s*\)/)
   })
 
   it('Settings shows the exact line that is posted, says it is on by default, and the toggle records the choice', () => {

@@ -18,6 +18,7 @@ function harness(
     setTrayRecording: vi.fn(),
     setRecordingPowerSaveBlock: vi.fn(),
     onMeetingStart: vi.fn(),
+    onMeetingStop: vi.fn(),
     startAudit: vi.fn(),
     releaseParakeet: vi.fn(releaseParakeet),
     releaseSpeakerEmbedding: vi.fn(releaseSpeakerEmbedding)
@@ -156,6 +157,40 @@ describe('registered listening-state native lifecycle', () => {
     expect(deps.onMeetingStart).toHaveBeenCalledTimes(1)
     expect(deps.releaseParakeet).not.toHaveBeenCalled()
     expect(deps.releaseSpeakerEmbedding).not.toHaveBeenCalled()
+  })
+
+  it('calls onMeetingStop once when Listen stops, and does not wait on it', async () => {
+    const accepted = harness(async () => undefined)
+    await accepted.handler({}, { on: true, startedAt: 5 })
+    expect(accepted.deps.onMeetingStop).not.toHaveBeenCalled()
+    accepted.deps.onMeetingStop.mockImplementation(() => new Promise(() => undefined))
+    await expect(accepted.handler({}, { on: false, startedAt: 5 })).resolves.toBe(true)
+    expect(accepted.deps.onMeetingStop).toHaveBeenCalledTimes(1)
+
+    const refused = harness(async () => undefined)
+    refused.deps.acceptTransition.mockReturnValue(false)
+    await refused.handler({}, { on: false, startedAt: 5 })
+    expect(refused.deps.onMeetingStop).not.toHaveBeenCalled()
+
+    const signedOut = harness(async () => undefined)
+    signedOut.deps.requireAuth.mockReturnValue(false)
+    await signedOut.handler({}, { on: false, startedAt: 5 })
+    expect(signedOut.deps.onMeetingStop).not.toHaveBeenCalled()
+  })
+
+  it('still asks presence to leave when a helper release rejects or the stop hook throws', async () => {
+    const rejected = harness(async () => {
+      throw new Error('Could not confirm that the Parakeet helper exited.')
+    })
+    await expect(rejected.handler({}, false)).rejects.toThrow(/could not confirm/i)
+    expect(rejected.deps.onMeetingStop).toHaveBeenCalledTimes(1)
+
+    const thrown = harness(async () => undefined)
+    thrown.deps.onMeetingStop.mockImplementation(() => {
+      throw new Error('leave failed')
+    })
+    await expect(thrown.handler({}, false)).resolves.toBe(true)
+    expect(thrown.deps.releaseParakeet).toHaveBeenCalledTimes(1)
   })
 
   it('consumes a main-owned start grant inside the accepted on-transition before side effects', async () => {
