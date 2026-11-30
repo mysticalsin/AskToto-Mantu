@@ -1024,8 +1024,24 @@ describe('cloud speech capture controller', () => {
     }
     startResult.resolve(started())
 
+    const waitForGateCount = async (count: number): Promise<void> => {
+      if (applicationGates.length >= count) return
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for application gate ${count} (have ${applicationGates.length})`)),
+          1_000
+        )
+      })
+      try {
+        while (applicationGates.length < count) await Promise.race([gateArrived.promise, timeout])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+    }
+
     for (let count = 1; count <= 80; count += 1) {
-      while (applicationGates.length < count) await gateArrived.promise
+      await waitForGateCount(count)
       expect(applicationGates).toHaveLength(count)
       expect(applied).toHaveBeenCalledTimes(count - 1)
       applicationGates[count - 1].resolve()
@@ -1547,6 +1563,17 @@ describe('cloud speech capture controller', () => {
     expect(cancelledResult).toMatchObject({ ok: false, code: 'CLOSED' })
     expect(cancelElapsedMs).toBeLessThan(500)
     cancelCase.instance.dispose()
+
+    const disposeCase = controller()
+    await disposeCase.instance.start()
+    const disposedPort = new FakePort()
+    disposeCase.instance.attachTrack('microphone', disposedPort as unknown as MessagePort, 0)
+    const disposeStartedAt = performance.now()
+    const stoppingForDispose = disposeCase.instance.stop()
+    disposeCase.instance.dispose()
+    const disposedResult = await stoppingForDispose
+    expect(disposedResult).toMatchObject({ ok: false, code: 'CLOSED' })
+    expect(performance.now() - disposeStartedAt).toBeLessThan(500)
   })
 
   it('keeps a nonzero track origin out of an empty track finish checkpoint', async () => {
