@@ -21,7 +21,20 @@ vi.mock('react', async (importOriginal) => {
   return { ...react, useLayoutEffect: react.useEffect }
 })
 
-type Tab = 'personalize' | 'ai' | 'audio' | 'meetings' | 'intelligence' | 'coach' | 'privacy' | 'profile' | 'about'
+type Tab =
+  | 'personalize'
+  | 'profile'
+  | 'modes'
+  | 'ai'
+  | 'connections'
+  | 'intelligence'
+  | 'audio'
+  | 'meetings'
+  | 'shortcuts'
+  | 'privacy'
+  | 'about'
+  | 'calendar'
+  | 'coach'
 
 function render(tab: Tab | undefined, patch: Partial<PublicSettings> = {}): string {
   const settings = PublicSettingsSchema.parse({
@@ -58,7 +71,19 @@ const stub = (): unknown =>
 beforeEach(() => vi.stubGlobal('window', { navigator: { platform: 'MacIntel' }, toto: stub() }))
 afterEach(() => vi.unstubAllGlobals())
 
-const TABS: Tab[] = ['personalize', 'ai', 'audio', 'privacy', 'about']
+const TABS: Tab[] = [
+  'personalize',
+  'profile',
+  'modes',
+  'ai',
+  'connections',
+  'intelligence',
+  'audio',
+  'meetings',
+  'shortcuts',
+  'privacy',
+  'about'
+]
 
 const TAB_SUBTITLES = [
   'How Métis looks, and what each mode says',
@@ -78,10 +103,10 @@ describe('Settings shell', () => {
     for (const line of TAB_SUBTITLES) expect(html).not.toContain(line)
   })
 
-  it('a saved calendar pane reopens on Speech & Meetings', () => {
+  it('a saved calendar pane reopens on Meetings', () => {
     vi.stubGlobal('localStorage', { getItem: () => 'calendar', setItem: () => undefined })
     const html = render(undefined)
-    expect(html).toMatch(/id="settings-tab-audio"[^>]*aria-selected="true"/)
+    expect(html).toMatch(/id="settings-tab-meetings"[^>]*aria-selected="true"/)
     expect(html).not.toContain('settings-tab-calendar')
     expect(html).toContain('Microsoft / Outlook')
   })
@@ -100,10 +125,10 @@ describe('Settings shell', () => {
   })
 })
 
-describe('Coach section in Speech & Meetings', () => {
+describe('Coach section in Modes & Coach', () => {
   it('holds the live coach card, off until the owner turns it on', () => {
     const html = render('coach')
-    expect(html).toMatch(/id="settings-tab-audio"[^>]*aria-selected="true"/)
+    expect(html).toMatch(/id="settings-tab-modes"[^>]*aria-selected="true"/)
     expect(html).toContain('Live coach')
     expect(html).toContain('How often')
     const coachHtml = html.slice(html.indexOf('Live coach'))
@@ -112,8 +137,8 @@ describe('Coach section in Speech & Meetings', () => {
 })
 
 describe('Modes', () => {
-  const html = render('personalize')
-  const modesHtml = html.slice(html.indexOf('Modes'), html.indexOf('Appearance'))
+  const html = render('modes')
+  const modesHtml = html.slice(html.indexOf('>Modes<'), html.indexOf('Live coach'))
   const buttons = modesHtml
     .split('<button')
     .filter((b) => b.includes('aria-pressed'))
@@ -129,7 +154,7 @@ describe('Modes', () => {
     expect(marked[0]).toContain('General')
     expect(marked[0]).toContain('(active)')
     expect(buttons.filter((b) => b.includes('(active)')).length).toBe(1)
-    const sales = render('personalize', { mode: 'sales' })
+    const sales = render('modes', { mode: 'sales' })
     const row = sales.split('<button').filter((b) => b.includes('aria-pressed'))
     expect(row.find((b) => b.includes('(active)'))).toContain('Sales')
   })
@@ -157,7 +182,7 @@ describe('Modes', () => {
 
   it('offers reset only when the prompt differs from the default', () => {
     expect(html).not.toContain('Reset to default')
-    expect(render('personalize', { modePrompts: { general: 'my own prompt' } })).toContain('Reset to default')
+    expect(render('modes', { modePrompts: { general: 'my own prompt' } })).toContain('Reset to default')
   })
 })
 
@@ -327,18 +352,20 @@ describe('safety, consent and privacy copy is kept', () => {
     'getting their consent is on you',
     'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
-    expect(privacy + render('intelligence')).toContain(s)
+    expect(privacy + render('connections')).toContain(s)
   })
 })
 
 describe('restored disclosures (review fixes)', () => {
   let privacy = ''
   let brain = ''
+  let connections = ''
   let ai = ''
   let meetings = ''
   beforeEach(() => {
     privacy = render('privacy')
     brain = render('intelligence', { graphifyEnabled: true })
+    connections = render('connections')
     ai = render('ai')
     meetings = render('meetings')
   })
@@ -353,14 +380,14 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('each connection says what it gives the coach', () => {
-    expect(brain).toContain('Sends meeting recaps. Nothing sends itself.')
-    expect(brain).toContain('Gives the coach customers and past activity. Read only.')
-    expect(brain).toContain('Gives the coach companies, contacts, deals and notes. Read only.')
-    expect(brain).toContain('Gives the coach your reference projects.')
-    expect(brain).toContain('Needs endpoint')
-    expect(brain).toContain('Gives the coach whatever that server can search.')
-    expect(brain).not.toContain('Sends: action items as work items.')
-    expect(brain).not.toContain('Sends: action items as tasks.')
+    expect(connections).toContain('Sends meeting recaps. Nothing sends itself.')
+    expect(connections).toContain('Gives the coach customers and past activity. Read only.')
+    expect(connections).toContain('Gives the coach companies, contacts, deals and notes. Read only.')
+    expect(connections).toContain('Gives the coach your reference projects.')
+    expect(connections).toContain('Needs endpoint')
+    expect(connections).toContain('Gives the coach whatever that server can search.')
+    expect(connections).not.toContain('Sends: action items as work items.')
+    expect(connections).not.toContain('Sends: action items as tasks.')
   })
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {
@@ -437,13 +464,13 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('shortcut buttons are named as actions', () => {
-    const html = render('profile')
+    const html = render('shortcuts')
     expect(html).toMatch(/aria-label="Edit [^"]+ shortcut"/)
     expect(html).not.toMatch(/aria-label="[^E][^"]* shortcut"/)
   })
 
   it('a custom mode named like an Object.prototype member renders with the generic pen icon', () => {
-    const html = render('personalize', { customModes: [{ id: 'constructor', label: 'Odd one' }] })
+    const html = render('modes', { customModes: [{ id: 'constructor', label: 'Odd one' }] })
     const row = html.split('<button').find((b) => b.includes('Odd one'))
     expect(row).toBeDefined()
     expect(row).toMatch(/lucide-pen-line/)

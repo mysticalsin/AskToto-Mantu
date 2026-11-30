@@ -1,11 +1,35 @@
 import type { ComponentType } from 'react'
-import { Cpu, Info, Mic, ShieldCheck, Wand2, type LucideIcon } from 'lucide-react'
+import {
+  Calendar,
+  Cpu,
+  Info,
+  Keyboard,
+  Link2,
+  Mic,
+  Network,
+  Settings2,
+  ShieldCheck,
+  User,
+  Wand2,
+  type LucideIcon
+} from 'lucide-react'
 import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
 
-export type ActiveTabId = 'personalize' | 'ai' | 'audio' | 'privacy' | 'about'
+export type ActiveTabId =
+  | 'personalize'
+  | 'profile'
+  | 'modes'
+  | 'ai'
+  | 'connections'
+  | 'intelligence'
+  | 'audio'
+  | 'meetings'
+  | 'shortcuts'
+  | 'privacy'
+  | 'about'
 
 /** Includes moved tab ids so legacy deep links and saved panes still typecheck and route via resolveSettingsTab. */
-export type TabId = ActiveTabId | 'meetings' | 'intelligence' | 'coach' | 'profile'
+export type TabId = ActiveTabId | 'calendar' | 'coach'
 
 export interface SettingsTab {
   id: ActiveTabId
@@ -25,10 +49,9 @@ export const TABS: SettingsTab[] = [
   {
     id: 'personalize',
     label: 'General',
-    icon: Wand2,
+    icon: Settings2,
     keywords: [
       'general',
-      'modes & display',
       'appearance',
       'show métis on',
       'display',
@@ -37,36 +60,72 @@ export const TABS: SettingsTab[] = [
       'transparency',
       'opacity',
       'glass',
-      'modes',
+      'how métis rests',
+      'minimized bar look',
+      'always keep answers open',
       'language',
+      'live answers',
+      'saved summary',
       'custom instructions',
-      'prompt',
+      'prompt'
+    ]
+  },
+  {
+    id: 'profile',
+    label: 'Account',
+    icon: User,
+    keywords: [
+      'account',
+      'profile',
       'identity',
       'member pass',
       'member number',
       'serial',
       'install date',
       'about you',
-      'account',
       'microsoft account',
       'license',
-      'keyboard shortcuts',
-      'hotkeys',
-      'tap control',
+      'replay onboarding',
       'sign out',
       'quit'
     ]
   },
   {
+    id: 'modes',
+    label: 'Modes & Coach',
+    icon: Wand2,
+    keywords: [
+      'modes',
+      'modes & coach',
+      'context documents',
+      'your coding level',
+      'live coach',
+      'métis coach',
+      'coach',
+      'company intel',
+      'live tips',
+      'right edge',
+      'talk share',
+      'cadence',
+      'gentle',
+      'standard',
+      'strict'
+    ]
+  },
+  {
     id: 'ai',
-    label: 'AI & Connections',
+    label: 'AI Models',
     icon: Cpu,
     keywords: [
+      'ai',
+      'ai models',
       'provider',
       'api key',
+      'api keys',
       'anthropic',
       'openai',
       'dust',
+      'dust cli · your agents',
       'claude code',
       'codex',
       'thinking mode',
@@ -91,14 +150,16 @@ export const TABS: SettingsTab[] = [
       'cloudflare account id',
       'cf ai gateway id',
       'speaker identification',
-      'api',
-      'mantu intelligence',
-      'intelligence',
-      'brain',
-      'meetings & follow-up',
-      'published wiki',
-      'polo pre-sales',
+      'api'
+    ]
+  },
+  {
+    id: 'connections',
+    label: 'Connections',
+    icon: Link2,
+    keywords: [
       'connections',
+      'operator-managed connections',
       'pipedream',
       'slack',
       'notion',
@@ -111,16 +172,30 @@ export const TABS: SettingsTab[] = [
       'google docs',
       'google sheets',
       'push',
+      'polo pre-sales',
       'odoo',
       'hubspot',
       'spotlight ref',
       'custom mcp',
+      'custom mcp servers',
       'crm',
       'integrations',
+      'connectors',
+      'mcp'
+    ]
+  },
+  {
+    id: 'intelligence',
+    label: 'Intelligence',
+    icon: Network,
+    keywords: [
+      'mantu intelligence',
+      'intelligence',
+      'brain',
+      'meetings & follow-up',
+      'published wiki',
+      'published wiki (dust-readable)',
       'knowledge graph',
-      'task management',
-      'book next steps',
-      'action items',
       'time saved',
       'estimate',
       'consolidation',
@@ -133,16 +208,21 @@ export const TABS: SettingsTab[] = [
       '12:00',
       '18:00',
       'local time',
-      'intelligence index'
+      'intelligence index',
+      'reorganize'
     ]
   },
   {
     id: 'audio',
-    label: 'Speech & Meetings',
+    label: 'Speech & Audio',
     icon: Mic,
+    keywords: [...AUDIO_TAB_KEYWORDS]
+  },
+  {
+    id: 'meetings',
+    label: 'Meetings',
+    icon: Calendar,
     keywords: [
-      ...AUDIO_TAB_KEYWORDS,
-      'speech',
       'meetings',
       'notifications',
       'microsoft',
@@ -154,23 +234,23 @@ export const TABS: SettingsTab[] = [
       'auto record',
       'meetings & transcripts',
       'folder',
+      'team transcripts',
+      'encrypt transcripts',
+      'launch at login',
       'retention',
       'danger zone',
       'export or erase',
       'export',
       'erase',
       'delete',
-      'ingest',
-      'métis coach',
-      'coach',
-      'live tips',
-      'right edge',
-      'talk share',
-      'cadence',
-      'gentle',
-      'standard',
-      'strict'
+      'ingest'
     ]
+  },
+  {
+    id: 'shortcuts',
+    label: 'Shortcuts',
+    icon: Keyboard,
+    keywords: ['shortcuts', 'keyboard shortcuts', 'hotkeys', 'keybinds']
   },
   {
     id: 'privacy',
@@ -179,21 +259,22 @@ export const TABS: SettingsTab[] = [
     keywords: [
       'screen capture',
       'screen access',
+      'background observation',
+      'meeting audio',
       'conversation memory',
       'follow-up',
       'memory',
       'recording consent',
       'sensitive data',
       'redact',
-      'your data',
       'permissions',
       'usage',
+      'diagnostics',
       'organisation reporting',
       'Organisation reporting',
       'operator',
       'Operator',
       'operator url',
-      'skill improvement',
       'ingest secret'
     ]
   },
@@ -201,17 +282,14 @@ export const TABS: SettingsTab[] = [
     id: 'about',
     label: 'About',
     icon: Info,
-    keywords: ['why métis', 'thanks', 'version', 'credits', 'updates', 'ratings']
+    keywords: ['why métis', 'why “métis”', 'thanks', 'version', 'credits', 'updates', 'ratings', 'feedback', 'support']
   }
 ]
 
-/** Tab ids that moved into the 5-tab Settings IA and the active tab that now owns their content. */
+/** Legacy tab ids and the active section that now owns their content. */
 const MOVED_TABS: Record<string, ActiveTabId> = {
-  calendar: 'audio',
-  meetings: 'audio',
-  coach: 'audio',
-  intelligence: 'ai',
-  profile: 'personalize'
+  calendar: 'meetings',
+  coach: 'modes'
 }
 
 /** Every id a saved pane may hold: the active tabs plus the moved ones (see resolveSettingsTab). */

@@ -120,8 +120,8 @@ describe('Brain consolidation copy says local time', () => {
     expect(section).not.toMatch(/token/i)
   })
 
-  it('finds AI & Connections by "local time" and no longer by the old zone', () => {
-    expect(searchSettingsTabs('local time').map((tab) => tab.id)).toContain('ai')
+  it('finds Intelligence by "local time" and no longer by the old zone', () => {
+    expect(searchSettingsTabs('local time').map((tab) => tab.id)).toContain('intelligence')
     expect(searchSettingsTabs('america/toronto')).toEqual([])
   })
 })

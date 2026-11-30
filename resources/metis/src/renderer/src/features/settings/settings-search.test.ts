@@ -3,8 +3,8 @@ import { searchSettingsTabs } from './SettingsRoot'
 import { searchInput, soleMatchId } from './settings-search'
 
 describe('Settings search jumps when one tab matches (PE-7)', () => {
-  it('opens Speech & Meetings for "calendar" without needing Enter (Calendar lives there)', () => {
-    expect(soleMatchId(searchSettingsTabs('calendar'))).toBe('audio')
+  it('opens Meetings for "calendar" without needing Enter (Calendar lives there)', () => {
+    expect(soleMatchId(searchSettingsTabs('calendar'))).toBe('meetings')
   })
 
   it('does not jump when several tabs match, or none', () => {
@@ -15,7 +15,7 @@ describe('Settings search jumps when one tab matches (PE-7)', () => {
   })
 
   it.each([
-    ['calendar', 'audio'],
+    ['calendar', 'meetings'],
     ['privacy', 'privacy']
   ])('keeps every typed character of "%s" while the tab changes', (word, tab) => {
     let opened: string | null = null
