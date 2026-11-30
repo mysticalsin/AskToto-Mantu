@@ -22,11 +22,16 @@ describe('parakeet hotword RAM gate', () => {
     expect(hasVocabularyNearMiss('Meeting with Mantue today', ['Mantu'])).toBe(true)
     expect(hasVocabularyNearMiss('Meeting with Mantu today', ['Mantu'])).toBe(false)
     expect(hasVocabularyNearMiss('hello there', ['Mantu'])).toBe(false)
-    expect(hasVocabularyNearMiss('say cccc please', ['kkkk'])).toBe(true)
+    expect(hasVocabularyNearMiss('say ccxccx please', ['kkxkkx'])).toBe(true)
+    expect(hasVocabularyNearMiss('see you at the cafe', ['Al'])).toBe(false)
+    expect(hasVocabularyNearMiss('the team met Joe', ['Joe'])).toBe(false)
+    expect(hasVocabularyNearMiss('see you and the team', ['Anna'])).toBe(false)
+    expect(hasVocabularyNearMiss('please make time', ['Mark'])).toBe(false)
   })
 
   it('accepts a beam rewrite only when a new vocabulary term appears and at most 5 words change', () => {
     expect(acceptHotwordRedecode('see Mantue', 'see Mantu please', ['Mantu'])).toBe('see Mantu please')
+    expect(acceptHotwordRedecode('see you at the cafe', 'see you Al the cafe', ['Al'])).toBe('see you at the cafe')
     const greedy = 'alpha Mantue beta'
     const rewritten = 'one two three four five six Mantu'
     expect(acceptHotwordRedecode(greedy, rewritten, ['Mantu'])).toBe(greedy)
@@ -35,6 +40,7 @@ describe('parakeet hotword RAM gate', () => {
 
   it('formats flat BPE hotword lines and unloads the secondary recognizer after idle', async () => {
     expect(buildHotwordsLines([' Mantu ', 'Marie\nDupont'])).toBe('Mantu -1\nMarie Dupont -1')
+    expect(buildHotwordsLines(['Al', 'Mantu'])).toBe('Mantu -1')
     const created: string[] = []
     const idle: { fn: (() => void) | null } = { fn: null }
     const recognizer = {
@@ -86,5 +92,16 @@ describe('parakeet hotword RAM gate', () => {
       })
     })
     expect(await boom.maybeRedecode('see Mantue', pcm, ['Mantu'])).toBe('see Mantue')
+    const shortCreate = vi.fn(() => ({
+      createStream: () => ({ acceptWaveform: () => {} }),
+      decodeAsync: async () => {},
+      getResult: () => ({ text: 'see you Al the cafe' })
+    }))
+    const shortName = createHotwordController({
+      ram: { totalmem: () => 16 * GIB, freemem: () => 6 * GIB },
+      createRecognizer: shortCreate
+    })
+    expect(await shortName.maybeRedecode('see you at the cafe', pcm, ['Al'])).toBe('see you at the cafe')
+    expect(shortCreate).not.toHaveBeenCalled()
   })
 })
