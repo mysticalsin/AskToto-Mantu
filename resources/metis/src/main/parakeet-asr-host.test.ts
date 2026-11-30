@@ -583,4 +583,71 @@ describe('parakeet-asr-host native boundary', () => {
     expect(text).not.toMatch(/\bfetch\(|net\.request|http\.request/)
     expect(hotwords).not.toMatch(/\bfetch\(|net\.request|http\.request/)
   })
+
+  it('skips decodeAsync and returns empty text when vadGate reports no speech on a live window', async () => {
+    const port = new FakePort()
+    const decodeSpy = vi.fn()
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        decodeSpy()
+      }
+      getResult() {
+        return { text: 'hallucination' }
+      }
+    }
+    const vadAnalyze = vi.fn(() => ({
+      hasSpeech: false,
+      samples: new Float32Array(0),
+      bypassed: false,
+      reason: 'no-speech' as const
+    }))
+    attachParakeetHost(port, {
+      loadSherpa: () => ({ OfflineRecognizer: Recognizer }),
+      vadGate: { analyze: vadAnalyze },
+      logError: vi.fn()
+    })
+    const pcm = new Float32Array(16_000 * 2).fill(0.02).buffer
+    port.emit('message', { data: { type: 'transcribe', id: 'vad-drop', files, pcm } })
+    await waitForCount(port, 1)
+    expect(vadAnalyze).toHaveBeenCalledTimes(1)
+    expect(decodeSpy).not.toHaveBeenCalled()
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'vad-drop', text: '' })
+  })
+
+  it('always bypasses Silero VAD for dictation priority and runs decodeAsync', async () => {
+    const port = new FakePort()
+    const decodeSpy = vi.fn()
+    class Recognizer {
+      createStream() {
+        return { acceptWaveform: () => {} }
+      }
+      async decodeAsync() {
+        decodeSpy()
+      }
+      getResult() {
+        return { text: 'ship it' }
+      }
+    }
+    const vadAnalyze = vi.fn((samples: Float32Array, opts?: { priority?: string }) =>
+      opts?.priority === 'dictation'
+        ? { hasSpeech: true, samples, bypassed: true, reason: 'dictation' as const }
+        : { hasSpeech: false, samples: new Float32Array(0), bypassed: false, reason: 'no-speech' as const }
+    )
+    attachParakeetHost(port, {
+      loadSherpa: () => ({ OfflineRecognizer: Recognizer }),
+      vadGate: { analyze: vadAnalyze },
+      logError: vi.fn()
+    })
+    const pcm = new Float32Array(16_000 * 2).fill(0.02).buffer
+    port.emit('message', {
+      data: { type: 'transcribe', id: 'dict-vad', files, pcm, priority: 'dictation' }
+    })
+    await waitForCount(port, 1)
+    expect(vadAnalyze).toHaveBeenCalledWith(expect.any(Float32Array), { priority: 'dictation' })
+    expect(decodeSpy).toHaveBeenCalledTimes(1)
+    expect(port.sent[0]).toEqual({ type: 'result', id: 'dict-vad', text: 'ship it' })
+  })
 })
