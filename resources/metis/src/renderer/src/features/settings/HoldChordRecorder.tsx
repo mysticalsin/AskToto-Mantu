@@ -72,7 +72,7 @@ export function HoldChordRecorder({
   disabled = false,
   onCommit,
   onRecordingChange,
-  label = 'Hold to talk',
+  label = 'Speech to text',
   idleHint = 'Hold the shortcut, speak, then let go.'
 }: {
   tokens: readonly VoiceChordToken[]
