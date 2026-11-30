@@ -279,7 +279,7 @@ describe('MQA-095 — provider auto-selection respects the org allowlist', () =>
 // check, so a `claude logout` in a terminal left them reading Connected/Active indefinitely. Opening
 // Settings verifies the real session instead of trusting "already connected".
 describe('MQA-062 — CLI Integration verifies the real session when the panel opens', () => {
-  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [noticeDismissed')
+  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const disconnectCli')
 
   it('probes through main, not by spawning a billed testCli from the renderer', () => {
     expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
@@ -316,13 +316,14 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
 describe('Connect your AI: Settings hosts the one shared card', () => {
   const cli = (): string => blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')
 
-  it('keeps the real-session check, the notice and the disconnect, and shows the one card', () => {
+  it('keeps the real-session check and the disconnect, and drops the duplicate CLI notice', () => {
     const body = cli()
     expect(body).toMatch(/<AiConnectCard/)
     expect(body).toMatch(/cliVerifySessions\(\)/)
     expect(body).toMatch(/lastClickedCli/)
     expect(body).toMatch(/AI from your CLI/)
     expect(body).not.toMatch(/title="CLI Integration"/)
+    expect(body).not.toMatch(/AskSourceNote|This uses your local CLI login|noticeDismissed/)
   })
 })
 
