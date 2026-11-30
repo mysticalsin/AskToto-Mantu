@@ -44,6 +44,7 @@ async function harness(
     transport?: boolean
     ids?: string[]
     captureActive?: () => boolean
+    localTicketDispatch?: (report: unknown, rawBody: string) => Promise<{ ok: boolean; ticketId: string }>
   } = {}
 ) {
   const userData = await mkdtemp(join(tmpdir(), 'feedback-ipc-'))
@@ -99,6 +100,7 @@ async function harness(
       return out.toString('utf8')
     },
     encryptionAvailable: () => true,
+    localTicketDispatch: overrides.localTicketDispatch as never,
     fetchImpl: fetchImpl as unknown as typeof fetch,
     now: () => now,
     newId: () => overrides.ids?.shift() ?? '22222222-2222-4222-8222-222222222222'
@@ -260,5 +262,28 @@ describe('feedback IPC', () => {
     expect(offer).toMatchObject({ offer: true, kind: 'crash' })
     expect(await h.call(FEEDBACK_IPC.crashAck)).toMatchObject({ ok: true })
     expect(await h.call(FEEDBACK_IPC.crashOffer)).toMatchObject({ offer: false })
+  })
+
+  it('uses email transport and dispatches a local ticket when not enrolled in Operator', async () => {
+    const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222' }))
+    const h = await harness({ enroll: 'unenrolled', transport: false, localTicketDispatch: dispatch })
+    const began = await h.call(FEEDBACK_IPC.begin)
+    expect(began).toMatchObject({ ok: true, availability: { transport: 'email' } })
+    const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
+    expect(sent).toEqual({ ok: true, status: 'sent' })
+    expect(dispatch).toHaveBeenCalledOnce()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect(h.audit).toHaveBeenCalledWith('feedback.send', expect.objectContaining({ queued: false }))
+  })
+
+  it('also dispatches local ticket receipt best-effort when enrolled in Operator', async () => {
+    const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222' }))
+    const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
+    const began = await h.call(FEEDBACK_IPC.begin)
+    expect(began).toMatchObject({ ok: true, availability: { transport: 'operator' } })
+    const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
+    expect(sent).toEqual({ ok: true, status: 'sent' })
+    expect(h.fetchImpl).toHaveBeenCalledOnce()
+    expect(dispatch).toHaveBeenCalledOnce()
   })
 })

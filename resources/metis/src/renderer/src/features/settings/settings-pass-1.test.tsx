@@ -221,6 +221,10 @@ describe('Settings left sidebar rail and focused sections', () => {
     expect(html).toContain('role="tablist"')
     expect(html).toContain('aria-orientation="vertical"')
     expect(html).toContain('w-[188px]')
+    expect(html).toContain('data-settings-report-issue="header"')
+    expect(html).toContain('data-settings-report-issue="sidebar"')
+    expect(html).toContain('Report issue')
+    expect(html).toContain('Report issue / idea')
     for (const id of [
       'personalize',
       'profile',

@@ -11,21 +11,8 @@ import { Shortcuts } from './Shortcuts'
 import { ProfileEditor } from './ProfileEditor'
 import { MicrosoftAccountSection } from './MicrosoftAccountSection'
 import {
-  AlignLeft,
-  Camera,
-  Eye,
-  FileSearch,
-  LogOut,
-  MessageSquare,
-  Power,
-  RotateCcw,
-  Settings2,
-  ShieldCheck,
-  Sparkles,
-  User,
-  Wand2,
-  X,
-  Search
+  AlignLeft, Camera, Eye, FileSearch, LogOut, MessageSquare, Power,
+  RotateCcw, Search, Settings2, ShieldCheck, Sparkles, User, Wand2, X
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
@@ -67,7 +54,12 @@ import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportin
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { CoachTab } from './CoachTab'
 import { AboutTab } from './AboutTab'
-import { subscribeReporterRequest } from '../feedback/ReporterForm'
+import {
+  SettingsReportHeaderButton,
+  SettingsReportModal,
+  SettingsReportSidebarFooter
+} from './SettingsReportModal'
+import { requestReporter, subscribeReporterRequest, type ReporterOpenKind } from '../feedback/ReporterForm'
 import { MeetingsTab } from './MeetingsTab'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
@@ -173,10 +165,20 @@ export function Settings({
   const replayHintId = useId()
   const opacityStatus = overlayOpacityStatus(settings.overlayOpacity)
   const [replayState, setReplayState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
+  const [quickReportKind, setQuickReportKind] = useState<ReporterOpenKind | null>(null)
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
   const jumpTo = (id: TabId): void => {
+    if (id === 'about') setQuickReportKind(null)
     setTab(id)
     setQuery('')
+  }
+  const openQuickReporter = (): void => {
+    if (tab === 'about') {
+      setQuickReportKind(null)
+      requestReporter('bug')
+      return
+    }
+    setQuickReportKind('bug')
   }
   const replayOnboarding = async (): Promise<void> => {
     if (replayState.busy || listening) return
@@ -210,7 +212,7 @@ export function Settings({
     if (initialTarget) setTab(initialTarget)
   }, [initialTarget])
   // A report request must land on About even when this sheet is already mounted on that tab.
-  useEffect(() => subscribeReporterRequest(() => setTab('about')), [])
+  useEffect(() => subscribeReporterRequest(() => { setQuickReportKind(null); setTab('about') }), [])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
@@ -232,7 +234,8 @@ export function Settings({
             Managed by your organization
           </span>
         )}
-        <div className="relative ml-auto w-[168px]">
+        <SettingsReportHeaderButton onClick={openQuickReporter} />
+        <div className="relative w-[168px]">
           <Search
             size={12}
             className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[color:var(--cl-muted-foreground)]"
@@ -328,9 +331,10 @@ export function Settings({
               )
             })}
           </nav>
+          <SettingsReportSidebarFooter onClick={openQuickReporter} />
         </aside>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Search results replace nothing: with no query the panel starts immediately at the top. */}
           {query.trim() !== '' && (
             <div className="flex shrink-0 flex-col gap-0.5 border-b border-[var(--cl-border)] px-3 py-1.5">
@@ -749,6 +753,9 @@ export function Settings({
               </div>
             </TabIconContext.Provider>
           </main>
+          {quickReportKind && tab !== 'about' ? (
+            <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
+          ) : null}
         </div>
       </div>
 
