@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -6,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Browser, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import type { MetisCommandState, TranscriptLine } from '@shared/ipc'
 import { readerRect, type Rect } from '@shared/right-edge-geometry'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
@@ -22,9 +24,11 @@ import {
   type RightEdgeReaderTone
 } from './RightEdgeReader'
 
-// M2-0202 S3 (spec v3 §6, §13 RE-L01 Reader rows, RE-L05): the Reader rendered at readerRect with the app's
-// compiled stylesheet (out/renderer/assets/index-*.css, written by `npm run build`, which CI runs before
-// `npm test`) in Chromium. A missing stylesheet fails the suite: these rows never run unstyled.
+// M2-0202 S3 (spec v3 §6, §13 RE-L01 Reader rows, RE-L05): the Reader rendered at readerRect with the
+// overlay's compiled stylesheets in Chromium. CI loads the styles-*.css and index-*.css linked from
+// out/renderer/index.html (`npm run build` runs before `npm test`). An unbuilt tree compiles styles.css
+// and the Reader sheet with the app Tailwind plugin. A built tree with no sheet still fails, and a
+// sheet with no ink token or no reader scroller fails: these rows never run unstyled.
 //
 // Each row passes:
 //   (c) nothing is clipped: no element hides overflow it has, nothing leaves the window sideways;
@@ -38,11 +42,78 @@ const REPO = resolve(__dirname, '../../../../..')
 const ASSETS = join(REPO, 'out', 'renderer', 'assets')
 const RENDERER_SRC = resolve(__dirname, '../..')
 
-function compiledAppCss(): string {
-  const files = existsSync(ASSETS) ? readdirSync(ASSETS).filter((name) => /^index-.*\.css$/.test(name)) : []
-  if (files.length === 0)
-    throw new Error(`no compiled index-*.css under ${ASSETS}: run \`npm run build\` before the layout tests`)
-  return files.map((name) => readFileSync(join(ASSETS, name), 'utf8')).join('\n')
+const OVERLAY_CSS_ENTRY = '\0right-edge-overlay-css'
+
+function readBuiltOverlayCss(repo = REPO): string {
+  const assets = join(repo, 'out', 'renderer', 'assets')
+  const htmlPath = join(repo, 'out', 'renderer', 'index.html')
+  const linked = existsSync(htmlPath)
+    ? [...readFileSync(htmlPath, 'utf8').matchAll(/href="\.\/assets\/([^"]+\.css)"/g)].map((match) => match[1])
+    : []
+  const overlay = linked.filter((name) => /^(?:styles|index)-.+\.css$/.test(name))
+  const indexOnly = existsSync(assets) ? readdirSync(assets).filter((name) => /^index-.*\.css$/.test(name)) : []
+  const files = overlay.length > 0 ? overlay : indexOnly
+  if (files.length === 0) return ''
+  return files.map((name) => readFileSync(join(assets, name), 'utf8')).join('\n')
+}
+
+/** Built sheets when `out/` has them. `'compile'` only when the tree was never built. */
+function overlayStylesheet(repo = REPO): 'compile' | string {
+  const built = readBuiltOverlayCss(repo)
+  if (built) return built
+  if (existsSync(join(repo, 'out', 'renderer'))) {
+    const assets = join(repo, 'out', 'renderer', 'assets')
+    throw new Error(`no compiled overlay css under ${assets}: run \`npm run build\` before the layout tests`)
+  }
+  return 'compile'
+}
+
+/** Same sheets the overlay build emits, compiled in memory when `out/` is absent. */
+async function compileOverlayCss(): Promise<string> {
+  const rendererRoot = resolve(RENDERER_SRC, '..')
+  const entry = [
+    `import ${JSON.stringify(resolve(RENDERER_SRC, 'styles.css'))}`,
+    `import ${JSON.stringify(resolve(__dirname, 'right-edge-reader.css'))}`
+  ].join('\n')
+  const output = (await build({
+    root: rendererRoot,
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [
+      tailwindcss(),
+      {
+        name: 'right-edge-overlay-css',
+        resolveId: (id) => (id === OVERLAY_CSS_ENTRY ? id : null),
+        load: (id) => (id === OVERLAY_CSS_ENTRY ? entry : null)
+      }
+    ],
+    build: {
+      write: false,
+      minify: false,
+      cssCodeSplit: false,
+      rollupOptions: {
+        input: OVERLAY_CSS_ENTRY,
+        output: { format: 'es', inlineDynamicImports: true }
+      }
+    }
+  })) as Rollup.RollupOutput | Rollup.RollupOutput[]
+  const built = (Array.isArray(output) ? output : [output]).flatMap((result) => result.output)
+  return built
+    .filter((file): file is Rollup.OutputAsset => file.type === 'asset' && file.fileName.endsWith('.css'))
+    .map((asset) => String(asset.source))
+    .join('\n')
+}
+
+async function compiledAppCss(): Promise<string> {
+  const planned = overlayStylesheet(REPO)
+  if (planned !== 'compile') return planned
+  const compiled = await compileOverlayCss()
+  const hasInk = /--color-ink\s*:/.test(compiled)
+  const hasScroller = /\.re-reader__scroll\s*\{[^}]*overflow/.test(compiled)
+  if (!hasInk || !hasScroller) {
+    throw new Error(`compiled overlay css is missing the ink token or the reader scroller under ${ASSETS}`)
+  }
+  return compiled
 }
 
 /** The work areas the Reader rows run at: the floor sizes, the macOS row and the smallest the right edge serves. */
@@ -360,6 +431,28 @@ function contrastFailures(texts: TextSample[]): string[] {
 }
 
 describe('right-edge Reader pure parts (M2-0202 S3)', () => {
+  it('loads linked stylesheets in order and rejects a built tree with no sheet', () => {
+    const root = mkdtempSync(join(tmpdir(), 're-css-'))
+    try {
+      const assets = join(root, 'out', 'renderer', 'assets')
+      mkdirSync(assets, { recursive: true })
+      writeFileSync(join(assets, 'styles-a.css'), '.styles{--color-ink:#fff}')
+      writeFileSync(join(assets, 'index-b.css'), '.index{color:red}')
+      const html = join(root, 'out', 'renderer', 'index.html')
+      writeFileSync(html, '<link href="./assets/styles-a.css"><link href="./assets/index-b.css">')
+      const css = readBuiltOverlayCss(root)
+      expect(css.indexOf('.styles')).toBeLessThan(css.indexOf('.index'))
+      expect(css).toMatch(/--color-ink\s*:/)
+      rmSync(html)
+      rmSync(assets, { recursive: true })
+      expect(() => overlayStylesheet(root)).toThrow(/no compiled overlay css/)
+      rmSync(join(root, 'out'), { recursive: true })
+      expect(overlayStylesheet(root)).toBe('compile')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('RE-L05: History, Review, Agenda and Brain are Reader kinds; Settings and the answer views are not', () => {
     expect(readerKindForView('history')).toBe('history')
     expect(readerKindForView('review')).toBe('review')
@@ -406,7 +499,7 @@ describe('right-edge Reader layout at readerRect on the compiled stylesheet (M2-
   let css = ''
 
   beforeAll(async () => {
-    css = compiledAppCss()
+    css = await compiledAppCss()
     const { chromium } = await import('playwright')
     browser = await chromium.launch({ headless: true })
     page = await browser.newPage()
@@ -416,9 +509,10 @@ describe('right-edge Reader layout at readerRect on the compiled stylesheet (M2-
     await browser?.close()
   })
 
-  it('the compiled stylesheet carries the Reader rules', () => {
+  it('the compiled stylesheet carries the Reader rules and the ink token', () => {
     expect(css).toMatch(/\.re-reader__scroll\s*\{[^}]*overflow/)
     expect(css).toMatch(/\[data-re-reader-scroll\]|\.re-reader__scroll/)
+    expect(css).toMatch(/--color-ink\s*:/)
   })
 
   for (const area of WORK_AREAS) {

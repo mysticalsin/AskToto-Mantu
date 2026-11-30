@@ -12,8 +12,10 @@ vi.mock('./logger', () => ({
   auditLog: vi.fn()
 }))
 
+import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { LiveMeetingStartedAtSchema, SaveMeetingSchema } from '@shared/ipc'
 import { redactSecrets } from '@shared/redact'
+import { systemSpeakerFeed } from '@shared/speaker-names'
 import { InputSessionAuthority } from './input-session-authority'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
 import {
@@ -22,7 +24,9 @@ import {
   type MeetingStartActivationFrame
 } from './meeting-start-activation-authority'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
-import { TranscriptSaveReceiptStore } from './transcript-save-receipts'
+import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
+import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint,
+  TranscriptSaveReceiptStore } from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
@@ -39,40 +43,25 @@ function ipcSource(name: string): ts.SourceFile {
 const meetingPhaseIpcSource = ipcSource('meeting-phase-ipc')
 const asrFeedIpcSource = ipcSource('asr-feed-ipc')
 
-function runSource(sourceText: string, globals: Record<string, unknown>): any {
+const VM_HOST = {
+  Map, Set, Date, Error, Number, Promise, Float32Array, Object, console, setTimeout, clearTimeout,
+  resolveFrenchLanguageHint, systemSpeakerFeed
+}
+function runInVm(sourceText: string, globals: Record<string, unknown>, expose: boolean): unknown {
+  const context = vm.createContext({ ...VM_HOST, ...globals })
   const compiled = ts.transpileModule(sourceText, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
   }).outputText
-  const context = vm.createContext({
-    Map,
-    Set,
-    Date,
-    Promise,
-    Float32Array,
-    Object,
-    console,
-    ...globals
-  })
   vm.runInContext(compiled, context, { timeout: 2_000 })
-  return context.result
+  return expose ? context : context.result
+}
+
+function runSource(sourceText: string, globals: Record<string, unknown>): any {
+  return runInVm(sourceText, globals, false)
 }
 
 function runSourceContext(sourceText: string, globals: Record<string, unknown>): vm.Context {
-  const compiled = ts.transpileModule(sourceText, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
-  }).outputText
-  const context = vm.createContext({
-    Map,
-    Set,
-    Date,
-    Promise,
-    Float32Array,
-    Object,
-    console,
-    ...globals
-  })
-  vm.runInContext(compiled, context, { timeout: 2_000 })
-  return context
+  return runInVm(sourceText, globals, true) as vm.Context
 }
 
 // activationFrameFromEvent moved out of index.ts with the G28 conversation wiring.
@@ -122,7 +111,18 @@ function actualIpcHandler(channel: string, globals: Record<string, unknown>): (.
   }
   expect(callback, `Actual IPC.${channel} handler was not found`).toBeDefined()
   if (!callback) return () => undefined
-  return runSource(`globalThis.result = (${callback.getText(owner)});`, globals)
+  return runSource(`${modulePrelude(owner)}globalThis.result = (${callback.getText(owner)});`, globals)
+}
+
+function modulePrelude(owner: ts.SourceFile): string {
+  if (owner !== asrFeedIpcSource) return ''
+  const text = owner.statements.filter((statement) => {
+    const modifiers = (statement as ts.FunctionDeclaration).modifiers
+    const exported = modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword)
+    const imported = ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)
+    return !imported && !exported
+  }).map((statement) => statement.getText(owner)).join('\n')
+  return text ? `${text}\n` : ''
 }
 
 function actualRendererGoneHarness(globals: Record<string, unknown>): {
@@ -532,7 +532,7 @@ function saveHandler(
     LiveMeetingStartedAtSchema,
     createHash,
     authSessionGeneration: () => 7,
-    transcriptSaveReceipts,
+    transcriptSaveReceipts, transcriptSaveFingerprint, transcriptAutoSaveAllowsWrite, retryWhileTranscriptPending,
     stripProvisionalLines: (lines: unknown) => lines,
     // The handler's one write step (create, or rewrite the meeting's existing file) is exercised in
     // save-identity.relaunch.test.ts; here it is the injected save so these tests keep asserting stage order.

@@ -503,6 +503,56 @@ describe('INV-23 decode outcomes stay inside the session, checked to bound 5', (
     expect(begins.length).toBeGreaterThanOrEqual(3)
     expect(host.busy.current).toBe(false)
   })
+
+  it('INV-23 a newer waiting window does not skip the in-flight placeholder', async () => {
+    vi.useFakeTimers()
+    const { host, begins, commits, pump } = liveHost('parakeet')
+    const lines: Array<{ speaker: string; text: string; t: number; provisional?: boolean }> = []
+    host.linesRef = { current: lines }
+    host.provisionalRef = { current: null as { t: number; speaker: string } | null }
+    host.setLines = (next: typeof lines) => {
+      host.linesRef.current = next
+    }
+    host.beginProvisional = (speaker: string) => {
+      begins.push(speaker)
+      const t = begins.length
+      host.provisionalRef.current = { t, speaker }
+      host.linesRef.current = [...host.linesRef.current, { speaker, text: '…', t, provisional: true }]
+    }
+    host.clearProvisional = () => {
+      const mark = host.provisionalRef.current
+      host.provisionalRef.current = null
+      if (!mark) return
+      host.linesRef.current = host.linesRef.current.filter((line) => !(line.provisional && line.t === mark.t))
+    }
+    let releaseSecond: (value: { text: string }) => void = () => {}
+    ;(globalThis as { window?: unknown }).window = {
+      toto: {
+        parakeetFeed: (audio: Float32Array) => {
+          if (audio[0] === 1) return new Promise(() => {})
+          if (audio[0] === 2)
+            return new Promise<{ text: string }>((resolve) => {
+              releaseSecond = resolve
+            })
+          return Promise.resolve({ text: String(audio[0]) })
+        }
+      }
+    }
+    pump.pushAudio('them', speech(1), false, 1)
+    pump.pushAudio('them', speech(2), false, 2)
+    pump.pushAudio('them', speech(3), false, 3)
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flush()
+    const placeholders = () => host.linesRef.current.filter((line) => line.provisional && line.text === '…')
+    expect(begins.length).toBeGreaterThanOrEqual(2)
+    expect(placeholders()).toHaveLength(1)
+    expect(host.busy.current).toBe(true)
+    releaseSecond({ text: '2' })
+    await flush()
+    expect(commits).toEqual(['2', '3'])
+    expect(placeholders().length).toBeLessThanOrEqual(1)
+    expect(host.busy.current).toBe(false)
+  })
 })
 
 describe('MQA-157 and MQA-012 through the decode pump', () => {

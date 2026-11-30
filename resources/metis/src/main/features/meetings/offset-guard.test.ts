@@ -234,8 +234,12 @@ describe('a valid speech frame ignores forged offset_ms', () => {
 })
 
 function sourceAt(path: string): string {
+  const root = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+    cwd: __dirname,
+    encoding: 'utf8'
+  }).trim()
   return execFileSync('git', ['show', `514c24b9:${path}`], {
-    cwd: '/agent/repos/Metis',
+    cwd: root,
     encoding: 'utf8'
   })
 }
