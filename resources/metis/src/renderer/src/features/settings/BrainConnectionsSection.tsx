@@ -9,6 +9,7 @@ import type { PublicSettings } from '@shared/ipc'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import { CustomMcpSection } from './CustomMcpSection'
+import { PipedreamConnectionCard } from './PipedreamConnectionCard'
 import { McpConnectionCard, activePillStyle, primaryBtnStyle } from './ProductConnections'
 
 const FAILED = 'Could not connect. Try again.'
@@ -258,11 +259,7 @@ export function CustomConnectionCard({
         Gives the coach whatever that server can search. HTTPS only. The token stays on this Mac.
       </p>
       {saved.map((row) => (
-        <div
-          key={row.id}
-          data-connection-id={row.id}
-          className="flex items-center justify-between gap-2 text-[11px]"
-        >
+        <div key={row.id} data-connection-id={row.id} className="flex items-center justify-between gap-2 text-[11px]">
           <span>
             {row.label} · {row.connected ? 'Connected' : 'Disconnected'} · {lastSyncLabel(row.lastSyncAt)}
           </span>
@@ -332,6 +329,9 @@ export function BrainConnectionsSection({
             endpointPlaceholder="http://localhost:4001/mcp"
             apiKeyHint="Bearer token from Polo Pre-Sales"
           />
+        </div>
+        <div data-connection-row="pipedream">
+          <PipedreamConnectionCard settings={settings} patch={patch} />
         </div>
         <OdooConnectionCard settings={settings} patch={patch} />
         <div data-connection-row="hubspot">

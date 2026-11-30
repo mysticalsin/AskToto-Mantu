@@ -12,7 +12,6 @@ vi.mock('react', async (original) =>
 const mcpTestConnection = vi.fn()
 const mcpSaveConnection = vi.fn()
 const mcpDisconnect = vi.fn()
-const openExternal = vi.fn()
 const mounted: Array<{ unmount(): void }> = []
 
 function makeSettings(overrides?: Partial<PublicSettings['mcpConnections'][number]>): PublicSettings {
@@ -38,13 +37,11 @@ beforeEach(() => {
   mcpTestConnection.mockReset()
   mcpSaveConnection.mockReset()
   mcpDisconnect.mockReset()
-  openExternal.mockReset()
   vi.stubGlobal('window', {
     toto: {
       mcpTestConnection,
       mcpSaveConnection,
-      mcpDisconnect,
-      openExternal
+      mcpDisconnect
     }
   })
 })
@@ -56,7 +53,7 @@ afterEach(() => {
 })
 
 describe('PipedreamConnectionCard', () => {
-  it('renders 14 curated app pills, toggles selection, filters by query, and validates custom slugs', () => {
+  it('renders 14 curated app pills, toggles selection, filters by query, and validates custom slugs', async () => {
     const card = mountComponent(PipedreamConnectionCard, { settings: makeSettings(), patch: vi.fn() })
     mounted.push(card)
 
@@ -66,6 +63,7 @@ describe('PipedreamConnectionCard', () => {
     const slack = card.one((el) => el.type === 'button' && el.props['data-pipedream-app'] === 'slack', 'slack pill')
     expect(slack.props['aria-pressed']).toBe(false)
     slack.props.onClick()
+    await card.settle()
 
     const slackSelected = card.one(
       (el) => el.type === 'button' && el.props['data-pipedream-app'] === 'slack',
@@ -78,22 +76,26 @@ describe('PipedreamConnectionCard', () => {
       'app filter input'
     )
     filterInput.props.onChange({ target: { value: 'crm' } })
+    await card.settle()
     const filtered = card
       .all()
       .filter((el) => el.type === 'button' && typeof el.props['data-pipedream-app'] === 'string')
     expect(filtered.map((el) => el.props['data-pipedream-app'])).toEqual(['hubspot', 'salesforce'])
 
-    const customInput = card.one(
-      (el) => el.type === 'input' && el.props['data-pipedream-custom-slug'] === 'true',
-      'custom slug input'
-    )
-    const addBtn = card.one((el) => el.type === 'button' && textOf(el) === 'Add', 'Add custom slug button')
-    customInput.props.onChange({ target: { value: '../bad' } })
-    addBtn.props.onClick()
+    card
+      .one((el) => el.type === 'input' && el.props['data-pipedream-custom-slug'] === 'true', 'custom slug input')
+      .props.onChange({ target: { value: '../bad' } })
+    await card.settle()
+    card.one((el) => el.type === 'button' && textOf(el) === 'Add', 'Add custom slug button').props.onClick()
+    await card.settle()
     expect(card.text()).toContain('lowercase letters')
 
-    customInput.props.onChange({ target: { value: 'Zendesk' } })
-    addBtn.props.onClick()
+    card
+      .one((el) => el.type === 'input' && el.props['data-pipedream-custom-slug'] === 'true', 'custom slug input')
+      .props.onChange({ target: { value: 'Zendesk' } })
+    await card.settle()
+    card.one((el) => el.type === 'button' && textOf(el) === 'Add', 'Add custom slug button').props.onClick()
+    await card.settle()
     expect(card.text()).toContain('Zendesk')
   })
 
@@ -113,10 +115,14 @@ describe('PipedreamConnectionCard', () => {
     mounted.push(card)
 
     card.one((el) => el.type === 'button' && el.props['data-pipedream-app'] === 'slack', 'slack').props.onClick()
+    await card.settle()
     card.one((el) => el.type === 'button' && el.props['data-pipedream-app'] === 'notion', 'notion').props.onClick()
+    await card.settle()
 
-    const keyInput = card.one((el) => el.type === 'input' && el.props.type === 'password', 'api key input')
-    keyInput.props.onChange({ target: { value: 'pd_secret_token_999' } })
+    card
+      .one((el) => el.type === 'input' && el.props.type === 'password', 'api key input')
+      .props.onChange({ target: { value: 'pd_secret_token_999' } })
+    await card.settle()
 
     card.one((el) => el.type === 'button' && textOf(el) === 'Test', 'Test button').props.onClick()
     await card.settle()
@@ -143,10 +149,13 @@ describe('PipedreamConnectionCard', () => {
     const afterKey = card.one((el) => el.type === 'input' && el.props.type === 'password', 'cleared key input')
     expect(afterKey.props.value).toBe('')
 
-    card
-      .one((el) => el.type === 'button' && textOf(el).includes('Authorize apps in Pipedream'), 'authorize button')
-      .props.onClick()
-    expect(openExternal).toHaveBeenCalledWith(PIPEDREAM_CONNECT_URL)
+    const authLink = card.one(
+      (el) => el.type === 'a' && textOf(el).includes('Authorize apps in Pipedream'),
+      'authorize link'
+    )
+    expect(authLink.props.href).toBe(PIPEDREAM_CONNECT_URL)
+    expect(authLink.props.target).toBe('_blank')
+    expect(authLink.props.rel).toBe('noopener noreferrer')
 
     const connectedCard = mountComponent(PipedreamConnectionCard, {
       settings: makeSettings({
@@ -172,11 +181,11 @@ describe('PipedreamConnectionCard', () => {
     mounted.push(card)
     card
       .one((el) => el.type === 'input' && el.props.type === 'password', 'api key input')
-      .props.onChange({
-        target: { value: token }
-      })
+      .props.onChange({ target: { value: token } })
+    await card.settle()
     card.one((el) => el.type === 'button' && textOf(el) === 'Test', 'Test button').props.onClick()
     await card.settle()
+    expect(card.text()).toContain('Auth failed for [redacted]')
     expect(card.text()).not.toContain(token)
   })
 
