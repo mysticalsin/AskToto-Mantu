@@ -98,17 +98,16 @@ describe('native windows follow the layering and capture matrix (R038)', () => {
     expect(ipc).toMatch(/contentProtection: !devEnv\('ASKTOTO_DISABLE_CP'\) && getSettings\(\)\.contentProtection/)
   })
 
-  it('the coach window is excluded from capture even when Hide from screen capture is off', () => {
+  it('the coach window follows Hide from screen capture in sync with the overlay', () => {
     const row = NATIVE_WINDOW_MATRIX.find((w) => w.id === 'coach')
     expect(row).toMatchObject({
       composited: true,
-      contentProtection: 'always',
+      contentProtection: 'follows-setting',
       appearsInCaptureWhenProtected: false,
-      appearsInCaptureWhenUnprotected: false
+      appearsInCaptureWhenUnprotected: true
     })
     const ipc = mod('ipc/coach-edge-ipc')
-    expect(ipc).toContain("const coachCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP')")
-    expect(ipc).not.toContain("coachCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP') && getSettings()")
+    expect(ipc).toContain('const coachCpOn = (): boolean => coachCaptureOn()')
   })
 
   it('the dictation capture HUD is protected unconditionally and takes the screen-saver level', () => {

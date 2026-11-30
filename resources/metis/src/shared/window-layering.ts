@@ -96,15 +96,15 @@ export const NATIVE_WINDOW_MATRIX: readonly NativeWindowPolicy[] = [
     appearsInCaptureWhenUnprotected: true
   },
   {
-    // Always excluded from capture, even when Hide from screen capture is off. The dev hatch is the QA exception.
+    // Follows Métis's Hide from screen capture setting so Coach mirrors Métis visibility. The dev hatch is the QA exception.
     id: 'coach',
     site: { module: 'windows/coach-window', variable: 'coachWin' },
     composited: true,
-    contentProtection: 'always',
+    contentProtection: 'follows-setting',
     alwaysOnTop: 'screen-saver',
     relativeLevel: 2,
     appearsInCaptureWhenProtected: false,
-    appearsInCaptureWhenUnprotected: false
+    appearsInCaptureWhenUnprotected: true
   },
   {
     // The standalone dictation and hold-to-talk indicator: transparent, click-through, never focusable, and also the

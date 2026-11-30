@@ -42,12 +42,12 @@ describe('window layering and capture matrix (R038)', () => {
     expect(windowPolicy('overlay').alwaysOnTop).toBe('screen-saver')
   })
 
-  it('the coach edge is its own right-edge window, and it stays out of capture when the setting is off', () => {
+  it('the coach edge is its own right-edge window and follows Hide from screen capture', () => {
     expect(UI_SURFACE_HOST['coach-edge']).toBe('coach')
     expect(windowPolicy('coach').alwaysOnTop).toBe('screen-saver')
-    expect(windowPolicy('coach').contentProtection).toBe('always')
+    expect(windowPolicy('coach').contentProtection).toBe('follows-setting')
     expect(windowPolicy('coach').appearsInCaptureWhenProtected).toBe(false)
-    expect(windowPolicy('coach').appearsInCaptureWhenUnprotected).toBe(false)
+    expect(windowPolicy('coach').appearsInCaptureWhenUnprotected).toBe(true)
     expect(windowPolicy('overlay').contentProtection).toBe('follows-setting')
   })
 

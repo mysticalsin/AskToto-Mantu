@@ -41,7 +41,10 @@ export function LiveCoachPanel({
   const modelOff = state.modelAttempted && !state.modelAvailable && !flags.noAi
   const copy = LIVE_COACH_COPY
   return (
-    <div data-live-coach-panel className="no-drag flex flex-col gap-3 rounded-[14px] px-4 py-3.5">
+    <div
+      data-live-coach-panel
+      className="no-drag flex flex-col gap-3 rounded-[12px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3.5 py-3"
+    >
       {cue && (
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
@@ -55,20 +58,23 @@ export function LiveCoachPanel({
             />
           </div>
           {state.arbiter.queue.length > 0 && (
-            <span data-coach-queue-count className="shrink-0 text-[11px] font-medium text-[color:var(--color-ink-2)]">
+            <span
+              data-coach-queue-count
+              className="shrink-0 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[color:var(--color-ink-2)]"
+            >
               +{state.arbiter.queue.length}
             </span>
           )}
         </div>
       )}
-      {listening && <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.idle}</p>}
+      {listening && <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{copy.idle}</p>}
       {canNudge && (
         <div className="flex items-center">
           <button
             type="button"
             data-coach-nudge-now
             onClick={onNudgeNow}
-            className="coach-nudge-btn no-drag cl-focus inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium"
+            className="coach-nudge-btn no-drag cl-focus inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium"
           >
             <Sparkles size={13} aria-hidden="true" />
             {copy.nudgeNow}
@@ -76,19 +82,19 @@ export function LiveCoachPanel({
         </div>
       )}
       {!cue && !question && followUps === 0 && !listening && (
-        <p className="text-[12px] text-[color:var(--color-ink-2)]">{copy.waiting}</p>
+        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{copy.waiting}</p>
       )}
       <CoachStatusLines state={state} aiReady={aiReady} />
       {question && (
-        <div className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium tracking-wide text-[color:var(--color-ink-2)]">
+        <div className="flex flex-col gap-1 rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-3 py-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
             {cue ? copy.thenAsk : copy.nextLabel}
           </span>
-          <p className="text-[15px] leading-snug text-[color:var(--color-ink)]">{question}</p>
+          <p className="text-[14px] font-medium leading-snug text-[color:var(--color-ink)]">{question}</p>
         </div>
       )}
       {followUps > 0 && (
-        <p className="text-[12px] text-[color:var(--color-ink-2)]">
+        <p className="text-[11px] text-[color:var(--color-ink-3)]">
           {followUps === 1 ? copy.followUpsOne : copy.followUps.replace('{n}', String(followUps))}
         </p>
       )}

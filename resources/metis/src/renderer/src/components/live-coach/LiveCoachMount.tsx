@@ -23,7 +23,7 @@ export interface LiveCoachMountProps {
 }
 
 const SMALL_BUTTON =
-  'no-drag cl-focus inline-flex shrink-0 items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[13px] font-medium text-[color:var(--color-ink)] hover:bg-white/15'
+  'no-drag cl-focus inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-3 py-1 text-[12px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-re-fill-10)]'
 
 /** Words and an icon for each state, so a paused coach is never just a colour. */
 const STATUS: Record<Exclude<CoachStatus, 'off'>, { icon: LucideIcon; text: string }> = {
@@ -55,8 +55,8 @@ function statusRow(status: Exclude<CoachStatus, 'off'>, coach: LiveCoachApi): JS
 
 function privacyRow(): JSX.Element {
   return (
-    <div className="flex items-center gap-2 px-1 text-[12px] text-[color:var(--color-ink-2)]">
-      <Lock size={13} aria-hidden="true" className="shrink-0" />
+    <div className="flex items-center gap-1.5 border-t border-[var(--color-hair-soft)] px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">
+      <Lock size={12} aria-hidden="true" className="shrink-0" />
       <span>{LIVE_COACH_COPY.lock}</span>
     </div>
   )

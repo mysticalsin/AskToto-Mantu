@@ -88,6 +88,14 @@ describe('the right-edge coach window', () => {
     expect(html).toContain('data-coach-open="true"')
     expect(html).toContain('data-live-coach-panel')
     expect(html).toContain(LIVE_COACH_COPY.idle)
+    expect(html).toContain('coach-edge__header')
+    expect(html).toContain('coach-edge__fold')
+    expect(html).toContain('data-coach-visibility="private"')
+    expect(html).toContain('Private')
+
+    const visibleHtml = draw(view({ contentProtection: false }), true)
+    expect(visibleHtml).toContain('data-coach-visibility="visible"')
+    expect(visibleHtml).toContain('Visible')
   })
 
   it('before a call it shows the brief button instead of an empty box', () => {

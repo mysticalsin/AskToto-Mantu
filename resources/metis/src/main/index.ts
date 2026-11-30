@@ -738,7 +738,7 @@ import { createExportService } from './features/export/export-service'
 import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
 import { registerHistoryIpc } from './ipc/history-ipc'
 import { registerSignedOutProfileIpc } from './ipc/signed-out-profile-ipc'
-import { revokeCoachSurface } from './ipc/coach-edge-ipc'
+import { revokeCoachSurface, setCoachOverlayVisible } from './ipc/coach-edge-ipc'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
 import { RecoveredDraftCount } from './recovered-draft-count'
@@ -3219,6 +3219,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   win.on('blur', () => commandControl.onWindowBlurred(win === self, parkRightEdgeReaderOnBlur))
   win.on('hide', () => {
     if (win === self) {
+      setCoachOverlayVisible(false)
       hardStopInputSession('window-hidden')
       revokePendingMeetingMicCaptureGrants('window-hidden')
     }
@@ -3227,6 +3228,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   const revalidateInputSessionAfterShow = (): void => {
     // A renderer must fetch a fresh context after becoming visible; no pre-hide lease can be revived.
     if (win === self) {
+      setCoachOverlayVisible(true)
       hardStopInputSession('cancelled')
       revokePendingMeetingMicCaptureGrants('cancelled')
     }
@@ -4042,6 +4044,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   } catch {
     /* headless */
   }
+  setCoachOverlayVisible(false)
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') notifyOverlayCursorHover(false, false, true)
   if (before.width !== park.width || before.height !== park.height || before.y !== park.y) {
     mainLog.info(
@@ -4148,6 +4151,7 @@ function restoreBarWidth(): void {
     next = { x, y, width: BAR_WIDTH, height: revealedHeight }
   }
   revealOverlaySurface(win, next, applyOverlaySurfaceChrome)
+  setCoachOverlayVisible(true)
 }
 
 function repairOverlayBoundsForReveal(): void {
@@ -4565,6 +4569,7 @@ function reveal(reason: RevealReason, options: { focus?: boolean } = {}): void {
   reveals.trace(reason, () => {
     revealController.reveal(reason, options)
   })
+  setCoachOverlayVisible(true)
   noteOverlay(reason === 'hotkey' ? 'hotkey' : 'toggle') // tray, relaunch, activate, notification: a show request
 }
 

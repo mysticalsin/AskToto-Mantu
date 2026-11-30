@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
+import { Eye, EyeOff, PanelRightClose } from 'lucide-react'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -444,19 +445,38 @@ export function CoachEdgeSurface({
           }}
         >
           <div className="coach-edge__surface live-coach-surface" ref={surfaceRef}>
-            <button
-              type="button"
-              data-coach-fold
-              aria-label="Fold"
-              className="no-drag focus-ring"
-              onClick={(event) => {
-                event.stopPropagation()
-                const dock = event.currentTarget.closest('[data-coach-dock]')
-                foldCoach(dock instanceof HTMLElement ? dock : document)
-              }}
-            >
-              Fold
-            </button>
+            <header className="coach-edge__header">
+              <span
+                className="coach-edge__visibility"
+                data-coach-visibility={view.contentProtection ? 'private' : 'visible'}
+              >
+                {view.contentProtection ? (
+                  <>
+                    <EyeOff size={12} aria-hidden="true" />
+                    <span>Private</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye size={12} aria-hidden="true" />
+                    <span>Visible</span>
+                  </>
+                )}
+              </span>
+              <button
+                type="button"
+                data-coach-fold
+                aria-label="Fold"
+                className="coach-edge__fold no-drag focus-ring"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  const dock = event.currentTarget.closest('[data-coach-dock]')
+                  foldCoach(dock instanceof HTMLElement ? dock : document)
+                }}
+              >
+                <PanelRightClose size={12} aria-hidden="true" />
+                <span>Fold</span>
+              </button>
+            </header>
             {waiting && (
               <p data-coach-waiting className="coach-edge__waiting">
                 {LIVE_COACH_COPY.edgeWaiting}

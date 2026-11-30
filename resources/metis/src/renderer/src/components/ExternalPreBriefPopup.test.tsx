@@ -26,11 +26,33 @@ const FULL_PAYLOAD: ExternalPreBriefPayload = {
 }
 
 describe('ExternalPreBriefPopup', () => {
-  it('renders nothing when payload is null', () => {
+  it('renders nothing when payload is null or overlayHidden is true', () => {
     const html = renderToStaticMarkup(
       <ExternalPreBriefPopup payload={null} onDismiss={vi.fn()} onOpenCoach={vi.fn()} />
     )
     expect(html).toBe('')
+    const hiddenHtml = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} overlayHidden />
+    )
+    expect(hiddenHtml).toBe('')
+  })
+
+  it('syncs stealth styling and visibility badge with contentProtection', () => {
+    const privateHtml = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} stealth />
+    )
+    expect(privateHtml).toContain('aw-hidden-rainbow')
+    expect(privateHtml).toContain('data-stealth="true"')
+    expect(privateHtml).toContain('data-prebrief-visibility="private"')
+    expect(privateHtml).toContain('Private view')
+
+    const visibleHtml = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} stealth={false} />
+    )
+    expect(visibleHtml).not.toContain('aw-hidden-rainbow')
+    expect(visibleHtml).toContain('data-stealth="false"')
+    expect(visibleHtml).toContain('data-prebrief-visibility="visible"')
+    expect(visibleHtml).toContain('Visible')
   })
 
   it('renders countdown pill, company badge, attendees, deals, last meeting, win, and action buttons', () => {
