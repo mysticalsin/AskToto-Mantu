@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierState } from '@shared/whisper-device-tier'
-import { selectHardwareSpeechProfile, SUPERWHISPER_S1_MINI_SPEC } from '@shared/speech-hardware-tier'
+import { selectHardwareSpeechProfile } from '@shared/speech-hardware-tier'
 import { TextButton } from '../../components/ui'
 
 const POLL_INTERVAL_MS = 600
@@ -168,8 +168,7 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
         if (!profile.s1MiniDefaultActive) return null
         return (
           <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Low-end speech profile active: max {profile.asrThreads} decode threads · {profile.whisperTier.spec.label} (
-            {SUPERWHISPER_S1_MINI_SPEC.id} tier pinned)
+            Low-end decode budget active: max {profile.asrThreads} threads · {profile.whisperTier.spec.label}
           </p>
         )
       })()}
