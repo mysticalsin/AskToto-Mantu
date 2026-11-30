@@ -138,6 +138,17 @@ export function resolveOperatorBaseUrl(
   return /^https:\/\//i.test(raw) ? raw : ''
 }
 
+/** Origin + path of an HTTPS Operator URL for display: userinfo, query and fragment never cross to the renderer. */
+export function operatorUrlForDisplay(url: string): string {
+  try {
+    const u = new URL(url)
+    if (u.protocol !== 'https:' || !u.hostname) return ''
+    return `${u.origin}${u.pathname}`.replace(/\/$/, '')
+  } catch {
+    return ''
+  }
+}
+
 /** True when a usable HTTPS Operator base resolves (Settings, env, or shipped DEFAULT). */
 export function operatorUrlConfigured(
   settings: { operatorUrl?: string } | null | undefined,

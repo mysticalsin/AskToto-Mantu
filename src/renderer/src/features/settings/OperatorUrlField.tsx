@@ -28,10 +28,13 @@ export function operatorUrlError(url: string): string | null {
 
 export function OperatorUrlField({
   value,
+  effectiveUrl,
   disabled,
   patch
 }: {
   value: string
+  /** The address main resolved (it sees METIS_OPERATOR_URL; the renderer has no process.env). */
+  effectiveUrl: string
   disabled: boolean
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
@@ -55,11 +58,20 @@ export function OperatorUrlField({
     if (!result.ok) setError(result.message)
   }
 
+  const usingDefault = value.trim() === ''
+
   return (
     <div className="flex flex-col gap-1 px-1 py-2">
-      <label htmlFor={inputId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-        Operator URL
-      </label>
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={inputId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+          Operator URL
+        </label>
+        {usingDefault && (
+          <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+            Built-in default in use
+          </span>
+        )}
+      </div>
       <input
         id={inputId}
         value={draft}
@@ -79,6 +91,9 @@ export function OperatorUrlField({
         }}
         className={`${ctl} w-full`}
       />
+      {usingDefault && effectiveUrl && (
+        <span className="text-[11px] text-[color:var(--cl-foreground)]">Active address: {effectiveUrl}</span>
+      )}
       {error && (
         <p id={errorId} role="alert" className="m-0 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
           {error}

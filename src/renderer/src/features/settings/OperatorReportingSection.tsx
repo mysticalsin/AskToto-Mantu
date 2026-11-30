@@ -127,6 +127,7 @@ export function OperatorReportingSection({
         <div className="mt-2">
           <OperatorUrlField
             value={settings.operatorUrl || ''}
+            effectiveUrl={settings.operatorEffectiveUrl || ''}
             disabled={settings.managedKeys.includes('operatorUrl')}
             patch={reportedPatch}
           />

@@ -5389,6 +5389,12 @@ function notifySettingsChanged(): void {
   if (win && !win.isDestroyed()) win.webContents.send(IPC.settingsChanged)
 }
 
+/** Re-enrolment restart (not a launch start): the boot callback starts the runtime only through bootWork. */
+function restartOperatorRuntime(): void {
+  startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
+  startOperatorOverlayPoll(() => getSettings())
+}
+
 function operatorRuntimeHooks() {
   return {
     onCrmRetry: (ids: string[]) => applyOperatorCrmRetries(ids),
@@ -9008,11 +9014,15 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // Capture admission remains closed unless both suspend and lock-screen invalidation are observed.
       installInputPowerLifecycleHooks()
       installScreenObservationSignals(powerMonitor, screen, screenObservation, mainLog) // lock/sleep/display drop captures
-      voiceActions?.start()
-      const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
+      const bootWork = createBootWork() // M2-0031: non-first-paint work starts after first show, under the pool cap
       bootWorkGate = bootWork
+      // Not deferred: helpers go 'pending' synchronously before IPC and the window; helper consumers await it (MF-100).
+      const updateReconciled = updater
+        .reconcileAfterUpdate(createReconcileDeps())
+        .catch((e) => mainLog.warn('[updater] reconcile failed', e))
+      bootWork.run('startVoiceActions', () => voiceActions?.start())
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
-      ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+      ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json')) // sync: only sets the path
       // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
       bootWork.run('startAvailableMemorySampler', () => {
@@ -9140,7 +9150,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* cosmetic only */
         }
       }
-      void pruneCrashLogs(app.getPath('userData')) // stale crash logs: keep the newest 5 (best-effort)
+      bootWork.run('pruneCrashLogs', () => pruneCrashLogs(app.getPath('userData'))) // keep newest 5 after first show
       // MQA-175: the JS-level handlers below cannot see every death. A native C++ exception — Chromium's
       // OSCrypt raising std::out_of_range on a sync-mangled encrypted file, the shape that killed six
       // consecutive launches of the shipped 1.5.4 Windows build — unwinds past V8 entirely, so nothing in
@@ -9356,28 +9366,20 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         )
       })
 
-      // runStep is defined above (ahead of the display-media/permission/asr-model registrations so they can
-      // use it too). From here: stand up the tray + global shortcuts BEFORE the window. If createWindow() ever
-      // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
-      // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
-      // taskbar is skipped.
-      // Eagerly refresh the Dust CLI session at launch (Tony: "always stay connected") rather than waiting
-      // for a request to 401 first. Reading the Dust CLI's keychain item from Métis — a different binary
-      // than the `dust`/keytar process that created it — does trigger a one-time macOS "allow access" prompt;
-      // on a real (signed or at least stable) install macOS remembers "Always Allow" for that app identity, so
-      // this costs one prompt ever, not one per restart. Only bothers if Dust was connected before; best-effort
-      // and fully silent on failure — the existing lazy on-401 refresh (refreshDustAuth above) still covers it
-      // if this doesn't run or doesn't succeed.
-      // Skip the eager refresh while the imported token is still fresh (<45 min of its ~1h life): the
-      // keychain read behind refreshDustCliSession can cost a macOS keychain password prompt on builds
-      // whose code identity churns (unsigned dev builds), and a fresh token has nothing to gain from it.
-      // The lazy on-401 refresh (refreshDustAuth above) still self-heals expiry invisibly either way.
-      // MQA-051/MQA-054: that freshness window is the ONLY thing this needs to be gated on. The keep-warm
-      // used to be darwin-only, back when the whole Dust CLI path was — but the prompt cost it was avoiding
-      // does not exist off macOS (dust-secret-store.ts: reading the current user's own credential never
-      // prompts on Windows/Linux) and dustcli.ts already routes the Windows `dust.cmd` shim. Gated to darwin
-      // it left Windows with no proactive re-mint at all, so the ~1h token lapsed and the hookless background
-      // paths (brain ingest, which passes no refreshDustAuth) dead-ended on a 401.
+      // Refresh the Dust CLI/OAuth session after first show (Tony: "always stay connected") rather than waiting
+      // for a request to 401 first. Reading the Dust CLI's keychain item from Métis (a different binary than the
+      // `dust`/keytar process that created it) can trigger a one-time macOS "allow access" prompt on signed
+      // builds, or repeat on unsigned dev builds whose code identity churns.
+      // Only runs if Dust was connected before and is silent on failure; the lazy on-401 refresh still covers it.
+      // Skip the eager refresh while the imported token is still fresh (<45 min of its ~1h life) so fresh tokens
+      // avoid unnecessary Keychain reads.
+      // MQA-051/MQA-054: that freshness window is the ONLY gate. The keep-warm used to be darwin-only, but the
+      // prompt cost it avoided does not exist off macOS (dust-secret-store.ts reads the user's own credential
+      // without prompting on Windows/Linux) and dustcli.ts routes the Windows `dust.cmd` shim. Keeping it
+      // cross-platform ensures background brain ingest (which passes no refreshDustAuth) never dead-ends on 401.
+      // Tray creation is already scheduled after first paint (M2-0422); this startup refresh now also waits
+      // behind bootWork until after the boot window shows (MF-100), so neither keystore reads nor Dust CLI
+      // probes compete with first frame paint.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
         if (!hasApiKey('dust')) return
@@ -9410,10 +9412,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
           })
       }
-      // Wrapped in runStep: refreshAndPersistDust does synchronous work (getSettings, hasApiKey) before its
-      // async refreshDustCliSession() call, so an unguarded throw here would abort createTray/registerShortcuts/
-      // createWindow below it — a startup Dust-refresh hiccup must never take down window creation.
-      runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
+      // Deferred behind bootWork (MF-100): hasApiKey/getSettings and Dust CLI refresh never block first show,
+      // and runStep isolates any startup hiccup from later boot jobs.
+      bootWork.run('refreshDustSession', () => runStep('refreshDustSession', () => refreshAndPersistDust('startup')))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // single-flight guard inside refreshDustCliSession makes this safe alongside the on-401 path.
@@ -9433,8 +9434,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         )
       )
 
-      // Catch the case where encryption was already on (managed-config or a previous run) with a stale
-      // plaintext graph sitting on disk since before the first settingsGet poll from the renderer.
+      // Catch encryption already on (managed-config or a previous run) with a stale plaintext graph on disk before the
+      // first settingsGet poll. Kept synchronous: a few existsSync calls (see purgeGraphIfEncryptedAndStale).
       runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
       // FITO-185-X: registerIpc also stays ahead of createWindow — handlers read win/tray lazily at
       // invocation time, and first paint must not race loadURL before settings/auth IPC exists.
@@ -9468,22 +9469,21 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // IPC must be live first so the renderer's getSettings() is not blocked waiting on preprocess.
       // Silent on macOS by construction: eligibility now requires the Screen Recording grant to ALREADY exist
       // (screenCaptureGranted above), so this reconcile can never be what raises the TCC prompt (MQA-209).
-      bootWork.run('refreshScreenPreprocess', () => runStep('refreshScreenPreprocess', refreshScreenPreprocess))
+      bootWork.run('refreshScreenPreprocess', () =>
+        updateReconciled.then(() => runStep('refreshScreenPreprocess', refreshScreenPreprocess))
+      )
       // Synchronous OneDrive fs work (mkdir + two writeFileSync on first run) that nothing needs before the first show:
       // saveMeeting/saveNote create the folder themselves on first use.
       bootWork.run('ensureMeetingsFolder', () =>
         runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
       )
-      runStep('initializeImportJobs', initializeImportJobs)
-      startOperatorEnrollment({
-        restartRuntime: () => {
-          startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-          startOperatorOverlayPoll(() => getSettings())
-        },
-        notifyChanged: notifySettingsChanged
+      bootWork.run('initializeImportJobs', () => runStep('initializeImportJobs', initializeImportJobs))
+      // Licence-service and enrolment deps are configured synchronously; only the runtime and its polls wait (MF-100).
+      startOperatorEnrollment({ restartRuntime: restartOperatorRuntime, notifyChanged: notifySettingsChanged })
+      bootWork.run('startOperatorRuntime', () => {
+        startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
+        startOperatorOverlayPoll(() => getSettings())
       })
-      startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-      startOperatorOverlayPoll(() => getSettings())
       // Import checkpoints are encrypted and main-owned. Resume after IPC registration so the hidden decoder
       // can safely report chunks as soon as it starts, without delaying first paint.
       const recoverImports = (): Promise<unknown> | undefined => {
@@ -9508,10 +9508,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         )
       }
       runStep('resumeScreenRepair', screenPerm.resumeScreenRepairOnBoot) // M2-0429: the boot half of a Repair
-      runStep('startMeetingNotifier', startMeetingNotifier)
-      // Reconcile first: a just-installed update holds native helpers back until they re-verify.
-      runStep('reconcileAfterUpdate', () => void updater.reconcileAfterUpdate(createReconcileDeps()))
-      runStep('initAutoUpdate', () => updater.initAutoUpdate(() => win, updateDeps))
+      bootWork.run('startMeetingNotifier', () => runStep('startMeetingNotifier', startMeetingNotifier))
+      bootWork.run('initAutoUpdate', () =>
+        runStep('initAutoUpdate', () => updater.initAutoUpdate(() => win, updateDeps))
+      )
       // Resume durable live/backfill work and reconcile OneDrive-synced meeting files after first paint.
       // Directory scans, rather than fs.watch, are deliberate: Files On-Demand and Windows sync do not
       // reliably emit every watcher event. A one-minute cadence keeps Intelligence current without
