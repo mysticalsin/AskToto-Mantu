@@ -236,20 +236,33 @@ export function IntelligenceTab({
           applyBrain(brainLineAfterReadFailure(), false)
         })
     }
+    const onVisible = (): void => {
+      if (typeof document !== 'undefined' && !document.hidden) tick()
+    }
     tick()
-    const id = window.setInterval(tick, 2000)
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      tick()
+    }, 2000)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
     return () => {
       alive = false
       window.clearInterval(id)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
   useEffect(() => {
     let alive = true
-    void window.toto.recallList().then((list) => {
-      if (alive) {
-        setMeetings(list)
-      }
-    })
+    void window.toto
+      .recallList()
+      .then((list) => {
+        if (alive) {
+          setMeetings(list)
+        }
+      })
+      .catch(() => {
+        if (alive) setMeetings([])
+      })
     return () => {
       alive = false
     }
@@ -508,15 +521,26 @@ export function OperatorMcpServersSection(): JSX.Element | null {
   useEffect(() => {
     let cancelled = false
     const refresh = (): void => {
-      void window.toto.operatorStatus().then((status) => {
-        if (!cancelled) setServers(status.mcpServers)
-      })
+      void window.toto
+        .operatorStatus()
+        .then((status) => {
+          if (!cancelled) setServers(status.mcpServers)
+        })
+        .catch(() => undefined)
+    }
+    const onVisible = (): void => {
+      if (typeof document !== 'undefined' && !document.hidden) refresh()
     }
     refresh()
-    const t = setInterval(refresh, 15_000)
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      refresh()
+    }, 15_000)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
     return () => {
       cancelled = true
       clearInterval(t)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
 

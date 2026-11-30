@@ -88,8 +88,7 @@ describe('IntelligenceTab & OperatorMcpServersSection hardening', () => {
 
       const view = mountComponent(IntelligenceTab, { settings: makeSettings(), patch: () => undefined })
       mounted.push(view)
-      await Promise.resolve()
-      await Promise.resolve()
+      for (let i = 0; i < 6; i++) await Promise.resolve()
 
       const searchingOrbs = view.all().filter((el) => el.type === AgentStatus && el.props.kind === 'searching')
       expect(searchingOrbs).toHaveLength(0)

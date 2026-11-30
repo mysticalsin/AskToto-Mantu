@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   runIntelligenceIndex: vi.fn(async () => ({ ran: true, queued: 1, recapped: 0 })),
   readBrainDashboard: vi.fn(async () => ({ dashboard: true })),
   loadBrainEntityDisplayNames: vi.fn(async () => ({ names: ['Ada'] })),
-  openIntelligenceWindow: vi.fn(() => ({ ok: true })),
+  openIntelligenceWindow: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
   requestBackfill: vi.fn(async () => ({ queued: 0, deferred: 0 })),
   computeAttention: vi.fn(async () => [] as unknown[]),
   listPreservedBrainIndexes: vi.fn(() => []),
