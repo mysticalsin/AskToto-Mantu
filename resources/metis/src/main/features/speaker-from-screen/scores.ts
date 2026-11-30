@@ -3,6 +3,7 @@
  * list icon. The bitmap never leaves this function.
  */
 import { isTeamsSpeakingPixel } from './color'
+import { acceptScreenLabel, foldScreenLabel, labelRingOn, paneSpeaking } from './fusion'
 import { listIconBox, tilesFromLabels, type OcrLine, type TileBox } from './tiles'
 
 export type PixelOrder = 'rgba' | 'bgra'
@@ -21,6 +22,8 @@ export interface NameScore {
 }
 
 export const SPEAKING_SCORE_ON = 0.45
+/** Label-ring and pane hits must clear bindClusters (0.55). Classic ring and icon ratios stay ratios. */
+export const FUSION_BIND_SCORE = 0.9
 export const SPEAKING_RING = 3
 const ICON_SCORE_ON = 0.5
 const RING = SPEAKING_RING
@@ -103,18 +106,59 @@ function iconScore(frame: ScoreFrame, line: OcrLine, tile: TileBox): number {
   return score >= ICON_SCORE_ON ? score : 0
 }
 
-/** One score per distinct label. 0 means the ring and the list icon are both off. */
+function interiorSaturated(frame: ScoreFrame, box: TileBox): boolean {
+  const inset = RING + 2
+  const innerW = box.w - inset * 2
+  const innerH = box.h - inset * 2
+  if (innerW < 4 || innerH < 4) return false
+  const interior = ratioIn(frame, { ...box, x: box.x + inset, y: box.y + inset, w: innerW, h: innerH }, false)
+  return interior.n >= 4 && interior.hit / interior.n > 0.25
+}
+
+function usableLines(lines: readonly OcrLine[] | undefined): OcrLine[] {
+  if (!Array.isArray(lines)) return []
+  return lines.filter((line) => Boolean(line) && typeof line.text === 'string')
+}
+
+/** One score per person. 0 means the ring and the list icon are both off. */
 export function scoreSpeakingTiles(frame: ScoreFrame): NameScore[] {
   if (!(frame.width > 0 && frame.height > 0)) return []
   if (frame.data.length < frame.width * frame.height * 4) return []
-  const tiles = tilesFromLabels(frame.lines, frame.width, frame.height)
-  const byName = new Map<string, number>()
-  for (const tile of tiles) {
-    const line = frame.lines.find((item) => item.text.trim() === tile.name)
-    const icon = line ? iconScore(frame, line, tile) : 0
-    const score = Math.max(ringScore(frame, tile), icon)
-    const prior = byName.get(tile.name)
-    if (prior === undefined || score > prior) byName.set(tile.name, score)
+  const lines = usableLines(frame.lines)
+  const tiles = tilesFromLabels(lines, frame.width, frame.height)
+  const byKey = new Map<string, NameScore>()
+  for (const line of lines) {
+    const name = acceptScreenLabel(line.text)
+    if (!name) continue
+    const tile = tiles.find((item) => item.name === line.text.trim())
+    if (!tile) continue
+    const saturated = interiorSaturated(frame, tile)
+    const classic = saturated ? 0 : ringScore(frame, tile)
+    const nearby = !saturated && labelRingOn(frame, line) ? FUSION_BIND_SCORE : 0
+    const pane = paneSpeaking(frame, line)
+    // A red mic owns this row. A ring on a different line of the same person still counts.
+    const large = pane === 'muted' ? 0 : iconScore(frame, line, tile)
+    const cluster = pane === 'on' ? FUSION_BIND_SCORE : 0
+    const fromRing = pane === 'muted' ? nearby : Math.max(classic, nearby)
+    const score = Math.max(fromRing, large, cluster)
+    const key = foldScreenLabel(name)
+    const prior = byKey.get(key)
+    if (!prior) byKey.set(key, { name, score })
+    else if (score > prior.score) {
+      prior.name = name
+      prior.score = score
+    }
   }
-  return [...byName.entries()].map(([name, score]) => ({ name, score })).slice(0, 16)
+  const out: NameScore[] = []
+  const emitted = new Set<string>()
+  for (const tile of tiles) {
+    const key = foldScreenLabel(tile.name)
+    if (emitted.has(key)) continue
+    const row = byKey.get(key)
+    if (!row) continue
+    emitted.add(key)
+    out.push(row)
+    if (out.length >= 16) break
+  }
+  return out
 }
