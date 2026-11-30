@@ -255,7 +255,20 @@ describe('asr bench scoring', () => {
       return row
     })
     const clusterer = createSpeakerClusterer()
-    expect(clusterLabels(wide)).toEqual(wide.map((row) => clusterer.assign(row).label))
+    const labels = clusterLabels(wide)
+    expect(labels).toEqual(wide.map((row) => clusterer.assign(row).label))
+    expect(labels.slice(0, 8)).toEqual([
+      'Speaker 1',
+      'Speaker 2',
+      'Speaker 3',
+      'Speaker 4',
+      'Speaker 5',
+      'Speaker 6',
+      'Speaker 7',
+      'Speaker 8'
+    ])
+    expect(labels[8]).toBe('Unknown speaker')
+    expect(clusterer.size()).toBe(8)
   })
 
   it('calls the product decoder pieces and keeps fixtures synthetic', () => {
