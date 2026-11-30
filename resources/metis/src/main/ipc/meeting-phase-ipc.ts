@@ -25,6 +25,7 @@ export interface MeetingPhaseIpcDependencies {
   setTrayRecording(on: boolean): void
   setRecordingPowerSaveBlock(on: boolean): void
   onMeetingStart(): void
+  onMeetingStop?: () => void | Promise<unknown>
   releaseParakeet(): Promise<void>
   releaseSpeakerEmbedding(): Promise<unknown>
   /** Vocabulary rebuild and speaker-host warmup after an accepted Listen start. */
@@ -46,6 +47,7 @@ export function registerMeetingPhaseIpc(deps: MeetingPhaseIpcDependencies): void
     setTrayRecording,
     setRecordingPowerSaveBlock,
     onMeetingStart,
+    onMeetingStop,
     releaseParakeet,
     releaseSpeakerEmbedding,
     warmListenPath,
@@ -61,6 +63,8 @@ export function registerMeetingPhaseIpc(deps: MeetingPhaseIpcDependencies): void
       setTrayRecording,
       setRecordingPowerSaveBlock,
       onMeetingStart,
+      // typeof: a source harness evals this object without declaring the optional hook.
+      onMeetingStop: typeof onMeetingStop === 'function' ? onMeetingStop : undefined,
       releaseParakeet,
       releaseSpeakerEmbedding,
       ...(typeof noteListeningStopped === 'function' ? { noteListeningStopped } : {})

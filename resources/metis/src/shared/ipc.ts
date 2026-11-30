@@ -23,6 +23,7 @@ import { EntityKindSchema } from './brain'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
 import { OPERATOR_TIERS } from './operator-entitlements'
 import { OPERATOR_REPORTING_SETTINGS_DEFAULTS, OperatorReportingSettingsShape } from './operator-reporting-settings'
+import { TEAMS_PRESENCE_DEFAULTS, teamsPresenceSettingsShape } from './teams-presence-contract'
 import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-composition'
 import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
@@ -911,7 +912,6 @@ const BundledLocalModelIdSchema = z.preprocess(
  * before Cloudflare can answer, so an unconfigured install never places that request.
  */
 export const METIS_WORKER_URL = ''
-
 export const BaseSettingsSchema = z.object({
   // Default provider: Cloudflare (Tony, 2026-08-21), replacing NVIDIA NIM (2026-08-14). One endpoint the
   // operator deploys reaches Workers AI, OpenAI, Anthropic and Google on a single account credential, so
@@ -1039,6 +1039,7 @@ export const BaseSettingsSchema = z.object({
   meetingAutoRecord: z.boolean().default(false),
   teamsChatNotice: z.boolean().default(true), // on unless the user turns it off
   teamsChatNoticeSetByUser: z.boolean().default(false), // stored choice marker; the Settings toggle sets it with teamsChatNotice
+  ...teamsPresenceSettingsShape,
   keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
@@ -1364,7 +1365,6 @@ export const BaseSettingsSchema = z.object({
   /** Main-owned Screen Recording history (M2-0429); see shared/screen-permission.ts. */
   permissionState: PermissionStateSchema.default(DEFAULT_PERMISSION_STATE)
 })
-
 export const SettingsSchema = BaseSettingsSchema.refine(
   (s) => s.provider !== 'custom' || /^https:\/\//i.test(s.customBaseUrl),
   {
@@ -1509,7 +1509,6 @@ export type SettingsPatch = Partial<
 // userData/managed-config.json with {"providerModelsSpotlightRef":{"dust":"NEW_ID"}}.
 export const DUST_BASE_AGENT_ID = 'vJxYHvTRBT' // Dust agent "Métis" — default base agent (user-changeable in Settings → AI → Dust); also drafts meeting follow-ups (no separate follow-up agent)
 export const DUST_SPOTLIGHT_REF_AGENT_ID = 'GOr913Zr5V' // Dust agent "Spotlight Ref"
-
 export const DEFAULT_SETTINGS: Settings = {
   provider: 'cloudflare', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
   providerPriority: 'api',
@@ -1555,6 +1554,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingAutoRecord: false,
   teamsChatNotice: true,
   teamsChatNoticeSetByUser: false,
+  ...TEAMS_PRESENCE_DEFAULTS,
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,

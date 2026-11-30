@@ -22,6 +22,7 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | --- | --- | --- | --- |
 | Microsoft sign-in (SSO) | `login.microsoftonline.com` | Sign-in, token refresh | Only with Azure SSO configured |
 | Outlook calendar, mail drafts, Teams transcripts | `graph.microsoft.com` | Agenda open, notifier poll, draft, import | Sign out of Microsoft |
+| Presence | `teamsPresenceUrl`, empty by default; thread id, join link, request id | Listen start (join) and Listen stop, quit, and sign-out (leave) | Empty URL turns off |
 | Dust (workspace AI) | `dust.tt`, `eu.dust.tt`, `signin.dust.tt` | Provider = Dust | Remove Dust from `allowedProviders` |
 | Dust device sign-in | `api.workos.com` | Dust automatic sign-in | Same |
 | Anthropic | `api.anthropic.com` | Provider = Anthropic | `allowedProviders` |

@@ -228,6 +228,9 @@ export type AuditEvent =
   | 'teams.notice.posted'
   // Teams call roster handed to the desktop: a count only, never a display name.
   | 'teams.presence.roster'
+  | 'teams.presence.requested'
+  | 'teams.presence.fallback'
+  | 'teams.presence.leave_requested'
   | 'auth.refresh_failed'
   | 'auth.session_unreadable'
   | 'auth.denied'
@@ -618,6 +621,37 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
 export function auditTeamsRoster(count: number): void {
   if (!Number.isSafeInteger(count) || count < 0) return
   auditLog('teams.presence.roster', { count })
+}
+
+/** Presence audit. Values are closed enums only: state, reason, or an empty leave record. */
+export function auditTeamsPresence(
+  event: 'teams.presence.requested' | 'teams.presence.fallback' | 'teams.presence.leave_requested',
+  detail: { readonly state?: string; readonly reason?: string }
+): void {
+  if (event === 'teams.presence.requested') {
+    if (detail.state === 'announced' || detail.state === 'joining' || detail.state === 'already') {
+      auditLog('teams.presence.requested', { state: detail.state })
+    }
+    return
+  }
+  if (event === 'teams.presence.fallback') {
+    if (
+      detail.reason === 'disabled' ||
+      detail.reason === 'unavailable' ||
+      detail.reason === 'not_member' ||
+      detail.reason === 'tenant' ||
+      detail.reason === 'scope' ||
+      detail.reason === 'busy' ||
+      detail.reason === 'rate_limited' ||
+      detail.reason === 'timeout' ||
+      detail.reason === 'network' ||
+      detail.reason === 'no_token'
+    ) {
+      auditLog('teams.presence.fallback', { reason: detail.reason })
+    }
+    return
+  }
+  auditLog('teams.presence.leave_requested', {})
 }
 
 /** Test seam: the current chain tip, so a behavioral test can prove continuity without parsing files. */

@@ -224,6 +224,18 @@ export function CalendarTab({
           disabled={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
         />
+        <ToggleRow
+          label="Join the call as Métis"
+          on={settings.teamsNoticePresence === true}
+          onChange={(v) => void patch({ teamsNoticePresence: v })}
+          disabled={
+            settings.teamsChatNotice !== true ||
+            settings.teamsPresenceUrl === '' ||
+            settings.managedKeys.includes('teamsNoticePresence')
+          }
+          managedChip={settings.managedKeys.includes('teamsNoticePresence')}
+          icon={Calendar}
+        />
       </Section>
 
       {/* Microsoft / Outlook */}

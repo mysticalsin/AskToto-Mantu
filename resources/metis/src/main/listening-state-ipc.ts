@@ -13,6 +13,8 @@ interface ListeningStateDependencies<Event> {
   setTrayRecording(on: boolean): void
   setRecordingPowerSaveBlock(on: boolean): void
   onMeetingStart(): void
+  /** Fire-and-forget. A slow or failing leave must not delay Listen stop. */
+  onMeetingStop?: () => void | Promise<unknown>
   /** Content-free Start diagnostics (stage, outcome, reason code). Defaults to the audit-log recorder. */
   startAudit?: MeetingStartAudit
   releaseParakeet(): Promise<void>
@@ -81,6 +83,14 @@ export function createListeningStateHandler<Event>(
       startAudit('transition', 'accepted')
       dependencies.onMeetingStart()
       return true
+    }
+    try {
+      const leaving = dependencies.onMeetingStop?.()
+      if (leaving && typeof (leaving as Promise<unknown>).then === 'function') {
+        void (leaving as Promise<unknown>).catch(() => undefined)
+      }
+    } catch {
+      // Leaving the call is best-effort and must not block Listen stop.
     }
     if (typeof dependencies.noteListeningStopped === 'function') {
       try {

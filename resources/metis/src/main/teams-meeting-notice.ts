@@ -34,7 +34,8 @@ export { TEAMS_NOTICE_TEXT }
 
 const GRAPH = 'https://graph.microsoft.com/v1.0'
 /** The scope sign-in already grants. A null result means no calendar read and no banner. */
-const CALENDAR_SCOPES = ['Calendars.Read']
+export const TEAMS_NOTICE_SCOPES = ['Calendars.Read']
+const CALENDAR_SCOPES = TEAMS_NOTICE_SCOPES
 /** Requested after one thread id is known. Never bundled with the calendar scopes. */
 const POST_SCOPES = ['ChatMessage.Send']
 /** Short join links only. Requested alone when the URL has no thread id. */
@@ -80,7 +81,8 @@ function teamsNoticeTextFallback(status: number): boolean {
 // A Listen up to 10 minutes before the invite's start still belongs to that meeting.
 const EARLY_START_MS = 10 * 60_000
 // The house bound for one outbound Graph exchange (see graph-transcript.ts's CHAIN_TIMEOUT_MS).
-const CHAIN_TIMEOUT_MS = 15_000
+export const TEAMS_NOTICE_BOUND_MS = 15_000
+const CHAIN_TIMEOUT_MS = TEAMS_NOTICE_BOUND_MS
 
 export type TeamsNoticeOutcome =
   | 'posted'
@@ -162,16 +164,18 @@ const defaultDeps: TeamsNoticeDeps = {
   },
   fetch: (input, init) => fetch(input, init),
   log: (message) => mainLog.info(message),
-  notify: (line) => {
-    // Static BrowserWindow: a dynamic import() throws under the bytecode build.
-    try {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue
-        win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
-      }
-    } catch {
-      // A display failure never changes the outcome.
+  notify: showTeamsNoticeLine
+}
+
+/** One overlay line. Static BrowserWindow, because the bytecode build rejects a dynamic import. */
+export function showTeamsNoticeLine(line: string): void {
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
     }
+  } catch {
+    // A display failure never changes the outcome.
   }
 }
 
@@ -202,7 +206,7 @@ function threadHash(threadId: string): string {
 
 function toldDirectory(deps: TeamsNoticeDeps): string {
   if (deps.toldDir) return deps.toldDir
-  // require, not import(): bytecode-safe. Callers that pass toldDir never read userData.
+  // require, not a dynamic import: bytecode-safe. Callers that pass toldDir never read userData.
   const { app } = require('electron') as typeof import('electron')
   return app.getPath('userData')
 }
@@ -225,6 +229,27 @@ function memoryFresh(id: string, now: number): boolean {
     return false
   }
   return true
+}
+
+/** Whether this meeting chat was already told in this app run. The key is the hash, never the raw id. */
+export function teamsChatWasTold(threadId: string, now = Date.now()): boolean {
+  return threadId !== '' && memoryFresh(threadHash(threadId), now)
+}
+
+/** A fresh row in the 7-day file. Does not read or write the in-memory set. */
+export async function teamsChatRecorded(
+  threadId: string,
+  deps: TeamsNoticeDeps,
+  now = Date.now()
+): Promise<boolean> {
+  if (threadId === '') return false
+  try {
+    const loaded = await loadTold(toldDirectory(deps), now)
+    if (loaded.blocked) return false
+    return loaded.rows.some((row) => row.id === threadHash(threadId))
+  } catch {
+    return false
+  }
 }
 
 function compareTold(a: ToldRow, b: ToldRow): number {
@@ -327,11 +352,11 @@ async function threadFromJoin(
   return typeof threadId === 'string' && threadId ? { threadId } : 'no-chat'
 }
 
-async function findThreadId(
+export async function findThreadId(
   deps: TeamsNoticeDeps,
   token: string,
   signal: AbortSignal
-): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string }> {
+): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
   const now = deps.now()
   // Wide enough for a long meeting that began hours ago, small enough to stay inside one page of results.
   const start = new Date(now - 8 * 60 * 60_000).toISOString()
@@ -339,21 +364,19 @@ async function findThreadId(
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
     '&$select=start,end,isCancelled,onlineMeeting&$top=50'
-  let joinUrl: string | null
-  try {
-    const res = await deps.fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
-      signal
-    })
-    if (!res.ok) return 'no-teams-meeting'
-    const data = (await res.json()) as { value?: CalendarEventLite[] }
-    joinUrl = currentTeamsJoinUrl(data.value || [], now)
-  } catch {
-    return 'no-teams-meeting'
-  }
+  // A transport failure throws so the presence caller can post the card. The notice path catches it.
+  const res = await deps.fetch(url, {
+    headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+    signal
+  })
+  if (!res.ok) return 'no-teams-meeting'
+  const data = (await res.json()) as { value?: CalendarEventLite[] }
+  const joinUrl = currentTeamsJoinUrl(data.value || [], now)
   if (!joinUrl) return 'no-teams-meeting'
   try {
-    return await threadFromJoin(deps, joinUrl, signal)
+    const found = await threadFromJoin(deps, joinUrl, signal)
+    if (typeof found === 'string') return found
+    return { threadId: found.threadId, joinWebUrl: joinUrl }
   } catch {
     return 'no-chat'
   }
@@ -388,7 +411,11 @@ async function resolveMeeting(
   }
   const token = await deps.getToken(CALENDAR_SCOPES)
   if (!token) return 'no-teams-meeting'
-  return findThreadId(deps, token, signal)
+  try {
+    return await findThreadId(deps, token, signal)
+  } catch {
+    return 'no-teams-meeting'
+  }
 }
 
 async function postChatMessage(

@@ -387,6 +387,7 @@ let revalidationTimer: ReturnType<typeof setInterval> | null = null
 let revalidationKick: ReturnType<typeof setTimeout> | null = null
 let releaseRevalidationQuit: (() => void) | null = null
 let sessionClearedHandler: (() => void) | null = null
+let beforeSessionClear: (() => Promise<void>) | null = null, sessionClearing = false
 
 /**
  * Register main's teardown for "the session is gone" (index.ts's revokePrivilegedSurface). auth.ts must
@@ -397,29 +398,34 @@ export function setSessionClearedHandler(fn: () => void): void {
   sessionClearedHandler = fn
 }
 
-/** Drop the current session from memory AND disk (mirrors the stale-domain / sign-out clear path). */
-function clearSession(): void {
-  invalidateSpeechAuthLease()
-  speechAuthSessionEpoch += 1
-  session = null
-  try {
-    if (existsSync(sessionPath())) rmSync(sessionPath())
-  } catch {
-    /* best-effort */
+/** Runs to completion before the session and the MSAL cache drop. No hook keeps a synchronous wipe. */
+export function setBeforeSessionClear(fn: (() => Promise<void>) | null): void { beforeSessionClear = fn }
+
+function clearSession(): boolean {
+  if (sessionClearing) return false
+  const leave = beforeSessionClear
+  const owner = session
+  let drop!: (armed: boolean) => void
+  if (leave) {
+    sessionClearing = true
+    let pending = Promise.resolve()
+    try { pending = Promise.resolve(leave()) } catch { pending = Promise.resolve() }
+    void pending.catch(() => undefined).finally(() => drop(true))
   }
-  // Drop the Graph token cache alongside the identity, so sign-out/expiry also revokes calendar access.
-  try {
-    if (existsSync(msalCachePath())) rmSync(msalCachePath())
-  } catch {
-    /* best-effort */
+  drop = (armed: boolean): void => {
+    sessionClearing = false
+    if (armed && session !== owner && session) return
+    invalidateSpeechAuthLease()
+    speechAuthSessionEpoch += 1
+    session = null
+    try { if (existsSync(sessionPath())) rmSync(sessionPath()) } catch { /* best-effort */ }
+    try { if (existsSync(msalCachePath())) rmSync(msalCachePath()) } catch { /* best-effort */ }
+    try { sessionClearedHandler?.() } catch (e) {
+      mainLog.warn('[auth] session teardown failed:', e instanceof Error ? e.message : String(e))
+    }
   }
-  // Last, and never fatal: a half-cleared session (identity gone from memory but still on disk because a
-  // window refused to close) would be strictly worse than a surface that outlived it.
-  try {
-    sessionClearedHandler?.()
-  } catch (e) {
-    mainLog.warn('[auth] session teardown failed:', e instanceof Error ? e.message : String(e))
-  }
+  if (!leave) drop(false)
+  return true
 }
 
 /**
@@ -470,8 +476,7 @@ async function revalidateSession(): Promise<void> {
   const ownerProfile = app.getPath('userData')
   const reason = expiryReasonAt(session, readConfig(), Date.now())
   if (reason) {
-    clearSession()
-    auditLog('auth.expired', { reason })
+    if (clearSession()) auditLog('auth.expired', { reason })
     return
   }
   const result = await probeRefreshToken()
@@ -479,8 +484,7 @@ async function revalidateSession(): Promise<void> {
   // rejection must not clear the replacement session, its cache or its privileged surfaces.
   if (session !== owner || speechAuthSessionEpoch !== ownerEpoch || app.getPath('userData') !== ownerProfile) return
   if (result === 'revoked') {
-    clearSession()
-    auditLog('auth.refresh_failed', {})
+    if (clearSession()) auditLog('auth.refresh_failed', {})
   }
 }
 
@@ -579,18 +583,16 @@ function loadSession(): void {
   // forcing fresh interactive sign-in. (Config re-validation, domain and tenant, needs cfg and runs in
   // authStatus and the sweep.)
   if (session && expiryReasonAt(session, null, Date.now(), MAX_SESSION_AGE_MS) === 'max_age') {
-    clearSession()
-    auditLog('auth.expired', { reason: 'max_age' })
+    if (clearSession()) auditLog('auth.expired', { reason: 'max_age' })
   }
 }
 
-function saveSession(s: Session): void {
-  // Replacing an authenticated session is also an owner boundary. Tear down any meeting or
-  // interactive microphone capture bound to the previous session before advancing its generation.
+async function saveSession(s: Session): Promise<void> {
+  // Leave, then tear down capture bound to the previous session, before the new one is stored.
   if (session) {
-    try {
-      sessionClearedHandler?.()
-    } catch (e) {
+    const leave = beforeSessionClear
+    if (leave) try { await leave() } catch { /* replacement still proceeds */ }
+    try { sessionClearedHandler?.() } catch (e) {
       mainLog.warn('[auth] prior-session teardown failed:', e instanceof Error ? e.message : String(e))
     }
   }
@@ -632,8 +634,7 @@ export function authStatus(): AuthStatus {
   if (session) {
     const reason = expiryReasonAt(session, cfg, Date.now())
     if (reason) {
-      clearSession()
-      auditLog('auth.expired', { reason })
+      if (clearSession()) auditLog('auth.expired', { reason })
     }
   }
   // Bootstrap the background re-validation sweep on first status check (idempotent).
@@ -684,8 +685,7 @@ speechAuthLeaseController = new SpeechAuthLeaseController({
     }),
   validateSession: (config) => {
     if (session && expiryReasonAt(session, config, Date.now()) !== null) {
-      clearSession()
-      auditLog('auth.expired', { reason: 'policy' })
+      if (clearSession()) auditLog('auth.expired', { reason: 'policy' })
     }
   },
   sessionIsValid: (current, config, now) => expiryReasonAt(current, config, now) === null
@@ -765,7 +765,7 @@ export async function signIn(): Promise<SignInResult> {
       return { ok: false, configured: true, error: `Use your @${cfg.allowedDomain} account.` }
     }
 
-    saveSession({
+    await saveSession({
       email,
       name: result.account?.name,
       domain: cfg.allowedDomain,

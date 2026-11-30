@@ -597,7 +597,7 @@ import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
-import { tellTeamsMeetingChat } from './teams-meeting-notice'
+import { bindTeamsPresenceQuit, leaveTeamsPresenceBefore, teamsMeetingPresence } from './teams-meeting-presence'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
@@ -767,7 +767,7 @@ import {
   requireAuth,
   captureAuthSessionBoundary,
   authSessionGeneration,
-  setSessionClearedHandler,
+  setSessionClearedHandler, setBeforeSessionClear,
   resetSpeechAuthProfile,
   completeSpeechAuthProfileReset,
   authProfileBoundary,
@@ -1283,7 +1283,7 @@ function bindMeetingPhaseSideEffects(): void {
     getWindow: () => win,
     getSpeechDesktop: () => speechDesktop,
     navigationEpoch: () => speechNavigationEpoch,
-    noteRecordingOff: () => noteListening(false),
+    noteRecordingOff: () => { noteListening(false); void teamsMeetingPresence.onStop().catch(() => undefined) },
     revokeScreen: () => screenObservation.revoke('session-ended'),
     bumpSpeechPack: () => { speechPackCaptureRevision += 1 },
     refreshSpeechPack: () => speechPackDesktop?.refresh(),
@@ -3296,7 +3296,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // MQA-038: the reloaded window never sends listeningState(false). Reset Dust, the tray, and power save here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
-    setListeningActive(false)
+    if (typeof teamsMeetingPresence !== 'undefined') teamsMeetingPresence.onStop(); setListeningActive(false)
     lastPlainAskAt = 0
     audioSelfTest = false
     setAudioArmed(false)
@@ -4790,7 +4790,7 @@ function revokePrivilegedSurface(): void {
   credentialLifecycle.onSessionCleared() // G20: the inventory's sign-out cleanup, on every way a session ends
 }
 setSessionClearedHandler(commandControl.wrapLifecycleListener('auth_session_cleared', revokePrivilegedSurface))
-
+setBeforeSessionClear(() => teamsMeetingPresence.finishExit())
 // How much of the window must stay visibly reachable on some display while it's being dragged — enough
 // to grab it back, not the whole thing. Below this it's treated as flung off-screen and pulled back in.
 let overlayPointerOverAir = false
@@ -6823,7 +6823,7 @@ function registerIpc(): void {
     assertMainWindow(e)
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
-    authSignOut()
+    await (typeof leaveTeamsPresenceBefore === 'function' ? leaveTeamsPresenceBefore(authSignOut) : authSignOut())
     setSettings({ microsoftAuth: 'signedOut' })
     if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
     await importJobs?.cancelAll()
@@ -8478,16 +8478,16 @@ function registerIpc(): void {
       if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
       resetDustConversation()
       const s = getSettings()
-      void tellTeamsMeetingChat(s.teamsChatNotice)
-      const dustKey = getApiKey('dust')
-      const baseAgent = (s.providerModels['dust'] || '').trim()
+      teamsMeetingPresence.onStart(s)
+      const dustKey = getApiKey('dust'), baseAgent = (s.providerModels['dust'] || '').trim()
       if (dustKey && s.dustWorkspaceId && baseAgent) {
         void prewarmDustConversation(
           { apiKey: dustKey, workspaceId: s.dustWorkspaceId, baseURL: s.dustBaseUrl },
           baseAgent
         )
       }
-    }
+    },
+    onMeetingStop: () => teamsMeetingPresence.onStop()
   })
   // --- Window management ---
   registerOverlayAirIpc({ ipcMain, assertMainWindow,
@@ -9230,7 +9230,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       auditLog('app.crash', crashDetail('boot', { message: redactSecrets(e instanceof Error ? e.message : String(e)) }))
     })
 }
-const quitLifecycle = installAppQuitLifecycle(app, {
+bindTeamsPresenceQuit(app); const quitLifecycle = installAppQuitLifecycle(app, {
   speechPackDesktop: () => speechPackDesktop,
   beginInputShutdown: () => {
     inputSessionContextRevision += 1
