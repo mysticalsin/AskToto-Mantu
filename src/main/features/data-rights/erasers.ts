@@ -365,6 +365,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     },
     'operator-outbox': hook(() => host.purgeOperatorQueue()),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
+    'meeting-send-consent': pathEraser(entry('meeting-send-consent'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
     'crash-logs': {
       async erase() {

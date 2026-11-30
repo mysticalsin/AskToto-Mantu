@@ -329,6 +329,8 @@ function makeHarness() {
     cloudConsentFlow: {
       authorizeSettingsStart: vi.fn(() => true)
     },
+    declineOpenMeetingSend: vi.fn(),
+    recapHeldForConsentRef: ref(false),
     listenOperatorGateNotice: vi.fn(() => null),
     nextMeetingStart: (current: number) => current + 1,
     freshMeetingPauseClock: () => 0,

@@ -3,6 +3,7 @@ import { sha256Hex } from '@shared/sha256'
 export interface OutlookDraftPayload {
   subject: string
   body: string
+  meetingId?: string
 }
 
 export interface OutlookDraftIntent {
@@ -44,7 +45,8 @@ function publish(key: string, status: OutlookDraftSessionStatus): void {
 export function outlookDraftIntent(meeting: string, payload: OutlookDraftPayload): OutlookDraftIntent {
   const normalized = {
     subject: (payload.subject || '').trim().slice(0, 200),
-    body: (payload.body || '').slice(0, 20_000)
+    body: (payload.body || '').slice(0, 20_000),
+    ...(payload.meetingId ? { meetingId: payload.meetingId } : {})
   }
   const serialized = JSON.stringify([meeting, normalized.subject, normalized.body])
   return { key: sha256Hex(serialized), payload: normalized }
@@ -99,9 +101,10 @@ export class OutlookDraftLifecycle {
       } catch {
         result = { ok: false, error: AMBIGUOUS_DRAFT_ERROR }
       }
-      publish(intent.key, result.ok
-        ? { phase: 'saved', error: null }
-        : { phase: 'error', error: result.error || AMBIGUOUS_DRAFT_ERROR })
+      publish(
+        intent.key,
+        result.ok ? { phase: 'saved', error: null } : { phase: 'error', error: result.error || AMBIGUOUS_DRAFT_ERROR }
+      )
       return {
         current: this.currentKey === intent.key && this.generation === generation,
         selected: this.currentKey === intent.key,

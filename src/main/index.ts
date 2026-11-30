@@ -20,7 +20,7 @@ import {
   powerMonitor,
   systemPreferences
 } from 'electron'
-import { join, dirname, resolve } from 'node:path'
+import { join, dirname, resolve, basename } from 'node:path'
 import {
   readFileSync,
   existsSync,
@@ -793,7 +793,12 @@ import {
   killParakeetHostForQuit
 } from './parakeet'
 import { createListeningStateHandler } from './listening-state-ipc'
-import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
+import { appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
+import {
+  appleSpeechLocaleForWindow,
+  noteAppleSpeechTranscript,
+  resetAppleSpeechLanguage
+} from './apple-speech-language'
 import {
   startCloudSttLive,
   stopCloudSttLive,
@@ -829,8 +834,21 @@ import {
 } from './import-jobs'
 import {
   runImportedRecap as runImportedRecapJob,
-  importedTranscriptText as formatImportedTranscriptText
+  importedTranscriptText as formatImportedTranscriptText,
+  pickImportRecapCandidates
 } from './import-recap'
+import {
+  aliasMeetingSend,
+  armMeetingSend,
+  declineArmedMeetingSends,
+  ensureMeetingSendConsentFile,
+  holdImportUntilAgree,
+  meetingSendAgreed,
+  meetingSendDeclined,
+  noteIngestWaiting
+} from './meeting-send-consent'
+import { buildPublicSettings } from './public-settings'
+import { registerMeetingSendConsentIpc } from './ipc/meeting-send-consent-ipc'
 import {
   scheduleIntelligenceIndex,
   catchUpIntelligenceIndexIfNeeded,
@@ -1282,6 +1300,7 @@ function setListeningActive(on: boolean): void {
   }
   if (listeningActive === on) return
   listeningActive = on
+  if (on) resetAppleSpeechLanguage()
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
@@ -2091,8 +2110,40 @@ const transcriptProviderDeps = () => ({
   logWarn: (message: string) => mainLog.warn(message),
   getPolicy: () => getActiveModelPolicy(getSettings())
 })
+function importMeetingSendId(job: ImportJob): string {
+  if (job.file) return basename(job.file)
+  if (job.jobId.startsWith('index-')) return job.jobId.slice('index-'.length)
+  return `import:${job.jobId}`
+}
+
+function notifyMeetingSendNeeded(id: string): void {
+  if (!id) return
+  ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+  armMeetingSend(id)
+  if (win && !win.isDestroyed()) win.webContents.send(IPC.meetingSendConsentNeeded, { id })
+}
+
+async function finishHeldImportRecap(job: ImportJob, id: string): Promise<void> {
+  const deps = { ...transcriptProviderDeps(), meetingSendAgreed, meetingId: id }
+  const recap = await runImportedRecapJob(job, deps)
+  if (recap?.trim() && job.file) await updateMeetingRecap(getSettings(), job.file, recap, 'complete')
+  if (job.file && meetingSendAgreed(id)) await enqueueIngest(job.file, { deferred: true })
+}
+
 async function runImportedRecap(job: ImportJob): Promise<string | undefined> {
-  return runImportedRecapJob(job, transcriptProviderDeps())
+  ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+  const id = importMeetingSendId(job)
+  const deps = { ...transcriptProviderDeps(), meetingSendAgreed, meetingId: id }
+  const candidates = pickImportRecapCandidates(deps.getSettings(), deps)
+  const cloud = candidates.some((candidate) => candidate !== 'local')
+  if (cloud && !meetingSendAgreed(id)) {
+    if (!meetingSendDeclined(id)) {
+      holdImportUntilAgree(id, () => finishHeldImportRecap(job, id))
+      notifyMeetingSendNeeded(id)
+    }
+    throw new Error('Waiting for you to agree before sending this meeting.')
+  }
+  return runImportedRecapJob(job, deps)
 }
 
 function wireIntelligenceIndexWork(): void {
@@ -2108,7 +2159,10 @@ function wireIntelligenceIndexWork(): void {
           } as ImportJob),
         save: (file, recap, status) => updateMeetingRecap(getSettings(), file, recap, status),
         backfill: requestBackfillRun,
-        logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error)
+        logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error),
+        meetingSendAgreed,
+        meetingSendDeclined,
+        onConsentNeeded: (file) => notifyMeetingSendNeeded(file)
       },
       reason
     )
@@ -2237,6 +2291,8 @@ function initializeImportJobs(): void {
       if (mins > 0) appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: mins, ids: { meeting: file } })
     },
     generateRecap: runImportedRecap,
+    meetingSendAgreed,
+    onMeetingSendNeeded: (id) => notifyMeetingSendNeeded(id),
     onChange: publishImportJob,
     onCancel: closeImportDecoder,
     personaMode: () => getSettings().mode,
@@ -2378,140 +2434,15 @@ function reconcileLaunchAtLogin(): boolean {
 }
 
 function publicSettings(): PublicSettings {
-  const s = getSettings()
-  const loginItemOpenAtLogin = publicLoginItemOpenAtLogin(s)
-  // Active provider is usable: key present AND any provider-specific setup done (Dust needs a workspace +
-  // a chosen base agent; custom needs an https base URL). Drives the add-key CTA so it only shows when the
-  // app genuinely can't answer yet — not when a key for a DIFFERENT provider exists.
-  const activeDef = PROVIDERS[s.provider]
-  // Org allowlist (null = unrestricted) — the SAME source of truth askStart's attempt()/failover() enforce
-  // at request time. Folding it in here keeps UI readiness from drifting out of sync with what's actually
-  // allowed to answer (previously a blocked provider could show "ready" with no setup CTA, then reject
-  // every ask).
-  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
-  const funded = operatorFundedProviders()
-  const managedVisionReady = (p: ProviderId): boolean =>
-    !hasApiKey(p) &&
-    funded.includes(p) &&
-    !!operatorVisionModel(
-      p,
-      resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep)
-    )
-  const providerVisionReady = (p: ProviderId): boolean =>
-    p === 'dust'
-      ? dustSelectedAgentVision(s.providerModels.dust)
-      : hasApiKey(p) || PROVIDERS[p].kind === 'cli'
-        ? PROVIDERS[p].vision
-        : managedVisionReady(p)
-  const providerReady =
-    ((!allowed || allowed.includes(s.provider)) &&
-      (activeDef.kind === 'cli'
-        ? !!s.cliConnected[s.provider]
-        : hasApiKey(s.provider) &&
-          (s.provider === 'dust'
-            ? !!s.dustWorkspaceId.trim() && !!s.providerModels.dust
-            : s.provider === 'custom'
-              ? /^https:\/\//i.test(s.customBaseUrl) && !!s.providerModels.custom
-              : // Cloudflare ships a default model but NO endpoint (the operator's own Worker), so the
-                // https URL is the whole extra setup step. Unlike Custom it needs no model check —
-                // resolveModelTier always yields the registry default.
-                s.provider === 'cloudflare'
-                ? /^https:\/\//i.test(s.cloudflareBaseUrl)
-                : true))) ||
-    nextAskRoute({
-      cliConnected: s.cliConnected,
-      lastClickedCli: s.lastClickedCli,
-      allowed,
-      fundedProviders: operatorFundedProviders()
-    }).tier !== 'fail'
-  // Métis Local readiness (PLAN.md §4.3) — task-independent base, then one per in-scope task. Derived by
-  // local-routing.ts's localBaseReady() so this snapshot and the live routing decision (attempt()/
-  // pickFailover below) can never drift apart.
-  const localReady = localBaseReady(s, allowed)
-  // routingMode:'local' is a standing opt-in for every in-scope mode (see localPrimaryEligibleFor) —
-  // the per-task useFor toggles are only required under 'auto'. Without this, Settings → Routing mode
-  // → Local left the readiness chips and requireProvider() gates claiming Local was off.
-  const routingLocal = resolveRoutingMode(s) === 'local'
-  const localSuggestReady = localReady && (s.localLlm.useFor.suggest || routingLocal)
-  const localSummaryReady = localReady && (s.localLlm.useFor.summary || routingLocal)
-  const localVisionReady = localReady && (s.localLlm.useFor.vision || routingLocal)
-  // "Local as safety net" is live: with zero cloud/CLI configured, meeting indexing and — through the
-  // absolute floor — asks of ANY mode still run on-device (askStart's fallback seams + brain/ingest.ts's
-  // last-resort candidate). Surfaced so renderer readiness gates match what routing will actually do:
-  // this one flag is what tells the renderer not to demand an API key it does not need (MQA-242).
-  const localFallbackReady = localReady && s.localLlm.fallback
-  return {
-    ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
-    operatorConfigured: operatorManaged(s),
-    operatorReporting: operatorReportingSnapshot().status,
-    operatorLegacyCredentialConfigured: !!s.operatorIngestSecret.trim(),
-    hasApiKey: hasApiKey(s.provider),
-    // Reflect the value actually applied to the window, not the raw stored setting — otherwise a dev
-    // process running with ASKTOTO_DISABLE_CP would show "Content protection: On" in Settings while
-    // capture protection is really off.
-    contentProtection: contentProtectionOn(),
-    // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
-    privateView: privateViewOn(),
-    // MQA-261: does a shipped key exist to fall back on? The renderer pairs this with
-    // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
-    embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
-    providerReady,
-    // gates screen-ask so shots never hit a non-vision model — ORs localVisionReady so a local-only setup
-    // (no cloud provider configured at all) still counts as vision-ready. localFallbackReady counts too:
-    // askStart's zero-config safety net routes a keyless vision ask to the on-device model.
-    visionReady: (providerReady && providerVisionReady(s.provider)) || localVisionReady || localFallbackReady,
-    // "Some configured provider can read images" — not necessarily the ACTIVE one. Mirrors the failover
-    // candidate test (~1287): a keyed/CLI-connected provider with vision. Lets the renderer route a
-    // screen-ask/quick-action to capture even when the active provider (e.g. Dust) is text-only, because
-    // the main process transparently fails the vision turn over to this provider instead of dead-ending.
-    // ORs localVisionReady for the same local-only-setup reason as visionReady above.
-    // Dust's vision capability depends on the selected agent's underlying model, not the static
-    // PROVIDERS.dust.vision flag (same distinction askStart's providerVisionOk makes) — consult
-    // dustSelectedAgentVision for Dust so a vision-capable Dust agent isn't hidden behind a stale flag.
-    visionAvailable:
-      (Object.keys(PROVIDERS) as ProviderId[]).some(
-        (p) =>
-          providerVisionReady(p) &&
-          (!allowed || allowed.includes(p)) &&
-          (PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || operatorFundedProviders().includes(p)) &&
-          // A key alone is not reachability. Cloudflare (and custom) answer at an endpoint the operator
-          // supplies, so a stored METIS_PROXY_KEY with no Worker URL yet is a provider that can never be
-          // reached — and advertising vision on it makes the app CAPTURE THE USER'S SCREEN, and prewarm
-          // more captures, for a request that cannot be sent. Same gate providerReady already applies.
-          (managedVisionReady(p) || !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s))
-      ) ||
-      localVisionReady ||
-      localFallbackReady,
-    localReady,
-    localSuggestReady,
-    localSummaryReady,
-    localVisionReady,
-    localFallbackReady,
-    // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
-    // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
-    unhealthyProviders: unhealthyProviders(),
+  return buildPublicSettings({
+    loginItemOpenAtLogin: publicLoginItemOpenAtLogin,
+    contentProtectionOn,
+    privateViewOn,
     lastFailover: lastFailoverNotice,
-    // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
-    // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
-    // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
-    backgroundScreenReady: screenPreprocess.canRun(),
-    // Live sidecar process state (distinct from localReady's eligibility check) — drives the Local AI
-    // card's status line only. localRuntimeState is the precise tri-state (stopped/starting/running/
-    // unavailable) so the card can distinguish a normal idle stop from a session-long 'unavailable'
-    // lockout; localRuntimeRunning is kept for existing boolean consumers.
-    localRuntimeRunning: localRuntime.isRunning(),
-    localRuntimeState: localRuntime.getState(),
-    hasKeys: hasKeysMap(),
-    ...encryptionView(),
-    resolvedMeetingsFolder: resolveMeetingsFolder(s),
-    managedKeys: getLockedKeys(),
-    envKeys: getEnvKeyProviders(),
-    loginItemOpenAtLogin,
-    version: app.getVersion(),
-    allowedProviders: allowed, // org allowlist (null = unrestricted); surfaced so the picker matches enforcement
-    modelPolicyCapabilities: modelPolicyCapabilitiesForSettings(s),
-    localSpeechPack: resolveLocalSpeechPackPolicy(s, getAdminLocalSpeechPackPolicy())
-  }
+    screenCanRun: () => screenPreprocess.canRun(),
+    localRuntimeRunning: () => localRuntime.isRunning(),
+    localRuntimeState: () => localRuntime.getState()
+  })
 }
 
 /** Wiped-profile / mid-tour: exclusive fullscreen owns the display until onboardingDone. */
@@ -3212,6 +3143,9 @@ function createWindow(targetDisplay?: Electron.Display): void {
   }
   win.on('show', revalidateInputSessionAfterShow)
   win.on('restore', revalidateInputSessionAfterShow)
+  win.on('close', () => {
+    if (win === self) void declineArmedMeetingSends()
+  })
   win.on('closed', () =>
     observeClosedCleanup(quitTrace, () => {
       clearCompletedOnboardingExitFallback(self)
@@ -6741,6 +6675,10 @@ function registerIpc(): void {
     if (!conn.tools.includes(toolName)) {
       return { ok: false, error: `Unknown ${conn.label} tool.` }
     }
+    const consentId = parsed.data.meetingId || meetingFile || ''
+    if (!meetingSendAgreed(consentId)) {
+      return { ok: false, error: 'Agree to send this meeting first. Nothing was sent.' }
+    }
     const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
     // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
@@ -6788,7 +6726,7 @@ function registerIpc(): void {
       })
     }
     // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok) {
+    if (!r.ok && meetingSendAgreed(consentId)) {
       pushQueue.enqueue({
         id: crmId,
         kind: conn.kind,
@@ -6955,6 +6893,9 @@ function registerIpc(): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = OutlookDraftPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid draft.' }
+    if (!meetingSendAgreed(parsed.data.meetingId ?? '')) {
+      return { ok: false, error: 'Agree to send this meeting first. Nothing was sent.' }
+    }
     return runConnectorWrite('outlook.draft.create', parsed.data, { ownerWebContentsId: e.sender.id })
   })
   ipcMain.handle(IPC.outlookCreateEvent, async (e, payload: unknown) => {
@@ -7093,8 +7034,10 @@ function registerIpc(): void {
     // Same defensive cap as parakeetFeed — see its own comment for why.
     if (p.samples.length > 16_000 * 30) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    // Spoken-language hint (Settings → Audio) pins the recognizer locale; 'auto' keeps system locale.
-    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
+    // Explicit Settings language stays pinned. Auto follows the transcript, two windows at a time.
+    const settingsLanguage = getSettings().asrLanguage
+    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocaleForWindow(settingsLanguage))
+    if (text) noteAppleSpeechTranscript(settingsLanguage, text)
     if (p.speaker === 'them') {
       const label = await labelThemAudio(p.samples, speakerKey, 'live')
       if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
@@ -8556,6 +8499,12 @@ function registerIpc(): void {
           assertSaveAdmission()
           // Retry a failed ingest against the durable path without repeating transcript completion effects.
           // Preserve the first attempt's consolidation policy across retries.
+          // Brain ingest is an outbound model pass. The local transcript is already saved above; the
+          // extraction waits for Agree and is dropped on Don't send.
+          ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
+          const startedId = String(m.startedAt)
+          const fileId = basename(savedTranscriptPath)
+          void aliasMeetingSend(startedId, fileId)
           receipt.deferredIngest ??= saveSettings.brainConsolidation.enabled
           let settleIngest!: () => void
           const ingestSettled = new Promise<void>((resolve) => {
@@ -8565,12 +8514,20 @@ function registerIpc(): void {
             ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
-            await enqueueIngest(
-              savedTranscriptPath,
-              { deferred: receipt.deferredIngest },
-              assertSaveAdmission,
-              settleIngest
-            )
+            if (meetingSendAgreed(fileId) || meetingSendAgreed(startedId)) {
+              await enqueueIngest(
+                savedTranscriptPath,
+                { deferred: receipt.deferredIngest },
+                assertSaveAdmission,
+                settleIngest
+              )
+            } else if (!meetingSendDeclined(fileId) && !meetingSendDeclined(startedId)) {
+              noteIngestWaiting(fileId, savedTranscriptPath)
+              noteIngestWaiting(startedId, savedTranscriptPath)
+              settleIngest()
+            } else {
+              settleIngest()
+            }
           } catch (error) {
             settleIngest()
             throw error
@@ -8984,6 +8941,15 @@ function registerIpc(): void {
   })
   // Auto-update: check, download, install (deferred while capture or a task runs) and the lifecycle push; see update-ipc.ts.
   registerUpdateIpc({ ipcMain, assertMainWindow, requireAuth, getWindow: () => win, ...updater })
+  registerMeetingSendConsentIpc({
+    ipcMain,
+    assertMainWindow,
+    consentFile: () => join(app.getPath('userData'), 'meeting-send-consent.json'),
+    meetingsFolder: () => resolveMeetingsFolder(getSettings()),
+    enqueueIngest,
+    runIntelligenceIndex,
+    logError: (message, error) => mainLog.error(message, error)
+  })
   // --- Mail draft ---
   // mailto: fallback for the follow-up draft (Phase 1) — opens the user's own default mail client with
   // a prefilled draft; sending stays entirely manual. No attachments possible via mailto (real Outlook
@@ -8994,6 +8960,9 @@ function registerIpc(): void {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
     const input = parseIpcPayload(PAYLOAD.openMailDraft, raw)
+    if (!meetingSendAgreed(input?.meetingId ?? '')) {
+      throw new Error('Agree to send this meeting first. Nothing was sent.')
+    }
     const subject = input?.subject ?? ''
     const rawBody = input?.body ?? ''
     const MAX_BODY = 1500
@@ -9043,6 +9012,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
+      ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
       // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
       bootWork.run('startAvailableMemorySampler', () => {
@@ -9663,6 +9633,7 @@ const quitLifecycle = installAppQuitLifecycle(app, {
   invalidateCloudSttOwner,
   shutdownInputSessions: () => {
     // Final will-quit, after any prevented before-quit flush: revoke grants, captures, owner sessions; close admission.
+    void declineArmedMeetingSends()
     hardStopInputSession('shutdown')
     inputSessionAuthority.shutdown()
     voiceActions?.dispose()

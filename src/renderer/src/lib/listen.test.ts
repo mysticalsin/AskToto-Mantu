@@ -585,7 +585,7 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
     )
   })
 
-  it('a mixed window confirms a mid-meeting switch immediately (does not keep the first pin forever)', () => {
+  it('a mixed window counts as one step and does not abandon the current language yet', () => {
     const next = advanceLanguageProbe({
       detected: 'English',
       pinnedLang: 'French',
@@ -593,7 +593,11 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
       switchAfter: 2,
       mixed: true
     })
-    expect(next).toEqual({ pinnedLang: 'English', switchRun: null, shouldPin: true })
+    expect(next).toEqual({
+      pinnedLang: 'French',
+      switchRun: { lang: 'English', count: 1 },
+      shouldPin: false
+    })
   })
 
   it('mixed evidence does not skip SWITCH_AFTER on the first pin', () => {

@@ -33,6 +33,17 @@ import { LicenseGate, SignInWall } from './components/LazyGates'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { OverlayToasts } from './components/OverlayToasts'
 import { CloudSpeechConsentPrompt } from './components/CloudSpeechConsentPrompt'
+import { MeetingSendConsentHost } from './components/MeetingSendConsentCard'
+import {
+  declineOpenMeetingSend,
+  meetingSendAgreed,
+  meetingSendDeclined,
+  noteSavedMeetingSend,
+  requestMeetingSendCard,
+  useHydrateMeetingSendChoice
+} from './lib/meeting-send-consent'
+import { setQuietReleaseMeetingId } from './lib/quiet-release'
+import { useLicenseGate } from './lib/use-license-gate'
 import { QuickActions, type QuickKind } from './components/QuickActions'
 import { ConfirmSheet } from './ui/ConfirmSheet'
 import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
@@ -129,14 +140,7 @@ import {
   type PastMeeting
 } from './lib/past-meeting'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
-import type {
-  HotkeyAction,
-  TranscriptLine,
-  ConversationMode,
-  ChatTurn,
-  LicenseGateVerdict,
-  MetisCommandState
-} from '@shared/ipc'
+import type { HotkeyAction, TranscriptLine, ConversationMode, ChatTurn, MetisCommandState } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import { HOTKEY_ACTIONS } from '@shared/ipc'
 import { useTapControl } from './lib/tap/tap-control'
@@ -293,58 +297,11 @@ export function App(): JSX.Element {
   // FITO-185-X: mid-wait escape on the post-onboarding Loading strip (Tony: never forever Loading).
   const [bootSlow, setBootSlow] = useState(false)
 
-  // ── License enforcement master switch ──────────────────────────────────────────────────────────
-  // OFF for now: every copy is treated as valid and the activation gate never renders, regardless of
-  // the stored `licenseGateEnabled` setting — including a machine-wide managed-config that sets (and
-  // locks) licenseGateEnabled:true, which is completely inert while this is off. All the licensing code
-  // (main/license.ts, the LicenseGate component, the settings toggle, the heartbeat) is intact.
-  // Flipping this constant ALONE ships a brick: Settings.tsx's LICENSE_UI_ENABLED gates the only
-  // activation form in the app, and main's 12h heartbeat is gated on `licenseValid`, which nothing but a
-  // successful activation can set. Both switches move together, in one change, or not at all.
+  // Master switch. Off: every copy is valid. Flip it only together with Settings LICENSE_UI_ENABLED.
   const LICENSE_ENFORCEMENT = false
   const licenseEnforced = LICENSE_ENFORCEMENT && settings?.licenseGateEnabled === true
 
-  // License gate verdict (main/license.ts checkLicenseGrace(), via the license:gate IPC channel). Only
-  // fetched while enforcement is on AND settings.licenseGateEnabled is true. Re-fetches if either flips.
-  const [licenseGate, setLicenseGate] = useState<LicenseGateVerdict | null>(null)
-  useEffect(() => {
-    if (!licenseEnforced) {
-      setLicenseGate(null)
-      return
-    }
-    let cancelled = false
-    // FITO-185-X: bound license:gate — a hung invoke must not pin the post-boot Loading strip forever.
-    // Fail-open (allowed:true) on timeout/reject so Reload/bar can paint; LicenseGate still shows when
-    // a real verdict says !allowed.
-    const failOpen: LicenseGateVerdict = { gateEnabled: true, allowed: true }
-    const timer = window.setTimeout(() => {
-      if (!cancelled) setLicenseGate(failOpen)
-    }, 5000)
-    void window.toto
-      .licenseGate()
-      .then(
-        (v) => {
-          if (!cancelled) setLicenseGate(v)
-        },
-        () => {
-          if (!cancelled) setLicenseGate(failOpen)
-        }
-      )
-      .finally(() => {
-        window.clearTimeout(timer)
-      })
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [licenseEnforced])
-  // Re-fetches the verdict AND the underlying settings (a successful activation changes both
-  // licenseServerUrl and the server-authoritative license fields) — used by LicenseGate's Activate and
-  // Retry actions. The gate drops on its own, once `licenseGate.allowed` flips true, on the next render.
-  const recheckLicenseGate = useCallback(async () => {
-    const [verdict] = await Promise.all([window.toto.licenseGate(), refresh()])
-    setLicenseGate(verdict)
-  }, [refresh])
+  const { licenseGate, recheckLicenseGate } = useLicenseGate(licenseEnforced, refresh)
 
   // FITO-185-X: mid-wait Reload on post-onboarding Loading strip (hooks must stay above early returns).
   useEffect(() => {
@@ -1020,6 +977,7 @@ export function App(): JSX.Element {
   // generated. Healthy queued windows commit first; a no-progress expiry instead leaves an incomplete
   // warning on listen.error — terminal does not itself guarantee a complete transcript. See maybeFireRecap.
   const pendingRecapRef = useRef(false)
+  const recapHeldForConsentRef = useRef(false)
   // True for the current live-session Review when the recap was intentionally skipped because no AI
   // provider is configured (rather than fired and left to fail with a red error) — see maybeFireRecap.
   const [recapSkipped, setRecapSkipped] = useState(false)
@@ -1314,7 +1272,9 @@ export function App(): JSX.Element {
     setFocusSignal((x) => x + 1)
   }, [ask.answer, suggest.answer, view])
   useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds, cancelledRef)
+  setQuietReleaseMeetingId(String(meetingStartRef.current || ''))
   useQuietRelease(listen.listening, settings, suggest)
+  useHydrateMeetingSendChoice(pastMeeting?.file, savedPath)
 
   // No-Decision Honk (innovation #5): once per meeting, when the conversation sounds like it's wrapping
   // with nothing decided and nothing owned, push ONE "force the ask" nudge through the existing copilot
@@ -1337,6 +1297,7 @@ export function App(): JSX.Element {
     if (suggest.answer?.streaming) return
     const verdict = detectNoDecisionEnding(listen.lines, meetingStartRef.current, Date.now())
     if (!verdict.honk) return
+    if (!meetingSendAgreed(String(meetingStartRef.current))) return
     honkedRef.current = true
     if (view === 'answer' || view === 'copilot') {
       setView('copilot')
@@ -2086,6 +2047,10 @@ export function App(): JSX.Element {
   const generateFollowup = useCallback(async () => {
     const recapText = (pastMeeting ? pastMeeting.recap : ask.answer?.text) ?? ''
     if (!recapText.trim()) return
+    const meetingId = pastMeeting?.file
+      ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
+      : String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId)) return requestMeetingSendCard(meetingId)
     const title = pastMeeting?.title
     let winsBlock = ''
     if (includeWins && spotlightRefReady) {
@@ -2127,6 +2092,10 @@ export function App(): JSX.Element {
   const generateBookMeetings = useCallback(() => {
     const notes = coaching.answer?.text ?? ''
     if (!notes.trim()) return
+    const meetingId = pastMeeting?.file
+      ? pastMeeting.file.split(/[/\\]/).pop() || pastMeeting.file
+      : String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId)) return requestMeetingSendCard(meetingId)
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2135,7 +2104,14 @@ export function App(): JSX.Element {
     const prompt = BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}`
     if (dustReady) booking.run({ mode: 'answer', prompt, providerOverride: 'dust' })
     else booking.run({ mode: 'answer', prompt })
-  }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
+  }, [
+    coaching.answer,
+    booking.run,
+    pastMeeting,
+    settings?.hasKeys,
+    settings?.dustWorkspaceId,
+    settings?.providerModels
+  ])
 
   const capture = useCallback(async () => {
     const q = input.trim()
@@ -2162,6 +2138,8 @@ export function App(): JSX.Element {
       }
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent)) return
+      declineOpenMeetingSend()
+      recapHeldForConsentRef.current = false
       stoppingRef.current = false // a fresh session can be stopped again — clear any latch left by the last one
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       // A rapid Stop -> New meeting can start while the previous recap still waits on the old drain
@@ -2266,6 +2244,8 @@ export function App(): JSX.Element {
   const generateColdCallCoaching = useCallback(() => {
     const tx = listen.text()
     if (!tx.trim()) return
+    const meetingId = String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId)) return requestMeetingSendCard(meetingId)
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',
@@ -2328,6 +2308,13 @@ export function App(): JSX.Element {
       settings?.providerModels ?? {}
     )
     setRecapSaveError(null)
+    const meetingId = String(meetingStartRef.current)
+    if (!preferLocalSummary && !meetingSendAgreed(meetingId)) {
+      recapHeldForConsentRef.current = true
+      requestMeetingSendCard(meetingId)
+      return
+    }
+    recapHeldForConsentRef.current = false
     const runId = ask.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
@@ -2385,6 +2372,8 @@ export function App(): JSX.Element {
     setView('review')
     setCollapsed(false)
     pendingRecapRef.current = true
+    const meetingId = String(meetingStartRef.current)
+    if (!meetingSendAgreed(meetingId) && !meetingSendDeclined(meetingId)) requestMeetingSendCard(meetingId)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
 
@@ -2478,6 +2467,7 @@ export function App(): JSX.Element {
         if (path && meetingStartRef.current === started) {
           savedRef.current = String(started)
           setSavedPath(path)
+          noteSavedMeetingSend(path, started)
         }
         return path
       })
@@ -3159,6 +3149,7 @@ export function App(): JSX.Element {
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {
     // Quit with a live meeting: main waits for this ack, so answer before the gates and without guardReviewNav.
     if (a === 'quit-flush') {
+      declineOpenMeetingSend()
       void runQuitFlush(flushLiveMeeting, () => window.toto.quitFlushDone())
       return
     }
@@ -4246,6 +4237,14 @@ export function App(): JSX.Element {
             }}
           >
             {/* One dock element in one tree position, parked or revealed: flipping `open` never re-mounts it. */}
+            <MeetingSendConsentHost
+              onAgreed={() => {
+                if (!recapHeldForConsentRef.current) return
+                recapHeldForConsentRef.current = false
+                pendingRecapRef.current = true
+                maybeFireRecap()
+              }}
+            />
             {rightEdgeDockVisible ? (
               <RightEdgeSidecar
                 open={!overlayPeeked}
