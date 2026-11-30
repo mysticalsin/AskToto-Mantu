@@ -340,4 +340,84 @@ describe('coach context wiring', () => {
     expect(meetings.find((item) => item.file === file)?.title).toBe('Newer Subject')
     await older
   })
+
+  it('keeps the in-progress meeting over an upcoming meeting inside the early-join window', async () => {
+    const now = Date.now()
+    let events: CalendarEventWithSensitivity[] = [
+      {
+        ...event('Northwind Example quarterly review', 'northwind.example'),
+        startMs: now - 30 * 60_000,
+        endMs: now + 10 * 60_000
+      },
+      {
+        ...event('Fabrikam Sample kickoff', 'fabrikam.example'),
+        startMs: now + 90_000,
+        endMs: now + 30 * 60_000
+      }
+    ]
+    const service = createProductionCoachContext({
+      harnessCalendar: () => events,
+      heldNews: () => null
+    })
+    await expect(service.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+    service.pin()
+    events = [event('Other Co sync', 'other.example')]
+    await expect(service.get()).resolves.toMatchObject({ kind: 'none' })
+    const file = '2026-11-29-quarterly.md'
+    await expect(service.link({ file, title: null })).resolves.toBe(true)
+    expect(mocks.writeAccount).toHaveBeenCalledTimes(1)
+    expect(meetings.find((item) => item.file === file)?.title).toBe('Northwind Example quarterly review')
+  })
+
+  it('picks an upcoming meeting inside the early-join window when nothing is in progress', async () => {
+    const now = Date.now()
+    const service = createProductionCoachContext({
+      harnessCalendar: () => [
+        {
+          ...event('Northwind Example quarterly review', 'northwind.example'),
+          startMs: now + 90_000,
+          endMs: now + 30 * 60_000
+        }
+      ],
+      heldNews: () => null
+    })
+    await expect(service.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+  })
+
+  it('restores the shown account on a fresh cache hit after another meeting timed out', async () => {
+    let events = [event('Northwind Example quarterly review', 'northwind.example')]
+    const service = createProductionCoachContext({
+      harnessCalendar: () => events,
+      heldNews: () => null
+    })
+    await expect(service.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    mocks.loadEntitySlugs.mockImplementationOnce(async () => {
+      await gate
+      return ['northwind-example']
+    })
+    events = [event('Fabrikam Sample kickoff', 'fabrikam.example')]
+    const hung = service.get()
+    await new Promise((resolve) => setTimeout(resolve, 1_700))
+    await expect(hung).resolves.toEqual({ kind: 'unavailable' })
+
+    events = [event('Northwind Example quarterly review', 'northwind.example')]
+    await expect(service.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+    service.pin()
+
+    events = [event('Other Co sync', 'other.example')]
+    await expect(service.get()).resolves.toMatchObject({ kind: 'none' })
+
+    const file = '2026-11-29-quarterly.md'
+    await expect(service.link({ file, title: null })).resolves.toBe(true)
+    expect(mocks.writeAccount).toHaveBeenCalledTimes(1)
+    expect(meetings.find((item) => item.file === file)?.title).toBe('Northwind Example quarterly review')
+
+    release()
+    await Promise.resolve()
+  })
 })

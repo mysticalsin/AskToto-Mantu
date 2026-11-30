@@ -371,6 +371,35 @@ describe('cached context read', () => {
     ])
   })
 
+  it('notifies onValue with the cached subject on a fresh hit and when a timeout reuses a ready cache', async () => {
+    let now = 1_000
+    let calls = 0
+    const seen: { kind: string; key: string; title: string }[] = []
+    const reader = createCoachContextReader({
+      load: () => {
+        calls += 1
+        return calls === 1 ? readyLoad() : new Promise(() => undefined)
+      },
+      now: () => now,
+      key: () => 'northwind',
+      budgetMs: 30,
+      cacheMs: 1_000,
+      onValue: (value, key, queryTitle) => {
+        seen.push({ kind: value.kind, key, title: queryTitle })
+      }
+    })
+    await expect(reader.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+    now = 1_500
+    await expect(reader.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+    now = 5_000
+    await expect(reader.get()).resolves.toMatchObject({ kind: 'ready', company: 'Northwind Example' })
+    expect(seen).toEqual([
+      { kind: 'ready', key: 'northwind', title: 'Northwind Example quarterly review' },
+      { kind: 'ready', key: 'northwind', title: 'Northwind Example quarterly review' },
+      { kind: 'ready', key: 'northwind', title: 'Northwind Example quarterly review' }
+    ])
+  })
+
   it('answers before the shared budget when the brain never returns', async () => {
     const reader = createCoachContextReader({
       load: () => new Promise(() => undefined),
