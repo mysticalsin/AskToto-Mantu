@@ -374,11 +374,15 @@ export function GraphView({ data }: Props) {
     const network = networkRef.current
     if (!network) return
     const n = graph.nodes.find((x) => x.id === id) ?? null
-    // If a filter currently hides this node, reveal it — otherwise the camera pans to a node that
-    // never renders and the click looks like it silently did nothing.
-    if (n && !nodeVisible(n)) nodesDsRef.current?.update({ id, hidden: false })
-    network.focus(id, { scale: 1.4, animation: true })
-    network.selectNodes([id])
+    // Guard against nodes filtered out of the rendered DataSet (e.g. a going-cold row whose
+    // underlying meeting/entity is not in the live canvas): vis-network throws on missing ids.
+    if (nodesDsRef.current?.get(id)) {
+      // If a filter currently hides this node, reveal it — otherwise the camera pans to a node that
+      // never renders and the click looks like it silently did nothing.
+      if (n && !nodeVisible(n)) nodesDsRef.current.update({ id, hidden: false })
+      network.focus(id, { scale: 1.4, animation: true })
+      network.selectNodes([id])
+    }
     setSelected(n)
     setSearch('')
     setSearchOpen(false)
@@ -398,7 +402,7 @@ export function GraphView({ data }: Props) {
   }
 
   const neighbors = useMemo(() => {
-    if (!selected || !networkRef.current) return []
+    if (!selected || !networkRef.current || !nodesDsRef.current?.get(selected.id)) return []
     const ids = networkRef.current.getConnectedNodes(selected.id) as string[]
     return ids.map((id) => graph.nodes.find((n) => n.id === id)).filter((n): n is GraphNode => Boolean(n))
   }, [selected, graph.nodes])
@@ -470,6 +474,7 @@ export function GraphView({ data }: Props) {
               }
             }}
             placeholder="Search nodes…"
+            aria-label="Search nodes"
             className="w-full rounded-md border border-[var(--color-mantu-border)] bg-black/30 px-3 py-1.5 text-sm text-white/90 outline-none focus:border-mantu"
           />
           {searchOpen && searchMatches.length > 0 && (

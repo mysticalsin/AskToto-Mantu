@@ -33,11 +33,14 @@ interface State {
 export function useDashboardData(): State & {
   status: BrainStatusSnapshot | null
   refreshStatus: () => Promise<BrainStatusSnapshot | null>
+  reload: () => void
 } {
   const [state, setState] = useState<State>({ data: null, loading: true, error: null, stale: null })
   const [status, setStatus] = useState<BrainStatusSnapshot | null>(null)
   const refreshStatusRef = useRef<() => Promise<BrainStatusSnapshot | null>>(async () => null)
+  const reloadRef = useRef<() => void>(() => {})
   const refreshStatus = useCallback(() => refreshStatusRef.current(), [])
+  const reload = useCallback(() => reloadRef.current(), [])
 
   useEffect(() => {
     let cancelled = false
@@ -88,6 +91,11 @@ export function useDashboardData(): State & {
               stale: prev.data ? err.message : null
             }))
         })
+    }
+    reloadRef.current = () => {
+      setState((prev) => (prev.data ? prev : { data: null, loading: true, error: null, stale: null }))
+      load()
+      void refreshStatusRef.current().catch(() => null)
     }
     load()
     // Live mode only: while a backfill is ingesting meetings in the host app, refresh so the dashboard
@@ -155,12 +163,24 @@ export function useDashboardData(): State & {
       })
       refreshStatusRef.current = statusPolling.refresh
     }
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void statusPolling?.refresh().catch(() => null)
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     return () => {
       cancelled = true
       refreshStatusRef.current = async () => null
+      reloadRef.current = () => {}
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
       statusPolling?.stop()
     }
   }, [])
 
-  return { ...state, status, refreshStatus }
+  return { ...state, status, refreshStatus, reload }
 }

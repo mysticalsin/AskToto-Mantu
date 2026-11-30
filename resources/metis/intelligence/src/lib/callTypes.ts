@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 /**
@@ -36,20 +36,42 @@ export async function setCallType(file: string, callType: string): Promise<{ err
 export function useCallTypes(): { map: CallTypeListResult; refresh: () => Promise<void>; loaded: boolean } {
   const [map, setMap] = useState<CallTypeListResult>({})
   const [loaded, setLoaded] = useState(false)
+  const inFlightRef = useRef(false)
   const refresh = useCallback(async () => {
     const fn = bridge()?.getCallTypes
     if (!fn) return setLoaded(true)
+    if (inFlightRef.current) return
+    inFlightRef.current = true
     try {
       setMap(await fn())
     } catch {
       /* keep the last list */
+    } finally {
+      inFlightRef.current = false
     }
     setLoaded(true)
   }, [])
   useEffect(() => {
     void refresh()
-    const iv = setInterval(() => void refresh(), 8000)
-    return () => clearInterval(iv)
+    if (!bridge()?.getCallTypes) return
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void refresh()
+      }
+    }
+    const iv = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void refresh()
+    }, 8000)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    return () => {
+      clearInterval(iv)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+    }
   }, [refresh])
   return { map, refresh, loaded }
 }
