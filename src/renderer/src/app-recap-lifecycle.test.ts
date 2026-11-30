@@ -47,28 +47,50 @@ function uniqueNode(source: ts.SourceFile, predicate: (node: ts.Node) => boolean
   return found[0]!
 }
 
+const namedExpressionCache = new WeakMap<ts.SourceFile, Map<string, string>>()
+
 function namedExpression(source: ts.SourceFile, name: string): string {
+  let byName = namedExpressionCache.get(source)
+  if (!byName) {
+    byName = new Map()
+    namedExpressionCache.set(source, byName)
+  }
+  const cached = byName.get(name)
+  if (cached !== undefined) return cached
   const node = uniqueNode(
     source,
     (node) =>
       (ts.isVariableDeclaration(node) && node.name.getText(source) === name) ||
       (ts.isFunctionDeclaration(node) && node.name?.text === name)
   )
-  if (ts.isFunctionDeclaration(node)) return node.getText(source).replace(/^export\s+/, '')
-  if (!ts.isVariableDeclaration(node) || !node.initializer) throw new Error(`Missing ${name} initializer`)
-  const initializer = node.initializer
-  return (
-    ts.isCallExpression(initializer) && initializer.expression.getText(source) === 'useCallback'
-      ? initializer.arguments[0]!
-      : initializer
-  ).getText(source)
+  let expr: string
+  if (ts.isFunctionDeclaration(node)) {
+    expr = node.getText(source).replace(/^export\s+/, '')
+  } else {
+    if (!ts.isVariableDeclaration(node) || !node.initializer) throw new Error(`Missing ${name} initializer`)
+    const initializer = node.initializer
+    expr = (
+      ts.isCallExpression(initializer) && initializer.expression.getText(source) === 'useCallback'
+        ? initializer.arguments[0]!
+        : initializer
+    ).getText(source)
+  }
+  byName.set(name, expr)
+  return expr
 }
 
+const compiledScripts = new Map<string, vm.Script>()
+
 function evaluate<T>(expression: string, context: vm.Context): T {
-  const code = ts.transpileModule(`globalThis.result = (${expression});`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
-  }).outputText
-  vm.runInContext(code, context, { timeout: 1_000 })
+  let script = compiledScripts.get(expression)
+  if (!script) {
+    const code = ts.transpileModule(`globalThis.result = (${expression});`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
+    }).outputText
+    script = new vm.Script(code)
+    compiledScripts.set(expression, script)
+  }
+  script.runInContext(context, { timeout: 1_000 })
   return context.result as T
 }
 
@@ -76,27 +98,57 @@ function callback<T>(name: string, context: vm.Context, source = app): T {
   return evaluate<T>(namedExpression(source, name), context)
 }
 
-function reviewProp<T>(name: string, context: vm.Context): T {
-  const prop = uniqueNode(
-    app,
-    (node) =>
-      ts.isJsxAttribute(node) &&
-      node.name.getText(app) === name &&
-      ts.isJsxAttributes(node.parent) &&
-      (ts.isJsxSelfClosingElement(node.parent.parent) || ts.isJsxOpeningElement(node.parent.parent)) &&
-      node.parent.parent.tagName.getText(app) === 'Review'
-  ) as ts.JsxAttribute
-  if (!prop.initializer || !ts.isJsxExpression(prop.initializer) || !prop.initializer.expression) {
-    throw new Error(`Review ${name} is not an executable prop expression`)
+const appEffectCache = new Map<string, string>()
+
+function appEffectExpression(needle: string): string {
+  let expr = appEffectCache.get(needle)
+  if (expr === undefined) {
+    const effect = uniqueNode(
+      app,
+      (node) =>
+        ts.isCallExpression(node) &&
+        node.expression.getText(app) === 'useEffect' &&
+        (node.arguments[0]?.getText(app).includes(needle) ?? false)
+    ) as ts.CallExpression
+    expr = effect.arguments[0]!.getText(app)
+    appEffectCache.set(needle, expr)
   }
-  return evaluate<T>(prop.initializer.expression.getText(app), context)
+  return expr
 }
+
+const reviewPropCache = new Map<string, string>()
+
+function reviewProp<T>(name: string, context: vm.Context): T {
+  let expr = reviewPropCache.get(name)
+  if (expr === undefined) {
+    const prop = uniqueNode(
+      app,
+      (node) =>
+        ts.isJsxAttribute(node) &&
+        node.name.getText(app) === name &&
+        ts.isJsxAttributes(node.parent) &&
+        (ts.isJsxSelfClosingElement(node.parent.parent) || ts.isJsxOpeningElement(node.parent.parent)) &&
+        node.parent.parent.tagName.getText(app) === 'Review'
+    ) as ts.JsxAttribute
+    if (!prop.initializer || !ts.isJsxExpression(prop.initializer) || !prop.initializer.expression) {
+      throw new Error(`Review ${name} is not an executable prop expression`)
+    }
+    expr = prop.initializer.expression.getText(app)
+    reviewPropCache.set(name, expr)
+  }
+  return evaluate<T>(expr, context)
+}
+
+const reviewJsxHandlerCache = new Map<string, string>()
 
 function reviewJsxHandler(
   tagName: string,
   attributeName: string,
   options: { ariaLabel?: string; calls?: string } = {}
 ): string {
+  const key = `${tagName}\0${attributeName}\0${options.ariaLabel ?? ''}\0${options.calls ?? ''}`
+  const cached = reviewJsxHandlerCache.get(key)
+  if (cached !== undefined) return cached
   const attribute = uniqueNode(review, (node) => {
     if (!ts.isJsxAttribute(node) || node.name.getText(review) !== attributeName) return false
     const attributes = node.parent
@@ -134,10 +186,15 @@ function reviewJsxHandler(
   if (!attribute.initializer || !ts.isJsxExpression(attribute.initializer) || !attribute.initializer.expression) {
     throw new Error(`Review ${tagName}.${attributeName} is not an executable callback`)
   }
-  return attribute.initializer.expression.getText(review)
+  const expr = attribute.initializer.expression.getText(review)
+  reviewJsxHandlerCache.set(key, expr)
+  return expr
 }
 
+const optionalReviewExpressionCache = new Map<string, string | null>()
+
 function optionalReviewExpression(name: string): string | null {
+  if (optionalReviewExpressionCache.has(name)) return optionalReviewExpressionCache.get(name)!
   let found = false
   const visit = (node: ts.Node): void => {
     if (
@@ -148,7 +205,9 @@ function optionalReviewExpression(name: string): string | null {
     ts.forEachChild(node, visit)
   }
   visit(review)
-  return found ? namedExpression(review, name) : null
+  const result = found ? namedExpression(review, name) : null
+  optionalReviewExpressionCache.set(name, result)
+  return result
 }
 
 function reviewEffectExpression(predicate: (callback: ts.ArrowFunction) => boolean): string {
@@ -173,8 +232,10 @@ function reviewUseRef(name: string, renderValues: Record<string, unknown>): { cu
   )
 }
 
-function reviewEditCallbacks(renderValues: Record<string, unknown>) {
-  const bindings = Object.keys(renderValues).join(', ')
+let cachedReviewEditBody: string | null = null
+
+function reviewEditBody(): string {
+  if (cachedReviewEditBody !== null) return cachedReviewEditBody
   const optionalDraftHandler = optionalReviewExpression('handleRecapDraftChange') ?? 'undefined'
   const savedPathRefEffect = reviewEffectExpression((callback) => {
     let matches = false
@@ -202,25 +263,7 @@ function reviewEditCallbacks(renderValues: Record<string, unknown>) {
     visit(callback)
     return calls.has('setEditingRecap') && calls.has('setEditedRecap') && calls.has('setRecapEditError')
   })
-  const context = vm.createContext({ render: renderValues, Error, Promise })
-  return evaluate<{
-    recapDirty: boolean
-    recapDraft: string
-    startEditRecap: () => void
-    cancelEditRecap: () => void
-    requestCancelEditRecap: () => Promise<void>
-    saveRecap: () => Promise<boolean>
-    guardRecapEditNavigation: () => Promise<boolean>
-    draftOnChange: (event: { target: { value: string } }) => void
-    draftOnKeyDown: (event: Record<string, unknown>) => void
-    doneOnClick: () => void
-    resumeOnClick: () => void
-    recentOnClick: () => void
-    savedPathRefEffect: () => void
-    savedPathResetEffect: () => void
-  }>(
-    `(() => {
-      const { ${bindings} } = render;
+  cachedReviewEditBody = `
       const recapDirty = ${namedExpression(review, 'recapDirty')};
       const startEditRecap = ${namedExpression(review, 'startEditRecap')};
       const cancelEditRecap = ${namedExpression(review, 'cancelEditRecap')};
@@ -244,10 +287,29 @@ function reviewEditCallbacks(renderValues: Record<string, unknown>) {
         recentOnClick: ${reviewJsxHandler('button', 'onClick', { calls: 'onOpenPastMeeting' })},
         savedPathRefEffect: ${savedPathRefEffect},
         savedPathResetEffect: ${savedPathResetEffect}
-      };
-    })()`,
-    context
-  )
+      };`
+  return cachedReviewEditBody
+}
+
+function reviewEditCallbacks(renderValues: Record<string, unknown>) {
+  const bindings = Object.keys(renderValues).join(', ')
+  const context = vm.createContext({ render: renderValues, Error, Promise })
+  return evaluate<{
+    recapDirty: boolean
+    recapDraft: string
+    startEditRecap: () => void
+    cancelEditRecap: () => void
+    requestCancelEditRecap: () => Promise<void>
+    saveRecap: () => Promise<boolean>
+    guardRecapEditNavigation: () => Promise<boolean>
+    draftOnChange: (event: { target: { value: string } }) => void
+    draftOnKeyDown: (event: Record<string, unknown>) => void
+    doneOnClick: () => void
+    resumeOnClick: () => void
+    recentOnClick: () => void
+    savedPathRefEffect: () => void
+    savedPathResetEffect: () => void
+  }>(`(() => {\n      const { ${bindings} } = render;${reviewEditBody()}\n    })()`, context)
 }
 
 function deferred<T>() {
@@ -421,14 +483,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     ),
     discardMeeting: callback<() => Promise<void>>('discardMeeting', context),
     autosave() {
-      const effect = uniqueNode(
-        app,
-        (node) =>
-          ts.isCallExpression(node) &&
-          node.expression.getText(app) === 'useEffect' &&
-          node.arguments[0]?.getText(app).includes("if (view !== 'review') return")
-      ) as ts.CallExpression
-      const run = evaluate<() => void>(effect.arguments[0]!.getText(app), context)
+      const run = evaluate<() => void>(appEffectExpression("if (view !== 'review') return"), context)
       return run()
     }
   }
@@ -664,14 +719,7 @@ describe('actual App live recap lifecycle', () => {
       answerCompletion: 'complete',
       saveAttempts: 0
     })
-    const effect = uniqueNode(
-      app,
-      (node) =>
-        ts.isCallExpression(node) &&
-        node.expression.getText(app) === 'useEffect' &&
-        node.arguments[0]?.getText(app).includes("if (view !== 'review') return")
-    ) as ts.CallExpression
-    const autosave = evaluate<() => void>(effect.arguments[0]!.getText(app), h.context)
+    const autosave = evaluate<() => void>(appEffectExpression("if (view !== 'review') return"), h.context)
     autosave()
     const aPath = h.context.savingPromiseRef.current as Promise<string | null>
     h.context.meetingStartRef.current = 200
@@ -1505,16 +1553,10 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       }
     })
     context.recapWriteKey = callback('recapWriteKey', context)
-    const effect = uniqueNode(
-      app,
-      (node) =>
-        ts.isCallExpression(node) &&
-        node.expression.getText(app) === 'useEffect' &&
-        node.arguments[0]
-          ?.getText(app)
-          .includes(lane === 'past' ? 'const owningId = recapGenId' : "if (view !== 'review') return")
-    ) as ts.CallExpression
-    const generated = evaluate<() => void>(effect.arguments[0]!.getText(app), context)
+    const generated = evaluate<() => void>(
+      appEffectExpression(lane === 'past' ? 'const owningId = recapGenId' : "if (view !== 'review') return"),
+      context
+    )
     context.updateRecapManually = callback('updateRecapManually', context)
     const onUpdateRecap = reviewProp<(file: string, text: string) => Promise<{ ok: boolean }>>('onUpdateRecap', context)
     const editor = vm.createContext({
@@ -1562,7 +1604,11 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
   })
 })
 
+const draftAutosaveEffectCache = new WeakMap<ts.SourceFile, ts.CallExpression>()
+
 function draftAutosaveEffect(source = app): ts.CallExpression {
+  const cached = draftAutosaveEffectCache.get(source)
+  if (cached) return cached
   const imported = source.statements.filter(
     (node): node is ts.ImportDeclaration =>
       ts.isImportDeclaration(node) &&
@@ -1599,6 +1645,7 @@ function draftAutosaveEffect(source = app): ts.CallExpression {
   ) as ts.CallExpression
   if (effect.arguments[1]?.getText(source).replace(/\s/g, '') !== '[listen.listening,mode]')
     throw new Error('Autosave lifecycle must keep the listening and mode dependencies')
+  draftAutosaveEffectCache.set(source, effect)
   return effect
 }
 
