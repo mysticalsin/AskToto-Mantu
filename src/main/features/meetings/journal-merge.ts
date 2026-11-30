@@ -1,6 +1,7 @@
 import type { TranscriptLine } from '@shared/transcript-line'
 import { draftSummaryFields } from './draft-transcript-document'
 import { parseMeetingDocument, serializeMeetingDocument } from './meeting-document'
+import { yamlFlowItem } from './transcript-document-format'
 import {
   decodeStoredMeetingSpeechAsync,
   renderMeetingTranscriptAsync,
@@ -69,7 +70,7 @@ function withSummaryFields(text: string, lines: readonly TranscriptLine[], start
   const { durMin, participants } = draftSummaryFields(lines, startedAt)
   document.lines = document.lines.map((line) => {
     if (line.startsWith('duration_min: ')) return `duration_min: ${durMin}`
-    if (line.startsWith('participants: ')) return `participants: [${participants.join(', ')}]`
+    if (line.startsWith('participants: ')) return `participants: [${participants.map(yamlFlowItem).join(', ')}]`
     return line
   })
   return serializeMeetingDocument(document)

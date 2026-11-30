@@ -25,6 +25,7 @@ import {
 } from '@shared/recall-search'
 import { ByteBudgetCache, READ_CACHE_MAX_BYTES } from './history-read-cache'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
+import { parseYamlFlowList } from './features/meetings/transcript-document-format'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
 // document kinds in one place: History, search, recap editing, and erasure must never disagree about
@@ -270,10 +271,7 @@ async function readMeetingUncached(
     }
     const fm = frontmatter(text)
     if (!isMeetingDocumentType(fm.type)) return null
-    const topics = (fm.topics || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
+    const topics = parseYamlFlowList(fm.topics)
     return {
       text,
       sum: {
@@ -282,10 +280,7 @@ async function readMeetingUncached(
         date: fm.date || '',
         mode: fm.mode || 'general',
         durationMin: Number(fm.duration_min || 0),
-        participants: (fm.participants || '')
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
+        participants: parseYamlFlowList(fm.participants),
         ...(topics.length ? { topics } : {}),
         ...(fm.status === 'recovered' ? { recovered: true } : {}),
         ...(fm.confidential === 'true' ? { confidential: true } : {})
