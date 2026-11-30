@@ -313,10 +313,6 @@ export function startSecondPassBackfill(
   return { started: true, total }
 }
 
-export function cancelSecondPassBackfill(): void {
-  cancelled = true
-}
-
 export function whenSecondPassSettles(): Promise<void> {
   return task ?? Promise.resolve()
 }

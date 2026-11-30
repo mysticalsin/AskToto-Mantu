@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 
 export const AUDIT_COUNTS_SCHEMA = 'audit-counts/1'
 
-// Basename of a rotated audit generation (`audit-<epoch-ms>.log`); mirrors AUDIT_ARCHIVE_PATTERN in
-// src/main/logger.ts.
+// Basename of a rotated audit generation (`audit-<epoch-ms>.log`). Same shape as the
+// rotation filter in src/main/logger.ts.
 const ARCHIVE_PATTERN = /^audit-(\d+)\.log$/
 
 /** The only event names that leave this tool. Everything else is folded into one `other` count. */
