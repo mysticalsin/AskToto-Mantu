@@ -43,10 +43,8 @@ export type DataStoreId =
   | 'custom-mcp'
   | 'desktop-tasks'
   | 'desktop-task-acks'
-  | 'computer-control-receipts'
   | 'voiceprints'
   | 'artifacts-registry'
-  | 'task-browser-profile'
   | 'operator-outbox'
   | 'feedback-outbox'
   | 'mcp-push-queue'
@@ -452,19 +450,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     paths: ['desktop-action-acks.json']
   }),
   row({
-    id: 'computer-control-receipts',
-    label: 'Computer control receipt log',
-    dataClass: 'receipt',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    scope: 'owner-partition',
-    phase: 3,
-    recreatedBy: ['computer control act'],
-    names: ['computer-control-receipts'],
-    owner: 'computer-control/computer-control-runtime.ts',
-    partitionPaths: ['computer-control-receipts/{pid}.json']
-  }),
-  row({
     id: 'voiceprints',
     label: 'Speaker voiceprints',
     dataClass: 'biometric',
@@ -487,16 +472,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'owner-partition',
     phase: 3,
     recreatedBy: ['export and tool producers']
-  }),
-  row({
-    id: 'task-browser-profile',
-    label: 'Task browser profile',
-    dataClass: 'cache',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    scope: 'device',
-    phase: 3,
-    recreatedBy: ['task browser use']
   }),
   row({
     id: 'operator-outbox',

@@ -14,8 +14,6 @@ export function rendererInputs(rendererRoot: string, env: Record<string, string 
     decoder: resolve(rendererRoot, 'decoder.html'),
     // C32 Part D: the guided grant helper window beside System Settings / Settings.
     'permission-helper': resolve(rendererRoot, 'permission-helper.html'),
-    // G43: the transparent annotation layer that draws marks over a display.
-    annotation: resolve(rendererRoot, 'annotation.html'),
     // G97: the connector confirm window (the only place a connector write is confirmed).
     'confirm-window': resolve(rendererRoot, 'confirm-window.html'),
     coach: resolve(rendererRoot, 'coach.html'),

@@ -38,7 +38,7 @@ export function voiceOutcomeNotice(outcome: VoiceTurnOutcome): string | null {
       return null
     }
     default:
-      // stale, clarify, clarify_ended and walkthrough carry their own surface.
+      // stale, clarify, and clarify_ended carry their own surface.
       return null
   }
 }

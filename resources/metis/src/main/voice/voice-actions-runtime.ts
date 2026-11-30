@@ -48,7 +48,6 @@ import { createVoiceChordWiring, type VoiceChordWiring } from './chord-wiring'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { commandSpeechAvailability, createParakeetPresence } from './voice-availability'
 import { onSpeechBackupUsableChange, speechBackupAvailability } from '../speech-backup-status'
-import type { WalkthroughIpcSurface } from '../ipc/walkthrough-ipc'
 import { VoiceSession, type VoiceAuditPhase, type VoiceTurnClaim } from './voice-session'
 import { voiceHudStatus } from './voice-hud-status'
 import { voiceOutcomeNotice } from './voice-outcome-notice'
@@ -96,8 +95,6 @@ export interface VoiceActionsRuntimeDeps {
     handle(text: string, claim: VoiceTurnClaim): void
     /** G35: the pending clarifying question is gone (Stop, sign-out, owner switch, a meeting, a renderer reset). */
     dropClarification?(reason: ClarifyDropReason): void
-    /** G45: the walkthrough surface the renderer bridge reaches (view and the owner's four actions). */
-    walkthrough?: WalkthroughIpcSurface
   }
   /**
    * Dictation (G22) shares this runtime's hooks. `ports` is where the operating system binds the focused field and
@@ -172,8 +169,6 @@ export interface VoiceActionsRuntime {
   report(raw: unknown): { ok: boolean }
   /** The Settings chord recorder opened or closed (validated here). While open, a hold opens no turn. */
   setChordRecorderActive(raw: unknown): { ok: boolean }
-  /** G45: the walkthrough surface of the voice turns, for the renderer bridge. Null when none is bound. */
-  walkthrough: WalkthroughIpcSurface | null
   dispose(): void
 }
 
@@ -534,7 +529,6 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
     snapshot: () => session.snapshot(),
     dictationStatus: () => dictation.status(),
     dictationActive: () => dictation.active(),
-    walkthrough: deps.turns?.walkthrough ?? null,
     onSignedIn() {
       chord.onSignedIn()
       dictation.onSignedIn()

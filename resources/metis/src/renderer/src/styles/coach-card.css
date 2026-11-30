@@ -1,16 +1,10 @@
-/* G45 walkthrough coach. The dock sits on the right, not at the top of the chat sidecar. */
+/* Right-edge coach shell. The frozen onboarding contract still mounts it. It draws nothing and takes no hits. */
 .coach-dock {
   position: fixed;
-  right: 12px;
-  top: 50%;
-  z-index: 40;
-  width: min(280px, 32vw);
-  transform: translateY(-50%);
+  width: 0;
+  height: 0;
+  overflow: hidden;
   pointer-events: none;
-}
-.coach-dock .coach-card {
-  margin: 0;
-  pointer-events: auto;
 }
 
 /* The live coach on the overlay: an opaque surface, so its light text reads over any desktop behind the window. */
@@ -20,8 +14,7 @@
   border-radius: 16px;
   background: linear-gradient(180deg, var(--color-coach-surface-top) 0%, var(--color-coach-surface-bottom) 100%);
 }
-
-/* G45 walkthrough coach card (DESIGN.md "Transient pointers"). Tokens only. */
+/* Coach showcase card (DESIGN.md "Coach showcase"). Tokens only. */
 .coach-card {
   flex: 0 0 auto;
   margin: 0 14px 8px;
@@ -32,12 +25,6 @@
   background: var(--color-hair-soft);
   color: var(--color-ink-2);
   animation: coach-card-enter 180ms var(--ease-spring) both;
-}
-.coach-card[data-coach-tone="paused"] {
-  border-left-color: var(--color-warn);
-}
-.coach-card[data-coach-tone="ended"] {
-  border-left-color: var(--color-hair-strong);
 }
 .coach-card__heading {
   margin: 0;
@@ -54,8 +41,7 @@
   font-weight: 600;
   line-height: 1.35;
 }
-.coach-card__status,
-.coach-card__budget {
+.coach-card__status {
   margin: 4px 0 0;
   color: var(--color-ink-3);
   font-size: 11px;

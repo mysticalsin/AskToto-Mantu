@@ -51,7 +51,7 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 - **OVERLAY-FR-12**: While Listen is active, the bar MUST show a recording indicator (a red recording dot on the
   Listen control and an elapsed timer); when paused, the dot MUST go grey and still.
 - **OVERLAY-FR-13**: Every composited Métis window, the overlay included, MUST follow the "Hide from screen capture"
-  setting (default on); the screen-mark annotation window MUST always be hidden from capture.
+  setting (default on); the dictation HUD MUST always be hidden from capture.
 - **OVERLAY-FR-14**: The toolbar's eye button MUST toggle that setting and state the current state and what a click
   will do ("Hidden from screen share. Click to make Métis visible." / "Visible in screen share. Click to hide
   Métis."); when the setting is managed it MUST be disabled and say so.

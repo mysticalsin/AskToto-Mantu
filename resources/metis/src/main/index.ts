@@ -601,7 +601,6 @@ import { tellTeamsMeetingChat } from './teams-meeting-notice'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
-import { createScreenMarksRuntime } from './features/screen-marks/runtime'
 import { captureReasonForPhase, createScreenObservation } from './features/screen-observation/screen-observation'
 import { ScreenScopeSchema, type ScreenRegion, type ScreenScope } from '@shared/screen-observation'
 import {
@@ -4674,10 +4673,8 @@ class PrivateViewBlockedError extends Error {
 
 let contextGrants: ContextGrants | null = null
 
-const screenMarks = createScreenMarksRuntime((m) => mainLog.warn(m), assertMainWindow) // G43 marks + annotation windows
 /** Admission, identity, reuse and revocation of every screen capture (G16, features/screen-observation). */
 const screenObservation = createScreenObservation({
-  ...screenMarks.hooks,
   captureOnce: (request) => captureScreenshotOnce(request.displayId, request.region).then(ocrCapture.remember),
   cursorDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,

@@ -11,11 +11,8 @@ import { createVoiceActionsPreloadApi } from './voice-actions'
 import { createSessionContextPreloadApi } from './session-context'
 import { createTaskCardsPreloadApi } from './task-cards'
 import { createContextGrantsPreloadApi } from './context-grants'
-import { createScreenMarksPreloadApi } from './screen-marks'
-import { createTaskBrowserPreloadApi } from './task-browser'
 import { createExportPreloadApi } from './export-reveal'
 import { createFeedbackPreloadApi } from './feedback'
-import { createWalkthroughPreloadApi } from './walkthrough'
 import { createArtifactsPreloadApi } from './artifacts'
 import { createLinksPreloadApi } from './links'
 import { createAssistantsPreloadApi } from './assistants'
@@ -75,11 +72,8 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createCommandConfirmPreloadApi(ipc),
     ...createTaskCardsPreloadApi(ipc),
     ...createContextGrantsPreloadApi(ipc),
-    ...createScreenMarksPreloadApi(ipc),
-    ...createTaskBrowserPreloadApi(ipc),
     ...createExportPreloadApi(ipc),
     ...createFeedbackPreloadApi(ipc),
-    ...createWalkthroughPreloadApi(ipc),
     ...createArtifactsPreloadApi(ipc),
     ...createLinksPreloadApi(ipc),
     ...createAssistantsPreloadApi(ipc),

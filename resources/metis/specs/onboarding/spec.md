@@ -3,7 +3,7 @@
 **Area id**: `ONBOARDING` · **Status**: Draft · **Last updated**: 2026-11-12
 **Code** (under `resources/metis/`): `src/renderer/src/components/OnboardingExperience.tsx` and `Onboarding*.tsx`,
 `src/renderer/src/lib/onboarding-*.ts`, `src/renderer/src/lib/permission-ask.ts`,
-`src/main/features/onboarding/` (role interview), `src/main/features/walkthrough/`, `src/main/capture-permissions/`,
+`src/main/features/onboarding/` (role interview), `src/main/capture-permissions/`,
 `src/main/windows/permission-helper-window.ts`, `src/main/index.ts` (exclusive stage, `onboardingExit`) ·
 **UI rules**: `resources/metis/DESIGN.md` (Onboarding, Onboarding appearance, After exclusive exit, Transient
 pointers), `docs/design/ONBOARDING-FLOW.md`, `docs/ONBOARDING-EXPERIENCE.md`
@@ -11,8 +11,7 @@ pointers), `docs/design/ONBOARDING-FLOW.md`, `docs/ONBOARDING-EXPERIENCE.md`
 ## Purpose
 
 The first-run tour that introduces Métis, picks where the overlay lives, checks and asks for the permissions it
-needs, records the user's recording-consent promise and lands them on the overlay; plus the guided walkthrough
-that coaches the owner through a task in another app.
+needs, records the user's recording-consent promise and lands them on the overlay.
 
 ## Who uses it
 
@@ -51,8 +50,7 @@ that coaches the owner through a task in another app.
 - **ONBOARDING-FR-11**: Setup's Continue MUST never be blocked by permissions or transcription files; it reads
   "Continue anyway" while permissions still need attention, and unfinished downloads keep running and can be
   retried in Settings.
-- **ONBOARDING-FR-12**: Accessibility permission MUST NOT be requested during onboarding (it is read only by the
-  walkthrough and computer-control features).
+- **ONBOARDING-FR-12**: Accessibility permission MUST NOT be requested during onboarding.
 - **ONBOARDING-FR-13**: Provider setup MUST be optional: the Métis AI row reports real provider readiness, and Ready
   offers an optional link to Settings → AI. No API key step blocks the tour.
 - **ONBOARDING-FR-14**: Personalize MUST let the user pick a mode and MUST require the "Tell the room" consent
@@ -68,13 +66,8 @@ that coaches the owner through a task in another app.
   motion MUST drop animation and video but MUST NOT mute.
 - **ONBOARDING-FR-20**: Settings MUST offer "Replay onboarding", which restarts the tour from the hero without
   changing other settings, and is unavailable while a meeting is being listened to.
-- **ONBOARDING-FR-21**: The walkthrough MUST be off unless its feature switch is on, MUST refuse to start during a
-  meeting, without an owner window, or while another walkthrough is live, and MUST say plainly when it has no plan.
-- **ONBOARDING-FR-22**: A walkthrough step MUST advance only when a fresh observation of the screen verifies it;
-  screen text MUST never become an instruction; the walkthrough MUST stop honestly at 15 steps and MUST only guide,
-  never act for the owner.
-- **ONBOARDING-FR-23**: The walkthrough MUST pause on screen lock, when a meeting starts, or when another app holds
-  focus too long, and MUST NOT resume into a meeting.
+- **ONBOARDING-FR-21**: The guided walkthrough is not in the app. The right-edge coach dock is an empty shell the
+  onboarding layout contract still mounts. It draws nothing and starts nothing.
 
 ## Acceptance criteria
 
@@ -97,8 +90,7 @@ that coaches the owner through a task in another app.
 | ONBOARDING-AC-15 | Interview at step 2 | App restarts | Interview loads at step 2 with the same answers; nothing readable on disk | test `resources/metis/src/main/features/onboarding/interview-service.test.ts` |
 | ONBOARDING-AC-16 | Onboarding finished | Stage closes | Overlay parks in the chosen layout; no music keeps playing | by hand |
 | ONBOARDING-AC-17 | Settings | User confirms Replay onboarding | `onboardingDone` is set false and the tour restarts | test `resources/metis/src/renderer/src/components/OnboardingExperience.mqa283.test.ts` |
-| ONBOARDING-AC-18 | A meeting is live | Walkthrough start is requested | Refused with status "meeting" | test `resources/metis/src/main/features/walkthrough/walkthrough-runtime.test.ts` |
-| ONBOARDING-AC-19 | A 20-step plan | 15 steps are verified | Walkthrough stops with reason "budget" and says 15 | test `resources/metis/src/main/features/walkthrough/walkthrough-engine.test.ts` |
+| ONBOARDING-AC-18 | Overlay is up | Coach dock shows | Empty shell | contract |
 
 ## Out of scope
 
@@ -108,7 +100,7 @@ that coaches the owner through a task in another app.
 
 ## Open questions
 
-- **Decided 2026-11-12**: the walkthrough stays in this area as a preview until it ships.
+- **Decided 2026-11-28**: the guided walkthrough is removed. The coach dock shell stays for the frozen layout contract.
 
 ## Changes
 
@@ -117,3 +109,4 @@ that coaches the owner through a task in another app.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-11-28 | Removed the guided walkthrough; the coach dock shell stays inert | — |

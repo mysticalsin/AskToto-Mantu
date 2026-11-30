@@ -53,8 +53,8 @@ said out loud. It changes only by amendment (end of this file).
 - Keep IPC sender validation, content protection (hide from screen capture), encryption at rest, the audit hash chain
   and the visible recording indicator. Weakening one needs an amendment.
 - No secrets, tokens, account IDs or personal emails in code, docs, specs, commits or PR text.
-- Tool output, fetched pages and connector results are untrusted input; actions on the user's computer or accounts
-  (computer control, connectors, M365) ask before acting unless the user's grant covers that exact action.
+- Tool output, fetched pages and connector results are untrusted input; a confirmed desktop command, connectors, and
+  M365 ask before acting unless the user's grant covers that exact action.
 
 ## VI. Real behaviour only
 

@@ -301,21 +301,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/data-rights/receipt-log']
   },
   {
-    id: 'computer-control-receipts',
-    kind: 'app-component',
-    title: 'Computer control step record',
-    reads:
-      'Nothing from other apps: only the kind of step Métis took there (press, focus, type, select), whether it worked, and when.',
-    storedAt: 'Métis app data on this Mac, one small file for each signed-in owner.',
-    privacyClass: 'P1',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'The latest 200 steps are kept.',
-    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
-    userDataEntries: ['computer-control-receipts'],
-    evidence: ['src/main/computer-control/receipt-log']
-  },
-  {
     id: 'connected-tools',
     kind: 'personal',
     title: 'Connected tools',
@@ -357,8 +342,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
     howToDelete: 'Erase in Settings › Meetings › Your data deletes task history and acknowledgements.',
-    userDataEntries: ['desktop-action-tasks.bin', 'desktop-action-acks.json', 'task-browser-disclosure.txt'],
-    evidence: ['src/main/tasks/desktop-action-task-runtime', 'src/main/task-browser/task-browser-runtime']
+    userDataEntries: ['desktop-action-tasks.bin', 'desktop-action-acks.json'],
+    evidence: ['src/main/tasks/desktop-action-task-runtime']
   },
   {
     id: 'usage-and-logs',
