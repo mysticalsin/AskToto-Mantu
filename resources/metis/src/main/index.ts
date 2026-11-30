@@ -55,6 +55,7 @@ import {
   type MeetingPhaseTransitionDeps
 } from './lifecycle/meeting-phase-wiring'
 import { registerAsrFeedIpc } from './ipc/asr-feed-ipc'
+import { registerWhisperTierIpc } from './ipc/whisper-tier-ipc'
 import { registerMeetingPhaseIpc } from './ipc/meeting-phase-ipc'
 import {
   installAsrVocabularySnapshot,
@@ -792,10 +793,18 @@ import {
   parakeetModelReady,
   ensureParakeetModel,
   parakeetTranscribe, importParakeetLanguage,
+  whisperSherpaTranscribe,
   parakeetRelease,
   peekParakeetHostFault,
   killParakeetHostForQuit
 } from './parakeet'
+import {
+  bestInstalledWhisperTier,
+  getWhisperDeviceTierState,
+  installRecommendedWhisperTier,
+  maybeAutoInstallBestWhisperForDevice,
+  removeWhisperDeviceModels
+} from './whisper-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
@@ -5829,6 +5838,9 @@ function registerIpc(): void {
     }
     const next = setSettingsWithSpeakerPolicy(p)
     speechPackDesktop?.refresh()
+    if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
+      void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
+    }
     auditLog('settings.changed', { keys: Object.keys(p) })
     // Both onboarding transitions replace the window only after this handler replies: `onboarding:enter`
     // for Replay, `onboarding:exit` for Act 6. Never destroy this renderer in the middle of its invoke.
@@ -6860,6 +6872,21 @@ function registerIpc(): void {
     parakeetTranscribe,
     appleSpeechTranscribe,
     appleSpeechLocale,
+    getSettings,
+    captureLiveSpeakerKey,
+    labelThemAudio,
+    observeOperatorAudio
+  })
+  registerWhisperTierIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    takeHotPath,
+    getTierState: getWhisperDeviceTierState,
+    installRecommendedTier: () => installRecommendedWhisperTier({ explicit: true }),
+    removeModels: removeWhisperDeviceModels,
+    bestInstalledTier: bestInstalledWhisperTier,
+    whisperSherpaTranscribe,
     getSettings,
     captureLiveSpeakerKey,
     labelThemAudio,
@@ -8757,6 +8784,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         } catch {
           /* best-effort — never block startup */
         }
+      })
+      bootWork.run('maybeAutoInstallWhisperTier', () => {
+        if (getSettings().asrEngine === 'whisper') void maybeAutoInstallBestWhisperForDevice()
       })
       // Unpackaged (dev/QA) runs show Electron's default icon in the Dock — brand them with the Mantu M so
       // a dev window is never mistaken for "the Electron thing". Packaged builds get build/icon.png baked

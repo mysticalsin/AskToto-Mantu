@@ -41,6 +41,12 @@ import {
 } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 import {
+  bootWhisperSherpaSession,
+  dispatchWhisperSherpaWindow,
+  hasWhisperSherpaBoot,
+  hasWhisperSherpaFeed
+} from './listen-whisper-sherpa'
+import {
   admittedOverflow,
   drainAdmittedOverflow,
   noteAdmittedWindow,
@@ -392,6 +398,25 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         })
       return
     }
+    if (engineRef.current === 'whisper' && hasWhisperSherpaFeed()) {
+      dispatchWhisperSherpaWindow({
+        audio: job.audio,
+        speaker: job.speaker,
+        startedAt: job.startedAt,
+        partial: job.partial,
+        language: asrLanguageRef?.current ?? 'auto',
+        jobEpoch,
+        currentEpoch: () => sessionEpochRef.current,
+        clearProvisional,
+        dropProvisionalSpeaker,
+        commitLine,
+        setBusy: (next) => {
+          busy.current = next
+        },
+        pump
+      })
+      return
+    }
     // Only the whisper engine falls through to here (parakeet/apple both returned above). In 'auto' mode
     // Whisper cannot tell what language this window is on its own (see PROBE_EVERY's block comment) — feed
     // it to Parakeet on the probe cadence too, BEFORE the audio buffer is transferred to the worker below
@@ -461,6 +486,19 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     onFallbackRef.current?.(`${failedEngine === 'apple' ? 'Apple Speech' : 'Parakeet'} failed repeatedly`)
     // Keep fallback silent; onEngineFallback records its Settings footnote.
     setState((s) => ({ ...s, loading: true }))
+    if (hasWhisperSherpaBoot()) {
+      void bootWhisperSherpaSession({
+        language: asrLanguageRef?.current ?? 'auto',
+        isOpen: () => sessionEpochRef.current === epoch && engineRef.current === 'whisper',
+        setReadyNow,
+        onLoading: (pct) => setState((s) => ({ ...s, loading: true, loadingPct: pct })),
+        onReady: (status) =>
+          setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null, recognizerStatus: status })),
+        onFail: (message) => failAdmittedCapture(message),
+        pump
+      })
+      return
+    }
     void getAsrBundled()
       .then((bundled) => {
         if (sessionEpochRef.current !== epoch || engineRef.current !== 'whisper') return

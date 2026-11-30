@@ -21,9 +21,14 @@ import { mainLog } from './logger'
 import { getSettings, setSettings } from './store'
 import { asrModelRoot, isHighTierAsrModelReady } from './asr-model-download'
 import { ensureWhisperFloorAssets, resolveWhisperModelsRoot } from './asr-bundled-ensure'
-import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
+import {
+  assertLegacyRuntimeClosure,
+  legacyRuntimeClosureAvailable
+} from './features/components/speech-pack/package-runtime-state'
 import { isSilentChunk } from './silence-gate'
 import { resolveAsrVocabulary } from './asr-vocabulary'
+import { whisperSherpaTranscribe } from './parakeet'
+import { bestInstalledWhisperTier, ensureBestWhisperForDevice } from './whisper-device-provisioner'
 
 /** resources/models — or userData/asr-models when the floor was fetched after install. */
 function modelsDir(): Promise<string> {
@@ -523,6 +528,16 @@ export async function whisperImportTranscribe(
 ): Promise<string> {
   // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
   if (isSilentChunk(samples)) return ''
+  // Prefer a verified sherpa-onnx Whisper tier when present, or auto-provision one on lean builds
+  // where the legacy transformers.js runtime closure is absent.
+  const installedSherpa = await bestInstalledWhisperTier().catch(() => null)
+  const sherpaTier =
+    installedSherpa ?? (!(await legacyRuntimeClosureAvailable()) ? await ensureBestWhisperForDevice() : null)
+  if (sherpaTier) {
+    const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+    const rawText = await whisperSherpaTranscribe(samples, sherpaTier.files, { language, vocabulary })
+    return finalizeDecodedText(rawText)
+  }
   await assertLegacyRuntimeClosure('asr')
   await ensureWhisperFloorAssets()
   applyInitLanguage(language)
