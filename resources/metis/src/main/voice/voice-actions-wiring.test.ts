@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DictationCaptureHost } from '../features/dictation'
+import { readModuleSource } from '../../test-helpers/module-source'
 import type { VoiceActionsRuntimeDeps } from './voice-actions-runtime'
 
 const seen = vi.hoisted(() => ({
@@ -8,7 +9,17 @@ const seen = vi.hoisted(() => ({
   dictionarySubscribers: 0
 }))
 const hostFor = vi.hoisted(() => ({ host: { tag: 'standalone' } as unknown as DictationCaptureHost | null }))
+const chromeState = vi.hoisted(() => ({
+  minimized: false,
+  islandResting: false,
+  pinned: false,
+  settingsSurfaceOpen: false,
+  parkLatched: false
+}))
 
+vi.mock('../features/overlay-state/overlay-state', () => ({
+  readOverlayChrome: () => ({ ...chromeState })
+}))
 vi.mock('./voice-actions-runtime', () => ({
   createVoiceActionsRuntime: (deps: VoiceActionsRuntimeDeps) => {
     seen.deps = deps
@@ -42,6 +53,11 @@ beforeEach(() => {
   seen.deps = null
   seen.platforms.length = 0
   seen.dictionarySubscribers = 0
+  chromeState.minimized = false
+  chromeState.islandResting = false
+  chromeState.pinned = false
+  chromeState.settingsSurfaceOpen = false
+  chromeState.parkLatched = false
   hostFor.host = { tag: 'standalone' } as unknown as DictationCaptureHost
 })
 
@@ -93,5 +109,48 @@ describe('production wiring of voice actions', () => {
   it('asks for the standalone host of the runtime platform', () => {
     createVoiceActionsRuntime({ ...base, platform: 'win32' })
     expect(seen.platforms).toEqual(['win32'])
+  })
+
+  it('treats parked Hide/Island, minimized Circle, and open Settings sheets as not showing the voice pill', () => {
+    let visible = true
+    let destroyed = false
+    createVoiceActionsRuntime({
+      ...base,
+      window: () => ({
+        isDestroyed: () => destroyed,
+        isVisible: () => visible,
+        webContents: { send: () => undefined }
+      })
+    })
+    const windowShown = (seen.deps as { windowShown?: () => boolean } | null)?.windowShown
+    expect(typeof windowShown).toBe('function')
+    expect(windowShown?.()).toBe(true)
+
+    chromeState.islandResting = true
+    expect(windowShown?.()).toBe(false)
+    chromeState.islandResting = false
+
+    chromeState.minimized = true
+    expect(windowShown?.()).toBe(false)
+    chromeState.minimized = false
+
+    chromeState.settingsSurfaceOpen = true
+    expect(windowShown?.()).toBe(false)
+    chromeState.settingsSurfaceOpen = false
+
+    visible = false
+    expect(windowShown?.()).toBe(false)
+    visible = true
+    destroyed = true
+    expect(windowShown?.()).toBe(false)
+  })
+
+  it('sends command-mic transcription on the dictation priority lane', () => {
+    const index = readModuleSource(__dirname, '../index').text
+    const at = index.indexOf('commandSpeechCapture = new CommandSpeechCapture')
+    expect(at).toBeGreaterThan(-1)
+    const block = index.slice(at, index.indexOf('conversation.init', at))
+    expect(block).toContain("return parakeetTranscribe(samples, { priority: 'dictation' })")
+    expect(block).not.toContain('return parakeetTranscribe(samples)\n')
   })
 })

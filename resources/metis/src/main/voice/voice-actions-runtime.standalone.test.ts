@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+import { IPC } from '@shared/ipc'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { VOICE_ACTIONS_IPC } from '@shared/voice/voice-turn'
 import type { InputSessionLease } from '@shared/input-session'
+import { InputSessionAuthority } from '../input-session-authority'
 import type { DictationStatus } from '@shared/dictation-status'
 import type { DictationCaptureHost, DictationCaptureSink } from '../features/dictation'
 import type { ChordWatcherEvent, ChordWatcherStatus } from './chord-watcher'
@@ -146,6 +148,40 @@ function setup(over: { visible?: boolean; stored?: Partial<typeof DEFAULT_VOICE_
   const emit = (event: ChordWatcherEvent): void => runtime.onChordEvent(event)
   const release: ChordWatcherEvent = { type: 'released', reason: 'release' }
   return { runtime, deps, state, authority, activation, capture, sent, notified, handled, order, wiring, emit, release }
+}
+
+const SLOT_OWNER = {
+  webContentsId: 7,
+  frameId: '12:3',
+  isTopFrame: true as const,
+  authSessionGeneration: 3,
+  contextRevision: 9
+}
+const SLOT_PROBE = {
+  source: 'application-probe' as const,
+  purpose: 'conversation' as const,
+  activation: 'ambient' as const
+} as const
+
+/** A real authority, a probe already held, then a standalone voice turn that has taken the slot. */
+function listeningVoiceSlot() {
+  const h = setup()
+  let n = 0
+  let notify: (reason: import('@shared/input-session').InputSessionStopReason) => void = () => undefined
+  const authority = new InputSessionAuthority({
+    now: () => 1_700_000_000_000,
+    token: () => (++n).toString(16).padStart(48, '0'),
+    onHardStop: (reason) => notify(reason)
+  })
+  const runtime = createVoiceActionsRuntime({ ...h.deps, authority })
+  notify = (reason) => runtime.onHardStop(reason)
+  runtime.start()
+  expect(authority.start(SLOT_OWNER, SLOT_PROBE).ok).toBe(true)
+  const voiceWiring = wiringCalls.at(-2) as VoiceChordWiringDeps
+  voiceWiring.onPending?.('start')
+  runtime.onChordEvent({ type: 'armed' })
+  expect(authority.start(SLOT_OWNER, SLOT_PROBE)).toEqual({ ok: false, reason: 'busy' })
+  return { h, runtime, authority }
 }
 
 describe('hold-to-talk through the standalone capture host', () => {
@@ -673,5 +709,77 @@ describe('hold-to-talk through the standalone capture host', () => {
     noCapture.start()
     noCapture.onChordEvent({ type: 'armed' })
     expect(noCapture.snapshot()).toMatchObject({ state: 'failed', reason: 'window_hidden' })
+  })
+
+  it('shows the standalone indicator and reveals the parked overlay on an 8x2 Hide hairline', () => {
+    const h = setup({ visible: true })
+    const runtime = createVoiceActionsRuntime({
+      ...h.deps,
+      windowShown: () => false
+    })
+    runtime.start()
+    runtime.onChordEvent({ type: 'armed' })
+    h.capture.sink.capturing('v-1')
+    expect(h.capture.shown.map((s) => s.state)).toContain('starting')
+    expect(h.capture.shown.map((s) => s.state)).toContain('listening')
+    runtime.onChordEvent(h.release)
+    h.capture.sink.transcript('v-1', 'what is on my calendar')
+    expect(h.order).toEqual(['reveal', 'handle'])
+    runtime.notifyOutcome({ kind: 'unsupported' }, 'v-1')
+    expect(h.notified).toEqual(["Métis can't do that by voice yet."])
+  })
+
+  it('arms on key-down over a Settings probe and not over a wake lease', () => {
+    const h = setup({ visible: true })
+    h.state.lease = {
+      sessionId: 'a'.repeat(48),
+      source: 'application-probe',
+      purpose: 'conversation',
+      activation: 'ambient'
+    } as InputSessionLease
+    h.runtime.start()
+    h.wiring().onPending?.('start')
+    expect(h.capture.arms).toBe(1)
+    h.emit({ type: 'armed' })
+    expect(h.capture.begins).toHaveLength(1)
+
+    const wake = setup({ visible: true })
+    wake.state.lease = {
+      sessionId: 'c'.repeat(48),
+      source: 'wake',
+      purpose: 'conversation',
+      activation: 'ambient'
+    } as InputSessionLease
+    wake.runtime.start()
+    wake.wiring().onPending?.('start')
+    expect(wake.capture.arms).toBe(0)
+  })
+
+  it('holds the mic slot while a standalone voice turn listens, including across a hidden window', () => {
+    const s = listeningVoiceSlot()
+    s.authority.hardStop('window-hidden')
+    expect(s.runtime.snapshot().state).toBe('listening')
+    expect(s.authority.start(SLOT_OWNER, SLOT_PROBE)).toEqual({ ok: false, reason: 'busy' })
+    s.runtime.onChordEvent({ type: 'released', reason: 'release' })
+    expect(s.h.sent.some((m) => m.channel === IPC.inputSessionRevoked)).toBe(true)
+    expect(s.authority.start(SLOT_OWNER, SLOT_PROBE).ok).toBe(true)
+  })
+
+  it('releases the mic slot when a standalone voice turn is cancelled or the capture fails', () => {
+    for (const end of ['escape', 'fail'] as const) {
+      const s = listeningVoiceSlot()
+      if (end === 'escape') s.h.capture.sink.abandon('escape')
+      else s.h.capture.sink.failed('v-1', 'microphone_denied')
+      expect(s.authority.start(SLOT_OWNER, SLOT_PROBE).ok).toBe(true)
+    }
+  })
+
+  it('primes Parakeet model presence at boot so the first hold does not wait for the settings poll', () => {
+    const h = setup()
+    expect(h.deps.parakeet.refreshPresence).not.toHaveBeenCalled()
+    h.runtime.start()
+    expect(h.deps.parakeet.refreshPresence).toHaveBeenCalledTimes(1)
+    h.runtime.start()
+    expect(h.deps.parakeet.refreshPresence).toHaveBeenCalledTimes(1)
   })
 })
