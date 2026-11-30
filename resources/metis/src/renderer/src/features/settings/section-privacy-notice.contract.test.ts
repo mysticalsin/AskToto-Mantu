@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../../test-helpers/module-source'
 import { DICTATION_COPY } from './dictation-section-model'
-import { TASK_BROWSER_COPY } from '@shared/task-browser'
 
 /** Section call sites. Live coach copy is batch-E-7 and is not scanned here. */
 const SECTION_MODULES = [
@@ -68,8 +67,8 @@ const REQUIRED_PRIVACY = [
 
 const VOCAB_HELPER = 'Words the transcriber keeps getting wrong. Fix them once, applied to every meeting.'
 
-/** Section desc that is how-to copy. The privacy sentence for the task browser is a body paragraph. */
-const ALLOW_UNRESOLVED = ['desc={DICTATION_COPY.desc}', 'desc={TASK_BROWSER_COPY.desc}']
+/** Section desc that is how-to copy. */
+const ALLOW_UNRESOLVED = ['desc={DICTATION_COPY.desc}']
 
 type Hit = { file: string; notice: string | null; text: string }
 
@@ -197,12 +196,12 @@ describe('section privacy notices', () => {
     }
 
     expect(DISCLOSURE.test(DICTATION_COPY.desc)).toBe(false)
-    expect(DISCLOSURE.test(TASK_BROWSER_COPY.desc)).toBe(false)
     expect(DISCLOSURE.test(VOCAB_HELPER)).toBe(false)
     // dbf3fa1f2 removed the Your-data and task-browser sections from Settings.
+    // The shared task-browser copy left with the task browser.
     expect(existsSync(join(__dirname, 'DataDisclosureSection.tsx'))).toBe(false)
     expect(existsSync(join(__dirname, 'TaskBrowserSection.tsx'))).toBe(false)
-    expect(TASK_BROWSER_COPY.disclosure).toContain('separate from your browser')
+    expect(existsSync(join(__dirname, '../../../../shared/task-browser.ts'))).toBe(false)
     const audio = readModuleSource(__dirname, './AudioTab').text
     const vocab = sectionOpenings(audio).find((opening) => opening.includes('Vocabulary corrections'))
     expect(vocab).toBeTruthy()

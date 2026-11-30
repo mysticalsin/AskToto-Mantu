@@ -3,7 +3,6 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { DesktopActionRequest } from '@shared/desktop-actions'
 import { VOICE_ACTIONS_IPC } from '@shared/voice/voice-turn'
-import { WALKTHROUGH_IPC } from '@shared/walkthrough-view'
 import type { CommandImmediateRunGate } from '../command-confirmation'
 import { createMainVoiceTurns, createOwnerReveal } from './voice-turns-main'
 import type { VoiceTurnClaim } from './voice-session'
@@ -32,7 +31,7 @@ const OPEN: CommandImmediateRunGate = {
   ownerWebContentsId: 7
 }
 
-function make(gate: () => CommandImmediateRunGate, meeting = false, walkthroughEnabled?: () => boolean) {
+function make(gate: () => CommandImmediateRunGate, meeting = false) {
   const execute = vi.fn(async (request: DesktopActionRequest, _context?: unknown) => ({
     id: request.id,
     ok: true,
@@ -47,7 +46,6 @@ function make(gate: () => CommandImmediateRunGate, meeting = false, walkthroughE
     window: () => ({ isDestroyed: () => false, webContents: { id: 7, send } }),
     platform: 'darwin',
     execute: execute as never,
-    walkthroughEnabled,
     onOutcome: (outcome) => void outcomes.push(outcome)
   })
   return { turns, execute, propose, send, outcomes }
@@ -120,66 +118,13 @@ describe('main voice turn composition', () => {
     }
   })
 
-  describe('walkthrough start intent (G44)', () => {
-    it('is off by default outside the QA build: the words go to the Ask path and nothing is guided', async () => {
-      const h = make(() => OPEN)
-      h.turns.handle('walk me through saving a file', claim())
-      await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
-      expect(h.outcomes[0]).toMatchObject({ kind: 'ask' })
-    })
-
-    it('with the flag on it guides only: with no planner bound it says so and runs no action', async () => {
-      const h = make(
-        () => OPEN,
-        false,
-        () => true
-      )
-      h.turns.handle('walk me through saving a file', claim())
-      await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
-      expect(h.outcomes[0]).toMatchObject({
-        kind: 'walkthrough',
-        status: 'no_plan',
-        view: { phase: 'abandoned', stopReason: 'no_plan' }
-      })
-      expect(h.execute).not.toHaveBeenCalled()
-      expect(h.propose).not.toHaveBeenCalled()
-    })
-
-    it('does not start while a meeting holds the reservation', async () => {
-      const h = make(
-        () => OPEN,
-        true,
-        () => true
-      )
-      h.turns.handle('walk me through saving a file', claim())
-      await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
-      expect(h.outcomes[0]).toMatchObject({ kind: 'walkthrough', status: 'meeting' })
-    })
-
-    it('pushes each walkthrough view to the live owner window and exposes the surface for the IPC', async () => {
-      const h = make(
-        () => OPEN,
-        false,
-        () => true
-      )
-      h.turns.handle('walk me through saving a file', claim())
-      await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
-      const pushed = h.send.mock.calls.filter(([channel]) => channel === WALKTHROUGH_IPC.view)
-      expect(pushed.length).toBeGreaterThan(0)
-      expect(pushed.at(-1)?.[1]).toMatchObject({ phase: 'abandoned', stopReason: 'no_plan' })
-      expect(h.turns.walkthrough?.view()).toMatchObject({ phase: 'abandoned' })
-    })
-
-    it('pushes nothing when the owner is not the window the turns use', async () => {
-      const h = make(
-        () => ({ ...OPEN, ownerWebContentsId: 99 }),
-        false,
-        () => true
-      )
-      h.turns.handle('walk me through saving a file', claim())
-      await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
-      expect(h.send.mock.calls.filter(([channel]) => channel === WALKTHROUGH_IPC.view)).toHaveLength(0)
-    })
+  it('treats "walk me through saving a file" as an ordinary question', async () => {
+    const h = make(() => OPEN)
+    h.turns.handle('walk me through saving a file', claim())
+    await vi.waitFor(() => expect(h.outcomes).toHaveLength(1))
+    expect(h.outcomes[0]).toMatchObject({ kind: 'ask' })
+    expect(h.execute).not.toHaveBeenCalled()
+    expect(h.propose).not.toHaveBeenCalled()
   })
 })
 

@@ -115,7 +115,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['cli-installer.ts::package.json', skip(MANIFEST)],
   ['cli-installer-pinned-deps.ts::npm-shrinkwrap.json', skip(MANIFEST)],
   ['cli-installer-pinned-deps.ts::package.json', skip(MANIFEST)],
-  ['computer-control/receipt-file-io.ts::${partitionId}.json', store('computer-control-receipts')],
   ['credential-clearers.ts::key-bidstack.bin', skip(CREDENTIAL)],
   ['credential-clearers.ts::key-mcp-plane-refresh.bin', skip(CREDENTIAL)],
   ['mcp/mcpSecrets.ts::key-bidstack.bin', skip(CREDENTIAL)],
@@ -229,7 +228,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['speech-pack-bootstrap.ts::component-offload-receipts.json', store('component-offload-receipts.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-acks.json', store('desktop-action-acks.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
-  ['task-browser/task-browser-runtime.ts::task-browser-disclosure.txt', store('task-browser-disclosure.txt')],
   ['teams-meeting-notice.ts::teams-notice-told.json', store('teams-notice-told.json')],
   ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
   [

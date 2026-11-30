@@ -14,8 +14,6 @@ const MODULES = [
   'index',
   'intelligence',
   'windows/permission-helper-window',
-  'windows/annotation-window',
-  'windows/task-browser-window',
   'windows/connector-confirm-window',
   'windows/coach-window',
   'windows/dictation-hud-window'
@@ -81,12 +79,6 @@ describe('native windows follow the layering and capture matrix (R038)', () => {
     expect(index).toMatch(/w\.setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('overlay'\)\.relativeLevel/)
     expect(index).toMatch(/win\.setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('overlay'\)\.relativeLevel/)
     expect(index).toMatch(/win\.setContentProtection\(contentProtectionOn\(\)\)/)
-  })
-
-  it('the annotation window is protected unconditionally and takes the matrix level', () => {
-    const src = sources.get('windows/annotation-window') as string
-    expect(src).toMatch(/win\.setContentProtection\(true\)/)
-    expect(src).toMatch(/win\.setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('annotation'\)\.relativeLevel/)
   })
 
   it('every always-on-top window passes the matrix relativeLevel (T1131-024)', () => {
