@@ -28,7 +28,7 @@ export const VOICE_ACTIONS_COPY = {
   managed: "Your organization sets this. You can't change it here.",
   cloudOnly: 'Your organization requires cloud speech. Voice actions use on-device speech.',
   stopped: 'The voice shortcut stopped working. Restart Métis.',
-  unavailable: "Hold to talk isn't available on this computer yet.",
+  unavailable: "Speech to text isn't available on this computer yet.",
   paused: 'The shortcut is paused until you sign in to Métis or unlock your screen.',
   latchLabel: 'Double press to keep listening',
   latchDesc: 'Press the shortcut twice quickly to listen hands-free, then press it once to stop.',

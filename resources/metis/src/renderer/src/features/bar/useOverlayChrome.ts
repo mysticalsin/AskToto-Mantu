@@ -164,6 +164,9 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const [autoHide, dispatchAutoHide] = useReducer(reduceAutoHide, autoHideSetting, initialAutoHideState)
   const [rightEdgeDockDismissed, setRightEdgeDockDismissed] = useState(false)
   const forceParkAfterHideRef = useRef(false)
+  const keepRevealedOnIdleRef = useRef(false)
+  const overlayIdleRef = useRef(overlayIdle)
+  overlayIdleRef.current = overlayIdle
   const rightEdgeDismissalLockRef = useRef<RightEdgeDismissalLockState>('open')
   const parkCurrentOverlayAfterHide = useCallback((): void => {
     const force = forceParkAfterHideRef.current
@@ -192,9 +195,12 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     closeRightEdgeDock()
     if (overlayIdle) parkCurrentOverlayAfterHide()
   }, [closeRightEdgeDock, imeComposing, overlayIdle, parkCurrentOverlayAfterHide])
-  useEffect(() => {
+  useLayoutEffect(() => {
     dispatchAutoHide({ type: 'set-enabled', enabled: overlayIdle })
-  }, [overlayIdle])
+    if (overlayIdle && keepRevealedOnIdleRef.current) {
+      dispatchAutoHide({ type: 'reveal-now', native: !rightEdgePresentation })
+    }
+  }, [overlayIdle, rightEdgePresentation])
   useEffect(() => {
     if (!minimized || canMinimize) return
     setMinimized(false)
@@ -276,6 +282,13 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     const reduced = prefersOverlayReducedMotion()
     const wasRevealed = wasRevealedRef.current
     wasRevealedRef.current = overlaySurfaceRevealed
+    if (becameIdle && keepRevealedOnIdleRef.current) {
+      keepRevealedOnIdleRef.current = false
+      void window.toto.revealWidth()
+      setOverlaySpring(overlaySpringAfterReveal(reduced))
+      wasRevealedRef.current = true
+      return
+    }
     if (shouldForceParkOnBecameIdle({ becameIdle, usesHover: overlayUsesHover(overlayLayout) })) {
       dispatchAutoHide({ type: 'collapse-now' })
       setOverlaySpring('rest')
@@ -319,6 +332,15 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     setRightEdgeDockDismissed(false)
     dispatchAutoHide({ type: 'pointer-enter' })
   }, [])
+  const revealForVoiceAsk = useCallback(() => {
+    keepRevealedOnIdleRef.current = !overlayIdleRef.current
+    rightEdgeDismissalLockRef.current = reduceRightEdgeDismissalLock(rightEdgeDismissalLockRef.current, {
+      type: 'explicit-reveal'
+    })
+    rightEdgePointerRevealRef.current = false
+    setRightEdgeDockDismissed(false)
+    dispatchAutoHide({ type: 'reveal-now', native: !rightEdgePresentation })
+  }, [rightEdgePresentation])
 
   const overlayPeekedRef = useRef(overlayPeeked)
   overlayPeekedRef.current = overlayPeeked
@@ -504,7 +526,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     rightEdgeCopy, overlayOrbStyle, canMinimize, showBarOrb,
     overlayIdle, overlaySpring, setOverlaySpring, circleRestSpring,
     setCircleRestSpring, overlayPeeked, overlaySurfaceRevealed, rightEdgeReaderShown,
-    overlayRevealedRef, revealOverlay, onOverlayPointerEnter, onOverlayPointerLeave,
+    overlayRevealedRef, revealOverlay, revealForVoiceAsk, onOverlayPointerEnter, onOverlayPointerLeave,
     parkCurrentOverlayAfterHide, closeRightEdgeDock, hideRightEdgeReader, openRightEdgeReader,
     leaveRightEdgeReader, dispatchAutoHide, setRightEdgeReaderRequest, setRightEdgeDockDismissed,
     commitCircleRestMinimize, unminimize, onBarHistory, openSettingsDefault,

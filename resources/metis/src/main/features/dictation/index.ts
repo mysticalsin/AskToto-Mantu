@@ -20,7 +20,13 @@ export type {
   DictationCaptureSink
 } from './dictation-capture-port'
 export { adaptChordEvent, type DictationGestureMode } from './dictation-gesture'
-export { standaloneStopApplies } from './dictation-standalone'
+export {
+  holdStandaloneMicSlot,
+  releaseStandaloneMicSlot,
+  standaloneSlotReleaseEvent,
+  standaloneStopApplies,
+  type StandaloneMicSlot
+} from './dictation-standalone'
 export type { DictationReason, DictationSnapshot, DictationUiState } from './dictation-session'
 export {
   createDictationMemory,
