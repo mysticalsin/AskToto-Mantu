@@ -217,6 +217,42 @@ describe('teams-meeting-presence (join & crash-safe leave)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
+  it('overlapping stop-then-start waits for the in-flight leave, sends a fresh join, and never deletes the new crash file', async () => {
+    let resolveLeave!: (r: Response) => void
+    const leaveGate = new Promise<Response>((res) => {
+      resolveLeave = res
+    })
+    const calls: string[] = []
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const s = String(url)
+      calls.push(s)
+      if (s.endsWith('/v1/presence/leave')) return leaveGate
+      return jsonResp({ state: 'announced' })
+    })
+    const deps = makeDeps({ fetch: fetchMock as unknown as typeof fetch })
+    const ctrl = createTeamsMeetingPresence(deps)
+    const meetingA = async () => ({ threadId: THREAD_A, joinWebUrl: JOIN_URL_A })
+
+    expect(await ctrl.onStart(ENABLED_SETTINGS, meetingA)).toEqual({ status: 'joined', state: 'announced' })
+    const stopPromise = ctrl.onStop()
+    await vi.waitFor(() => expect(calls).toEqual([`${PRESENCE_URL}/v1/presence/join`, `${PRESENCE_URL}/v1/presence/leave`]))
+
+    // Restart Listen while /v1/presence/leave is still in flight.
+    const restartPromise = ctrl.onStart(ENABLED_SETTINGS, meetingA)
+    resolveLeave(jsonResp({ state: 'left' }))
+
+    expect(await stopPromise).toBe(true)
+    expect(await restartPromise).toEqual({ status: 'joined', state: 'announced' })
+    expect(calls).toEqual([
+      `${PRESENCE_URL}/v1/presence/join`,
+      `${PRESENCE_URL}/v1/presence/leave`,
+      `${PRESENCE_URL}/v1/presence/join`
+    ])
+    expect(ctrl.hasActiveSession()).toBe(true)
+    const disk = JSON.parse(readFileSync(join(dir, 'teams-presence-active.json'), 'utf8')) as { requestId: string }
+    expect(disk.requestId).toBe('00000000-0000-4000-8000-000000000003')
+  })
+
   it('finishExit is strictly bounded when token never settles', async () => {
     const seeded = {
       threadId: THREAD_A,

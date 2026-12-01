@@ -156,12 +156,24 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     }
   }
 
-  async function clearDiskSession(): Promise<void> {
+  async function clearDiskSessionIfMatches(requestId: string): Promise<void> {
     try {
+      const current = await readDiskSession()
+      if (current && current.requestId !== requestId) return
       await rm(sessionFilePath(), { force: true })
     } catch {
       /* best-effort cleanup */
     }
+  }
+
+  function trackLeave(fn: () => Promise<boolean>): Promise<boolean> {
+    const prev = pendingLeavePromise
+    const chained = (prev ? prev.catch(() => false) : Promise.resolve(true)).then(fn)
+    pendingLeavePromise = chained
+    void chained.finally(() => {
+      if (pendingLeavePromise === chained) pendingLeavePromise = null
+    })
+    return chained
   }
 
   async function postLeave(
@@ -217,10 +229,8 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     const outcome = await postLeave(session, timeoutMs, isStale)
     if (outcome === 'stale') return false
     if (outcome === 'confirmed') {
-      if (expectedGen === undefined || expectedGen === generation) {
-        if (active?.threadId === session.threadId) active = null
-      }
-      await clearDiskSession()
+      if (active?.requestId === session.requestId) active = null
+      await clearDiskSessionIfMatches(session.requestId)
       return true
     }
     return false
@@ -231,17 +241,13 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     if (joinInFlight) stopWanted = true
   }
 
-  async function recoverCrashedSessionOnBoot(): Promise<boolean> {
-    const disk = await readDiskSession()
-    if (!disk) return true
-    if (active && active.threadId === disk.threadId) return true
-    const run = drainSession(disk, boundMs)
-    pendingLeavePromise = run
-    try {
-      return await run
-    } finally {
-      if (pendingLeavePromise === run) pendingLeavePromise = null
-    }
+  function recoverCrashedSessionOnBoot(): Promise<boolean> {
+    return trackLeave(async () => {
+      const disk = await readDiskSession()
+      if (!disk) return true
+      if (active && active.threadId === disk.threadId) return true
+      return drainSession(disk, boundMs)
+    })
   }
 
   async function onStart(
@@ -252,15 +258,15 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     const myGen = ++generation
     stopWanted = false
 
-    // Wait for any in-flight crash-recovery leave first, then verify no unconfirmed disk session remains.
+    // Wait for any in-flight leave (from stop, exit, or boot recovery) BEFORE inspecting active/disk state.
     if (pendingLeavePromise) {
       await withTimeout(pendingLeavePromise, boundMs, false)
       if (myGen !== generation || stopWanted) return { status: 'cancelled' }
     }
 
     const disk = await readDiskSession()
-    if (disk && (!active || active.threadId !== disk.threadId)) {
-      const left = await drainSession(disk, boundMs)
+    if (disk && (!active || active.requestId !== disk.requestId)) {
+      const left = await trackLeave(() => drainSession(disk, boundMs))
       if (myGen !== generation || stopWanted) return { status: 'cancelled' }
       if (!left) {
         deps.log('[teams-presence] pending_leave_unconfirmed_skip_join')
@@ -348,7 +354,7 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
       // If Listen stopped, crashed, signed out, or quit while the join response was in flight, leave immediately.
       if (myGen !== generation || stopWanted) {
         active = session
-        await drainSession(session, boundMs)
+        await trackLeave(() => drainSession(session, boundMs))
         return { status: 'cancelled' }
       }
 
@@ -360,20 +366,23 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     }
   }
 
-  async function onStop(): Promise<boolean> {
+  function onStop(): Promise<boolean> {
     cancelPendingJoin()
-    const myGen = generation
-    const target = active ?? (await readDiskSession())
-    if (!target || myGen !== generation) return true
-    return drainSession(target, boundMs, myGen)
+    return trackLeave(async () => {
+      const target = active ?? (await readDiskSession())
+      if (!target) return true
+      return drainSession(target, boundMs)
+    })
   }
 
-  async function finishExit(exitBoundMs = defaultExitMs): Promise<boolean> {
+  function finishExit(exitBoundMs = defaultExitMs): Promise<boolean> {
     cancelPendingJoin()
-    const myGen = generation
-    const target = active ?? (await readDiskSession())
-    if (!target || myGen !== generation) return true
-    return withTimeout(drainSession(target, exitBoundMs, myGen), exitBoundMs, false)
+    const run = trackLeave(async () => {
+      const target = active ?? (await readDiskSession())
+      if (!target) return true
+      return drainSession(target, exitBoundMs)
+    })
+    return withTimeout(run, exitBoundMs, false)
   }
 
   return {
