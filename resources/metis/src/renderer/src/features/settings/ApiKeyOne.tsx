@@ -17,7 +17,6 @@ const MARK: Partial<Record<ProviderId, string>> = {
   openai: 'var(--color-provider-openai)',
   nvidia: 'var(--color-provider-nvidia)',
   deepseek: 'var(--color-provider-deepseek)',
-  qwen: 'var(--color-provider-qwen)',
   minimax: 'var(--color-provider-minimax)',
   kimi: 'var(--color-provider-kimi)',
   openrouter: 'var(--color-provider-openrouter)',

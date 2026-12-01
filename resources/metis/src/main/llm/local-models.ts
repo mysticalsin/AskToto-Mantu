@@ -57,45 +57,36 @@ export interface LocalModelEntry {
  */
 export const LOCAL_MODELS: readonly LocalModelEntry[] = [
   {
-    id: 'qwen3.5-0.8b',
-    label: 'Qwen3.5 0.8B',
+    id: 'superwhisper-s1-mini',
+    label: 'Superwhisper S1-mini',
     minTotalRamGB: 8,
-    // The original window: tiny model, so 65536 (32768 per slot) still costs little.
-    ctxSize: 65536,
-    lowRamCtxSize: 16384,
+    ctxSize: 4096,
+    lowRamCtxSize: 4096,
     gguf: {
-      bytes: 558772480,
-      sha256: '3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5',
-      url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-Q4_K_XL.gguf'
+      bytes: 484219808,
+      sha256: '3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634',
+      url: 'https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/34add00a48a2e5d24e5a4ee5405a99620a3a240c/s1-mini-q4_k_m.gguf'
     },
     mmproj: {
-      bytes: 204987232,
-      sha256: '56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453',
-      url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf'
+      bytes: 484219808,
+      sha256: '3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634',
+      url: 'https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/34add00a48a2e5d24e5a4ee5405a99620a3a240c/s1-mini-q4_k_m.gguf'
     }
   },
   {
-    id: 'qwen3.5-4b',
-    label: 'Qwen3.5 4B',
-    // 16384 total = 8192 per slot. Keeps the committed KV cache small enough that the 2.71 GB of mmapped
-    // weights, not the cache, is the dominant cost on an 8 GB machine.
-    ctxSize: 16384,
-    // 8 GB is the deliberate target: the best model such a machine can actually hold. It works because
-    // the two costs behave differently — llama.cpp mmaps the weights (no --no-mmap in buildSpawnArgs), so
-    // the 2.71 GB is page-cache the OS can reclaim under pressure rather than committed RSS, while the KV
-    // cache IS committed and is held down by the 16K window above. The projector file stays in the manifest
-    // so an installed copy still hashes, and llama-server is always spawned with --no-mmproj. Below 8 GB
-    // nothing is loadable at all and assertRamOk says so.
-    minTotalRamGB: 8,
+    id: 'mistral-voxtral-4b',
+    label: 'Mistral Voxtral Realtime 4B',
+    ctxSize: 4096,
+    minTotalRamGB: 16,
     gguf: {
-      bytes: 2912109728,
-      sha256: 'b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7',
-      url: 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-UD-Q4_K_XL.gguf'
+      bytes: 2551244000,
+      sha256: 'aa7a91fd78a896562642c61950887ec18c999425ab064bfc5ca9e64f8f5b29be',
+      url: 'https://huggingface.co/ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF/resolve/0b0f7ac97a2bc290053ec2339b70227c59ae6386/Voxtral-Mini-4B-Realtime-2602-Q4_K_M.gguf'
     },
     mmproj: {
-      bytes: 672423616,
-      sha256: 'cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864',
-      url: 'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf'
+      bytes: 1063756032,
+      sha256: 'f28ae3e40f2b610c1c39b5c936ae854b73d0fc487518c6f69b76c22dbcea9ee3',
+      url: 'https://huggingface.co/ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF/resolve/0b0f7ac97a2bc290053ec2339b70227c59ae6386/mmproj-Voxtral-Mini-4B-Realtime-2602-Q8_0.gguf'
     }
   }
 ]
@@ -367,7 +358,7 @@ export function modelsRoot(): string {
 /** Only the reviewed compact payload is included. Preserve explicit larger-model selections. */
 export function modelSource(id: string): 'bundled' | 'download' {
   getModel(id)
-  return app.isPackaged && id === 'qwen3.5-0.8b' ? 'bundled' : 'download'
+  return app.isPackaged && id === 'superwhisper-s1-mini' ? 'bundled' : 'download'
 }
 
 /** Main-process-only paths. Missing packaged files stay on the bundle path and fail closed. */

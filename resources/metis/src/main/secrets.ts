@@ -66,7 +66,6 @@ const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
   openai: 'OPENAI_API_KEY',
   nvidia: 'NVIDIA_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
-  qwen: 'DASHSCOPE_API_KEY',
   minimax: 'MINIMAX_API_KEY',
   kimi: 'KIMI_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',

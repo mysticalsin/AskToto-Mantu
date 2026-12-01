@@ -105,7 +105,7 @@ export function modelSupportsVision(providerId: string, model: string): boolean 
   if (p === 'anthropic' || p === 'dust') return true
   if (/deepseek-(chat|reasoner|r1|v3)|gpt-3\.5|o1-mini|text-embedding/i.test(m)) return false
   if (
-    /gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|(^|\/)o[134](-|$)|gemini|claude|grok-2-vision|grok-4|kimi-k2\.5|qwen.*vl|pixtral|llava|vision/i.test(
+    /gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|(^|\/)o[134](-|$)|gemini|claude|grok-2-vision|grok-4|kimi-k2\.5|pixtral|llava|vision/i.test(
       m
     )
   ) {

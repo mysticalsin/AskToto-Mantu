@@ -73,7 +73,7 @@ describe('Hardware-tiered speech selection (superwhisper/s1-mini default for ver
     expect(high.hardwareClass).toBe('high-end')
     expect(high.s1MiniDefaultActive).toBe(false)
     expect(high.whisperTier.tierId).toBe('whisper-turbo')
-    expect(high.speechCleanupModel).toBe('qwen3.5-4b')
+    expect(high.speechCleanupModel).toBe('mistralai/voxtral-mini-4b-realtime-2602')
     expect(high.recommendedEngine).toBe('whisper')
     expect(high.qualityRank).toBeGreaterThan(mid.qualityRank)
   })

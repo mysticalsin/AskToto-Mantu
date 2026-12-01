@@ -5,7 +5,6 @@ export type ProviderId =
   | 'openai'
   | 'nvidia'
   | 'deepseek'
-  | 'qwen'
   | 'minimax'
   | 'kimi'
   | 'openrouter'
@@ -88,7 +87,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     defaultModel: 'gpt-4o',
     fastModel: 'gpt-4o-mini',
     keyHint: 'sk-…',
-    keyPattern: '', // generic sk- is ambiguous (shared by deepseek/qwen/kimi/mistral)
+    keyPattern: '', // generic sk- is ambiguous (shared by deepseek/kimi/mistral)
     vision: false,
     keyUrl: 'https://platform.openai.com/api-keys'
   },
@@ -104,7 +103,6 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       'meta/llama-3.3-70b-instruct',
       'meta/llama-3.1-8b-instruct',
       'deepseek-ai/deepseek-r1',
-      'qwen/qwen2.5-coder-32b-instruct',
       'nvidia/llama-3.1-nemotron-70b-instruct'
     ],
     defaultModel: 'meta/llama-3.3-70b-instruct',
@@ -135,21 +133,6 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     keyPattern: '', // sk- ambiguous
     vision: false,
     keyUrl: 'https://platform.deepseek.com/api_keys'
-  },
-  qwen: {
-    id: 'qwen',
-    label: 'Qwen · Alibaba',
-    blurb: "Alibaba's models, strong at Chinese-language tasks.",
-    kind: 'openai',
-    tier: 'more',
-    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-    models: ['qwen-max', 'qwen-plus', 'qwen-turbo'],
-    defaultModel: 'qwen-plus',
-    fastModel: 'qwen-turbo',
-    keyHint: 'sk-…',
-    keyPattern: '', // sk- ambiguous
-    vision: false,
-    keyUrl: 'https://bailian.console.alibabacloud.com/'
   },
   minimax: {
     id: 'minimax',
@@ -373,14 +356,14 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     id: 'local',
     label: 'Métis Local · on-device',
     blurb:
-      'Runs a small Qwen model on this machine. Instant, free, private; handles live suggestions and summaries.',
+      'Runs compact on-device open models locally. Instant, free, private; handles local speech and summaries.',
     kind: 'local',
     tier: 'featured',
     baseUrl: '', // sidecar's baseURL is a per-session ephemeral loopback port — resolved at request time
     // by main/llm/local.ts (localRuntime.baseURL()), never a fixed constant here.
-    models: ['qwen3.5-0.8b'],
-    defaultModel: 'qwen3.5-0.8b',
-    fastModel: 'qwen3.5-0.8b',
+    models: ['superwhisper-s1-mini'],
+    defaultModel: 'superwhisper-s1-mini',
+    fastModel: 'superwhisper-s1-mini',
     keyHint: '', // keyless — the sidecar's per-session api key is generated and injected in-process
     keyPattern: '',
     vision: false,

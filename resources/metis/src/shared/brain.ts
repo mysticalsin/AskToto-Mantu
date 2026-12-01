@@ -161,7 +161,7 @@ const OptionalDealCloseDateSchema = z.preprocess(
 )
 
 /** One meeting's structured extraction — the unit the ingest LLM call must return as pure JSON. */
-// MQA-112: the small bundled model (qwen3.5-0.8b) frequently returns an account/deal object with a null
+// MQA-112: small compact models can occasionally return an account/deal object with a null
 // sub-field — most often `name: null` for a generic meeting with no company — instead of nulling the whole
 // object. Every required string sub-field then fails Zod (`expected string, received null`), which failed
 // the ENTIRE extraction and lost the meeting's real commitments. Turn any null field into undefined so the

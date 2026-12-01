@@ -4,7 +4,7 @@
 export const LOCAL_LLM_SETTINGS = Object.freeze({
   localLlm: Object.freeze({
     enabled: true,
-    modelId: 'qwen3.5-0.8b',
+    modelId: 'superwhisper-s1-mini',
     useFor: Object.freeze({ suggest: true, summary: false }),
     fallback: true
   })

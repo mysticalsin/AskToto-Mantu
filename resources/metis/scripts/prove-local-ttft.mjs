@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * prove-local-ttft.mjs — Rock 5's proof artifact (PLAN.md §4.4 / ROCKS.md Rock 5). Spawns the EXACT
- * production llama-server sidecar recipe against the pinned Qwen3.5-0.8B model, simulates a live meeting
+ * production llama-server sidecar recipe against the pinned superwhisper/s1-mini model, simulates a live meeting
  * (prewarm the transcript prefix, then a real streamed suggest turn on the SAME prefix), and prints
  * `warm TTFT: <n> ms`, exiting 0 iff n <= 1500 — mirroring llama-spike/spike2.py's proven
  * cold-vs-warm slot-cache methodology (server-combined.log / spike2-combined.out) against the real
@@ -39,15 +39,15 @@ import { execFileSync, spawn } from 'node:child_process'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(__dirname, '..')
 
-// ─── Pins (source of truth: src/main/llm/local-models.ts's `qwen3.5-0.8b` manifest entry) ─────────────
+// ─── Pins (source of truth: src/main/llm/local-models.ts's `superwhisper-s1-mini` manifest entry) ────
 // A plain .mjs proof script can't import local-models.ts without a build step (it touches `electron` at
 // module scope) — these constants are hand-synced from it. If the manifest pin changes, update both.
 const MODEL_0_8B = {
-  id: 'qwen3.5-0.8b',
+  id: 'superwhisper-s1-mini',
   gguf: {
-    url: 'https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-UD-Q4_K_XL.gguf',
-    bytes: 558772480,
-    sha256: '3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5'
+    url: 'https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/34add00a48a2e5d24e5a4ee5405a99620a3a240c/s1-mini-q4_k_m.gguf',
+    bytes: 484219808,
+    sha256: '3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634'
   },
 }
 
@@ -191,7 +191,7 @@ function resolveFromDir(dir) {
   )
   if (!gguf) {
     throw new Error(
-      `ASKTOTO_PROVE_MODEL_DIR (${dir}) does not contain the pinned Qwen3.5-0.8B gguf ` +
+      `ASKTOTO_PROVE_MODEL_DIR (${dir}) does not contain the pinned local model gguf ` +
         `(need a non-mmproj *.gguf sized ${MODEL_0_8B.gguf.bytes} bytes). ` +
         `Found: ${ggufFiles.join(', ') || '(no .gguf files)'}`
     )
@@ -284,7 +284,7 @@ async function ensureDownloaded() {
   const dir = join(REPO_ROOT, '.cache', 'local-llm-models', MODEL_0_8B.id)
   const gguf = join(dir, 'model.gguf')
   if (!(existsSync(gguf) && statSync(gguf).size === MODEL_0_8B.gguf.bytes)) {
-    console.log('[prove-local-ttft] downloading pinned Qwen3.5-0.8B gguf (~533 MB)...')
+    console.log('[prove-local-ttft] downloading pinned superwhisper/s1-mini gguf (~484 MB)...')
     await downloadFile(MODEL_0_8B.gguf.url, gguf)
   }
   return { gguf }
@@ -305,7 +305,7 @@ async function resolveModelFiles() {
     console.log(`[prove-local-ttft] model source: userData (${dirname(fromUserData.gguf)})`)
     return verifyPinnedModel(fromUserData)
   }
-  console.log('[prove-local-ttft] model source: no local copy found — downloading the pinned Qwen3.5-0.8B')
+  console.log('[prove-local-ttft] model source: no local copy found — downloading the pinned superwhisper/s1-mini')
   return verifyPinnedModel(await ensureDownloaded())
 }
 

@@ -22,7 +22,6 @@ export const OPERATOR_HOSTED_PROVIDER_IDS = [
   'openai',
   'nvidia',
   'deepseek',
-  'qwen',
   'minimax',
   'kimi',
   'openrouter',

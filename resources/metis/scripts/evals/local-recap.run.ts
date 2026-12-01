@@ -97,7 +97,7 @@ test('frozen production-chain local recap diagnostic', async () => {
   }
   if (options.mode !== 'run') throw new Error('Explicit --run required')
   const verifiedBinary = verifyBinary(options.binary!, options.binarySha256!)
-  const modelId = 'qwen3.5-0.8b'
+  const modelId = 'superwhisper-s1-mini'
   // Real production integrity checks, no download function or mutable pin substitution.
   await verifyIntegrity(modelId)
   const settings = structuredClone(DEFAULT_SETTINGS)

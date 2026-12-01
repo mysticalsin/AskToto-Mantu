@@ -84,7 +84,6 @@ export const ProviderIdSchema = z.enum([
   'openai',
   'nvidia',
   'deepseek',
-  'qwen',
   'minimax',
   'kimi',
   'openrouter',
@@ -901,8 +900,8 @@ export type StreamMeta = z.infer<typeof StreamMetaSchema>
  * turning Local AI off entirely rather than falling back. Boot owns the upgrade instead, where
  * bestModelForMachine() can actually see the hardware.
  */
-const LOCAL_MODEL_IDS = ['qwen3.5-4b', 'qwen3.5-0.8b'] as const
-const BUNDLED_LOCAL_MODEL_ID: (typeof LOCAL_MODEL_IDS)[number] = 'qwen3.5-0.8b'
+const LOCAL_MODEL_IDS = ['mistral-voxtral-4b', 'superwhisper-s1-mini'] as const
+const BUNDLED_LOCAL_MODEL_ID: (typeof LOCAL_MODEL_IDS)[number] = 'superwhisper-s1-mini'
 /** A Local AI flag: accepts any boolean so old files parse, and always reads false. */
 const LocalAiOffSchema = z
   .boolean()
@@ -910,9 +909,11 @@ const LocalAiOffSchema = z
   .transform((): boolean => false)
 const alwaysApiRouting = (): 'local' | 'api' | 'auto' => 'api'
 const BundledLocalModelIdSchema = z.preprocess(
-  // 'qwen3.5-2b' is a retired id from an earlier swap; it has no weights any more, so it maps to the
-  // floor and boot re-upgrades from there if the machine allows.
-  (value) => (value === undefined || value === 'qwen3.5-2b' ? BUNDLED_LOCAL_MODEL_ID : value),
+  // Legacy/retired local model ids coerce cleanly to the compact floor id so old profiles always parse.
+  (value) =>
+    typeof value !== 'string' || !(LOCAL_MODEL_IDS as readonly string[]).includes(value)
+      ? BUNDLED_LOCAL_MODEL_ID
+      : value,
   z.string().refine((value) => (LOCAL_MODEL_IDS as readonly string[]).includes(value), 'Unknown bundled local model.')
 )
 

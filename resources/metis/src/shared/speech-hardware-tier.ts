@@ -26,7 +26,7 @@ import {
 
 export type SpeechEngineOption = 'parakeet' | 'whisper' | 'apple'
 export type SpeechHardwareClass = 'very-low-end' | 'balanced' | 'high-end'
-export type SpeechCleanupModelId = 'superwhisper/s1-mini' | 'qwen3.5-0.8b' | 'qwen3.5-4b'
+export type SpeechCleanupModelId = 'superwhisper/s1-mini' | 'mistralai/voxtral-mini-4b-realtime-2602' | 'api'
 
 export interface S1MiniModelSpec {
   readonly id: 'superwhisper/s1-mini'
@@ -298,9 +298,9 @@ export function selectHardwareSpeechProfile(
   const speechCleanupModel: SpeechCleanupModelId =
     hardwareClass === 'very-low-end'
       ? 'superwhisper/s1-mini'
-      : hardwareClass === 'high-end' || ramGB >= 12
-        ? 'qwen3.5-4b'
-        : 'qwen3.5-0.8b'
+      : voxtral.eligible
+        ? 'mistralai/voxtral-mini-4b-realtime-2602'
+        : 'api'
 
   const baseOrder = enginePreferenceOrder(hardwareClass, specs.platform)
   const available = options.availableEngines

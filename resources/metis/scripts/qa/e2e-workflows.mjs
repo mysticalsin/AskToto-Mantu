@@ -169,7 +169,7 @@ async function armLocalFloor() {
 }
 
 const FLOOR_UNAVAILABLE =
-  'not exercised — the on-device answer floor cannot serve on this profile: even with Local AI armed (enabled + fallback), localReady is false because this build ships no llama-server sidecar (resources/llama is absent) — only the Qwen weights are provisioned. Run against a packaged build to cover the on-device floor.'
+  'not exercised — the on-device answer floor cannot serve on this profile: even with Local AI armed (enabled + fallback), localReady is false because this build ships no llama-server sidecar (resources/llama is absent). Run against a packaged build to cover the on-device floor.'
 
 // ── Groups ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -248,7 +248,7 @@ async function groupBoot() {
   })
 
   // This check used to be called "everything needed to run is bundled — no post-install download
-  // required", which asserts the opposite of what the product deliberately does. The Qwen weights are
+  // required", which asserts the opposite of what the product deliberately does. The local model weights are
   // NOT packaged: at ~728 MB they dominated the installer, and a universal build carrying them would
   // exceed GitHub's 2 GB per-asset limit, so electron-builder.yml ships only the licence and
   // local-model-download.ts fetches the weights once on first run from a pinned immutable revision.
@@ -266,7 +266,7 @@ async function groupBoot() {
     if (out.models.length === 0) {
       return {
         __info:
-          'not exercised — this build ships no on-device LLM runtime; llama-server + the Qwen weights are provisioned only by predist/dist, so a dev/unpackaged build has neither to report on. Run against a packaged build.'
+          'not exercised — this build ships no on-device LLM runtime; llama-server + local weights are provisioned only by predist/dist, so a dev/unpackaged build has neither to report on. Run against a packaged build.'
       }
     }
     // The IPC field is `downloadProgress` + `unavailableReason` (shared/ipc.ts LocalModelSummarySchema).

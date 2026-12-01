@@ -135,7 +135,7 @@ export type LocalEngine = 'llama' | 'apple'
 
 /**
  * Which engine serves THIS local request. The Apple Foundation Models engine (fm-runtime.ts, macOS 27+)
- * takes text whenever Apple Intelligence is live on the machine — better model than the bundled Qwen,
+ * takes text whenever Apple Intelligence is live on the machine — faster on-device model,
  * zero extra RAM, no weights to load. There is no local vision model. Every "no" answer — wrong
  * platform, no binary, Apple Intelligence off, crash budget exhausted, METIS_DISABLE_APPLE_FM=1 — lands
  * on 'llama', so Windows and macOS 26 behavior is byte-identical to before this engine existed.

@@ -142,7 +142,7 @@ export interface SpawnArgsInput {
  * `--cache-reuse`
  * is deliberately absent: the live spike log shows llama.cpp disables it for multimodal loads, so the
  * per-slot `cache_prompt` request field (shared.ts's llamaSlotOptions, set by the future local strategy)
- * is the load-bearing prompt-cache mechanism instead. `--reasoning off` is mandatory — without it Qwen3.5
+ * is the load-bearing prompt-cache mechanism instead. `--reasoning off` is mandatory to keep thinking tokens off
  * emits into `reasoning_content` and `content` comes back empty.
  */
 /** MQA-270 (B5): threads for llama-server, leaving headroom for everything else. Unpinned, llama.cpp's

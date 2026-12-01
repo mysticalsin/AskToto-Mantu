@@ -4,7 +4,7 @@ import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/provide
 import { probeApiKey, scrubKey } from './api-key-probe'
 
 /** Bare `sk-` keys can belong to any of these standard OpenAI-compatible labs. Never auto-probe `custom` or `cloudflare`. */
-export const AUTO_PROBE_PROVIDERS: readonly ProviderId[] = ['openai', 'deepseek', 'qwen', 'mistral']
+export const AUTO_PROBE_PROVIDERS: readonly ProviderId[] = ['openai', 'deepseek', 'mistral']
 
 export const DETECT_TIMEOUT_MS = 4_000
 export const MODEL_FETCH_TIMEOUT_MS = 4_000

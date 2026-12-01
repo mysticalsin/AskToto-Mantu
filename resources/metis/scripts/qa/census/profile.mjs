@@ -120,7 +120,7 @@ export function representativeSettings(profileDir, now = SYNTHETIC_STARTED_AT, o
     speakerId: { enabled: true, saveVoiceprints: false },
     localLlm: {
       enabled: true,
-      modelId: 'qwen3.5-0.8b',
+      modelId: 'superwhisper-s1-mini',
       useFor: { suggest: true, summary: true },
       fallback: true
     },
