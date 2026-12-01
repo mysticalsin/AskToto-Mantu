@@ -1024,4 +1024,37 @@ describe('POST /v1/clairic (Cloudflare System One multimodal extraction)', () =>
     expect((await worker.fetch(noAuth, env())).status).toBe(401)
     expect(calls).toHaveLength(0)
   })
+
+  it('runs /v1/clairic directly through the native env.AI binding when CLOUDFLARE_API_TOKEN is absent', async () => {
+    const aiCalls: Array<{ model: string; input: Record<string, unknown> }> = []
+    const bindingEnv = {
+      AI: {
+        async run(model: string, input: Record<string, unknown>) {
+          aiCalls.push({ model, input })
+          return { answers: { summary: { value: 'Native AI binding works', confidence: 0.99 } } }
+        }
+      },
+      METIS_EMBEDDED_KEY: PROXY_KEY,
+      RATE_LIMITER: env().RATE_LIMITER
+    }
+    const healthRes = await worker.fetch(new Request('https://proxy.example/health'), bindingEnv)
+    expect(await healthRes.json()).toEqual({ ok: true, service: 'metis-cloudflare-proxy', configured: true })
+
+    const req = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: '@cf/cloudflare/clairic-flash',
+        state: 'Invoice INV-42',
+        fields: { summary: { type: 'text' } }
+      })
+    })
+    const res = await worker.fetch(req, bindingEnv)
+    expect(res.status).toBe(200)
+    expect(aiCalls).toHaveLength(1)
+    expect(aiCalls[0]!.model).toBe('@cf/cloudflare/clairic-flash')
+    const json = (await res.json()) as { success: boolean; result: { answers: { summary: { value: string } } } }
+    expect(json.success).toBe(true)
+    expect(json.result.answers.summary.value).toBe('Native AI binding works')
+  })
 })

@@ -16,11 +16,17 @@
  * streaming requirement.
  */
 
+export interface WorkersAiBinding {
+  run(model: string, input: Record<string, unknown>): Promise<unknown>
+}
+
 export interface Env {
+  /** Native Workers AI binding (`"ai": { "binding": "AI" }` in wrangler.jsonc) for zero-token edge execution. */
+  AI?: WorkersAiBinding
   /** Cloudflare API token allowed to run AI models. `wrangler secret put CLOUDFLARE_API_TOKEN`. */
-  CLOUDFLARE_API_TOKEN: string
+  CLOUDFLARE_API_TOKEN?: string
   /** The account the models are billed to. `wrangler secret put CF_ACCOUNT_ID`. */
-  CF_ACCOUNT_ID: string
+  CF_ACCOUNT_ID?: string
   /**
    * What Métis presents as its API key, single-org mode. `wrangler secret put METIS_PROXY_KEY`.
    * At least one of this and METIS_PROXY_KEYS must be set; both may be set at once (the keys union).
@@ -385,9 +391,17 @@ async function matchesAnyKey(presented: string, keys: string[]): Promise<boolean
   return results.some(Boolean)
 }
 
+function hasUpstreamRest(env: Env): boolean {
+  return Boolean(env.CLOUDFLARE_API_TOKEN && env.CF_ACCOUNT_ID)
+}
+
+function hasAiBinding(env: Env): boolean {
+  return Boolean(env.AI && typeof env.AI.run === 'function')
+}
+
 function isConfigured(env: Env): boolean {
   const keys = configuredKeys(env)
-  return Boolean(env.CLOUDFLARE_API_TOKEN && env.CF_ACCOUNT_ID && keys && keys.length > 0 && env.RATE_LIMITER)
+  return Boolean((hasUpstreamRest(env) || hasAiBinding(env)) && keys && keys.length > 0 && env.RATE_LIMITER)
 }
 
 /** Best-effort durable window. Memory is the floor inside one isolate. `caches.default` (Cache API)
@@ -595,10 +609,10 @@ export default {
         'METIS_PROXY_KEYS is set but is not valid JSON (expected an array of key strings). The operator must fix or unset it.'
       )
     }
-    if (!env.CLOUDFLARE_API_TOKEN || !env.CF_ACCOUNT_ID || keys.length === 0) {
+    if ((!hasUpstreamRest(env) && !hasAiBinding(env)) || keys.length === 0) {
       return configErrorResponse(
         503,
-        'This proxy is not configured. The operator must set CLOUDFLARE_API_TOKEN, CF_ACCOUNT_ID and at least one of METIS_PROXY_KEY / METIS_PROXY_KEYS.'
+        'This proxy is not configured. The operator must bind AI (or set CLOUDFLARE_API_TOKEN + CF_ACCOUNT_ID) and at least one of METIS_PROXY_KEY / METIS_PROXY_KEYS / METIS_EMBEDDED_KEY.'
       )
     }
 
@@ -645,15 +659,30 @@ export default {
     if (pathname === CLAIRIC_ROUTE) {
       const checked = checkClairicBody(body)
       if (!checked.ok) return errorResponse(400, checked.message)
+      if (!hasUpstreamRest(env) && hasAiBinding(env)) {
+        try {
+          const parsedInput = JSON.parse(checked.body) as Record<string, unknown>
+          const aiResult = await env.AI!.run(checked.model, parsedInput)
+          return jsonResponse(200, { success: true, result: aiResult })
+        } catch {
+          return errorResponse(502, 'Could not run Cloudflare Clairic via Workers AI binding.')
+        }
+      }
       upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-        env.CF_ACCOUNT_ID
+        env.CF_ACCOUNT_ID!
       )}/ai/run/${checked.model}`
       upstreamBody = checked.body
     } else {
       const checked = checkChatBody(body)
       if (!checked.ok) return errorResponse(400, checked.message)
+      if (!hasUpstreamRest(env)) {
+        return configErrorResponse(
+          503,
+          'Chat completions require CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID secrets on this Worker.'
+        )
+      }
       upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-        env.CF_ACCOUNT_ID
+        env.CF_ACCOUNT_ID!
       )}/ai/v1/chat/completions`
       upstreamBody = checked.body
     }
