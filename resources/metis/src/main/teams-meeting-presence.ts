@@ -131,6 +131,7 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
 
   let active: PersistedPresenceSession | null = null
   let joinInFlight = false
+  let inFlightJoinPromise: Promise<unknown> | null = null
   let stopWanted = false
   let generation = 0
   let pendingLeavePromise: Promise<boolean> | null = null
@@ -181,13 +182,15 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     timeoutMs: number,
     isStale?: () => boolean
   ): Promise<'confirmed' | 'no-token' | 'failed' | 'stale'> {
+    const deadline = deps.now() + timeoutMs
     const token = await withTimeout(deps.getToken([session.scope]), timeoutMs, null)
     if (isStale?.()) return 'stale'
     if (!token) return 'no-token'
     const payload = { threadId: session.threadId, requestId: deps.randomId() }
     if (!PresenceLeaveRequestSchema.safeParse(payload).success) return 'failed'
+    const remainingMs = Math.max(1, deadline - deps.now())
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timer = setTimeout(() => controller.abort(), remainingMs)
     try {
       const res = await deps.fetch(`${session.baseUrl}${PRESENCE_LEAVE_PATH}`, {
         method: 'POST',
@@ -258,10 +261,23 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     const myGen = ++generation
     stopWanted = false
 
-    // Wait for any in-flight leave (from stop, exit, or boot recovery) BEFORE inspecting active/disk state.
-    if (pendingLeavePromise) {
-      await withTimeout(pendingLeavePromise, boundMs, false)
+    // Wait for any in-flight prior join (which may be cancelling & draining) AND any in-flight leave BEFORE reading state.
+    if (inFlightJoinPromise) {
+      const joinedSettled = await withTimeout(
+        inFlightJoinPromise.then(() => true, () => true),
+        boundMs,
+        false
+      )
       if (myGen !== generation || stopWanted) return { status: 'cancelled' }
+      if (!joinedSettled) return { status: 'pending-leave-blocked' }
+    }
+    if (pendingLeavePromise) {
+      const leftSettled = await withTimeout(pendingLeavePromise, boundMs, false)
+      if (myGen !== generation || stopWanted) return { status: 'cancelled' }
+      if (!leftSettled) {
+        deps.log('[teams-presence] pending_leave_unconfirmed_skip_join')
+        return { status: 'pending-leave-blocked' }
+      }
     }
 
     const disk = await readDiskSession()
@@ -295,75 +311,81 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     }
 
     joinInFlight = true
-    try {
-      const token = await withTimeout(deps.getToken([scope]), boundMs, null)
-      if (myGen !== generation || stopWanted) return { status: 'cancelled' }
-      if (!token) {
-        deps.log('[teams-presence] fallback:no_token')
-        return { status: 'fallback', reason: 'no_token' }
-      }
-
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), boundMs)
-      let res: Response
+    let joinWork!: Promise<TeamsPresenceStartOutcome>
+    joinWork = (async (): Promise<TeamsPresenceStartOutcome> => {
       try {
-        res = await deps.fetch(`${baseUrl}${PRESENCE_JOIN_PATH}`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify(payload),
-          signal: controller.signal
-        })
-      } catch {
-        deps.log('[teams-presence] fallback:network')
-        return { status: 'fallback', reason: 'network' }
-      } finally {
-        clearTimeout(timer)
-      }
+        const token = await withTimeout(deps.getToken([scope]), boundMs, null)
+        if (myGen !== generation || stopWanted) return { status: 'cancelled' }
+        if (!token) {
+          deps.log('[teams-presence] fallback:no_token')
+          return { status: 'fallback', reason: 'no_token' }
+        }
 
-      if (!res.ok) {
-        deps.log(`[teams-presence] fallback:http_${res.status}`)
-        return { status: 'fallback', reason: `http_${res.status}` }
-      }
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), boundMs)
+        let res: Response
+        try {
+          res = await deps.fetch(`${baseUrl}${PRESENCE_JOIN_PATH}`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal
+          })
+        } catch {
+          deps.log('[teams-presence] fallback:network')
+          return { status: 'fallback', reason: 'network' }
+        } finally {
+          clearTimeout(timer)
+        }
 
-      const parsed = PresenceJoinResponseSchema.safeParse(await res.json().catch(() => null))
-      if (!parsed.success || !ACCEPTED_JOIN_STATES.has(parsed.data.state)) {
-        const reason = parsed.success ? parsed.data.state : 'bad_response'
-        deps.log(`[teams-presence] fallback:${reason}`)
-        return { status: 'fallback', reason }
-      }
+        if (!res.ok) {
+          deps.log(`[teams-presence] fallback:http_${res.status}`)
+          return { status: 'fallback', reason: `http_${res.status}` }
+        }
 
-      // Another Mantu colleague's Métis is already in this call: join as a passive shared listener without
-      // persisting a host leave file or posting a duplicate bot/card, so 5 colleagues never spawn 5 bots.
-      if (parsed.data.state === 'already') {
-        deps.log('[teams-presence] requested:already_shared')
-        return { status: 'joined', state: 'already' }
-      }
+        const parsed = PresenceJoinResponseSchema.safeParse(await res.json().catch(() => null))
+        if (!parsed.success || !ACCEPTED_JOIN_STATES.has(parsed.data.state)) {
+          const reason = parsed.success ? parsed.data.state : 'bad_response'
+          deps.log(`[teams-presence] fallback:${reason}`)
+          return { status: 'fallback', reason }
+        }
 
-      const session: PersistedPresenceSession = {
-        threadId: meeting.threadId,
-        requestId,
-        baseUrl,
-        scope,
-        joinedAt: deps.now()
-      }
-      await persistSession(session)
+        // Another Mantu colleague's Métis is already in this call: join as a passive shared listener without
+        // persisting a host leave file or posting a duplicate bot/card, so 5 colleagues never spawn 5 bots.
+        if (parsed.data.state === 'already') {
+          deps.log('[teams-presence] requested:already_shared')
+          return { status: 'joined', state: 'already' }
+        }
 
-      // If Listen stopped, crashed, signed out, or quit while the join response was in flight, leave immediately.
-      if (myGen !== generation || stopWanted) {
+        const session: PersistedPresenceSession = {
+          threadId: meeting.threadId,
+          requestId,
+          baseUrl,
+          scope,
+          joinedAt: deps.now()
+        }
+        await persistSession(session)
+
+        // If Listen stopped, crashed, signed out, or quit while the join response was in flight, never mark active;
+        // immediately drain the accepted session via trackLeave so a restarting Listen sees a clean slate.
+        if (myGen !== generation || stopWanted) {
+          await trackLeave(() => drainSession(session, boundMs))
+          return { status: 'cancelled' }
+        }
+
         active = session
-        await trackLeave(() => drainSession(session, boundMs))
-        return { status: 'cancelled' }
+        deps.log(`[teams-presence] requested:${parsed.data.state}`)
+        return { status: 'joined', state: parsed.data.state as 'announced' | 'already' | 'joining' }
+      } finally {
+        joinInFlight = false
+        if (inFlightJoinPromise === joinWork) inFlightJoinPromise = null
       }
-
-      active = session
-      deps.log(`[teams-presence] requested:${parsed.data.state}`)
-      return { status: 'joined', state: parsed.data.state as 'announced' | 'already' | 'joining' }
-    } finally {
-      joinInFlight = false
-    }
+    })()
+    inFlightJoinPromise = joinWork
+    return joinWork
   }
 
   function onStop(): Promise<boolean> {

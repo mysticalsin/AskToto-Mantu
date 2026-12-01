@@ -253,6 +253,61 @@ describe('teams-meeting-presence (join & crash-safe leave)', () => {
     expect(disk.requestId).toBe('00000000-0000-4000-8000-000000000003')
   })
 
+  it('returns pending-leave-blocked (never already-joined) when an in-flight leave fails or times out during restart', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith('/v1/presence/leave')) return jsonResp({}, 500)
+      return jsonResp({ state: 'announced' })
+    })
+    const deps = makeDeps({ fetch: fetchMock as unknown as typeof fetch, boundMs: 80 })
+    const ctrl = createTeamsMeetingPresence(deps)
+    const meetingA = async () => ({ threadId: THREAD_A, joinWebUrl: JOIN_URL_A })
+
+    expect(await ctrl.onStart(ENABLED_SETTINGS, meetingA)).toEqual({ status: 'joined', state: 'announced' })
+    const stopPromise = ctrl.onStop()
+    const restart = await ctrl.onStart(ENABLED_SETTINGS, meetingA)
+    expect(await stopPromise).toBe(false)
+    expect(restart).toEqual({ status: 'pending-leave-blocked' })
+  })
+
+  it('stop during an in-flight join followed by immediate restart waits for drain and sends a fresh join (never already-joined)', async () => {
+    let resolveFirstJoin!: (r: Response) => void
+    let joinCalls = 0
+    const calls: string[] = []
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const s = String(url)
+      calls.push(s)
+      if (s.endsWith('/v1/presence/join')) {
+        joinCalls += 1
+        if (joinCalls === 1) {
+          return new Promise<Response>((res) => {
+            resolveFirstJoin = res
+          })
+        }
+        return jsonResp({ state: 'announced' })
+      }
+      return jsonResp({ state: 'left' })
+    })
+    const deps = makeDeps({ fetch: fetchMock as unknown as typeof fetch })
+    const ctrl = createTeamsMeetingPresence(deps)
+    const meetingA = async () => ({ threadId: THREAD_A, joinWebUrl: JOIN_URL_A })
+
+    const firstStart = ctrl.onStart(ENABLED_SETTINGS, meetingA)
+    await vi.waitFor(() => expect(calls).toEqual([`${PRESENCE_URL}/v1/presence/join`]))
+    void ctrl.onStop()
+    const secondStart = ctrl.onStart(ENABLED_SETTINGS, meetingA)
+    resolveFirstJoin(jsonResp({ state: 'joining' }))
+
+    expect(await firstStart).toEqual({ status: 'cancelled' })
+    expect(await secondStart).toEqual({ status: 'joined', state: 'announced' })
+    expect(calls).toEqual([
+      `${PRESENCE_URL}/v1/presence/join`,
+      `${PRESENCE_URL}/v1/presence/leave`,
+      `${PRESENCE_URL}/v1/presence/join`
+    ])
+    expect(ctrl.hasActiveSession()).toBe(true)
+    expect(existsSync(join(dir, 'teams-presence-active.json'))).toBe(true)
+  })
+
   it('finishExit is strictly bounded when token never settles', async () => {
     const seeded = {
       threadId: THREAD_A,
