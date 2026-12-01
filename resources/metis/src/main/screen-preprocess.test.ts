@@ -823,4 +823,23 @@ describe('foreground watcher — idle, opt-in only, no history (R111, D-19)', ()
       expect(Object.keys(a.data ?? {})).not.toContain('pid')
     }
   })
+
+  it('preserves the warm always-on OCR cache when focus moves to Metis itself (0ms ask hit) and still drops on switching to another app', async () => {
+    const h = makeHarness({ withOcr: true })
+    h.sp.refresh()
+    h.setWindow('com.microsoft.VSCode')
+    h.state.ocrText = 'Quarterly Revenue Review - BNP Paribas EUR 5.40M'
+    await h.sp._test.describeForWindow('com.microsoft.VSCode')
+    expect(h.sp.currentFreshContext()?.description).toContain('BNP Paribas')
+
+    // User clicks Metis to press Capture Screen / Summarize Screen / type a question:
+    h.setWindow('com.mantu.asktoto.qa')
+    h.sp._test.handleWindowChange({ windowId: 'com.mantu.asktoto.qa', pid: 999, title: 'Metis QA' })
+    expect(h.sp.currentFreshContext()?.description).toContain('BNP Paribas')
+
+    // User switches to a genuinely different app: cache MUST still drop immediately for privacy!
+    h.setWindow('com.apple.Safari')
+    h.sp._test.handleWindowChange({ windowId: 'com.apple.Safari', pid: 1000, title: 'Safari' })
+    expect(h.sp.currentFreshContext()).toBeNull()
+  })
 })

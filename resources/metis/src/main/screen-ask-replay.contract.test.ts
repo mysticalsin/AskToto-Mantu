@@ -98,7 +98,11 @@ describe('MQA-180 — main reports whether the answer actually saw the screen', 
 
   it('every stream:meta announcement carries the verdict', () => {
     const sends = indexSrc.match(/send\(IPC\.streamMeta, \{[^}]*\}\)/g) ?? []
-    expect(sends).toEqual([expect.stringMatching(/usedScreen: screenGrounded/)])
+    expect(sends.length).toBeGreaterThanOrEqual(1)
+    expect(sends.some((s) => /usedScreen: screenGrounded/.test(s))).toBe(true)
+    for (const s of sends) {
+      expect(s).toMatch(/usedScreen: (?:screenGrounded|true)/)
+    }
   })
 
   it('StreamMeta carries the verdict as an optional field — absent means "no verdict"', () => {

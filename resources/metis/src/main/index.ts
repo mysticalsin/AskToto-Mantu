@@ -596,7 +596,7 @@ async function observeOperatorAudio(samples: Float32Array, key: string | null): 
 import { buildPrewarmMessages } from './llm/prewarm'
 import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
 import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
-import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
+import { createScreenPreprocess, latestAmbientVisionImage, type ScreenPreprocess } from './screen-preprocess'
 import { getLiveScreenIntelligence, isSensitiveScreenTarget } from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
@@ -7399,13 +7399,14 @@ function registerIpc(): void {
         }
       }
       // Screen fast-path (M13, MQA-009, MQA-180): main's own cached description; the manifest names it ambient.
-      let screenGrounded = preScreenExclusion.excluded
-        ? false
-        : applyAmbientScreenContext(req, {
-            fresh: () => screenPreprocess.currentFreshContext(),
-            redact: s.redactSensitive,
-            log: (message) => mainLog.warn(message)
-          }) || (await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() }))
+      let screenGrounded = applyAmbientScreenContext(req, {
+        fresh: () => (preScreenExclusion.excluded ? null : screenPreprocess.currentFreshContext()),
+        redact: s.redactSensitive,
+        log: (message) => mainLog.warn(message)
+      })
+      if (!screenGrounded && !preScreenExclusion.excluded) {
+        screenGrounded = await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() })
+      }
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
       const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
@@ -7462,8 +7463,13 @@ function registerIpc(): void {
           // Step-2 visual escalation (Cluely-style OCR-first, vision-only-when-needed):
           // Only after ALL privacy checks passed, attach the compressed screenshot when charts, images,
           // diagrams, visual prompts, or sparse/garbled OCR need deeper multimodal understanding.
-          if (wasVisionAsk && rawAskImage && !preScreenExclusion.excluded && !privateViewOn()) {
-            const esc = ocrCapture.escalateVisual(rawAskImage, req)
+          // Step-2 visual escalation (Cluely-style OCR-first, vision-only-when-needed):
+          // Only after ALL privacy checks passed, attach the compressed screenshot when charts, images,
+          // diagrams, visual prompts, or sparse/garbled OCR need deeper multimodal understanding.
+          const visualCandidate =
+            rawAskImage ?? (req.wantsScreenContext ? latestAmbientVisionImage(screenPreprocess) ?? undefined : undefined)
+          if ((wasVisionAsk || req.wantsScreenContext) && visualCandidate && !preScreenExclusion.excluded && !privateViewOn()) {
+            const esc = ocrCapture.escalateVisual(visualCandidate, req)
             if (esc.escalate) {
               mainLog.info('[screen-ocr] step-2 visual escalation', {
                 reason: esc.reason,

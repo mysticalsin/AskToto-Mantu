@@ -385,7 +385,13 @@ export function useAskController(deps: AskControllerDeps) {
       }
       setView('answer')
       setCollapsed(false)
-      const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
+      const id = ask.run({
+        mode: 'answer',
+        prompt: q,
+        inputOrigin: 'user-typed',
+        history: historyRef.current,
+        ...(settings?.backgroundScreenContext ? { wantsScreenContext: true } : {})
+      })
       pendingUserRef.current = { id, q }
     } else {
       if (!q) return
@@ -403,6 +409,7 @@ export function useAskController(deps: AskControllerDeps) {
     listen.listening,
     settings?.screenAsk,
     settings?.visionAvailable,
+    settings?.backgroundScreenContext,
     settings?.askFollowUpMemory,
     settings?.askCaveman,
     askScreen,

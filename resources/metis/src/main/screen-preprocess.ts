@@ -168,11 +168,18 @@ interface CacheEntry {
   screenHash: number
   fingerprint?: unknown
   generation: number | undefined
+  visionImage?: string
 }
 
-const DESCRIBE_DEBOUNCE_MS = 700
+const DESCRIBE_DEBOUNCE_MS = 250
+const STARTUP_WARM_DELAY_MS = 300
 const REFRESH_INTERVAL_MS = 1000
 const CONTEXT_TTL_MS = 12000
+
+/** Clicking Métis itself focuses our floating overlay on top of the user's real app — keep its OCR cache warm! */
+function isSelfMetisWindow(windowId: string | null | undefined): boolean {
+  return windowId === 'com.mantu.asktoto' || windowId === 'com.mantu.asktoto.qa'
+}
 const OPEN_GATES: ReaderGateSnapshot = {
   batterySaver: false,
   listenHeadroomLow: false,
@@ -236,6 +243,13 @@ function samePrint(a: unknown, b: unknown): boolean {
   return tilesChanged(a, b).length === 0
 }
 
+const visionImageAccessors = new WeakMap<ScreenPreprocess, () => string | null>()
+
+/** Main-only accessor for the latest ambient JPEG (never crosses IPC, cleared on app switch/Private View). */
+export function latestAmbientVisionImage(sp: ScreenPreprocess): string | null {
+  return visionImageAccessors.get(sp)?.() ?? null
+}
+
 export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPreprocess {
   const now = deps.now ?? (() => Date.now())
   const log = deps.log ?? (() => {})
@@ -245,6 +259,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   let cache: CacheEntry | null = null
   let watcher: ForegroundWatcher | null = null
   let currentWindowId: string | null = null
+  let lastNonMetisWindowId: string | null = null
   let describing = false
   let lastSuccessAt = 0
   let lastChangeAt = 0
@@ -252,6 +267,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   let held = false
   let started = false
   let debounceTimer: NodeJS.Timeout | null = null
+  let startupTimer: NodeJS.Timeout | null = null
   let refreshTimer: NodeJS.Timeout | null = null
   let windowSignalDead = false
   const captureBackoff = createCaptureBackoff()
@@ -566,8 +582,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         dispId: shot.dispId,
         screenHash: frameHash(),
         fingerprint: print,
-        generation
+        generation,
+        visionImage: shot.image
       }
+      if (!isSelfMetisWindow(forWindowId)) lastNonMetisWindowId = forWindowId
       // The audit log persists to disk, so it never carries the window or app id.
       if (!empty || entry?.description !== description) lastChangeAt = at
       lastSuccessAt = at
@@ -620,11 +638,26 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
 
   function handleWindowChange(info: ForegroundInfo): void {
     currentWindowId = info.windowId
-    unchangedPasses = 0
-    holdUntil = 0
-    forgetScreen()
-    reader.clear()
-    force = true
+    // Clicking the Métis bar/overlay focuses Métis itself on top of the app the user is looking at.
+    // Preserve the fresh OCR cache + ring of that underlying window so pressing Capture Screen or
+    // Summarize Screen serves it in < 1 ms instead of wiping it and forcing a slow live recapture!
+    if (isSelfMetisWindow(info.windowId)) {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer)
+        debounceTimer = null
+      }
+      return
+    }
+    const returningToSameWindow =
+      lastNonMetisWindowId !== null && info.windowId === lastNonMetisWindowId && cache?.windowId === info.windowId
+    lastNonMetisWindowId = info.windowId
+    if (!returningToSameWindow) {
+      unchangedPasses = 0
+      holdUntil = 0
+      forgetScreen()
+      reader.clear()
+      force = true
+    }
     if (debounceTimer) clearTimeout(debounceTimer)
     debounceTimer = setTimeout(() => {
       debounceTimer = null
@@ -716,6 +749,12 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     reader.notePermissionRestored()
     reader.markRunning(true)
     arm()
+    // Warm the always-on OCR ring promptly after start instead of waiting 6-8s for the first idle tick.
+    startupTimer = setTimeout(() => {
+      startupTimer = null
+      if (started && !cache) void onRefreshTick()
+    }, STARTUP_WARM_DELAY_MS)
+    startupTimer.unref?.()
     log('info', '[screen-preprocess] started (on-device background screen context)')
   }
 
@@ -724,6 +763,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     if (debounceTimer) {
       clearTimeout(debounceTimer)
       debounceTimer = null
+    }
+    if (startupTimer) {
+      clearTimeout(startupTimer)
+      startupTimer = null
     }
     if (refreshTimer) {
       clearTimeout(refreshTimer)
@@ -735,6 +778,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       watcher = null
     }
     currentWindowId = null
+    lastNonMetisWindowId = null
     forgetScreen()
     reader.clear()
     unchangedPasses = 0
@@ -742,7 +786,22 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     if (activeScreenRing() === ring) publishScreenRing(null)
   }
 
-  return {
+  const readLatestVisionImage = (): string | null => {
+    if (deps.privateViewOn() || deps.privateWindow?.() || !windowSignalOk()) return null
+    const c = cache
+    if (!c?.visionImage) return null
+    if (deps.observationGeneration && c.generation !== deps.observationGeneration()) return null
+    const heldFresh = holdUntil > 0 && now() < holdUntil + CONTEXT_TTL_MS
+    if (!heldFresh && now() - c.capturedAt > CONTEXT_TTL_MS) return null
+    const wid = activeWindowId()
+    const matchesMetisUnderlying =
+      isSelfMetisWindow(wid) && lastNonMetisWindowId !== null && c.windowId === lastNonMetisWindowId
+    if (wid === null || (wid !== c.windowId && !matchesMetisUnderlying)) return null
+    if (deps.currentDisplayId() !== c.dispId) return null
+    return c.visionImage
+  }
+
+  const api: ScreenPreprocess = {
     canRun,
     refresh: () => {
       const key = JSON.stringify(deps.getSettings())
@@ -787,12 +846,14 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       const heldFresh = holdUntil > 0 && now() < holdUntil + CONTEXT_TTL_MS
       if (!heldFresh && now() - c.capturedAt > CONTEXT_TTL_MS) return null
       const wid = activeWindowId()
-      if (wid !== null && wid !== c.windowId) {
+      const matchesMetisUnderlying =
+        isSelfMetisWindow(wid) && lastNonMetisWindowId !== null && c.windowId === lastNonMetisWindowId
+      if (wid !== null && wid !== c.windowId && !matchesMetisUnderlying) {
         forgetScreen()
         force = true
         return null
       }
-      if (wid === null || wid !== c.windowId) return null
+      if (wid === null || (wid !== c.windowId && !matchesMetisUnderlying)) return null
       if (deps.currentDisplayId() !== c.dispId) {
         forgetScreen()
         force = true
@@ -810,4 +871,6 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       readerStatus: () => reader.settingsState()
     }
   }
+  visionImageAccessors.set(api, readLatestVisionImage)
+  return api
 }
