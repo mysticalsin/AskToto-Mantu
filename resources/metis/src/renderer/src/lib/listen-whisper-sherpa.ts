@@ -11,15 +11,39 @@ const TIER_POLL_MS = 500
 
 type Speaker = 'them' | 'you'
 
+interface WhisperSherpaFeedResult {
+  text: string
+  name?: string
+  speakerCluster?: string
+  echo?: boolean
+}
+
+interface WhisperSherpaTotoBridge {
+  whisperSherpaFeed?: (
+    audio: Float32Array,
+    speaker: Speaker,
+    startedAt?: number,
+    partial?: boolean,
+    language?: string
+  ) => Promise<string | WhisperSherpaFeedResult>
+  whisperTierState?: () => Promise<WhisperDeviceTierState>
+  whisperTierInstall?: () => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
+}
+
+function getWhisperBridge(): WhisperSherpaTotoBridge | undefined {
+  return (globalThis as unknown as { window?: { toto?: WhisperSherpaTotoBridge } }).window?.toto
+}
+
 export function hasWhisperSherpaFeed(): boolean {
-  return typeof window !== 'undefined' && typeof window.toto?.whisperSherpaFeed === 'function'
+  return typeof getWhisperBridge()?.whisperSherpaFeed === 'function'
 }
 
 export function hasWhisperSherpaBoot(): boolean {
+  const toto = getWhisperBridge()
   return (
-    hasWhisperSherpaFeed() &&
-    typeof window.toto?.whisperTierState === 'function' &&
-    typeof window.toto?.whisperTierInstall === 'function'
+    typeof toto?.whisperSherpaFeed === 'function' &&
+    typeof toto?.whisperTierState === 'function' &&
+    typeof toto?.whisperTierInstall === 'function'
   )
 }
 
@@ -34,9 +58,16 @@ export async function bootWhisperSherpaSession(opts: {
 }): Promise<void> {
   opts.setReadyNow(false)
   opts.onLoading(null)
+  const toto = getWhisperBridge()
+  if (!toto?.whisperTierState || !toto?.whisperTierInstall) {
+    opts.onFail('Offline Whisper is not available for this install.')
+    return
+  }
+  const whisperTierState = toto.whisperTierState
+  const whisperTierInstall = toto.whisperTierInstall
   let tier: WhisperDeviceTierState
   try {
-    tier = await window.toto.whisperTierState()
+    tier = await whisperTierState()
   } catch (error) {
     if (!opts.isOpen()) return
     opts.onFail(error instanceof Error && error.message ? error.message : 'Whisper model status failed.')
@@ -55,9 +86,8 @@ export async function bootWhisperSherpaSession(opts: {
         clearInterval(poll)
         return
       }
-      void window.toto
-        .whisperTierState()
-        .then((next) => {
+      void whisperTierState()
+        .then((next: WhisperDeviceTierState) => {
           if (!opts.isOpen()) return
           if (next.status === 'downloading') opts.onLoading(Math.round(next.progress * 100))
         })
@@ -65,14 +95,14 @@ export async function bootWhisperSherpaSession(opts: {
     }, TIER_POLL_MS)
 
     try {
-      const res = await window.toto.whisperTierInstall()
+      const res = await whisperTierInstall()
       clearInterval(poll)
       if (!opts.isOpen()) return
       if (!res.ok && !res.state?.ready) {
         opts.onFail(res.error ?? res.state?.error ?? 'Could not download the Whisper model.')
         return
       }
-      tier = res.state ?? (await window.toto.whisperTierState())
+      tier = res.state ?? (await whisperTierState())
     } catch (error) {
       clearInterval(poll)
       if (!opts.isOpen()) return
@@ -106,8 +136,13 @@ export function dispatchWhisperSherpaWindow(opts: {
   setBusy: (busy: boolean) => void
   pump: () => void
 }): void {
+  const toto = getWhisperBridge()
+  if (!toto?.whisperSherpaFeed) {
+    opts.setBusy(false)
+    return
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
-  const feed = window.toto.whisperSherpaFeed(opts.audio, opts.speaker, opts.startedAt, opts.partial, opts.language)
+  const feed = toto.whisperSherpaFeed(opts.audio, opts.speaker, opts.startedAt, opts.partial, opts.language)
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error('whisper sherpa feed timed out')), WHISPER_SHERPA_FEED_TIMEOUT_MS)
   })

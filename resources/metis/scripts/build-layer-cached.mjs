@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -135,9 +135,10 @@ export function computeLayerInputHash(layer, rootDir = ROOT, env = process.env) 
     walkNonTestFiles(join(rootDir, relDir), collected)
     for (const f of collected) files.add(f)
   }
-  const sorted = [...files].sort()
-  for (const file of sorted) {
-    const relPath = relative(rootDir, file).replace(/\\/g, '/')
+  const sorted = [...files]
+    .map((file) => ({ file, relPath: relative(rootDir, file).replace(/\\/g, '/') }))
+    .sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
+  for (const { file, relPath } of sorted) {
     hash.update(relPath)
     hash.update('\0')
     hash.update(relPath === 'package.json' ? canonicalPackageJsonBytes(file) : readFileSync(file))
@@ -186,7 +187,30 @@ export function writeLayerStamps(layers, hashes, stampDir = DEFAULT_STAMP_DIR) {
   }
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+export function isSameScriptPath(argvPath, moduleUrl, platform = process.platform) {
+  if (!argvPath) return false
+  const normalizeForPlatform = (p) => {
+    let resolved = resolve(p)
+    try {
+      resolved = realpathSync(resolved)
+    } catch {
+      /* path may be virtual or synthetic in tests */
+    }
+    return platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  return normalizeForPlatform(argvPath) === normalizeForPlatform(fileURLToPath(moduleUrl))
+}
+
+export function resolveElectronViteCommand(rootDir = ROOT, platform = process.platform, execPath = process.execPath) {
+  const jsEntry = join(rootDir, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js')
+  if (existsSync(jsEntry)) {
+    return { command: execPath, args: [jsEntry, 'build'], shell: false }
+  }
+  const bin = join(rootDir, 'node_modules', '.bin', platform === 'win32' ? 'electron-vite.cmd' : 'electron-vite')
+  return { command: bin, args: ['build'], shell: platform === 'win32' }
+}
+
+const isMain = isSameScriptPath(process.argv[1], import.meta.url)
 if (isMain) {
   const t0 = Date.now()
   const force = process.env.METIS_FORCE_BUILD === '1'
@@ -201,16 +225,20 @@ if (isMain) {
     `[build-layer-cached] rebuilding [${plan.dirty.join(', ')}]` +
       (plan.cached.length ? ` (cached: ${plan.cached.join(', ')})` : '')
   )
-  const bin = join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-vite.cmd' : 'electron-vite')
-  const run = spawnSync(bin, ['build'], {
+  const cmd = resolveElectronViteCommand(ROOT)
+  const run = spawnSync(cmd.command, cmd.args, {
     cwd: ROOT,
     stdio: 'inherit',
     env: {
       ...process.env,
       METIS_BUILD_LAYERS: plan.dirty.join(',')
     },
-    shell: process.platform === 'win32'
+    shell: cmd.shell
   })
+  if (run.error) {
+    console.error(`[build-layer-cached] failed to launch electron-vite: ${run.error.message}`)
+    process.exit(1)
+  }
   if (run.status !== 0) process.exit(run.status ?? 1)
   writeLayerStamps(plan.dirty, plan.hashes)
   console.log(`[build-layer-cached] done in ${Date.now() - t0} ms`)

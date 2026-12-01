@@ -38,9 +38,12 @@ export function getUserLockedVoices(): ReadonlySet<string> {
 }
 
 function notifyMainSpeakerCorrection(cluster: string, name: string): void {
-  if (typeof window === 'undefined') return
-  const fn = (window as unknown as { toto?: { correctSpeakerName?: (c: string, n: string) => Promise<boolean> } }).toto
-    ?.correctSpeakerName
+  const win = (
+    globalThis as unknown as {
+      window?: { toto?: { correctSpeakerName?: (c: string, n: string) => Promise<boolean> } }
+    }
+  ).window
+  const fn = win?.toto?.correctSpeakerName
   if (typeof fn === 'function') void fn(cluster, name).catch(() => undefined)
 }
 

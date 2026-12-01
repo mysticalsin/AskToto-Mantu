@@ -588,6 +588,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         progress: 0,
         ramGB: rec.ramGB,
         cpuCores: rec.cpuCores,
+        platform: specs.platform,
+        arch: specs.arch,
         userRemoved: removed,
         ...(lastError ? { error: lastError } : {})
       }
@@ -608,6 +610,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         progress,
         ramGB: rec.ramGB,
         cpuCores: rec.cpuCores,
+        platform: specs.platform,
+        arch: specs.arch,
         userRemoved: false
       }
     }
@@ -626,6 +630,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         progress: 1,
         ramGB: rec.ramGB,
         cpuCores: rec.cpuCores,
+        platform: specs.platform,
+        arch: specs.arch,
         userRemoved: false
       }
     }
@@ -644,6 +650,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       progress: 0,
       ramGB: rec.ramGB,
       cpuCores: rec.cpuCores,
+      platform: specs.platform,
+      arch: specs.arch,
       userRemoved: removed,
       ...(effectiveStatus === 'error' && lastError ? { error: lastError } : {})
     }

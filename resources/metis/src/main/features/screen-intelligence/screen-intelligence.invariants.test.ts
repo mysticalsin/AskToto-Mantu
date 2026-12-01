@@ -133,7 +133,8 @@ describe('Live Screen Intelligence formal invariants', () => {
               { role: 'AXStaticText', value: safeText },
               { role: 'AXSecureTextField', label: 'Password', value: secretValue, isPassword: true },
               { role: 'AXTextField', label: 'API Key', value: secretValue }
-            ]
+            ],
+            capturedAt: Date.now()
           })
           expect(sanitized.excluded).toBe(false)
           const joined = [...sanitized.lines, ...sanitized.controlsSummary].join('\n')

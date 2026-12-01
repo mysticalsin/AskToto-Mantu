@@ -6,7 +6,12 @@ import {
   selectHardwareSpeechProfile,
   type SpeechEngineOption
 } from '@shared/speech-hardware-tier'
-import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierState } from '@shared/whisper-device-tier'
+import {
+  formatWhisperTierSize,
+  WHISPER_DEVICE_TIERS,
+  type WhisperDeviceTierId,
+  type WhisperDeviceTierState
+} from '@shared/whisper-device-tier'
 import { isWindows } from '../../lib/keys'
 
 export type SpeechCatalogSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
@@ -40,6 +45,10 @@ export function buildSpeechHardwareDefaults(input: {
   ramGB: number
   cpuCores: number
   windows: boolean
+  platform?: string
+  arch?: string
+  recommendedTierId?: WhisperDeviceTierId
+  voxtralEligible?: boolean
 }): {
   recommendedEngine: SpeechEngineOption
   recommendedAudioModel: 'mistral-voxtral-4b' | 'superwhisper-s1-mini'
@@ -51,16 +60,19 @@ export function buildSpeechHardwareDefaults(input: {
 } {
   const safeRam = Number.isFinite(input.ramGB) && input.ramGB > 0 ? input.ramGB : 16
   const safeCores = Number.isFinite(input.cpuCores) && input.cpuCores > 0 ? input.cpuCores : 6
+  const resolvedPlatform = input.platform ?? (input.windows ? 'win32' : 'darwin')
+  const resolvedArch = input.arch ?? 'x64'
   const profile = selectHardwareSpeechProfile({
     totalMemoryBytes: safeRam * GIB,
     availableMemoryBytes: Math.max(2, safeRam * 0.45) * GIB,
     cpuCores: safeCores,
-    arch: input.windows ? 'x64' : 'arm64',
-    platform: input.windows ? 'win32' : 'darwin'
+    arch: resolvedArch,
+    platform: resolvedPlatform
   })
-  const whisperSpec = profile.whisperTier.spec
+  const whisperSpec = input.recommendedTierId ? WHISPER_DEVICE_TIERS[input.recommendedTierId] : profile.whisperTier.spec
   const whisperSize = formatWhisperTierSize(whisperSpec.totalBytes)
-  const recommendedAudioModel = profile.voxtral.eligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
+  const voxtralEligible = input.voxtralEligible ?? profile.voxtral.eligible
+  const recommendedAudioModel = voxtralEligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
     profile.hardwareClass === 'high-end'
@@ -77,7 +89,7 @@ export function buildSpeechHardwareDefaults(input: {
     recommendedAudioModel,
     whisperLabel: whisperSpec.label,
     whisperSize,
-    voxtralEligible: profile.voxtral.eligible,
+    voxtralEligible,
     s1MiniDefault: profile.s1MiniDefaultActive,
     summaryLine: `${tierLabel} device (${safeRam} GB RAM · ${coreLabel}) · Default: ${whisperSpec.label} + ${defaultAudioLabel}`
   }
@@ -90,10 +102,12 @@ export function buildSpeechHardwareDefaults(input: {
  */
 export function SpeechModelCatalog({
   settings,
-  patch
+  patch,
+  platformWindows = isWindows
 }: {
   settings: SpeechCatalogSettings
   patch: (p: Partial<PublicSettings>) => void
+  platformWindows?: boolean
 }): JSX.Element {
   const hasBridge = typeof window !== 'undefined' && typeof window.toto?.whisperTierState === 'function'
   const [tierState, setTierState] = useState<WhisperDeviceTierState | null>(null)
@@ -120,8 +134,17 @@ export function SpeechModelCatalog({
   const ramGB = tierState?.ramGB ?? 16
   const cpuCores = tierState?.cpuCores ?? 6
   const hw = useMemo(
-    () => buildSpeechHardwareDefaults({ ramGB, cpuCores, windows: isWindows }),
-    [ramGB, cpuCores]
+    () =>
+      buildSpeechHardwareDefaults({
+        ramGB,
+        cpuCores,
+        windows: platformWindows,
+        platform: tierState?.platform,
+        arch: tierState?.arch,
+        recommendedTierId: tierState?.recommendedTierId,
+        voxtralEligible: tierState?.voxtral?.eligible
+      }),
+    [ramGB, cpuCores, platformWindows, tierState?.platform, tierState?.arch, tierState?.recommendedTierId, tierState?.voxtral?.eligible]
   )
 
   const whisperTierSpec = tierState
@@ -152,11 +175,11 @@ export function SpeechModelCatalog({
     {
       id: 'apple',
       title: 'Apple Speech',
-      meta: isWindows ? 'Only on a Mac' : 'macOS built-in · Zero extra RAM',
-      desc: isWindows
+      meta: platformWindows ? 'Only on a Mac' : 'macOS built-in · Zero extra RAM',
+      desc: platformWindows
         ? 'Uses Apple on-device recognition on macOS computers.'
         : 'Uses macOS built-in on-device recognition with minimal memory footprint.',
-      disabled: isWindows
+      disabled: platformWindows
     }
   ]
 

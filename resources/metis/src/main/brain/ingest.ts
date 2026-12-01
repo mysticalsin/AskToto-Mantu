@@ -1685,7 +1685,10 @@ export async function enqueueIngest(
   // never queues. jobKey(ownJob) === basename, so this still matches a genuine same-file own job.
   const tracked = [...queue, ...inFlightJobs].find((job) => jobKey(job) === key)
   if (tracked) {
-    const sameFile = resolve(tracked.file) === resolve(file)
+    const sameFile =
+      process.platform === 'win32'
+        ? resolve(tracked.file).toLowerCase() === resolve(file).toLowerCase()
+        : resolve(tracked.file) === resolve(file)
     if (sameFile) {
       if (assertAdmission) (tracked.admissionChecks ??= []).push(assertAdmission)
       if (onSettled) (tracked.settledCallbacks ??= []).push(settle)

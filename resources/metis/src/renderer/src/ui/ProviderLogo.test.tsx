@@ -40,5 +40,8 @@ describe('ProviderLogo and ProviderLogoOrb', () => {
       expect(orb, id).toContain('rounded-full')
       expect(orb, id).toContain('<svg')
     }
+    const mistralSvg = renderToStaticMarkup(createElement(ProviderLogo, { id: 'mistral' }))
+    expect(mistralSvg).toContain('fill-rule="evenodd"')
+    expect(mistralSvg).not.toContain('clip-rule="evenodd"')
   })
 })

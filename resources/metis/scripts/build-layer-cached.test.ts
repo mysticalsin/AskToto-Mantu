@@ -2,7 +2,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { computeLayerInputHash, planCachedBuildLayers, writeLayerStamps } from './build-layer-cached.mjs'
+import {
+  computeLayerInputHash,
+  isSameScriptPath,
+  planCachedBuildLayers,
+  resolveElectronViteCommand,
+  writeLayerStamps
+} from './build-layer-cached.mjs'
 import { computeIntelligenceInputHash } from './ensure-intelligence-bundle.mjs'
 
 describe('build-layer-cached per-layer invalidation isolation', () => {
@@ -133,5 +139,28 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     expect(computeIntelligenceInputHash(intel)).toBe(ih1)
     writeFileSync(join(intel, 'src', 'App.tsx'), 'export const App = () => 2\n')
     expect(computeIntelligenceInputHash(intel)).not.toBe(ih1)
+  })
+
+  it('invokes electron-vite directly via node with shell:false on Windows and matches win32 casing in isSameScriptPath', () => {
+    const evBin = join(root, 'node_modules', 'electron-vite', 'bin')
+    mkdirSync(evBin, { recursive: true })
+    const jsEntry = join(evBin, 'electron-vite.js')
+    writeFileSync(jsEntry, '// stub\n')
+
+    const winCmd = resolveElectronViteCommand(root, 'win32', 'C:\\Program Files\\nodejs\\node.exe')
+    expect(winCmd.command).toBe('C:\\Program Files\\nodejs\\node.exe')
+    expect(winCmd.args).toEqual([jsEntry, 'build'])
+    expect(winCmd.shell).toBe(false)
+
+    const macCmd = resolveElectronViteCommand(root, 'darwin', '/usr/local/bin/node')
+    expect(macCmd.shell).toBe(false)
+    expect(macCmd.args).toEqual([jsEntry, 'build'])
+
+    const scriptFile = join(root, 'scripts', 'build-layer-cached.mjs')
+    mkdirSync(join(root, 'scripts'), { recursive: true })
+    writeFileSync(scriptFile, '// stub\n')
+    const url = `file://${scriptFile}`
+    expect(isSameScriptPath(scriptFile.toUpperCase(), url, 'win32')).toBe(true)
+    expect(isSameScriptPath(scriptFile, url, 'darwin')).toBe(true)
   })
 })
