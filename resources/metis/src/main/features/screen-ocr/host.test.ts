@@ -225,23 +225,53 @@ describe('screen-ocr host stability and async-only fallback', () => {
     expect(result?.text.lines).toHaveLength(2)
   })
 
-  it('escalates to accurate neural OCR when fast mode returns garbled low-quality fragments', async () => {
+  it('escalates both flat and structured reads to accurate neural OCR when fast mode returns garbled dark-Retina text or misses text behind picture boxes', async () => {
+    const realFastGarbage =
+      'rt8ilyR8vqnueRew8w- Q4 Ent\uFFFDpri\uFFFD PIp8lineS\uFFFD\uFFFDrn\uFFFDry Accllunt. BNPP£ilb&8 | D8&1so. EUR4.2M | StsBe. Fin£lNoB0t\uFFFDt\uFFFDn'
     expect(isGarbledOcrText('a | ; # ! x . ~ % ^ & * q r s t u v w')).toBe(true)
-    expect(isGarbledOcrText('Quarterly Revenue Review Q4 Dashboard Summary for Mantu')).toBe(false)
+    expect(isGarbledOcrText(realFastGarbage)).toBe(true)
+    expect(isGarbledOcrText('Quarterly Revenue Review Q4 Dashboard Summary for Mantu. Deal EUR 4.2M.')).toBe(false)
+    expect(isGarbledOcrText('See https://github.com/mantu/metis for Q4 roadmap and v2 release notes')).toBe(false)
 
-    mocks.readLines.mockResolvedValue({
+    // Even with 4 picture boxes that inject clean boilerplate into formatScreenText, raw OCR lines still escalate!
+    const fourPictures = [
+      { x: 0.05, y: 0.1, w: 0.4, h: 0.35 },
+      { x: 0.5, y: 0.1, w: 0.4, h: 0.35 },
+      { x: 0.05, y: 0.5, w: 0.4, h: 0.35 },
+      { x: 0.5, y: 0.5, w: 0.4, h: 0.35 }
+    ]
+    const garbledReading: ScreenReading = {
       text: {
         width: 1280,
         height: 831,
-        lines: [{ text: 'a | ; # ! x . ~ % ^ & * q r s t u v w', x: 0, y: 0, w: 400, h: 16 }]
+        lines: [{ text: realFastGarbage, x: 40, y: 40, w: 800, h: 16 }]
       },
-      pictures: []
-    })
+      pictures: fourPictures
+    }
+    mocks.readLines.mockResolvedValue(garbledReading)
+
     const crisp = "Text visible on the user's screen (on-device OCR). Q4 Board Deck: EUR 42M pipeline."
     mocks.readText.mockResolvedValue(crisp)
     if (!screenOcr.read) return
     const out = await screenOcr.read(SAMPLE_IMAGE)
     expect(out).toBe(crisp)
     expect(mocks.readText).toHaveBeenCalledTimes(1)
+
+    // Structured readScreen (ambient ring) must ALSO escalate so scrambled fast text is never cached!
+    const accurateReading: ScreenReading = { text: SAMPLE_LINES, pictures: [] }
+    mocks.readAccurate.mockResolvedValueOnce(accurateReading)
+    const structured = await readScreen({ image: SAMPLE_IMAGE })
+    expect(structured).toEqual(accurateReading)
+    expect(mocks.readAccurate).toHaveBeenCalledTimes(1)
+
+    // Sparse text (< 40 chars) paired with picture regions also escalates to accurate OCR
+    mocks.readLines.mockResolvedValueOnce({
+      text: { width: 1280, height: 831, lines: [{ text: 'File Edit View', x: 10, y: 5, w: 120, h: 14 }] },
+      pictures: fourPictures
+    })
+    mocks.readAccurate.mockResolvedValueOnce(accurateReading)
+    const sparseEscalated = await readScreen({ image: SAMPLE_IMAGE })
+    expect(sparseEscalated).toEqual(accurateReading)
+    expect(mocks.readAccurate).toHaveBeenCalledTimes(2)
   })
 })

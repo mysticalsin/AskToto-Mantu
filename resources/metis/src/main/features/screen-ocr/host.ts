@@ -79,26 +79,78 @@ async function mainReadScreen(image: string): Promise<ScreenReading | null> {
 }
 
 /**
- * Detect low-quality / garbled fast-pass OCR (e.g., Apple Vision `fast` mode on dense Retina/4K UI)
- * where most tokens are 1-2 character fragments or symbol soup so we automatically escalate to
- * `accurate` neural OCR instead of handing unreadable text to the AI model.
+ * Detect low-quality / garbled fast-pass OCR (e.g., Apple Vision `fast` mode on dense dark-mode
+ * Retina/4K UIs) where tokens have replacement glyphs, embedded digits/symbols inside words
+ * (`rt8ilyR8vqnue`, `BNPP£ilb&8`), or symbol soup, so we escalate to `accurate` neural OCR.
  */
 export function isGarbledOcrText(text: string): boolean {
-  const body = text.replace(/^Text visible on the user's screen[^\n]*\n?/i, '').trim()
-  if (body.length < 18) return false
+  const body = text
+    .split('\n')
+    .filter(
+      (line) =>
+        !/^Text visible on the user's screen/i.test(line.trim()) &&
+        !/^Pictures or charts on screen/i.test(line.trim()) &&
+        !/^\[(?:Top bar|Bottom bar|Left sidebar|Main|Right sidebar|Picture or chart)/i.test(line.trim())
+    )
+    .join(' ')
+    .trim()
+  if (body.length < 12) return false
   const words = body.split(/\s+/).filter(Boolean)
-  if (words.length < 6) return false
+  if (words.length < 4) return false
+
   let cleanWords = 0
-  let symbolHeavy = 0
+  let garbledWords = 0
   for (const w of words) {
-    const letters = (w.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/g) ?? []).length
-    const ratio = letters / Math.max(1, w.length)
-    if (letters >= 3 && ratio >= 0.7) cleanWords += 1
-    if (ratio < 0.4 && w.length >= 2) symbolHeavy += 1
+    const core = w.replace(/^[("'[{<`.,;:!?-]+|[)"'\]}>`.,;:!?-]+$/g, '')
+    if (!core) {
+      garbledWords += 1
+      continue
+    }
+    const hasReplacement = core.includes('\uFFFD')
+    const hasDigitInsideLetters = /[A-Za-zÀ-ÖØ-öø-ÿ]\d[A-Za-zÀ-ÖØ-öø-ÿ]/.test(core)
+    const hasSymbolInsideWord = /[A-Za-z0-9À-ÖØ-öø-ÿ][£&¥§|~^`\\][A-Za-z0-9À-ÖØ-öø-ÿ]/.test(core)
+    const letters = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) ?? []).length
+    const alnum = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/g) ?? []).length
+    const alnumRatio = alnum / Math.max(1, core.length)
+    const letterRatio = letters / Math.max(1, core.length)
+    const isSymbolSoup = alnum === 0 || (alnumRatio < 0.4 && core.length >= 2)
+    const isUrlOrPath = /^(https?:\/\/|\/|[A-Za-z]:\\)/.test(core) || (core.includes('/') && core.includes('.'))
+
+    if (
+      hasReplacement ||
+      (!isUrlOrPath && (hasDigitInsideLetters || hasSymbolInsideWord)) ||
+      isSymbolSoup
+    ) {
+      garbledWords += 1
+      continue
+    }
+
+    const isCleanWord = letters >= 3 && letterRatio >= 0.8
+    const isCommonTwoLetter =
+      /^(?:am|an|as|at|au|be|by|ce|de|do|du|en|et|go|he|if|il|in|is|it|je|la|le|ma|me|my|ne|no|of|on|or|ou|sa|se|si|so|ta|to|tu|un|up|us|we)$/i.test(
+        core
+      )
+    const isCleanNumberOrCode =
+      /^[$€£¥+-]?\d[\d,.:/%-]*[A-Za-z%]?$/.test(core) || /^[A-Z]{1,4}\d{1,4}(?:\.\d+)?[A-Za-z%]?$/.test(core)
+    if (isCleanWord || isCommonTwoLetter || isCleanNumberOrCode || isUrlOrPath) {
+      cleanWords += 1
+    }
   }
-  const cleanRatio = cleanWords / words.length
-  const symbolRatio = symbolHeavy / words.length
-  return cleanRatio < 0.35 || symbolRatio > 0.35
+
+  const total = Math.max(1, words.length)
+  return garbledWords / total >= 0.15 || cleanWords / total < 0.45
+}
+
+/** True when a fast-mode reading missed text (left as picture boxes) or produced garbled glyphs. */
+function readingNeedsAccurateOcr(reading: ScreenReading | null | undefined): boolean {
+  if (!isValidScreenReading(reading)) return true
+  const rawText = reading.text.lines
+    .map((line) => line.text.trim())
+    .filter(Boolean)
+    .join(' ')
+  if (!rawText) return true
+  if (rawText.length < 40 && reading.pictures.length > 0) return true
+  return isGarbledOcrText(rawText)
 }
 
 async function readTextWithFallback(image: string): Promise<string | null> {
@@ -108,7 +160,7 @@ async function readTextWithFallback(image: string): Promise<string | null> {
   try {
     const primary = await frames().readLines(image, pixels)
     const flat = readableFlat(primary)
-    if (flat && !isGarbledOcrText(flat)) return flat
+    if (flat && !readingNeedsAccurateOcr(primary)) return flat
     fastFlat = flat
   } catch {
     // Fast read failed. Accurate mode and the system helper still get a turn.
@@ -125,21 +177,27 @@ async function readTextWithFallback(image: string): Promise<string | null> {
 
 async function readLinesWithFallback(image: string): Promise<ScreenReading | null> {
   const pixels = decodeMainFrame(image)
+  let fastPrimary: ScreenReading | null = null
   try {
     const primary = await frames().readLines(image, pixels)
-    if (readableFlat(primary)) return primary
+    if (readableFlat(primary)) {
+      if (!readingNeedsAccurateOcr(primary)) return primary
+      fastPrimary = primary
+    }
   } catch {
     // Fast read failed. Accurate lines and the system helper still get a turn.
   }
   try {
     const accurate = await frames().readAccurate(image, pixels)
     if (readableFlat(accurate)) return accurate
+    if (fastPrimary) return fastPrimary
     // Utility-process OCR succeeded and confirmed a blank/text-free frame: return it directly
     // instead of falling through to the 8-17s macOS helper fallback on wallpapers/empty screens.
     if (isValidScreenReading(accurate)) return accurate
   } catch {
     // Accurate read failed. The system helper still gets a turn.
   }
+  if (fastPrimary) return fastPrimary
   return mainReadScreen(image)
 }
 
