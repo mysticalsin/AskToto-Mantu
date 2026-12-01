@@ -40,6 +40,17 @@ vi.mock('./asr-model-download', () => ({
   asrModelRoot: () => '/tmp/metis-test-fetched-models',
   isHighTierAsrModelReady: highTierFiles.ready
 }))
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
+}))
 vi.mock('./asr-bundled-ensure', () => ({
   ensureWhisperFloorAssets: vi.fn(async () => undefined),
   resolveWhisperModelsRoot: modelsPath.resolve
@@ -611,5 +622,91 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     const req = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'result', id: req.id, text: 'compact' })
     await expect(pending).resolves.toBe('compact')
+  })
+})
+
+// An un-pinned Whisper decode is English by construction. While the opening probe has not pinned a
+// language, the window must be answered from the language-agnostic probe text, never decoded as English.
+describe('whisper-import holds an un-pinned window on the probe instead of decoding English', () => {
+  let child: FakeChild
+
+  beforeEach(async () => {
+    child = new FakeChild()
+    electron.utilityProcess.fork.mockReset().mockReturnValue(child)
+    hardware.totalmem.mockReset().mockReturnValue(16 * 1024 ** 3)
+    hardware.freemem.mockReset().mockReturnValue(5 * 1024 ** 3)
+    highTierFiles.ready.mockReset().mockResolvedValue(true)
+    modelsPath.resolve.mockReset().mockResolvedValue('/tmp/metis-test-models')
+    resetLanguageFollow('auto')
+    await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3, true)
+  })
+
+  afterEach(async () => {
+    await stopWhisperHost()
+  })
+
+  it('probeLanguage hands back the probe text it read, undefined when it did not run', async () => {
+    const probe = vi.fn().mockResolvedValue('Oi')
+    await expect(probeLanguage(new Float32Array(16), probe)).resolves.toBe('Oi')
+    await expect(probeLanguage(new Float32Array(16))).resolves.toBeUndefined()
+  })
+
+  it('returns the probe text and never asks Whisper to decode while no language is pinned', async () => {
+    const probe = vi.fn().mockResolvedValue('Oi tudo bem')
+    const out = await whisperImportTranscribe(speechChunk(), 'auto', probe)
+    expect(out).toBe('Oi tudo bem')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(false)
+  })
+
+  it('decodes with Whisper in the pinned language once the probe has pinned one', async () => {
+    const pt = 'a gente vai ver isso com você, não é, para o contrato agora'
+    const probe = vi.fn().mockResolvedValue(pt)
+    const pending = whisperImportTranscribe(speechChunk(), 'auto', probe)
+    const req = await waitForRequest(child, 'transcribe')
+    expect(req.language).toBe('portuguese')
+    child.emit('message', { type: 'result', id: req.id, text: 'decoded' })
+    await expect(pending).resolves.toBe('decoded')
+  })
+
+  it('falls back to the old path only when the probe itself is unavailable', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('Bundled Parakeet model assets are missing.'))
+    const pending = whisperImportTranscribe(speechChunk(), 'auto', probe)
+    const req = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req.id, text: 'decoded' })
+    await expect(pending).resolves.toBe('decoded')
+  })
+
+  it('forwards vocabulary from registered read-only providers to the whisper host', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('test-dict', { getTerms: () => ['Métis', 'Contoso'] })
+    try {
+      const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
+      const req = await waitForRequest(child, 'transcribe')
+      expect(req.vocabulary).toEqual(['Métis', 'Contoso'])
+      child.emit('message', { type: 'result', id: req.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('terminates a hung whisper-asr-host child when transcription times out', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
+      const assertion = expect(pending).rejects.toThrow(/timed out/i)
+      for (let i = 0; i < 30; i += 1) {
+        if (child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')) break
+        await Promise.resolve()
+      }
+      expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(true)
+      await vi.advanceTimersByTimeAsync(180_001)
+      await assertion
+      expect(child.kill).toHaveBeenCalledTimes(1)
+      child.emit('exit', 0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

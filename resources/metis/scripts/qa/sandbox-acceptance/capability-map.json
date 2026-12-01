@@ -136,7 +136,7 @@
         {
           "kind": "blocked-external",
           "decision": "D-15",
-          "unblock": "The owner chooses the classifier provider and supplies a labelled dataset"
+          "unblock": "No classifier channel remains. Answers use the existing auto-answer rules."
         }
       ]
     },
@@ -256,28 +256,22 @@
     },
     {
       "id": "CAP-17",
-      "title": "\"Hey Métis\" wake word",
+      "title": "Wake word removed",
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "Wake-word gate on reference hardware: M1 8 GB and a 4-core PC (false accepts, CPU, latency)",
-          "target": "MEASURED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. The app has no wake-word listener. Hold-to-talk remains the command path."
         }
       ]
     },
     {
       "id": "CAP-18",
-      "title": "Spoken replies and continuous conversation",
+      "title": "Continuous conversation",
       "rows": [
         {
           "kind": "ci-only",
-          "evidence": "reply generation cancel and mute tests (G27, G28, G30)",
+          "evidence": "continuous conversation session tests",
           "target": "LOCALLY_TESTED"
-        },
-        {
-          "kind": "owner-checklist",
-          "item": "Barge-in latency on real speakers and headphones",
-          "target": "LIVE_VERIFIED"
         }
       ]
     },
@@ -357,9 +351,8 @@
       "title": "Native computer control",
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "Native computer control against real target apps with Accessibility granted (N06, N08)",
-          "target": "LIVE_VERIFIED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. Native computer control is not in the app."
         }
       ]
     },
@@ -368,9 +361,8 @@
       "title": "Visual marks, annotations and walkthroughs",
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "DPI change, multi-display and screen-sharing alignment of marks",
-          "target": "LIVE_VERIFIED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. Visual marks, annotations and walkthroughs are not in the app."
         }
       ]
     },
@@ -829,9 +821,8 @@
       "caps": ["CAP-09", "CAP-32", "CAP-25"],
       "rows": [
         {
-          "kind": "owner-checklist",
-          "item": "Guided walkthrough with DPI change and screen sharing",
-          "target": "LIVE_VERIFIED"
+          "kind": "not-in-2.12",
+          "reason": "Removed. The guided walkthrough is not in the app."
         }
       ]
     },

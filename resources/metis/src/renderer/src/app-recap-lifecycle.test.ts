@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { AnswerState } from './state'
 import type { SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { recapPersistAction } from './lib/transcript'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { errorWithSavedNote, saveRevokedMeeting } from './lib/revoked-meeting-save'
@@ -12,10 +13,13 @@ import { retiringMeeting } from './lib/retiring-meeting'
 import * as meetingSession from './lib/meeting-session'
 import { createLatestGate } from './lib/latest-request'
 import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
+import { LISTEN_RIGHTS_MSG, rememberRights, runPendingStart, type RightsEntry } from './lib/listen-preflight'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
+import { storedMeetingDurationMs } from '@shared/meeting-length'
+import { signInWallRequired } from '@shared/sso-onboarding'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
@@ -24,16 +28,53 @@ import {
   recapFileIdentity,
   retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
+import { resolveReviewRecap } from './lib/review-recap'
+import { coldCallSummarySelected } from './lib/mode-summary-gate'
+import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 
 // Execute the application's actual boundary callbacks without importing App (which boots many hooks).
-// Only React refs/setters and IPC storage are supplied by the host; ordering/ownership logic is real.
-const app = ts.createSourceFile(
-  'App.tsx',
-  readFileSync(join(__dirname, 'App.tsx'), 'utf8'),
-  ts.ScriptTarget.Latest,
-  true,
-  ts.ScriptKind.TSX
-)
+const rendererSources = (
+  [
+    ['./App', ts.ScriptKind.TSX],
+    ['./features/answer/useAskController', ts.ScriptKind.TS],
+    ['./features/answer/useQuickActions', ts.ScriptKind.TS],
+    ['./features/answer/AnswerContainer', ts.ScriptKind.TSX],
+    ['./features/bar/AppGates', ts.ScriptKind.TSX],
+    ['./features/bar/useOverlayChrome', ts.ScriptKind.TS],
+    ['./features/bar/useGlobalHotkeys', ts.ScriptKind.TS],
+    ['./features/bar/BarContainer', ts.ScriptKind.TSX]
+  ] as const
+).map(([specifier, kind]) => {
+  const mod = readModuleSource(__dirname, specifier)
+  return ts.createSourceFile(mod.path, mod.text, ts.ScriptTarget.Latest, true, kind)
+})
+const app = rendererSources[0]!
+
+const owningSourceCache = new Map<string, ts.SourceFile>()
+
+function owningSource(name: string): ts.SourceFile {
+  const cached = owningSourceCache.get(name)
+  if (cached) return cached
+  const hits = rendererSources.filter((source) => {
+    let found = false
+    const visit = (node: ts.Node): void => {
+      if (found) return
+      const declared =
+        (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name) ||
+        (ts.isFunctionDeclaration(node) && node.name?.text === name)
+      if (declared) {
+        found = true
+        return
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    return found
+  })
+  if (hits.length !== 1) throw new Error(`Expected one ${name} declaration, found ${hits.length}`)
+  owningSourceCache.set(name, hits[0]!)
+  return hits[0]!
+}
 const review = ts.createSourceFile(
   'Review.tsx',
   readFileSync(join(__dirname, 'components/Review.tsx'), 'utf8'),
@@ -53,56 +94,126 @@ function uniqueNode(source: ts.SourceFile, predicate: (node: ts.Node) => boolean
   return found[0]!
 }
 
+const namedExpressionCache = new WeakMap<ts.SourceFile, Map<string, string>>()
+
 function namedExpression(source: ts.SourceFile, name: string): string {
+  let byName = namedExpressionCache.get(source)
+  if (!byName) {
+    byName = new Map()
+    namedExpressionCache.set(source, byName)
+  }
+  const cached = byName.get(name)
+  if (cached !== undefined) return cached
   const node = uniqueNode(
     source,
     (node) =>
       (ts.isVariableDeclaration(node) && node.name.getText(source) === name) ||
       (ts.isFunctionDeclaration(node) && node.name?.text === name)
   )
-  if (ts.isFunctionDeclaration(node)) return node.getText(source).replace(/^export\s+/, '')
-  if (!ts.isVariableDeclaration(node) || !node.initializer) throw new Error(`Missing ${name} initializer`)
-  const initializer = node.initializer
-  return (
-    ts.isCallExpression(initializer) && initializer.expression.getText(source) === 'useCallback'
-      ? initializer.arguments[0]!
-      : initializer
-  ).getText(source)
+  let expr: string
+  if (ts.isFunctionDeclaration(node)) {
+    expr = node.getText(source).replace(/^export\s+/, '')
+  } else {
+    if (!ts.isVariableDeclaration(node) || !node.initializer) throw new Error(`Missing ${name} initializer`)
+    const initializer = node.initializer
+    expr = (
+      ts.isCallExpression(initializer) && initializer.expression.getText(source) === 'useCallback'
+        ? initializer.arguments[0]!
+        : initializer
+    ).getText(source)
+  }
+  byName.set(name, expr)
+  return expr
 }
 
+const compiledScripts = new Map<string, vm.Script>()
+
 function evaluate<T>(expression: string, context: vm.Context): T {
-  const code = ts.transpileModule(`globalThis.result = (${expression});`, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
-  }).outputText
-  vm.runInContext(code, context, { timeout: 1_000 })
+  // New meeting and Resume start through the rights preflight (lib/listen-preflight.test.ts covers it); here the rights
+  // are on, so the start runs at once, which is what these lifecycle tests drive.
+  context.startUnlessRightsOff ??= (_source: unknown, _notify: unknown, start: () => void) => start()
+  if (!context.rightsStart) {
+    const remembered = { current: null as RightsEntry | null }
+    const notifyFor = (entry: RightsEntry) =>
+      rememberRights(remembered, entry, (m) => (context.setOperatorGateNotice as (m: string) => void)(m))
+    context.rightsStart = {
+      refuseTo: notifyFor,
+      start: (entry: RightsEntry, source: unknown, run: () => void) =>
+        (context.startUnlessRightsOff as (...a: unknown[]) => void)(source, notifyFor(entry), run),
+      runPending: (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
+        runPendingStart(remembered, handlers, listening)
+    }
+  }
+  if (!('settings' in context)) context.settings = undefined
+  context.signInWallRequired ??= signInWallRequired
+  context.setOperatorGateNotice ??= () => undefined
+  let script = compiledScripts.get(expression)
+  if (!script) {
+    const code = ts.transpileModule(`globalThis.result = (${expression});`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
+    }).outputText
+    script = new vm.Script(code)
+    compiledScripts.set(expression, script)
+  }
+  script.runInContext(context, { timeout: 1_000 })
   return context.result as T
 }
 
-function callback<T>(name: string, context: vm.Context, source = app): T {
+function callback<T>(name: string, context: vm.Context, source = owningSource(name)): T {
   return evaluate<T>(namedExpression(source, name), context)
 }
 
-function reviewProp<T>(name: string, context: vm.Context): T {
-  const prop = uniqueNode(
-    app,
-    (node) =>
-      ts.isJsxAttribute(node) &&
-      node.name.getText(app) === name &&
-      ts.isJsxAttributes(node.parent) &&
-      (ts.isJsxSelfClosingElement(node.parent.parent) || ts.isJsxOpeningElement(node.parent.parent)) &&
-      node.parent.parent.tagName.getText(app) === 'Review'
-  ) as ts.JsxAttribute
-  if (!prop.initializer || !ts.isJsxExpression(prop.initializer) || !prop.initializer.expression) {
-    throw new Error(`Review ${name} is not an executable prop expression`)
+const appEffectCache = new Map<string, string>()
+
+function appEffectExpression(needle: string): string {
+  let expr = appEffectCache.get(needle)
+  if (expr === undefined) {
+    const effect = uniqueNode(
+      app,
+      (node) =>
+        ts.isCallExpression(node) &&
+        node.expression.getText(app) === 'useEffect' &&
+        (node.arguments[0]?.getText(app).includes(needle) ?? false)
+    ) as ts.CallExpression
+    expr = effect.arguments[0]!.getText(app)
+    appEffectCache.set(needle, expr)
   }
-  return evaluate<T>(prop.initializer.expression.getText(app), context)
+  return expr
 }
+
+const reviewPropCache = new Map<string, string>()
+
+function reviewProp<T>(name: string, context: vm.Context): T {
+  let expr = reviewPropCache.get(name)
+  if (expr === undefined) {
+    const prop = uniqueNode(
+      app,
+      (node) =>
+        ts.isJsxAttribute(node) &&
+        node.name.getText(app) === name &&
+        ts.isJsxAttributes(node.parent) &&
+        (ts.isJsxSelfClosingElement(node.parent.parent) || ts.isJsxOpeningElement(node.parent.parent)) &&
+        node.parent.parent.tagName.getText(app) === 'Review'
+    ) as ts.JsxAttribute
+    if (!prop.initializer || !ts.isJsxExpression(prop.initializer) || !prop.initializer.expression) {
+      throw new Error(`Review ${name} is not an executable prop expression`)
+    }
+    expr = prop.initializer.expression.getText(app)
+    reviewPropCache.set(name, expr)
+  }
+  return evaluate<T>(expr, context)
+}
+
+const reviewJsxHandlerCache = new Map<string, string>()
 
 function reviewJsxHandler(
   tagName: string,
   attributeName: string,
   options: { ariaLabel?: string; calls?: string } = {}
 ): string {
+  const key = `${tagName}\0${attributeName}\0${options.ariaLabel ?? ''}\0${options.calls ?? ''}`
+  const cached = reviewJsxHandlerCache.get(key)
+  if (cached !== undefined) return cached
   const attribute = uniqueNode(review, (node) => {
     if (!ts.isJsxAttribute(node) || node.name.getText(review) !== attributeName) return false
     const attributes = node.parent
@@ -140,10 +251,15 @@ function reviewJsxHandler(
   if (!attribute.initializer || !ts.isJsxExpression(attribute.initializer) || !attribute.initializer.expression) {
     throw new Error(`Review ${tagName}.${attributeName} is not an executable callback`)
   }
-  return attribute.initializer.expression.getText(review)
+  const expr = attribute.initializer.expression.getText(review)
+  reviewJsxHandlerCache.set(key, expr)
+  return expr
 }
 
+const optionalReviewExpressionCache = new Map<string, string | null>()
+
 function optionalReviewExpression(name: string): string | null {
+  if (optionalReviewExpressionCache.has(name)) return optionalReviewExpressionCache.get(name)!
   let found = false
   const visit = (node: ts.Node): void => {
     if (
@@ -154,7 +270,9 @@ function optionalReviewExpression(name: string): string | null {
     ts.forEachChild(node, visit)
   }
   visit(review)
-  return found ? namedExpression(review, name) : null
+  const result = found ? namedExpression(review, name) : null
+  optionalReviewExpressionCache.set(name, result)
+  return result
 }
 
 function reviewEffectExpression(predicate: (callback: ts.ArrowFunction) => boolean): string {
@@ -179,8 +297,10 @@ function reviewUseRef(name: string, renderValues: Record<string, unknown>): { cu
   )
 }
 
-function reviewEditCallbacks(renderValues: Record<string, unknown>) {
-  const bindings = Object.keys(renderValues).join(', ')
+let cachedReviewEditBody: string | null = null
+
+function reviewEditBody(): string {
+  if (cachedReviewEditBody !== null) return cachedReviewEditBody
   const optionalDraftHandler = optionalReviewExpression('handleRecapDraftChange') ?? 'undefined'
   const savedPathRefEffect = reviewEffectExpression((callback) => {
     let matches = false
@@ -208,25 +328,7 @@ function reviewEditCallbacks(renderValues: Record<string, unknown>) {
     visit(callback)
     return calls.has('setEditingRecap') && calls.has('setEditedRecap') && calls.has('setRecapEditError')
   })
-  const context = vm.createContext({ render: renderValues, Error, Promise })
-  return evaluate<{
-    recapDirty: boolean
-    recapDraft: string
-    startEditRecap: () => void
-    cancelEditRecap: () => void
-    requestCancelEditRecap: () => Promise<void>
-    saveRecap: () => Promise<boolean>
-    guardRecapEditNavigation: () => Promise<boolean>
-    draftOnChange: (event: { target: { value: string } }) => void
-    draftOnKeyDown: (event: Record<string, unknown>) => void
-    doneOnClick: () => void
-    resumeOnClick: () => void
-    recentOnClick: () => void
-    savedPathRefEffect: () => void
-    savedPathResetEffect: () => void
-  }>(
-    `(() => {
-      const { ${bindings} } = render;
+  cachedReviewEditBody = `
       const recapDirty = ${namedExpression(review, 'recapDirty')};
       const startEditRecap = ${namedExpression(review, 'startEditRecap')};
       const cancelEditRecap = ${namedExpression(review, 'cancelEditRecap')};
@@ -250,10 +352,29 @@ function reviewEditCallbacks(renderValues: Record<string, unknown>) {
         recentOnClick: ${reviewJsxHandler('button', 'onClick', { calls: 'onOpenPastMeeting' })},
         savedPathRefEffect: ${savedPathRefEffect},
         savedPathResetEffect: ${savedPathResetEffect}
-      };
-    })()`,
-    context
-  )
+      };`
+  return cachedReviewEditBody
+}
+
+function reviewEditCallbacks(renderValues: Record<string, unknown>) {
+  const bindings = Object.keys(renderValues).join(', ')
+  const context = vm.createContext({ render: renderValues, Error, Promise })
+  return evaluate<{
+    recapDirty: boolean
+    recapDraft: string
+    startEditRecap: () => void
+    cancelEditRecap: () => void
+    requestCancelEditRecap: () => Promise<void>
+    saveRecap: () => Promise<boolean>
+    guardRecapEditNavigation: () => Promise<boolean>
+    draftOnChange: (event: { target: { value: string } }) => void
+    draftOnKeyDown: (event: Record<string, unknown>) => void
+    doneOnClick: () => void
+    resumeOnClick: () => void
+    recentOnClick: () => void
+    savedPathRefEffect: () => void
+    savedPathResetEffect: () => void
+  }>(`(() => {\n      const { ${bindings} } = render;${reviewEditBody()}\n    })()`, context)
 }
 
 function deferred<T>() {
@@ -321,11 +442,19 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     Error,
     Promise,
     Set,
+    Date: class extends Date {
+      static now(): number {
+        return 10_000
+      }
+    },
+    storedMeetingDurationMs,
     MAX_SAVE_RETRIES: 0,
     TITLE_BUDGET: 50,
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
     ...ui,
     mode: 'meeting',
+    // The live save reads the mode frozen for this meeting, which this host keeps at its own mode.
+    meetingRunMode: () => context.mode,
     modesUsedFor: () => ['meeting'],
     savedPath: null,
     saveAttempts: 0,
@@ -336,7 +465,12 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
         return partial
       })
     },
-    listen: { lines: [...lines] },
+    listen: {
+      lines: [...lines],
+      getLines() {
+        return this.lines
+      }
+    },
     meetingStartRef: ref(100),
     savedRef: ref(''),
     discardPendingOwnerRef: ref<string | null>(null),
@@ -425,14 +559,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     ),
     discardMeeting: callback<() => Promise<void>>('discardMeeting', context),
     autosave() {
-      const effect = uniqueNode(
-        app,
-        (node) =>
-          ts.isCallExpression(node) &&
-          node.expression.getText(app) === 'useEffect' &&
-          node.arguments[0]?.getText(app).includes("if (view !== 'review') return")
-      ) as ts.CallExpression
-      const run = evaluate<() => void>(effect.arguments[0]!.getText(app), context)
+      const run = evaluate<() => void>(appEffectExpression("if (view !== 'review') return"), context)
       return run()
     }
   }
@@ -450,6 +577,7 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: 'Current partial notes.',
       recapStatus: 'incomplete'
@@ -580,6 +708,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -589,6 +718,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: 'Current partial notes.',
         recapStatus: 'incomplete'
@@ -613,6 +743,7 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -668,14 +799,7 @@ describe('actual App live recap lifecycle', () => {
       answerCompletion: 'complete',
       saveAttempts: 0
     })
-    const effect = uniqueNode(
-      app,
-      (node) =>
-        ts.isCallExpression(node) &&
-        node.expression.getText(app) === 'useEffect' &&
-        node.arguments[0]?.getText(app).includes("if (view !== 'review') return")
-    ) as ts.CallExpression
-    const autosave = evaluate<() => void>(effect.arguments[0]!.getText(app), h.context)
+    const autosave = evaluate<() => void>(appEffectExpression("if (view !== 'review') return"), h.context)
     autosave()
     const aPath = h.context.savingPromiseRef.current as Promise<string | null>
     h.context.meetingStartRef.current = 200
@@ -695,6 +819,7 @@ describe('actual App live recap lifecycle', () => {
     expect(h.saveTranscript).toHaveBeenCalledTimes(2)
     expect(h.saveTranscript.mock.calls[0]![0]).toMatchObject({
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: 'Meeting A summary.',
       recapStatus: 'complete'
@@ -719,6 +844,7 @@ describe('actual App live recap lifecycle', () => {
       mode: 'meeting',
       modesUsed: ['meeting'],
       startedAt: 100,
+      durationMs: 9000,
       lines,
       recap: ''
     })
@@ -776,6 +902,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 200,
+        durationMs: 9000,
         lines: h.context.listen.lines,
         recap: 'Meeting B notes.',
         recapStatus: 'incomplete'
@@ -827,6 +954,7 @@ describe('actual App live recap lifecycle', () => {
         mode: 'meeting',
         modesUsed: ['meeting'],
         startedAt: 100,
+        durationMs: 9000,
         lines,
         recap: ''
       })
@@ -1509,16 +1637,10 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       }
     })
     context.recapWriteKey = callback('recapWriteKey', context)
-    const effect = uniqueNode(
-      app,
-      (node) =>
-        ts.isCallExpression(node) &&
-        node.expression.getText(app) === 'useEffect' &&
-        node.arguments[0]
-          ?.getText(app)
-          .includes(lane === 'past' ? 'const owningId = recapGenId' : "if (view !== 'review') return")
-    ) as ts.CallExpression
-    const generated = evaluate<() => void>(effect.arguments[0]!.getText(app), context)
+    const generated = evaluate<() => void>(
+      appEffectExpression(lane === 'past' ? 'const owningId = recapGenId' : "if (view !== 'review') return"),
+      context
+    )
     context.updateRecapManually = callback('updateRecapManually', context)
     const onUpdateRecap = reviewProp<(file: string, text: string) => Promise<{ ok: boolean }>>('onUpdateRecap', context)
     const editor = vm.createContext({
@@ -1566,7 +1688,11 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
   })
 })
 
+const draftAutosaveEffectCache = new WeakMap<ts.SourceFile, ts.CallExpression>()
+
 function draftAutosaveEffect(source = app): ts.CallExpression {
+  const cached = draftAutosaveEffectCache.get(source)
+  if (cached) return cached
   const imported = source.statements.filter(
     (node): node is ts.ImportDeclaration =>
       ts.isImportDeclaration(node) &&
@@ -1603,6 +1729,7 @@ function draftAutosaveEffect(source = app): ts.CallExpression {
   ) as ts.CallExpression
   if (effect.arguments[1]?.getText(source).replace(/\s/g, '') !== '[listen.listening,mode]')
     throw new Error('Autosave lifecycle must keep the listening and mode dependencies')
+  draftAutosaveEffectCache.set(source, effect)
   return effect
 }
 
@@ -1624,6 +1751,7 @@ describe('actual App periodic draft autosave ownership', () => {
     const context = vm.createContext({
       TITLE_BUDGET: 50,
       mode: 'meeting',
+      meetingRunMode: () => context.mode,
       listen: { listening },
       startDraftAutosave,
       meetingStartRef: ref(100),
@@ -2010,7 +2138,16 @@ describe('meeting exit while the stop drain is in flight', () => {
 // Stop -> leave Review during the drain, the cancel latch, and screen asks that outlive a Stop. These run App's
 // real callbacks (reset, endReview, maybeFireRecap, the Escape handler, hotkey router, submit, askScreen, assist);
 // only React state, IPC and the drain's own timing are supplied by the host.
+const assignedExpressionCache = new WeakMap<ts.SourceFile, Map<string, string>>()
+
 function assignedExpression(source: ts.SourceFile, target: string): string {
+  let byTarget = assignedExpressionCache.get(source)
+  if (!byTarget) {
+    byTarget = new Map()
+    assignedExpressionCache.set(source, byTarget)
+  }
+  const cached = byTarget.get(target)
+  if (cached !== undefined) return cached
   const node = uniqueNode(
     source,
     (n) =>
@@ -2018,13 +2155,30 @@ function assignedExpression(source: ts.SourceFile, target: string): string {
       n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
       n.left.getText(source) === target
   ) as ts.BinaryExpression
-  return node.right.getText(source)
+  const expr = node.right.getText(source)
+  byTarget.set(target, expr)
+  return expr
 }
+
+const appCallArgsCache = new Map<string, string[]>()
 
 /** The argument expressions App passes to its one call of `name`. */
 function appCallArgs(name: string): string[] {
-  const call = uniqueNode(app, (n) => ts.isCallExpression(n) && n.expression.getText(app) === name) as ts.CallExpression
-  return call.arguments.map((a) => a.getText(app))
+  const cached = appCallArgsCache.get(name)
+  if (cached) return cached
+  const hits: Array<{ source: ts.SourceFile; call: ts.CallExpression }> = []
+  for (const source of rendererSources) {
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.expression.getText(source) === name) hits.push({ source, call: node })
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  if (hits.length !== 1) throw new Error(`Expected one ${name}() call, found ${hits.length}`)
+  const hit = hits[0]!
+  const args = hit.call.arguments.map((argument) => argument.getText(hit.source))
+  appCallArgsCache.set(name, args)
+  return args
 }
 
 async function settle(): Promise<void> {
@@ -2083,6 +2237,13 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     newMeetingWaitRef: ref(false),
     isDustReady: () => false,
     generateColdCallCoaching: vi.fn(),
+    // Closed over by maybeFireRecap. Default off so existing stops do not coach.
+    cloudCoachOn: settings.cloudCoachOn === true,
+    meetingRunMode: () => String(settings.meetingMode ?? 'meeting'),
+    coldCallSummarySelected,
+    classifiedLiveMode,
+    liveTitle: () => ctx.defaultMeetingTitle(ctx.listen.lines, ctx.meetingRunMode()),
+    savedRecapMode,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     setInput: vi.fn(),
@@ -2113,6 +2274,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     setOperatorGateNotice: vi.fn(),
     STOP_STILL_FINISHING_MSG,
     listenOperatorGateNotice: () => null,
+    listenGate: () => null,
+    captureGate: () => null,
+    noticeIfBlocked: (s: string | null, n: (x: string) => void) => (s === null ? false : (n(s), true)),
     cloudConsentFlow: { authorizeSettingsStart: () => true },
     playListenChime: vi.fn(),
     resolveListenEngine: () => 'on-device',
@@ -2129,12 +2293,14 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     typedCallAsk: (q: string) => ({ prompt: q, routeOn: q, context: '' }),
     fixedAction: <T extends object>(opts: T) => ({ ...opts, routeOn: '' }),
     isScreenCapturePermissionError: () => false,
+    withCaptureTimeout: <T>(capture: Promise<T>) => capture,
     applyCaveman: (typed: string) => ({ changed: false, visiblePrompt: typed, next: false }),
     patch: vi.fn(),
     input: 'What did they just say?',
     DEMO: null,
     DEFAULT_ASK_CAVEMAN: false,
     auth: { status: { signedIn: true, configured: false, enforced: false } },
+    ownerKey: 'signed-in',
     ASK_MEMORY_IDLE_MS: 60_000,
     lastTurnAtRef: ref(0),
     reduceRightEdgeDismissalLock: (current: unknown) => current,
@@ -2174,8 +2340,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
   )
   ctx.maybeFireRecap = callback('maybeFireRecap', ctx)
   const endReview = callback<() => void>('endReview', ctx)
-  const escape = evaluate<() => Promise<void>>(assignedExpression(app, 'escapeRef.current'), ctx)
-  const handlers = evaluate<(action: string) => void>(assignedExpression(app, 'handlersRef.current'), ctx)
+  const hotkeys = owningSource('handlersRef')
+  const escape = evaluate<() => Promise<void>>(assignedExpression(hotkeys, 'escapeRef.current'), ctx)
+  const handlers = evaluate<(action: string) => void>(assignedExpression(hotkeys, 'handlersRef.current'), ctx)
   const submit = callback<() => void>('submit', ctx)
   return {
     h,
@@ -2294,6 +2461,28 @@ describe('leaving Review while Stop drains', () => {
     expect(recapRuns(s.askRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+  })
+
+  it('fires cold-call coaching only when that meeting ran in cold-call mode and a cloud coach is on', async () => {
+    const meeting = stopHost({ providerReady: true, cloudCoachOn: true, meetingMode: 'meeting' })
+    meeting.endReview()
+    meeting.finishDrain(drainTail)
+    await settle()
+    expect(meeting.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(meeting.askRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'meeting' })
+
+    const off = stopHost({ providerReady: true, cloudCoachOn: false, meetingMode: 'cold-call' })
+    off.endReview()
+    off.finishDrain(drainTail)
+    await settle()
+    expect(off.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
+
+    const on = stopHost({ providerReady: true, cloudCoachOn: true, meetingMode: 'cold-call' })
+    on.endReview()
+    on.finishDrain(drainTail)
+    await settle()
+    expect(on.ctx.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    expect(on.askRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'cold-call' })
   })
 })
 
@@ -2657,12 +2846,10 @@ describe('the cancel latch after reset', () => {
         addEventListener: vi.fn(),
         removeEventListener: vi.fn()
       }
-      // The same host state App's reset runs on is what App's own hook calls are evaluated against: the
-      // arguments below are App's actual call expressions, so whatever refs App passes (or no longer passes)
-      // are the ones the hooks see.
       const s = stopHost()
       const ctx = s.ctx
       const memoryArgs = appCallArgs('useConversationMemory').join(', ')
+      expect(memoryArgs).toContain('ownerKey')
       const soundArgs = appCallArgs('useAppSoundCues').join(', ')
       const history = ctx.historyRef as { current: Array<{ role: string; content: string }> }
       const render = (answer: AnswerState | null) => {
@@ -2701,5 +2888,234 @@ describe('the cancel latch after reset', () => {
       vi.doUnmock('./lib/active-mode')
       vi.resetModules()
     }
+  })
+})
+
+describe('New meeting and Resume go through the Listen rights preflight', () => {
+  /** A preflight that refuses: the rights message is posted and the start is never run. */
+  const refuse = (ctx: { startUnlessRightsOff?: unknown }): void => {
+    ctx.startUnlessRightsOff = (_source: unknown, notify: (m: string) => void) => notify(LISTEN_RIGHTS_MSG)
+  }
+  const allow = (ctx: { startUnlessRightsOff?: unknown }): void => {
+    ctx.startUnlessRightsOff = (_source: unknown, _notify: unknown, start: () => void) => start()
+  }
+
+  it('a refused New meeting saves nothing, starts nothing and says why once', () => {
+    const s = stopHost({ providerReady: true, audioSource: 'both' })
+    refuse(s.ctx)
+    s.newMeeting()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.listen.clear).not.toHaveBeenCalled()
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    expect(s.ctx.setOperatorGateNotice).toHaveBeenCalledExactlyOnceWith(LISTEN_RIGHTS_MSG)
+  })
+
+  it('a refused Resume keeps the Review on screen and starts nothing', () => {
+    const s = stopHost({ providerReady: true, audioSource: 'both' })
+    refuse(s.ctx)
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.ctx.setOperatorGateNotice).toHaveBeenCalledExactlyOnceWith(LISTEN_RIGHTS_MSG)
+  })
+
+  it('a refused Resume, then Ready, runs Resume (not a new meeting) and only then clears the Review', () => {
+    const s = stopHost({ providerReady: true, audioSource: 'both' })
+    refuse(s.ctx)
+    s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
+    s.resumePastMeeting()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+    allow(s.ctx) // the grant landed: the preflight now passes
+    const toggle = vi.fn()
+    const rightsStart = s.ctx.rightsStart as { runPending: (h: Record<RightsEntry, () => void>, l: boolean) => void }
+    rightsStart.runPending({ listen: toggle, 'new-meeting': s.newMeeting, resume: s.resumePastMeeting }, false)
+    expect(toggle).not.toHaveBeenCalled()
+    expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
+  })
+})
+
+function previousAsk(): AnswerState {
+  return {
+    id: 'ask-2-plus-2',
+    text: '4',
+    streaming: false,
+    error: null,
+    prompt: 'What is 2 + 2?',
+    completion: 'complete'
+  }
+}
+
+/** The recap prop Review receives, from App's real resolver call and real prop expression. */
+function shownReviewRecap(ctx: Record<string, any>): AnswerState | null {
+  ctx.pm = ctx.pastMeeting ?? null
+  ctx.recapGen ??= { answer: null }
+  ctx.recapGenTarget ??= null
+  ctx.recapGenRunIdRef ??= { current: '' }
+  ctx.recapGenPrevTextRef ??= { current: '' }
+  ctx.resolveReviewRecap = resolveReviewRecap
+  const resolved = evaluate<ReturnType<typeof resolveReviewRecap> & { liveRecap?: AnswerState | null }>(
+    `resolveReviewRecap(${appCallArgs('resolveReviewRecap')[0]})`,
+    ctx
+  )
+  ctx.generatingThisPm = resolved.generatingThisPm
+  ctx.recapGenDisplay = resolved.recapGenDisplay
+  ctx.liveRecap = resolved.liveRecap
+  return reviewProp<AnswerState | null>('recap', ctx)
+}
+
+function silence(s: ReturnType<typeof stopHost>): void {
+  s.live.splice(0, s.live.length)
+  s.listen.lines = []
+  s.listen.listening = true
+  s.ctx.liveRecapTargetRef.current = null
+  s.ctx.meetingSessionRef.current = { phase: 'live', epoch: 1 }
+}
+
+describe('a silent listen does not reuse the previous ask as the meeting summary', () => {
+  it('ask, then a silent listen: Review shows no summary and the ask panel keeps the answer', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    silence(s)
+    s.endReview()
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    expect(s.ctx.ask.answer).toBe(answer)
+    s.finishDrain()
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.h.saveTranscript).not.toHaveBeenCalled()
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('the none branch leaves the ask in place and Review still has no summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.live.splice(0, s.live.length)
+    s.listen.lines = []
+    s.listen.listening = false
+    s.ctx.liveRecapTargetRef.current = null
+    s.ctx.meetingSessionRef.current = { phase: 'idle', epoch: 1 }
+    s.maybeFireRecap()
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('the save branch with no speech does not show the previous ask as the summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.live.splice(0, s.live.length)
+    s.listen.lines = []
+    s.listen.listening = false
+    s.ctx.liveRecapTargetRef.current = null
+    s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 2 }
+    s.maybeFireRecap()
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('speech that belongs to another answer stays off the summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.listen.listening = false
+    s.ctx.liveRecapTargetRef.current = null
+    s.ctx.meetingSessionRef.current = { phase: 'review', epoch: 2 }
+    expect(s.ctx.ask.answer).toBe(answer)
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+  })
+
+  it('a matching recap id and speech still show that streaming recap', () => {
+    const s = stopHost()
+    const recap: AnswerState = {
+      id: 'run-recap',
+      text: 'Synthetic summary of the spoken meeting.',
+      streaming: true,
+      error: null,
+      prompt: 'Summarize this meeting.'
+    }
+    s.ctx.ask.answer = recap
+    s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: 'run-recap', file: null, priorText: '' }
+    s.listen.listening = false
+    s.ctx.meetingSessionRef.current = { phase: 'review', epoch: 2 }
+    expect(shownReviewRecap(s.ctx)).toBe(recap)
+  })
+
+  it('a spoken stop keeps the ask text, then shows the recap once its first token arrives', () => {
+    const s = stopHost()
+    const previous = previousAsk()
+    s.ctx.ask.answer = previous
+    s.listen.listening = false
+    s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'armed', epoch: 2 }
+    s.ctx.ask.run = (req: { prompt?: string }) => {
+      s.ctx.ask.answer = {
+        ...previous,
+        id: 'run-spoken',
+        streaming: true,
+        awaitingFirst: true,
+        error: null,
+        prompt: req.prompt ?? '',
+        completion: 'pending'
+      }
+      return 'run-spoken'
+    }
+    s.maybeFireRecap()
+    expect(s.ctx.liveRecapTargetRef.current).toMatchObject({ runId: 'run-spoken' })
+    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
+    expect(s.ctx.ask.answer?.text).toBe('4')
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    const streaming = {
+      ...s.ctx.ask.answer,
+      text: 'Synthetic summary of the spoken meeting.',
+      awaitingFirst: false
+    }
+    s.ctx.ask.answer = streaming
+    expect(shownReviewRecap(s.ctx)).toBe(streaming)
+  })
+
+  it('does not show the previous ask text while the recap awaits its first token', () => {
+    const s = stopHost()
+    const carried: AnswerState = { ...previousAsk(), id: 'run-recap', streaming: true, awaitingFirst: true }
+    s.ctx.ask.answer = carried
+    s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: 'run-recap', file: null, priorText: '' }
+    s.listen.listening = false
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    expect(s.ctx.ask.answer).toBe(carried)
+  })
+
+  it('a whitespace transcript does not show a matching ask as the summary', () => {
+    const s = stopHost()
+    const answer = previousAsk()
+    s.ctx.ask.answer = answer
+    s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: answer.id, file: null, priorText: '' }
+    s.listen.text = () => '  \n\t'
+    s.listen.listening = false
+    expect(shownReviewRecap(s.ctx)).toBeNull()
+    expect(s.ctx.ask.answer).toBe(answer)
+  })
+
+  it('a past meeting still shows its saved recap, not the live ask', () => {
+    const s = stopHost()
+    s.ctx.ask.answer = previousAsk()
+    s.ctx.pastMeeting = {
+      file: 'notes/synthetic.md',
+      recap: 'Saved synthetic recap.',
+      lines: [],
+      startedAt: 1
+    }
+    s.ctx.recapGenTarget = null
+    s.listen.listening = false
+    expect(shownReviewRecap(s.ctx)).toEqual({
+      id: 'past',
+      text: 'Saved synthetic recap.',
+      streaming: false,
+      error: null,
+      prompt: ''
+    })
+    expect(s.ctx.ask.answer?.text).toBe('4')
   })
 })

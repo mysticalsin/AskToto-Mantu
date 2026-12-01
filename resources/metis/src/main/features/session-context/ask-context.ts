@@ -1,6 +1,7 @@
 import { contextRecord } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { AskStart } from '@shared/ipc'
+import { boundAskHistory } from '@shared/ask-history'
 import { redactSecrets } from '@shared/redact'
 import { SESSION_CONTEXT_DEFAULT_TAIL, TRANSCRIPT_SLOT } from '@shared/session-context-request'
 import { ownerTypedResearchQuery } from '../../brain/research-query'
@@ -84,15 +85,20 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
   return redactCarried(req, deps)
 }
 
-/** The renderer-supplied `transcript` that remains (recap and summary) is redacted exactly as before. */
+/**
+ * The renderer-supplied `transcript` that remains (recap and summary) is redacted exactly as before. The prior turns
+ * of the conversation ride along bounded (newest kept first) and redacted by the same switch, so a follow-up
+ * reaches the provider with the turn it refers to and never with more than the budget.
+ */
 function redactCarried(req: AskStart, deps: AskContextDeps): null {
   if (deps.redact && req.transcript) req.transcript = redactSecrets(req.transcript)
+  if (req.history.length) req.history = boundAskHistory(req.history, { redact: deps.redact ? redactSecrets : undefined })
   return null
 }
 
 /**
- * One ask's freshness gate. `refusal()` is asked at every provider dispatch (the first attempt, a retry, a failover,
- * a hedged leg): it is null while the snapshot the prompt was built from is still the one in force, or only the
+ * One ask's freshness gate. `refusal()` is asked at every provider dispatch (the first attempt, a retry, or a
+ * failover): it is null while the snapshot the prompt was built from is still the one in force, or only the
  * transcript has moved on (the answer is for the moment the user asked), and a message once the session stopped, the
  * meeting changed, or permissions changed since.
  */

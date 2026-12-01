@@ -11,7 +11,6 @@ const links = [
   { to: '/stats', label: 'Stats' },
   { to: '/graph', label: 'Relationships' },
   { to: '/connections', label: 'Connections' },
-  { to: '/recruiting', label: 'Recruiting' },
   { to: '/meetings', label: 'Meetings' },
 ]
 
@@ -28,7 +27,7 @@ export function NavBar({
     // text below would fight a JS pointer-based drag). Every interactive child opts back out via
     // win-no-drag so its clicks still land.
     <header className="win-drag sticky top-0 z-20 border-b border-[var(--color-mantu-border)] bg-[var(--color-mantu-bg)]/90 backdrop-blur">
-      <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-3">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-6 py-3">
         <div className="flex items-center gap-3">
           {/* Real Mantu "M" mark (same asset as the app icon), not the favicon's stylized bolt shape.
               BASE_URL keeps it working in the packaged file:// build. */}
@@ -37,12 +36,9 @@ export function NavBar({
             alt="Mantu"
             className="h-8 w-8 shrink-0 rounded-lg object-contain"
           />
-          <div>
-            <div className="text-sm font-semibold text-white/90">Mantu Intelligence</div>
-            <div className="text-[11px] text-white/40">Your meetings, compounded</div>
-          </div>
+          <div className="text-sm font-semibold text-white/90">Mantu Intelligence</div>
         </div>
-        <nav className="win-no-drag flex items-center gap-1 rounded-lg bg-white/5 p-1">
+        <nav className="win-no-drag flex items-center gap-1 overflow-x-auto rounded-lg bg-white/5 p-1">
           {links.map((l) => (
             <NavLink
               key={l.to}
@@ -62,11 +58,11 @@ export function NavBar({
         </nav>
         {/* HashRouter + file:// packaging: a root-relative href navigates the top frame to the
             filesystem root instead of the app's own route. Hash nav stays in-window and in-app. */}
-        <div className="flex items-center gap-3">
+        <div className="flex max-w-full items-center gap-3 overflow-x-auto">
           <IntelligenceUpdateButton status={status} refreshStatus={refreshStatus} />
           <a
             href="#/embed"
-            className="win-no-drag text-xs font-medium text-mantu-light hover:underline"
+            className="win-no-drag shrink-0 whitespace-nowrap text-xs font-medium text-mantu-light hover:underline"
           >
             Compact embed view →
           </a>

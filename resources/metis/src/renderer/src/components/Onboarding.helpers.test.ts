@@ -8,7 +8,7 @@ import {
   providerTileDisabledReason
 } from '../lib/onboarding-readiness-copy'
 import { Sparkles } from 'lucide-react'
-import { asrStatusWhileStillDownloading } from '../lib/onboarding-setup-rows'
+import { asrStatusWhileStillDownloading, settleAiRowStatus } from '../lib/onboarding-setup-rows'
 import {
   aiRowStatus,
   asrAssetsRowStatus,
@@ -18,6 +18,7 @@ import {
   micRowStatus,
   ASR_SETUP_FAIL_OPEN_MS,
   setupContinueLabel,
+  setupNotReadyNote,
   setupAsrBlocksContinue,
   setupRowLoadingPercent,
   firstRunCanFinish,
@@ -240,6 +241,7 @@ describe('Act 3 setup rows have no Local AI row', () => {
       'asr',
       'brain',
       'mic',
+      'access',
       'screen',
       'ai'
     ])
@@ -311,13 +313,14 @@ describe('Act 3 — transcription files never skip', () => {
     state
   })
 
-  it('marks Parakeet + Whisper base files ready when assets are present', () => {
+  it('marks speech model files ready without naming the model', () => {
     expect(
       asrAssetsRowStatus({ ready: true, status: 'ready', progress: 1, label: 'Transcription files ready' })
     ).toEqual({
       state: 'ready',
-      detail: 'Parakeet + Whisper base files ready.'
+      detail: 'Speech model files are ready on this device.'
     })
+    expect('Speech model files are ready on this device.').not.toMatch(/parakeet|whisper|asr\./i)
   })
 
   it('shows download progress instead of skipping a missing bundle', () => {
@@ -375,7 +378,8 @@ describe('Act 3 — transcription files never skip', () => {
     expect(asrRowNeedsRepair(row)).toBe(true)
     expect(asrRowNeedsRetry(row)).toBe(false)
 
-    const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
+    // The transcription row's actions moved, unchanged, into OnboardingAccessSetup.tsx (OnboardingExperience may not grow).
+    const src = readFileSync(join(__dirname, 'OnboardingAccessSetup.tsx'), 'utf8')
     expect(src).toMatch(/Reinstall Métis with the official installer, then reopen it\./)
     expect(src).toMatch(/window\.toto\.quit\(\)/)
     expect(src).not.toMatch(/Repair Métis with the official installer, then check again\./)
@@ -427,13 +431,26 @@ describe('Act 3 — transcription files never skip', () => {
   })
 
   it('labels an enabled setup CTA honestly when permissions still need attention', () => {
-    expect(setupContinueLabel(false)).toBe('Continue')
-    expect(setupContinueLabel(true)).toBe('Continue anyway')
+    expect(setupContinueLabel()).toBe('Continue')
+    expect(setupContinueLabel()).not.toMatch(/anyway|skip/i)
 
     const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
     const setupScene = src.slice(src.indexOf("{scene === 'setup'"), src.indexOf("{scene === 'personalize'"))
-    expect(setupScene).toMatch(/setupContinueLabel\(needsPerms\)/)
+    expect(setupScene).toMatch(/setupContinueLabel\(\)/)
+    // The not-ready state is an inline status on its own row, never a paragraph under the rows.
+    expect(setupScene).not.toMatch(/setupNotReadyNote\(rows\)/)
+    expect(setupScene).toMatch(/<SetupFooter>/)
     expect(setupScene).not.toMatch(/needsPerms\s*\?\s*'onboard-cta--muted'/)
+  })
+
+  it('says in one short note what is not ready, and nothing when all is well', () => {
+    const row = (key: string, state: string, label: string) => ({ key, label, state }) as never
+    expect(setupNotReadyNote([row('mic', 'ready', 'Microphone'), row('screen', 'ready', 'Screen')])).toBeNull()
+    const note = setupNotReadyNote([row('mic', 'action', 'Microphone'), row('screen', 'blocked', 'Screen')]) ?? ''
+    expect(note).toContain('Microphone')
+    expect(note).toContain('Screen')
+    expect(note).toMatch(/Settings/)
+    expect(note).not.toMatch(/skip|anyway|[—–]/i)
   })
 
   it('never leaves Continue stuck when the setup list already looks complete', () => {
@@ -522,15 +539,16 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
     expect(src).not.toMatch(/asrBundled\(\)/)
   })
 
-  it('Wave 5 — keeps the staged problem story before the reveal, now behind "Show me what Métis does" (feature 003)', () => {
+  it('Wave 5 — includes the staged problem story before the reveal', () => {
     expect(src).toMatch(/scene === 'problem'/)
     expect(src).toMatch(/You're in the meeting\./)
-    expect(src).toMatch(/onShowMe=\{\(\) => \{\s*setScene\('problem'\)/)
-    expect(src).toMatch(/GUIDED_SCENES: Scene\[\] = \['signin', 'setup', 'appearance'\]/)
+    expect(src).toMatch(
+      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview'\]/
+    )
   })
 
   it('MQA-279 — the new AI row is derived from providerReady, never asserted for being cloudflare alone', () => {
-    expect(src).toMatch(/aiRowStatus\(settings\)/)
+    expect(src).toMatch(/settleAiRowStatus\(\(\) => fresh \?\? settingsRef\.current, aiRowStatus\)/)
     expect(src).toMatch(/settings\.providerReady/)
     // Guards against a future edit collapsing the two-part check back into "provider === 'cloudflare'".
     expect(src).not.toMatch(/state: 'ready'.*provider === 'cloudflare'/)
@@ -543,6 +561,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
 
   it('MQA-279 — the Listen-only caveat is placed in Act 3 (setup), ahead of the Act 6 Ready reinforcement', () => {
     expect(src).toMatch(/Métis only starts listening when you press Listen and tell the room/)
+    expect(src).toMatch(/Nothing is captured before that/)
   })
 })
 
@@ -599,5 +618,23 @@ describe('Q09 D1-11: a slow download is not an error', () => {
     expect(slow.progress).toBe(0)
     expect(slow.label).toMatch(/still downloading/i)
     expect(asrAssetsRowStatus(slow).state).toBe('loading')
+  })
+})
+
+describe('the Métis AI row always resolves', () => {
+  const nowait = (): Promise<void> => Promise.resolve()
+  it('settles on what settings say once they are there', async () => {
+    const out = await settleAiRowStatus(() => ({ providerReady: true, provider: 'cloudflare' as const }), aiRowStatus, nowait)
+    expect(out.state).toBe('ready')
+  })
+  it('waits for settings that arrive late', async () => {
+    let calls = 0
+    const read = () => (++calls > 3 ? { providerReady: false, provider: 'cloudflare' as const } : null)
+    expect((await settleAiRowStatus(read, aiRowStatus, nowait)).state).toBe('action')
+  })
+  it('never stays on checking: settings that never load read as not available, with a short reason', async () => {
+    const out = await settleAiRowStatus(() => null, aiRowStatus, nowait)
+    expect(out.state).toBe('action')
+    expect(out.detail).toMatch(/not available/i)
   })
 })

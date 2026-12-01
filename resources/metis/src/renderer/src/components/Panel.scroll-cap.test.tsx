@@ -10,6 +10,16 @@ import {
   Panel,
   panelMaxHeight
 } from './Panel'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 /**
  * MQA-291 — the post-meeting Summary (Review inside Panel) clipped at the window bottom with no
@@ -90,7 +100,7 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
   })
 
   it('MQA-291 — Review and sibling recap bodies share this one Panel scroller (no nested trap)', () => {
-    const app = read('..', 'App.tsx')
+    const app = readAppSurface()
     const review = read('Review.tsx')
     const panel = read('Panel.tsx')
     // Review is the post-meeting Summary Tony opens. It must render inside <Panel>, not a second

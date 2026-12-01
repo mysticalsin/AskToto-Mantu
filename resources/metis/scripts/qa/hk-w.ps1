@@ -136,7 +136,7 @@ $records = @()
 for ($n = 1; $n -le $Cycles; $n++) {
   $profile = Join-Path ([IO.Path]::GetTempPath()) "hk-w-profile-$n-$([Guid]::NewGuid().ToString('N'))"
   New-Item -ItemType Directory -Force -Path $profile | Out-Null
-  $settings = @{ localLlm = @{ enabled = $true; modelId = 'qwen3.5-0.8b'; useFor = @{ suggest = $true; summary = $false; vision = $false }; fallback = $true } }
+  $settings = @{ localLlm = @{ enabled = $true; modelId = 'superwhisper-s1-mini'; useFor = @{ suggest = $true; summary = $false; vision = $false }; fallback = $true } }
   $settings | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $profile 'settings.json') -Encoding UTF8
 
   $port = Get-FreePort

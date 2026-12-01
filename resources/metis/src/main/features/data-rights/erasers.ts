@@ -3,7 +3,7 @@
  *
  * Whole-file and whole-folder stores are removed by the paths the inventory itself names (`paths`, and `partitionPaths`
  * for the files that belong to one memory partition), so there is no second list to drift. Stores that already have an
- * eraser in their own module (meetings, brain, wiki, graph, operator outbox, task browser, artifacts, history cache,
+ * eraser in their own module (meetings, brain, wiki, graph, operator outbox, artifacts, history cache,
  * credentials) are reached through the `ErasureHost`, which the lifecycle wiring fills from those modules. Nothing here
  * imports Electron, and every outcome is a count or a token: a path or an error never leaves an eraser.
  *
@@ -16,6 +16,7 @@ import { basename, dirname, join } from 'node:path'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
+import { meetingAudioBase } from '../meetings'
 
 export interface ErasureHost {
   userData(): string
@@ -33,10 +34,7 @@ export interface ErasureHost {
   purgeGraph(): void
   clearArtifacts(): void
   clearHistoryCache(): void
-  clearTaskBrowserProfile(): Promise<boolean>
   purgeOperatorQueue(): void
-  /** CAP-41 data rights: asks the Operator to erase this person's meeting claims, deliveries and audit rows. Absent in a host with none. */
-  eraseOperatorMeetingData?(): Promise<EraserOutcome>
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
   rotatedMainLogPresent?(): Promise<boolean>
@@ -76,6 +74,7 @@ const outcomeOf = (result: { removed: number; failed: boolean }): { outcome: Era
 /** Absolute paths one inventory row names under userData, for the partition in force. */
 export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): string[] | null {
   const out = (entry.paths ?? []).map((p) => join(host.userData(), p))
+  if (entry.id === 'meeting-audio') out.push(join(meetingAudioBase(host.userData()), 'meeting-audio')) // %LOCALAPPDATA% on Windows
   if (entry.partitionPaths?.length) {
     const pid = host.partitionId()
     if (!pid || !/^(?:legacy|[0-9a-f]{24})$/.test(pid)) return null
@@ -125,18 +124,6 @@ async function brainSiblings(root: string): Promise<string[]> {
   return names
     .filter((n) => n === base || n.startsWith(`${base}.`) || n.startsWith(`${base}-preserved`))
     .map((n) => join(dirname(root), n))
-}
-
-/** Notes the meeting participant filed under `Inbox/` in the meetings folder (CAP-41); the folder's other files are not ours. */
-const OWN_PARTICIPANT_NOTE = /^participant-notes-[0-9a-f]{32}\.md$/
-
-async function participantNotes(host: ErasureHost): Promise<string[]> {
-  try {
-    const dir = join(host.meetingsFolder(), 'Inbox')
-    return (await readdir(dir)).filter((n) => OWN_PARTICIPANT_NOTE.test(n)).map((n) => join(dir, n))
-  } catch {
-    return []
-  }
 }
 
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
@@ -200,6 +187,7 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'import-jobs',
   'time-saved-log',
   'meeting-journal',
+  'meeting-audio',
   'save-receipts'
 ] as const satisfies readonly DataStoreId[]
 
@@ -268,27 +256,6 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       },
       present: async () => (await host.meetingCount()) > 0
     },
-    'participant-notes': {
-      async erase() {
-        const local = outcomeOf(await removeAll(await participantNotes(host)))
-        if (!host.eraseOperatorMeetingData) return local
-        // Once the pinned partition is gone the Operator would erase under whatever identity the seat has now: not this owner's.
-        if (!ownerCurrent(host)) return { outcome: 'failed', count: local.count }
-        // The Operator's copy is part of the same erasure: a failure there fails the row, a deletion there counts as erased.
-        let remote: EraserOutcome
-        try {
-          remote = await host.eraseOperatorMeetingData()
-        } catch {
-          remote = 'failed'
-        }
-        if (remote === 'failed' || local.outcome === 'failed') return { outcome: 'failed', count: local.count }
-        if (remote === 'erased' && local.outcome === 'nothing') return { outcome: 'erased', count: local.count }
-        return local
-      },
-      async present() {
-        return (await participantNotes(host)).length > 0
-      }
-    },
     'meeting-drafts': {
       async erase() {
         return outcomeOf(await removeAll(await leftovers(host)))
@@ -298,6 +265,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       }
     },
     'meeting-journal': pathEraser(entry('meeting-journal'), host),
+    'meeting-audio': pathEraser(entry('meeting-audio'), host),
     'save-receipts': pathEraser(entry('save-receipts'), host),
     'import-jobs': pathEraser(entry('import-jobs'), host),
     'dictation-memory': pathEraser(entry('dictation-memory'), host),
@@ -312,26 +280,20 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     graph: pathEraser(entry('graph'), host, () => host.purgeGraph()),
     assistants: pathEraser(entry('assistants'), host),
     'user-memory': pathEraser(entry('user-memory'), host),
+    'live-coach-consent': pathEraser(entry('live-coach-consent'), host),
+    'live-coach-brief': pathEraser(entry('live-coach-brief'), host),
     'onboarding-interview': pathEraser(entry('onboarding-interview'), host),
-    suggestions: pathEraser(entry('suggestions'), host),
-    routines: pathEraser(entry('routines'), host),
     conversations: pathEraser(entry('conversations'), host),
     'conversation-workspace': pathEraser(entry('conversation-workspace'), host),
     'context-snapshots': pathEraser(entry('context-snapshots'), host),
     'connector-accounts': pathEraser(entry('connector-accounts'), host),
     'custom-mcp': pathEraser(entry('custom-mcp'), host),
-    'm365-research': pathEraser(entry('m365-research'), host),
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
-    'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
     voiceprints: voiceprintEraser(entry('voiceprints'), host),
     'artifacts-registry': hook(() => host.clearArtifacts()),
-    'task-browser-profile': {
-      async erase() {
-        return { outcome: (await host.clearTaskBrowserProfile()) ? 'erased' : 'failed' }
-      }
-    },
     'operator-outbox': hook(() => host.purgeOperatorQueue()),
+    'feedback-outbox': pathEraser(entry('feedback-outbox'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
     'crash-logs': {
@@ -355,6 +317,8 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'time-saved-log': pathEraser(entry('time-saved-log'), host),
     'upgrade-receipts': pathEraser(entry('upgrade-receipts'), host),
     'export-receipts': pathEraser(entry('export-receipts'), host),
+    'teams-notice-told': pathEraser(entry('teams-notice-told'), host),
+    'teams-presence-active': pathEraser(entry('teams-presence-active'), host),
     'main-log': {
       async erase() {
         await host.clearMainLog()

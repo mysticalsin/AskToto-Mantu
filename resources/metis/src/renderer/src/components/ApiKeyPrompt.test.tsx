@@ -4,6 +4,15 @@ import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { ApiKeyPrompt } from './ApiKeyPrompt'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 describe('ApiKeyPrompt (P5): a quiet inline action, not a banner', () => {
   const html = renderToStaticMarkup(<ApiKeyPrompt label="Add your Cloudflare · AI Gateway API key" onOpen={() => {}} />)
 
@@ -30,7 +39,7 @@ describe('ApiKeyPrompt (P5): a quiet inline action, not a banner', () => {
   })
 
   it('App renders the component and no longer styles the prompt as a filled primary button', () => {
-    const app = readModuleSource(__dirname, '../App').text
+    const app = readAppSurface()
     expect(app).toMatch(/<ApiKeyPrompt\b/)
     expect(app).not.toContain('bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-medium text-white')
   })

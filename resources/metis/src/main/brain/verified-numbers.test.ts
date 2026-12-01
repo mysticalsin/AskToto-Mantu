@@ -7,7 +7,6 @@ import type { Settings } from '@shared/ipc'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { setSettings, setApiKey } from '../store'
 import { MeetingExtractionSchema, type MeetingExtraction, type DealEntity } from '@shared/brain'
-import { buildMarsWeek, renderMarsMarkdown } from '@shared/mars'
 import {
   splitIntoWindows,
   combineWindowExtractions,
@@ -643,25 +642,18 @@ describe('render-gate property — no unverified figure ever shown (Task MI-4 he
   const containsDistinctiveValue = (text: string): boolean =>
     text.includes(String(DISTINCTIVE_AMOUNT)) || text.includes(DISTINCTIVE_AMOUNT.toLocaleString())
 
-  it('an unverified (AMBIGUOUS/extracted) amount never appears in formatDeal or the rendered Mars markdown; pinning it makes it appear', () => {
+  it('an unverified (AMBIGUOUS/extracted) amount never appears in formatDeal; pinning it makes it appear', () => {
     const unverified = dealWithAmount('extracted')
     expect(containsDistinctiveValue(formatDeal(unverified))).toBe(false)
-    const weekUnverified = buildMarsWeek([], [unverified], Date.now())
-    expect(containsDistinctiveValue(renderMarsMarkdown(weekUnverified))).toBe(false)
-    expect(weekUnverified.pipelineValue).toEqual([]) // no qualifying amount — the line itself is omitted
 
     const pinned = dealWithAmount('pinned')
     expect(containsDistinctiveValue(formatDeal(pinned))).toBe(true)
-    const weekPinned = buildMarsWeek([], [pinned], Date.now())
-    expect(containsDistinctiveValue(renderMarsMarkdown(weekPinned))).toBe(true)
-    expect(weekPinned.pipelineValue).toEqual([{ currency: 'EUR', total: DISTINCTIVE_AMOUNT }])
   })
 
   it('verified and edited states also render (the full renderable set, not just pinned)', () => {
     for (const state of ['verified', 'edited'] as const) {
       const deal = dealWithAmount(state)
       expect(containsDistinctiveValue(formatDeal(deal))).toBe(true)
-      expect(containsDistinctiveValue(renderMarsMarkdown(buildMarsWeek([], [deal], Date.now())))).toBe(true)
     }
   })
 })

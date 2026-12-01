@@ -71,3 +71,21 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     noteListening: (on) => (on ? controller.noteRecording() : controller.noteStopped())
   }
 }
+
+/**
+ * Index's wiring for auto record: the record shortcut, the idle speech lease and a reveal that does not take focus.
+ * The shortcut and the reveal run only when a meeting actually starts or the owner opens the notice.
+ */
+export function bindMeetingAutoStartHost(
+  isMeetingListening: () => boolean,
+  speechLeaseActive: () => boolean,
+  sendHotkey: (action: 'toggle-listen') => void,
+  reveal: (reason: 'notification-click', options: { focus: boolean }) => void
+): ReturnType<typeof createMeetingAutoStartHost> {
+  return createMeetingAutoStartHost({
+    isRecording: () => isMeetingListening(),
+    isSpeechLeaseActive: () => speechLeaseActive(),
+    toggleListen: () => sendHotkey('toggle-listen'),
+    reveal: () => reveal('notification-click', { focus: false })
+  })
+}

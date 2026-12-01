@@ -208,11 +208,19 @@ async function beginFreshProfile() {
 try {
   assertFreshBuild()
   ok('build artifact is newer than the tested right-edge source')
-  const rightEdgeSettings = await launchFreshProfile('right-edge')
-  if (rightEdgeSettings.overlayPlacement !== 'right-edge') {
-    throw new Error(`Right edge preference did not survive onboarding completion: ${rightEdgeSettings.overlayPlacement}`)
+  const afterTour = await launchFreshProfile('right-edge')
+  if (afterTour.overlayPlacement !== 'top-center') {
+    throw new Error(`Onboarding moved Métis off the top: ${afterTour.overlayPlacement}`)
   }
-  ok('Right edge setting survives onboarding completion')
+  ok('Onboarding keeps Métis at the top')
+  // Right edge is a Settings placement, not an onboarding choice. Apply it after the tour.
+  const rightEdgeSettings = await ctx.win.evaluate(() =>
+    window.toto.setSettings({ overlayPlacement: 'right-edge', overlayLayout: 'island', autoHideOverlay: true })
+  )
+  if (rightEdgeSettings.overlayPlacement !== 'right-edge') {
+    throw new Error(`Right edge preference did not apply after onboarding: ${rightEdgeSettings.overlayPlacement}`)
+  }
+  ok('Right edge setting applies after onboarding')
   await verifyRightEdgeGeometry()
   await verifyRightEdgeSurface()
   await replayOnboardingAndVerifyFullDisplay()

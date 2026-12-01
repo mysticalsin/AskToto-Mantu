@@ -1,38 +1,65 @@
 import { z } from 'zod'
+import { PIPEDREAM_APP_SLUG_RE, PIPEDREAM_MAX_APPS } from './pipedream-apps'
 
-// ─── MCP connections (generalized from the single BidStack connection) ──────────────────────────────
-// 'clickup' is a first-class connection: OAuth 2.1 + PKCE (clickupOAuth.ts, PR 73 loopback DCR) and
-// post-meeting create-task (docs/design/CLICKUP-PUSH.md). The access token is a bearer key on
-// mcpClient.ts like any other connection.
-export const McpConnectionKindSchema = z.enum(['bidstack', 'clickup', 'plane'])
+// Data connections saved from Settings, Brain. One builtin id per kind. A custom server uses `c-` plus 16 hex
+// characters so the id can be a filename and cannot walk out of the profile folder.
+export const BUILTIN_MCP_KINDS = ['bidstack', 'odoo', 'hubspot', 'spotlight-ref', 'pipedream'] as const
+export const McpConnectionKindSchema = z.enum([...BUILTIN_MCP_KINDS, 'custom'])
 export type McpConnectionKind = z.infer<typeof McpConnectionKindSchema>
+export const CUSTOM_MCP_CONNECTION_ID = /^c-[a-f0-9]{16}$/
 
-export const McpConnectionSchema = z.object({
-  // v1 constraint: exactly one connection per kind, so id === kind. Kept as its own field (not derived)
-  // because the id is what secrets/IPC key off — a future multi-workspace case (two Plane workspaces)
-  // changes id generation without touching every call site that reads `kind`.
-  // TYPED as the kind enum, not a free string: the id is interpolated into mcpSecrets.ts's
-  // `key-mcp-<id>.bin`, so letting an arbitrary string reach it is a path-traversal primitive. Widening
-  // this later is a deliberate change that must keep that filename safe (mcpSecrets.ts enforces it at
-  // runtime too, for any caller that bypasses these types).
-  id: McpConnectionKindSchema,
-  kind: McpConnectionKindSchema,
-  // Display name used in UI copy and classifyError() messages — replaces the hardcoded "Polo Pre-Sales"
-  // string literal in mcpClient.ts. Defaults to a per-kind label (e.g. "Plane") but is user-editable.
-  label: z.string().min(1).max(60),
-  endpointUrl: z.string().default(''),
-  connected: z.boolean().default(false),
-  tools: z.array(z.string()).default([]),
-  // Transport-level extra headers beyond `Authorization: Bearer <key>` — Plane's hosted PAT endpoint
-  // requires `X-Workspace-slug` alongside the bearer token. Generic (not `planeWorkspaceSlug`) because
-  // it's a mechanical transport concern, not a Plane-specific business field, and BidStack already
-  // proves the "zero extra headers" case — two real shapes justify the generalization.
-  extraHeaders: z.record(z.string(), z.string()).default({}),
-  // ClickUp last-successful list (main-owned; renderer cannot patch mcpConnections). Empty until
-  // Connect discovers one or a create-task lands. See docs/design/CLICKUP-PUSH.md.
-  clickupListId: z.string().max(40).optional(),
-  clickupListName: z.string().max(120).optional()
-})
+export const McpConnectionIdSchema = z
+  .string()
+  .refine(
+    (id) => (BUILTIN_MCP_KINDS as readonly string[]).includes(id) || CUSTOM_MCP_CONNECTION_ID.test(id),
+    'Unknown MCP connection id.'
+  )
+
+export const McpConnectionSchema = z
+  .object({
+    // v1 constraint: exactly one connection per kind, so id === kind. Kept as its own field (not derived)
+    // because the id is what secrets/IPC key off — a future multi-workspace case (two Plane workspaces)
+    // changes id generation without touching every call site that reads `kind`.
+    // TYPED as the kind enum, not a free string: the id is interpolated into mcpSecrets.ts's
+    // `key-mcp-<id>.bin`, so letting an arbitrary string reach it is a path-traversal primitive. Widening
+    // this later is a deliberate change that must keep that filename safe (mcpSecrets.ts enforces it at
+    // runtime too, for any caller that bypasses these types).
+    id: McpConnectionIdSchema,
+    kind: McpConnectionKindSchema,
+    // Display name used in UI copy and classifyError() messages — replaces the hardcoded "Polo Pre-Sales"
+    // string literal in mcpClient.ts. Defaults to a per-kind label (e.g. "Plane") but is user-editable.
+    label: z.string().min(1).max(60),
+    endpointUrl: z.string().default(''),
+    connected: z.boolean().default(false),
+    tools: z.array(z.string()).default([]),
+    // Transport-level extra headers beyond `Authorization: Bearer <key>` — Plane's hosted PAT endpoint
+    // requires `X-Workspace-slug` alongside the bearer token. Generic (not `planeWorkspaceSlug`) because
+    // it's a mechanical transport concern, not a Plane-specific business field, and BidStack already
+    // proves the "zero extra headers" case — two real shapes justify the generalization.
+    extraHeaders: z.record(z.string(), z.string()).default({}),
+    /** Unix ms of the last successful connect. Absent until then. */
+    lastSyncAt: z.number().int().nonnegative().optional(),
+    /** Header name for a custom token. The token itself stays in the keystore. */
+    authHeaderName: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9-]{0,39}$/)
+      .optional(),
+    odooDatabase: z.string().max(120).optional(),
+    odooLogin: z.string().max(120).optional(),
+    /** Confirmed local program. Stored only. Nothing in this schema starts it. */
+    commandArgv: z.array(z.string().max(200)).max(32).optional(),
+    /** Selected Pipedream app slugs for push routing and Review tool prioritization. */
+    pipedreamApps: z.array(z.string().regex(PIPEDREAM_APP_SLUG_RE)).max(PIPEDREAM_MAX_APPS).optional()
+  })
+  .superRefine((conn, ctx) => {
+    const builtin = (BUILTIN_MCP_KINDS as readonly string[]).includes(conn.kind)
+    if (builtin && conn.id !== conn.kind) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'This connection id has to match its kind.' })
+    }
+    if (conn.kind === 'custom' && !CUSTOM_MCP_CONNECTION_ID.test(conn.id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Unknown MCP connection id.' })
+    }
+  })
 export type McpConnection = z.infer<typeof McpConnectionSchema>
 
 // ─── MCP connections (CRM push + "Book next steps") ────────────────────────
@@ -42,7 +69,7 @@ export type McpConnection = z.infer<typeof McpConnectionSchema>
 // same defense-in-depth as the old single-connection handlers.
 
 export const McpTestConnectionPayloadSchema = z.object({
-  connectionId: McpConnectionKindSchema,
+  connectionId: McpConnectionIdSchema,
   endpointUrl: z.string().min(1, 'Enter the MCP endpoint URL.'),
   apiKey: z.string().min(1, 'Enter the API key.'),
   extraHeaders: z.record(z.string(), z.string()).default({})
@@ -50,7 +77,8 @@ export const McpTestConnectionPayloadSchema = z.object({
 export type McpTestConnectionPayload = z.infer<typeof McpTestConnectionPayloadSchema>
 
 export const McpSaveConnectionPayloadSchema = McpTestConnectionPayloadSchema.extend({
-  label: z.string().min(1, 'Name this connection.').max(60)
+  label: z.string().min(1, 'Name this connection.').max(60),
+  pipedreamApps: z.array(z.string().regex(PIPEDREAM_APP_SLUG_RE)).max(PIPEDREAM_MAX_APPS).optional()
 })
 export type McpSaveConnectionPayload = z.infer<typeof McpSaveConnectionPayloadSchema>
 
@@ -60,7 +88,7 @@ export type McpSaveConnectionPayload = z.infer<typeof McpSaveConnectionPayloadSc
 // stored provider credential is encrypted under. mcpSecrets.ts rejects such an id on its own too; this
 // is the outer half of that pair. v1 keeps id === kind (see McpConnectionSchema).
 export const McpDisconnectPayloadSchema = z.object({
-  connectionId: McpConnectionKindSchema
+  connectionId: McpConnectionIdSchema
 })
 export type McpDisconnectPayload = z.infer<typeof McpDisconnectPayloadSchema>
 
@@ -69,7 +97,7 @@ export type McpDisconnectPayload = z.infer<typeof McpDisconnectPayloadSchema>
 // unbounded or deeply-nested payload.
 const McpArgValueSchema = z.union([z.string().max(50_000), z.number(), z.boolean(), z.null()])
 export const McpPushPayloadSchema = z.object({
-  connectionId: McpConnectionKindSchema,
+  connectionId: McpConnectionIdSchema,
   toolName: z.string().min(1, 'Choose an MCP tool to push to.'),
   args: z
     .record(z.string(), McpArgValueSchema)
@@ -78,3 +106,38 @@ export const McpPushPayloadSchema = z.object({
   meetingFile: z.string().min(1).max(260).optional()
 })
 export type McpPushPayload = z.infer<typeof McpPushPayloadSchema>
+
+export const PipedreamConnectAppPayloadSchema = z.object({
+  appSlug: z.string().min(2, 'Choose a valid Pipedream app.').max(40)
+})
+export type PipedreamConnectAppPayload = z.infer<typeof PipedreamConnectAppPayloadSchema>
+
+export const PipedreamOpenAccountPayloadSchema = z.object({
+  appSlug: z.string().min(2).max(40).optional()
+})
+export type PipedreamOpenAccountPayload = z.infer<typeof PipedreamOpenAccountPayloadSchema>
+
+export const PipedreamDisconnectAppPayloadSchema = z.object({
+  appSlug: z.string().min(2, 'Choose a valid Pipedream app.').max(40)
+})
+export type PipedreamDisconnectAppPayload = z.infer<typeof PipedreamDisconnectAppPayloadSchema>
+
+export interface PipedreamConnectAppResult {
+  ok: boolean
+  connection?: McpConnection
+  tools?: string[]
+  openedUrl?: string
+  error?: string
+}
+
+export interface PipedreamOpenAccountResult {
+  ok: boolean
+  openedUrl?: string
+  error?: string
+}
+
+export interface PipedreamDisconnectAppResult {
+  ok: boolean
+  connection?: McpConnection
+  error?: string
+}

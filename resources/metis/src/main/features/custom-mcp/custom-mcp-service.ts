@@ -32,8 +32,9 @@ import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { entraScopeRule } from './entra-auth'
 import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
-import { REFUSAL_FOR, toolLine, toolViews, type EntraFailure, type FailResponse } from './service-helpers'
+import { REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
 import type { CustomMcpRegistry, Registration } from './registry'
+import { toView as registrationView } from './view'
 import {
   createSessionGate,
   isTlsInspectionError,
@@ -181,19 +182,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     })
 
   function toView(reg: Registration): CustomMcpView {
-    return {
-      id: reg.id,
-      label: reg.label,
-      transport: reg.transport.kind,
-      target: targetLabel(reg.transport),
-      authType: reg.auth.type,
-      hasSecret: reg.auth.type === 'none' || reg.auth.type === 'entra' ? false : deps.secrets.has(reg.id),
-      state: reg.state,
-      health: reg.health,
-      tools: toolViews(reg),
-      ...(reg.lastError ? { lastError: reg.lastError } : {}),
-      ...(reg.rule ? { rule: reg.rule } : {})
-    }
+    return registrationView(reg, (id) => deps.secrets.has(id))
   }
 
   /** Move registrations the current policy no longer admits to `policy_blocked`; stale grants need a re-review. */

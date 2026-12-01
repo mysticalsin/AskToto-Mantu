@@ -24,4 +24,14 @@ describe('Settings › About › Thanks', () => {
     expect(credit).toBeGreaterThan(html.indexOf('Yanez Sondagur'))
     expect(html).toMatch(/<p [^>]*>By <a [^>]*>Tony Walteur<\/a><\/p>/)
   })
+
+  it('frames the Greek mythology story directly inside its section without a nested border box', () => {
+    const start = html.indexOf('Why “Métis”')
+    const end = html.indexOf('Thanks')
+    const whyHtml = html.slice(start, end)
+    expect(whyHtml).toContain('Μῆτις · Greek Mythology')
+    expect(whyHtml).toContain('max-w-[460px]')
+    expect(whyHtml).toContain('Titaness of wisdom and deep counsel')
+    expect(whyHtml).not.toContain('rounded-[12px] border')
+  })
 })

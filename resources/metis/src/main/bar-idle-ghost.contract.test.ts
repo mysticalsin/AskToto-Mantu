@@ -3,9 +3,19 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BAR_IDLE_HEIGHT_PX, isBarIdleGhostPanel, rememberBarContentHeight } from '@shared/overlay-chrome'
 import { SETTINGS_SURFACE_BACKGROUND } from '@shared/settings-bounds'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 
 describe('Bar idle must not keep a Settings-tall ghost slab', () => {
   it('fails if Bar idle is settings-tall or still uses the Settings background', () => {
@@ -52,10 +62,10 @@ describe('Bar idle must not keep a Settings-tall ghost slab', () => {
     expect(index).toMatch(/isSettingsTallHeight/)
     expect(index).toMatch(/BAR_IDLE_HEIGHT_PX/)
     expect(index).toMatch(/usesHover: overlayUsesHover\(layout\)/)
-    expect(index).toMatch(/if \(settingsSurfaceOpen\) return/)
+    expect(index).toMatch(/if \(settingsSurfaceOpen\(\)\) return/)
     expect(index).toMatch(/A Settings-tall lastBarHeight was the gray box under Jarvis/)
-    expect(index).toMatch(/if \(settingsSurfaceOpen && !isMinimized\)/)
-    expect(index).toMatch(/if \(settingsSurfaceOpen\) leaveSettingsSurface\(\)/)
+    expect(index).toMatch(/if \(settingsSurfaceOpen\(\) && !isMinimized\(\)\)/)
+    expect(index).toMatch(/if \(settingsSurfaceOpen\(\)\) leaveSettingsSurface\(\)/)
     expect(index).toMatch(/lastBarHeight = rememberBarContentHeight\(lastBarHeight, BAR_IDLE_HEIGHT_PX\)/)
     expect(index).toMatch(/setBackgroundColor\(OVERLAY_REST_BACKGROUND\)/)
     expect(index).toMatch(/function healHideGhostSlab/)

@@ -1,13 +1,15 @@
 /* Exclusive-stage appearance ask. CSS mock only. No backdrop-filter. Transform + opacity. */
 .onboard-appearance {
   width: min(560px, 100%);
+  /* Center the column even when a parent flex line starts at the left. */
+  margin-inline: auto;
 }
 .onboard-appearance-scroll {
   max-height: 100%;
   overscroll-behavior: contain;
 }
-/* On short or zoomed onboarding windows, preserve every choice by compacting the preview and letting
-   this scene, rather than the whole exclusive stage, scroll. The Position picker must never be clipped. */
+/* On short or zoomed onboarding windows, preserve every chrome choice by compacting the preview and
+   letting this scene, rather than the whole exclusive stage, scroll. */
 @media (max-height: 720px) {
   .onboard-appearance {
     gap: 0.75rem;
@@ -25,19 +27,55 @@
     top: 6px;
   }
 }
-.onboard-appearance .overlay-chrome-grid {
+.onboard-appearance .onboard-chrome-choices {
   width: 100%;
 }
+.onboard-appearance .overlay-chrome-grid {
+  width: 100%;
+  margin-inline: auto;
+}
 .onboard-appearance .overlay-chrome-card {
+  align-items: center;
+  width: 100%;
   border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.12);
+  background: transparent;
+  white-space: normal;
+  overflow: visible;
+  text-align: center;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.onboard-appearance .overlay-chrome-card__title,
+.onboard-appearance .overlay-chrome-card__desc {
+  width: 100%;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The diagram's marks are absolute, so a centered flex card would shrink it to 0.
+   Stretch it so Hidden, Pill, and Bar each draw across the card. */
+.onboard-appearance .overlay-chrome-diagram {
+  align-self: stretch;
+  width: 100%;
+  background: transparent;
 }
 .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.16);
+  background: transparent;
+  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .onboard-appearance .overlay-chrome-card {
+    transition: none;
+  }
+  .onboard-appearance .overlay-chrome-card:hover:not(:disabled) {
+    transform: none;
+  }
 }
 .onboard-appearance .overlay-chrome-card--selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: rgba(255, 255, 255, 0.2);
+  background: transparent;
 }
 .onboard-appearance .overlay-chrome-card__title {
   color: #fafafa;
@@ -53,7 +91,7 @@
   overflow: hidden;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  background: linear-gradient(180deg, #2a084c 0%, #12041f 100%);
+  background: transparent;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 14px 32px -24px rgba(0, 0, 0, 0.86);
@@ -81,11 +119,13 @@
 .onboard-appearance-preview__hit {
   position: absolute;
   top: 0;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 3;
   width: 220px;
   height: 36px;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -96,11 +136,13 @@
 .onboard-appearance-preview__hint {
   position: absolute;
   top: 0;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 1;
   width: 22px;
   height: 3px;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   border-radius: 0 0 4px 4px;
   background: rgba(214, 186, 255, 0.28);
   pointer-events: none;
@@ -108,11 +150,13 @@
 .onboard-appearance-preview__island {
   position: absolute;
   top: 0;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 2;
   width: 36px;
   height: 16px;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   border-radius: 0 0 10px 10px;
   background: rgba(214, 186, 255, 0.92);
   pointer-events: none;
@@ -120,10 +164,12 @@
 .onboard-appearance-preview__bar-slot {
   position: absolute;
   top: 8px;
-  left: 50%;
+  right: 0;
+  left: 0;
   z-index: 2;
   width: 72%;
-  transform: translateX(-50%);
+  margin-inline: auto;
+  transform: none;
   pointer-events: none;
 }
 .onboard-appearance-preview__bar {
@@ -135,7 +181,7 @@
   height: 28px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
-  background: rgba(20, 20, 22, 0.78);
+  background: transparent;
   color: rgba(255, 255, 255, 0.95);
   font-size: 11px;
   font-weight: 500;
@@ -148,6 +194,7 @@
   left: auto;
   width: 52px;
   height: 84px;
+  margin-inline: 0;
   transform: none;
 }
 .onboard-appearance-preview--right-edge .onboard-appearance-preview__hint {
@@ -156,6 +203,7 @@
   left: auto;
   width: 3px;
   height: 20px;
+  margin-inline: 0;
   transform: none;
   border-radius: 4px 0 0 4px;
 }
@@ -165,6 +213,7 @@
   left: auto;
   width: 18px;
   height: 32px;
+  margin-inline: 0;
   transform: none;
   border-radius: 10px 0 0 10px;
 }
@@ -173,6 +222,7 @@
   right: 0;
   left: auto;
   width: 68%;
+  margin-inline: 0;
   transform: none;
 }
 .onboard-appearance-preview--right-edge .onboard-appearance-preview__bar {
@@ -188,7 +238,7 @@
   border: 1px solid rgba(214, 186, 255, 0.28);
   border-right: 0;
   border-radius: 8px 0 0 8px;
-  background: rgba(24, 16, 36, 0.82);
+  background: transparent;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     -4px 0 12px -7px rgba(0, 0, 0, 0.64),
@@ -230,7 +280,7 @@
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-right: 0;
   border-radius: 12px 0 0 12px;
-  background: rgba(24, 16, 36, 0.9);
+  background: transparent;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
     -12px 0 28px -18px rgba(0, 0, 0, 0.72),

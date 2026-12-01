@@ -1,17 +1,72 @@
 import { CircleCheck, Sparkles } from 'lucide-react'
+import { DEFAULT_FEEDBACK_EMAIL_CSV, parseFeedbackRecipients } from '@shared/feedback-recipients'
 import appPackage from '../../../../../package.json'
 import { MantuLogo } from '../../components/MantuLogo'
 import { MetisMark } from '../../components/MetisMark'
 import { Section } from '../../ui/Section'
+import { ReporterForm, useReporterOpen } from '../feedback/ReporterForm'
 import { DiagnosticsSection } from './DiagnosticsSection'
 import { UpdatesSection } from './SupportBundleSection'
 
 declare const __METIS_FEEDBACK_EMAIL__: string
 
-export const METIS_FEEDBACK_EMAIL = typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__.trim() : ''
+/** Blank defaults to canonical Mantu support recipients; malformed non-empty input yields no address. */
+export function feedbackAddress(raw: unknown): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  if (!trimmed) return DEFAULT_FEEDBACK_EMAIL_CSV
+  if (typeof raw === 'string' && /[\r\n]/.test(raw)) return ''
+  return parseFeedbackRecipients(trimmed).join(',')
+}
+
+export const METIS_FEEDBACK_EMAIL = feedbackAddress(
+  typeof __METIS_FEEDBACK_EMAIL__ === 'string' ? __METIS_FEEDBACK_EMAIL__ : ''
+)
+
+export const FEEDBACK_ADDRESS_STATUS = 'No feedback address in this build.'
+
+const FOOTER_LINK_CLASS = 'no-drag focus-ring transition-colors hover:text-[color:var(--cl-foreground)]'
+
+/** Support mailto when this build has an address, otherwise one status. Not a form. */
+export function AboutFooterLinks({ address }: { address: string }): JSX.Element {
+  const email = feedbackAddress(address)
+  if (!email) {
+    return (
+      <>
+        <span aria-hidden>·</span>
+        <span role="status">{FEEDBACK_ADDRESS_STATUS}</span>
+      </>
+    )
+  }
+  return (
+    <>
+      <span aria-hidden>·</span>
+      <a href={`mailto:${email}`} className={FOOTER_LINK_CLASS}>
+        Support
+      </a>
+    </>
+  )
+}
+
+/**
+ * Why the app is named Métis. Shared facts match the onboarding name definition.
+ * The Hesiod sentence and the quiet-adviser close are the About text only.
+ */
+export const WHY_METIS_COPY =
+  'In Greek mythology, Métis is the Titaness of wisdom and deep counsel, ' +
+  'an Oceanid, daughter of Oceanus and Tethys. ' +
+  'Her name means "wise counsel" or "cunning intelligence": ' +
+  'the practical kind of wisdom that finds the right move in the moment. ' +
+  "She was Zeus's first wife and the mother of Athena. " +
+  "In Hesiod's telling, Zeus swallowed her, " +
+  'and from then on she counselled him from within. ' +
+  'That is the idea behind this app: ' +
+  'a quiet adviser at your side in every meeting, ' +
+  'listening with you, remembering what matters, and ' +
+  'bringing the right context and words when you need them.'
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
 export function AboutTab(): JSX.Element {
+  const [reportKind, setReportKind] = useReporterOpen()
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">
@@ -20,15 +75,25 @@ export function AboutTab(): JSX.Element {
                     every build (including ones that can't auto-install) can still discover a release. */}
       <UpdatesSection />
       <DiagnosticsSection />
+      <div className="flex flex-col items-stretch gap-3 text-left">
+        <button
+          type="button"
+          onClick={() => setReportKind('bug')}
+          className="no-drag focus-ring self-center rounded-[10px] px-3 py-2 text-[13px] font-medium"
+        >
+          Report a problem or suggest a feature
+        </button>
+        {reportKind ? <ReporterForm initialKind={reportKind} onCancel={() => setReportKind(null)} /> : null}
+      </div>
       <Section title="Why “Métis”" icon={Sparkles}>
-        <div className="flex flex-col items-center gap-2 pb-1 text-center">
+        <div className="mx-auto flex max-w-[460px] flex-col items-center gap-3 px-2 py-1 text-center">
           <MetisMark size={76} />
-          <p className="text-[12px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
-            Métis is the Greek goddess of cunning, wisdom, and prudence, Zeus&apos;s first counselor and the mother of
-            Athena. She&apos;s a fascinating figure because she stands for a very particular kind of intelligence: not
-            just &ldquo;being intelligent,&rdquo; but knowing how to see what&apos;s coming, adapt, maneuver, and choose
-            exactly the right moment. That&apos;s the job of this app. It listens with you, reads the room, and puts the
-            right words within reach at the moment you need them.
+          <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[color:var(--cl-primary)]">
+            Μῆτις · Greek Mythology
+          </span>
+          <div className="h-px w-10 bg-[var(--cl-border)]" aria-hidden="true" />
+          <p className="text-[13px] leading-relaxed text-[color:var(--cl-muted-foreground)] max-w-[460px]">
+            {WHY_METIS_COPY}
           </p>
         </div>
       </Section>
@@ -92,7 +157,7 @@ export function AboutTab(): JSX.Element {
             href="https://www.mantu.com/legal/privacy-policy"
             target="_blank"
             rel="noopener noreferrer"
-            className="transition-colors hover:text-[color:var(--cl-foreground)]"
+            className={FOOTER_LINK_CLASS}
           >
             Privacy
           </a>
@@ -101,28 +166,11 @@ export function AboutTab(): JSX.Element {
             href="https://www.mantu.com/legal/data-handling"
             target="_blank"
             rel="noopener noreferrer"
-            className="transition-colors hover:text-[color:var(--cl-foreground)]"
+            className={FOOTER_LINK_CLASS}
           >
             Data handling
           </a>
-          {METIS_FEEDBACK_EMAIL ? (
-            <>
-              <span aria-hidden>·</span>
-              <a
-                href={`mailto:${METIS_FEEDBACK_EMAIL}`}
-                className="transition-colors hover:text-[color:var(--cl-foreground)]"
-              >
-                Support
-              </a>
-              <span aria-hidden>·</span>
-              <a
-                href={`mailto:${METIS_FEEDBACK_EMAIL}?subject=M%C3%A9tis%20feedback`}
-                className="transition-colors hover:text-[color:var(--cl-foreground)]"
-              >
-                Send feedback
-              </a>
-            </>
-          ) : null}
+          <AboutFooterLinks address={METIS_FEEDBACK_EMAIL} />
         </div>
         <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">Built at Mantu</div>
       </div>

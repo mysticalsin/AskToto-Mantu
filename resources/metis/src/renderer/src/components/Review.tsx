@@ -1,13 +1,12 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
   Copy,
   Check,
   ListTree,
   FolderOpen,
   RotateCcw,
-  Save,
   Play,
-  Download,
   Clock,
   Mail,
   Send,
@@ -27,26 +26,27 @@ import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
-import { talkStats } from '@shared/talkstats'
 import { Markdown } from './Markdown'
 import { Chip, TextButton, Spinner } from './ui'
 import { FollowupFooter } from './FollowupFooter'
 import { AgentStatus, InlineOrb } from './AgentStatus'
-import { RecapPdfExportButton } from '../features/export/RecapPdfExportButton'
 import { ReviewEntityStrip } from './ReviewEntityStrip'
 import { useFlash } from '../lib/useFlash'
-import { accelLabel } from '../lib/keys'
 import { OutlookDraftLifecycle, outlookDraftIntent } from './outlook-draft-lifecycle'
 import {
   clock,
   speakerDisplay,
   formatDuration,
-  formatDurationMin,
+  meetingLengthLabel,
   groupByDate,
   friendlyDate,
   meetingTime
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
+import { useCarefulPass } from './review/useCarefulPass'
+import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './review/empty-meeting'
+import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
+import { TalkShareChip } from './review/TalkShareChip'
 import {
   crmPushDone,
   crmPushKey,
@@ -62,10 +62,12 @@ import {
   type NextStepPhase
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
-import { ReviewClickupSection } from './review/ReviewClickupSection'
+import { isReadOnlyMcpKind } from '@shared/brain-connectors'
+import { pipedreamAppDisplayName, prioritizePipedreamTools } from '@shared/pipedream-apps'
+import { ReviewCoachMount, type ReviewCoachInput } from './review/ReviewCoachMount'
 import { ReviewDebrief } from './review/ReviewDebrief'
-import { useClickupPush } from './review/useClickupPush'
 import { useConfirm } from '../ui/confirm-context'
+import { modeBlockSelected } from '../lib/mode-summary-gate'
 export {
   crmPushDone,
   crmPushKey,
@@ -93,18 +95,20 @@ export {
 } from './review/review-recap'
 export type { EditedRecap } from './review/review-recap'
 
+const NOTES_FIELD_CLASS = [
+  'scroll-thin no-drag focus-ring w-full resize-y rounded-xl border border-[var(--color-hair-soft)]',
+  'bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)]'
+].join(' ')
+const SECTION_LABEL = [
+  'mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide',
+  'text-[color:var(--color-ink-3)]'
+].join(' ')
+const EMPTY_NOTE = 'm-0 text-[13px] text-[color:var(--color-ink-2)]'
+
 /**
- * MQA-092 — a push that landed before the meeting had a file yet.
- *
- * The push panel needs only `recapText`, not a saved path, and a LIVE meeting's `savedPath` stays null
- * until autosave lands — which can be deferred behind up to 5 retries with backoff. A push in that
- * window has nothing to stamp the marker onto, so without this it is remembered for the session and
- * forgotten at quit: the one case where the durable half would silently not apply.
- *
- * One slot, because only the live meeting can have a null savedPath and there is only ever one of those.
- * The flush below is guarded on the fingerprint matching the CURRENT payload, which makes writing it to
- * the wrong file impossible by construction: navigate to a different meeting and its payload hashes
- * differently, so nothing is written.
+ * MQA-092 — a push that landed before the meeting had a file yet. A LIVE meeting's `savedPath` stays null until
+ * autosave lands (up to 5 retries), so a push in that window has nothing to stamp the marker onto. One slot suffices:
+ * only the live meeting can have a null savedPath. The flush is guarded on the fingerprint matching the CURRENT payload.
  */
 let pendingCrmMarker: string | null = null
 
@@ -112,7 +116,7 @@ export const Review = memo(function Review({
   mode = 'general',
   recap,
   recapStatus,
-  lines,
+  lines: liveLines,
   savedPath,
   saveError,
   saveAttempts,
@@ -125,7 +129,7 @@ export const Review = memo(function Review({
   recovered,
   confidential,
   crmPushedKey,
-  clickupPushedKey,
+  clickupPushedKey: _clickupPushedKey,
   nextStepsPushedKeys,
   recapEdited,
   summaryOnly,
@@ -148,7 +152,8 @@ export const Review = memo(function Review({
   onDirtyChange,
   recapUnavailable,
   finishingTranscript,
-  coldCall
+  coldCall,
+  coach
 }: {
   /** Built-in or custom mode: picks the recap section layout (sales vs recruiting vs meeting, etc.). */
   mode?: string
@@ -186,8 +191,7 @@ export const Review = memo(function Review({
   followupDraft?: AnswerState | null
   onOpenFolder: () => void
   onSave?: () => void
-  /** Discard this meeting instead of keeping it — deletes the saved file (main pops a native confirm)
-   *  then leaves the review. Sits next to Save so "keep" vs "throw away" is one clear choice. */
+  /** Discard this meeting: deletes the saved file (main confirms; an empty meeting confirms here), then leaves. */
   onDiscard?: () => void
   onDone?: () => void
   onResume?: () => void
@@ -201,8 +205,8 @@ export const Review = memo(function Review({
   /** Retroactively generate a recap for a past meeting that was saved/imported without one. Only
    *  rendered as a button when isPastMeeting && the recap is empty. */
   onGenerateRecap?: () => void
-  /** Named MCP push connections (Settings → Mantu Intelligence) — BidStack (kind 'bidstack') gates
-   *  "Push to CRM"; ClickUp gates "Push to ClickUp"; other connected kinds (Plane) gate "Book next steps". */
+  /** Named MCP connections. Polo (kind bidstack) gates Push to CRM. Another writable
+   *  connection gates Book next steps. Read-only connections are not push targets. */
   mcpConnections?: McpConnection[]
   /** Opens a "Recent meetings" row as a read-only past-meeting Review (same handler History uses). */
   onOpenPastMeeting?: (file: string) => void
@@ -217,33 +221,30 @@ export const Review = memo(function Review({
   /** Mirrors recapDirty (below) up to the owner (App) so its global Escape handler can gate on the same
    *  unsaved-edit check this component's own in-panel exits already run. Called with `false` on unmount. */
   onDirtyChange?: (dirty: boolean, save?: () => Promise<boolean>) => void
-  /** Live session only: the recap was deliberately skipped (no AI provider configured) instead of being
-   *  fired and left to fail with a red error. Shown in place of the "writing detailed notes…" spinner,
-   *  which would otherwise spin forever since no recap request was ever sent. */
+  /** Live session only: the recap was deliberately skipped (no AI provider configured) instead of failing with a
+   *  red error. Shown in place of the "writing detailed notes…" spinner, which would otherwise spin forever. */
   recapUnavailable?: { message: string; onOpenSettings?: () => void }
-  /** Live stop is still draining the last ASR windows — show "Finishing transcript…" instead of
-   *  pretending the LLM is already writing notes. */
+  /** Live stop is still draining the last ASR windows: show "Finishing transcript…", not "writing notes". */
   finishingTranscript?: boolean
-  /** Cold Calling Mode only (live session, see App.tsx maybeFireRecap): end-of-call coaching, fired
-   *  automatically alongside the recap, plus the manual "Book meetings" action drafted from it. Session-
-   *  only — not persisted, so a reopened past cold call never carries this. */
+  /** Cold-call coaching when this meeting ran in cold-call mode. Session-only: a reopened meeting has none. */
   coldCall?: {
     coaching: AnswerState | null
-    onRetryCoaching?: () => void
+    onRetryCoaching?: () => void | Promise<unknown>
     booking: AnswerState | null
     onBookMeetings: () => void
   }
+  /** Live Coach scorecard: whether it may show, and the coach's notes for a call just recorded (null when reopened). */
+  coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
+  const { note: carefulNote, lines } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
   const [exportError, setExportError] = useState<string | null>(null)
   const [transcriptOpen, setTranscriptOpen] = useState(!!showTranscript)
   useEffect(() => setTranscriptOpen(!!showTranscript), [showTranscript])
-  // Task MI-5 — confidential flag: excludes this meeting from every published wiki surface. Local state
-  // seeded from the `confidential` prop (the meeting's actual saved value for a reopened past meeting;
-  // false for a just-ended live one) and updated optimistically on toggle.
+  // Task MI-5 — confidential flag (excludes the meeting from published wiki surfaces), seeded from the `confidential` prop.
   const [confidentialFlag, setConfidentialFlag] = useState(!!confidential)
   const [confidentialBusy, setConfidentialBusy] = useState(false)
   // Q07 (D4-1): why the last change did not fully take, and the value a retry should aim for.
@@ -261,8 +262,7 @@ export const Review = memo(function Review({
     try {
       const r = await window.toto.recallSetConfidential(file, next)
       if (!r.ok) {
-        // `flagSaved`: the frontmatter write is durable and only the republish failed, so the toggle keeps the
-        // value the file really has and the reason says what is still wrong. Anything else did not save.
+        // `flagSaved`: the write is durable and only the republish failed, so the toggle keeps the file's real value.
         if (!r.flagSaved) setConfidentialFlag(!next)
         setConfidentialError({ message: r.error || "Couldn't change the confidential flag. Try again.", target: next })
       }
@@ -317,11 +317,18 @@ export const Review = memo(function Review({
     savedPathRef.current = savedPath
   }, [savedPath])
   const recapText = displayedRecapText(editedRecap, recap?.text)
+  const hasSummary = recapText.trim().length > 0
+  const noSpeech = !emptyMeeting.canGenerate(lines)
+  const coldCallShowsEmpty =
+    modeBlockSelected(mode, 'cold-call') && !!coldCall &&
+    noSpeech &&
+    !coldCall.coaching?.text?.trim() &&
+    !coldCall.coaching?.error &&
+    !coldCall.coaching?.streaming
+  const announcement = useRecapAnnouncement(!!recap?.streaming, recapText, !!recap?.error)
 
-  // True while the recap edit panel is open AND the draft actually differs from the saved/displayed
-  // text — i.e. there is something a navigation would silently throw away. Gated on editingRecap (not
-  // just a draft/text mismatch) because recapDraft is left holding its last value after Cancel/Save, so
-  // comparing the two alone would still read "dirty" once editingRecap is already false.
+  // True while the recap edit panel is open AND the draft differs from the displayed text, so a navigation
+  // would silently throw edits away. Gated on editingRecap: recapDraft keeps its value after Cancel/Save.
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
@@ -425,6 +432,7 @@ export const Review = memo(function Review({
     return true
   }
 
+  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
@@ -540,6 +548,7 @@ export const Review = memo(function Review({
 
   const [mailError, setMailError] = useState<string | null>(null)
   const [outlook, setOutlook] = useState<{ signedIn: boolean; canDraft: boolean } | null>(null)
+  const [outlookNeedsSignIn, setOutlookNeedsSignIn] = useState(false)
   const recordedEmailIds = useRef(new Set<string>())
 
   // "Push to CRM" — manual, review-first: shows the exact payload before it ever leaves the app, then
@@ -549,6 +558,7 @@ export const Review = memo(function Review({
   const bidstackConn = mcpConnections?.find((c) => c.id === 'bidstack')
   const bidstackConnected = bidstackConn?.connected ?? false
   const bidstackTools = bidstackConn?.tools ?? []
+  const crmText = crmCopy(bidstackConn?.label.trim() || 'CRM')
   const [pushOpen, setPushOpen] = useState(false)
   const [pushTool, setPushTool] = useState('')
   const [pushState, setPushState] = useState<{ phase: CrmPushPhase; error: string | null }>({
@@ -557,7 +567,7 @@ export const Review = memo(function Review({
   })
   // A different meeting loaded into this reused Review instance → drop any in-progress/finished CRM push
   // state, mirroring the recap-edit reset above. Without this, navigating from a pushed meeting to an
-  // unpushed one via "Recent meetings" kept showing "Pushed to Polo Pre-Sales." for the wrong meeting.
+  // unpushed one via "Recent meetings" kept showing the previous meeting's pushed line.
   useEffect(() => {
     setPushOpen(false)
     setPushTool('')
@@ -581,7 +591,7 @@ export const Review = memo(function Review({
   useEffect(() => {
     seedCrmPushed(crmPushedKey)
   }, [crmPushedKey])
-  // Q07 (D4-6): the same durable memory for ClickUp and next-step tasks.
+  // The same durable memory for next-step tasks.
   useEffect(() => {
     seedNextStepsPushed(nextStepsPushedKeys)
   }, [nextStepsPushedKeys])
@@ -636,23 +646,14 @@ export const Review = memo(function Review({
       setPushState({ phase: 'error', error: r.error || 'Push failed.' })
     }
   }
-  // "Book next steps" — manual, review-first, same discipline as "Push to CRM": nothing sends until the
-  // user reviews the exact per-item payload and clicks Confirm. Plane stays here. ClickUp recap push is
-  // the dedicated "Push to ClickUp" panel (create-task, named list) — next steps still allow per-item
-  // tasks into that same list.
+  // Book next steps stays manual. Read-only Brain connections are not push targets.
   const taskConnections = useMemo(
-    () => (mcpConnections ?? []).filter((c) => c.kind !== 'bidstack' && c.connected),
+    () =>
+      (mcpConnections ?? []).filter(
+        (c) => c.kind !== 'bidstack' && !isReadOnlyMcpKind(c.kind) && c.connected
+      ),
     [mcpConnections]
   )
-  const clickupConn = mcpConnections?.find((c) => c.kind === 'clickup' && c.connected)
-  const clickup = useClickupPush({
-    clickupConn,
-    savedPath,
-    confidentialFlag,
-    payload: crmPayload,
-    clickupPushedKey
-  })
-  const { destName: clickupDestName, resolving: clickupResolving, ensureDest: ensureClickupDest } = clickup
   const [nextStepsOpen, setNextStepsOpen] = useState(false)
   const [nextStepsData, setNextStepsData] = useState<RecapExport['actionItems'] | null>(null)
   const [nextStepsLoading, setNextStepsLoading] = useState(false)
@@ -704,7 +705,6 @@ export const Review = memo(function Review({
 
   const openNextSteps = async (): Promise<void> => {
     setNextStepsOpen(true)
-    void ensureClickupDest()
     // Lazy-fetch, and re-fetch when the recap has changed since the cache was built — mirrors the CRM
     // panel's cost discipline without letting it serve items that no longer match what the user sees.
     if (nextStepsLoading || (nextStepsData && nextStepsSource === recapText)) return
@@ -736,7 +736,7 @@ export const Review = memo(function Review({
   const nextStepArgs = (item: RecapExport['actionItems'][number], i: number, connId: string): NextStepArgs => {
     const title = (itemTitle[i] ?? item.text).trim().slice(0, 300) || item.text.slice(0, 300)
     const description = nextStepDescription(item)
-    const target = connId === 'clickup' ? '' : (connTarget[connId] || '').trim()
+    const target = (connTarget[connId] || '').trim()
     return target ? { title, description, project_id: target } : { title, description }
   }
 
@@ -760,10 +760,15 @@ export const Review = memo(function Review({
     }
   }
 
+  const pushToolOptionsFor = (conn: McpConnection): Array<{ name: string; label: string }> =>
+    conn.kind === 'pipedream'
+      ? prioritizePipedreamTools(conn.tools, conn.pipedreamApps ?? [])
+      : conn.tools.map((name) => ({ name, label: name }))
+
   const runNextStepPushes = async (): Promise<void> => {
     if (!nextStepsData) return
     if (confidentialFlag) {
-      // Same gate as sendToCrm — never enqueue Plane/ClickUp tasks for a confidential meeting.
+      // Same gate as sendToCrm: never enqueue tasks for a confidential meeting.
       setNextStepsFetchError('This meeting is marked confidential. Task push is blocked.')
       return
     }
@@ -771,7 +776,7 @@ export const Review = memo(function Review({
     const conns = taskConnections.filter((c) => connChecked[c.id] ?? true)
     for (const { item, i } of items) {
       for (const conn of conns) {
-        const tool = conn.kind === 'clickup' ? 'clickup_create_task' : connTool[conn.id] || conn.tools[0]
+        const tool = connTool[conn.id] || pushToolOptionsFor(conn)[0]?.name
         if (!tool) continue
         const args = nextStepArgs(item, i, conn.id)
         const key = `${i}:${conn.id}`
@@ -833,8 +838,16 @@ export const Review = memo(function Review({
   useEffect(() => {
     let alive = true
     void window.toto
-      .outlookWriteStatus()
-      .then((s) => {
+      .getSettings()
+      .then(async (settings) => {
+        if (!alive) return
+        if (settings.microsoftAuth === 'skipped') {
+          setOutlookNeedsSignIn(true)
+          setOutlook({ signedIn: false, canDraft: false })
+          return
+        }
+        setOutlookNeedsSignIn(false)
+        const s = await window.toto.outlookWriteStatus()
         if (alive) setOutlook({ signedIn: s.signedIn, canDraft: s.canDraft })
       })
       .catch(() => {})
@@ -892,71 +905,13 @@ export const Review = memo(function Review({
           <div className="mt-0.5 text-[12px] text-[color:var(--color-ink-3)]">{meetingMeta.date}</div>
         </div>
       )}
-      <div className="flex items-center justify-between gap-2 text-[11px] text-[color:var(--color-ink-2)]">
-        <div className="flex items-center gap-2">
-          {durationSec > 0 && (
-            <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
-          )}
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
-          {/* Talk ratio — word share over real speech lines. Amber past 70%: in a client meeting,
-              the one selling should not be the one talking. Details on hover. */}
-          {(() => {
-            const s = talkStats(lines.filter((l) => !isNonSpeechLine(l.text)))
-            if (s.youShare === null) return null
-            const pct = Math.round(s.youShare * 100)
-            return (
-              <span
-                className="rounded-full bg-white/[0.06] px-2 py-0.5"
-                title={`${s.youWords} of ${s.youWords + s.themWords} words · longest monologue ${formatDuration(s.longestMonologueSec)} · they asked ${s.themQuestions} question${s.themQuestions === 1 ? '' : 's'}`}
-                style={pct >= 70 ? { color: 'var(--color-warn)' } : undefined}
-              >
-                You spoke {pct}%
-              </span>
-            )
-          })()}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {onResume && (
-            <span data-metis-meeting-start>
-              <Chip
-                icon={Play}
-                onClick={() => {
-                  void (async () => {
-                    if (await guardRecapEditNavigation()) onResume()
-                  })()
-                }}
-                variant="accent"
-              >
-                Resume session
-              </Chip>
-            </span>
-          )}
-          {onSave && (
-            // A missing recap must not block saving captured speech: keyless, cancelled-before-token and
-            // hollow-summary sessions still have an ASR transcript worth keeping.
-            <TextButton icon={Save} onClick={onSave} disabled={lines.length === 0 || !!savedPath || !!recap?.streaming}>
-              Save
-            </TextButton>
-          )}
-          {onDiscard && (
-            <TextButton icon={Trash2} onClick={onDiscard} title="Discard this meeting without keeping it">
-              Disregard
-            </TextButton>
-          )}
-          {onDone && (
-            <Chip
-              icon={isPastMeeting ? ArrowLeft : RotateCcw}
-              onClick={() => {
-                void (async () => {
-                  if (await guardRecapEditNavigation()) onDone()
-                })()
-              }}
-              variant="accent"
-            >
-              {isPastMeeting ? 'Back to history' : 'New meeting'}
-            </Chip>
-          )}
-        </div>
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[color:var(--color-ink-2)]">
+        {durationSec > 0 && (
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
+        )}
+        <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
+        <TalkShareChip lines={lines.filter((l) => !isNonSpeechLine(l.text))} />
+        {carefulNote && <span className="text-[color:var(--color-ink-3)]">{carefulNote}</span>}
       </div>
 
       {saveError && !savedPath && (
@@ -1040,91 +995,15 @@ export const Review = memo(function Review({
           layout for anyone else; dismissible; blocks no other Review interaction. */}
       <ReviewEntityStrip file={savedPath} />
 
-      {/* 90-SECOND DEBRIEF: live reviews only, and never for a summary-only meeting (it keeps no transcript to
-          attach it to). */}
+      {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
-
-      <section ref={summaryRef} tabIndex={-1} aria-live="polite" aria-atomic="false">
-        <div className="mb-1.5 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            <ListTree size={12} /> Summary
-          </div>
-          {editingRecap ? (
-            // Edit mode toolbar: Save / Cancel. Replaces Copy/Export, which don't apply mid-edit.
-            <div className="flex items-center gap-1">
-              <Chip onClick={() => void saveRecap()} variant="accent" disabled={recapSaving}>
-                {recapSaving ? <InlineOrb kind="writing" /> : <Check size={13} />}
-                {recapSaving ? 'Saving' : 'Save'}
-              </Chip>
-              <TextButton onClick={cancelEditRecap} disabled={recapSaving}>
-                <X size={11} /> Cancel
-              </TextButton>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1">
-              {/* Retroactive recap generation — a past meeting saved/imported without one (a keyless
-                  import, or one from before this button existed). Hidden once there's a recap OR an error
-                  showing (the error view below already has its own Retry). Disabled mid-stream so a second
-                  click can't self-cancel the in-flight generation. */}
-              {isPastMeeting && !recapText && !recap?.error && onGenerateRecap && (
-                <Chip onClick={onGenerateRecap} variant="accent" disabled={recap?.streaming}>
-                  {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
-                  {recap?.streaming ? null : 'Generate recap'}
-                </Chip>
-              )}
-              {/* Edit — past meetings only (a live session's recap is still owned by the ask state, and may
-                  be streaming/retryable). Available even when the recap is empty, so a meeting saved without
-                  one can still be annotated. */}
-              {isPastMeeting && !recap?.error && (
-                <TextButton onClick={startEditRecap} title="Edit these notes">
-                  <Pencil size={11} /> Edit
-                </TextButton>
-              )}
-              {recapText && !recap?.error && (
-                <>
-                  {/* Accent-filled so the primary "copy the recap" action is unmissable on the review screen. */}
-                  <Chip onClick={copyNotes} variant="accent">
-                    {notesCopied ? <Check size={13} className="text-white" /> : <Copy size={13} />}
-                    {notesCopied ? 'Copied' : 'Copy Summary'}
-                  </Chip>
-                  {/* Regenerate — re-run the recap from the same transcript when the generated summary is wrong
-                      or thin. Same handler as the error-state Retry (onRetryRecap): a live meeting re-runs its
-                      recap, a past meeting regenerates + overwrites the saved one. Focus the section first
-                      because this button unmounts the instant regeneration clears recapText (mirrors Retry). */}
-                  {onRetryRecap && (
-                    <TextButton
-                      onClick={async () => {
-                        // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.
-                        if (recapEdited || editedRecap !== null) {
-                          if (!(await askToConfirm(REPLACE_EDITED_NOTES_CONFIRMATION))) return
-                        }
-                        summaryRef.current?.focus()
-                        onRetryRecap?.()
-                      }}
-                      disabled={recap?.streaming}
-                      title="Regenerate this summary from the transcript"
-                    >
-                      {recap?.streaming ? <InlineOrb kind="writing" /> : <RotateCcw size={11} />}
-                      {recap?.streaming
-                        ? 'Regenerating'
-                        : recapStatus === 'incomplete'
-                          ? 'Retry summary'
-                          : 'Regenerate'}
-                    </TextButton>
-                  )}
-                  <TextButton
-                    onClick={exportJson}
-                    title="Copy structured JSON (decisions + action items) for Jira/Asana/Notion"
-                  >
-                    {jsonCopied ? <Check size={11} className="text-[var(--color-success)]" /> : <Download size={11} />}
-                    {jsonCopied ? 'Copied' : 'Export JSON'}
-                  </TextButton>
-                  <RecapPdfExportButton markdown={recapText} title={meetingMeta?.title} />
-                </>
-              )}
-            </div>
-          )}
+      <section ref={summaryRef} tabIndex={-1} data-review-summary="">
+        <div className={SECTION_LABEL}>
+          <ListTree size={12} /> Summary
         </div>
+        {announcement ? (
+          <p className="sr-only" role="status" aria-live="polite" data-recap-announcement="">{announcement}</p>
+        ) : null}
         {exportError && <div className="mb-1.5 text-[11px] text-[var(--color-danger)]">{exportError}</div>}
         {recapStatus === 'incomplete' && (
           <div className="mb-2 rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2 text-[12px] text-[color:var(--color-ink-2)]">
@@ -1154,13 +1033,19 @@ export const Review = memo(function Review({
               maxLength={20000}
               spellCheck={false}
               aria-label="Edit meeting notes"
-              className="scroll-thin no-drag w-full resize-y rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)] focus:outline-none"
+              className={NOTES_FIELD_CLASS}
             />
             {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
-            <div className="text-[11px] text-[color:var(--color-ink-3)]">
-              Markdown supported. Changes are saved to this meeting. {accelLabel('CommandOrControl+Return')} to save,
-              Esc to cancel.
-            </div>
+          </div>
+        ) : recapUnavailable ? (
+          // No AI provider is connected. This state comes before a generic start failure.
+          <div className="flex flex-col gap-2">
+            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
+            {recapUnavailable.onOpenSettings && (
+              <div className="flex items-center gap-1.5">
+                <TextButton onClick={recapUnavailable.onOpenSettings}>Connect</TextButton>
+              </div>
+            )}
           </div>
         ) : recap?.error ? (
           <div className="flex flex-col gap-2">
@@ -1171,7 +1056,7 @@ export const Review = memo(function Review({
                 <RecapBody text={recapText} mode={mode} />
               </div>
             )}
-            <div className="text-[13px] text-[var(--color-danger)]">{recap.error}</div>
+            <div className="text-[13px] text-[var(--color-danger)]" role="alert">{recap.error}</div>
             {/* Scoped retry — replays just the recap request. Previously the only recovery was
                 "New meeting", which throws away the whole saved transcript. */}
             {onRetryRecap && (
@@ -1188,7 +1073,7 @@ export const Review = memo(function Review({
               </div>
             )}
           </div>
-        ) : recapText ? (
+        ) : hasSummary ? (
           <RecapBody text={recapText} mode={mode} />
         ) : recap?.streaming ? (
           // A past meeting's retroactive "Generate recap" (or a just-finished import) is in flight —
@@ -1196,7 +1081,7 @@ export const Review = memo(function Review({
           <AgentStatus kind="writing" size="hero" />
         ) : recapStatus === 'incomplete' ? (
           <div className="flex flex-col gap-2">
-            <div className="text-[13px] text-[color:var(--color-ink-2)]">No summary text was generated.</div>
+            <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
                 <TextButton icon={RotateCcw} onClick={onRetryRecap}>
@@ -1208,23 +1093,13 @@ export const Review = memo(function Review({
         ) : isPastMeeting ? (
           // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating
           // right now. Not a spinner — the work is long over; offer to add notes instead.
-          <div className="text-[13px] text-[color:var(--color-ink-2)]">
-            No notes saved for this meeting. Select Edit to add some.
-          </div>
-        ) : !recap && lines.length === 0 ? (
-          <div className="text-[13px] text-[color:var(--color-ink-2)]">No speech was captured this session.</div>
-        ) : recapUnavailable ? (
-          // No AI provider configured — the recap was never requested (see App.tsx maybeFireRecap), so
-          // without this branch a transcript with no recap would fall through to the spinner below and
-          // spin forever. Neutral, not an error: transcription/recording still worked.
-          <div className="flex flex-col gap-2">
-            <div className="text-[13px] text-[color:var(--color-ink-2)]">{recapUnavailable.message}</div>
-            {recapUnavailable.onOpenSettings && (
-              <div className="flex items-center gap-1.5">
-                <TextButton onClick={recapUnavailable.onOpenSettings}>Open Settings</TextButton>
-              </div>
-            )}
-          </div>
+          <p className={EMPTY_NOTE} data-review-empty="">No notes saved for this meeting. Select Edit to add some.</p>
+        ) : !recap && noSpeech ? (
+          coldCallShowsEmpty ? null : (
+            <p className={EMPTY_NOTE} data-review-empty="">{NOTHING_TO_SAVE_OR_GENERATE}</p>
+          )
+        ) : recap && !hasSummary ? (
+          <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
         ) : finishingTranscript ? (
           <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
             <Spinner size={13} /> finishing transcript…
@@ -1234,13 +1109,128 @@ export const Review = memo(function Review({
         )}
       </section>
 
-      {coldCall && !editingRecap && (
+      <ReviewActionRow
+        menu={
+          editingRecap ? undefined : (
+            <ReviewExportMenu
+              canExport={hasSummary} jsonCopied={jsonCopied} onExportJson={exportJson}
+              pdfMarkdown={recapText} pdfTitle={meetingMeta?.title}
+              onEmail={hasSummary && onGenerateFollowup ? onGenerateFollowup : undefined}
+            />
+          )
+        }
+      >
+        {onSave && (
+          // A missing recap must not block saving captured speech (keyless or cancelled sessions keep their ASR).
+          <emptyMeeting.SaveButton
+            onSave={onSave}
+            lines={lines.length}
+            savedPath={savedPath}
+            streaming={!!recap?.streaming}
+          />
+        )}
+        {onDiscard && (
+          <TextButton icon={Trash2} onClick={disregard} title="Discard this meeting without keeping it">
+            Disregard
+          </TextButton>
+        )}
+        {onResume && (
+          <span data-metis-meeting-start>
+            <Chip
+              icon={Play}
+              onClick={() => {
+                void (async () => {
+                  if (await guardRecapEditNavigation()) onResume()
+                })()
+              }}
+              variant="accent"
+            >
+              Resume session
+            </Chip>
+          </span>
+        )}
+        {onDone && (
+          <Chip
+            icon={isPastMeeting ? ArrowLeft : RotateCcw}
+            onClick={() => {
+              void (async () => {
+                if (await guardRecapEditNavigation()) onDone()
+              })()
+            }}
+            variant="accent"
+          >
+            {isPastMeeting ? 'Back to history' : 'New meeting'}
+          </Chip>
+        )}
+        {editingRecap ? (
+          <>
+            <Chip onClick={() => void saveRecap()} variant="accent" disabled={recapSaving}>
+              {recapSaving ? <InlineOrb kind="writing" /> : <Check size={13} />}
+              {recapSaving ? 'Saving' : 'Save'}
+            </Chip>
+            <TextButton onClick={cancelEditRecap} disabled={recapSaving}>
+              <X size={11} /> Cancel
+            </TextButton>
+          </>
+        ) : (
+          <>
+            {isPastMeeting && !hasSummary && !recap?.error && onGenerateRecap && (
+              <Chip onClick={onGenerateRecap} variant="accent" disabled={recap?.streaming}>
+                {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
+                {recap?.streaming ? null : 'Generate recap'}
+              </Chip>
+            )}
+            {isPastMeeting && !recap?.error && (
+              <TextButton onClick={startEditRecap} title="Edit these notes">
+                <Pencil size={11} /> Edit
+              </TextButton>
+            )}
+            {hasSummary && !recap?.error && (
+              <Chip onClick={copyNotes} variant="accent">
+                {notesCopied ? <Check size={13} className="text-white" /> : <Copy size={13} />}
+                {notesCopied ? 'Copied' : 'Copy Summary'}
+              </Chip>
+            )}
+            {hasSummary && !recap?.error && onRetryRecap && (
+              <TextButton
+                onClick={async () => {
+                  // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.
+                  if (recapEdited || editedRecap !== null) {
+                    if (!(await askToConfirm(REPLACE_EDITED_NOTES_CONFIRMATION))) return
+                  }
+                  summaryRef.current?.focus()
+                  onRetryRecap?.()
+                }}
+                disabled={recap?.streaming}
+                title="Regenerate this summary from the transcript"
+              >
+                {recap?.streaming ? <InlineOrb kind="writing" /> : <RotateCcw size={11} />}
+                {recap?.streaming
+                  ? 'Regenerating'
+                  : recapStatus === 'incomplete'
+                    ? 'Retry summary'
+                    : 'Regenerate'}
+              </TextButton>
+            )}
+          </>
+        )}
+      </ReviewActionRow>
+      <ReviewCoachMount
+        lines={lines}
+        startedAt={startedAt ?? 0}
+        savedPath={savedPath}
+        meetingTitle={meetingMeta?.title ?? null}
+        coach={coach}
+        onOpenTranscript={() => setTranscriptOpen(true)}
+      />
+
+      {modeBlockSelected(mode, 'cold-call') && coldCall && !editingRecap && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
               <PhoneCall size={12} /> Cold call coaching
             </div>
-            {coldCall.coaching?.error && coldCall.onRetryCoaching && (
+            {coldCall.coaching?.error && coldCall.onRetryCoaching && emptyMeeting.canGenerate(lines) && (
               <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
                 Retry
               </TextButton>
@@ -1286,47 +1276,38 @@ export const Review = memo(function Review({
           ) : coldCall.coaching?.streaming ? (
             <AgentStatus kind="writing" size="hero" />
           ) : (
-            // coaching === null means it was never STARTED (the call ended with nothing transcribed, so
-            // generateColdCallCoaching returned early). Showing the spinner here — as this branch used to —
-            // left a call that produced no audio spinning forever, with no error and no Retry, because
-            // Retry only renders on an error. Offer the action instead of pretending work is in flight.
-            <div className="flex items-center justify-between gap-2 py-1">
-              <span className="text-[13px] text-[color:var(--color-ink-3)]">
-                No coaching notes yet. Nothing was transcribed from this call.
-              </span>
-              {coldCall.onRetryCoaching && (
-                <TextButton icon={RotateCcw} onClick={coldCall.onRetryCoaching}>
-                  Generate
-                </TextButton>
-              )}
-            </div>
+            // coaching === null means it was never STARTED. A spinner here used to spin forever when
+            // nothing was transcribed, because Retry only rendered on an error.
+            // No coaching notes yet. onRetryCoaching offers Generate only when this listen has speech,
+            // then pending at once and an error if that handler throws or rejects.
+            // A click must change this section immediately. Empty speech has no Generate button.
+            // Pending clears when coaching updates, or when the handler throws or rejects.
+            // Paths and other private text never appear in that error.
+            <emptyMeeting.ColdCall
+              canGenerate={emptyMeeting.canGenerate(lines)}
+              onRetryCoaching={coldCall.onRetryCoaching}
+              coaching={coldCall.coaching}
+            />
           )}
         </section>
       )}
 
-      {onGenerateFollowup && recapText && !editingRecap && (
+      {onGenerateFollowup && hasSummary && !editingRecap && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
               <Mail size={12} /> Follow-up
             </div>
-            {!followupDraft && (
-              <div className="flex items-center gap-2">
-                {winsToggle && (
-                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[color:var(--color-ink-2)]">
-                    <input
-                      type="checkbox"
-                      checked={winsToggle.on}
-                      onChange={(e) => winsToggle.onToggle(e.target.checked)}
-                      className="no-drag size-3.5 cursor-pointer accent-[var(--color-accent)]"
-                    />
-                    Include our wins
-                  </label>
-                )}
-                <Chip onClick={onGenerateFollowup} variant="accent">
-                  <Mail size={13} /> Email recap
-                </Chip>
-              </div>
+            {!followupDraft && winsToggle && (
+              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[color:var(--color-ink-2)]">
+                <input
+                  type="checkbox"
+                  checked={winsToggle.on}
+                  onChange={(e) => winsToggle.onToggle(e.target.checked)}
+                  className="no-drag size-3.5 cursor-pointer accent-[var(--color-accent)]"
+                />
+                Include our wins
+              </label>
             )}
           </div>
           {followupDraft?.error ? (
@@ -1355,7 +1336,8 @@ export const Review = memo(function Review({
                   setFollowupText(next)
                 }}
                 rows={10}
-                className="scroll-thin w-full resize-y rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)] focus:outline-none"
+                aria-label="Follow-up notes"
+                className={NOTES_FIELD_CLASS}
               />
               <div className="flex items-center gap-1.5">
                 <TextButton onClick={copyFollowup}>
@@ -1365,7 +1347,9 @@ export const Review = memo(function Review({
                 <TextButton onClick={openFollowupInMail} disabled={!followupText}>
                   <Mail size={11} /> Open in Mail
                 </TextButton>
-                {outlook?.signedIn && outlook.canDraft ? (
+                {outlookNeedsSignIn ? (
+                  <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">{SIGN_IN_TO_ENABLE}</p>
+                ) : outlook?.signedIn && outlook.canDraft ? (
                   <TextButton
                     onClick={() => void createOutlookDraft()}
                     disabled={
@@ -1404,7 +1388,7 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {recapText && !recap?.error && !editingRecap && (
+      {hasSummary && !recap?.error && !editingRecap && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
@@ -1422,17 +1406,17 @@ export const Review = memo(function Review({
 
           {!bidstackConnected ? (
             <div className="text-[12px] leading-snug text-[color:var(--color-ink-3)]">
-              Connect Polo Pre-Sales in Settings → Mantu Intelligence to push this recap to your CRM.
+              {crmText.connect}
             </div>
           ) : crmPushed ? (
             <div className="flex items-center gap-1.5 text-[13px] text-[var(--color-success)]">
-              <Check size={13} /> Pushed to Polo Pre-Sales.
+              <Check size={13} /> {crmText.pushed}
             </div>
           ) : pushOpen ? (
             <div className="flex flex-col gap-2">
               {bidstackTools && bidstackTools.length > 0 ? (
                 <label className="flex flex-col gap-1 text-[11px] text-[color:var(--color-ink-3)]">
-                  Polo Pre-Sales tool
+                  {crmText.tool}
                   <select
                     value={pushTool}
                     onChange={(e) => setPushTool(e.target.value)}
@@ -1447,8 +1431,7 @@ export const Review = memo(function Review({
                 </label>
               ) : (
                 <div className="text-[11px] text-[color:var(--color-danger)]">
-                  Polo Pre-Sales has no tools in this key's scope, so there's nothing to push to. Check the key's scopes
-                  in Settings.
+                  {crmText.noTools}
                 </div>
               )}
 
@@ -1507,11 +1490,7 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {recapText && !recap?.error && !editingRecap && clickupConn && (
-        <ReviewClickupSection push={clickup} payload={crmPayload} confidentialFlag={confidentialFlag} />
-      )}
-
-      {recapText && !recap?.error && !editingRecap && taskConnections.length > 0 && (
+      {hasSummary && !recap?.error && !editingRecap && taskConnections.length > 0 && (
         <section aria-live="polite">
           <div className="mb-1.5 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
@@ -1575,7 +1554,8 @@ export const Review = memo(function Review({
                   <div className="flex flex-col gap-2">
                     {taskConnections.map((conn) => {
                       const checked = connChecked[conn.id] ?? true
-                      const tool = connTool[conn.id] || conn.tools[0] || ''
+                      const options = pushToolOptionsFor(conn)
+                      const tool = connTool[conn.id] || options[0]?.name || ''
                       return (
                         <div
                           key={conn.id}
@@ -1589,27 +1569,29 @@ export const Review = memo(function Review({
                             />
                             {conn.label}
                           </label>
+                          {conn.kind === 'pipedream' && (conn.pipedreamApps?.length ?? 0) > 0 && (
+                            <div className="flex flex-wrap gap-1 pl-6 text-[11px] text-[color:var(--color-ink-3)]">
+                              {conn.pipedreamApps?.map((slug) => (
+                                <span
+                                  key={slug}
+                                  className="rounded-full border border-[var(--color-hair-soft)] bg-white/[0.04] px-2 py-0.5 text-[color:var(--color-ink-2)]"
+                                >
+                                  {pipedreamAppDisplayName(slug)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           {checked && (
                             <div className="flex flex-col gap-1.5 pl-6">
-                              {conn.kind === 'clickup' ? (
-                                <div className="text-[11px] text-[color:var(--color-ink-2)]">
-                                  {clickupResolving
-                                    ? 'Finding the ClickUp list…'
-                                    : clickupDestName
-                                      ? `Task in ${clickupDestName}`
-                                      : 'ClickUp could not name the destination.'}
-                                </div>
-                              ) : (
-                                <>
-                                  {conn.tools.length > 0 ? (
+                              {options.length > 0 ? (
                                     <select
                                       value={tool}
                                       onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
                                       className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
                                     >
-                                      {conn.tools.map((t) => (
-                                        <option key={t} value={t}>
-                                          {t}
+                                      {options.map((opt) => (
+                                        <option key={opt.name} value={opt.name}>
+                                          {opt.label}
                                         </option>
                                       ))}
                                     </select>
@@ -1624,8 +1606,6 @@ export const Review = memo(function Review({
                                     placeholder={`${conn.label} project ID (optional)`}
                                     className="w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
                                   />
-                                </>
-                              )}
                             </div>
                           )}
                         </div>
@@ -1663,11 +1643,6 @@ export const Review = memo(function Review({
                                 ) : null}
                               </div>
                               <div className="text-[color:var(--color-ink)]">{args.title}</div>
-                              {conn.kind === 'clickup' && clickupDestName ? (
-                                <div className="mt-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-                                  Task in {clickupDestName}
-                                </div>
-                              ) : null}
                               <div className="mt-0.5 whitespace-pre-wrap text-[color:var(--color-ink-2)]">
                                 {args.description}
                               </div>
@@ -1700,7 +1675,7 @@ export const Review = memo(function Review({
       {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null} startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}
           onOpenChange={setTranscriptOpen}
@@ -1709,17 +1684,17 @@ export const Review = memo(function Review({
           onCopy={copy}
         />
       )}
-
       {/* Recent meetings list */}
       {recentMeetings.length > 0 && (
         <section className="mt-1">
           <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <Clock size={11} /> Recent meetings
           </div>
-          <div className="scroll-thin flex max-h-[220px] flex-col gap-0.5 overflow-y-auto rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
+          <div
+            className="flex flex-col gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
             {groupByDate(recentMeetings).map(([date, items]) => (
               <div key={date}>
-                <div className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
+                <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
                   {friendlyDate(date)}
                 </div>
                 {items.map((item) => (
@@ -1733,14 +1708,14 @@ export const Review = memo(function Review({
                     }}
                     className="no-drag focus-ring flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
                   >
-                    <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]">
-                      {item.title}
-                    </span>
+                    <span title={item.title}
+                      className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]">
+                      {item.title}</span>
                     <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
                       {meetingTime(item.date)}
                     </span>
-                    <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
-                      {formatDurationMin(item.durationMin)}
+                    <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+                      {meetingLengthLabel(item)}
                     </span>
                   </button>
                 ))}

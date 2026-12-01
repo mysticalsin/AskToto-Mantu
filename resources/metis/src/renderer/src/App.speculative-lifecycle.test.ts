@@ -9,8 +9,13 @@ import { InterventionGate } from './lib/intervention-gate'
 import { startShadowPregeneration, type ShadowPregenerationArgs } from './lib/use-intervention-wiring'
 import { readModuleSource } from '../../test-helpers/module-source'
 
-const appModule = readModuleSource(__dirname, './App')
-const app = ts.createSourceFile(appModule.path, appModule.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const appText = [
+  readModuleSource(__dirname, './App').text,
+  readModuleSource(__dirname, './features/answer/useAskController').text,
+  readModuleSource(__dirname, './features/answer/useQuickActions').text,
+  readModuleSource(__dirname, './features/answer/AnswerContainer').text
+].join('\n')
+const app = ts.createSourceFile('answer-domain', appText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 
 const MEETING_A_TEXT = 'THEM: The launch is on Friday.\nTHEM: Please share the draft today.'
 const MEETING_A_LINES = [
@@ -330,6 +335,10 @@ function makeHarness() {
       authorizeSettingsStart: vi.fn(() => true)
     },
     listenOperatorGateNotice: vi.fn(() => null),
+    listenGate: vi.fn(() => null),
+    auth: { status: null },
+    captureGate: vi.fn(() => null),
+    noticeIfBlocked: (s: string | null, n: (x: string) => void) => (s === null ? false : (n(s), true)),
     nextMeetingStart: (current: number) => current + 1,
     freshMeetingPauseClock: () => 0,
     resolveListenEngine: () => 'synthetic-engine',

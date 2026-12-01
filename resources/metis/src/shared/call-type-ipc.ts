@@ -8,8 +8,7 @@ export const CALL_TYPE_IPC = {
   set: 'callType:set',
   /** Mantu Intelligence window (reader-gated). */
   intelligenceList: 'brain:callTypes',
-  intelligenceSet: 'brain:setCallType',
-  intelligenceRecruiting: 'brain:recruiting'
+  intelligenceSet: 'brain:setCallType'
 } as const
 
 /** `file` is a meeting basename (re-checked in main); `callType` is `sales` or `sales/negotiation`, nothing else. */

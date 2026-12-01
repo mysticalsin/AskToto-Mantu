@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import { overlayAllowsMinimize } from '@shared/overlay-chrome'
 import { Bar, type BarProps } from '../components/Bar'
+import { launchChromium } from '../../../test-helpers/launch-chromium'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   BAR_OVERLAY_WIDTH_PX,
   BAR_TOOLBAR_MARK_PX,
@@ -16,9 +18,9 @@ import {
   overlappingPairs,
   rectsIntersect,
   type ToolbarRect
-} from './bar-toolbar-layout'
+} from '../../../test-helpers/bar-toolbar-layout'
 
-const barSrc = readFileSync(join(__dirname, '../components/Bar.tsx'), 'utf8').replace(/\r\n/g, '\n')
+const barSrc = readModuleSource(__dirname, '../components/Bar').text.replace(/\r\n/g, '\n')
 const css = readAppCss().replace(/\r\n/g, '\n')
 const design = readFileSync(join(__dirname, '../../../../DESIGN.md'), 'utf8')
 const contract = readFileSync(join(__dirname, '../../../../docs/design/BAR-PILL.md'), 'utf8')
@@ -50,7 +52,6 @@ function barProps(overrides: Partial<BarProps> = {}): BarProps {
     mode: 'general',
     onSetMode: () => {},
     onTranscript: () => {},
-    onNewMeeting: () => {},
     canMinimize: overlayAllowsMinimize('bar'),
     ...overrides
   }
@@ -79,9 +80,7 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
   })
 
   it('listening markup has timer, Transcript, orb — and no New meeting', () => {
-    const listen = renderToStaticMarkup(
-      createElement(Bar, barProps({ listening: true, canMinimize: true }))
-    )
+    const listen = renderToStaticMarkup(createElement(Bar, barProps({ listening: true, canMinimize: true })))
     const idle = renderToStaticMarkup(createElement(Bar, barProps({ listening: false, canMinimize: true })))
 
     expect(listen).toContain('data-bar-toolbar')
@@ -90,14 +89,15 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
     expect(listen).toContain('data-bar-transcript')
     expect(listen).toContain('Transcript')
     expect(listen).toContain('data-bar-pill-orb')
-    expect(listen).toContain('Pause recording')
+    expect(listen).toContain('Pause meeting')
+    expect(listen).not.toContain('Pause recording')
     expect(listen).not.toContain('New meeting')
     expect(listen).not.toContain('w-[100px]')
     expect(listen).not.toContain('data-bar-history')
 
     expect(idle).toContain('data-bar-listening="false"')
-    expect(idle).toContain('data-bar-more') // feature 003: History lives in the More menu
-    expect(idle).toContain('>More<')
+    expect(idle).toContain('data-bar-history')
+    expect(idle).toContain('History')
     expect(idle).not.toContain('data-bar-listen-timer')
     expect(idle).not.toContain('New meeting')
     expect(idle).toContain('data-bar-mark')
@@ -137,18 +137,59 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
     expect(byName.history).toBeTruthy()
     expect(byName.timer).toBeUndefined()
   })
+
+  it('drops Transcript copy before any slot may overlap, and refuses a row that still cannot fit', () => {
+    const tight = layoutToolbarRow({ listening: true, overlayWidth: 388 })
+    expect(tight.transcriptCopy).toBe(false)
+    expect(overlappingPairs(tight.rects)).toEqual([])
+
+    const exact = layoutToolbarRow({ listening: true, overlayWidth: 313 })
+    expect(exact.transcriptCopy).toBe(false)
+    expect(exact.rects.find((rect) => rect.name === 'tools')?.width).toBe(0)
+    expect(overlappingPairs(exact.rects)).toEqual([])
+
+    expect(() => layoutToolbarRow({ listening: true, overlayWidth: 200 })).toThrow(/Overlap is a ship blocker/)
+    expect(() => layoutToolbarRow({ listening: false, overlayWidth: 0 })).toThrow(/Overlap is a ship blocker/)
+    expect(() => layoutToolbarRow({ listening: true, overlayWidth: Number.NaN })).toThrow(/finite non-negative/)
+    expect(() => layoutToolbarRow({ listening: true, overlayWidth: Number.POSITIVE_INFINITY })).toThrow(
+      /finite non-negative/
+    )
+    expect(() => layoutToolbarRow({ listening: false, overlayWidth: -1 })).toThrow(/finite non-negative/)
+  })
+
+  it('counts a shared edge as reserved gap, not an intersection', () => {
+    const left = { left: 0, right: 30, top: 0, bottom: 30 }
+    const beside = { left: 30, right: 60, top: 0, bottom: 30 }
+    const over = { left: 29, right: 40, top: 0, bottom: 30 }
+    const below = { left: 0, right: 30, top: 30, bottom: 50 }
+    expect(rectsIntersect(left, beside)).toBe(false)
+    expect(rectsIntersect(left, below)).toBe(false)
+    expect(rectsIntersect(left, over)).toBe(true)
+    expect(overlappingPairs([])).toEqual([])
+  })
+
+  it('fixture markup keeps the locked slots and never paints New meeting', () => {
+    const html = listeningToolbarFixtureHtml(BAR_OVERLAY_WIDTH_PX)
+    expect(html).toContain('width: 880px')
+    expect(html).toContain('aria-label="Settings"')
+    expect(html).toContain('aria-label="Pause meeting"')
+    expect(html).not.toContain('Pause recording')
+    expect(html).toContain('data-bar-listen-timer')
+    expect(html).not.toContain('New meeting')
+    expect(html).not.toContain('data-bar-history')
+  })
 })
 
 describe('listening toolbar fixture at production overlay width', () => {
   let browser: import('playwright').Browser | null = null
 
   afterAll(async () => {
-    await browser?.close()
+    const { closeChromium } = await import('../../../test-helpers/launch-chromium')
+    await closeChromium(browser ?? undefined)
   })
 
   it('getBoundingClientRect of fixture children do not intersect', async () => {
-    const { chromium } = await import('playwright')
-    browser = await chromium.launch({ headless: true })
+    browser = await launchChromium()
     const page = await browser.newPage({ viewport: { width: BAR_OVERLAY_WIDTH_PX, height: 200 } })
     await page.setContent(listeningToolbarFixtureHtml(BAR_OVERLAY_WIDTH_PX), { waitUntil: 'domcontentloaded' })
 
@@ -170,7 +211,14 @@ describe('listening toolbar fixture at production overlay width', () => {
           'unknown'
         return { name, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
       })
-    }, '[data-bar-mark], [data-bar-tools], [data-bar-listen-timer], [data-bar-transcript], [data-bar-pill-orb], [data-bar-chevron]')
+    }, [
+      '[data-bar-mark]',
+      '[data-bar-tools]',
+      '[data-bar-listen-timer]',
+      '[data-bar-transcript]',
+      '[data-bar-pill-orb]',
+      '[data-bar-chevron]'
+    ].join(','))
 
     expect(measured.map((m) => m.name)).toEqual(['mark', 'tools', 'timer', 'transcript', 'orb', 'chevron'])
     expect(measured.every((m) => m.width > 0 && m.height > 0)).toBe(true)

@@ -8,10 +8,9 @@ import {
   parseCloudflareAccountId,
   resolveCloudflareAccountId,
   resolveCloudSttCredentials,
-  resolveCloudSttGatewayId,
-  resolveSonioxApiKey,
-  SONIOX_DEFAULT_WS_URL
+  resolveCloudSttGatewayId
 } from './credentials'
+import type { CloudSttProviderId } from '../../shared/cloud-stt-provider'
 import { CLOUD_STT_UNCONFIGURED } from './adapter'
 import { legacyDirectTokenGated } from '../../shared/cloud-stt-provider'
 
@@ -122,14 +121,10 @@ describe('resolveCloudSttCredentials', () => {
     })
   })
 
-  it('resolves Soniox when API key present', () => {
-    const r = resolveCloudSttCredentials({ provider: 'soniox', sonioxApiKey: 'sx-key' })
-    expect(r).toEqual({
-      ok: true,
-      provider: 'soniox',
-      apiKey: 'sx-key',
-      wsUrl: SONIOX_DEFAULT_WS_URL
-    })
+  it('refuses a retired provider and does not name a socket host', () => {
+    const r = resolveCloudSttCredentials({ provider: 'soniox' as CloudSttProviderId })
+    expect(r).toEqual({ ok: false, error: CLOUD_STT_UNCONFIGURED, code: 'UNCONFIGURED' })
+    expect(JSON.stringify(r)).not.toContain('stt-rt.soniox.com')
   })
 
   it('reads gateway id: settings, then env, then default', () => {
@@ -142,13 +137,7 @@ describe('resolveCloudSttCredentials', () => {
     expect(resolveCloudSttGatewayId()).toBe(DEFAULT_CLOUD_STT_GATEWAY_ID)
   })
 
-  it('prefers seated Soniox key over env', () => {
-    expect(resolveSonioxApiKey(' seated ', { SONIOX_API_KEY: 'env-key' } as NodeJS.ProcessEnv)).toBe('seated')
-    expect(resolveSonioxApiKey('', { SONIOX_API_KEY: 'env-key' } as NodeJS.ProcessEnv)).toBe('env-key')
-    expect(resolveSonioxApiKey(null, {} as NodeJS.ProcessEnv)).toBeNull()
-  })
-
-  it('CREDENTIALS copy points to in-app Keys and treats Soniox as optional', () => {
+  it('CREDENTIALS copy points to in-app Keys and names the gateway as optional', () => {
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/Settings/)
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/optional/i)
     expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/—/)
@@ -188,12 +177,12 @@ describe('legacy direct-token gate on managed profiles', () => {
     expect(resolveCloudSttCredentials(nova)).toMatchObject({ ok: true, provider: 'cloudflare-nova3' })
   })
 
-  it('does not gate the Soniox key seat or change the unconfigured refusal', () => {
+  it('keeps a retired provider unconfigured on a managed profile', () => {
     expect(
-      resolveCloudSttCredentials({ provider: 'soniox', sonioxApiKey: 'synthetic-sx', managedProfile: true })
+      resolveCloudSttCredentials({ provider: 'soniox' as CloudSttProviderId, managedProfile: true })
     ).toMatchObject({
-      ok: true,
-      provider: 'soniox'
+      ok: false,
+      code: 'UNCONFIGURED'
     })
     expect(resolveCloudSttCredentials({ provider: 'unconfigured', managedProfile: true })).toMatchObject({
       ok: false,
@@ -224,14 +213,6 @@ describe('legacy direct-token gate on managed profiles', () => {
       model: '@cf/deepgram/nova-3'
     })
     expect(JSON.stringify(identity)).not.toContain('synthetic-cf-token')
-    const soniox = resolveCloudSttCredentials({ provider: 'soniox', sonioxApiKey: 'synthetic-sx' })
-    if (!soniox.ok) throw new Error('expected resolved credentials')
-    expect(legacyDirectSttIdentity(soniox)).toEqual({
-      provider: 'soniox',
-      transport: 'direct-token',
-      account: 'soniox-key',
-      model: null
-    })
   })
 
   it('keeps a managed CLOUD_ONLY profile on the legacy transport starting with its saved token (no dead Listen)', () => {

@@ -111,6 +111,30 @@ describe('Windows packaging does not require a preinstalled Node', () => {
     expect(managedNodeInnerFolderName('node-v22.22.3-win-x64.zip')).toBe('node-v22.22.3-win-x64')
   })
 
+  it.each([
+    ['a planted SystemRoot', { SystemRoot: 'C:\\Users\\Public\\evil', windir: 'C:\\Users\\Public\\evil' }],
+    ['a UNC SystemRoot', { SystemRoot: '\\\\attacker\\share\\Windows' }],
+    ['a SystemRoot and windir disagreement', { SystemRoot: 'D:\\Windows', windir: 'C:\\Windows' }]
+  ])('windows tar.exe ignores %s', (_name, env) => {
+    const saved = {
+      SystemRoot: process.env.SystemRoot,
+      windir: process.env.windir,
+      SystemDrive: process.env.SystemDrive
+    }
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    Object.assign(process.env, env)
+    try {
+      expect(extractManagedNodeArchiveArgs('/tmp/node.zip', '/tmp/out').command).toBe('C:\\Windows\\System32\\tar.exe')
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
+
   it('resolveManagedNode never consults PATH / a system node binary name', () => {
     const src = readFileSync(join(__dirname, 'managed-node.ts'), 'utf8')
     expect(src).not.toMatch(/process\.env\.PATH/)

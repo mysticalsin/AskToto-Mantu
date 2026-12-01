@@ -26,6 +26,8 @@ export interface MeetingMicIpcDependencies {
   /** Content-free Start diagnostics (stage, outcome, reason code). Defaults to the audit-log recorder. */
   startAudit?: MeetingStartAudit
   capture: Pick<MeetingMicCaptureAuthority, 'admit' | 'confirm' | 'release'>
+  /** After a confirmed microphone grant, main may advance admitting to capturing. */
+  onCapturing?: (startedAt: number) => void
   /** The renderer's own start path is under way (a click observed, or a start asking for its grant). */
   onStartRequested?: () => void
 }
@@ -102,7 +104,9 @@ export function registerMeetingMicIpc(deps: MeetingMicIpcDependencies): void {
     if (!parsed.success || deps.isInputClosing()) return false
     const frame = captureFrameFromEvent(event)
     if (!frame) return false
-    return deps.capture.confirm(frame, parsed.data.captureId, parsed.data.startedAt)
+    const confirmed = deps.capture.confirm(frame, parsed.data.captureId, parsed.data.startedAt)
+    if (confirmed) deps.onCapturing?.(parsed.data.startedAt)
+    return confirmed
   })
   deps.ipcMain.handle(IPC.meetingMicCaptureRelease, (event, raw: unknown): boolean => {
     deps.assertMainWindow(event)

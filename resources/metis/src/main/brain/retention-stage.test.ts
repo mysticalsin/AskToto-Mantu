@@ -210,10 +210,10 @@ describe('classifier feed: title, attendee domains and own domains', () => {
   const OWN = ['mantu.com']
   it('reads the title and the attendee domains from the meeting record', () => {
     const md = fm({ title: '"Q3 renewal review"', attendees: '"Ana <ana@acme.com>, tony@mantu.com"' }, 'x')
-    expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({
+    expect(classifyMeetingDeterministic(md, OWN)).toEqual({
       category: 'sales',
-      subtype: 'renewal',
-      source: 'calendar'
+      source: 'calendar',
+      confidence: 0.8
     })
   })
   it('an internal-only invite is internal even with a customer keyword in the title', () => {
@@ -237,6 +237,14 @@ describe('classifier feed: title, attendee domains and own domains', () => {
     expect(retentionGate(s, fm({ title: '"Candidate interview: Dev"' }, 'x'))?.retention_skipped).toBe(
       'employment_excluded'
     )
+  })
+
+  it('a generic stored mode yields to an interview title, and an explicit sales mode does not', () => {
+    setAdminBrainRetentionPolicy({ employment: 'exclude' })
+    const title = '"Candidate interview: Dev"'
+    expect(retentionGate(s, fm({ mode: '"general"', title }, 'x'))?.retention_skipped).toBe('employment_excluded')
+    expect(retentionGate(s, fm({ mode: '"meeting"', title }, 'x'))?.retention_skipped).toBe('employment_excluded')
+    expect(retentionGate(s, fm({ mode: '"sales"', title }, 'x'))).toBeNull()
   })
 })
 

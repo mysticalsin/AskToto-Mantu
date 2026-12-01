@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
 import { createScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'
 import type { ScreenReading } from './features/screen-ocr/screen-layout'
+import { NO_SCREEN_TEXT_MESSAGE } from './features/screen-ocr/empty-screen'
 
 const READING: ScreenReading = {
   text: {
@@ -19,7 +20,7 @@ const READING: ScreenReading = {
   ]
 }
 
-/** A minimal engine around the structured reader, with a fake vision model that captions crops. */
+/** A reader plus a fetch spy. The spy must stay idle: pictures are OCR text, never a model call. */
 function harness(opts: { localReady?: boolean; reading?: ScreenReading | null; activeStreams?: number } = {}) {
   let current: ForegroundInfo | null = null
   const readScreen = vi.fn(async (_shot: { image: string; ocrImage?: string }) =>
@@ -78,21 +79,17 @@ function harness(opts: { localReady?: boolean; reading?: ScreenReading | null; a
 }
 
 describe('screen preprocess — structured reading with pictures', () => {
-  it('reads the sharper OCR copy, captions the two largest pictures on-device and lists the rest', async () => {
+  it('reads the sharper OCR copy and lists pictures without sending a frame to a model', async () => {
     const h = harness()
     await h.sp._test.describeForWindow('w1')
     expect(h.readScreen).toHaveBeenCalledWith(expect.objectContaining({ image: 'VISION_COPY', ocrImage: 'OCR_COPY' }))
     expect(h.deps.extractScreenText).not.toHaveBeenCalled()
-    // Crops come from the vision copy, two at most.
-    expect(h.cropImage.mock.calls.map((c) => c[0])).toEqual(['VISION_COPY', 'VISION_COPY'])
-    expect(h.fetchImpl).toHaveBeenCalledTimes(2)
-    expect(h.prompts.every((p) => p.startsWith('This is one picture cut out of my screen'))).toBe(true)
+    expect(h.cropImage).not.toHaveBeenCalled()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
     const text = h.sp._test.peekCache()?.description ?? ''
     expect(text).toContain('Quarterly review')
     expect(text).toContain('Pictures on screen:')
-    expect(text).toContain('[50-90%, 30-70%] A bar chart of revenue by region, EMEA highest.')
-    expect(text).toContain('[5-35%, 60-90%] A video tile showing a person.')
-    expect(text).toContain('[60-80%, 80-90%] picture, chart or video (not described)')
+    expect(text.match(/picture, chart or video \(not described\)/g)).toHaveLength(3)
     h.sp.stop()
   })
 
@@ -105,17 +102,28 @@ describe('screen preprocess — structured reading with pictures', () => {
     h.sp.stop()
   })
 
-  it('yields to a live user stream: no captions while one is running', async () => {
+  it('keeps the on-device reading while a local stream is in flight and does not call a model', async () => {
     const h = harness({ activeStreams: 1 })
     await h.sp._test.describeForWindow('w1')
     expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect(h.sp._test.peekCache()?.description).toContain('Quarterly review')
     h.sp.stop()
   })
 
-  it('a text-poor reading falls back to the full-screen caption, as before OCR existed', async () => {
+  it('a text-poor reading says nothing was readable, and does not call a model', async () => {
     const h = harness({ reading: { text: { width: 1920, height: 1080, lines: [] }, pictures: [] } })
     await h.sp._test.describeForWindow('w1')
-    expect(h.sp._test.peekCache()?.description).toBe('Full screen caption.')
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect(h.sp._test.peekCache()?.description).toBe(NO_SCREEN_TEXT_MESSAGE)
+    h.sp.stop()
+  })
+
+  it('keeps a text-poor read in the cache and does not serve it while that window is current', async () => {
+    const h = harness({ reading: { text: { width: 1920, height: 1080, lines: [] }, pictures: [] } })
+    await h.sp._test.describeForWindow('w1')
+    expect(h.sp._test.peekCache()?.description).toBe(NO_SCREEN_TEXT_MESSAGE)
+    expect(h.sp.foreground()?.windowId).toBe('w1')
+    expect(h.sp.currentFreshContext()).toBeNull()
     h.sp.stop()
   })
 })

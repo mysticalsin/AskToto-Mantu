@@ -970,7 +970,7 @@ describe('resource census representative profile', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
+        useFor: { suggest: true, summary: true },
         fallback: true
       }
     })

@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check } from 'lucide-react'
 import type { PlatformPermissions, ScreenCaptureCheckResult } from '@shared/ipc'
+import type { ScreenDiagnosisAction } from '@shared/screen-permission'
 import { nextScreenCheckPass } from '@shared/screen-capture-check'
-import { PermissionDot, ScreenPermissionRow } from '../../components/ScreenPermissionRow'
+import { PermissionDot } from '../../components/ScreenPermissionRow'
 import { usePermissions } from '../../state'
 import { isWindows } from '../../lib/keys'
 import { RELAUNCH_TITLE, openSettingsTitle, osSettingsWhere } from '../../lib/os-settings-copy'
+import { CaptureRightsPanel } from '../../components/CaptureRightRow'
 
 /**
  * True exactly on the rising edge: screen recording just flipped to 'granted' after this component had
@@ -19,6 +21,37 @@ export function screenRecordingJustGranted(
   isWin: boolean
 ): boolean {
   return !isWin && prev !== null && prev !== 'granted' && current === 'granted'
+}
+
+const SETTLED = new Set(['granted', 'not-required'])
+const REFUSED = new Set(['denied', 'restricted'])
+
+export type PermissionGrantButton = 'allow' | 'repair' | 'relaunch' | 'open-settings'
+
+/** One or two grant actions. Allow asks for microphone and screen together. Repair, Relaunch, or Open
+ *  Settings is the second click only when the OS already refused or a relaunch is required. */
+export function permissionGrantPlan(input: {
+  microphone: string
+  screen: string
+  windows?: boolean
+  needsRestart?: boolean
+  screenAction?: ScreenDiagnosisAction
+}): { buttons: PermissionGrantButton[] } {
+  const secondary: PermissionGrantButton | null =
+    input.screenAction === 'repair' || input.screenAction === 'move-to-applications'
+      ? 'repair'
+      : input.needsRestart || input.screenAction === 'relaunch'
+        ? 'relaunch'
+        : input.microphone === 'denied' || input.screen === 'denied' || input.screenAction === 'open-settings'
+          ? 'open-settings'
+          : null
+  const screenNeedsPrompt =
+    !SETTLED.has(input.screen) && !REFUSED.has(input.screen) && secondary !== 'repair' && secondary !== 'relaunch'
+  const wantsAllow = (!SETTLED.has(input.microphone) && !REFUSED.has(input.microphone)) || screenNeedsPrompt
+  const buttons: PermissionGrantButton[] = []
+  if (wantsAllow) buttons.push('allow')
+  if (secondary) buttons.push(secondary)
+  return { buttons: buttons.slice(0, 2) }
 }
 
 type PermissionKind = 'microphone' | 'screenRecording'
@@ -113,45 +146,33 @@ export function PermissionRow({
   )
 }
 
-export function PermissionsSection({ windows = isWindows }: { windows?: boolean } = {}): JSX.Element {
+export function PermissionsSection(): JSX.Element {
   const { permissions } = usePermissions()
-  const isWin = windows
-  // A grant that flips to 'granted' WHILE this panel is open (not one already granted when it first
-  // mounted) means this running process's ScreenCaptureKit session never saw it: macOS only applies a
-  // fresh Screen Recording grant to the next launch. usePermissions already live-polls (state.ts,
-  // PERMISSIONS_POLL_MS) and re-checks on focus, so this only has to watch for the rising edge and offer the
-  // one-click Relaunch instead of a status dot that quietly turns green with no capture that works.
-  const prevScreenStatus = useRef<PlatformPermissions['screenRecording'] | null>(null)
-  const [needsRestart, setNeedsRestart] = useState(false)
-  const [restarting, setRestarting] = useState(false)
   const [lastCheckPass, setLastCheckPass] = useState<ScreenCaptureCheckResult['pass'] | null>(null)
   const [checkBusy, setCheckBusy] = useState(false)
   const [checkResult, setCheckResult] = useState<ScreenCaptureCheckResult | null>(null)
-
+  const alive = useRef(true)
+  const checkLock = useRef(false)
   useEffect(() => {
-    if (!permissions) return
-    if (screenRecordingJustGranted(prevScreenStatus.current, permissions.screenRecording, isWin)) {
-      setNeedsRestart(true)
+    return () => {
+      alive.current = false
     }
-    prevScreenStatus.current = permissions.screenRecording
-  }, [permissions, isWin])
-
-  const restart = (): void => {
-    setRestarting(true)
-    void window.toto.relaunch().catch(() => setRestarting(false))
-  }
+  }, [])
 
   const runScreenCheck = (): void => {
-    if (checkBusy) return
+    if (checkLock.current) return
+    checkLock.current = true
     const pass = nextScreenCheckPass(lastCheckPass)
     setCheckBusy(true)
     void window.toto
       .screenCaptureCheck(pass)
       .then((result) => {
+        if (!alive.current) return
         setLastCheckPass(result.pass)
         setCheckResult(result)
       })
       .catch((err) => {
+        if (!alive.current) return
         setLastCheckPass(pass)
         setCheckResult({
           ok: false,
@@ -159,35 +180,23 @@ export function PermissionsSection({ windows = isWindows }: { windows?: boolean 
           message: err instanceof Error ? err.message : 'Screen capture check failed.'
         })
       })
-      .finally(() => setCheckBusy(false))
+      .finally(() => {
+        checkLock.current = false
+        if (alive.current) setCheckBusy(false)
+      })
   }
+  const checkState = checkBusy ? 'checking' : checkResult ? (checkResult.ok ? 'passed' : 'failed') : 'idle'
 
   if (!permissions) {
     return <div className="text-[13px] text-[color:var(--cl-muted-foreground)]">Checking permissions…</div>
   }
-  // M2-0429: on macOS the raw status cannot tell "never asked" from "on in System Settings but held by another
-  // build or copy"; the diagnosis can, and owns the screen row's copy and actions.
-  const screenDiagnosis = isWin ? undefined : permissions.screenDiagnosis
-
+  // One guided flow: one row per right (microphone, meeting audio, screen, accessibility on macOS), one button
+  // each. Re-checks on focus and every 2 s while a System Settings pane is open. The screen capture check stays.
   return (
     <div className="flex flex-col gap-2">
-      <PermissionRow kind="microphone" label="Microphone" status={permissions.microphone} windows={isWin} />
-      {screenDiagnosis ? (
-        <ScreenPermissionRow
-          status={permissions.screenRecording}
-          diagnosis={screenDiagnosis}
-          restarting={restarting}
-          onRestart={restart}
-        />
-      ) : (
-        <PermissionRow
-          kind="screenRecording"
-          label="Screen / system audio"
-          status={permissions.screenRecording}
-          windows={isWin}
-          relaunch={needsRestart ? { busy: restarting, run: restart } : null}
-        />
-      )}
+      <div className="cl-card">
+        <CaptureRightsPanel />
+      </div>
       <div className="cl-card flex flex-col gap-1.5 px-2.5 py-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Screen capture check</span>
@@ -210,24 +219,30 @@ export function PermissionsSection({ windows = isWindows }: { windows?: boolean 
           First check is the OS permission probe. Check again to send a frame to the active API (including Dust when
           that is the provider). The result stays here. It is never sent to a teammate.
         </div>
-        {checkResult && (
-          <div
-            className={[
-              'flex items-start gap-1.5 text-[12px]',
-              checkResult.ok ? 'text-[color:var(--cl-success)]' : 'text-[color:var(--cl-destructive)]'
-            ].join(' ')}
-          >
-            {checkResult.ok ? (
-              <Check size={13} className="mt-0.5 shrink-0" />
-            ) : (
-              <AlertCircle size={13} className="mt-0.5 shrink-0" />
-            )}
-            <span>
-              {checkResult.message}
-              {checkResult.ok && checkResult.preview ? ` ${checkResult.preview}` : ''}
-            </span>
-          </div>
-        )}
+        <div role="status" data-check-state={checkState}>
+          {checkBusy ? (
+            <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">Checking…</span>
+          ) : (
+            checkResult && (
+              <div
+                className={[
+                  'flex items-start gap-1.5 text-[12px]',
+                  checkResult.ok ? 'text-[color:var(--cl-success)]' : 'text-[color:var(--cl-destructive)]'
+                ].join(' ')}
+              >
+                {checkResult.ok ? (
+                  <Check size={13} className="mt-0.5 shrink-0" />
+                ) : (
+                  <AlertCircle size={13} className="mt-0.5 shrink-0" />
+                )}
+                <span>
+                  {checkResult.message}
+                  {checkResult.ok && checkResult.preview ? ` ${checkResult.preview}` : ''}
+                </span>
+              </div>
+            )
+          )}
+        </div>
       </div>
     </div>
   )

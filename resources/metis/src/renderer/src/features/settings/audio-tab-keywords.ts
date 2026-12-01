@@ -18,28 +18,19 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'speaker identification',
   'transcript source',
   'nova',
-  'soniox',
   'cf ai gateway',
   'cloudflare account id',
   // Voice actions (V06)
   'voice actions',
+  'speech to text',
   'hold to talk',
   'talk shortcut',
   'push to talk',
-  'hey métis',
-  'hey metis',
-  'wake word',
   'double press',
   'dictation',
-  // Spoken replies (G27)
-  'spoken replies',
-  'read answers aloud',
-  'text to speech',
-  'tts',
-  'speak',
-  'voice',
-  'speed',
-  'preview voice',
+  'dictate',
+  'voice typing',
+  'test dictation',
   // Proactive controls (G77)
   'when métis speaks up',
   'when metis speaks up',
@@ -48,17 +39,4 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'interruption',
   'auto-answer',
   'questions'
-]
-
-/** Settings search keywords for the Calendar tab (shown under Meetings & audio); same INVARIANT as above. */
-export const CALENDAR_TAB_KEYWORDS: string[] = [
-  'notifications',
-  'microsoft',
-  'outlook',
-  'microsoft / outlook',
-  "today's agenda",
-  'calendar',
-  'sign in',
-  'teams chat',
-  'tell participants'
 ]

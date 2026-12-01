@@ -44,7 +44,7 @@ export function createPermissionHelperWindow(opts: PermissionHelperWindowOptions
   })
   // Above System Settings / Settings (a normal window), below system alerts.
   const level = windowPolicy('permission-helper').alwaysOnTop // layering matrix (R038)
-  if (level) win.setAlwaysOnTop(true, level)
+  if (level) win.setAlwaysOnTop(true, level, windowPolicy('permission-helper').relativeLevel ?? 0)
   win.setContentProtection(opts.contentProtection)
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())

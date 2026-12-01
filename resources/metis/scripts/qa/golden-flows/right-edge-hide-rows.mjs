@@ -722,7 +722,7 @@ export async function runRightEdgeHideRows({ page, main, rows, wait = sleep }) {
   if (meetingLive) {
     try {
       await revealAtEdge()
-      await page.getByRole('button', { name: 'Stop meeting' }).click({ timeout: 5_000 })
+      await page.getByRole('button', { name: 'End meeting & get summary' }).click({ timeout: 5_000 })
     } catch {
       /* best effort: quit still flushes a live meeting */
     }

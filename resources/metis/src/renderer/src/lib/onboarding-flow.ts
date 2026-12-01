@@ -1,62 +1,92 @@
 /**
  * Exclusive-tour hops. Independently testable so JSX onClick handlers cannot drift.
+ * Contract: docs/design/ONBOARDING-FLOW.md (Tony 11:52–11:53pm Totos-Mac).
  *
- * Feature 003 (owner 2026-11-19), four steps:
+ *   hero -> problem -> reveal -> coach -> appearance -> setup -> personalize -> [interview, signed in]
+ *     -> [license, only if enabled] -> ready
  *
- *   hero (Welcome) -> signin -> setup (microphone, screen, "Tell the room" consent) -> appearance (where Métis sits)
- *     -> [license, only if enabled] -> ready (Done)
- *
- * The story and scripted demo (problem -> reveal) are optional, behind Welcome's "Show me what Métis does", and rejoin
- * at signin. Personalize (mode cards) and the team interview are no longer steps; their code stays dormant. License
- * stays optional and OFF by default. Ready is the only finish. Skip setup (D-27, G56) is a control, not a scene: it is
- * offered only after the permissions step and only with consent, and it runs the same cleanup and save as Ready.
+ * Appearance (Hidden, Pill, or Bar, always at the top) sits right after the demo, then Your setup, then
+ * personalize. License stays optional and OFF by default. Ready is the only finish.
+ * There is no skip scene and no Skip control anywhere (owner decision 2026-11-24): Ready is the only finish.
  */
 
-export type OnboardingScene =
-  | 'hero'
-  | 'problem'
-  | 'reveal'
-  | 'setup'
-  | 'personalize'
-  | 'interview'
-  | 'license'
-  | 'appearance'
-  | 'signin'
-  | 'ready'
+/** Every scene, in tour order. The type is derived from this list, so a new scene must be added here,
+ *  and everything keyed off it (the KineticGrid bed) picks the new scene up on its own. */
+export const ONBOARDING_SCENES = [
+  'hero',
+  'problem',
+  'reveal',
+  'coach',
+  'appearance',
+  'setup',
+  'personalize',
+  'interview',
+  'license',
+  'ready'
+] as const
 
-/** Ready Get started is the only path that may persist onboardingDone. */
+export type OnboardingScene = (typeof ONBOARDING_SCENES)[number]
+
+/** A typed name contains a letter. Blank, whitespace, and digit-only values are not a name. */
+export function operatorNameIsTyped(name: string | null | undefined): boolean {
+  const trimmed = name?.trim() ?? ''
+  return trimmed.length > 0 && /[\p{L}]/u.test(trimmed)
+}
+
+/** The persona step's Continue: the typed name is mandatory on its own, and the recording-consent box is also required. */
+export function canContinueFromPersonalize(input: { consent: boolean; operatorName?: string | null }): boolean {
+  return input.consent && operatorNameIsTyped(input.operatorName)
+}
+
+/** Ready Get started is the only path that may persist onboardingDone, and only after a typed name. */
 export function canMarkOnboardingDone(input: {
   scene: OnboardingScene | string
   asrReady: boolean
   consent: boolean
+  operatorName?: string | null
 }): boolean {
-  // P0 nuclear: ASR readiness is informational — never block finishing onboarding.
-  return input.scene === 'ready' && input.consent
+  // P0 nuclear: ASR readiness is informational. Finishing still requires consent and a typed name.
+  return input.scene === 'ready' && input.consent && operatorNameIsTyped(input.operatorName)
 }
 
-/** Welcome's Next goes straight to Sign in; the story and demo are behind "Show me what Métis does". */
-export function sceneAfterHero(): OnboardingScene {
-  return 'signin'
+/**
+ * The lady's Next. Microsoft sign-in, when it is still required, is the next screen.
+ * Otherwise the tour continues at the problem scene. This is not a scene reorder:
+ * hero stays first, and sign-in is not a tour scene.
+ */
+export function screenAfterLadyNext(signInRequired: boolean): 'sign-in' | 'problem' {
+  return signInRequired ? 'sign-in' : 'problem'
 }
 
-/** The optional demo rejoins the four steps at Sign in. */
+/** Demo Continue: one short Coach screen (off unless turned on), then ask where Métis lives. */
 export function sceneAfterReveal(): OnboardingScene {
-  return 'signin'
+  return 'coach'
 }
 
-/** Sign in (done or "Set up later") lands on Your setup. */
-export function sceneAfterSignIn(): OnboardingScene {
-  return 'setup'
+/** The problem story sits immediately before the demo. */
+export function sceneBeforeReveal(): OnboardingScene {
+  return 'problem'
 }
 
-/** setup's Continue (needs the "Tell the room" consent) lands on where Métis sits. */
-export function sceneAfterSetup(): OnboardingScene {
+/** Coach Continue lands on Appearance. */
+export function sceneAfterCoach(): OnboardingScene {
   return 'appearance'
 }
 
-/** Appearance is the last step: license only when the self-hosted gate is on, otherwise Done. */
-export function sceneAfterAppearance(licenseGateEnabled?: boolean | null): OnboardingScene {
-  return licenseGateEnabled ? 'license' : 'ready'
+/** Only "Turn on now" switches the coach on; the default and "Turn on later" leave it off. */
+export type CoachChoice = 'later' | 'now'
+export function coachSettingsPatch(choice: CoachChoice): { liveCoach: true } | null {
+  return choice === 'now' ? { liveCoach: true } : null
+}
+
+/** Appearance Continue lands on Your setup. */
+export function sceneAfterAppearance(): OnboardingScene {
+  return 'setup'
+}
+
+/** setup's Continue always lands on personalize. License (when enabled) sits after personalize. */
+export function sceneAfterSetup(): OnboardingScene {
+  return 'personalize'
 }
 
 /** personalize's Continue: the role interview when it is available (signed in, partition open), then
@@ -69,17 +99,16 @@ export function sceneAfterPersonalize(
   return licenseGateEnabled ? 'license' : 'ready'
 }
 
-/** The interview's Continue (or Not now): license when the gate is on, otherwise Ready. */
+/** After the interview creates the default assistants: license when the gate is on, otherwise Ready. */
 export function sceneAfterInterview(licenseGateEnabled: boolean | null | undefined): OnboardingScene {
   return licenseGateEnabled ? 'license' : 'ready'
 }
 
-/** Scenes that may show Skip setup: everything after the permissions step, before Ready. */
-export const SKIPPABLE_SCENES: readonly OnboardingScene[] = ['appearance', 'personalize', 'interview', 'license']
+const OPERATOR_NAME_SCENES: ReadonlySet<string> = new Set(['personalize', 'interview', 'license', 'ready'])
 
-/** Skip needs consent too: recordingConsent has no runtime gate, so skip must never persist without it. */
-export function canSkipOnboarding(input: { scene: OnboardingScene | string; consent: boolean }): boolean {
-  return input.consent && (SKIPPABLE_SCENES as readonly string[]).includes(input.scene)
+/** The typed-name field stays on screen from personalize through Ready, through Ready. */
+export function showsOperatorNameField(scene: string): boolean {
+  return OPERATOR_NAME_SCENES.has(scene)
 }
 
 /** license's Continue lands on Ready. */

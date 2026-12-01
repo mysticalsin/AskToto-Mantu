@@ -1,4 +1,5 @@
 import type { SaveMeeting } from '@shared/ipc'
+import { classifyMeetingMode } from '@shared/meeting-mode'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { speechRouteFor } from './speech-route-store'
@@ -29,11 +30,12 @@ export function buildDraftTranscriptDocument(
   speechRoute: SpeechRoute | undefined = speechRouteFor(started)
 ): string {
   const { durMin, participants } = draftSummaryFields(m.lines, started)
+  const savedMode = classifyMeetingMode({ mode: m.mode, title }).mode
   const frontmatter = [
     '---',
     'type: meeting-transcript-draft',
     'source: Métis',
-    `mode: "${yamlSafeTitle(cleanTitle(m.mode))}"`,
+    `mode: "${yamlSafeTitle(cleanTitle(savedMode))}"`,
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafeTitle(title)}"`,
     `participants: [${participants.join(', ')}]`,

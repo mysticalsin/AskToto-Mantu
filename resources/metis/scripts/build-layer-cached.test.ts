@@ -1,0 +1,91 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { computeLayerInputHash, planCachedBuildLayers, writeLayerStamps } from './build-layer-cached.mjs'
+
+describe('build-layer-cached per-layer invalidation isolation', () => {
+  let root: string
+  let stampDir: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'metis-layer-cache-'))
+    stampDir = join(root, 'build', '.layer-cache')
+    for (const d of [
+      'src/main',
+      'src/preload',
+      'src/renderer',
+      'src/shared',
+      'out/main',
+      'out/preload',
+      'out/renderer'
+    ]) {
+      mkdirSync(join(root, d), { recursive: true })
+    }
+    writeFileSync(join(root, 'src/main/index.ts'), 'export const main = 1\n')
+    writeFileSync(join(root, 'src/preload/index.ts'), 'export const preload = 1\n')
+    writeFileSync(join(root, 'src/preload/index.d.ts'), 'export interface Api {}\n')
+    writeFileSync(join(root, 'src/renderer/App.tsx'), 'export const App = () => null\n')
+    writeFileSync(join(root, 'src/shared/ipc.ts'), 'export const IPC = {}\n')
+    for (const out of [
+      'out/main/index.js',
+      'out/main/parakeet-asr-host.js',
+      'out/main/whisper-asr-host.js',
+      'out/main/ocr-frame-host.js',
+      'out/preload/index.js',
+      'out/preload/intelligence.js',
+      'out/preload/coach.js',
+      'out/renderer/index.html'
+    ]) {
+      writeFileSync(join(root, out), 'built\n')
+    }
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('invalidates ONLY the edited layer and ignores test-only edits', () => {
+    const initial = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(initial.dirty).toEqual(['main', 'preload', 'renderer'])
+    writeLayerStamps(initial.dirty, initial.hashes, stampDir)
+
+    // Repeat with no changes -> 0 dirty layers!
+    const clean = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(clean.dirty).toEqual([])
+    expect(clean.cached).toEqual(['main', 'preload', 'renderer'])
+
+    // Adding/editing a unit test file invalidates ZERO build layers!
+    writeFileSync(join(root, 'src/main/feature.test.ts'), 'expect(1).toBe(1)\n')
+    writeFileSync(join(root, 'src/renderer/App.test.tsx'), 'expect(1).toBe(1)\n')
+    expect(planCachedBuildLayers({ rootDir: root, stampDir, env: {} }).dirty).toEqual([])
+
+    // Editing src/main/** invalidates ONLY main (preload and renderer stay cached!)
+    writeFileSync(join(root, 'src/main/index.ts'), 'export const main = 2\n')
+    const mainOnly = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(mainOnly.dirty).toEqual(['main'])
+    expect(mainOnly.cached).toEqual(['preload', 'renderer'])
+    writeLayerStamps(mainOnly.dirty, mainOnly.hashes, stampDir)
+
+    // Editing src/renderer/** invalidates ONLY renderer (main and preload stay cached!)
+    writeFileSync(join(root, 'src/renderer/App.tsx'), 'export const App = () => "v2"\n')
+    const rendererOnly = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(rendererOnly.dirty).toEqual(['renderer'])
+    expect(rendererOnly.cached).toEqual(['main', 'preload'])
+
+    // Changing METIS_QA_IDENTITY invalidates main & preload, NOT renderer.
+    writeLayerStamps(rendererOnly.dirty, rendererOnly.hashes, stampDir)
+    const qaEnv = planCachedBuildLayers({
+      rootDir: root,
+      stampDir,
+      env: { METIS_QA_IDENTITY: '1' }
+    })
+    expect(qaEnv.dirty).toEqual(['main', 'preload'])
+    expect(qaEnv.cached).toEqual(['renderer'])
+
+    // Editing src/shared/** invalidates all 3 layers safely.
+    const hBefore = computeLayerInputHash('renderer', root, {})
+    writeFileSync(join(root, 'src/shared/ipc.ts'), 'export const IPC = { v: 2 }\n')
+    expect(computeLayerInputHash('renderer', root, {})).not.toBe(hBefore)
+  })
+})

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Keyboard } from 'lucide-react'
-import { createShortcutFailureAnnouncer } from '../lib/shortcut-failures'
+import { createShortcutFailureAnnouncer, SHORTCUT_FAILURE_DESTINATION } from '../lib/shortcut-failures'
 
 const AUTO_DISMISS_MS = 12_000
 
@@ -9,8 +9,8 @@ const announce = createShortcutFailureAnnouncer()
 
 /**
  * D10-5: a hotkey Métis could not bind (another app holds it, or the OS reserves it) used to be visible only
- * in Settings → Shortcuts. Pulls the current failures on mount (boot can finish before this renderer
- * subscribes) and listens for each re-registration. Returns the toast copy, or null.
+ * on the Identity tab, under Keyboard shortcuts. Pulls the current failures on mount (boot can finish before
+ * this renderer subscribes) and listens for each re-registration. Returns the toast copy, or null.
  */
 export function useShortcutFailureToast(): { message: string | null; dismiss: () => void } {
   const [message, setMessage] = useState<string | null>(null)
@@ -65,7 +65,7 @@ export function ShortcutFailureToast({
     <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
       <div className="flex items-center gap-3">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--color-accent-soft)]">
-          <Keyboard size={14} className="text-[var(--color-accent-text)]" />
+          <Keyboard aria-hidden="true" size={14} className="text-[var(--color-accent-text)]" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium text-[color:var(--color-ink)]">Shortcut not available</div>
@@ -77,15 +77,21 @@ export function ShortcutFailureToast({
             onOpenShortcuts()
             onDismiss()
           }}
-          className="no-drag focus-ring shrink-0 rounded-lg bg-[var(--color-accent)] px-2.5 py-1 text-[12px] font-medium text-white hover:brightness-110"
+          className={
+            'no-drag focus-ring shrink-0 rounded-lg bg-[var(--color-accent)] px-2.5 py-1 ' +
+            'text-[12px] font-medium text-white hover:brightness-110'
+          }
         >
-          Open Shortcuts
+          {`Open ${SHORTCUT_FAILURE_DESTINATION}`}
         </button>
         <button
           type="button"
           aria-label="Dismiss"
           onClick={onDismiss}
-          className="no-drag focus-ring shrink-0 rounded-lg px-1.5 py-1 text-[12px] text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+          className={
+            'no-drag focus-ring shrink-0 rounded-lg px-1.5 py-1 text-[12px] ' +
+            'text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]'
+          }
         >
           Dismiss
         </button>

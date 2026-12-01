@@ -1,6 +1,6 @@
 /**
  * app-audit-fixes.contract.test.ts — regression cover for the App.tsx defects in docs/qa/BUG-LEDGER.md:
- * MQA-053, MQA-059, MQA-066, MQA-068, MQA-071, MQA-072, MQA-082, MQA-083, MQA-099.
+ * MQA-053, MQA-059, MQA-066, MQA-068, MQA-071, MQA-072, MQA-082, MQA-099.
  *
  * Two kinds of assertion live here, deliberately:
  *
@@ -14,16 +14,28 @@
  *
  * Anchors are function names and branch conditions, never line numbers, so unrelated reordering is safe.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { meetingSaveIsRedundant } from './App'
-import { tapProfileMismatch } from './lib/tap/tap-profile'
 
 // Normalize CRLF → LF: this is a Windows checkout, so any anchor whose newline sits mid-string would
-// never match against \r\n.
-const source = readFileSync(join(__dirname, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+// never match against \r\n. Ask, quick-action, and bar slices moved out of App; the same anchors are
+// read from the modules that now own them.
+const source = [
+  // Gates sit ahead of App so a gate comment still precedes App's panelOpen anchor.
+  './features/bar/AppGates',
+  './App',
+  './features/answer/useAskController',
+  './features/answer/useQuickActions',
+  './features/answer/AnswerContainer',
+  './features/bar/useOverlayChrome',
+  './features/bar/useGlobalHotkeys',
+  './features/bar/BarContainer'
+]
+  .map((name) => readModuleSource(__dirname, name).text)
+  .join('\n')
+  .replace(/\r\n/g, '\n')
 
 /** Source slice from `start` up to (excluding) the next `end`. Throws loudly if either anchor moved. */
 function blockBetween(start: string, end: string): string {
@@ -50,7 +62,7 @@ function code(block: string): string {
 // auth.test.ts and index-audit-fixes.contract.test.ts), so the renderer half below completes it.
 describe('MQA-066 — Settings is reachable from behind the sign-in wall', () => {
   it('puts a resolved SSO sign-in gate before onboarding so blocked settings writes cannot masquerade as completion', () => {
-    const sso = sourceIndexOf(source, '// Azure AD gate — blocks all use when SSO is configured OR enforced')
+    const sso = sourceIndexOf(source, '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced')
     const onboarding = sourceIndexOf(source, '// Onboarding gate FIRST')
     expect(sso).toBeGreaterThan(-1)
     expect(onboarding).toBeGreaterThan(-1)
@@ -59,7 +71,7 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
 
   it('renders Settings in place of the wall, the way the onboarding gate already does', () => {
     const wall = blockBetween(
-      '// Azure AD gate — blocks all use when SSO is configured OR enforced',
+      '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced',
       'const panelOpen = (body != null && !collapsed)'
     )
     expect(code(wall)).toMatch(/if \(view === 'settings'\) \{/)
@@ -70,12 +82,12 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
 
   it('hands the wall a route to the screen its own remedy names', () => {
     const wall = blockBetween(
-      '// Azure AD gate — blocks all use when SSO is configured OR enforced',
+      '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced',
       'const panelOpen = (body != null && !collapsed)'
     )
-    // Calendar, not Account: the Entra client/tenant/domain fields live on the Calendar tab, and there is
-    // no Account tab at all — the old copy pointed at a screen that does not exist.
-    expect(code(wall)).toMatch(/onOpenSettings=\{\(\) =>\s*\n?\s*openSettings\('calendar'/)
+    // Meetings, not Account: the Entra client/tenant/domain fields live on the Meetings tab (Calendar merged
+    // into it), and there is no Account tab at all — the old copy pointed at a screen that does not exist.
+    expect(code(wall)).toMatch(/onOpenSettings=\{\(\) =>\s*\n?\s*openSettings\('meetings'/)
   })
 
   it("lets 'settings' — and only 'settings' — through the sign-in hotkey gate", () => {
@@ -89,19 +101,18 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
 })
 
 describe('MQA-068 — the license enforcement switch no longer advertises a safe one-line flip', () => {
-  // NOT a behavioural fix: enforcement stays compiled off (flipping it alone would ship a blocking gate
-  // with no activation form, since that form is gated by Settings.tsx's own LICENSE_UI_ENABLED). What is
-  // pinned here is the disclosure — the comment used to promise that flipping THIS constant restored
-  // licensing "exactly as before", which is the trap that produced the drift in the first place.
+  // Enforcement stays compiled off. The Settings license section is gone. The comment must not
+  // promise that flipping this constant restores a settings activation form.
   const block = blockBetween('// ── License enforcement master switch', 'const licenseEnforced')
 
   it('still ships with enforcement off', () => {
     expect(block).toMatch(/const LICENSE_ENFORCEMENT = false/)
   })
 
-  it('names the paired Settings switch and drops the "flip this ONE constant" claim', () => {
-    expect(block).toMatch(/LICENSE_UI_ENABLED/)
+  it('says the Settings license section is removed and drops the "flip this ONE constant" claim', () => {
+    expect(block).toMatch(/Settings license section is removed/)
     expect(block).not.toMatch(/flip this ONE constant/)
+    expect(block).not.toMatch(/LICENSE_UI_ENABLED/)
   })
 
   it('states that a managed-config licenseGateEnabled is inert while the switch is off', () => {
@@ -176,7 +187,7 @@ describe('MQA-072 — a refused recap write is never treated as a successful one
   })
 })
 
-describe("MQA-082 — a desk-tap zone bound to 'Hide / show Métis' can show again", () => {
+describe("MQA-082 — the renderer 'hide' action toggles the window", () => {
   const block = blockBetween("} else if (a === 'hide') {", "} else if (a === 'reset')")
 
   it('the renderer hotkey router toggles the window rather than one-way hiding it', () => {
@@ -185,59 +196,9 @@ describe("MQA-082 — a desk-tap zone bound to 'Hide / show Métis' can show aga
   })
 
   it('leaves the deliberate one-way dismissals (Escape, minimized pill) on hide()', () => {
-    // Escape's own precedence ladder ends in a dismissal, and the pill's onHide is a dismissal too —
-    // scoping the fix to the tap-dispatch branch is the point.
+    // Escape's own precedence ladder ends in a dismissal, and the pill's onHide is a dismissal too.
     expect(source).toMatch(/escapeRef\.current = \(\): void => \{/)
     expect(source.match(/window\.toto\.hide\(\)/g)?.length).toBeGreaterThanOrEqual(2)
-  })
-})
-
-// MQA-083 closed the silent half (the hook's refusal to arm was reported at all). MQA-158 is what that
-// first fix left behind: the report was latched in React state and cleared by an effect keyed on
-// `tapCfg?.profile`, a nested object that arrives as a brand-new identity from EVERY settings read — the
-// same IPC churn tap-control.ts absorbs with its string profileKey. So a window focus, the streaming→idle
-// refresh, or any of the patches a live meeting writes on its own (asrLastFallbackAt, micOnlyFallbackAt)
-// cleared the flag, while the hook — keyed on that stable string — never re-raised it. The amber banner
-// vanished within seconds, Settings still said "Calibrated and ready.", and no desk tap ever worked again:
-// the exact silently-dead-feature state MQA-083 exists to prevent. The banner's own comment already calls
-// it "a standing state, not an event", so it is now DERIVED from the settings snapshot the hook reads,
-// which cannot desynchronize from it.
-describe('MQA-083 / MQA-158 — a mic change no longer kills Desk Tap Control silently', () => {
-  const calibratedOn = (micDeviceId: string): { enabled: boolean; profile: { micDeviceId: string } } => ({
-    enabled: true,
-    profile: { micDeviceId }
-  })
-
-  it('MQA-158 — reports the mismatch whenever the selected mic is not the calibrated one', () => {
-    expect(tapProfileMismatch(calibratedOn('default'), 'usb-headset')).toBe(true)
-  })
-
-  it('MQA-158 — survives a settings re-fetch that changes nothing but object identity', () => {
-    const overIpc = JSON.parse(JSON.stringify(calibratedOn('default')))
-    expect(tapProfileMismatch(overIpc, 'usb-headset')).toBe(true)
-  })
-
-  it('MQA-158 — is false in every state that genuinely resolves it', () => {
-    expect(tapProfileMismatch(calibratedOn('usb-headset'), 'usb-headset')).toBe(false) // switched back
-    expect(tapProfileMismatch(calibratedOn('usb-headset'), '')).toBe(false) // following the system default
-    expect(tapProfileMismatch(calibratedOn('usb-headset'), undefined)).toBe(false)
-    expect(tapProfileMismatch({ enabled: false, profile: { micDeviceId: 'default' } }, 'usb')).toBe(false)
-    expect(tapProfileMismatch({ enabled: true, profile: null }, 'usb')).toBe(false) // never calibrated
-    expect(tapProfileMismatch(undefined, 'usb')).toBe(false)
-  })
-
-  it('MQA-158 — the banner reads that derivation instead of a latched flag', () => {
-    expect(source).toMatch(/const tapMismatch = tapProfileMismatch\(tapCfg, settings\?\.micDeviceId\)/)
-    // Nothing left to clear out of band — the setState a routine settings re-fetch reset is gone, and with
-    // it the need for a "matched again" callback the hook never had.
-    expect(source).not.toMatch(/setTapMismatch/)
-    expect(source).not.toMatch(/onProfileMismatch/)
-  })
-
-  it('renders a recalibrate prompt naming where to do it', () => {
-    expect(source).toMatch(/\{tapMismatch && view !== 'settings' && \(/)
-    expect(source).toMatch(/Desk Tap Control is paused/)
-    expect(source).toMatch(/Recalibrate it in\s+Settings →\s*Audio\./)
   })
 })
 
@@ -268,7 +229,7 @@ describe('MQA-099 — the double-capture guard is armed, not just cleared', () =
 
   it('drops `capturing` from the callback deps so the guard cannot go stale', () => {
     expect(source).toMatch(
-      sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, settings?.providerReady, listen]')
+      sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, listen]')
     )
   })
 })

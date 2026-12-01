@@ -3,24 +3,20 @@ import {
   CircleCheck,
   Compass,
   FileText,
-  Handshake,
-  Headphones,
   MessageSquare,
   MoreHorizontal,
   PenLine,
   PhoneCall,
   Plus,
-  Presentation,
   RotateCcw,
   Trash,
   TrendingUp,
   Upload,
-  Users,
   Video,
   type LucideIcon
 } from 'lucide-react'
 import type { BuiltinMode, ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
-import { BUILTIN_MODE_LABELS, MODE_GROUPS, modeLabel } from '@shared/ipc'
+import { BUILTIN_MODE_LABELS, CONVERSATION_MODES, MODE_GROUPS, modeLabel } from '@shared/ipc'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
@@ -30,14 +26,10 @@ import { ctl } from '../../ui/ctl'
 /** One icon per default mode, so the list tells modes apart at a glance. Custom modes share the pen. */
 export const MODE_ICONS: Record<BuiltinMode, LucideIcon> = {
   general: Compass,
-  interview: MessageSquare,
-  recruiting: Users,
+  meeting: Video,
   sales: TrendingUp,
-  negotiation: Handshake,
-  presentation: Presentation,
-  support: Headphones,
   'cold-call': PhoneCall,
-  meeting: Video
+  interview: MessageSquare
 }
 
 /** Editable, pre-filled system prompt for the selected default mode. Plug-and-play with reset. */
@@ -50,7 +42,7 @@ function ModePromptEditor({
   patch: (p: Partial<PublicSettings>) => void
   mode: ConversationMode
 }): JSX.Element {
-  const isBuiltin = mode in BUILTIN_MODE_LABELS
+  const isBuiltin = (CONVERSATION_MODES as readonly string[]).includes(mode)
   const override = settings.modePrompts[mode]
   const defaultPrompt = isBuiltin ? (DEFAULT_MODE_PROMPTS[mode as keyof typeof DEFAULT_MODE_PROMPTS] ?? '') : ''
   const value = override && override.trim() !== '' ? override : defaultPrompt
@@ -69,7 +61,11 @@ function ModePromptEditor({
         disabled={locked}
         placeholder={isBuiltin ? 'Customize this mode’s system prompt…' : 'Write a system prompt for this mode…'}
         onCommit={(v) => patch({ modePrompts: { ...settings.modePrompts, [mode]: v } })}
-        className={[ctl, 'h-44 w-full resize-none text-[12px] leading-relaxed', locked ? 'opacity-60' : ''].join(' ')}
+        className={[
+          ctl,
+          'min-h-24 w-full resize-y overflow-y-auto text-[12px] leading-relaxed [field-sizing:content]',
+          locked ? 'opacity-60' : ''
+        ].join(' ')}
       />
       <div className="flex items-center gap-3">
         {isBuiltin && isModified && (
@@ -142,7 +138,7 @@ function ContextDocs({
   const remove = (i: number): void => writeDocs(docs.filter((_, idx) => idx !== i))
 
   return (
-    <Section title="Context documents" desc="Kept per mode and read on this device.">
+    <Section title="Context documents" desc="Kept per mode and read on this device." notice="privacy">
       <label
         htmlFor={inputId}
         onDragOver={(e) => {
@@ -202,7 +198,7 @@ function ContextDocs({
               <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]" title={d.name}>
                 {d.name}
               </span>
-              <span className="shrink-0 text-[10px] text-[color:var(--cl-muted-foreground)]">
+              <span className="shrink-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
                 {(d.text.length / 1000).toFixed(1)}k chars
               </span>
               <button
@@ -280,7 +276,7 @@ export function PersonalizeModes({
   const allIds = [...MODE_GROUPS.flatMap((g) => g.modes as string[]), ...customModes.map((c) => c.id)]
   const safeSelected = allIds.includes(selected) ? selected : (MODE_GROUPS[0]?.modes[0] ?? 'general')
   const selectedLabel = modeLabel(safeSelected, customModes)
-  const isBuiltinSelected = safeSelected in BUILTIN_MODE_LABELS
+  const isBuiltinSelected = (CONVERSATION_MODES as readonly string[]).includes(safeSelected)
 
   // Drop any pending "are you sure?" state when the menu closes or the viewed mode changes, so a stale
   // confirm from a different mode can never be armed by a later click.
@@ -457,7 +453,7 @@ export function PersonalizeModes({
         {MODE_GROUPS.map((group, index) => (
           <div key={group.label} className={['flex flex-col gap-0.5', index > 0 ? 'mt-2' : ''].join(' ')}>
             {!(group.modes.length === 1 && BUILTIN_MODE_LABELS[group.modes[0]] === group.label) && (
-              <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+              <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
                 {group.label}
               </div>
             )}
@@ -468,7 +464,7 @@ export function PersonalizeModes({
         {/* Custom modes group */}
         {customModes.length > 0 && (
           <div className="mt-1 flex flex-col gap-0.5">
-            <div className="cl-eyebrow mb-0.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div className="cl-eyebrow mb-0.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
               Custom
             </div>
             {customModes.map((c) => renderModeButton(c.id, c.label))}

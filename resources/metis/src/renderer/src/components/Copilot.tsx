@@ -3,11 +3,16 @@ import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
+import { SpeakerNameChoices, useStableSpeakerChoices } from './SpeakerNameChoices'
+import { useMeetingAttendeeNames } from '../lib/use-meeting-attendees'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { isMeetingAudioNote } from '../lib/listen-preflight'
+import { ListenRightsFix } from './ListenRightsFix'
 import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
+import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
 import { CopilotCopyControl, resolveCopilotCopy, type CopilotCopyFeedback } from './CopilotCopyControl'
 
@@ -25,12 +30,14 @@ const TRANSCRIPT_RENDER_LIMIT = 150
 const TranscriptRow = memo(function TranscriptRow({
   line,
   youLabel,
-  translation
+  translation,
+  choiceLabels
 }: {
   line: TranscriptLine
   youLabel?: string | null
   /** G73: the translation of this exact revision of the line, a separate channel that never rewrites `line.text`. */
   translation?: TranslationEntry | null
+  choiceLabels?: readonly string[]
 }): JSX.Element {
   const label = transcriptDisplayName(line, { youLabel })
   return (
@@ -48,8 +55,11 @@ const TranscriptRow = memo(function TranscriptRow({
           line.provisional ? 'opacity-40' : ''
         ].join(' ')}
       >
-        <span className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
-        {line.text}
+        <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">
+          {label}
+          <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />
+        </span>
+        {transcriptDisplayText(line)}
         {translation && (
           <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">
             <span className="sr-only">Translation: </span>
@@ -78,6 +88,7 @@ export const Copilot = memo(function Copilot({
   autosaveWarning,
   showTranscript,
   youLabel,
+  onSystemAudioReady,
   onEnd: _onEnd
 }: {
   lines: TranscriptLine[]
@@ -97,6 +108,8 @@ export const Copilot = memo(function Copilot({
    *  free disk / fix permissions before the meeting ends and the recap save also fails. */
   autosaveWarning?: boolean
   showTranscript: boolean
+  /** Meeting audio turned Ready from the banner's own fix: re-attach system audio without a manual restart. */
+  onSystemAudioReady?: () => void
   onEnd: () => void
 }): JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
@@ -115,6 +128,8 @@ export const Copilot = memo(function Copilot({
   // once the panel can only ever show a scrollable tail of it. Cap the LIVE render to the most recent
   // TRANSCRIPT_RENDER_LIMIT lines; the full transcript is still saved and viewable in the Review screen.
   const truncated = lines.length > TRANSCRIPT_RENDER_LIMIT
+  const meetingAttendees = useMeetingAttendeeNames(listening)
+  const choiceLabels = useStableSpeakerChoices(lines, meetingAttendees)
   const transcriptRows = useMemo(() => {
     const start = Math.max(0, lines.length - TRANSCRIPT_RENDER_LIMIT)
     const visible = lines.slice(start)
@@ -128,10 +143,11 @@ export const Copilot = memo(function Copilot({
         key={`${l.t}-${start + i}`}
         line={l}
         youLabel={youLabel}
+        choiceLabels={choiceLabels}
         translation={translationFor(translations, l)}
       />
     ))
-  }, [lines, translations])
+  }, [lines, translations, choiceLabels, youLabel])
 
   // Transcript is hidden during the call; the bar's "Transcript" button drives showTranscript on demand.
   const showTx = showTranscript
@@ -272,30 +288,9 @@ export const Copilot = memo(function Copilot({
       {error && (
         <div className="flex flex-col gap-1.5 text-[13px] text-[var(--color-danger)] break-words">
           <span>{error}</span>
-          {/* Make a screen-capture permission error actionable. On macOS the IPC opens the System
-              Settings pane; on Windows it opens the relevant system privacy settings. */}
-          {isScreenCapturePermissionError(error) &&
-            (needsAppRelaunchForScreenCapture(error) ? (
-              <button
-                type="button"
-                onClick={() => void window.toto.relaunch()}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Restart Métis
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void window.toto.openPermissionSettings('screenRecording')}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Open Screen Recording settings
-              </button>
-            ))}
-          {/* Mirrors the Screen-Recording branch above for the mic-denied message (listen.ts's "Couldn't
-              start the microphone…" / "Could not start the microphone…" / "mic access") —
-              window.toto.openPermissionSettings is already wired for 'microphone' (used in Onboarding). */}
-          {/start the microphone|microphone|mic access/i.test(error) && (
+          {/* Meeting audio missing (or Screen Recording refused): ONE action, the same flow as onboarding. */}
+          {isMeetingAudioNote(error) && <ListenRightsFix onReady={onSystemAudioReady} />}
+          {!isMeetingAudioNote(error) && /start the microphone|microphone|mic access/i.test(error) && (
             <button
               type="button"
               onClick={() => void window.toto.openPermissionSettings('microphone')}

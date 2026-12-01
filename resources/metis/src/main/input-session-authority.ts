@@ -9,6 +9,12 @@ import {
   type InputSessionStopReason,
   type TrustedInputOwner
 } from '@shared/input-session'
+import {
+  isMeetingActivePhase,
+  type MeetingPhase,
+  type MeetingPhaseEndedBy,
+  type MeetingPhaseSnapshot
+} from '@shared/meeting-phase'
 
 interface ActiveSession {
   readonly owner: TrustedInputOwner
@@ -32,8 +38,10 @@ const validOwner = (owner: TrustedInputOwner): boolean =>
  * activation is not a trusted capability, so leases never grant action authority. */
 export class InputSessionAuthority {
   #active?: ActiveSession
+  #meetingPhase: MeetingPhase = 'idle'
   #meetingStartedAt: number | null = null
-  #meetingReserved = false
+  #meetingGeneration = 0
+  #meetingEndedBy: MeetingPhaseEndedBy | null = null
   #revision = 0
   #closing = false
   #shutdown = false
@@ -44,6 +52,7 @@ export class InputSessionAuthority {
   #onRevoked?: (owner: TrustedInputOwner, lease: InputSessionLease, reason: InputSessionStopReason) => void
   #onHardStop?: (reason: InputSessionStopReason) => void
   #onMeetingReserved?: () => void
+  #onMeetingPhaseChanged?: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void
 
   constructor(
     options: {
@@ -55,6 +64,8 @@ export class InputSessionAuthority {
       onHardStop?: (reason: InputSessionStopReason) => void
       /** After an accepted meeting reservation; an interactive lease was already revoked synchronously. */
       onMeetingReserved?: () => void
+      /** Synchronous. A throw never rolls the phase back. */
+      onMeetingPhaseChanged?: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void
     } = {}
   ) {
     this.#token = options.token ?? (() => randomBytes(24).toString('hex'))
@@ -62,6 +73,12 @@ export class InputSessionAuthority {
     this.#onRevoked = options.onRevoked
     this.#onHardStop = options.onHardStop
     this.#onMeetingReserved = options.onMeetingReserved
+    this.#onMeetingPhaseChanged = options.onMeetingPhaseChanged
+  }
+
+  /** Attach the main-process side effects after construction. Later binds replace the previous observer. */
+  bindMeetingPhaseObserver(observer: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void): void {
+    this.#onMeetingPhaseChanged = observer
   }
 
   start(owner: TrustedInputOwner, raw: unknown): InputSessionResult {
@@ -76,7 +93,7 @@ export class InputSessionAuthority {
     // microphone with nobody asking. The resume, or an unlock, admits ambient starts again.
     if (this.#suspended && parsed.data.activation === 'ambient') return { ok: false, reason: 'system_suspend' }
     if (this.#active && !this.#sameContext(this.#active.owner, owner)) this.hardStop('owner-replaced')
-    if (this.#meetingReserved) return { ok: false, reason: 'meeting_reserved' }
+    if (this.hasMeetingReservation) return { ok: false, reason: 'meeting_reserved' }
     // An explicit push-to-talk command (a hardware-minted voice turn) beats an ambient lease. Nothing preempts an
     // explicit lease, and no other source preempts anything.
     if (
@@ -152,13 +169,16 @@ export class InputSessionAuthority {
 
   /** An accepted meeting transition preempts interactive authority and atomically replaces the reservation. */
   reserveMeeting(startedAt: number | null): boolean {
-    if (this.#closing || this.#shutdown || (startedAt !== null && (!Number.isSafeInteger(startedAt) || startedAt <= 0)))
-      return false
+    if (this.#closing || this.#shutdown || !validMeetingClock(startedAt)) return false
     // This is called only after the main meeting identity acceptor admits a transition. Revoke interactive
     // lease authority synchronously, then atomically replace any previous metadata reservation.
     this.#revokeActive('owner-replaced')
-    this.#meetingReserved = true
-    this.#meetingStartedAt = startedAt
+    this.#commit({
+      phase: 'admitting',
+      startedAt,
+      endedBy: null,
+      generation: this.#meetingGeneration + 1
+    })
     try {
       this.#onMeetingReserved?.()
     } catch {
@@ -167,10 +187,64 @@ export class InputSessionAuthority {
     return true
   }
 
-  releaseMeeting(startedAt: number | null): boolean {
-    if (!this.#meetingReserved || this.#meetingStartedAt !== startedAt) return false
-    this.#meetingReserved = false
-    this.#meetingStartedAt = null
+  markMeetingCapturing(startedAt: number | null): boolean {
+    if (this.#meetingPhase !== 'admitting' || this.#meetingStartedAt !== startedAt) return false
+    this.#commit({ phase: 'capturing', startedAt, endedBy: null })
+    return true
+  }
+
+  pauseMeeting(startedAt: number | null): boolean {
+    if (this.#meetingPhase !== 'capturing' || this.#meetingStartedAt !== startedAt) return false
+    this.#commit({ phase: 'paused', startedAt, endedBy: null })
+    return true
+  }
+
+  resumeMeeting(startedAt: number | null): boolean {
+    if (this.#meetingPhase !== 'paused' || this.#meetingStartedAt !== startedAt) return false
+    this.#commit({ phase: 'capturing', startedAt, endedBy: null })
+    return true
+  }
+
+  beginMeetingStop(startedAt: number | null): boolean {
+    if (
+      (this.#meetingPhase !== 'admitting' && this.#meetingPhase !== 'capturing' && this.#meetingPhase !== 'paused') ||
+      this.#meetingStartedAt !== startedAt
+    )
+      return false
+    this.#commit({ phase: 'stopping', startedAt, endedBy: null })
+    return true
+  }
+
+  releaseMeeting(
+    startedAt: number | null,
+    options?: { reason?: InputSessionStopReason; hardStop?: boolean }
+  ): boolean {
+    if (!this.hasMeetingReservation || this.#meetingStartedAt !== startedAt) return false
+    if (options?.hardStop) {
+      this.#commit({
+        phase: 'idle',
+        startedAt: null,
+        endedBy: options.reason ? { reason: options.reason, startedAt } : null
+      })
+    } else {
+      this.#commit({ phase: 'drained', startedAt: null, endedBy: null })
+    }
+    return true
+  }
+
+  resetDrainedMeeting(): void {
+    if (this.#meetingPhase !== 'drained') return
+    this.#commit({ phase: 'idle', startedAt: null, endedBy: null })
+  }
+
+  /**
+   * Drop the Settings microphone meter so a hold can open the mic.
+   * A wake word lease and any explicit lease stay put.
+   */
+  preemptAmbientProbe(): boolean {
+    const lease = this.#active?.lease
+    if (lease?.activation !== 'ambient' || lease.source !== 'application-probe') return false
+    this.#revokeActive('arbitration-preempted')
     return true
   }
 
@@ -232,8 +306,14 @@ export class InputSessionAuthority {
     this.#closing = true
     this.#shutdown = true
     this.hardStop('shutdown')
-    this.#meetingReserved = false
-    this.#meetingStartedAt = null
+    if (!this.hasMeetingReservation && this.#meetingPhase !== 'drained') return
+    const startedAt = this.#meetingStartedAt
+    const wasActive = this.hasMeetingReservation
+    this.#commit({
+      phase: 'idle',
+      startedAt: null,
+      endedBy: wasActive ? { reason: 'shutdown', startedAt } : this.#meetingEndedBy
+    })
   }
 
   get activeLease(): InputSessionLease | null {
@@ -245,8 +325,14 @@ export class InputSessionAuthority {
   get meetingStartedAt(): number | null {
     return this.#meetingStartedAt
   }
+  get meetingPhase(): MeetingPhase {
+    return this.#meetingPhase
+  }
+  get meetingSnapshot(): MeetingPhaseSnapshot {
+    return this.#snapshot()
+  }
   get hasMeetingReservation(): boolean {
-    return this.#meetingReserved
+    return isMeetingActivePhase(this.#meetingPhase)
   }
   ownsInteractiveOwner(webContentsId: number): boolean {
     return this.#active?.owner.webContentsId === webContentsId
@@ -282,4 +368,47 @@ export class InputSessionAuthority {
       expected.contextRevision === actual.contextRevision
     )
   }
+
+  #snapshot(): MeetingPhaseSnapshot {
+    return {
+      phase: this.#meetingPhase,
+      startedAt: this.#meetingStartedAt,
+      generation: this.#meetingGeneration,
+      endedBy: this.#meetingEndedBy
+        ? { reason: this.#meetingEndedBy.reason, startedAt: this.#meetingEndedBy.startedAt }
+        : null
+    }
+  }
+
+  /** Apply a phase change and tell the observer when the phase, clock, or ended-by record moved. */
+  #commit(next: {
+    phase: MeetingPhase
+    startedAt: number | null
+    endedBy: MeetingPhaseEndedBy | null
+    generation?: number
+  }): void {
+    const prev = this.#snapshot()
+    this.#meetingPhase = next.phase
+    this.#meetingStartedAt = next.startedAt
+    this.#meetingEndedBy = next.endedBy
+    if (next.generation !== undefined) this.#meetingGeneration = next.generation
+    const after = this.#snapshot()
+    if (
+      prev.phase === after.phase &&
+      prev.startedAt === after.startedAt &&
+      prev.endedBy?.reason === after.endedBy?.reason &&
+      prev.endedBy?.startedAt === after.endedBy?.startedAt &&
+      (prev.endedBy === null) === (after.endedBy === null)
+    )
+      return
+    try {
+      this.#onMeetingPhaseChanged?.(after, prev)
+    } catch {
+      /* the phase stands even if an observer fails */
+    }
+  }
+}
+
+function validMeetingClock(startedAt: number | null): boolean {
+  return startedAt === null || (Number.isSafeInteger(startedAt) && startedAt > 0)
 }

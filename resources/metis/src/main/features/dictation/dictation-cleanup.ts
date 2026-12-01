@@ -57,6 +57,37 @@ function removeFillers(text: string): string {
     .trim()
 }
 
+const FRENCH_MARK = /(?<=\p{L})(?=[;:!?])/gu
+const PROTECTED_SPANS: readonly RegExp[] = [
+  /[a-z][a-z0-9+.-]*:\/\/[^\s]+/giu,
+  // A host:port with no scheme. The colon sits after a letter, so French spacing would open it.
+  /\blocalhost:\d{1,5}\b|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z0-9-]{2,}:\d{1,5}\b/giu,
+  /mailto:[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu,
+  /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu,
+  /\d{1,2}(?:\s?h\s?:?\s*|\s*:\s*)\d{2}/giu,
+  /(?:[a-z]:[\\/]|\\\\)[^\s]+/giu
+]
+
+/** A url, email, clock time or file path. French spacing must not open a gap inside one. */
+function frenchProtectedSpans(text: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = []
+  for (const pattern of PROTECTED_SPANS) {
+    for (const match of text.matchAll(pattern)) {
+      const at = match.index ?? 0
+      const kept = match[0].replace(/[;:!?.,)]+$/u, '')
+      if (kept.length > 0) spans.push([at, at + kept.length])
+    }
+  }
+  return spans
+}
+
+function spaceFrenchMarks(text: string): string {
+  const spans = frenchProtectedSpans(text)
+  return text.replace(FRENCH_MARK, (_gap, offset: number) =>
+    spans.some(([start, end]) => offset >= start && offset < end) ? '' : ' '
+  )
+}
+
 const FULL_WIDTH: Record<'ja' | 'zh', Record<string, string>> = {
   ja: { ',': '、', '.': '。', '?': '？', '!': '！', ':': '：', ';': '；' },
   zh: { ',': '，', '.': '。', '?': '？', '!': '！', ':': '：', ';': '；' }
@@ -65,9 +96,12 @@ const AFTER_CJK = new RegExp(`([${CJK_CLASS}])\\s*([,.?!:;])(?!\\d)\\s*`, 'gu')
 
 function tidyPunctuation(text: string, language: string): string {
   const table = FULL_WIDTH[hasKana(text) ? 'ja' : 'zh']
-  return text
-    .replace(AFTER_CJK, (_m, char: string, mark: string) => `${char}${table[mark] ?? mark}`)
+  const widened = text.replace(AFTER_CJK, (_m, char: string, mark: string) => `${char}${table[mark] ?? mark}`)
+  // French sets ; : ! ? off from the word before them, but not inside a url, an email, a time or a path.
+  const spaced = language === 'fr' ? spaceFrenchMarks(widened) : widened
+  return spaced
     .replace(language === 'fr' ? /\s+(?=,)/g : /\s+(?=[,;:!?])/g, '')
+    .replace(/\s{2,}(?=[;:!?])/g, ' ')
     .replace(/\s+(?=\.(?:\s|$|[)"'”]))/g, '')
     .replace(/[,;:]+\s*(?=[.!?](?:\s|$)|[。！？])/g, '')
     .replace(/\s{2,}/g, ' ')

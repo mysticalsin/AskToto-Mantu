@@ -5,9 +5,12 @@
  * anyway), and neither is `/v1/use` (a live proxy call, not a durable event).
  *
  * File I/O (loadQueueState/saveQueueState/enqueueOperatorItem/drainOperatorQueue) is impure and talks
- * to `<userDataDir>/operator-queue.json`. Every state transition (addItem, dueItems, markSucceeded,
- * markFailed, consumeDropped, backoffForAttempt) is a pure function over QueueState so the scheduling
- * logic is testable without touching disk.
+ * to `<userDataDir>/operator-queue.json`. Drains share one chain so two callers cannot send the same
+ * item. Each send re-reads the file and writes only that item's outcome, so an enqueue or purge during
+ * the send is not overwritten. A re-read that cannot parse the file does not save over it. Every state
+ * transition (addItem, dueItems, markSucceeded, markFailed,
+ * consumeDropped, backoffForAttempt) is a pure function over QueueState so the scheduling logic is
+ * testable without touching disk.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -163,21 +166,35 @@ export function queueFilePath(userDataDir: string): string {
   return join(userDataDir, OPERATOR_QUEUE_FILE)
 }
 
-/** Corrupt or unreadable file: warn and start empty. Never throws. */
-export function loadQueueState(userDataDir: string): QueueState {
+type QueueRead =
+  | { ok: true; state: QueueState }
+  | { ok: false; reason: 'corrupt' }
+  | { ok: false; reason: 'io'; error: unknown }
+
+/** Missing file is an empty queue. Corrupt JSON and I/O errors stay distinguishable so a drain can
+ *  refuse to overwrite bytes it could not read. */
+function readQueueFile(userDataDir: string): QueueRead {
   const p = queueFilePath(userDataDir)
   try {
-    if (!existsSync(p)) return emptyQueueState()
+    if (!existsSync(p)) return { ok: true, state: emptyQueueState() }
     const parsed = QueueStateSchema.safeParse(JSON.parse(readFileSync(p, 'utf8')))
-    if (!parsed.success) {
-      mainLog.warn('[operator-queue] corrupt queue file, starting empty')
-      return emptyQueueState()
-    }
-    return parsed.data
-  } catch (e) {
-    mainLog.warn('[operator-queue] failed to read queue file, starting empty:', e)
-    return emptyQueueState()
+    if (!parsed.success) return { ok: false, reason: 'corrupt' }
+    return { ok: true, state: parsed.data }
+  } catch (error) {
+    return { ok: false, reason: 'io', error }
   }
+}
+
+/** Corrupt or unreadable file: warn and start empty. Never throws. */
+export function loadQueueState(userDataDir: string): QueueState {
+  const read = readQueueFile(userDataDir)
+  if (read.ok) return read.state
+  if (read.reason === 'corrupt') {
+    mainLog.warn('[operator-queue] corrupt queue file, starting empty')
+  } else {
+    mainLog.warn('[operator-queue] failed to read queue file, starting empty:', read.error)
+  }
+  return emptyQueueState()
 }
 
 /** Atomic write: tmp file then rename, mirroring the tmp+rename pattern used elsewhere in main/store.ts.
@@ -197,6 +214,79 @@ export function saveQueueState(userDataDir: string, state: QueueState): void {
       /* best-effort cleanup only */
     }
   }
+}
+
+/** One drain at a time. The next queued drain starts in the same turn the previous one settles, before
+ *  that drain's callers resume. A drain with nothing to send resolves before this function returns.
+ *  Enqueues stay synchronous: the in-flight send is awaiting them, and the drain re-reads after it. */
+interface DrainJob {
+  run: () => unknown
+  resolve: (value: unknown) => void
+  reject: (reason: unknown) => void
+}
+
+const drainJobs: DrainJob[] = []
+let drainPumping = false
+/** Bumped by every purge. A drain that sees a newer value stops without writing. */
+let purgeGeneration = 0
+
+function isThenable(value: unknown): value is Promise<unknown> {
+  return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function'
+}
+
+function driveDrains(): void {
+  while (drainJobs.length > 0) {
+    const job = drainJobs.shift()
+    if (!job) break
+    let out: unknown
+    try {
+      out = job.run()
+    } catch (error) {
+      job.reject(error)
+      continue
+    }
+    if (isThenable(out)) {
+      void out.then(
+        (value) => {
+          job.resolve(value)
+          driveDrains()
+        },
+        (error: unknown) => {
+          job.reject(error)
+          driveDrains()
+        }
+      )
+      return
+    }
+    job.resolve(out)
+  }
+  drainPumping = false
+  if (drainJobs.length > 0) {
+    drainPumping = true
+    driveDrains()
+  }
+}
+
+function runSerialized<T>(fn: () => T | Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    drainJobs.push({
+      run: fn,
+      resolve: (value) => resolve(value as T),
+      reject
+    })
+    if (!drainPumping) {
+      drainPumping = true
+      driveDrains()
+    }
+  })
+}
+
+function writeQueue(userDataDir: string, state: QueueState, purgeAtStart: number, allowed?: () => boolean): boolean {
+  if (purgeGeneration !== purgeAtStart) return false
+  if (allowed && !allowed()) return false
+  if (purgeGeneration !== purgeAtStart) return false
+  saveQueueState(userDataDir, state)
+  return true
 }
 
 /** Enqueue one failed send. Refuses heartbeat/use paths outright (belt-and-suspenders — callers should
@@ -229,30 +319,85 @@ export function enqueuePreEnrolItem(
 
 /** Drop everything: the kill switch, a revoked seat and an admin licence clear all end reporting. */
 export function purgeOperatorQueue(userDataDir: string): void {
+  purgeGeneration += 1
   saveQueueState(userDataDir, emptyQueueState())
 }
 
+function stoppedReport(userDataDir: string): QueueDrainReport {
+  return { queued: loadQueueState(userDataDir).items.length, dropped: 0 }
+}
+
 /** Send every due item in enqueue order via `send`, update backoff/removal per outcome, persist, and
- *  report the resulting queue depth plus items dropped for cap overflow since the last report. */
-export async function drainOperatorQueue(
+ *  report the resulting queue depth plus items dropped for cap overflow since the last report.
+ *  `allowed`, when given, is checked before each send and before each save. */
+export function drainOperatorQueue(
   userDataDir: string,
   now: number,
-  send: QueueSender
+  send: QueueSender,
+  allowed?: () => boolean
 ): Promise<QueueDrainReport> {
-  let state = prunePreEnrolItems(loadQueueState(userDataDir), now)
-  const due = dueItems(state, now).sort((a, b) => a.enqueuedAt - b.enqueuedAt)
-  for (const item of due) {
-    let result: QueueSendResult
-    try {
-      result = await send(item.path, item.body)
-    } catch {
-      result = { ok: false }
-    }
-    state = result.ok
-      ? markSucceeded(state, item.id)
-      : markFailed(state, item.id, now, { retryAfterMs: result.retryAfterMs })
+  return runSerialized(() => drainOperatorQueueBody(userDataDir, now, send, allowed))
+}
+
+function drainOperatorQueueBody(
+  userDataDir: string,
+  now: number,
+  send: QueueSender,
+  allowed?: () => boolean
+): QueueDrainReport | Promise<QueueDrainReport> {
+  const purgeAtStart = purgeGeneration
+  const attempted = new Set<string>()
+  let sawReadable = false
+  const blocked = (): boolean => purgeGeneration !== purgeAtStart || (allowed !== undefined && !allowed())
+
+  const finish = (result: QueueSendResult, id: string): QueueDrainReport | Promise<QueueDrainReport> => {
+    if (blocked()) return stoppedReport(userDataDir)
+    const fresh = readQueueFile(userDataDir)
+    if (!fresh.ok) return stoppedReport(userDataDir)
+    const updated = result.ok
+      ? markSucceeded(fresh.state, id)
+      : markFailed(fresh.state, id, now, { retryAfterMs: result.retryAfterMs })
+    if (!writeQueue(userDataDir, updated, purgeAtStart, allowed)) return stoppedReport(userDataDir)
+    return takeNext()
   }
-  const consumed = consumeDropped(state)
-  saveQueueState(userDataDir, consumed.state)
-  return { queued: consumed.state.items.length, dropped: consumed.dropped }
+
+  function takeNext(): QueueDrainReport | Promise<QueueDrainReport> {
+    if (blocked()) return stoppedReport(userDataDir)
+    const read = readQueueFile(userDataDir)
+    if (!read.ok) {
+      if (sawReadable) return stoppedReport(userDataDir)
+      const empty = loadQueueState(userDataDir)
+      if (!writeQueue(userDataDir, empty, purgeAtStart, allowed)) return stoppedReport(userDataDir)
+      return { queued: 0, dropped: 0 }
+    }
+    sawReadable = true
+    const loaded = read.state
+    const pruned = prunePreEnrolItems(loaded, now)
+    if (pruned !== loaded && !writeQueue(userDataDir, pruned, purgeAtStart, allowed)) return stoppedReport(userDataDir)
+    const next = dueItems(pruned, now)
+      .filter((item) => !attempted.has(item.id))
+      .sort((a, b) => a.enqueuedAt - b.enqueuedAt)[0]
+    if (!next) {
+      const again = readQueueFile(userDataDir)
+      if (!again.ok) return stoppedReport(userDataDir)
+      const fresh = prunePreEnrolItems(again.state, now)
+      const consumed = consumeDropped(fresh)
+      if (!writeQueue(userDataDir, consumed.state, purgeAtStart, allowed)) return stoppedReport(userDataDir)
+      return { queued: consumed.state.items.length, dropped: consumed.dropped }
+    }
+    attempted.add(next.id)
+    if (blocked()) return stoppedReport(userDataDir)
+    let pending: Promise<QueueSendResult>
+    try {
+      pending = Promise.resolve(send(next.path, next.body))
+    } catch {
+      pending = Promise.resolve({ ok: false })
+    }
+    return pending.then(
+      (result) => finish(result, next.id),
+      () => finish({ ok: false }, next.id)
+    )
+  }
+
+  return takeNext()
 }

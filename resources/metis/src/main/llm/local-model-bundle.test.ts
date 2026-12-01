@@ -154,7 +154,7 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
     expect(local).toMatchObject({
       enabled: false,
       modelId: COMPACT,
-      useFor: { suggest: false, summary: false, vision: false }
+      useFor: { suggest: false, summary: false }
     })
     await expect(provisionLocalModel(local, null, ensure)).resolves.toBe(false)
     expect(ensure).not.toHaveBeenCalled()
@@ -164,11 +164,10 @@ describe('MQA-319: installed compact local model is verified and read-only', () 
   it('hands verified installed text and vision paths to the existing runtime without fetching', async () => {
     writeModel(resources)
     clearWriteSpies()
-    await ensureLocalRuntimeStarted(COMPACT, true)
+    await ensureLocalRuntimeStarted(COMPACT)
     expect(localRuntime.start).toHaveBeenCalledExactlyOnceWith({
       gguf: paths(resources).gguf,
       mmproj: paths(resources).mmproj,
-      vision: true,
       ctxSize: expect.any(Number),
       parallel: expect.any(Number),
       gpuLayers: expect.any(Number)

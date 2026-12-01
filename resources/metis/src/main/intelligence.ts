@@ -5,6 +5,9 @@ import { existsSync } from 'node:fs'
 import { getSettings } from './store'
 import { sameFileDocument, stripQueryAndHash } from './file-url'
 import { devEnv, devToolsEnabled } from './dev-env'
+import { openExternalLink } from './features/links/open-external-link'
+import { placeWindowOn } from './display-target'
+import { mainLog } from './logger'
 
 /** Private View (content protection) for the dashboard — mirrors the overlay's contentProtectionOn().
  *  The dashboard aggregates the most sensitive cross-meeting data (people/accounts/deals/quotes/
@@ -54,6 +57,7 @@ function bundleIndexHtml(): string | null {
  *  already-open window keeps rendering the decrypted brain (people/accounts/deals/quotes/commitments)
  *  without asking main again, so the gate only holds if the window itself goes. */
 export function closeIntelligenceWindow(): void {
+  intelUrl = ''
   if (intelWin && !intelWin.isDestroyed()) intelWin.destroy()
 }
 
@@ -111,6 +115,7 @@ export function openIntelligenceWindow(avoid?: {
   height: number
 }): { ok: boolean; error?: string } {
   if (intelWin && !intelWin.isDestroyed()) {
+    if (typeof intelWin.isMinimized === 'function' && intelWin.isMinimized()) intelWin.restore()
     intelWin.show()
     intelWin.focus()
     return { ok: true }
@@ -145,18 +150,26 @@ export function openIntelligenceWindow(avoid?: {
       // openable in a packaged build — on the one window whose preload can read the decrypted brain.
       // Same shared gate the three windows in index.ts use.
       devTools: devToolsEnabled(),
-      webSecurity: true
+      webSecurity: true,
+      backgroundThrottling: true
     }
   })
+  // On mixed-DPI Windows setups, a single constructor rect can land mis-sized after crossing displays.
+  if (typeof intelWin.setBounds === 'function') placeWindowOn(intelWin, place)
   // Private View covers the dashboard too — without this the most sensitive aggregated view stayed
   // screen-capturable even with Private View on everywhere else.
   intelWin.setContentProtection(intelCpOn())
   intelWin.on('closed', () => {
     intelWin = null
+    intelUrl = ''
   })
-  // Same discipline as the overlay: external links open in the real browser, never in-window.
+  // Same allow-list as the overlay, including the userinfo refusal. The child window stays denied.
   intelWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(url)) void shell.openExternal(url)
+    void openExternalLink(url, {
+      openExternal: (target) => shell.openExternal(target),
+      // No link-failure channel on this window. openExternalLink still settles a rejected browser open.
+      notifyFailure: () => undefined
+    })
     return { action: 'deny' }
   })
   // The dashboard is a single bundled document and never legitimately navigates. Deny every renderer-
@@ -165,6 +178,14 @@ export function openIntelligenceWindow(avoid?: {
   // (will-navigate only fires for renderer-initiated navigations).
   intelWin.webContents.on('will-navigate', (e) => e.preventDefault())
   intelUrl = pathToFileURL(html).href
-  void intelWin.loadFile(html)
+  const currentWin = intelWin
+  void currentWin.loadFile(html).catch((err) => {
+    mainLog.warn('[intelligence] failed to load dashboard:', err)
+    if (intelWin === currentWin) {
+      intelUrl = ''
+      intelWin = null
+    }
+    if (!currentWin.isDestroyed()) currentWin.destroy()
+  })
   return { ok: true }
 }

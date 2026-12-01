@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, open } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { safeStorage } from 'electron'
-import { decryptSecret, encryptSecret, useFileBackend } from '../../secrets'
+import { decryptSecret, encryptSecret, localKeystoreEnabled, useFileBackend } from '../../secrets'
 import { atomicSavedWrite } from '../storage/atomic-saved-write'
 
 /**
@@ -69,6 +69,9 @@ const OSCRYPT_V10_MIN_INDEXABLE = OSCRYPT_V10_PREFIX.length + 12 // the substr(1
 
 /** Unwrap a raw safeStorage blob (also the legacy v1 transcript body). Throws an ordinary Error on bad input. */
 export function unwrapWithKeychain(blob: Buffer): string {
+  // The flag is checked inside the decrypt, not only by callers. On darwin, decryptString probes
+  // the login Keychain before it returns, so a caller that reaches this function still must not.
+  if (localKeystoreEnabled()) throw new Error('refused')
   if (blob.length === 0) throw new Error('wrapped key is empty')
   if (
     blob.subarray(0, OSCRYPT_V10_PREFIX.length).equals(OSCRYPT_V10_PREFIX) &&
@@ -113,14 +116,15 @@ export function unwrapContentKey(wrapped: string, options: UnwrapContentKeyOptio
       }
     }
     // safeStorage path: 'S:' prefix, or legacy bare base64 (no prefix).
-    const canRecover = allowKeychainRecovery && safeStorage.isEncryptionAvailable()
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE && !canRecover) {
+    // Checked before isEncryptionAvailable: on macOS that probe can itself touch the Keychain.
+    if (localKeystoreEnabled()) {
       return {
         ok: false,
         reason: 'refused',
         error: new Error('Keychain-wrapped transcript is unavailable while the local keystore is active')
       }
     }
+    const canRecover = allowKeychainRecovery && safeStorage.isEncryptionAvailable()
     const raw = wrapped.startsWith('S:') ? wrapped.slice(2) : wrapped
     return {
       ok: true,

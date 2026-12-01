@@ -1,21 +1,23 @@
 import Anthropic from '@anthropic-ai/sdk'
 import type { AskStart } from '@shared/ipc'
 import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
-import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText, imageMime, VISION_GUARD } from './shared'
+import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 
-function anthropicMessages(req: AskStart): Anthropic.MessageParam[] {
+function anthropicMessages(req: AskStart, includeVisionImage = true): Anthropic.MessageParam[] {
   const msgs: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }))
-  const text = userText(req)
-  if (req.mode === 'vision' && req.image) {
+  if (includeVisionImage && req.visionImage) {
     msgs.push({
       role: 'user',
       content: [
-        { type: 'image', source: { type: 'base64', media_type: imageMime(req.image), data: req.image } },
-        { type: 'text', text: text + VISION_GUARD }
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/jpeg', data: req.visionImage }
+        },
+        { type: 'text', text: userText(req) }
       ]
     })
   } else {
-    msgs.push({ role: 'user', content: text })
+    msgs.push({ role: 'user', content: userText(req) })
   }
   return msgs
 }
@@ -26,6 +28,12 @@ function isTtlRejection(e: unknown): boolean {
     (blob.includes('400') || blob.includes('invalid')) &&
     (blob.includes('ttl') || blob.includes('cache_control') || blob.includes('1h'))
   )
+}
+
+function isVisionRejection(e: unknown): boolean {
+  const status = (e as { status?: number })?.status
+  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  return status === 400 || blob.includes('400') || blob.includes('image') || blob.includes('invalid_request_error')
 }
 
 function systemBlocks(opts: StreamOptions, ttl: CacheTtl): Anthropic.TextBlockParam[] {
@@ -47,6 +55,9 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
   let aborted = false
   let wd: { ping: () => void; clear: () => void }
   let usedTtl: CacheTtl = '1h'
+  let includeVision = Boolean(opts.req.visionImage)
+  let usedVision = includeVision
+  let emittedText = false
   let current: ReturnType<Anthropic['messages']['stream']> | null = null
   const fail = (e: unknown): void => {
     if (settled || aborted) return // user-initiated abort isn't an error
@@ -62,16 +73,32 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
 
   const start = (ttl: CacheTtl): ReturnType<Anthropic['messages']['stream']> => {
     usedTtl = ttl
+    usedVision = includeVision && Boolean(opts.req.visionImage)
     const stream = client.messages.stream({
       model: opts.model,
       max_tokens: opts.req.mode === 'recap' ? 8192 : 4096, // recaps run long — give them headroom
       ...(noTemperature ? {} : { temperature: opts.temperature }),
       // Breakpoint on the last STABLE system block. 1h TTL: meetings have coffee-break gaps.
       system: systemBlocks(opts, ttl),
-      messages: anthropicMessages(opts.req)
+      messages: anthropicMessages(opts.req, usedVision)
     })
     current = stream
     return stream
+  }
+
+  const maybeRetry = (e: unknown): boolean => {
+    if (usedTtl === '1h' && isTtlRejection(e)) {
+      wd.clear()
+      attach(start('5m'))
+      return true
+    }
+    if (usedVision && !emittedText && isVisionRejection(e)) {
+      includeVision = false
+      wd.clear()
+      attach(start(usedTtl))
+      return true
+    }
+    return false
   }
 
   const attach = (stream: ReturnType<Anthropic['messages']['stream']>): void => {
@@ -83,22 +110,20 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
       stream.abort()
     }, opts.idleMs)
     stream.on('text', (t: string) => {
+      if (current !== stream || settled || aborted) return
+      emittedText = true
       wd.ping()
       opts.handlers.onDelta(t)
     })
     stream.on('error', (e: unknown) => {
-      if (settled || aborted) return
-      if (usedTtl === '1h' && isTtlRejection(e)) {
-        wd.clear()
-        attach(start('5m'))
-        return
-      }
+      if (current !== stream || settled || aborted) return
+      if (maybeRetry(e)) return
       fail(e)
     })
     stream
       .finalMessage()
       .then((m: { usage?: unknown; stop_reason?: unknown }) => {
-        if (settled) return
+        if (current !== stream || settled || aborted) return
         settled = true
         wd.clear()
         const stopReason = typeof m.stop_reason === 'string' && m.stop_reason ? m.stop_reason : 'unexpected_eof'
@@ -109,12 +134,8 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
         opts.handlers.onDone(mapAnthropicUsage(m.usage, usedTtl), completion)
       })
       .catch((e: unknown) => {
-        if (settled || aborted) return
-        if (usedTtl === '1h' && isTtlRejection(e)) {
-          wd.clear()
-          attach(start('5m'))
-          return
-        }
+        if (current !== stream || settled || aborted) return
+        if (maybeRetry(e)) return
         fail(e)
       })
   }

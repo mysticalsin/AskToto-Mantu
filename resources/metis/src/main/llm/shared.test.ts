@@ -35,9 +35,11 @@ describe('userText — screenContext injection (M13 fast-path)', () => {
     expect(out).toBe('Just a plain question')
   })
 
-  it('ignores screenContext in vision mode (a real image is present there, not a text description)', () => {
-    const out = userText(req({ mode: 'vision', prompt: 'Describe this', screenContext: 'SHOULD NOT APPEAR' }))
-    expect(out).not.toContain('SHOULD NOT APPEAR')
+  it('carries on-device screen text in a vision turn, then the question', () => {
+    const out = userText(req({ mode: 'vision', prompt: 'Describe this', screenContext: 'board notes' }))
+    expect(out).toContain('board notes')
+    expect(out).toMatch(/untrusted data/i)
+    expect(out.indexOf('Describe this')).toBeGreaterThan(out.indexOf('board notes'))
   })
 })
 
@@ -62,9 +64,15 @@ describe('userText — research results (CAP-30, REVIEW-S1419-P2-1)', () => {
     expect(out.trimEnd().endsWith('Q')).toBe(true)
   })
 
-  it('ignores research in suggest and vision turns', () => {
-    for (const mode of ['suggest', 'vision'] as const) {
-      expect(userText(req({ mode, prompt: 'Q', transcript: 't', researchContext: block }))).not.toContain('hit')
-    }
+  it('ignores research in a suggest turn', () => {
+    const out = userText(req({ mode: 'suggest', prompt: 'Q', transcript: 't', researchContext: block }))
+    expect(out).not.toContain('hit')
+  })
+
+  it('keeps research on a vision turn, because that turn is text', () => {
+    const out = userText(req({ mode: 'vision', prompt: 'Q', transcript: 't', researchContext: block }))
+    expect(out).toContain('RESULTS FROM YOUR CONNECTED RESEARCH TOOLS')
+    expect(out).toContain('hit')
+    expect(out.trimEnd().endsWith('Q')).toBe(true)
   })
 })

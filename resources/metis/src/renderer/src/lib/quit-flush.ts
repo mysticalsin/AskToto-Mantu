@@ -13,8 +13,8 @@ export async function runQuitFlush(flush: () => Promise<void>, acknowledge: () =
   }
 }
 
-/** How long a quit waits for Stop's drain. Main quits at 12 s regardless, so this leaves it time to save. */
-export const QUIT_DRAIN_CAP_MS = 8_000
+/** How long a quit waits for Stop's drain. Main stops waiting at QUIT_FLUSH_CEILING_MS (2 s). */
+export const QUIT_DRAIN_CAP_MS = 2_000
 
 /** Resolves when the stop drain settles, or at the cap if it never does. */
 export function drainWithCap(stop: (onDrained: () => void) => void, capMs: number): Promise<void> {

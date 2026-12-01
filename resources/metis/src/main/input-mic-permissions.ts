@@ -9,7 +9,7 @@ interface InputMicPermissionDependencies {
   getWindow: () => Electron.BrowserWindow | null
   isAuthenticated: () => boolean
   isCaptureLifecycleReady: () => boolean
-  /** True only while a user-started Listen has armed the system-audio loopback (main-owned `audioArmed`). */
+  /** True only while Listen has armed system-audio capture. Electron 43 sends that as empty mediaTypes. */
   isDisplayCaptureArmed: () => boolean
   currentContext: () => Pick<TrustedInputOwner, 'authSessionGeneration' | 'contextRevision'>
   authority: InputSessionAuthority
@@ -80,28 +80,6 @@ export function installInputMicPermissionHandlers(deps: InputMicPermissionDepend
     return { allowed: interactiveOwner || meetingCaptureOwner, interactive: interactiveOwner }
   }
 
-  const displayCaptureAllowed = (
-    webContents: Electron.WebContents | null,
-    details: Electron.MediaAccessPermissionRequest | null,
-    permission: string
-  ): boolean => {
-    const win = deps.getWindow()
-    if (!details || !deps.isDisplayCaptureArmed() || !deps.isCaptureLifecycleReady() || !deps.isAuthenticated())
-      return false
-    if (!webContents || !win || win.isDestroyed() || webContents !== win.webContents || details.isMainFrame !== true)
-      return false
-    const currentUrl = webContents.getURL()
-    const mainFrame = webContents.mainFrame
-    if (!currentUrl || details.requestingUrl !== currentUrl) return false
-    if (!mainFrame || mainFrame.parent !== null || mainFrame.url !== currentUrl) return false
-    try {
-      if (!details.securityOrigin || new URL(details.securityOrigin).origin !== new URL(currentUrl).origin) return false
-    } catch {
-      return false
-    }
-    return deps.allowExistingPermission(webContents, permission)
-  }
-
   const requestHandler: PermissionRequestHandler = (webContents, permission, callback, details) => {
     if (permission !== 'media') {
       callback(deps.allowExistingPermission(webContents, permission))
@@ -114,16 +92,9 @@ export function installInputMicPermissionHandlers(deps: InputMicPermissionDepend
         ? (details as Electron.MediaAccessPermissionRequest)
         : null
     const mediaTypes = mediaDetails?.mediaTypes
-    // Electron routes getDisplayMedia (Listen's system-audio loopback) through here as 'media' with an EMPTY
-    // mediaTypes list, before the display-media handler runs. It needs no microphone claim: admit it only for the
-    // current authenticated main top frame while Listen has armed the loopback. The display-media handler then
-    // applies the loopback grant rules (accepted Listen context, pending grant, screen source).
-    if (Array.isArray(mediaTypes) && mediaTypes.length === 0) {
-      callback(displayCaptureAllowed(webContents, mediaDetails, permission))
-      return
-    }
     const audioRequested = Array.isArray(mediaTypes) && mediaTypes.includes('audio')
     const knownMediaTypes = Array.isArray(mediaTypes) && mediaTypes.length > 0
+    const emptyMediaTypes = Array.isArray(mediaTypes) && mediaTypes.length === 0
     let originMatches = false
     try {
       const currentUrl = webContents?.getURL()
@@ -141,16 +112,33 @@ export function installInputMicPermissionHandlers(deps: InputMicPermissionDepend
       audioRequested && mediaDetails
         ? microphoneAccess(webContents, mediaDetails.requestingUrl, mediaDetails.isMainFrame, true)
         : { allowed: true, interactive: false }
-    const permissionAllowed =
-      knownMediaTypes &&
-      (!audioRequested ||
-        (mediaDetails !== null &&
-          mediaDetails.isMainFrame === true &&
-          mediaDetails.requestingUrl === currentUrl &&
-          originMatches &&
-          currentTopFrame &&
-          access.allowed)) &&
+    // Empty mediaTypes is Electron 43's getDisplayMedia shape. It must not take the microphone claim path.
+    const displayWin =
+      emptyMediaTypes && !audioRequested && deps.isDisplayCaptureArmed() ? deps.getWindow() : null
+    const displayCaptureAllowed =
+      displayWin !== null &&
+      !displayWin.isDestroyed() &&
+      deps.isCaptureLifecycleReady() &&
+      deps.isAuthenticated() &&
+      !!webContents &&
+      webContents === displayWin.webContents &&
+      mediaDetails !== null &&
+      mediaDetails.isMainFrame === true &&
+      mediaDetails.requestingUrl === currentUrl &&
+      originMatches &&
+      currentTopFrame &&
       deps.allowExistingPermission(webContents, permission)
+    const permissionAllowed =
+      displayCaptureAllowed ||
+      (knownMediaTypes &&
+        (!audioRequested ||
+          (mediaDetails !== null &&
+            mediaDetails.isMainFrame === true &&
+            mediaDetails.requestingUrl === currentUrl &&
+            originMatches &&
+            currentTopFrame &&
+            access.allowed)) &&
+        deps.allowExistingPermission(webContents, permission))
     const captureClaimed =
       !audioRequested ||
       !permissionAllowed ||

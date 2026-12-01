@@ -3,9 +3,8 @@
  *
  * It drives main's native device flow (main/dust-oauth.ts through dustLoginBegin / dustLoginPoll /
  * dustLoginPickWorkspace). Main opens Dust's page in the browser and keeps the device code and tokens; this only
- * sees the user code, the workspace list and results. The managed Dust CLI install runs in the background and never
- * fails sign-in (FR-004): only Spotlight Ref needs the CLI. The workspace is chosen automatically when the saved
- * (or IT policy) workspace is in the list or there is only one (FR-005).
+ * sees the user code, the workspace list and results. Sign-in does not install a CLI. The workspace is chosen
+ * automatically when the saved (or IT policy) workspace is in the list or there is only one (FR-005).
  */
 
 export interface DustWorkspace {
@@ -27,8 +26,6 @@ export interface DustSignInDeps {
   begin(): Promise<{ ok: boolean; error?: string; userCode?: string; verificationUri?: string; expiresInSec?: number; intervalSec?: number }>
   poll(): Promise<{ status: string; error?: string; workspaces?: DustWorkspace[] }>
   pick(workspaceId: string): Promise<{ ok: boolean; error?: string }>
-  /** Background managed-CLI install; its result is ignored by sign-in. */
-  installCli(): Promise<unknown>
   /** Makes Dust the active provider unless IT locks the provider; re-reads settings either way. */
   useDust(): Promise<void>
   /** Saved or IT-policy workspace id ('' when none). */
@@ -79,9 +76,6 @@ export class DustSignInFlow {
   async start(): Promise<void> {
     const run = ++this.run
     this.set({ phase: 'starting' })
-    void Promise.resolve()
-      .then(() => this.deps.installCli())
-      .catch(() => {})
     let begun: Awaited<ReturnType<DustSignInDeps['begin']>>
     try {
       begun = await this.deps.begin()

@@ -15,6 +15,10 @@ import type { SealedScopedIo } from '../infra/storage/sealed-scoped-store'
 import { registerConversationWorkspaceIpc } from '../ipc/conversation-workspace-ipc'
 import { registerConversationsIpc } from '../ipc/conversations-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
+import { getPublishedSettingsObservation } from '../settings-observation'
+import { bindAskAttachmentLedger } from '../features/history-merge'
+import { asksFromConversationService } from '../features/history-merge/ask-source'
+import { installAskHistorySource } from '../features/history-merge/install'
 import { ownerPartitionScope } from './owner-partition-scope'
 
 export interface ConversationsWiringDeps {
@@ -35,9 +39,17 @@ export interface ConversationsWiringDeps {
   audit(record: { phase: ConversationAuditPhase; reason?: string; count?: number }): void
   /** The workspace-state audit (G50): phase tokens and counts only. */
   workspaceAudit?(record: { phase: WorkspaceAuditPhase; reason?: string; count?: number }): void
+  /** askSaveConversations from the last published settings (default off); a test seam. */
+  saveEnabled?(): boolean
   /** Defaults to G19's partition in force; a test seam. */
   partition?(): string | null
   now?(): number
+}
+
+/** Off unless the last published settings are readable and say so. */
+function savedChatsEnabled(): boolean {
+  const published = getPublishedSettingsObservation()
+  return published?.readable === true && published.settings.askSaveConversations === true
 }
 
 const PARTITION = /^(?:legacy|[0-9a-f]{24})$/
@@ -56,6 +68,7 @@ const CONVERSATION = /^c_[0-9a-f]{32}$/
 export function bootstrapConversations(deps: ConversationsWiringDeps) {
   const scope = ownerPartitionScope({ ownerSession: deps.ownerSession, partition: deps.partition })
   const root = (): string => join(deps.userDataPath(), 'conversations')
+  bindAskAttachmentLedger(root())
   const partitionOf = (partitionId: string): string => {
     if (!PARTITION.test(partitionId)) throw new Error('invalid memory partition')
     return partitionId
@@ -135,11 +148,13 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     store: conversationStore,
     scope,
     now: deps.now ?? Date.now,
+    saveEnabled: deps.saveEnabled ?? savedChatsEnabled,
     assistants: assistantRows,
     meetings: meetingFiles,
     remote: deps.remote,
     audit: (phase, detail) => deps.audit({ phase, ...detail })
   })
+  installAskHistorySource(asksFromConversationService(service))
   registerConversationsIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,

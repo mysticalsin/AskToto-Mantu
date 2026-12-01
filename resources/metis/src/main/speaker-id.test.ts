@@ -14,6 +14,7 @@ vi.mock('./logger', () => ({
 
 import { createSpeakerId, isEchoBleed } from './speaker-id'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { readModuleSource } from '../test-helpers/module-source'
 
 /** Fake extractor: derives the "embedding" from the first sample value — window [v, ...] becomes a
  *  one-hot-ish vector along axis v, so tests choose voices by constructing windows. */
@@ -67,47 +68,79 @@ describe('labelWindow', () => {
     expect(await id.labelWindow(windowFor(0))).toMatchObject({ name: 'Speaker 1' })
   })
 
-  it('prefers an enrolled profile over a cluster label once the voice is known', async () => {
+  it('keeps a legacy profile listed and does not match it while voice memory is on', async () => {
+    writeFileSync(
+      join(dir, 'voiceprints.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 4 }]
+      })
+    )
     const id = makeId(dir)
-    expect(await id.enroll('Jane Doe', [windowFor(2), windowFor(2)])).toBe(true)
     const label = await id.labelWindow(windowFor(2))
-    expect(label).toMatchObject({ name: 'Jane Doe', source: 'profile' })
-    expect(label!.similarity).toBeGreaterThanOrEqual(0.55)
-    // A different voice still clusters.
+    expect(label).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
+    // A different voice still clusters, and a new person is not added to the store.
     expect(await id.labelWindow(windowFor(5))).toMatchObject({ source: 'cluster' })
+    expect(await id.enroll('Bob Smith', [windowFor(5)])).toBe(false)
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
   })
 
   it('profiles persist across instances (the voice memory survives restarts)', async () => {
-    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    writeFileSync(
+      join(dir, 'voiceprints.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 4 }]
+      })
+    )
     const fresh = makeId(dir)
-    expect(fresh.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
-    expect(await fresh.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    expect(fresh.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
+    expect(await fresh.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
   })
 
-  it('re-enrolling reinforces the profile (sample counts accumulate)', async () => {
+  it('enrolling a person again does not reinforce the saved profile', async () => {
+    writeFileSync(
+      join(dir, 'voiceprints.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 4 }]
+      })
+    )
     const id = makeId(dir)
-    await id.enroll('Jane Doe', [windowFor(2)])
-    await id.enroll('Jane Doe', [windowFor(2), windowFor(2)])
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 3 }])
+    expect(await id.enroll('Jane Doe', [windowFor(2), windowFor(2)])).toBe(false)
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
   })
 
   it('deleteProfile removes the voiceprint (privacy contract)', async () => {
+    writeFileSync(
+      join(dir, 'voiceprints.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 4 }]
+      })
+    )
     const id = makeId(dir)
-    await id.enroll('Jane Doe', [windowFor(2)])
     expect(id.deleteProfile('Jane Doe')).toBe(true)
     expect(id.listProfiles()).toEqual([])
     expect(await id.labelWindow(windowFor(2))).toMatchObject({ source: 'cluster' })
     expect(id.deleteProfile('nobody')).toBe(false)
   })
 
-  it('a >30min silence gap resets session labels (new meeting), enrolled names survive', async () => {
+  it('a >30min silence gap resets session labels (new meeting), saved names survive', async () => {
+    writeFileSync(
+      join(dir, 'voiceprints.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 4 }]
+      })
+    )
     let t = 1_000_000
     const id = makeId(dir, { now: () => t })
-    await id.enroll('Jane Doe', [windowFor(2)])
     expect((await id.labelWindow(windowFor(0)))!.name).toBe('Speaker 1')
     t += 31 * 60_000
     expect((await id.labelWindow(windowFor(5)))!.name).toBe('Speaker 1') // numbering restarted
-    expect((await id.labelWindow(windowFor(2)))!.name).toBe('Jane Doe') // profiles unaffected
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 2', source: 'cluster' })
+    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
   })
 
   it('degrades to null when no extractor is available — transcription must never notice', async () => {
@@ -151,7 +184,7 @@ describe('voiceprints are saved only after the user opts in', () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('keeps the voices of a store from an earlier version (migrated to the sealed file) and still names them', async () => {
+  it('keeps a voice from an earlier version and does not name it while voice memory is off', async () => {
     const store = join(dir, 'voiceprints.json')
     const earlier = JSON.stringify({
       version: 1,
@@ -160,12 +193,12 @@ describe('voiceprints are saved only after the user opts in', () => {
     writeFileSync(store, earlier)
     const id = withoutOptIn()
 
-    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
     expect(await id.enroll('Jane Doe', [windowFor(2)])).toBe(false)
     for (let i = 0; i < 3; i++) await id.labelWindow(windowFor(5))
     expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: 'Bob Smith' }])).toBe(0)
     expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
-    // The clear file is gone; its voices live on in the sealed file (details: the migration suite below).
+    // The clear file is gone; its voices live on in the sealed file and are not deleted.
     expect(existsSync(store)).toBe(false)
     expect(readFileSync(join(dir, 'voiceprints.bin'), 'utf8')).not.toContain('Jane Doe')
   })
@@ -180,12 +213,15 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
   })
 
   it('never writes a voiceprint as clear JSON', async () => {
-    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    const id = makeId(dir)
+    for (let i = 0; i < 3; i++) await id.observeOperatorWindow(windowFor(3))
+    id.resetSession()
     expect(existsSync(clearStore())).toBe(false)
     const raw = readFileSync(sealedStore(), 'utf8')
-    expect(raw).not.toContain('Jane Doe')
+    expect(raw).not.toContain('__operator__')
     expect(raw).not.toContain('centroid')
-    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
+    expect(makeId(dir).listProfiles()).toEqual([])
+    expect(await makeId(dir).labelWindow(windowFor(3))).toMatchObject({ echo: true })
   })
 
   it('migrates an old clear store once: sealed copy written, clear file removed, voices kept', () => {
@@ -233,16 +269,21 @@ describe('voiceprints are sealed at rest (SEC M5)', () => {
         decrypt: testSeal.decrypt
       }
     })
-    await id.enroll('Jane Doe', [windowFor(2)])
+    for (let i = 0; i < 3; i++) await id.observeOperatorWindow(windowFor(2))
+    id.resetSession()
     expect(readdirSync(dir)).toEqual([])
   })
 
   it('removes a stale clear file when the sealed store already exists', async () => {
-    await makeId(dir).enroll('Jane Doe', [windowFor(2)])
+    const id = makeId(dir)
+    for (let i = 0; i < 3; i++) await id.observeOperatorWindow(windowFor(3))
+    id.resetSession()
     writeFileSync(clearStore(), clear)
     makeId(dir)
     expect(existsSync(clearStore())).toBe(false)
-    expect(makeId(dir).listProfiles()).toEqual([{ name: 'Jane Doe', samples: 1 }])
+    expect(makeId(dir).listProfiles()).toEqual([])
+    expect(testSeal.decrypt(readFileSync(sealedStore()))).not.toContain('Jane Doe')
+    expect(await makeId(dir).labelWindow(windowFor(3))).toMatchObject({ echo: true })
   })
 })
 
@@ -443,8 +484,14 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
   })
 
   it('discardSession preserves profiles that were already stored', async () => {
+    writeFileSync(
+      join(dir, 'voiceprints.json'),
+      JSON.stringify({
+        version: 1,
+        profiles: [{ name: 'Jane Doe', centroid: [0, 0, 1, 0, 0, 0, 0, 0.1], samples: 1 }]
+      })
+    )
     const id = makeId(dir)
-    await id.enroll('Jane Doe', [windowFor(2)])
 
     id.discardSession()
 
@@ -453,14 +500,14 @@ describe('echo defense — operator buffer + THEM-window echo detection', () => 
 })
 
 describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P2 §3.4)', () => {
-  it('folds a well-populated live cluster into a permanent voiceprint under the resolved name', async () => {
+  it('does not fold a well-populated live cluster into a voiceprint for another person', async () => {
     const id = makeId(dir)
     for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(2)) // populates the "Speaker 1" embedding buffer
     const enrolled = id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: 'Jane Doe' }])
-    expect(enrolled).toBe(1)
-    expect(id.listProfiles()).toEqual([{ name: 'Jane Doe', samples: 4 }])
-    // The very next window from the same voice is now recognized by profile, not by cluster.
-    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Jane Doe', source: 'profile' })
+    expect(enrolled).toBe(0)
+    expect(id.listProfiles()).toEqual([])
+    // The same voice starts again as a session cluster. It is not remembered.
+    expect(await id.labelWindow(windowFor(2))).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
   })
 
   it('skips a cluster below the quality gate (fewer than 3 buffered windows)', async () => {
@@ -482,7 +529,7 @@ describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P
     expect(id.autoEnrollFromLabeledWindows([{ clusterLabel: 'Speaker 1', name: '   ' }])).toBe(0)
   })
 
-  it('returns the count of names actually enrolled across several pairs', async () => {
+  it('returns zero when every resolved name is a person other than the operator', async () => {
     const id = makeId(dir)
     for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(2)) // "Speaker 1"
     for (let i = 0; i < 4; i++) await id.labelWindow(windowFor(5)) // "Speaker 2"
@@ -490,14 +537,15 @@ describe('autoEnrollFromLabeledWindows — Teams-VTT auto-enrollment flywheel (P
       { clusterLabel: 'Speaker 1', name: 'Jane Doe' },
       { clusterLabel: 'Speaker 2', name: 'Bob Smith' }
     ])
-    expect(enrolled).toBe(2)
-    expect(new Set(id.listProfiles().map((p) => p.name))).toEqual(new Set(['Jane Doe', 'Bob Smith']))
+    expect(enrolled).toBe(0)
+    expect(id.listProfiles()).toEqual([])
   })
 })
 
 describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)', () => {
-  // index.ts has no unit harness (see MQA-043's test above), so this pins the wiring against the source.
+  // The live feeds moved to asr-feed-ipc.ts. index.ts still owns the import speaker owner.
   const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+  const feedSrc = readModuleSource(__dirname, './ipc/asr-feed-ipc').text
   const preloadSrc = readFileSync(join(__dirname, '..', 'preload', 'index.ts'), 'utf8')
 
   it('the IPC channel name exists and follows the parakeetFeed/appleSpeechFeed naming convention', () => {
@@ -506,9 +554,9 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
   })
 
   it('the handler returns a best-effort { name?, echo? } shape, gated on Float32Array + size, and flags echo', () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.speakerEmbed')
+    const start = sourceIndexOf(feedSrc, 'ipcMain.handle(IPC.speakerEmbed')
     expect(start).toBeGreaterThan(-1)
-    const body = indexSrc.slice(start, start + 2500)
+    const body = feedSrc.slice(start, start + 2500)
     expect(body).toMatch(/if \(!\(p\?\.samples instanceof Float32Array\)\) return \{\}/)
     expect(body).toMatch(/if \(p\.samples\.length > 16_000 \* 30\) return \{\}/)
     expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
@@ -517,22 +565,24 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
     // (silent skip used to leave operator loopback bleed labeled as THEM).
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
     expect(body).toMatch(/if \(label\) return \{ name: label\.name \}/)
-    expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+    expect(body).toMatch(/p\.partial === true/)
+    expect(body).not.toMatch(/await observeOperatorAudio/)
+    expect(body).toMatch(/observeOperatorAudio\(p\.samples, speakerKey\)/)
     expect(body).toMatch(/return \{\}\s*\n\s*\}\)/)
   })
 
-  it('awaits every live native-dependent speaker call and marks the import owner', () => {
-    for (const marker of [
-      'ipcMain.handle(IPC.parakeetFeed',
-      'ipcMain.handle(IPC.appleSpeechFeed',
-      'ipcMain.handle(IPC.speakerEmbed'
-    ]) {
-      const start = sourceIndexOf(indexSrc, marker)
+  it('runs the live embed beside decode and still marks the import owner', () => {
+    for (const marker of ['ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed']) {
+      const start = sourceIndexOf(feedSrc, marker)
       expect(start, marker).toBeGreaterThan(-1)
-      const body = indexSrc.slice(start, start + 2500)
+      const body = feedSrc.slice(start, start + 2500)
       expect(body).toMatch(/const speakerKey = captureLiveSpeakerKey\(p\.startedAt\)/)
-      expect(body).toMatch(/await labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
-      expect(body).toMatch(/await observeOperatorAudio\(p\.samples, speakerKey\)/)
+      expect(body).toMatch(/Promise\.all\(/)
+      expect(body).toMatch(/labelThemAudio\(p\.samples, speakerKey, 'live'\)/)
+      expect(body).toMatch(/p\.partial === true/)
+      expect(body).not.toMatch(/await observeOperatorAudio/)
+      expect(body).toMatch(/observeOperatorAudio\(p\.samples, speakerKey\)/)
+      expect(body).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
     }
     expect(indexSrc).toMatch(
       /speakerFor:\s*async\s*\(samples,\s*attempt\)\s*=>\s*\(await labelThemAudio\(samples, captureImportSpeakerKey\(attempt\), 'import'\)\)\?\.name \?\? null/
@@ -545,9 +595,13 @@ describe('speaker:embed — the Whisper-engine speaker-embedding tap (contract)'
   })
 
   it('the preload bridges it with the same {samples, speaker} payload shape as parakeetFeed', () => {
-    expect(preloadSrc).toMatch(
-      /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*startedAt\?: number\s*\):\s*Promise<\{ name\?: string; echo\?: boolean \}>\s*=>[\s\S]*ipcRenderer\.invoke\(IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/
+    const bridge = new RegExp(
+      /speakerEmbed:\s*\(\s*samples: Float32Array,\s*speaker: string,\s*/.source +
+        /startedAt\?: number\s*\):\s*Promise<\{ name\?: string; echo\?: boolean; /.source +
+        /cluster\?: string; separation\?: 'warming' \| 'unavailable' \}>\s*=>[\s\S]*ipcRenderer\.invoke\(/.source +
+        /IPC\.speakerEmbed, \{ samples, speaker, startedAt \}\)/.source
     )
+    expect(preloadSrc).toMatch(bridge)
   })
 })
 
@@ -586,14 +640,14 @@ describe('the meeting-start boundary resets speaker session labels (MQA-043)', (
   const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 
   it('calls resetSession() at the listeningState meeting-start boundary', () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.listeningState')
+    const start = sourceIndexOf(indexSrc, 'onMeetingStart:')
     expect(start).toBeGreaterThan(-1)
     const body = indexSrc.slice(start, start + 2500)
     expect(body).toMatch(/onMeetingStart:\s*\(\)\s*=>\s*\{[\s\S]{0,1600}?speakerIdInstance\?\.resetSession\(\)/)
   })
 
   it('resets it alongside the Dust conversation — one boundary, not two competing ones', () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.listeningState')
+    const start = sourceIndexOf(indexSrc, 'onMeetingStart:')
     const body = indexSrc.slice(start, start + 2500)
     expect(body).toMatch(
       /onMeetingStart:\s*\(\)\s*=>[\s\S]{0,2000}(?:resetDustConversation\(\)[\s\S]{0,2000}speakerIdInstance\?\.resetSession\(\)|speakerIdInstance\?\.resetSession\(\)[\s\S]{0,2000}resetDustConversation\(\))/

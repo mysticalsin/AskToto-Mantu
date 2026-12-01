@@ -1,4 +1,5 @@
 import { STATUS_BADGE_CSS } from '../components/ui/status-badge'
+import { FEEDBACK_CSS } from './css-feedback'
 import { GENERATED_FONTS } from './fonts.generated'
 
 /**
@@ -897,17 +898,6 @@ svg:not(.shoey-world) path { vector-effect: non-scaling-stroke; }
 .skeleton-row { height: 32px; display: flex; align-items: center; padding: 0 8px; }
 .skeleton-row i { display: block; width: 100%; height: 10px; border-radius: 4px; background: var(--def-200); animation: skeleton-pulse 1.2s ease-in-out infinite; }
 @keyframes skeleton-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 1; } }
-/* -- shimmer() helper (operator/client/motion.ts, plan 3.5b): a light sweep across a loading
-   block. Covered by the global prefers-reduced-motion override above (the *, *::before, *::after
-   rule collapses this ::after's animation-duration to ~0), and shimmer() itself never adds the
-   class when reduceMotion() is true. -- */
-.is-shimmering { position: relative; overflow: hidden; }
-.is-shimmering::after {
-  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 65%, transparent), transparent);
-  animation: metis-shimmer-sweep 1.4s ease-in-out infinite;
-}
-@keyframes metis-shimmer-sweep { 100% { transform: translateX(100%); } }
 .time-cell { font-family: var(--mono); font-size: 10px; color: var(--ink3); cursor: default; }
 
 /* -- P0.3 new primitives (plan 6.10, 6.1, 3.7): logoGlyph, catalogTile, connectionDrawer,
@@ -985,8 +975,7 @@ svg:not(.shoey-world) path { vector-effect: non-scaling-stroke; }
 .dialog-input-wrap { display: flex; gap: 6px; margin-bottom: 16px; }
 .dialog-input { flex: 1; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
-
 /* exportMenu() */
 .export-menu { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
-${STATUS_BADGE_CSS}
+${STATUS_BADGE_CSS}${FEEDBACK_CSS}
 `

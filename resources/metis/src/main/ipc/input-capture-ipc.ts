@@ -10,7 +10,7 @@ import {
 import type { OwnerSessionRef } from '@shared/contracts/owner-session'
 import type { InputSessionAuthority } from '../input-session-authority'
 import type { OwnerSessionAuthority } from '../lifecycle/owner-session-authority'
-import type { AuthorizeSender } from './sender-auth'
+import { gateOverlaySender, type AuthorizeSender } from './sender-auth'
 import { createInputSessionHandlers } from '../input-session-ipc'
 
 type ParseResult<T> = { success: true; data: T } | { success: false }
@@ -84,13 +84,23 @@ interface InputCaptureIpcDependencies<Frame, Samples> {
 
 /** Input-session, command-mic and command-speech IPC registrations (moved verbatim from registerIpc). */
 export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDependencies<Frame, Samples>): void {
-  const ownerRefs = new Map<string, OwnerSessionRef>()
-  const gate = (event: IpcMainInvokeEvent): void => {
-    if (deps.authorizeSender) {
-      deps.authorizeSender(event, { surface: 'inputSession', requireOwner: false, allowedFrames: 'main-window-top' })
-    } else {
-      deps.assertMainWindow(event)
+  let activeOwnerRef: { readonly leaseId: string; readonly ref: OwnerSessionRef } | null = null
+  const rollbackLease = (owner: TrustedInputOwner | null, lease: InputSessionLease): void => {
+    if (deps.inputSessionAuthority.activeLease === lease) {
+      if (!owner) throw new Error('input-session-mint-rollback-invariant')
+      const stopped = deps.inputSessionAuthority.stop(owner, { sessionId: lease.sessionId })
+      if (!stopped.ok && deps.inputSessionAuthority.activeLease === lease) {
+        throw new Error('input-session-mint-rollback-invariant')
+      }
     }
+    if (activeOwnerRef?.leaseId === lease.sessionId) activeOwnerRef = null
+  }
+  const gate = (event: IpcMainInvokeEvent): void => {
+    gateOverlaySender(event, {
+      authorizeSender: deps.authorizeSender,
+      assertMainWindow: deps.assertMainWindow,
+      surface: 'inputSession'
+    })
   }
   const inputSessionHandlers = createInputSessionHandlers<IpcMainInvokeEvent>({
     authority: deps.inputSessionAuthority,
@@ -128,7 +138,7 @@ export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDep
   deps.ipcMain.handle(IPC.inputSessionStart, (event, request: unknown) => {
     const result = inputSessionHandlers.start(event, request)
     if (result.ok) {
-      ownerRefs.clear()
+      activeOwnerRef = null
       // Keep the rollback owner derived from the same trusted Electron event before mint can
       // reenter. The lease context is the one already admitted by inputSessionHandlers.start.
       const senderWebContentsId = event.sender.id
@@ -147,17 +157,13 @@ export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDep
         try {
           ref = deps.ownerSession.mint(senderFrame, result.lease.contextRevision)
         } catch {
-          if (deps.inputSessionAuthority.activeLease === result.lease) {
-            if (!rollbackOwner) throw new Error('input-session-mint-rollback-invariant')
-            const stopped = deps.inputSessionAuthority.stop(rollbackOwner, { sessionId: result.lease.sessionId })
-            if (!stopped.ok && deps.inputSessionAuthority.activeLease === result.lease) {
-              throw new Error('input-session-mint-rollback-invariant')
-            }
-          }
+          rollbackLease(rollbackOwner, result.lease)
           return { ok: false, reason: 'stale_session' }
         }
       }
-      if (ref) ownerRefs.set(result.lease.sessionId, ref)
+      if (ref && deps.inputSessionAuthority.activeLease === result.lease) {
+        activeOwnerRef = { leaseId: result.lease.sessionId, ref }
+      }
       const parsed = InputSessionStartRequestSchema.safeParse(request)
       const captureToken = parsed.success ? parsed.data.conversationCaptureToken : undefined
       if (captureToken !== undefined) {
@@ -165,10 +171,7 @@ export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDep
           ? deps.conversationCapture?.bindInputLease(rollbackOwner, captureToken, result.lease) === true
           : false
         if (!bound) {
-          ownerRefs.delete(result.lease.sessionId)
-          if (rollbackOwner && deps.inputSessionAuthority.activeLease === result.lease) {
-            deps.inputSessionAuthority.stop(rollbackOwner, { sessionId: result.lease.sessionId })
-          }
+          rollbackLease(rollbackOwner, result.lease)
           return { ok: false, reason: 'stale_session' }
         }
       }
@@ -183,7 +186,7 @@ export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDep
     const result = inputSessionHandlers.stop(event, request)
     const parsed = deps.schemas.inputSessionStop.safeParse(request)
     if (result.ok && parsed.success) deps.conversationCapture?.stopInputLease?.(parsed.data.sessionId)
-    if (result.ok && parsed.success) ownerRefs.delete(parsed.data.sessionId)
+    if (result.ok && parsed.success && activeOwnerRef?.leaseId === parsed.data.sessionId) activeOwnerRef = null
     if (result.ok && parsed.success && deps.getCommandMicActivationLeaseId() === parsed.data.sessionId) {
       deps.clearCommandMicLeaseTimer(parsed.data.sessionId)
       deps.setCommandMicActivationLeaseId(null)
@@ -195,7 +198,7 @@ export function registerInputCaptureIpc<Frame, Samples>(deps: InputCaptureIpcDep
     const rawId =
       typeof request === 'object' && request !== null ? (request as { sessionId?: unknown }).sessionId : null
     const confirmId = typeof rawId === 'string' ? rawId : null
-    const storedRef = confirmId !== null ? ownerRefs.get(confirmId) : undefined
+    const storedRef = confirmId !== null && activeOwnerRef?.leaseId === confirmId ? activeOwnerRef.ref : undefined
     if (confirmId !== null && storedRef && deps.ownerSession) {
       const frame = event.senderFrame
       // The ref stays stored: a refused lease remains refused until it is stopped or replaced.

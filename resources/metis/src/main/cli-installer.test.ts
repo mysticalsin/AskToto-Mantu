@@ -185,14 +185,11 @@ describe('installManagedCli — happy path', () => {
     expect(() => managedCliCommand('claude')).toThrow(/bundled Node is missing/)
   })
 
-  it('MANAGED_CLIS includes dust as a first-class install id', () => {
-    expect(MANAGED_CLIS.dust).toMatchObject({
-      id: 'dust',
-      npmPackage: '@dust-tt/dust-cli',
-      binRelPath: 'dist/index.js',
-      needsNpmInstall: true
-    })
-    expect(Object.keys(MANAGED_CLIS)).toEqual(expect.arrayContaining(['claude', 'codex', 'dust']))
+  it('MANAGED_CLIS is Claude and Codex, with no Dust install id', () => {
+    expect(MANAGED_CLIS.claude.id).toBe('claude')
+    expect(MANAGED_CLIS.codex.id).toBe('codex')
+    expect(Object.keys(MANAGED_CLIS).sort()).toEqual(['claude', 'codex'])
+    expect(JSON.stringify(MANAGED_CLIS)).not.toContain('@dust-tt/dust-cli')
   })
 })
 

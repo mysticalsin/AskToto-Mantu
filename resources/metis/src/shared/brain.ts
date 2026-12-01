@@ -1,11 +1,12 @@
 import { z } from 'zod'
-import { DISMISSED_VALUES_MAX } from './provenance-dismiss'
+import { DISMISSED_VALUES_MAX, DISMISS_FINGERPRINT_RE } from './provenance-dismiss'
 import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
-import { BRAIN_RETENTION_RULES } from './brain-retention-prompt'
 import { lenientRecruiting } from './brain-recruiting'
 import { CallMetricsSchema, OpportunityBlockSchema } from './brain-opportunity'
 import type { DealDecision } from './brain-decision'
+
+export { BRAIN_EXTRACTION_PROMPT } from './brain-extraction-prompt'
 
 /**
  * Mantu Intelligence "Brain" — the LLM-maintained knowledge store built from meeting transcripts.
@@ -160,7 +161,7 @@ const OptionalDealCloseDateSchema = z.preprocess(
 )
 
 /** One meeting's structured extraction — the unit the ingest LLM call must return as pure JSON. */
-// MQA-112: the small bundled model (qwen3.5-0.8b) frequently returns an account/deal object with a null
+// MQA-112: small compact models can occasionally return an account/deal object with a null
 // sub-field — most often `name: null` for a generic meeting with no company — instead of nulling the whole
 // object. Every required string sub-field then fails Zod (`expected string, received null`), which failed
 // the ENTIRE extraction and lost the meeting's real commitments. Turn any null field into undefined so the
@@ -325,7 +326,7 @@ export type MeetingRef = z.infer<typeof MeetingRefSchema>
  * DESIGN NOTE — why this is a SIDECAR (`<field>_provenance`), not a replacement of the plain field:
  * PersonEntity.role/.account, AccountEntity.sector, and DealEntity.stage/.win_likelihood_band/.velocity
  * are read as plain strings/enums/objects by code this task must not touch — src/main/brain/context.ts
- * (buildBrainContext), src/shared/mars.ts, and src/renderer/src/components/BrainView.tsx all do direct
+ * (buildBrainContext) and src/renderer/src/components/BrainView.tsx all do direct
  * property access (e.g. `deal.velocity.signal`, `BAND_META[deal.win_likelihood_band]`, `[p.role,
  * p.account].join(...)`) and, for the renderer, render the value as a JSX child. Replacing those fields
  * with `ProvenantField<T>` in place would break the TypeScript build (direct sub-property access like
@@ -338,7 +339,7 @@ export const ProvenanceStateSchema = z.enum(['extracted', 'verified', 'edited', 
 export type ProvenanceState = z.infer<typeof ProvenanceStateSchema>
 
 /** MI-4 render-gate invariant, shared by every numeric surface that reads a provenant field's value
- *  (Mars's pipeline-value line, context.ts's formatDeal, BrainRecordPage's money card): a bare 'extracted'
+ *  (context.ts's formatDeal, BrainRecordPage's money card): a bare 'extracted'
  *  (LLM-only, never independently confirmed) value must NEVER render as a real figure, no matter how
  *  confident the extraction — only a human-verified/-pinned/-edited value may. */
 export const RENDERABLE_PROVENANCE_STATES: ReadonlySet<ProvenanceState> = new Set(['verified', 'pinned', 'edited'])
@@ -360,15 +361,21 @@ export function provenantFieldSchema<V extends z.ZodTypeAny>(valueSchema: V) {
           value: valueSchema,
           date: z.string(),
           source_file: z.string(),
-          confidence: ConfidenceSchema.optional()
+          confidence: ConfidenceSchema.optional(),
+          // Derived by the host: this superseded value is one the reviewer dismissed (never a suggestion).
+          dismissed: z.literal(true).optional()
         })
       )
       .max(10)
       .default([]),
-    // Feature 001 (dismiss a field suggestion): values a reviewer dismissed for THIS field. An `extracted` value
-    // listed here is neither pending nor shown, and a later extraction of it is ignored. Optional with no default
-    // so files written before it existed stay byte-identical, and an older app version just strips the key.
-    dismissed: z.array(valueSchema).max(DISMISSED_VALUES_MAX).optional()
+    // Feature 001 (dismiss a field suggestion): salted fingerprints of the values a reviewer dismissed for THIS
+    // field, never the values (see provenance-dismiss.ts). Entries are unknown on read because a file written before
+    // the fingerprints held the raw value; the host migrates those. Optional with no default so older files stay
+    // byte-identical, and an older app version just strips the key.
+    dismissed: z.array(z.unknown()).max(DISMISSED_VALUES_MAX).optional(),
+    // Derived by the host: the current `extracted` value is one of the dismissed ones, so it is neither pending
+    // nor shown.
+    suppressed: z.literal(true).optional()
   })
 }
 /** Hand-written mirror of `z.infer<ReturnType<typeof provenantFieldSchema<...>>>` — kept as a plain
@@ -381,9 +388,11 @@ export interface ProvenantField<T> {
   quote?: string
   confidence: Confidence
   state: ProvenanceState
-  superseded: Array<{ value: T; date: string; source_file: string; confidence?: Confidence }>
-  /** Values a reviewer dismissed for this field (feature 001); see provenantFieldSchema. */
-  dismissed?: T[]
+  superseded: Array<{ value: T; date: string; source_file: string; confidence?: Confidence; dismissed?: true }>
+  /** Fingerprints of the values a reviewer dismissed for this field (feature 001); see provenantFieldSchema. */
+  dismissed?: unknown[]
+  /** Derived: the current extracted value is dismissed. */
+  suppressed?: true
 }
 
 /**
@@ -408,14 +417,22 @@ const CorrectionFieldUpdatePayloadSchema = z.object({
   // zod 4 no longer infers a missing `z.unknown()` key as optional; the payload type keeps `value` optional.
   value: z.unknown().optional()
 })
-// Feature 001: the reviewer dismissed `value` as the suggestion for this field. The value is kept so replay can
-// re-apply the same dismissal; like field_update it never reaches audit or logs.
-const CorrectionFieldDismissPayloadSchema = z.object({
-  kind: EntityKindSchema,
-  id: z.string(),
-  field: z.string(),
-  value: z.unknown().optional()
-})
+// Feature 001: the reviewer dismissed a value as the suggestion for this field. Only its salted fingerprint is kept
+// so replay can re-apply the dismissal; a raw `value` appears on entries written before fingerprints, and replay
+// migrates it. Neither reaches audit or logs.
+const CorrectionFieldDismissPayloadSchema = z
+  .object({
+    kind: EntityKindSchema,
+    id: z.string(),
+    field: z.string(),
+    /** The salted fingerprint of the dismissed value. */
+    fp: z.string().optional(),
+    /** Entries written before fingerprints carry the raw value; replay validates it per field and migrates it. */
+    value: z.unknown().optional()
+  })
+  .refine((p) => (p.fp === undefined ? p.value !== undefined : DISMISS_FINGERPRINT_RE.test(p.fp)), {
+    message: 'field_dismiss needs a fingerprint or a legacy value'
+  })
 const CorrectionCommitmentRejectPayloadSchema = z.object({
   personSlug: z.string(),
   dealSlug: z.string().optional(),
@@ -651,6 +668,44 @@ export const BrainIndexSchema = z.object({
 })
 export type BrainIndex = z.infer<typeof BrainIndexSchema>
 
+/** One attendee captured from a past calendar event (never stores private/confidential events). */
+export interface AgendaMemoryAttendee {
+  name?: string
+  email?: string
+  org?: string
+  role?: 'organizer' | 'required' | 'optional' | 'attendee'
+}
+
+/** One past meeting remembered from the Outlook / M365 agenda, optionally cross-linked to a Brain extraction. */
+export interface AgendaMemoryRecord {
+  id: string
+  subject: string
+  /** UTC calendar date (YYYY-MM-DD). */
+  date: string
+  startIso: string
+  endIso: string
+  startMs: number
+  endMs: number
+  durationMin: number
+  allDay?: boolean
+  online?: boolean
+  location?: string
+  attendees: AgendaMemoryAttendee[]
+  orgs: string[]
+  domains: string[]
+  linkedMeetingFile?: string
+  coveredTopics?: string[]
+  coveredSummary?: string
+}
+
+/** Per-person agenda summary (emails, last met date/title, total meeting count). */
+export interface AgendaPersonSummary {
+  emails: string[]
+  lastMetDate: string
+  lastMetTitle: string
+  meetingCount: number
+}
+
 /** Full assembled dataset returned by IPC brain:read — everything the Intelligence dashboard renders. */
 export interface BrainRead {
   index: BrainIndex
@@ -665,6 +720,10 @@ export interface BrainRead {
   decisions?: Record<string, DealDecision>
   /** The decisions sidecar could not be read on this device (decisions is then empty). */
   decisionsUnavailable?: boolean
+  /** Past agenda meetings (attendee names, emails, dates/times, cross-linked covered topics). */
+  agendaHistory?: AgendaMemoryRecord[]
+  /** Fast per-person agenda summary keyed by lowercased normalized name. */
+  agendaPeople?: Record<string, AgendaPersonSummary>
 }
 
 /** Renderer/dashboard-facing status summary. */
@@ -731,41 +790,6 @@ export interface BrainStatus {
   /** What a read of the verified owner's partition found (G19): signed-out, locked, partition-empty, ... */
   recallStatus?: RecallStatus
 }
-
-/**
- * The extraction prompt (schema layer). Grounding rules mirror the app's existing discipline: cite or
- * stay silent, "null/empty" is a valid answer, absolutely no invented names, dates, or quotes.
- */
-export const BRAIN_EXTRACTION_PROMPT = `You are the ingestion step of a meeting knowledge base. Read the meeting transcript and return ONLY a single JSON object (no markdown fences, no commentary) with exactly these fields:
-
-{
-  "title24": "2-4 words naming what was discussed",
-  "topics": ["3-5 short topic tags"],
-  "sentiment": "good" | "mixed" | "concerning",
-  "account": {"name": "...", "sector": "retail|banking|insurance|pharma|healthcare|automotive|energy|telecom|technology|public-sector|manufacturing|logistics|media|aerospace-defense|consumer-goods|professional-services|other", "sector_confidence": "EXTRACTED|INFERRED|AMBIGUOUS", "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"} or null,
-  "people": [{"name": "...", "role": "..." or null, "org": "..." or null, "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"}],
-  "deal": {"name": "...", "stage": "...", "win_likelihood_band": "good|mixed|concerning" or null, "band_evidence": "...", "velocity": {"signal": "hard-calendar-gate|soft-organizational-gate|no-hard-date-found", "evidence": "..."}, "amount": {"value": 2400000, "currency": "EUR", "quote": "verbatim transcript line stating the amount"} (omit entirely unless explicitly stated), "close_date": {"value": "as stated (e.g. '2026-09-30' or 'Q3 2026')", "quote": "verbatim transcript line stating the date"} (omit entirely unless explicitly stated)} or null,
-  "signals": [{"kind": "positive|objection|neutral", "statement": "...", "quote": "verbatim transcript line or empty string", "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"}],
-  "missed_signals": [{"statement": "an opening or risk the seller did not pursue", "why_it_matters": "...", "quote": "the verbatim moment showing the missed opening, or empty string", "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"}],
-  "commitments": [{"text": "what was promised, as a short actionable sentence", "by": "you" | "them" | "Person Name", "due_hint": "verbatim timing words ('by Friday', 'after the board') or empty string", "quote": "verbatim transcript line or empty string", "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"}],
-  "numeric_facts": [{"kind": "amount|percent|date|headcount", "value": 2400000, "unit": "EUR|%|null", "quote": "verbatim transcript line stating this exact number", "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"}],
-  "feedback": [{"note": "one short coaching note grounded in this call", "quote": "the verbatim moment the note is anchored to, or empty string", "confidence": "EXTRACTED|INFERRED|AMBIGUOUS"}]
-}
-
-Hard rules:
-- Ground everything in the transcript. A "quote" must be a verbatim line from it; if you cannot quote, use "" and mark the item INFERRED.
-- null / empty arrays are correct answers when the transcript doesn't support more. NEVER invent names, companies, dates, or numbers.
-- Only name an account/deal when the transcript makes it reasonably clear; personal or internal chats get account=null, deal=null.
-- sector: your best classification of the ACCOUNT's industry; INFERRED unless stated outright.
-- win_likelihood_band is a qualitative judgement with band_evidence citing why — never output probabilities.
-- velocity: "hard-calendar-gate" only for a concrete date/meeting commitment (quote it); vague intent is "soft-organizational-gate"; otherwise "no-hard-date-found".
-- deal.amount / deal.close_date: only when explicitly stated with a verbatim quote; otherwise omit the field (never guess or carry one over).
-- numeric_facts: only numbers ACTUALLY STATED (amounts, percentages, headcounts, dates), each with its own verbatim quote; value exactly as stated, never converted or computed. Omit it if you cannot quote it.
-- commitments: only promises actually SPOKEN and owned ("I'll send the deck"). "you" = the app's user, "them" = the other side, or a name. Aspirations ("we should...") are not commitments.
-- A "## Debrief (off the record)" section, when present, is the user's own post-meeting gut-read (what was NOT said aloud). Use it for signals, missed_signals, and sentiment — always tagged INFERRED, never quoted as if spoken, and never a source of commitments.
-- feedback / missed_signals confidence: EXTRACTED only when you can quote the exact moment; a judgement without a quotable anchor is INFERRED; a stretch is AMBIGUOUS. Differentiate honestly — do not tag everything the same.
-${BRAIN_RETENTION_RULES}
-- Keep every string concise. Reply with the JSON object only.`
 
 const ELIGIBLE_SOURCE_MODES = new Set([
   'general',

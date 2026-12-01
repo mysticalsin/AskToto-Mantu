@@ -7,7 +7,7 @@ A frameless, transparent, always-on-top glass overlay for macOS and Windows.
 
 <img src="docs/media/asktoto-hero.png" alt="Métis overlay — Ask anything bar with a syntax-highlighted answer on frosted purple glass" width="760">
 
-`18 AI providers (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
+`19 AI providers (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
 
 Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
@@ -19,7 +19,7 @@ Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
 Métis is an **on-device AI meeting copilot**: a frameless, transparent, always-on-top glass overlay
 that floats over every app on macOS and Windows. Look and feel modeled on Cluely, rebuilt from scratch
-with Mantu branding and wired to 18 AI providers (Claude, GPT, Gemini, an on-device model, and more),
+with Mantu branding and wired to 19 AI providers (Claude, GPT, Gemini, an on-device model, and more),
 including Dust for your own agents (used for asks pinned to it, or when chosen as the active provider).
 
 Three core actions:
@@ -128,7 +128,6 @@ Every script in `package.json`, one line each:
 | `dist:win:appx` | ffmpeg + sherpa checks (win), then package a Windows APPX (no publish) |
 | `prepack` | Fetch models (runs automatically before electron-builder packs) |
 | `release` | Build signed/notarized macOS Electron release artifacts (no independent publish; tag CI performs final verification) |
-| `package:native-mac:local` | Build a local-only SwiftUI Mac QA ZIP → `release/Metis-Native-<version>.zip` (needs Xcode + xcodegen; never public) |
 | `release:win` | Build Windows release artifacts after credential/package gates (no independent publish; tag CI verifies the signer) |
 | `release:mas` | Mac App Store build (provisioning profile via `MAS_PROVISIONING_PROFILE`), no publish |
 | `release:win:store` | Windows Store (APPX) build gate, no publish |
@@ -143,7 +142,7 @@ AskToto/
 │   │   ├── index.ts         windows, global hotkeys, IPC handlers (requireAuth + assertMainWindow)
 │   │   ├── store.ts         settings + API keys, encrypted at rest (safeStorage)
 │   │   ├── auth.ts          Azure AD (Entra) SSO, domain-locked; requireAuth() gate
-│   │   ├── license.ts       license-gate phone-home check (off by default; see license-server/)
+│   │   ├── license.ts       license client for frozen onboarding; LICENSE_ENFORCEMENT is off
 │   │   ├── cli.ts           CLI provider spawn/security invariants (Claude Code, Codex CLI)
 │   │   ├── llm/             provider strategies — streaming to Anthropic SDK / OpenAI-compatible
 │   │   │                    (incl. Gemini) / Dust / CLI; llm.ts + llm/cli.ts are the dispatch shims
@@ -153,7 +152,7 @@ AskToto/
 │   │   ├── transcripts.ts   meeting/note markdown, optional at-rest encryption
 │   │   ├── recall.ts        list/search saved meetings (decrypt-aware)
 │   │   ├── graphify.ts      knowledge-graph bridge (spawns the runner)
-│   │   ├── dustcli.ts       import the local Dust CLI keychain session (macOS)
+│   │   ├── dust-oauth.ts    native Dust sign-in (browser) and OAuth refresh
 │   │   └── ffmpeg-decoder.ts on-device decode of imported audio files (LGPL ffmpeg sidecar)
 │   ├── preload/index.ts     contextBridge `window.toto` API (contextIsolation on)
 │   ├── renderer/src/        glass UI (React + Tailwind v4)
@@ -162,18 +161,16 @@ AskToto/
 │   │   └── lib/whisper*      on-device Whisper STT (Web Worker)
 │   └── shared/               cross-process contract
 │       ├── ipc.ts            IPC channels + zod schemas + settings schema
-│       ├── providers.ts      17-provider + custom-endpoint registry + model-tier routing
+│       ├── providers.ts      19-provider + custom-endpoint registry + model-tier routing
 │       ├── routing.ts        thinking-mode router (base / think / deep tiers)
 │       └── prompts.ts        default mode prompts
 ├── operator/                 Operator: Cloudflare Worker + D1 fleet control plane (docs/operator/RUNBOOKS.md)
 ├── cloudflare-proxy/         Worker proxy for provider traffic (docs/CLOUDFLARE.md)
-├── native-app/, native/      Swift MetisKit and native macOS helper (docs/PLATFORM-MAP.md)
+├── native/                   native macOS helper (docs/PLATFORM-MAP.md)
 ├── scripts/                  build, packaging, release, QA and gate scripts
 ├── intelligence/             Mantu Intelligence dashboard — separate Vite/React app (its own
 │                             package.json/deps), packaged via electron-builder extraResources,
 │                             opened by src/main/intelligence.ts. Build with `npm run build:intelligence`.
-├── license-server/           self-hosted license/activation service (Node) — dashboard, enforcement
-│                             gate, audit log, CSV export. See docs/license-platform-plan.md.
 ├── resources/graphify_runner.py   graphify pipeline (bundled via extraResources)
 ├── build/                    app icon, entitlements, managed-config example
 ├── electron-builder.yml      packaging (dmg/zip/nsis/appx), signing via env
@@ -182,12 +179,10 @@ AskToto/
 
 ## Platform & dispatch map
 
-This repo ships **three products from one tree**: Métis for Windows (Electron `.exe`), Métis for macOS
-(Electron `.dmg`), and the native macOS Swift app under `native-app/`. The Electron side is **not** forked
-per-OS — Windows and macOS share `src/**` and differ only by runtime checks and packaging overlays
-(`electron-builder.win.yml` vs the mac section of `electron-builder.yml`). For exactly where each
-platform's code lives, and how a fix is dispatched to users (tag → CI → `Metis-Releases` feed →
-`electron-updater`, vs the App Store for the native app), see **[`docs/PLATFORM-MAP.md`](docs/PLATFORM-MAP.md)**.
+This repo ships Métis for Windows (Electron `.exe`) and Métis for macOS (Electron `.dmg`). The Electron
+side is **not** forked per OS. Windows and macOS share `src/**` and differ only by runtime checks and
+packaging overlays (`electron-builder.win.yml` vs the mac section of `electron-builder.yml`). For where
+each platform's code lives, and how a fix is dispatched, see **[`docs/PLATFORM-MAP.md`](docs/PLATFORM-MAP.md)**.
 
 ## Architecture
 
@@ -204,7 +199,7 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 
 ## Features
 
-- **18 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
+- **19 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
   Groq, Mistral, Grok, custom OpenAI-compatible, keyless Claude Code / Codex CLI backends,
   **Métis Local** (Qwen3.5 0.8B on this machine, no key and no cloud call),
   **Cloudflare** (one endpoint reaching Workers AI, OpenAI, Anthropic and Google, through a Worker your
@@ -219,10 +214,9 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 - **Multilingual.** Transcribes any spoken language, assists in the speaker's language, writes the
   recap in the language you pick (Settings → Personalize → Language).
 - **Azure SSO.** Optional, domain-locked Microsoft sign-in; `requireAuth()` guards every privileged IPC.
-- **License gate (built, currently compiled off).** The client and a self-hosted `license-server/` are
-  both written, but enforcement is switched off in the app itself (`LICENSE_ENFORCEMENT` in `App.tsx` and
-  `LICENSE_UI_ENABLED` in `Settings.tsx`), so `licenseGateEnabled` activates nothing today. See
-  [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
+- **License gate (compiled off).** `LICENSE_ENFORCEMENT` in `App.tsx` is false. The Settings license
+  section and the 12-hour phone-home timer are removed. Frozen onboarding can still open its license
+  scene. Operator licences stay. See [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
 - **Encryption at rest.** Settings/keys always encrypted with an AES-256-GCM master key; transcripts
   envelope-encrypted by default — can be disabled per user or locked on via managed config. Where the master key
   lives: on macOS it is kept in your login Keychain (a copy of the Métis folder cannot be decrypted, but other
@@ -239,12 +233,13 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 | `⌘⇧S` | `Ctrl+Shift+S` | Capture screen, then ask |
 | `⌘⇧F` | `Ctrl+Shift+F` | Fact-check (input text, or the screen if empty) |
 | `⌘⇧L` | `Ctrl+Shift+L` | Toggle Listen |
-| `⌘⇧M` | `Ctrl+Shift+M` | Métis command |
-| `⌘⇧R` | `Ctrl+Shift+R` | Reset |
-| `⌃⌘A` | `Alt+Shift+H` | Home |
+| `⌘⇧M` | `Ctrl+Shift+M` | Ask |
+| `⌘⇧R` | `Ctrl+Shift+R` | New / reset |
+| `⌃⌘A` | `Alt+Shift+H` | Open Home |
 | `⌘⌥ + arrows` | `Alt+Shift + arrows` | Move the overlay (Windows avoids the Intel display-rotate keys) |
 
-Defaults from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts`; every one can be rebound in Settings.
+The other rows come from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts` and can be rebound in Settings.
+`⌘⇧M` opens Ask, is not in `DEFAULT_SHORTCUTS`, and has no Settings row.
 
 ## Security & privacy
 

@@ -43,13 +43,13 @@ function runPs(pids) {
 }
 
 /**
- * The global hold-chord helper (macOS `metis-mac-helper watch-modifiers`, the Windows `metis-keywatch.exe`). It is the one
+ * The global hold-chord helper (macOS `metis-mac-helper watch-modifiers`, the Windows `metis-keywatch.ps1`, run under powershell.exe). It is the one
  * process voice actions keeps alive while idle, so the voice-actions acceptance judges its CPU on its own (va-idle-cost).
  * A sampler-only kind: census classification (classifyProcess) is left as it is.
  */
 export function isChordHelperCommand(command) {
   const text = String(command ?? '')
-  return /metis-mac-helper(\.exe)?\s+watch-modifiers(\s|$)/.test(text) || /metis-keywatch(\.exe)?(\s|$)/.test(text)
+  return /metis-mac-helper(\.exe)?\s+watch-modifiers(\s|$)/.test(text) || /metis-keywatch(\.(exe|ps1))?(\s|$)/.test(text)
 }
 
 /**

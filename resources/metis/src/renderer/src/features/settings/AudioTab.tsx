@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { AlertCircle, AudioLines, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -17,109 +17,21 @@ import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 import { CloudSpeechSection } from './CloudSpeechSection'
+import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
-import { VoiceActionsSection } from './VoiceActionsSection'
+import { DictationSection } from './DictationSection'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
-import { SpokenRepliesSection } from './SpokenRepliesSection'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
-import { SHOW_BEYOND_MVP } from './mvp-scope'
 import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
+import { createLatestTicket } from '../../lib/latest-ticket'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 
 export { LazyTextarea } from '../../ui/LazyText'
 // Local extension until PublicSettings exposes the WebGPU-to-WASM ASR downgrade marker.
 type SettingsWithAsrWebgpuFallback = PublicSettings & { asrWebgpuFallbackAt?: number | null }
 type AsrCorrection = PublicSettings['asrCorrections'][number]
-
-function SonioxKeySeat({
-  hasKey,
-  envLocked,
-  onSaved
-}: {
-  hasKey: boolean
-  envLocked: boolean
-  onSaved: () => void
-}): JSX.Element {
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<string | null>(null)
-  const save = async (): Promise<void> => {
-    const trimmed = key.trim()
-    if (!trimmed) {
-      setMsg('Paste a Soniox API key first.')
-      return
-    }
-    setBusy(true)
-    setMsg(null)
-    try {
-      await window.toto.cloudSttSetSonioxKey(trimmed)
-      setKey('')
-      setMsg('Soniox key saved on this device.')
-      onSaved()
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Could not save Soniox key.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  const clear = async (): Promise<void> => {
-    setBusy(true)
-    setMsg(null)
-    try {
-      await window.toto.cloudSttClearSonioxKey()
-      setMsg('Soniox key removed.')
-      onSaved()
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Could not remove Soniox key.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
-      <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Soniox is used only when selected here and a key is saved. Nova stays the default transcript source.
-        {envLocked
-          ? ' A key set outside Métis is in use.'
-          : hasKey
-            ? ' A Soniox key is saved.'
-            : ' No Soniox key is saved yet.'}
-      </p>
-      <input
-        type="password"
-        value={key}
-        disabled={envLocked || busy}
-        onChange={(e) => setKey(e.target.value)}
-        placeholder={hasKey && !envLocked ? '•••••• saved (paste to replace)' : 'Soniox API key'}
-        aria-label="Soniox API key"
-        className={'w-full ' + ctl}
-      />
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={envLocked || busy}
-          onClick={() => void save()}
-          className="no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-        >
-          Save Soniox key
-        </button>
-        {hasKey && !envLocked && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void clear()}
-            className="no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06] disabled:opacity-50"
-          >
-            Remove
-          </button>
-        )}
-      </div>
-      {msg && <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{msg}</p>}
-    </div>
-  )
-}
 
 function getAudioChoices(): {
   id: PublicSettings['audioSource']
@@ -150,6 +62,9 @@ function getAudioChoices(): {
   ]
 }
 
+const AUDIO_SOURCE_LOCK_REASON =
+  "Your organization chooses whose audio is transcribed. You can't change it here."
+
 function AudioChoices({
   settings,
   patch
@@ -157,17 +72,27 @@ function AudioChoices({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
+  const locked = settings.managedKeys.includes('audioSource')
   return (
-    <div className="grid min-w-0 grid-cols-3 gap-2">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {locked ? (
+        <p
+          id="audio-source-lock-reason"
+          className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]"
+        >
+          {AUDIO_SOURCE_LOCK_REASON}
+        </p>
+      ) : null}
+      <div className="grid min-w-0 grid-cols-3 gap-2">
       {getAudioChoices().map((c) => {
         const active = c.id === settings.audioSource
-        const locked = settings.managedKeys.includes('audioSource')
         return (
           <button
             key={c.id}
             type="button"
             aria-pressed={active}
-            disabled={locked}
+            disabled={settings.managedKeys.includes('audioSource')}
+            aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
             onClick={() => patch({ audioSource: c.id })}
             className={[
               'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
@@ -183,10 +108,11 @@ function AudioChoices({
             />
             <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
             <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
-            <span className="min-w-0 break-words text-[10px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
+            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
           </button>
         )
       })}
+      </div>
     </div>
   )
 }
@@ -204,17 +130,27 @@ function MicPicker({
   const unlockAbortRef = useRef<AbortController | null>(null)
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
   const [needsPerm, setNeedsPerm] = useState(false)
+  const [unlockState, setUnlockState] = useState<'idle' | 'pending' | 'denied'>('idle')
+  const unlockStateRef = useRef<'idle' | 'pending' | 'denied'>('idle')
+  const unlockAttempt = useRef(0)
+  const micLive = useRef(true)
   // Bumped whenever unlockLabels() lands a fresh permission grant — passed to MicLevelMeter so it
   // re-acquires the stream instead of staying stuck on "No signal" (deviceId alone doesn't change here).
   const [permNonce, setPermNonce] = useState(0)
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const latestRefresh = useRef(createLatestTicket())
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const isLatest = latestRefresh.current.next()
     try {
       const mics = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput')
-      setNeedsPerm(mics.length > 0 && mics.every((d) => !d.label)) // labels blank until permission granted
+      if (!isLatest()) return true // a newer device change started its own lookup; this result is out of date
+      const unlabeled = mics.length > 0 && mics.every((d) => !d.label) // labels blank until permission granted
+      setNeedsPerm(unlabeled)
       setDevices(mics)
+      return unlabeled
     } catch {
-      setDevices([])
+      if (isLatest()) setDevices([])
+      return true
     }
   }, [])
 
@@ -224,12 +160,28 @@ function MicPicker({
     return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
   }, [refresh])
 
-  useEffect(() => () => unlockAbortRef.current?.abort(), [])
+  useEffect(() => {
+    micLive.current = true
+    return () => {
+      micLive.current = false
+      unlockAbortRef.current?.abort()
+    }
+  }, [])
 
   const unlockLabels = useCallback(async (): Promise<void> => {
+    if (unlockStateRef.current === 'pending') return
+    const attempt = unlockAttempt.current + 1
+    unlockAttempt.current = attempt
+    unlockStateRef.current = 'pending'
+    setUnlockState('pending')
     const controller = new AbortController()
     unlockAbortRef.current?.abort()
     unlockAbortRef.current = controller
+    const finish = (next: 'idle' | 'denied'): void => {
+      if (!micLive.current || unlockAttempt.current !== attempt) return
+      unlockStateRef.current = next
+      setUnlockState(next)
+    }
     try {
       const { stream: s, admission } = await acquireInteractiveMic(
         { audio: true },
@@ -239,10 +191,14 @@ function MicPicker({
       )
       s.getTracks().forEach((t) => t.stop()) // just needed the grant so labels populate
       await admission.release()
-      await refresh()
-      setPermNonce((n) => n + 1)
+      const unlabeled = await refresh()
+      if (unlabeled) finish('denied')
+      else {
+        finish('idle')
+        if (micLive.current && unlockAttempt.current === attempt) setPermNonce((n) => n + 1)
+      }
     } catch {
-      /* denied — leave the generic names in place */
+      finish('denied')
     } finally {
       if (unlockAbortRef.current === controller) unlockAbortRef.current = null
     }
@@ -274,13 +230,25 @@ function MicPicker({
         />
       </div>
       {needsPerm ? (
-        <button
-          type="button"
-          onClick={() => void unlockLabels()}
-          className="no-drag w-fit text-[11px] text-[color:var(--cl-primary)] hover:underline"
-        >
-          Show device names
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={() => void unlockLabels()}
+            className="no-drag w-fit text-[11px] text-[color:var(--cl-primary)] hover:underline"
+          >
+            Show device names
+          </button>
+          {unlockState === 'pending' ? (
+            <p role="status" aria-live="polite" className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Checking microphone access...
+            </p>
+          ) : null}
+          {unlockState === 'denied' ? (
+            <p role="status" aria-live="polite" className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Microphone access is needed to list device names. Allow it in Privacy settings.
+            </p>
+          ) : null}
+        </>
       ) : (
         <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           Choose a specific mic, or keep the system default. If a chosen device disconnects, Métis falls back to the
@@ -293,14 +261,11 @@ function MicPicker({
 
 export function AudioTab({
   settings,
-  patch,
-  refreshSettings,
-  tapControl
+  patch
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   refreshSettings: () => Promise<void>
-  tapControl: ReactNode
 }): JSX.Element {
   // Root wires these methods through the validated preload API; keep the local feature contract narrow.
   const speechPackBridge: SpeechPackBridge & OptionalComponentsBridge = window.toto
@@ -343,13 +308,186 @@ export function AudioTab({
           </span>
         </div>
       )}
-      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." icon={Mic}>
+      <Section
+        title="Speech engine"
+        desc="Choose the speech engine used for Speak to write and live meeting transcription."
+        icon={AudioLines}
+      >
+        {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
+          <>
+            <SpeechSlotControl settings={settings} patch={patch} />
+            <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
+          </>
+        )}
+        <CloudSpeechSection settings={settings} patch={patch} />
+        {(() => {
+          const liveProfile = resolveEnterpriseLiveProfile(settings.enterpriseLive)
+          const cloudOnly = isCloudOnlyProfile(liveProfile)
+          const cloudProvider = effectiveCloudSttProvider(liveProfile, settings.cloudSttProvider)
+          if (cloudOnly) {
+            return (
+              <div className="flex flex-col gap-1.5 px-1 py-1">
+                <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
+                  Transcript source
+                  <FieldHint text={[
+                    'This organization profile sends meeting audio to approved cloud speech recognition.',
+                    'Cloudflare Nova-3 is the cloud engine. On-device Whisper, Parakeet, and Apple Speech',
+                    'stay off for this profile, including when cloud speech fails.'
+                  ].join(' ')}>
+                    <Info
+                      size={12}
+                      className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+                    />
+                  </FieldHint>
+                  <ManagedChip keys={settings.managedKeys} k="cloudSttProvider" />
+                </label>
+                <select
+                  value={cloudProvider}
+                  onChange={(e) => patch({ cloudSttProvider: e.target.value as CloudSttProviderId })}
+                  disabled={settings.managedKeys.includes('cloudSttProvider')}
+                  aria-label="Transcript source"
+                  className={'w-full ' + ctl}
+                >
+                  <option value="cloudflare-nova3">Cloudflare Nova-3 · cloud speech</option>
+                </select>
+                <p className="pl-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                  Live captions use cloud speech. Audio capture stays on this device; transcripts are transient.
+                  Summaries and actions are what get saved.
+                </p>
+                {cloudProvider === 'cloudflare-nova3' && (
+                  <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
+                    <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                      Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an account-scoped
+                      base URL. Gateway id is optional (blank uses default).
+                      {settings.hasKeys?.cloudflare
+                        ? ' Cloudflare token is seated.'
+                        : ' Cloudflare token is not seated yet.'}
+                    </p>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                      Cloudflare account id
+                      <LazyInput
+                        value={settings.cloudflareAccountId ?? ''}
+                        disabled={settings.managedKeys.includes('cloudflareAccountId')}
+                        onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
+                        placeholder="32 hex characters"
+                        aria-label="Cloudflare account id for Nova"
+                        className={'w-full ' + ctl}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                      CF AI Gateway id
+                      <LazyInput
+                        value={settings.cfAiGatewayId ?? ''}
+                        disabled={settings.managedKeys.includes('cfAiGatewayId')}
+                        onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
+                        placeholder="default"
+                        aria-label="CF AI Gateway id for Nova"
+                        className={'w-full ' + ctl}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+            )
+          }
+          return null
+        })()}
+        <div className="flex flex-col gap-1.5 px-1 py-1">
+          <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
+            Spoken language
+            <FieldHint text={[
+                    'The language your meetings usually start in. Whisper decodes in this language and',
+                    'follows automatically if the conversation switches mid-meeting; Apple Speech uses it as',
+                    'its recognizer language; Parakeet always auto-detects; cloud STT (Nova-3) maps Auto to',
+                    'multilingual detect for French, English, Spanish, Portuguese, and Italian (and more),',
+                    'pins sticky when speech settles, and follows mid-meeting switches. Explicit French still',
+                    'prefers fr-CA. Applies immediately, even during a live meeting. Auto = detect from',
+                    'speech.'
+                  ].join(' ')}>
+              <Info
+                size={12}
+                className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+              />
+            </FieldHint>
+            <ManagedChip keys={settings.managedKeys} k="asrLanguage" />
+          </label>
+          <select
+            value={settings.asrLanguage}
+            onChange={(e) => patch({ asrLanguage: e.target.value })}
+            disabled={settings.managedKeys.includes('asrLanguage')}
+            aria-label="Spoken language"
+            className={'w-full ' + ctl}
+          >
+            <option value="auto">Auto · detect per phrase</option>
+            {LANGUAGE_OPTIONS.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </div>
+        {/* Engine broken in this build (native addon failed to load): distinct from missing
+            packaged assets, which require a complete installer. */}
+        {parakeetAddonError != null && (
+          <div className="-mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
+            <AlertCircle size={12} className="mt-0.5 shrink-0" />
+            <span>
+              The Parakeet engine can&apos;t load in this build: {parakeetAddonError}. This is an engine problem, not a
+              missing model download. Meetings will use Whisper until a build with a working engine is installed.
+            </span>
+          </div>
+        )}
+        {settings.asrLastFallbackAt != null && (
+          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              Parakeet failed and auto-switched to Whisper for the rest of a recent meeting.{' '}
+              {new Date(settings.asrLastFallbackAt).toLocaleString()}.
+            </span>
+            <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>
+          </div>
+        )}
+        {settings.speechLastCloudFallbackAt != null && (
+          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              Cloud speech wasn&apos;t available, so a recent meeting continued with on-device speech.{' '}
+              {new Date(settings.speechLastCloudFallbackAt).toLocaleString()}.
+            </span>
+            <TextButton onClick={() => patch({ speechLastCloudFallbackAt: null })}>Dismiss</TextButton>
+          </div>
+        )}
+        {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
+          <AsrModelRow engine={settings.asrEngine} />
+        )}
+        {settings.asrImportTierFallbackAt != null && (
+          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              A recent imported recording used compact Whisper base because the larger import model was unavailable.{' '}
+              {new Date(settings.asrImportTierFallbackAt).toLocaleString()}.
+            </span>
+            <TextButton onClick={() => patch({ asrImportTierFallbackAt: null })}>Dismiss</TextButton>
+          </div>
+        )}
+        {(settings as SettingsWithAsrWebgpuFallback).asrWebgpuFallbackAt != null && (
+          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+            <span className="min-w-0 flex-1 break-words">
+              A recent live session used Whisper base instead of the requested large model. Packaged builds use Whisper
+              base for live transcription. The optional larger download changes imported recordings only.
+            </span>
+            <TextButton onClick={() => patch({ asrWebgpuFallbackAt: null } as Partial<SettingsWithAsrWebgpuFallback>)}>
+              Dismiss
+            </TextButton>
+          </div>
+        )}
+      </Section>
+      <DictationSection settings={settings} patch={patch} />
+      <ProactiveControlsSection settings={settings} patch={patch} />
+      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
         <div className="mb-2">
           <ManagedChip keys={settings.managedKeys} k="audioSource" />
         </div>
         <AudioChoices settings={settings} patch={patch} />
         <MicPicker settings={settings} patch={patch} />
-        {/* Mic-only capture trace — same after-the-fact contract as asrLastFallbackAt in the
+        {/* Mic-only capture trace: same after-the-fact contract as asrLastFallbackAt in the
                       Speech tab: a meeting that requested system audio ran with the microphone only, so
                       the other side's speech is missing from the transcript. Persists until dismissed. */}
         {settings.micOnlyFallbackAt != null && (
@@ -372,7 +510,6 @@ export function AudioTab({
           </div>
         )}
       </Section>
-      {SHOW_BEYOND_MVP && tapControl}
       <Section title="In meetings" icon={Headphones}>
         <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
@@ -434,164 +571,6 @@ export function AudioTab({
           onChange={(v) => patch({ showFullTranscriptInReview: v })}
           disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
         />
-        {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
-          <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
-        )}
-        <CloudSpeechSection settings={settings} patch={patch} />
-        {(() => {
-          const liveProfile = resolveEnterpriseLiveProfile(settings.enterpriseLive)
-          const cloudOnly = isCloudOnlyProfile(liveProfile)
-          const cloudProvider = effectiveCloudSttProvider(liveProfile, settings.cloudSttProvider)
-          if (cloudOnly) {
-            return (
-              <div className="flex flex-col gap-1.5 px-1 py-1">
-                <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-                  Transcript source
-                  <FieldHint text="This organization profile sends meeting audio to approved cloud speech recognition. Cloudflare Nova-3 is the default. Soniox is available when your organization has approved it. On-device Whisper, Parakeet, and Apple Speech stay off for this profile, including when cloud speech fails.">
-                    <Info
-                      size={12}
-                      className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-                    />
-                  </FieldHint>
-                  <ManagedChip keys={settings.managedKeys} k="cloudSttProvider" />
-                </label>
-                <select
-                  value={cloudProvider}
-                  onChange={(e) => patch({ cloudSttProvider: e.target.value as CloudSttProviderId })}
-                  disabled={settings.managedKeys.includes('cloudSttProvider')}
-                  aria-label="Transcript source"
-                  className={'w-full ' + ctl}
-                >
-                  <option value="cloudflare-nova3">Cloudflare Nova-3 · cloud speech</option>
-                  <option value="soniox">Soniox · cloud speech (when approved)</option>
-                </select>
-                <p className="pl-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Live captions use cloud speech. Audio capture stays on this device; transcripts are transient.
-                  Summaries and actions are what get saved.
-                </p>
-                {cloudProvider === 'cloudflare-nova3' && (
-                  <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
-                    <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an account-scoped
-                      base URL. Gateway id is optional (blank uses default).
-                      {settings.hasKeys?.cloudflare
-                        ? ' Cloudflare token is seated.'
-                        : ' Cloudflare token is not seated yet.'}
-                    </p>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                      Cloudflare account id
-                      <LazyInput
-                        value={settings.cloudflareAccountId ?? ''}
-                        disabled={settings.managedKeys.includes('cloudflareAccountId')}
-                        onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
-                        placeholder="32 hex characters"
-                        aria-label="Cloudflare account id for Nova"
-                        className={'w-full ' + ctl}
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                      CF AI Gateway id
-                      <LazyInput
-                        value={settings.cfAiGatewayId ?? ''}
-                        disabled={settings.managedKeys.includes('cfAiGatewayId')}
-                        onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
-                        placeholder="default"
-                        aria-label="CF AI Gateway id for Nova"
-                        className={'w-full ' + ctl}
-                      />
-                    </label>
-                  </div>
-                )}
-                {cloudProvider === 'soniox' && (
-                  <SonioxKeySeat
-                    hasKey={!!settings.hasKeys?.soniox}
-                    envLocked={settings.envKeys.includes('soniox')}
-                    onSaved={() => void refreshSettings()}
-                  />
-                )}
-              </div>
-            )
-          }
-          return null
-        })()}
-        <div className="flex flex-col gap-1.5 px-1 py-1">
-          <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-            Spoken language
-            <FieldHint text="The language your meetings usually start in. Whisper decodes in this language and follows automatically if the conversation switches mid-meeting; Apple Speech uses it as its recognizer language; Parakeet always auto-detects; cloud STT (Nova-3 / Soniox) maps Auto to multilingual detect for French, English, Spanish, Portuguese, and Italian (and more), pins sticky when speech settles, and follows mid-meeting switches. Explicit French still prefers fr-CA. Applies immediately, even during a live meeting. Auto = detect from speech.">
-              <Info
-                size={12}
-                className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-              />
-            </FieldHint>
-            <ManagedChip keys={settings.managedKeys} k="asrLanguage" />
-          </label>
-          <select
-            value={settings.asrLanguage}
-            onChange={(e) => patch({ asrLanguage: e.target.value })}
-            disabled={settings.managedKeys.includes('asrLanguage')}
-            aria-label="Spoken language"
-            className={'w-full ' + ctl}
-          >
-            <option value="auto">Auto · detect per phrase</option>
-            {LANGUAGE_OPTIONS.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </div>
-        {/* Engine broken in this build (native addon failed to load) — distinct from missing
-                      packaged assets, which require a complete installer. */}
-        {parakeetAddonError != null && (
-          <div className="-mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
-            <AlertCircle size={12} className="mt-0.5 shrink-0" />
-            <span>
-              The Parakeet engine can&apos;t load in this build: {parakeetAddonError}. This is an engine problem, not a
-              missing model download. Meetings will use Whisper until a build with a working engine is installed.
-            </span>
-          </div>
-        )}
-        {settings.asrLastFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              Parakeet failed and auto-switched to Whisper for the rest of a recent meeting.{' '}
-              {new Date(settings.asrLastFallbackAt).toLocaleString()}.
-            </span>
-            <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>
-          </div>
-        )}
-        {settings.speechLastCloudFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              Cloud speech wasn&apos;t available, so a recent meeting continued with on-device speech.{' '}
-              {new Date(settings.speechLastCloudFallbackAt).toLocaleString()}.
-            </span>
-            <TextButton onClick={() => patch({ speechLastCloudFallbackAt: null })}>Dismiss</TextButton>
-          </div>
-        )}
-        {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
-          <AsrModelRow engine={settings.asrEngine} />
-        )}
-        {settings.asrImportTierFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              A recent imported recording used compact Whisper base because the larger import model was unavailable.{' '}
-              {new Date(settings.asrImportTierFallbackAt).toLocaleString()}.
-            </span>
-            <TextButton onClick={() => patch({ asrImportTierFallbackAt: null })}>Dismiss</TextButton>
-          </div>
-        )}
-        {(settings as SettingsWithAsrWebgpuFallback).asrWebgpuFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              A recent live session used Whisper base instead of the requested large model. Packaged builds use Whisper
-              base for live transcription. The optional larger download changes imported recordings only.
-            </span>
-            <TextButton onClick={() => patch({ asrWebgpuFallbackAt: null } as Partial<SettingsWithAsrWebgpuFallback>)}>
-              Dismiss
-            </TextButton>
-          </div>
-        )}
         <ToggleRow
           label="Start-of-recording chime"
           desc="Plays a short tone so everyone knows the moment Métis starts listening."
@@ -599,31 +578,27 @@ export function AudioTab({
           onChange={(v) => patch({ playListenChime: v })}
           disabled={settings.managedKeys.includes('playListenChime')}
         />
-        {SHOW_BEYOND_MVP && (
-          <>
-            <ToggleRow
-              label="Sound cues"
-              desc="A subtle tone when an answer is ready, and a gentle one if it fails."
-              on={settings.soundCues}
-              onChange={(v) => patch({ soundCues: v })}
-              disabled={settings.managedKeys.includes('soundCues')}
-            />
-            <ToggleRow
-              label="Interface sounds"
-              desc="A soft click when you tap buttons. Turn off for fully silent interaction."
-              on={settings.uiSounds}
-              onChange={(v) => patch({ uiSounds: v })}
-              disabled={settings.managedKeys.includes('uiSounds')}
-            />
-            <ToggleRow
-              label="Rainbow ring on quick actions"
-              desc="Show the spinning rainbow border on the quick-action chips."
-              on={settings.quickActionsRainbow}
-              onChange={(v) => patch({ quickActionsRainbow: v })}
-              disabled={settings.managedKeys.includes('quickActionsRainbow')}
-            />
-          </>
-        )}
+        <ToggleRow
+          label="Sound cues"
+          desc="A subtle tone when an answer is ready, and a gentle one if it fails."
+          on={settings.soundCues}
+          onChange={(v) => patch({ soundCues: v })}
+          disabled={settings.managedKeys.includes('soundCues')}
+        />
+        <ToggleRow
+          label="Interface sounds"
+          desc="A soft click when you tap buttons. Turn off for fully silent interaction."
+          on={settings.uiSounds}
+          onChange={(v) => patch({ uiSounds: v })}
+          disabled={settings.managedKeys.includes('uiSounds')}
+        />
+        <ToggleRow
+          label="Rainbow ring on quick actions"
+          desc="Show the spinning rainbow border on the quick-action chips."
+          on={settings.quickActionsRainbow}
+          onChange={(v) => patch({ quickActionsRainbow: v })}
+          disabled={settings.managedKeys.includes('quickActionsRainbow')}
+        />
         <ToggleRow
           label="Instant suggestions"
           desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
@@ -653,10 +628,6 @@ export function AudioTab({
           disabled={settings.managedKeys.includes('backgroundScreenContext')}
         />
       </Section>
-      {/* Feature 003: what Métis hears and does in meetings comes first; voice features (some in preview) follow. */}
-      {SHOW_BEYOND_MVP && <VoiceActionsSection settings={settings} patch={patch} />}
-      {SHOW_BEYOND_MVP && <SpokenRepliesSection settings={settings} patch={patch} />}
-      <ProactiveControlsSection settings={settings} patch={patch} />
       <Section
         title="Vocabulary corrections"
         desc="Words the transcriber keeps getting wrong. Fix them once, applied to every meeting."

@@ -90,7 +90,7 @@ the preload requires). No QA-only hook is needed in app source.
 | Step | Evidence (never a placeholder) |
 |---|---|
 | `launch-and-renderer-ready` | child pid; `app.renderer.ready` and `qa.capture.file_source` records in the profile's `audit.log`; CDP page exposing `window.toto` |
-| `meeting-live` | "Stop and end meeting" control visible after the Start click |
+| `meeting-live` | "End meeting & get summary" control visible after the Start click |
 | `transcript-observed` | an `.autosave-draft-*.md` appears in the sandbox meetings folder (the renderer writes it every 60 s once it holds transcript lines). NOT_SUPPORTED with the reason for `--audio tone` |
 | `stop-and-save` | a new saved meeting `.md` (not README/index/draft/note) in the sandbox meetings folder, its size, seconds to save |
 | `review-opens-meeting` | `recallList()` lists it and `recallRead()` decodes it (line count only; `recallOpen` is not used because it hands the file to the OS) |
@@ -162,7 +162,7 @@ Flags: `--va-idle-seconds 60`, `--va-runs 3` (read-only runs for the release-to-
 | Step | PASS only on this evidence |
 |---|---|
 | `va-audio-prepared` | one valid 16 kHz WAV per utterance (sha256, duration), reported by id only |
-| `va-default-on` | `voiceActions.enabled` is null or true (follows the build default), effective `enabled` true, `wakeWord` false, the Speech switch "Use voice actions" is checked, and no `getUserMedia` call and no lease or voice-turn audit before any hold |
+| `va-default-on` | `voiceActions.enabled` is null or true (follows the build default), effective `enabled` true, no wake-word setting, the Speech switch "Use voice actions" is checked, and no `getUserMedia` call and no lease or voice-turn audit before any hold |
 | `va-idle-no-mic` | idle window with zero `getUserMedia`, no lease or turn audit, and a `qa.chord_fifo` open audit (the watcher source is the FIFO) |
 | `va-short-hold-ignored` | a 120 ms hold: no `[data-voice-state]` element, no card, no lease |
 | `va-read-only-immediate` | `open Notes`: pill sequence exactly `listening > thinking > executing > done`, no card, one `desktop.open_notes` in the sink, the task store changed; release-to-done p50 recorded against the assumed 1.5 s warm budget |

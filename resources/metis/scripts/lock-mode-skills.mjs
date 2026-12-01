@@ -20,17 +20,7 @@ export const REPO_ROOT = join(__dirname, '..')
 export const SKILLS_DIR = join(REPO_ROOT, 'skills')
 export const LOCK_PATH = join(REPO_ROOT, 'src', 'shared', 'mode-skills.lock.json')
 
-export const BUILTIN_MODE_IDS = [
-  'interview',
-  'recruiting',
-  'meeting',
-  'sales',
-  'negotiation',
-  'presentation',
-  'support',
-  'general',
-  'cold-call'
-]
+export const BUILTIN_MODE_IDS = ['general', 'meeting', 'sales', 'cold-call', 'interview']
 
 export const SKILL_ENTRIES = [
   { id: 'humanizer', path: 'humanizer/SKILL.md' },

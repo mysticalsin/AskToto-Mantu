@@ -10,8 +10,12 @@ import worker, {
   setProxyRateLimitCache,
   PROXY_RL_AUTH_MAX,
   PROXY_RL_FLEET_MAX,
+  PROXY_RL_MEMORY_CAP,
   PROXY_RL_UNAUTH_MAX,
+  PROXY_RL_WINDOW_MS,
   PROXY_MAX_BODY_BYTES,
+  consumeProxyRateBucketForTests,
+  proxyRateLimitBucketCount,
   type Env,
   type ProxyRateCache
 } from './index'
@@ -775,5 +779,282 @@ describe('per-device tokens (SEC-T M2a, accepted when present)', () => {
     }
     expect((await worker.fetch(chatRequest(token), e)).status).toBe(429)
     expect((await worker.fetch(chatRequest(PROXY_KEY), e)).status).toBe(200)
+  })
+})
+
+describe('in-memory rate bucket cap (MF-44)', () => {
+  const now = 1_700_000_000_000
+
+  async function admit(prefix: string, count: number, max: number, at: number): Promise<number> {
+    let admitted = 0
+    for (let i = 0; i < count; i++) {
+      if (await consumeProxyRateBucketForTests(`${prefix}-${i}`, max, at)) admitted += 1
+      expect(proxyRateLimitBucketCount()).toBeLessThanOrEqual(PROXY_RL_MEMORY_CAP)
+    }
+    return admitted
+  }
+
+  it('leaves the map at the cap after cap + 100 fresh keys', async () => {
+    expect(PROXY_RL_MEMORY_CAP).toBe(10_000)
+    const total = PROXY_RL_MEMORY_CAP + 100
+    expect(await admit('fresh', total, 5, now)).toBe(total)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    // Survivors keep the count they already had. Check them before re-admitting an evicted key,
+    // which would itself push the oldest survivor out.
+    const oldestSurvivor = 'fresh-100'
+    expect(await consumeProxyRateBucketForTests(oldestSurvivor, 2, now)).toBe(true)
+    expect(await consumeProxyRateBucketForTests(oldestSurvivor, 2, now)).toBe(false)
+    expect(await consumeProxyRateBucketForTests(`fresh-${total - 1}`, 1, now)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('fresh-99', 1, now)).toBe(true)
+    expect(await consumeProxyRateBucketForTests('fresh-0', 1, now)).toBe(true)
+  }, 30_000)
+
+  it('evicts the oldest insertion even when that caller was counted again', async () => {
+    expect(await admit('ord', PROXY_RL_MEMORY_CAP, 5, now)).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('ord-0', 5, now)).toBe(true)
+    expect(await consumeProxyRateBucketForTests('ord-new', 5, now)).toBe(true)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('ord-new', 1, now)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('ord-1', 1, now)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('ord-0', 1, now)).toBe(true)
+  }, 30_000)
+
+  it('caps a cache hit that is already at its limit and was not in memory', async () => {
+    const shared = memoryRateCache()
+    setProxyRateLimitCache(shared)
+    const total = PROXY_RL_MEMORY_CAP + 100
+    expect(await admit('denied', total, 1, now)).toBe(total)
+    resetProxyRateLimits()
+    setProxyRateLimitCache(shared)
+    for (let i = 0; i < total; i++) {
+      expect(await consumeProxyRateBucketForTests(`denied-${i}`, 1, now)).toBe(false)
+      expect(proxyRateLimitBucketCount()).toBeLessThanOrEqual(PROXY_RL_MEMORY_CAP)
+    }
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+  }, 30_000)
+
+  it('caps buckets restored from the cache when the isolate has no local entry', async () => {
+    const shared = memoryRateCache()
+    setProxyRateLimitCache(shared)
+    const total = PROXY_RL_MEMORY_CAP + 100
+    expect(await admit('cache', total, 5, now)).toBe(total)
+    resetProxyRateLimits()
+    setProxyRateLimitCache(shared)
+    for (let i = 0; i < total; i++) {
+      await consumeProxyRateBucketForTests(`cache-${i}`, 5, now)
+      expect(proxyRateLimitBucketCount()).toBeLessThanOrEqual(PROXY_RL_MEMORY_CAP)
+    }
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+  }, 30_000)
+
+  it('prunes an expired neighbour before evicting a caller refreshed in an old slot', async () => {
+    const later = now + PROXY_RL_WINDOW_MS
+    expect(await consumeProxyRateBucketForTests('slot-old', 5, now)).toBe(true)
+    expect(await consumeProxyRateBucketForTests('slot-expired', 5, now)).toBe(true)
+    // Same key, so Map keeps its original slot. The value is fresh; the neighbour is expired.
+    expect(await consumeProxyRateBucketForTests('slot-old', 5, later)).toBe(true)
+    const extra = PROXY_RL_MEMORY_CAP - 1
+    expect(await admit('pad', extra, 5, later)).toBe(extra)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('slot-old', 1, later)).toBe(false)
+  }, 30_000)
+
+  it('prunes expired buckets before evicting a fresh caller', async () => {
+    const total = PROXY_RL_MEMORY_CAP + 100
+    expect(await admit('old', total, 5, now)).toBe(total)
+    const later = now + PROXY_RL_WINDOW_MS
+    expect(await consumeProxyRateBucketForTests('still-fresh', 5, later)).toBe(true)
+    expect(proxyRateLimitBucketCount()).toBe(1)
+    expect(await consumeProxyRateBucketForTests('still-fresh', 1, later)).toBe(false)
+  }, 30_000)
+
+  it('does not evict a caller already stored when the map is exactly at the cap', async () => {
+    expect(await admit('full', PROXY_RL_MEMORY_CAP, 1, now)).toBe(PROXY_RL_MEMORY_CAP)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('full-0', 1, now)).toBe(false)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+  }, 30_000)
+
+  it('still counts a normal caller inside its window', async () => {
+    const calls = stubUpstream(new Response('{"ok":true}', { status: 200 }))
+    const firstIsolate = env()
+    for (let i = 0; i < PROXY_RL_AUTH_MAX; i++) {
+      expect((await worker.fetch(chatRequest(), firstIsolate)).status).toBe(200)
+    }
+    // A new Durable Object must not reset the in-isolate count for this caller.
+    const limited = await worker.fetch(chatRequest(), env())
+    expect(limited.status).toBe(429)
+    expect(calls).toHaveLength(PROXY_RL_AUTH_MAX)
+    expect(proxyRateLimitBucketCount()).toBe(1)
+  })
+
+  it('evicts only the oldest key when one fresh key arrives over the cap', async () => {
+    expect(await admit('one', PROXY_RL_MEMORY_CAP, 5, now)).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('one-extra', 5, now)).toBe(true)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('one-1', 1, now)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('one-extra', 1, now)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('one-0', 1, now)).toBe(true)
+  }, 30_000)
+
+  it('evicts a fresh key one millisecond inside the window', async () => {
+    const almost = now + PROXY_RL_WINDOW_MS - 1
+    expect(await admit('win', PROXY_RL_MEMORY_CAP, 5, now)).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('win-new', 5, almost)).toBe(true)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    expect(await consumeProxyRateBucketForTests('win-1', 1, almost)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('win-new', 1, almost)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('win-0', 1, almost)).toBe(true)
+  }, 30_000)
+
+  it('evicts oldest fresh keys only after expired ones are gone', async () => {
+    const expired = 50
+    expect(await admit('exp', expired, 5, now)).toBe(expired)
+    const later = now + PROXY_RL_WINDOW_MS
+    const fresh = PROXY_RL_MEMORY_CAP + 10
+    expect(await admit('mix', fresh, 5, later)).toBe(fresh)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    const oldestSurvivor = `mix-${fresh - PROXY_RL_MEMORY_CAP}`
+    expect(await consumeProxyRateBucketForTests(oldestSurvivor, 1, later)).toBe(false)
+    expect(await consumeProxyRateBucketForTests(`mix-${fresh - 1}`, 1, later)).toBe(false)
+    expect(await consumeProxyRateBucketForTests('mix-0', 1, later)).toBe(true)
+    expect(await consumeProxyRateBucketForTests('exp-0', 5, later)).toBe(true)
+  }, 30_000)
+
+  it('counts a cached caller after its memory slot is evicted', async () => {
+    const shared = memoryRateCache()
+    setProxyRateLimitCache(shared)
+    expect(await consumeProxyRateBucketForTests('kept', 2, now)).toBe(true)
+    expect(await admit('flood', PROXY_RL_MEMORY_CAP, 5, now)).toBe(PROXY_RL_MEMORY_CAP)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+    // Cache still holds count 1, so one more request fits under max 2 and the one after does not.
+    expect(await consumeProxyRateBucketForTests('kept', 2, now)).toBe(true)
+    expect(await consumeProxyRateBucketForTests('kept', 2, now)).toBe(false)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+  }, 30_000)
+
+  it('caps fresh keys when the cache is unreadable or its write fails', async () => {
+    setProxyRateLimitCache({
+      async match() {
+        return new Response('{', { headers: { 'content-type': 'application/json' } })
+      },
+      async put() {
+        throw new Error('cache down')
+      }
+    })
+    const total = PROXY_RL_MEMORY_CAP + 100
+    expect(await admit('bad', total, 5, now)).toBe(total)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+  }, 30_000)
+
+  it('stays at the cap when fresh inserts interleave on the cache read', async () => {
+    const total = PROXY_RL_MEMORY_CAP + 100
+    let pending = 0
+    let release: () => void = () => {}
+    const opened = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    setProxyRateLimitCache({
+      async match() {
+        pending += 1
+        if (pending === total) release()
+        await opened
+        return undefined
+      },
+      async put() {
+        return undefined
+      }
+    })
+    const admitted = await Promise.all(
+      Array.from({ length: total }, (_, i) => consumeProxyRateBucketForTests(`race-${i}`, 5, now))
+    )
+    expect(admitted.every(Boolean)).toBe(true)
+    expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
+  }, 30_000)
+})
+
+describe('POST /v1/clairic (Cloudflare System One multimodal extraction)', () => {
+  it('forwards authenticated Clairic text+image requests to /ai/run/@cf/cloudflare/clairic and strips model', async () => {
+    const calls = stubUpstream(
+      new Response(JSON.stringify({ success: true, result: { summary: { value: 'Q4 deck' } } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    const req = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: '@cf/cloudflare/clairic',
+        state: 'Q4 ARR $42M',
+        images: ['data:image/jpeg;base64,AAAA'],
+        fields: { summary: { type: 'text' } }
+      })
+    })
+    const res = await worker.fetch(req, env())
+    expect(res.status).toBe(200)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]![0]).toContain(`/accounts/${ACCOUNT_ID}/ai/run/@cf/cloudflare/clairic`)
+    const forwarded = JSON.parse(String(calls[0]![1].body)) as Record<string, unknown>
+    expect(forwarded.model).toBeUndefined()
+    expect(forwarded.images).toEqual(['data:image/jpeg;base64,AAAA'])
+  })
+
+  it('rejects unauthenticated, disallowed model, or missing-fields Clairic requests without calling Cloudflare', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    const badModel = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', state: 'hi', fields: { a: { type: 'text' } } })
+    })
+    expect((await worker.fetch(badModel, env())).status).toBe(400)
+
+    const noFields = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ state: 'hi', fields: {} })
+    })
+    expect((await worker.fetch(noFields, env())).status).toBe(400)
+
+    const noAuth = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ state: 'hi', fields: { a: { type: 'text' } } })
+    })
+    expect((await worker.fetch(noAuth, env())).status).toBe(401)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('runs /v1/clairic directly through the native env.AI binding when CLOUDFLARE_API_TOKEN is absent', async () => {
+    const aiCalls: Array<{ model: string; input: Record<string, unknown> }> = []
+    const bindingEnv = {
+      AI: {
+        async run(model: string, input: Record<string, unknown>) {
+          aiCalls.push({ model, input })
+          return { answers: { summary: { value: 'Native AI binding works', confidence: 0.99 } } }
+        }
+      },
+      METIS_EMBEDDED_KEY: PROXY_KEY,
+      RATE_LIMITER: env().RATE_LIMITER
+    }
+    const healthRes = await worker.fetch(new Request('https://proxy.example/health'), bindingEnv)
+    expect(await healthRes.json()).toEqual({ ok: true, service: 'metis-cloudflare-proxy', configured: true })
+
+    const req = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: '@cf/cloudflare/clairic-flash',
+        state: 'Invoice INV-42',
+        fields: { summary: { type: 'text' } }
+      })
+    })
+    const res = await worker.fetch(req, bindingEnv)
+    expect(res.status).toBe(200)
+    expect(aiCalls).toHaveLength(1)
+    expect(aiCalls[0]!.model).toBe('@cf/cloudflare/clairic-flash')
+    const json = (await res.json()) as { success: boolean; result: { answers: { summary: { value: string } } } }
+    expect(json.success).toBe(true)
+    expect(json.result.answers.summary.value).toBe('Native AI binding works')
   })
 })

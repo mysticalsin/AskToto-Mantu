@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { canonicalCallTypeLabel } from '@shared/call-type-catalog'
+import { modeFromCallTypeLabel } from '@shared/meeting-mode'
 import { safeMeetingBasename } from '../../meeting-path'
 import { readMeetingText, serialisedByMeeting } from '../../recall'
 import { resolveMeetingsFolder, writeSaved } from '../../transcripts'
@@ -26,7 +27,10 @@ async function setMeetingCallTypeUnlocked(
   if (!read.ok) return read
   const doc = parse(read.text)
   if (!doc) return { ok: false, error: 'Not a meeting transcript.' }
-  const updated = serialize(setMeetingField(doc, 'call_type', canonical))
+  const mapped = modeFromCallTypeLabel(canonical)
+  const withLabel = setMeetingField(doc, 'call_type', canonical)
+  const next = mapped ? setMeetingField(withLabel, 'mode', `"${mapped}"`) : withLabel
+  const updated = serialize(next)
   if (updated === read.text) return { ok: true }
   try {
     await writeSaved(join(folder, safeName), updated, read.encrypted)

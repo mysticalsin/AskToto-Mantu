@@ -81,6 +81,7 @@ describe('foreground watcher keeps observations in memory only (R111, D-19)', ()
     expect(importers).toEqual([
       'main/desktop-adapter-deps',
       'main/desktop-frontmost-verifier',
+      'main/features/dictation-capture/standalone-wiring',
       'main/index',
       'main/screen-preprocess',
       'main/voice/command-confirm-runtime'

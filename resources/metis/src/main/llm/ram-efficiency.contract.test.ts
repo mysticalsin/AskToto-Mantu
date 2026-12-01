@@ -5,12 +5,12 @@ import { buildSpawnArgs, inferenceThreads } from './local-runtime'
 import { GPU_OFFLOAD_MIN_FREE_RAM_GB, spawnProfileFor, LOCAL_MODELS } from './local-models'
 
 const RUNTIME = readFileSync(join(__dirname, 'local-runtime.ts'), 'utf8')
-const LISTEN = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'lib', 'listen.ts'), 'utf8')
+const LISTEN = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'lib', 'listen-worker-host.ts'), 'utf8')
 const TOAST = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'components', 'UpdateReadyToast.tsx'), 'utf8')
 const CODEBLOCK = readFileSync(join(__dirname, '..', '..', 'renderer', 'src', 'components', 'CodeBlock.tsx'), 'utf8')
 const BUILDER = readFileSync(join(__dirname, '..', '..', '..', 'electron-builder.yml'), 'utf8')
 
-const BASE = { gguf: 'm.gguf', vision: false, mmproj: 'p.gguf', ctxSize: 8192, parallel: 2, gpuLayers: 0 }
+const BASE = { gguf: 'm.gguf', mmproj: 'p.gguf', ctxSize: 8192, parallel: 2, gpuLayers: 0 }
 
 /**
  * MQA-270 — RAM and latency on machines that do not have much of either.
@@ -22,23 +22,18 @@ const BASE = { gguf: 'm.gguf', vision: false, mmproj: 'p.gguf', ctxSize: 8192, p
  * subgraph in the overlay's boot chunk for a toast body, and a dead 20.6 MB wasm double-shipped in the
  * asar. Every change here is from the measured plan's "free wins" group — zero answer-quality cost.
  */
-describe('MQA-270 (B1) — the projector loads only when vision is live', () => {
-  it('spawns with --no-mmproj for a text-only runtime, --mmproj for vision', () => {
-    const text = buildSpawnArgs({ ...BASE, vision: false })
-    expect(text).toContain('--no-mmproj')
-    expect(text).not.toContain('--mmproj')
-    const vis = buildSpawnArgs({ ...BASE, vision: true })
-    expect(vis).toContain('--mmproj')
-    expect(vis).toContain('p.gguf')
-    expect(vis).not.toContain('--no-mmproj')
+describe('MQA-270 (B1) — the projector is never loaded', () => {
+  it('spawns with --no-mmproj and never passes the projector file', () => {
+    const args = buildSpawnArgs({ ...BASE })
+    expect(args).toContain('--no-mmproj')
+    expect(args).not.toContain('--mmproj')
+    expect(args).not.toContain('p.gguf')
   })
 
-  it('vision is one-way sticky in samePaths — upgrade restarts, downgrade never does', () => {
-    // Asymmetric on purpose: a projector-holding runtime satisfies a text request (superset), but a
-    // text-only runtime must NOT satisfy a vision request. Symmetric comparison would thrash a 14.6s
-    // reload on every text/vision alternation; ignoring vision (the old code) would never restart at
-    // all and the first screen ask would hit a server with no projector.
-    expect(RUNTIME).toMatch(/a\.vision \|\| !b\.vision/)
+  it('samePaths compares model files and does not keep a vision flag', () => {
+    expect(RUNTIME).toMatch(/a\.gguf === b\.gguf && a\.mmproj === b\.mmproj/)
+    expect(RUNTIME).not.toMatch(/a\.vision/)
+    expect(RUNTIME).not.toContain("'--mmproj'")
   })
 })
 
@@ -51,7 +46,7 @@ describe('MQA-270 (B5) — llama-server no longer claims every core', () => {
   })
 
   it('passes -t, -tb and --threads-http', () => {
-    const args = buildSpawnArgs({ ...BASE, vision: false })
+    const args = buildSpawnArgs({ ...BASE })
     expect(args).toContain('-t')
     expect(args).toContain('-tb')
     expect(args).toContain('--threads-http')

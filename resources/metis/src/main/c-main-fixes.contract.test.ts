@@ -27,24 +27,26 @@ describe('finding 1: "settings" hotkey is registered, not just bindable', () => 
   })
 })
 
-describe('findings 2 & 4: visionAvailable consults per-agent Dust vision, not the static flag', () => {
-  it("resolves Dust's selected agent through the helper used by visionAvailable", () => {
-    const helperStart = sourceIndexOf(source, 'const providerVisionReady =')
+describe('findings 2 & 4: no provider is vision-capable; a screen ask needs a reachable text provider', () => {
+  it('keeps the allowlist and key gate and never consults a vision model', () => {
+    const helperStart = sourceIndexOf(source, 'const screenAnswerReady =')
     const helperEnd = sourceIndexOf(source, 'const providerReady =', helperStart)
     expect(helperStart).toBeGreaterThan(-1)
     expect(helperEnd).toBeGreaterThan(helperStart)
     const helper = source.slice(helperStart, helperEnd)
-    expect(helper).toMatch(/p === 'dust'\s*\? dustSelectedAgentVision\(s\.providerModels\.dust\)/)
+    expect(helper).toMatch(/hasApiKey\(p\)/)
+    expect(helper).toMatch(/!requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)/)
+    expect(helper).not.toMatch(/operatorVisionModel|dustSelectedAgentVision|PROVIDERS\[p\]\.vision/)
 
     const start = sourceIndexOf(source, 'visionAvailable:')
     const end = sourceIndexOf(source, '|| localVisionReady', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const body = source.slice(start, end)
-    expect(body).toMatch(/providerVisionReady\(p\) &&/)
-    // Must still be gated by the org allowlist and the existing key/CLI-connected check, same as before.
+    expect(body).toMatch(/screenAnswerReady\(p\)/)
     expect(body).toMatch(/!allowed \|\| allowed\.includes\(p\)/)
-    expect(body).toMatch(/hasApiKey\(p\)/)
+    expect(source).not.toMatch(/providerVisionOk/)
+    expect(source).toMatch(/settleScreenAsk\(req\)/)
   })
 })
 

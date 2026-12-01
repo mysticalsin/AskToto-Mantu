@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { app, safeStorage, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import type { OwnerSessionAuthority } from '../../lifecycle/owner-session-authority'
 import { auditLog } from '../../logger'
+import { localKeystoreEnabled } from '../../secrets'
 import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../../mcp/mcpSecrets'
 import {
   connectorCatalog,
@@ -16,9 +17,11 @@ import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
+import { catalogEntries, createCatalogDraft } from './catalog'
 import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
 import { createResearchSource } from './research-source'
+import { activateCompanyBrainLink, createCompanyBrainLink } from '../../brain/foundation/company-link'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
 import { createRegisteredStdioSpawn } from './stdio-registered-spawn'
@@ -74,7 +77,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   const secretStore = createCustomMcpSecretStore({
     platform: process.platform,
     isPackaged: app.isPackaged,
-    localKeystore: !!process.env.ASKTOTO_LOCAL_KEYSTORE,
+    localKeystore: localKeystoreEnabled(),
     safeStorage,
     backend: { set: setMcpApiKey, get: getMcpApiKey, clear: clearMcpApiKey }
   })
@@ -117,23 +120,49 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   })
   // G64 asks the custom source how to classify a tool; unknown tools are irreversible writes.
   registerMcpEffectClassifier('custom', (input) => service.classify(input))
+  const draftFromCatalog = createCatalogDraft({
+    policy,
+    draft: (input) => service.draft(input),
+    registry,
+    hasSecret: (id) => secrets.has(id)
+  })
   registerCustomMcpIpc(deps.ipcMain, {
     assertMainWindow: deps.assertMainWindow,
     requireAuth: deps.requireAuth,
     service,
-    registry
+    registry,
+    catalog: { list: () => catalogEntries(policy()), draft: draftFromCatalog }
   })
-  deps.ownerSession.onRevoked((ref, reason) => {
-    if (reason !== 'sign-out' && reason !== 'auth-changed') return
-    void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
-  })
-  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
-  // Microsoft 365 is not passed yet: it needs the owner opt-in store, so it stays out of Ask until then.
-  const research = createResearchSource({
+  const companyBrain = createCompanyBrainLink({
     enabled: () => scope() !== null,
     registry,
     service
   })
-  // The real policy source for the Microsoft 365 Settings card: admin `customMcp.m365.enabled`, off under the kill switch.
-  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  activateCompanyBrainLink(companyBrain)
+  deps.ownerSession.onRevoked((ref, reason) => {
+    if (reason !== 'sign-out' && reason !== 'auth-changed') return
+    companyBrain.reset()
+    void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
+  })
+  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
+  // `m365.enabled` is still parsed so a managed file stays valid. Nothing in this process opens a connect card from it.
+  const baseResearch = createResearchSource({
+    enabled: () => scope() !== null,
+    registry,
+    service
+  })
+  const research = {
+    gather: async (prompt: string, signal?: AbortSignal) => {
+      const [base, company] = await Promise.all([
+        baseResearch.gather(prompt, signal),
+        companyBrain.askBlock(prompt, { signal }).catch(() => null)
+      ])
+      if (!company || signal?.aborted) return base
+      return {
+        blocks: [...base.blocks, company.block],
+        sources: [...base.sources, company.source]
+      }
+    }
+  }
+  return { registry, service, research, companyBrain, m365Allowed: (): boolean => m365PolicyAllows(policy) }
 }

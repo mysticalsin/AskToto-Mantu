@@ -11,6 +11,7 @@ export function ImportQueue({
   assets,
   dragOver,
   error,
+  notice,
   onCancel,
   onResume,
   resumeDisabled,
@@ -21,6 +22,8 @@ export function ImportQueue({
   assets: ImportAssetsProgress | null
   dragOver: boolean
   error: string | null
+  /** A plain status line (not a failure), e.g. that the file window is open. */
+  notice?: string | null
   onCancel: (jobId: string) => void
   onResume: (jobId: string) => void
   resumeDisabled?: boolean
@@ -30,7 +33,7 @@ export function ImportQueue({
   const visible = visibleImportJobs(jobs)
   const fetching = assets?.status === 'downloading'
   const fetchError = assets?.status === 'error' ? assets.label || assets.error : null
-  if (!visible.length && !error && !fetching && !fetchError && !dragOver) return null
+  if (!visible.length && !error && !notice && !fetching && !fetchError && !dragOver) return null
   const headline = importQueueHeadline(visible)
 
   return (
@@ -45,6 +48,11 @@ export function ImportQueue({
       {dragOver && <div className="mb-2 text-[12px] text-[color:var(--color-ink)]">Drop recordings to import them</div>}
       {headline && (
         <div className="mb-2 text-[11px] font-medium tracking-wide text-[color:var(--color-ink-3)]">{headline}</div>
+      )}
+      {notice && !error && (
+        <div role="status" className="mb-2 text-[11px] text-[color:var(--color-ink-2)]">
+          {notice}
+        </div>
       )}
       {error && <div className="mb-2 text-[11px] text-[var(--color-danger)]">{error}</div>}
       {fetchError && <div className="mb-2 text-[11px] text-[var(--color-danger)]">{fetchError}</div>}

@@ -82,7 +82,7 @@ describe('Update Intelligence pass — local first, API once', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: false, summary: false, vision: false },
+        useFor: { suggest: false, summary: false },
         fallback: false
       }
     })

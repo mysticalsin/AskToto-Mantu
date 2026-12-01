@@ -23,7 +23,12 @@ describe('Windows process listing script', () => {
         { encoding: 'utf8', timeout: 30_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }
       )
       const elapsed = Date.now() - started
-      const items = JSON.parse(stdout.trim()) as Array<{ pid: number; ppid: number; osStartTime: string; exeRealpath: string }>
+      const items = JSON.parse(stdout.trim()) as Array<{
+        pid: number
+        ppid: number
+        osStartTime: string
+        exeRealpath: string
+      }>
       expect(Array.isArray(items)).toBe(true)
       expect(items.length).toBeGreaterThan(0)
       const self = items.find((item) => item.pid === process.pid)

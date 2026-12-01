@@ -38,6 +38,11 @@ build/lean-stage/
 build/lean-measurements/
 # Pre-sized tray images, generated from build/icon.png by scripts/make-tray-icons.mjs in prebuild.
 build/tray/
+build/.*.sha256
+build/.electron-shasums-*.txt
+intelligence/.dist-build-hash
+intelligence/.deps-lock-hash
+native/okf-organizer/target/
 .vite/
 coverage/
 *.tsbuildinfo
@@ -152,8 +157,16 @@ native-app/**/*.xcodeproj/xcuserdata/
 # docs/operator/RUNBOOKS.md for the backup/restore procedure.
 operator/backups/
 
+# Spotlight Ref MCP build output and the admin-deployed data file.
+# The only tracked data is services/spotlight-ref-mcp/fixtures/.
+services/spotlight-ref-mcp/dist/
+services/spotlight-ref-mcp/data/
+
 # wrangler dev bundle/state scratch (operator/.wrangler/), never source.
 .wrangler/
+
+# Rust OCR build tree. The pinned lockfile and the prebuilt .node stay tracked.
+native/ocr-core/target/
 
 # Private planning and working records (not application source)
 .codex-plans/

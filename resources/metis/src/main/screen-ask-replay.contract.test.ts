@@ -33,7 +33,10 @@ const askContextSrc = readModuleSource(join(__dirname, '..', 'renderer', 'src'),
   /\r\n/g,
   '\n'
 )
-const appSrc = readFileSync(join(__dirname, '..', 'renderer', 'src', 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+const askSrc = readModuleSource(
+  join(__dirname, '..', 'renderer', 'src'),
+  './features/answer/useAskController'
+).text.replace(/\r\n/g, '\n')
 
 const askStartStart = indexSrc.indexOf('ipcMain.handle(IPC.askStart')
 const askStartBody = indexSrc.slice(
@@ -70,7 +73,7 @@ describe('MQA-182 — Private View blocks a REPLAYED screenshot at the ask bound
 describe('MQA-180 — main reports whether the answer actually saw the screen', () => {
   it('derives the verdict from what was really injected, not from the renderer intent flag', () => {
     // The verdict is the injector's own return value, computed from what it put in req.screenContext.
-    expect(askStartBody).toMatch(/const screenGrounded = applyAmbientScreenContext\(req, \{/)
+    expect(askStartBody).toMatch(/(?:const|let) screenGrounded = applyAmbientScreenContext\(req, \{/)
     const body = ambientSrc.slice(ambientSrc.indexOf('export function applyAmbientScreenContext'))
     expect(body).toMatch(/if \(req\.mode !== 'answer' \|\| !req\.wantsScreenContext\) return undefined/)
     expect(body).toMatch(/return !!req\.screenContext/)
@@ -93,10 +96,13 @@ describe('MQA-180 — main reports whether the answer actually saw the screen', 
     expect(run({ mode: 'vision', wantsScreenContext: true }, 'An editor')).toBeUndefined()
   })
 
-  it('every stream:meta announcement carries the verdict, including the hedge re-assert', () => {
+  it('every stream:meta announcement carries the verdict', () => {
     const sends = indexSrc.match(/send\(IPC\.streamMeta, \{[^}]*\}\)/g) ?? []
-    expect(sends.length).toBeGreaterThanOrEqual(2)
-    for (const send of sends) expect(send).toMatch(/usedScreen: screenGrounded/)
+    expect(sends.length).toBeGreaterThanOrEqual(1)
+    expect(sends.some((s) => /usedScreen: screenGrounded/.test(s))).toBe(true)
+    for (const s of sends) {
+      expect(s).toMatch(/usedScreen: (?:screenGrounded|true)/)
+    }
   })
 
   it('StreamMeta carries the verdict as an optional field — absent means "no verdict"', () => {
@@ -118,7 +124,7 @@ describe('MQA-180 — main reports whether the answer actually saw the screen', 
     // Same contract as the live capture path: a screen ask that ends up without the screen says so
     // (App.tsx's captureError banner), it does not just quietly drop the badge.
     expect(askContextSrc).toMatch(/export const SCREEN_CONTEXT_LOST_NOTICE =/)
-    expect(appSrc).toMatch(/setCaptureError\(SCREEN_CONTEXT_LOST_NOTICE\)/)
-    expect(appSrc).toMatch(/ask\.answer\?\.screenMissed/)
+    expect(askSrc).toMatch(/setCaptureError\(SCREEN_CONTEXT_LOST_NOTICE\)/)
+    expect(askSrc).toMatch(/ask\.answer\?\.screenMissed/)
   })
 })

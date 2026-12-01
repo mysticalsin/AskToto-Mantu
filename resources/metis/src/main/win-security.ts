@@ -2,38 +2,37 @@
 //
 // Two platform gaps this module closes:
 //
-//  1. Machine managed-config trust. On macOS/Linux the machine policy dir
-//     (`/Library/Application Support/Métis`, `/etc/asktoto`) is root-owned, so a standard user
-//     cannot forge it. On Windows the natural location `%ProgramData%\Métis` inherits ProgramData's
-//     default ACL, which grants `BUILTIN\Users` write — so ANY standard user (no elevation) can
-//     pre-create `%ProgramData%\Métis\managed-config.json` and have it consumed as authoritative IT
-//     policy (escrow pubkey, tenant lock, provider allowlist, forced-auth). `isAdminManagedTrusted`
-//     rejects the file unless it is admin/SYSTEM-owned AND grants no write to non-privileged principals.
+//  1. Machine managed-config trust. On macOS/Linux the file is trusted only when its owner
+//     is root, it is a regular file, it is not a symlink, and it is not group- or world-writable.
+//     A user-writable copy is never policy. On Windows `%ProgramData%\Métis` inherits a Users
+//     write ACE, so a standard user can plant managed-config.json. `isAdminManagedTrusted`
+//     rejects that file unless it is admin/SYSTEM-owned and grants no write to non-privileged
+//     principals.
 //
 //  2. `writeFileSync(..., { mode: 0o600 })` is a NO-OP on Windows (Node ignores POSIX mode bits; the
 //     file inherits its parent dir's ACL). `lockPathToCurrentUserWin32` applies a real owner-only DACL
 //     via icacls for cleartext material that must not widen beyond the current user.
 //
-// Both shell out to built-in Windows tools (powershell / icacls); everything is a no-op off win32.
+// Windows ACL probes shell out to powershell / icacls. Off win32 the policy file still has to be
+// root-owned and not group- or world-writable before it is trusted.
 
 import { execFile, execFileSync } from 'node:child_process'
-import { closeSync, fstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { system32Path } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
 
-// Invoke Windows system tools by ABSOLUTE %SystemRoot%\System32 path, never bare name. Windows'
-// CreateProcess search order includes the current working directory, so a bare `powershell`/`icacls`
-// could execute an attacker-planted binary if AskToto is ever launched from an attacker-writable cwd —
-// and here that would subvert the very ACL check that decides whether to trust machine policy. An
-// absolute path removes cwd/PATH from the resolution entirely.
-const SYS32 = join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32')
+// Invoke Windows system tools by an absolute path from the validated Windows directory, never a bare
+// name and never a raw SystemRoot. CreateProcess searches the current working directory first, so a
+// bare powershell or icacls could run a binary planted next to a shortcut. That would subvert the ACL
+// check that decides whether to trust machine policy.
 /** The ONE name any main-process module may use for powershell. Exported (rather than each caller
  *  re-deriving or, worse, spelling a bare 'powershell.exe') so the invariant above holds repo-wide:
  *  no main-process module spells a bare 'powershell.exe'. */
-export const WINDOWS_POWERSHELL = join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-const ICACLS = join(SYS32, 'icacls.exe')
+export const WINDOWS_POWERSHELL = system32Path('WindowsPowerShell\\v1.0\\powershell.exe')
+const ICACLS = system32Path('icacls.exe')
 
 /** Single source of truth for the machine-wide org-policy managed-config path (was duplicated across
  *  store.ts / auth.ts / transcripts.ts). */
@@ -178,7 +177,8 @@ function readAcl(path: string): AclProbe | null {
       input: spec.input,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 8000
+      timeout: 8000,
+      windowsHide: true
     })
     return parseAclOutput(output)
   } catch {
@@ -292,7 +292,8 @@ function warnUntrusted(path: string): void {
 
 /**
  * Is the machine managed-config file safe to honor as ADMIN-authored policy?
- * - Non-win32: yes — the parent dir is root-owned, the OS already enforces it.
+ * - Non-win32: yes only for a root-owned regular file that is not a symlink and not group-
+ *   or world-writable. A user-owned or writable file is never admin policy.
  * - win32: yes only if the file is owned by SYSTEM/Administrators/TrustedInstaller AND no broad
  *   non-admin principal (Users, Authenticated Users, Everyone, Domain Users…) has a write ACE.
  *   A file planted by a standard user fails BOTH tests (they own it; it inherits Users:Write).
@@ -308,14 +309,28 @@ function warnUntrusted(path: string): void {
  * readTrustedAdminManagedBytes() for actual content; this export remains for the boolean question and
  * is what the unit tests exercise directly.
  */
+/** Root-owned regular file, not a symlink, and not group- or world-writable. */
+export function posixAdminFileTrusted(st: {
+  uid: number
+  mode: number
+  isFile(): boolean
+  isSymbolicLink(): boolean
+}): boolean {
+  return st.uid === 0 && st.isFile() && !st.isSymbolicLink() && (st.mode & 0o022) === 0
+}
+
 export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
-  if (process.platform !== 'win32') return true
   let st: Stats
   try {
-    st = statSync(path)
-    if (!st.isFile()) return false
+    st = lstatSync(path)
   } catch {
     return false // absent → no policy to honor; returning true here reopens the stat→read race
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return false
+  if (process.platform !== 'win32') {
+    const trusted = posixAdminFileTrusted(st)
+    if (!trusted) warnUntrusted(path)
+    return trusted
   }
 
   const trusted = aclTrusted(path, st)
@@ -349,47 +364,40 @@ export function trustedAdminManagedPath(): string | null {
  * - The content is then read from the held fd, never re-opened by path, so nothing can be substituted
  *   after the identity check passes.
  *
- * Non-win32: the parent dir is root-owned, so a plain readFileSync is already safe (matches
- * isAdminManagedTrusted's platform gate). Returns null when absent, unreadable, untrusted, or the
- * path was swapped mid-check.
+ * Non-win32: the same held descriptor must be a root-owned regular file opened without
+ * following a symlink, and it must not be group- or world-writable. Returns null when
+ * absent, unreadable, untrusted, or the path was swapped mid-check.
  */
 export function readTrustedAdminManaged(path: string = adminManagedConfigPath()): string | null {
-  if (process.platform !== 'win32') {
-    try {
-      return readFileSync(path, 'utf8')
-    } catch {
-      return null
-    }
-  }
-
   let fd: number
   try {
-    fd = openSync(path, 'r')
+    const noFollow = process.platform === 'win32' ? 0 : (fsConstants.O_NOFOLLOW ?? 0)
+    fd = openSync(path, fsConstants.O_RDONLY | noFollow)
   } catch {
-    return null // absent/unreadable → no policy to honor
+    return null // absent, symlink, or unreadable → no policy to honor
   }
   try {
     const st = fstatSync(fd)
     if (!st.isFile()) return null
-
-    const trusted = aclTrusted(path, st)
-    if (!trusted) {
+    if (process.platform === 'win32') {
+      const trusted = aclTrusted(path, st)
+      if (!trusted) {
+        warnUntrusted(path)
+        return null
+      }
+      // Defend the Get-Acl-by-path step above: confirm the path still resolves to the exact file our fd
+      // holds before trusting its content. A swap during the ACL check would change dev/ino here.
+      let st2: ReturnType<typeof statSync>
+      try {
+        st2 = statSync(path)
+      } catch {
+        return null
+      }
+      if (st2.dev !== st.dev || st2.ino !== st.ino) return null
+    } else if (!posixAdminFileTrusted(st)) {
       warnUntrusted(path)
       return null
     }
-
-    // Defend the Get-Acl-by-path step above: confirm the path still resolves to the exact file our fd
-    // holds before trusting its content. A swap during the ACL check (this file's window is now the
-    // ACL-check's PowerShell round-trip, not "until the caller gets around to reading it") would change
-    // dev/ino here. Kept unconditional even when aclTrusted() answered from its memo — that path never
-    // touches the name at all, so this is then a free re-assertion of the identity the memo was keyed on.
-    let st2: ReturnType<typeof statSync>
-    try {
-      st2 = statSync(path)
-    } catch {
-      return null
-    }
-    if (st2.dev !== st.dev || st2.ino !== st.ino) return null
 
     return readFileSync(fd, 'utf8')
   } catch {
@@ -448,6 +456,10 @@ export async function readManagedPolicyAuthorityFile(
     beforeOpen.size > maxBytes
   )
     return { status: 'invalid' }
+  if (requireAdminTrust && process.platform !== 'win32' && !posixAdminFileTrusted(beforeOpen)) {
+    warnUntrusted(path)
+    return { status: 'invalid' }
+  }
 
   let handle: FileHandle
   try {
@@ -468,8 +480,8 @@ export async function readManagedPolicyAuthorityFile(
       return { status: 'invalid' }
 
     if (requireAdminTrust && process.platform === 'win32') {
-      // Raw bytes establish fresh policy authority; the legacy path-only helpers keep their short ACL memo.
-      const acl = readAcl(path)
+      // Raw bytes establish fresh policy authority; use the async probe so main never stalls on PowerShell.
+      const acl = await readAclAsync(path)
       const trusted = acl !== null && evaluateAclTrust(acl)
       if (!trusted) {
         warnUntrusted(path)
@@ -530,7 +542,8 @@ export function lockPathToCurrentUserWin32(path: string): void {
     // /inheritance:r drops inherited ACEs; grant only the current user + SYSTEM full control.
     execFileSync(ICACLS, [path, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', `${currentUserGrant()}:(F)`], {
       stdio: 'ignore',
-      timeout: 8000
+      timeout: 8000,
+      windowsHide: true
     })
   } catch {
     /* best-effort: the file already lives under the per-user %TEMP%/userData ACL */

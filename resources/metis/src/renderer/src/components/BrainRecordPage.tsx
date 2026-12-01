@@ -19,16 +19,14 @@ import { InlineOrb } from './AgentStatus'
 import { MeetingTimeline } from './history/MeetingTimeline'
 import { MergeBanner } from './MergeBanner'
 import { VelocityOptions } from './VelocityOptions'
+import { BrainRecordShare } from './BrainRecordShare'
 import { ForgetPerson } from './ForgetPerson'
 
-/** Which entity the record page is currently showing — BrainView owns this as in-component navigation
- *  state (no router), matching how it already handles internal sections. */
+/** Which entity the record page is currently showing. BrainView owns this navigation state. */
 export interface BrainRecordRef {
   kind: EntityKind
   id: string
 }
-
-// ─── Pure decision helpers (TDD'd in BrainRecordPage.test.ts) ────────────────────────────────────────
 
 /** The React `key` BrainView stamps on this component's element. Its ONLY job: change whenever the
  *  displayed record changes, so React genuinely remounts the page (clearing every FieldCard's
@@ -133,7 +131,7 @@ function ProvenanceChip({
   if (!label) return null
   const clickable = field?.state === 'extracted' && !!field.source_file && !!onOpenMeeting
   const className =
-    'inline-flex max-w-full items-center truncate rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink-3)]'
+    'inline-flex max-w-full items-center truncate rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)]'
   if (clickable) {
     return (
       <button
@@ -249,8 +247,8 @@ function MoneyCard({
   const [pinning, setPinning] = useState<'amount' | 'close_date' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const amountMode = moneyFieldMode(deal.amount, formatAmount)
-  const dateMode = moneyFieldMode(deal.close_date, (v) => v)
+  const amountMode = moneyFieldMode(visibleField(deal.amount), formatAmount)
+  const dateMode = moneyFieldMode(visibleField(deal.close_date), (v) => v)
 
   const pinExtracted = async (field: 'amount' | 'close_date', value: unknown): Promise<void> => {
     setPinning(field)
@@ -502,7 +500,7 @@ export function BrainRecordPage({
                   void saveRename()
                 }
               }}
-              className="no-drag focus-ring rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[14px] text-[color:var(--color-ink)]"
+              className="no-drag focus-ring rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[15px] text-[color:var(--color-ink)]"
             />
             {isMeaningfulRename(entity.name, nameDraft) && (
               <label className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
@@ -527,25 +525,26 @@ export function BrainRecordPage({
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-ui text-[16px] font-semibold text-[color:var(--color-ink)]">
+            <span className="min-w-0 flex-1 truncate font-ui text-[15px] font-semibold text-[color:var(--color-ink)]">
               {entity.name}
             </span>
             <TextButton icon={Pencil} ariaLabel="Rename" onClick={startRename} title="Rename" />
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             {KIND_LABEL[kind]}
           </span>
           {entity.aliases.map((a) => (
             <span
               key={a}
-              className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] text-[color:var(--color-ink-3)]"
+              className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[11px] text-[color:var(--color-ink-3)]"
             >
               also: {a}
             </span>
           ))}
         </div>
+        <BrainRecordShare kind={kind} id={id} />
       </div>
 
       {/* Field cards */}

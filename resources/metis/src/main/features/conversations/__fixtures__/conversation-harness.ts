@@ -44,6 +44,8 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
   const turnIo = memoryIo()
   const current = { scope }
   const clock = { now: 1_000_000 }
+  /** askSaveConversations: on by default here so the service tests exercise writes; flip it to test the off default. */
+  const settings = { saveConversations: true }
   const wsIo = memoryIo()
   const wsAudits: Array<{ phase: WorkspaceAuditPhase; detail: object }> = []
   const assistants: Array<{ id: string; archived: boolean; name?: string }> = [
@@ -58,6 +60,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
       store: store(),
       scope: () => current.scope,
       now: () => clock.now,
+      saveEnabled: () => settings.saveConversations,
       assistants: async () => assistants,
       meetings: async () => meetings,
       remote: () => remote,
@@ -81,6 +84,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
     wsAudits,
     current,
     clock,
+    settings,
     assistants,
     meetings,
     remote,

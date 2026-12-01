@@ -134,12 +134,12 @@ describe('start flow: cloud speech unavailable before the meeting', () => {
   it('starts on-device when the route is not ready and the backup is ready', async () => {
     const { flow, onNotice } = await begin({ capability: refused('NOT_READY'), snapshot: backup('ready') })
     expect(onNotice).not.toHaveBeenCalled()
-    expect(flow.deferredStart?.consent.onDeviceFallback).toEqual({ code: 'NOT_READY' })
+    expect(flow.deferredStart?.consent?.onDeviceFallback).toEqual({ code: 'NOT_READY' })
   })
 
   it('starts on-device when the device is not enrolled', async () => {
     const { flow } = await begin({ capability: refused('NOT_CONFIGURED'), snapshot: backup('ready') })
-    expect(flow.deferredStart?.consent.onDeviceFallback).toEqual({ code: 'NOT_CONFIGURED' })
+    expect(flow.deferredStart?.consent?.onDeviceFallback).toEqual({ code: 'NOT_CONFIGURED' })
   })
 
   it('says how far the backup is, and starts nothing, while it is still downloading', async () => {
@@ -154,13 +154,18 @@ describe('start flow: cloud speech unavailable before the meeting', () => {
   it('keeps today’s notice on a package that bundles Parakeet', async () => {
     const { flow, onNotice } = await begin({ capability: refused('NOT_READY') })
     expect(flow.deferredStart).toBeNull()
-    expect(onNotice).toHaveBeenCalledExactlyOnceWith('Cloud speech is unavailable (NOT_READY). Listen did not start.')
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(
+      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+    )
   })
 
   it.each(['CONSENT', 'POLICY'])('never starts on-device for a %s refusal', async (refusal) => {
     const { flow, onNotice } = await begin({ capability: refused(refusal), snapshot: backup('ready') })
     expect(flow.deferredStart).toBeNull()
-    expect(onNotice).toHaveBeenCalledExactlyOnceWith(`Cloud speech is unavailable (${refusal}). Listen did not start.`)
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(
+      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+    )
+    expect(onNotice.mock.calls[0][0]).not.toContain(refusal)
   })
 
   it('never starts on-device under a managed cloud-only profile', async () => {

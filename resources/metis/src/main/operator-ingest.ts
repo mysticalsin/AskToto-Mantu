@@ -1,4 +1,5 @@
 import { app, net, powerMonitor } from 'electron'
+import { isCliProviderId } from '@shared/ask-routing'
 import { randomUUID } from 'node:crypto'
 import { hostname as osHostname } from 'node:os'
 import { filterFundedProviders } from '@shared/ask-routing'
@@ -19,7 +20,14 @@ import { lastIndexedAt } from './brain/intelligence-index'
 import { hashOperatorId, operatorHmacHeaders } from './operator-hmac-sign'
 import { mainLog } from './logger'
 import type { OperatorCrmEvent } from './operator-crm'
-import { drainOperatorQueue, enqueueOperatorItem, enqueuePreEnrolItem, type QueueSendResult } from './operator-queue'
+import {
+  drainOperatorQueue,
+  enqueueOperatorItem,
+  enqueuePreEnrolItem,
+  type QueueDrainReport,
+  type QueueSendResult,
+  type QueueSender
+} from './operator-queue'
 import {
   operatorManaged,
   operatorManagedTransport,
@@ -39,7 +47,6 @@ import { parseOperatorHeartbeatEntitlements } from '@shared/operator-entitlement
 import { getActiveModelPolicy, refreshModelPolicyChecked } from './model-policy-client'
 import { refreshBrainPolicy } from './brain-policy-client'
 import { encodeFilterEvent, type BrainFilterEvent } from '@shared/brain-filter-event'
-import { startMeetingParticipantRuntime, stopMeetingParticipantRuntime } from './features/meeting-participant/runtime'
 import { lateBoundFetch } from './net/late-fetch'
 
 export const HEARTBEAT_MS = 60_000
@@ -99,7 +106,6 @@ export function stopOperatorRuntime(): void {
   resetDecisionProvidersState()
   resetOperatorIntegrationsState()
   resetOperatorEntitlementsState()
-  stopMeetingParticipantRuntime()
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer)
     heartbeatTimer = null
@@ -139,6 +145,20 @@ function queueDir(): string {
   return queueDirOverride ?? app.getPath('userData')
 }
 
+/** One heartbeat drain at a time. A second caller shares the in-flight drain and does not start another. */
+let heartbeatDrain: Promise<QueueDrainReport> | null = null
+
+function drainForHeartbeat(now: number, send: QueueSender, allowed: () => boolean): Promise<QueueDrainReport> {
+  if (heartbeatDrain) return heartbeatDrain
+  const run = drainOperatorQueue(queueDir(), now, send, allowed)
+  heartbeatDrain = run
+  const clear = (): void => {
+    if (heartbeatDrain === run) heartbeatDrain = null
+  }
+  void run.then(clear, clear)
+  return run
+}
+
 /** This Mac's real hostname (os.hostname()). Never a placeholder; sanitized downstream by buildSeatMeta. */
 function safeHostname(): string | undefined {
   try {
@@ -149,7 +169,7 @@ function safeHostname(): string | undefined {
 }
 
 /** The signed-in Mantu/Azure AD identity (src/main/auth.ts), when one exists. Never a guess, never the
- *  local license-server email — only a verified, domain-locked SSO session counts as "signed in". */
+ *  guessed address. Only a verified, domain-locked SSO session counts as "signed in". */
 function safeSsoEmail(): string | undefined {
   try {
     const status = authStatus()
@@ -364,8 +384,9 @@ export function setOperatorFundedProvidersForTests(ids: string[]): void {
   lastFundedProviders = filterFundedProviders(ids)
 }
 
-/** Managed transport for Operator-funded asks. Null for an unconfigured or auto reporting seat. */
+/** Managed transport for Operator-funded asks. Null when IT turns reporting off, or the seat is not managed. */
 export function operatorAskTransport(settings: OperatorRuntimeSettings): { url: string; secret: string } | null {
+  if (!operatorReportingAllowed()) return null
   return operatorManagedTransport(settings)
 }
 
@@ -433,14 +454,18 @@ export async function operatorHeartbeat(settings: OperatorRuntimeSettings): Prom
   const managed = operatorManaged(settings)
   // Drain the durable outbox on every tick, BEFORE the heartbeat itself, so a just-flushed queue is
   // reflected in the {queued, dropped} counts this same heartbeat reports. Heartbeats are never queued.
-  const queueReport = await drainOperatorQueue(queueDir(), Date.now(), async (path, body) => {
-    // Current durable producers only enqueue /v1/ingest. Older/corrupt queue files may contain live
-    // inference paths; consuming those without a request is the only safe recovery because their body
-    // cannot be represented by the telemetry projection and retrying would preserve a poison pill.
-    if (path !== '/v1/ingest') return { ok: true }
-    const res = await signedPost(url, secret, path, body)
-    return { ok: res.ok, status: res.status, retryAfterMs: retryAfterMsFromJson(res.json) }
-  }).catch((e) => {
+  const queueReport = await drainForHeartbeat(
+    Date.now(),
+    async (path, body) => {
+      // Current durable producers only enqueue /v1/ingest. Older/corrupt queue files may contain live
+      // inference paths; consuming those without a request is the only safe recovery because their body
+      // cannot be represented by the telemetry projection and retrying would preserve a poison pill.
+      if (path !== '/v1/ingest') return { ok: true }
+      const res = await signedPost(url, secret, path, body)
+      return { ok: res.ok, status: res.status, retryAfterMs: retryAfterMsFromJson(res.json) }
+    },
+    () => operatorReportingAllowed() && generation === runtimeGeneration
+  ).catch((e) => {
     mainLog.warn('[operator] queue drain failed:', e)
     return { queued: 0, dropped: 0 }
   })
@@ -509,8 +534,6 @@ export function startOperatorRuntime(getSettings: () => OperatorRuntimeSettings,
   // without one behaves exactly as it did before zero-config reporting existed.
   if (!resolveUrl(settings) || !operatorReportingAllowed()) return
   const managedRuntime = operatorManaged(settings)
-  // CAP-41: status polling for meeting-participant intents; idle (no network) unless the user opted in.
-  startMeetingParticipantRuntime(getSettings)
   const tick = async (): Promise<void> => {
     const generation = runtimeGeneration
     await hooks?.beforeHeartbeat?.().catch((e) => mainLog.warn('[operator] enrolment step failed:', e))
@@ -667,7 +690,7 @@ export function pathTagForSeatProvider(
   if (viaOperator) {
     return provider === 'cloudflare' ? 'portal-cf' : 'portal-direct'
   }
-  if (provider === 'claude-cli' || provider === 'codex-cli' || provider === 'gemini-cli') return 'cli'
+  if (isCliProviderId(provider)) return 'cli'
   return 'seat-local'
 }
 

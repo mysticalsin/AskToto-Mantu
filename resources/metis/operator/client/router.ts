@@ -32,6 +32,7 @@ export const titles: Record<string, string> = {
   brain: 'Brain privacy',
   audit: 'Audit',
   settings: 'Settings',
+  feedback: 'Feedback',
   map: 'Realtime'
 }
 
@@ -49,6 +50,16 @@ export function route(to?: string): void {
   var raw = (location.hash || '#overview').replace('#', '')
   var requested = titles[raw] ? raw : 'overview'
   var id = requested === 'map' ? 'realtime' : requested
+  if (id === 'feedback') {
+    var feedbackPresent = false
+    document.querySelectorAll<HTMLElement>('[data-page]').forEach(function (p) {
+      if (p.getAttribute('data-page') === 'feedback') feedbackPresent = true
+    })
+    if (!feedbackPresent) {
+      id = 'overview'
+      requested = 'overview'
+    }
+  }
   document.querySelectorAll<HTMLElement>('[data-page]').forEach(function (p) {
     p.hidden = p.getAttribute('data-page') !== id
   })

@@ -35,9 +35,8 @@ meeting copilot / note-taker: a frameless, transparent, always-on-top overlay fo
 | `src/shared/` | Types and IPC channel contracts shared by main and renderer |
 | `operator/` | Cloudflare Worker "Operator" admin backend (D1) + its client |
 | `cloudflare-proxy/` | Cloudflare Worker proxy for provider traffic |
-| `license-server/` | License service (separate `npm test`) |
 | `intelligence/` | Mantu Intelligence sub-app bundle |
-| `native-app/`, `native/` | Swift MetisKit / native macOS helper |
+| `native/` | Native macOS helper |
 | `scripts/` | Build, packaging, release and gate scripts |
 | `docs/` | Product and engineering docs, mapped in [`docs/README.md`](docs/README.md); runbooks in [`docs/runbooks/`](docs/runbooks/qa.md). Internal 2.0 program docs stay outside this public repository. |
 

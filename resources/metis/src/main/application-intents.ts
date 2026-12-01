@@ -68,10 +68,6 @@ const ApplicationIntentSchema = z
   .readonly()
 
 export type ApplicationIntent = z.infer<typeof ApplicationIntentSchema>
-export type ApplicationListIntent = Extract<ApplicationIntent, { operation: 'apps.list' }>
-export type ApplicationOpenIntent = Extract<ApplicationIntent, { operation: 'apps.open' }>
-export type ApplicationFocusIntent = Extract<ApplicationIntent, { operation: 'apps.focus' }>
-export type ApplicationQuitIntent = Extract<ApplicationIntent, { operation: 'apps.quit' }>
 
 /** Untrusted input is deliberately separate from the inferred typed intent API. */
 export function parseApplicationIntent(input: unknown): z.ZodSafeParseResult<ApplicationIntent> {

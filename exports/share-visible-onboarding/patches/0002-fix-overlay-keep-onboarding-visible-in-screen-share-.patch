@@ -1,0 +1,353 @@
+From b07c3d2c05a19f0701988a73ac8d77b92788c6be Mon Sep 17 00:00:00 2001
+From: Cursor <codex@local.invalid>
+Date: Mon, 23 Nov 2026 23:59:27 +0000
+Subject: [PATCH 2/2] fix(overlay): keep onboarding visible in screen share
+ until the eye hides it [t1171u]
+
+contentProtection defaulted on, and onboarding is drawn in that same protected
+overlay window, so a fresh share excluded setup before anyone opted in. The
+default is now off. Pressing the eye next to the rainbow turns capture
+exclusion and the hide rainbow on.
+---
+ .../docs/design/SCREEN-SHARE-VISIBILITY.md    | 20 +++++++++++++++++++
+ resources/metis/src/main/index.ts             | 13 ++++++------
+ resources/metis/src/main/store.test.ts        |  2 +-
+ resources/metis/src/renderer/src/App.tsx      | 18 ++++++++---------
+ .../metis/src/renderer/src/components/Bar.tsx | 19 ++++++++++--------
+ .../renderer/src/components/ControlBar.tsx    |  9 +++++----
+ .../renderer/src/stealth-glow.mqa272.test.ts  |  4 +++-
+ resources/metis/src/shared/ipc.ts             | 10 ++++++----
+ .../src/shared/screen-share-default.test.ts   |  3 ++-
+ .../src/shared/screen-share-visibility.ts     | 10 ++++++++++
+ resources/metis/src/shared/window-layering.ts |  3 ++-
+ 11 files changed, 76 insertions(+), 35 deletions(-)
+ create mode 100644 resources/metis/docs/design/SCREEN-SHARE-VISIBILITY.md
+ create mode 100644 resources/metis/src/shared/screen-share-visibility.ts
+
+diff --git a/resources/metis/docs/design/SCREEN-SHARE-VISIBILITY.md b/resources/metis/docs/design/SCREEN-SHARE-VISIBILITY.md
+new file mode 100644
+index 00000000..fe6a85db
+--- /dev/null
++++ b/resources/metis/docs/design/SCREEN-SHARE-VISIBILITY.md
+@@ -0,0 +1,20 @@
++---
++project: Métis
++type: behavior-contract
++scene: Screen-share visibility of onboarding and the bar
++owner-slice: t1171u Totos live
++status: implement-exactly
++---
++
++# Screen share shows onboarding until the eye hides it
++
++Onboarding and the bar are drawn in the overlay window. That window's capture exclusion is
++`setContentProtection(contentProtectionOn())`, and `contentProtectionOn()` follows
++`settings.contentProtection`. There is no separate onboarding bypass (MQA-338).
++
++The setting defaulted on, so a fresh screen share excluded setup before anyone used the eye next
++to the deep-thinking rainbow.
++
++- Default: `contentProtection` is off. The eye is not pressed. There is no hide rainbow. Onboarding and the bar are in the share.
++- Eye pressed on: `contentProtection` is on. The overlay, including onboarding, is excluded from capture, and the hide rainbow shows.
++- A saved `contentProtection: true` stays hidden. An org-locked key stays locked. Onboarding does not override a hide the user already chose.
+diff --git a/resources/metis/src/main/index.ts b/resources/metis/src/main/index.ts
+index a200f819..cde77e6e 100644
+--- a/resources/metis/src/main/index.ts
++++ b/resources/metis/src/main/index.ts
+@@ -1131,17 +1131,18 @@ const PILL_WIDTH = 220 // narrow width for the collapsed control mini-pill (so i
+ /** Content protection hides the window from screen capture. Disable via env for dev-only inspection ONLY —
+  *  devEnv() gates it to unpackaged builds so a packaged process can never have capture protection
+  *  stripped by `setx ASKTOTO_DISABLE_CP 1` + relaunch (see dev-env.ts).
+- * Onboarding is part of the user-visible app and receives the same protection decision; release
+- * diagnostics prove readiness from bounded metadata rather than by making setup capturable. */
++ * Onboarding is part of the user-visible app and receives the same protection decision. The setting
++ * defaults off, so setup stays in a screen share until the user turns the eye on. Release
++ * diagnostics prove readiness from bounded metadata rather than by forcing setup capturable. */
+ function contentProtectionOn(): boolean {
+   if (devEnv('ASKTOTO_DISABLE_CP')) return false
+   return getSettings().contentProtection
+ }
+ 
+-// Private View — the user's "don't look at my screen" switch (bar eye button / Settings → Privacy).
+-// Distinct from contentProtection above, which only hides the WINDOW from other apps' capture:
+-// contentProtection defaults ON (the overlay should be invisible in screen-shares), so using it to
+-// also gate our own capture killed screen-asks on every fresh install.
++// Private View — the user's "don't look at my screen" switch (Settings → Privacy).
++// Distinct from contentProtection above, which only hides the WINDOW from other apps' capture.
++// The two promises used to share one flag. While that flag defaulted ON it also killed screen-asks
++// on every fresh install, which is why they were split. contentProtection now defaults OFF.
+ // Private View is the STRONGER of the two promises — it stops us capturing at all — so the same
+ // dev-only env gate applies (MQA-148): this is the single authority behind getScreenshot()'s pre- and
+ // post-capture checks and screen-preprocess's describe pass, so an ungated `setx ASKTOTO_DISABLE_CP 1`
+diff --git a/resources/metis/src/main/store.test.ts b/resources/metis/src/main/store.test.ts
+index 95ba04c7..d384df7d 100644
+--- a/resources/metis/src/main/store.test.ts
++++ b/resources/metis/src/main/store.test.ts
+@@ -461,7 +461,7 @@ describe('store', () => {
+     expect(s.provider).toBe('openai') // user wins
+     expect(s.temperature).toBe(0.9) // user wins over managed
+     expect(s.suggestEverySec).toBe(30) // managed wins over default
+-    expect(s.contentProtection).toBe(true) // untouched default
++    expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
+   })
+ 
+   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
+diff --git a/resources/metis/src/renderer/src/App.tsx b/resources/metis/src/renderer/src/App.tsx
+index c38e91fe..bb980890 100644
+--- a/resources/metis/src/renderer/src/App.tsx
++++ b/resources/metis/src/renderer/src/App.tsx
+@@ -118,6 +118,7 @@ import { savedRecapMode, useModesUsed } from './lib/modes-used'
+ import { useAppSoundCues } from './lib/app-sound-cues'
+ import { useAddKeyNudgeExpired } from './lib/add-key-nudge'
+ import { toggleScreenShareVisibility } from './lib/screen-share-visibility'
++import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+ import { resolveReviewRecap } from './lib/review-recap'
+ import { engineFallbackPatch, useWebgpuFallbackNote } from './lib/asr-fallback-notes'
+ import { useEscapeKeyListener, useSettingsShortcut, useSettingsWindowMode } from './lib/overlay-window-effects'
+@@ -2879,13 +2880,12 @@ export function App(): JSX.Element {
+       setCircleRestSpring('collapse')
+     })()
+   }, [overlayLayout, commitCircleRestMinimize, confirmReviewNavigation, setViewNow])
+-  // The bar's eye button is the visible/invisible toggle: whether the Métis window shows up on a
+-  // screen you share or record (contentProtection). Hidden by default — the invisible-copilot identity.
+-  // This is the intuitive meaning of an eye icon and what users reach for to "make it visible / hide it".
+-  // It does NOT touch privateView (whether Métis captures YOUR screen for screen questions) — that's a
+-  // separate, less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
++  // The bar's eye button opts the overlay out of screen capture (contentProtection). It defaults
++  // off, so onboarding and the bar stay in a share. Turning the eye on hides them. It does NOT touch
++  // privateView (whether Métis captures YOUR screen for screen questions) — that's a separate,
++  // less-frequent switch in Settings → Privacy, kept off the bar to avoid conflating the two.
+   const onToggleStealth = useCallback(() => {
+-    void toggleScreenShareVisibility(settings?.contentProtection ?? true, patch, setVisibilityToast)
++    void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
+   }, [patch, settings?.contentProtection])
+   const onTogglePanel = useCallback(() => {
+     void (async () => {
+@@ -4140,7 +4140,7 @@ export function App(): JSX.Element {
+             ? 'p-0'
+             : overlayShowsSettingsSheet(view, minimized)
+               ? 'p-1.5'
+-              : (settings?.contentProtection ?? true) && !minimized
++              : hiddenFromScreenShare(settings?.contentProtection) && !minimized
+                 ? 'p-5 stealth-glow'
+                 : 'p-1.5',
+         showListeningChrome ? 'listening' : ''
+@@ -4194,7 +4194,7 @@ export function App(): JSX.Element {
+           rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
+           listening={!showListeningChrome ? 'off' : listen.captureDegraded ? 'degraded' : 'on'}
+           onReveal={revealOverlay}
+-          stealth={settings?.contentProtection ?? true}
++          stealth={hiddenFromScreenShare(settings?.contentProtection)}
+         />
+       ) : (
+         <>
+@@ -4313,7 +4313,7 @@ export function App(): JSX.Element {
+                   factcheck: ask.answer?.kind === 'factcheck' && !!ask.answer?.streaming,
+                   thinking: !!(ask.answer?.streaming || suggest.answer?.streaming)
+                 })}
+-                stealth={settings?.contentProtection ?? true}
++                stealth={hiddenFromScreenShare(settings?.contentProtection)}
+                 onToggleStealth={onToggleStealth}
+                 stealthLocked={stealthLocked}
+                 startedAt={meetingStartRef.current}
+diff --git a/resources/metis/src/renderer/src/components/Bar.tsx b/resources/metis/src/renderer/src/components/Bar.tsx
+index 66454fec..0089811a 100644
+--- a/resources/metis/src/renderer/src/components/Bar.tsx
++++ b/resources/metis/src/renderer/src/components/Bar.tsx
+@@ -236,6 +236,7 @@ function IconTool({
+   edgeLeft,
+   disabled,
+   meetingStart,
++  ariaPressed,
+   children
+ }: {
+   title: string
+@@ -267,6 +268,8 @@ function IconTool({
+   // "managed" reason stays visible instead of the control just silently doing nothing.
+   disabled?: boolean
+   meetingStart?: boolean
++  /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
++  ariaPressed?: boolean
+   children: ReactNode
+ }): JSX.Element {
+   return (
+@@ -276,6 +279,7 @@ function IconTool({
+         aria-label={title}
+         aria-haspopup={ariaHasPopup ? 'menu' : undefined}
+         aria-expanded={ariaExpanded}
++        aria-pressed={ariaPressed}
+         disabled={disabled}
+         data-metis-meeting-start={meetingStart ? '' : undefined}
+         onClick={onClick}
+@@ -679,11 +683,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
+           >
+             <Brain size={19} strokeWidth={ICON_STROKE} />
+           </IconTool>
+-          {/* Window visibility on a shared/recorded screen (contentProtection). Hidden by default —
+-                the invisible-copilot identity — so EyeOff (hidden) is the muted resting state. Eye
+-                (visible) is the exceptional, attention-worthy state where others CAN see the overlay, so
+-                it lights with danger as an at-a-glance "you're exposed" cue. Separate from Private View
+-                (whether Métis captures YOUR screen), which lives in Settings → Privacy. */}
++          {/* Window visibility on a shared/recorded screen (contentProtection). The eye defaults off:
++                onboarding and the bar stay in the share, with no hide rainbow. Pressing it on hides the
++                window and lights the control. Separate from Private View (whether Métis captures YOUR
++                screen), which lives in Settings → Privacy. */}
+           {/* MQA-036: this button toggles contentProtection ("can other people see the Métis overlay in
+                 a screen share"), NOT privateView ("can Métis see YOUR screen") — two different settings
+                 keys. It was labelled "Private view", the exact name of the OTHER control in
+@@ -699,8 +702,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
+                   : 'Visible in screen share. Click to hide Métis.'
+             }
+             onClick={props.onToggleStealth}
+-            active={!props.stealth}
+-            danger
++            active={props.stealth}
++            ariaPressed={props.stealth}
+             disabled={props.stealthLocked}
+           >
+             {props.stealth ? (
+@@ -879,7 +882,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
+       <div
+         className={[
+           'aw-widget w-full',
+-          // Working → fast rainbow ring; Private view on → calm slow rainbow contour as the indicator.
++          // Working → fast rainbow ring; hide-from-share on → calm slow rainbow contour as the indicator.
+           props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
+         ].join(' ')}
+       >
+diff --git a/resources/metis/src/renderer/src/components/ControlBar.tsx b/resources/metis/src/renderer/src/components/ControlBar.tsx
+index 557e72cf..004b3e2f 100755
+--- a/resources/metis/src/renderer/src/components/ControlBar.tsx
++++ b/resources/metis/src/renderer/src/components/ControlBar.tsx
+@@ -40,7 +40,7 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
+   const {
+     capturing = false,
+     onCapture,
+-    stealth = true,
++    stealth = false,
+     onToggleStealth,
+     listening = false,
+     seconds = 0,
+@@ -62,7 +62,7 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
+         {capturing ? <InlineOrb kind="working" /> : <Image size={18} strokeWidth={1.85} />}
+       </button>
+ 
+-      {/* Stealth — danger-colored when NOT in stealth (i.e. visible to screen sharing) */}
++      {/* Stealth — off by default (visible in a share). Pressed means hidden from screen sharing. */}
+       <button
+         type="button"
+         title={
+@@ -71,11 +71,12 @@ export function ControlBar(props: ControlBarProps): JSX.Element {
+             : 'Visible in screen sharing. Others can see AskToto. Click to hide.'
+         }
+         aria-label={stealth ? 'Show to screen sharing' : 'Hide from screen sharing'}
++        aria-pressed={stealth}
+         onClick={onToggleStealth}
+         className={[
+           'no-drag focus-ring grid place-items-center rounded-lg p-1 transition-colors duration-[var(--duration-hover)]',
+-          !stealth
+-            ? 'text-[color:var(--color-danger)]'
++          stealth
++            ? 'text-[color:var(--color-accent-2)]'
+             : 'text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]'
+         ].join(' ')}
+       >
+diff --git a/resources/metis/src/renderer/src/stealth-glow.mqa272.test.ts b/resources/metis/src/renderer/src/stealth-glow.mqa272.test.ts
+index 26067f96..7a3868b1 100644
+--- a/resources/metis/src/renderer/src/stealth-glow.mqa272.test.ts
++++ b/resources/metis/src/renderer/src/stealth-glow.mqa272.test.ts
+@@ -93,6 +93,8 @@ describe('MQA-272 — the invisible-state overlay shows a multi-colour glow, not
+   })
+ 
+   it('the overlay root widens its margin while invisible so the halo is not clipped by the window', () => {
+-    expect(appSrc).toMatch(/\(settings\?\.contentProtection \?\? true\) && !minimized\s*\?\s*'p-5 stealth-glow'/)
++    expect(appSrc).toMatch(
++      /hiddenFromScreenShare\(settings\?\.contentProtection\) && !minimized\s*\?\s*'p-5 stealth-glow'/
++    )
+   })
+ })
+diff --git a/resources/metis/src/shared/ipc.ts b/resources/metis/src/shared/ipc.ts
+index b75842a2..ba5894fc 100644
+--- a/resources/metis/src/shared/ipc.ts
++++ b/resources/metis/src/shared/ipc.ts
+@@ -17,6 +17,7 @@ import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-c
+ import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
+ import { RENDERER_VIEWS } from './renderer-view'
+ import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
++import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
+ export type {
+   InputSessionContext,
+   InputSessionFailureReason,
+@@ -1053,12 +1054,13 @@ export const BaseSettingsSchema = z.object({
+   // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
+   meetingNotifications: z.boolean().default(false),
+   temperature: z.number().min(0).max(1),
+-  // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
+-  // Purely about the window — it never blocks Métis's own screen capture.
++  // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
++  // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
++  // Métis's own screen capture.
+   contentProtection: z.boolean(),
+   // Private View: Métis itself won't look at (or send) YOUR screen while this is on — gates the
+   // whole capture pipeline in main. Split from contentProtection on 2026-07-06: one flag carried both
+-  // promises, and since contentProtection defaults ON, every fresh install had screen-asks dead on
++  // promises, and while contentProtection defaulted ON, every fresh install had screen-asks dead on
+   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
+   privateView: z.boolean(),
+   audioSource: z.enum(['mic', 'system', 'both']),
+@@ -1609,7 +1611,7 @@ export const DEFAULT_SETTINGS: Settings = {
+   customModes: [],
+   meetingNotifications: false,
+   temperature: 0.4,
+-  contentProtection: true,
++  contentProtection: CONTENT_PROTECTION_DEFAULT,
+   privateView: false,
+   audioSource: 'both',
+   micDeviceId: '',
+diff --git a/resources/metis/src/shared/screen-share-default.test.ts b/resources/metis/src/shared/screen-share-default.test.ts
+index 978d9db5..bc2bf510 100644
+--- a/resources/metis/src/shared/screen-share-default.test.ts
++++ b/resources/metis/src/shared/screen-share-default.test.ts
+@@ -34,7 +34,8 @@ describe('t1171u screen-share default', () => {
+   it('presses the eye only while hide-from-share is on', () => {
+     const bar = read('../renderer/src/components/Bar.tsx')
+     expect(bar).not.toMatch(/active=\{!props\.stealth\}/)
+-    expect(bar).toMatch(/aria-pressed=\{props\.stealth\}/)
++    expect(bar).toMatch(/ariaPressed=\{props\.stealth\}/)
++    expect(bar).toMatch(/aria-pressed=\{ariaPressed\}/)
+     expect(bar).toMatch(/active=\{props\.stealth\}/)
+   })
+ })
+diff --git a/resources/metis/src/shared/screen-share-visibility.ts b/resources/metis/src/shared/screen-share-visibility.ts
+new file mode 100644
+index 00000000..6ffb7709
+--- /dev/null
++++ b/resources/metis/src/shared/screen-share-visibility.ts
+@@ -0,0 +1,10 @@
++/**
++ * Hide-from-share is Electron `setContentProtection` (Windows capture exclusion, macOS window
++ * sharing none). It is opt-in. A missing value stays visible, so onboarding and the bar — both
++ * drawn in the overlay window — appear in a screen share until the user turns the eye on.
++ */
++export const CONTENT_PROTECTION_DEFAULT = false
++
++export function hiddenFromScreenShare(contentProtection: boolean | null | undefined): boolean {
++  return contentProtection ?? CONTENT_PROTECTION_DEFAULT
++}
+diff --git a/resources/metis/src/shared/window-layering.ts b/resources/metis/src/shared/window-layering.ts
+index f16e8f9c..15b194e2 100644
+--- a/resources/metis/src/shared/window-layering.ts
++++ b/resources/metis/src/shared/window-layering.ts
+@@ -7,7 +7,8 @@
+  * src/main/window-layering.contract.test.ts holds the real `new BrowserWindow` creation sites to it, so a window
+  * added later cannot appear without a decision here.
+  *
+- * Policy: every window that reaches the screen follows the one `contentProtection` setting (default ON), so with it
++ * Policy: every window that reaches the screen follows the one `contentProtection` setting. That setting
++ * defaults OFF, so onboarding and the bar stay in a screen share until the user turns the eye on. With it
+  * on, Métis's own UI is excluded from other apps' capture, from its own screen asks and from screen recordings.
+  * With the user's setting OFF the window is capturable on purpose. Hidden worker windows are never composited.
+  */
+-- 
+2.43.0
+

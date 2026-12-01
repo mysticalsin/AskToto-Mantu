@@ -1,4 +1,6 @@
+import './log-path'
 import log from 'electron-log'
+import { chromiumProfilePath } from './lifecycle/profile-path'
 import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
 import { tmpdir } from 'node:os'
@@ -6,6 +8,7 @@ import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
 import { rm, stat } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { ensureLogDir } from './infra/storage/log-dir'
 import {
   isObservabilityEvent,
   projectEvent,
@@ -20,13 +23,34 @@ import {
 // %APPDATA%/asktoto/logs/main.log, the file support reads to diagnose a field crash. `process.type` is
 // electron-log's OWN main/node discriminator (its src/index.js), so reusing it here cannot disagree with
 // which path resolver it picked. Anything that is not the app logs to a scratch directory instead.
-const isAppMainProcess = process.type === 'browser'
+const isAppMainProcess = process.type === 'browser' && typeof app?.getPath === 'function'
 
 /** Where log files go when this code is NOT the installed app's main process (tests, node scripts). */
 const nonAppLogDir = join(tmpdir(), 'asktoto-nonapp-logs')
+const isolatedRoot = process.env.ASKTOTO_USERDATA?.trim() ?? ''
+const isolatedLogDir = isolatedRoot ? chromiumProfilePath(join(isolatedRoot, 'logs')) : ''
 
-if (!isAppMainProcess) {
-  log.transports.file.resolvePathFn = (): string => join(nonAppLogDir, 'main.log')
+if (isolatedLogDir) {
+  log.transports.file.resolvePathFn = (): string => withLogDir(join(isolatedLogDir, 'main.log'))
+} else if (!isAppMainProcess) {
+  log.transports.file.resolvePathFn = (): string => withLogDir(join(nonAppLogDir, 'main.log'))
+} else {
+  log.transports.file.resolvePathFn = (): string =>
+    withLogDir(chromiumProfilePath(join(app.getPath('logs'), 'main.log')))
+}
+
+/**
+ * electron-log creates a log folder once per path and then trusts it. If the profile's logs folder is absent at
+ * write time (first run on a fresh ASKTOTO_USERDATA, or removed while the app runs), every later append fails
+ * with ENOENT and the diagnostics, including the audit trail, are lost. Resolve to a path whose folder exists.
+ */
+function withLogDir(file: string): string {
+  try {
+    ensureLogDir(dirname(file))
+  } catch {
+    /* logging is best-effort: electron-log reports the write failure itself */
+  }
+  return file
 }
 
 let initialized = false
@@ -106,15 +130,18 @@ const audit = log.create({ logId: 'audit' })
  *  not a per-user preference a compromised session could shrink. */
 export const AUDIT_ARCHIVE_GENERATIONS = 20
 
-const auditFilePath = (): string =>
-  isAppMainProcess ? join(app.getPath('userData'), 'logs', 'audit.log') : join(nonAppLogDir, 'audit.log')
+const auditFilePath = (): string => {
+  if (isolatedLogDir) return join(isolatedLogDir, 'audit.log')
+  if (!isAppMainProcess) return join(nonAppLogDir, 'audit.log')
+  return chromiumProfilePath(join(app.getPath('userData'), 'logs', 'audit.log'))
+}
 
 try {
   audit.transports.console.level = false
   audit.transports.file.level = 'info'
   audit.transports.file.maxSize = 5 * 1024 * 1024
   audit.transports.file.format = '{text}' // we format the whole line as JSON ourselves
-  audit.transports.file.resolvePathFn = auditFilePath
+  audit.transports.file.resolvePathFn = (): string => withLogDir(auditFilePath())
   audit.transports.file.writeOptions = { ...audit.transports.file.writeOptions, mode: 0o600 }
   // Generational archives instead of electron-log's single-`.old` overwrite: rotation renames the full
   // file to `audit-<epoch-ms>.log` beside it and prunes past AUDIT_ARCHIVE_GENERATIONS. The hash chain
@@ -198,6 +225,9 @@ export type AuditEvent =
   | 'auth.signin'
   | 'auth.signout'
   | 'auth.expired'
+  | 'teams.notice.posted'
+  // Teams call roster handed to the desktop: a count only, never a display name.
+  | 'teams.presence.roster'
   | 'auth.refresh_failed'
   | 'auth.session_unreadable'
   | 'auth.denied'
@@ -281,15 +311,19 @@ export type AuditEvent =
   | 'graph.purged'
   | 'calendar.read'
   | 'asr.model.fetch_requested'
-  // LS-2: the automatic on-device speech backup. Component id, byte counts, error kind and a closed reason only; never a path or URL.
+  // LS-2: the automatic on-device speech backup. Component id, byte counts, error kind and a short content-free cause only; never a path or URL.
   | 'speech.backup.started'
   | 'speech.backup.ready'
   | 'speech.backup.failed'
+  | 'speech.backup.interrupted'
   | 'speech.backup.blocked'
   | 'speech.backup.disabled_by_user'
   // LS-2: a meeting continued on the on-device backup because cloud speech failed. Closed words only (from, to, phase, code); never text.
   | 'speech.route.fallback'
   | 'asr.model.removed'
+  | 'asr.whisper_tier.install_started'
+  | 'asr.whisper_tier.ready'
+  | 'asr.whisper_tier.removed'
   | 'app.started'
   | 'app.renderer.ready'
   // FITO-185-U: live Act1 DOM probe summary (userData/logs/act1-dom.json).
@@ -360,8 +394,9 @@ export type AuditEvent =
   | 'mcp.connected'
   | 'mcp.disconnected'
   | 'mcp.push'
-  // ClickUp / Plane OAuth 2.1+PKCE handshake itself (main/mcp/clickupOAuth.ts, planeOAuth.ts) —
-  // distinct from the generic mcp.connected above, which fires once the resulting token is actually saved.
+  | 'mcp.pipedream.app_connected'
+  | 'mcp.pipedream.app_disconnected'
+  // Historical OAuth handshake lines. Nothing writes them now. Old audit files still name them.
   | 'clickup.oauth.state_mismatch'
   | 'clickup.oauth.denied'
   | 'clickup.oauth.failed'
@@ -437,8 +472,13 @@ export type AuditEvent =
   | 'screen.preprocess.suspended'
   // M2-0429: the user ran Repair, which resets only this app's Screen Recording entry ({ ok, exitCode }).
   | 'permission.repair'
+  // One guided permissions flow: a right was asked for ({ kind, outcome }) or its self-test ran ({ kind, state }). No pixels, no audio.
+  | 'permission.ask'
+  | 'permission.test'
   // Support diagnosability: the user exported the log trail to a folder (metadata only — file count).
   | 'diagnostics.export'
+  | 'feedback.send'
+  | 'feedback.save'
   | 'llm.call'
   | 'time-saved.event'
   | 'outlook.draft'
@@ -468,12 +508,12 @@ export type AuditEvent =
   | 'meeting.journal.degraded'
   // Metadata-only: launch recovery, purge and retention of the live meeting journal (outcome enum + counts), never content.
   | 'meeting.journal.recovery'
+  // Metadata-only: the temporary meeting audio (phase, enum reason, counts and bytes), never audio, text, a title or a path.
+  | 'meeting.audio'
   // V02: one voice turn (phase and machine reason only, never speech, text, a title or a query).
   | 'voice.turn'
   // G22: one dictation turn (phase and machine reason only, never speech, text, an app name or a field).
   | 'dictation.turn'
-  // G27: spoken-reply phases and machine reasons only, never reply text or voice ids.
-  | 'tts.playback'
   // G23: one dictation insertion attempt into another app (outcome enum, method, flags and a length; never text, a hash of it, an app or a field).
   | 'dictation.insert'
   // G26: the dictation memory (journal sweeps and refusals, recovery offers, dictionary changes). Phase, enum reason and counts only; never text, a term, a path or an id.
@@ -482,8 +522,6 @@ export type AuditEvent =
   | 'assistant.store'
   // G56: the onboarding role interview and setup meter (saved, proposed, completed, discarded, setup-ended, refused). Phase, enum reason and counts only; never an answer, a name or instructions.
   | 'onboarding.interview'
-  // G66: the routine engine (phase, enum reason and counts only; never a title, a phrase, an assistant name or id, or meeting content).
-  | 'routine.engine'
   // G49: persisted conversations (opened, appended, replayed, linked, draft-saved, draft-expired, refused). Phase, enum reason and counts only; never a turn, a draft, an id, an assistant or a meeting file.
   | 'conversation.store'
   | 'conversation.workspace'
@@ -492,12 +530,8 @@ export type AuditEvent =
   // G57: the user memory (a correction or delete of a remembered preference or project context). Action and outcome only; never text.
   | 'user.memory'
   | 'meeting.record'
-  // G67: the read-only research and suggestion pipeline (a run, an accept, a dismiss, a nudge, a refusal). Phase, enum reason, counts and milliseconds only; never a title, label, term or id.
-  | 'suggestion.research'
   // V03: one voice action decision and its outcome (action id, class, source, status; never a title, query or words).
   | 'voice.action'
-  // G44: one walkthrough event (started, planned, advanced, paused, completed, abandoned; step number and enum reason only, never the goal, an instruction or screen text).
-  | 'walkthrough.event'
   | 'task.recovered'
   | 'task.effect_uncertain'
   | 'task.dispatch_denied'
@@ -506,16 +540,6 @@ export type AuditEvent =
   // G40: the separate decision before Métis takes foreground control, and Escape giving it back. Action id and closed enums only.
   | 'task.focus_requested'
   | 'task.escape_release'
-  // G38: a computer-control snapshot or act (closed words: outcome, reason, action, evidence, an element count; never a label, a value, a token, an app or a window).
-  | 'computer.snapshot'
-  | 'computer.act'
-  // G39: the helper supervisor held a call (backoff or restart budget spent) or reconciled an uncertain act (closed words only).
-  | 'computer.supervisor'
-  // G42: one line per action-loop run (closed words: status, stop reason, step count).
-  | 'computer.loop'
-  // G37: a scoped handoff envelope was shown for review, or refused. Origin (allowlisted) and kind, or a closed reason; never payload text.
-  | 'handoff.accepted'
-  | 'handoff.rejected'
   // Metadata-only: the global voice hold chord watcher (V01). A kind and an event type, never a key or text.
   | 'voice.chord'
   // CAP-30: custom MCP. Closed words, ids, sizes and a duration only (src/main/features/custom-mcp/audit.ts); never
@@ -532,9 +556,9 @@ export type AuditDetail<E extends AuditEvent> = E extends ObservabilityEvent
   : Record<string, unknown>
 export type AuditSink = typeof auditLog
 
-// Lazy actor resolver — set once by the main process (wired to authStatus().email) so every audit
-// record can carry the signed-in identity without logger.ts importing auth.ts (which would be
-// circular: auth.ts already imports mainLog/auditLog from here).
+// Lazy actor resolver — set once by the main process so every audit record can carry a stable
+// non-reversible id without logger.ts importing auth.ts (which would be circular: auth.ts already
+// imports mainLog/auditLog from here). The resolver must not return a raw email address.
 let actorResolver: (() => string | undefined) | null = null
 
 /** Register how to resolve the current actor's identity for audit records. Call once at startup. */
@@ -542,9 +566,13 @@ export function setAuditActor(fn: () => string | undefined): void {
   actorResolver = fn
 }
 
+/** Chain and identity fields. A caller detail must not replace them. */
+const ENVELOPE_OWNED = new Set(['ts', 'seq', 'prev', 'event', 'actor'])
+
 /**
  * Append a structured audit record. NEVER pass secrets or message/transcript CONTENT — metadata only
  * (provider id, mode, outcome, byte counts, domain, event type). Best-effort; never throws.
+ * The envelope owns ts, seq, prev, event and actor; a detail cannot replace those fields.
  */
 export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>): void {
   try {
@@ -561,13 +589,16 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     }
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
+    const payload = Object.fromEntries(
+      Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key))
+    )
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       seq: chainSeq,
       prev: chainPrev,
       event,
       ...(actor ? { actor } : {}),
-      ...fields
+      ...payload
     })
     // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
     // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
@@ -576,6 +607,12 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
   } catch {
     /* never let auditing break the app */
   }
+}
+
+/** How many roster names were handed to one desktop. The count is the only field. */
+export function auditTeamsRoster(count: number): void {
+  if (!Number.isSafeInteger(count) || count < 0) return
+  auditLog('teams.presence.roster', { count })
 }
 
 /** Test seam: the current chain tip, so a behavioral test can prove continuity without parsing files. */
@@ -588,6 +625,3 @@ export function auditChainTip(): { seq: number; prev: string } {
 export function auditLogPath(): string {
   return auditFilePath()
 }
-
-/** Basename pattern of a rotated audit generation — shared with scripts/verify-audit-log.mjs. */
-export const AUDIT_ARCHIVE_PATTERN = /^audit-\d+\.log$/

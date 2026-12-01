@@ -1,139 +1,150 @@
+import { useState } from 'react'
 import { CircleCheck, KeyRound } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { InlineOrb } from '../../components/AgentStatus'
-import type { DustSignInFlow, DustSignInState } from './dust-sign-in-flow'
+import { useConfirm } from '../../ui/confirm-context'
+import { dustConnectionFacts, dustConnectionStatus } from '../settings/connections/dust-connection-status'
+import { signOutDust } from '../settings/connections/dust-sign-out'
 import { useDustSignIn } from './use-dust-sign-in'
 
+const primaryBtn = [
+  'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5',
+  'text-[12px] font-medium text-white disabled:opacity-60'
+].join(' ')
+const quietBtn = [
+  'no-drag cl-focus rounded-[8px] border border-[var(--cl-border)]',
+  'px-2.5 py-1 text-[12px] text-[color:var(--cl-foreground)]'
+].join(' ')
+
 /**
- * Sign in to Dust, in plain words (feature 003, US1). One button; Métis opens Dust's page in the browser and shows the
- * code to confirm there. Used by first run, the Ask path and the nudge under the bar. Overlay tokens only (DESIGN.md).
+ * One Dust card for Settings → AI. Sign-in uses the existing device flow (no CLI install).
+ * Rendering the card does not select Dust. A pasted Dust key in API keys remains the other way in.
  */
-export function DustSignInCard(props: {
-  settings: PublicSettings | null | undefined
+export function DustSignInCard({
+  settings,
+  patch,
+  clearKey,
+  refresh
+}: {
+  settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
-  refresh: () => Promise<unknown> | void
-  /** Why Métis needs Dust here, one sentence. */
-  reason?: string
-  /** Shown once signed in, e.g. "Ask again". */
-  doneAction?: { label: string; onClick: () => void }
-  /** Secondary link, e.g. "Later" at first run or "Close" in the answer area. */
-  dismiss?: { label: string; onClick: () => void }
-  compact?: boolean
+  clearKey: (provider: 'dust') => Promise<void>
+  refresh?: () => Promise<unknown> | void
 }): JSX.Element {
-  const { state, flow } = useDustSignIn(props)
-  return <DustSignInView state={state} flow={flow} {...props} />
-}
+  const ask = useConfirm()
+  const flow = useDustSignIn({ settings, patch, refresh: refresh ?? (async () => undefined) })
+  const [disconnectError, setDisconnectError] = useState<string | null>(null)
+  const status = dustConnectionStatus(dustConnectionFacts(settings))
+  const phase = flow.state
+  const signedIn = status.kind === 'connected' || status.kind === 'needs-agent' || phase.phase === 'done'
+  const workspace =
+    phase.phase === 'done'
+      ? phase.workspaceName
+      : status.kind === 'connected'
+        ? status.workspaceId
+        : status.kind === 'needs-agent'
+          ? settings.dustWorkspaceId
+          : ''
 
-const primaryBtn =
-  'no-drag focus-ring rounded-full bg-[var(--color-accent)] px-4 py-1.5 text-[12.5px] font-medium text-white transition hover:brightness-110 disabled:opacity-60'
-const linkBtn =
-  'no-drag focus-ring rounded-full px-2 py-1 text-[12px] text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]'
+  const disconnect = (): void => {
+    void signOutDust({
+      settings,
+      patch,
+      clearKey,
+      confirm: ask,
+      onAccepted: () => flow.cancel()
+    }).then((result) => {
+      if (result.ok || result.cancelled) setDisconnectError(null)
+      else setDisconnectError(result.error)
+    })
+  }
 
-export function DustSignInView(props: {
-  state: DustSignInState
-  flow: Pick<DustSignInFlow, 'start' | 'choose' | 'cancel'>
-  reason?: string
-  doneAction?: { label: string; onClick: () => void }
-  dismiss?: { label: string; onClick: () => void }
-  compact?: boolean
-}): JSX.Element {
-  const { state, flow, reason, doneAction, dismiss, compact } = props
-  const start = (): void => void flow.start()
   return (
-    <div
-      data-dust-sign-in={state.phase}
-      className={[
-        'no-drag fade-up flex flex-col gap-2 rounded-[14px] border border-[var(--color-hair-soft)] bg-[var(--glass-fill-strong)] text-[color:var(--color-ink-2)]',
-        compact ? 'px-3 py-2' : 'px-4 py-3.5'
-      ].join(' ')}
+    <section
+      data-dust-card="1"
+      aria-label="Dust"
+      className="cl-card flex min-w-0 flex-col gap-2 px-4 py-4"
     >
-      {state.phase === 'idle' && (
+      <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+        <KeyRound size={14} aria-hidden="true" />
+        Dust
+      </div>
+      {status.kind === 'blocked' ? (
+        <p className="m-0 text-[12px] text-[color:var(--cl-muted-foreground)]">{status.message}</p>
+      ) : null}
+      {status.kind !== 'blocked' && phase.phase === 'idle' && !signedIn ? (
         <div className="flex flex-wrap items-center gap-2">
-          <KeyRound size={14} aria-hidden="true" className="text-[color:var(--color-ink-3)]" />
-          <span className="min-w-0 flex-1 text-[12.5px]">{reason ?? 'Sign in to Dust so Métis can answer.'}</span>
-          <button type="button" className={primaryBtn} onClick={start}>
-            Sign in to Dust
+          <span className="min-w-0 flex-1 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            Sign in once, or paste a Dust key above.
+          </span>
+          <button type="button" className={primaryBtn} onClick={() => void flow.start()}>
+            Sign in with Dust
           </button>
-          {dismiss && (
-            <button type="button" className={linkBtn} onClick={dismiss.onClick}>
-              {dismiss.label}
-            </button>
-          )}
         </div>
-      )}
-      {state.phase === 'starting' && (
-        <div className="flex items-center gap-2 text-[12.5px]">
+      ) : null}
+      {phase.phase === 'starting' || phase.phase === 'finishing' ? (
+        <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-foreground)]">
           <InlineOrb kind="connecting" />
-          Opening Dust in your browser…
+          {phase.phase === 'starting' ? 'Opening Dust in your browser…' : 'Connecting to Dust…'}
         </div>
-      )}
-      {state.phase === 'waiting' && (
-        <div className="flex flex-col gap-1.5 text-[12.5px]">
-          <div className="flex items-center gap-2">
-            <InlineOrb kind="connecting" />
-            Finish signing in to Dust in your browser.
-          </div>
+      ) : null}
+      {phase.phase === 'waiting' ? (
+        <div className="flex flex-col gap-1.5 text-[12px]">
+          <span>Finish signing in to Dust in your browser.</span>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[color:var(--color-ink-3)]">Check the code matches</span>
-            <span
-              data-dust-user-code
-              className="rounded-md border border-[var(--color-hair-soft)] px-2 py-0.5 font-mono text-[13px] tracking-wider text-[color:var(--color-ink)]"
-            >
-              {state.userCode}
+            <span className="text-[color:var(--cl-muted-foreground)]">Check the code matches</span>
+            <span data-dust-user-code className="font-mono tracking-wider">
+              {phase.userCode}
             </span>
-            <button type="button" className={linkBtn} onClick={() => flow.cancel()}>
+            <button type="button" className={quietBtn} onClick={() => flow.cancel()}>
               Cancel
             </button>
           </div>
         </div>
-      )}
-      {state.phase === 'choosing' && (
-        <div className="flex flex-col gap-1.5 text-[12.5px]">
+      ) : null}
+      {phase.phase === 'choosing' ? (
+        <div className="flex flex-col gap-1.5 text-[12px]">
           <span>Which Dust workspace should Métis use?</span>
           <div className="flex flex-wrap gap-1.5">
-            {state.workspaces.map((w) => (
+            {phase.workspaces.map((workspaceOption) => (
               <button
-                key={w.sId}
+                key={workspaceOption.sId}
                 type="button"
-                className="no-drag focus-ring rounded-full border border-[var(--color-hair-soft)] px-3 py-1 text-[12px] text-[color:var(--color-ink)] transition-colors hover:bg-[var(--glass-fill-strong)]"
-                onClick={() => void flow.choose(w)}
+                className={quietBtn}
+                onClick={() => void flow.choose(workspaceOption)}
               >
-                {w.name}
+                {workspaceOption.name}
               </button>
             ))}
           </div>
         </div>
-      )}
-      {state.phase === 'finishing' && (
-        <div className="flex items-center gap-2 text-[12.5px]">
-          <InlineOrb kind="connecting" />
-          Connecting Métis to Dust…
-        </div>
-      )}
-      {state.phase === 'done' && (
-        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-          <CircleCheck size={14} aria-hidden="true" className="text-[color:var(--color-success)]" />
-          <span className="min-w-0 flex-1">Signed in to Dust · {state.workspaceName}</span>
-          {doneAction && (
-            <button type="button" className={primaryBtn} onClick={doneAction.onClick}>
-              {doneAction.label}
-            </button>
-          )}
-        </div>
-      )}
-      {state.phase === 'error' && (
-        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
-          <span className="min-w-0 flex-1">{state.message}</span>
-          <button type="button" className={primaryBtn} onClick={start}>
+      ) : null}
+      {phase.phase === 'error' ? (
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <span role="alert" className="min-w-0 flex-1 text-[color:var(--cl-destructive)]">
+            {phase.message}
+          </span>
+          <button type="button" className={primaryBtn} onClick={() => void flow.start()}>
             Try again
           </button>
-          {dismiss && (
-            <button type="button" className={linkBtn} onClick={dismiss.onClick}>
-              {dismiss.label}
-            </button>
-          )}
         </div>
-      )}
-    </div>
+      ) : null}
+      {signedIn && (phase.phase === 'idle' || phase.phase === 'done') ? (
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <CircleCheck size={14} aria-hidden="true" className="text-[color:var(--cl-success)]" />
+          <span role="status" className="min-w-0 flex-1 text-[color:var(--cl-foreground)]">
+            Connected{workspace ? ` · ${workspace}` : ''}
+          </span>
+          <button type="button" className={quietBtn} onClick={disconnect}>
+            Disconnect
+          </button>
+        </div>
+      ) : null}
+      {disconnectError ? (
+        <p role="alert" className="m-0 text-[12px] text-[color:var(--cl-destructive)]">
+          {disconnectError}
+        </p>
+      ) : null}
+    </section>
   )
 }

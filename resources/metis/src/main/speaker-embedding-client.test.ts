@@ -607,4 +607,89 @@ describe('speaker embedding utility client', () => {
     child.emit('exit', 0)
     await finalRelease
   })
+
+  it('unloads the idle speaker-embedding helper after 90s and cancels when reused', async () => {
+    vi.useFakeTimers()
+    const first = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')
+    const req1 = await request('embed')
+    child.emit('message', { type: 'result', id: req1.id, embedding: new Float32Array(512).buffer })
+    await expect(first).resolves.toHaveLength(512)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    const second = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')
+    const req2 = await request('embed', child, 2)
+    child.emit('message', { type: 'result', id: req2.id, embedding: new Float32Array(512).buffer })
+    await expect(second).resolves.toHaveLength(512)
+
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
+  it('uses the lean speaker embedding delegate on lean packages when packaged Parakeet runtime is ready', async () => {
+    const leanReadyRuntime: PackageRuntimeContract = {
+      status: 'verified',
+      profile: 'lean',
+      inventory: {
+        schema: 1,
+        profile: 'lean',
+        platform: process.platform as 'darwin' | 'win32',
+        arch: process.arch as 'arm64' | 'x64',
+        appVersion: '2.14.0',
+        electronVersion: process.versions.electron as string,
+        sourceCommit: 'a'.repeat(40),
+        coreFiles: [],
+        identity: 'b'.repeat(64)
+      }
+    }
+    const authority = await heldRuntimeAuthority()
+    authority.settle(leanReadyRuntime)
+
+    // Without a delegate, lean still denies cleanly without forking.
+    await expect(api.speakerEmbeddingAvailable('/model.onnx', 'live')).resolves.toBe(false)
+    await expect(api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')).resolves.toBeNull()
+    expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+
+    // With a delegate registered, lean delegates warmup and embed without forking speaker-embedding-host.
+    const delegate = {
+      warmup: vi.fn(async () => undefined),
+      embed: vi.fn(async () => new Float32Array(512).fill(0.25).buffer)
+    }
+    api.setLeanSpeakerEmbeddingDelegate(delegate)
+    try {
+      await expect(api.speakerEmbeddingAvailable('/model.onnx', 'live')).resolves.toBe(true)
+      const vec = await api.computeSpeakerEmbedding('/model.onnx', Float32Array.from([0.1, -0.2]), 'live')
+      expect(vec).toHaveLength(512)
+      expect(vec?.[0]).toBeCloseTo(0.25)
+      expect(delegate.warmup).toHaveBeenCalledWith('/model.onnx')
+      expect(delegate.embed).toHaveBeenCalledTimes(1)
+      expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+    } finally {
+      api.setLeanSpeakerEmbeddingDelegate(null)
+    }
+  })
+
+  it('computeSherpaEmbeddingInProcess validates inputs and uses enableExternalBuffer=false', async () => {
+    const { computeSherpaEmbeddingInProcess } = await import('./speaker-embed-sherpa')
+    const compute = vi.fn((_stream: unknown, enableExternalBuffer: boolean) => {
+      expect(enableExternalBuffer).toBe(false)
+      return new Float32Array(512).fill(0.5)
+    })
+    const acceptWaveform = vi.fn()
+    const sherpa = {
+      SpeakerEmbeddingExtractor: class {
+        createStream() {
+          return { acceptWaveform }
+        }
+        compute = compute
+      }
+    }
+    const pcm = Float32Array.from([0.1, -0.1, 0.2]).buffer
+    const out = await computeSherpaEmbeddingInProcess(sherpa, '/models/embedding.onnx', pcm)
+    expect(new Float32Array(out)).toHaveLength(512)
+    expect(acceptWaveform).toHaveBeenCalledTimes(1)
+    expect(compute).toHaveBeenCalledTimes(1)
+  })
 })

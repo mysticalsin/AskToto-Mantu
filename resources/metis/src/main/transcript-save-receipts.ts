@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Settings } from '@shared/ipc'
 import type {
   ReceiptJournalPort,
@@ -6,6 +7,18 @@ import type {
 } from './infra/storage/transcript-receipt-journal'
 
 export type TranscriptSaveSideEffect = SaveReceiptStage
+
+/** Stable id of one save payload. The handler fingerprints the meeting after provisional lines are stripped. */
+export function transcriptSaveFingerprint(payload: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(payload) ?? '')
+    .digest('hex')
+}
+
+/** Explicit false is the off switch. An omitted flag is not off: the schema default saves. */
+export function transcriptAutoSaveAllowsWrite(settings: { autoSaveTranscripts?: boolean }): boolean {
+  return settings.autoSaveTranscripts !== false
+}
 
 export interface TranscriptSaveReceipt {
   /** Stored once, so legacy invalid timestamps reuse the same normalized identity on retry. */

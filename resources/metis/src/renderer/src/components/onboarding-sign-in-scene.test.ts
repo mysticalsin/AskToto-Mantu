@@ -1,28 +1,54 @@
-import { describe, expect, it } from 'vitest'
-import { signInSceneParts } from './OnboardingSignInScene'
+import { describe, expect, it, vi } from 'vitest'
+import type { AuthStatus, SignInResult } from '@shared/ipc'
+import { SignInWall } from './SignInWall'
+import { OnboardingSignInScene } from './OnboardingSignInScene'
 
-// Feature 003 US2: first run's Sign in step. Microsoft first when the organisation set it up (Dust sign-in is gated on
-// it), then Dust; an IT-locked other provider shows no Dust card.
-describe('signInSceneParts', () => {
-  const dust = { provider: 'dust' as const, managedKeys: [] as string[] }
+vi.mock('./MantuLogo', () => ({ MantuLogo: () => null }))
+vi.mock('./AgentStatus', () => ({ AgentStatus: () => null, InlineOrb: () => null }))
 
-  it('no Microsoft sign-in configured: Dust only', () => {
-    expect(signInSceneParts({ auth: { configured: false, signedIn: false, enforced: false }, settings: dust })).toEqual({ microsoft: 'hidden', dust: true })
-    expect(signInSceneParts({ auth: null, settings: dust })).toEqual({ microsoft: 'hidden', dust: true })
+const onSignIn = vi.fn(async (): Promise<SignInResult> => ({ ok: true, configured: true }))
+const onOpenSettings = vi.fn()
+
+const needed: AuthStatus = { configured: true, signedIn: false, enforced: true, domain: 'example.invalid' }
+
+describe('OnboardingSignInScene', () => {
+  it('first run with Microsoft configured shows the hardened wall and no way through without signing in', () => {
+    const el = OnboardingSignInScene({ authStatus: needed, onSignIn, onOpenSettings }) as {
+      type: unknown
+      props: { onSignIn: unknown; onOpenSettings: unknown; onDismiss?: unknown; status: AuthStatus }
+    }
+    expect(el.type).toBe(SignInWall)
+    expect(el.props.onSignIn).toBe(onSignIn)
+    expect(el.props.onOpenSettings).toBe(onOpenSettings)
+    expect(el.props.onDismiss).toBeUndefined()
+    expect(el.props.status).toBe(needed)
   })
 
-  it('Microsoft configured and signed out: Microsoft first, Dust waits for it', () => {
-    expect(signInSceneParts({ auth: { configured: true, signedIn: false }, settings: dust })).toEqual({ microsoft: 'needed', dust: false })
-    expect(signInSceneParts({ auth: { configured: false, signedIn: false, enforced: true }, settings: dust })).toEqual({ microsoft: 'needed', dust: false })
+  it('a signed-in seat shows that account and no second sign-in control', () => {
+    const el = OnboardingSignInScene({
+      authStatus: { configured: true, signedIn: true, email: 'person@example.invalid', domain: 'example.invalid' },
+      onSignIn
+    }) as { type: unknown; props: { children?: unknown; role?: string } }
+    expect(el.type).toBe('p')
+    expect(el.props.role).toBe('status')
+    expect(el.props.children).toBe('Signed in as person@example.invalid')
   })
 
-  it('Microsoft signed in: Dust next', () => {
-    expect(signInSceneParts({ auth: { configured: true, signedIn: true }, settings: dust })).toEqual({ microsoft: 'done', dust: true })
+  it('a signed-in seat with no email does not invent an address', () => {
+    const el = OnboardingSignInScene({
+      authStatus: { configured: true, signedIn: true },
+      onSignIn
+    }) as { props: { children?: unknown } }
+    expect(el.props.children).toBe('Signed in')
   })
 
-  it('IT locks another provider: no Dust card', () => {
-    expect(signInSceneParts({ auth: null, settings: { provider: 'anthropic', managedKeys: ['provider'] } })).toEqual({ microsoft: 'hidden', dust: false })
-    // an unlocked other provider still offers Dust (the user can switch)
-    expect(signInSceneParts({ auth: null, settings: { provider: 'anthropic', managedKeys: [] } }).dust).toBe(true)
+  it('hides the step when Microsoft sign-in is not set up', () => {
+    expect(
+      OnboardingSignInScene({
+        authStatus: { configured: false, signedIn: false, enforced: false },
+        onSignIn
+      })
+    ).toBeNull()
+    expect(OnboardingSignInScene({ authStatus: null, onSignIn })).toBeNull()
   })
 })

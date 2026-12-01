@@ -9,7 +9,7 @@ export function registerParakeetAssetsIpc(options: {
   assertMainWindow: (event: Electron.IpcMainInvokeEvent) => void
   requireAuth: () => boolean
   modelReady: () => Promise<boolean>
-  addonError: () => Promise<string | null>
+  addonError: () => string | null | Promise<string | null>
   ensureModel: (onProgress: (percentage: number) => void) => Promise<void>
   publishProgress: (progress: ParakeetEnsureProgress) => void
 }): { cleanup(): void } {

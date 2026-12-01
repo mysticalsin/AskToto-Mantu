@@ -103,10 +103,13 @@ function hookFor(openCommitments: Commitment[], lastTitle: string): string {
 export function buildGoingCold(b: BrainRead, now: number): GoingCold {
   const touch = new Map<string, TouchInfo>()
   const rail: ColdRailRow[] = []
+  const deals = b.deals ?? []
+  const accounts = b.accounts ?? []
+  const people = b.people ?? []
 
   // Open commitments grouped by account (via that account's deals) — fuel for re-engagement hooks.
   const openByAccount = new Map<string, Commitment[]>()
-  for (const d of b.deals) {
+  for (const d of deals) {
     // Legacy shape: a commitment written before `status` existed has no key at all — the schema
     // itself defaults a missing status to 'open' (LedgerCommitmentSchema, brain.ts), so mirror that
     // here rather than silently treating undefined as "not open".
@@ -116,13 +119,13 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
     openByAccount.set(key, [...(openByAccount.get(key) ?? []), ...open])
   }
 
-  for (const a of b.accounts) {
+  for (const a of accounts) {
     const t = touchOf(a.meetings, now)
     if (!t) continue
     const id = `account:${slug(a.name)}`
     touch.set(id, t)
     if (t.freshness !== 'fresh') {
-      const lastTitle = [...a.meetings].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
+      const lastTitle = [...(a.meetings ?? [])].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
       rail.push({
         nodeId: id,
         label: a.name,
@@ -133,7 +136,7 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
     }
   }
 
-  for (const p of b.people) {
+  for (const p of people) {
     const t = touchOf(p.meetings, now)
     if (!t) continue
     const id = `person:${slug(p.name)}`
@@ -148,7 +151,7 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
     }
   }
 
-  for (const d of b.deals) {
+  for (const d of deals) {
     const t = touchOf(d.meetings, now)
     if (t) touch.set(`deal:${slug(d.name)}`, t)
   }
@@ -164,18 +167,18 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
   // having nobody mapped: a false "unmapped" badge and a false "single-threaded" risk on a healthy
   // account, on the panel a user reads to decide who to call.
   const peopleAtAccount = new Map<string, number>()
-  for (const p of b.people) {
+  for (const p of people) {
     if (!p.account) continue
     const k = slug(p.account)
     peopleAtAccount.set(k, (peopleAtAccount.get(k) ?? 0) + 1)
   }
   const singleThreaded = new Set<string>()
-  for (const d of b.deals) {
+  for (const d of deals) {
     if (d.outcome !== 'open' || !d.account) continue
     if ((peopleAtAccount.get(slug(d.account)) ?? 0) <= 1) singleThreaded.add(`deal:${slug(d.name)}`)
   }
   const unmapped = new Set<string>()
-  for (const a of b.accounts) {
+  for (const a of accounts) {
     if ((peopleAtAccount.get(slug(a.name)) ?? 0) === 0) unmapped.add(`account:${slug(a.name)}`)
   }
 

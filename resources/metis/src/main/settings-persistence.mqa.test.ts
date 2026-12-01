@@ -124,9 +124,9 @@ describe('settings persistence (MQA-199 / MQA-200 / MQA-204)', () => {
   // MQA-204 — org policy has to win over a legacy-field migration, not the other way round.
   it('MQA-204: a locked mcpConnections is not overwritten by the legacy BidStack migration', () => {
     const managedConnection = {
-      id: 'plane',
-      kind: 'plane',
-      label: 'Plane',
+      id: 'odoo',
+      kind: 'odoo',
+      label: 'Odoo',
       endpointUrl: 'https://plane.corp.example/mcp',
       connected: true,
       tools: [],

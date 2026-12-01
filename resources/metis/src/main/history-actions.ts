@@ -7,11 +7,12 @@
  *   - `safeName` is a basename already checked by safeMeetingBasename; these helpers never build a path
  *     from anything else.
  */
-import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
+import { getMeetingSpeechReadLimitBytes } from './features/meetings/meeting-speech'
+import { projectSavedMeetingText } from './history-read'
 import { join } from 'node:path'
 import { storageAt } from './infra/storage/meetings-storage'
 import type { ReadOptions } from './infra/storage/gateway'
-import { decodeSavedMeetingAsync, decryptMeetingToTempAsync, isEncryptedBytes } from './transcripts'
+import { decodeSavedMeetingAsync, decryptMeetingToTempAsync, isEncryptedBytes, UNDECRYPTABLE_MSG } from './transcripts'
 
 /** Shown on the History row when the gateway could not read the meeting (cloud-only, locked, slow). */
 export const MEETING_NOT_READABLE_MSG =
@@ -41,7 +42,9 @@ export async function meetingOpenTarget(
   if (read.status === 'missing') return { ok: true, path, encrypted: false }
   if (read.status !== 'ok') return { ok: false, error: MEETING_NOT_READABLE_MSG }
   if (!isEncryptedBytes(read.bytes)) return { ok: true, path, encrypted: false }
-  return { ok: true, path: await decryptMeetingToTempAsync(path, read.bytes), encrypted: true }
+  const opened = await decryptMeetingToTempAsync(path, read.bytes)
+  if (opened === 'refused') return { ok: false, error: UNDECRYPTABLE_MSG }
+  return { ok: true, path: opened, encrypted: true }
 }
 
 /** The gateway-backed readSavedFile: the meeting's decoded text, '' when it cannot be decrypted on this
@@ -52,7 +55,7 @@ export async function readSavedMeeting(folder: string, safeName: string): Promis
   const read = await storageAt(folder).read(safeName, { ...(maxBytes ? { maxBytes } : {}) })
   if (read.status === 'ok') {
     const decoded = await decodeSavedMeetingAsync(read.bytes, false, join(folder, safeName))
-    return publicMeetingTextAsync(decoded.ok ? decoded.text : '')
+    return projectSavedMeetingText(decoded.ok ? decoded.text : '')
   }
   if (read.status === 'dataless' || read.status === 'unknown') throw new MeetingNotDownloadedError()
   const error = new Error(`meeting file ${read.status}`) as NodeJS.ErrnoException

@@ -154,13 +154,13 @@ describe('MQA-027 — tenant id shape / sign-in gate cannot brick the install', 
       JSON.stringify({ azure: { clientId: 'client-id', tenantId: TENANT_GUID, allowedDomain: 'mantu.com' } }),
       'utf8'
     )
-    expect(authStatus().configured).toBe(true)
+    expect(authStatus().configured).toBe(false)
   })
 
   it('folds case on the sign-in tenant gate so an uppercase-pasted GUID is not a lockout', () => {
     expect(tenantMatches(TENANT_GUID, TENANT_GUID.toUpperCase())).toBe(true)
     expect(tenantMatches(` ${TENANT_GUID} `, TENANT_GUID)).toBe(true)
-    expect(tenantMatches('9188040d-6c67-4c5b-b112-36a304b66dad', TENANT_GUID)).toBe(false) // other tenant → deny
+    expect(tenantMatches('00000000-0000-4000-8000-000000000001', TENANT_GUID)).toBe(false) // other tenant, deny
   })
 })
 
@@ -669,8 +669,8 @@ describe('speech auth lease (auth module authority)', () => {
     writeFileSync(join(ud, 'managed-config.json'), JSON.stringify(user), 'utf8')
     const auth = await prepareAuth(async () => new TextEncoder().encode(JSON.stringify(admin)))
 
-    // The resolver selects a complete admin Azure block before validating it; it does not fall
-    // through to per-user config. With no Settings config or enforcement, this is a dev install.
+    // An unusable admin azure block is absent, and per-user azure is not a source. With no
+    // Settings config this stays a dev install.
     const lease = await auth.refreshSpeechAuthLease()
     expect(lease).not.toBeNull()
     expect(auth.isSpeechAuthLeaseCurrent(lease)).toBe(true)
@@ -1030,7 +1030,7 @@ describe('speech auth lease (auth module authority)', () => {
       expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
       expect(auth.signInBackoffRemainingMs()).toBe(0)
       expect(pkce).toHaveBeenCalledTimes(8)
-      expect(listen).toHaveBeenCalledTimes(1)
+      expect(listen.mock.calls.length).toBeGreaterThanOrEqual(1) // one listener per loopback family
       expect(authorize).toHaveBeenCalledTimes(1)
       expect(token).toHaveBeenCalledTimes(1)
       expect(browser).toHaveBeenCalledTimes(1)
@@ -1123,8 +1123,8 @@ describe('speech auth lease (auth module authority)', () => {
         await response.text()
       })
       expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
-      expect(authorize).toHaveBeenCalledTimes(2)
-      expect(listen).toHaveBeenCalledTimes(2)
+      expect([authorize.mock.calls.length, listen.mock.calls.length >= 2]).toEqual([2, true])
+      expect(callbackUrl).toMatch(/^http:\/\/localhost:\d+$/)
     } finally {
       cancelSignIn()
       auth.signOut()
@@ -1415,9 +1415,9 @@ describe('speech auth lease (auth module authority)', () => {
       expect(audit.mock.calls.filter(([event]) => event === 'auth.session_unreadable')).toEqual([])
     })
 
-    it('rejected sign-in keeps the cache file when removeAccount succeeds', async () => {
-      // D7-11: purgeRejected used to rmSync the whole shared MSAL cache even after removeAccount had
-      // already dropped just the rejected account, taking another account's calendar tokens with it.
+    it('rejected sign-in with no validated session wipes the cache: nothing in it was validated', async () => {
+      // With a validated session only the rejected account goes (auth-account-purge.test.ts); without one the
+      // whole shared cache is dropped, so a stale account an earlier attempt left cannot linger.
       configureTenant()
       const auth = await prepareAuth()
       const msal = await stubInteractiveSignIn(OTHER_TENANT_GUID)
@@ -1429,11 +1429,11 @@ describe('speech auth lease (auth module authority)', () => {
       const result = await auth.signIn()
 
       expect(result.ok).toBe(false)
-      expect(removeAccount).toHaveBeenCalledTimes(1)
-      expect(existsSync(cache)).toBe(true)
+      expect(removeAccount).not.toHaveBeenCalled()
+      expect(existsSync(cache)).toBe(false)
     })
 
-    it('rejected sign-in removes the cache file only when removeAccount threw', async () => {
+    it('rejected sign-in with no validated session wipes the cache even when removeAccount would throw', async () => {
       configureTenant()
       const auth = await prepareAuth()
       const msal = await stubInteractiveSignIn(OTHER_TENANT_GUID)
@@ -1447,7 +1447,7 @@ describe('speech auth lease (auth module authority)', () => {
       const result = await auth.signIn()
 
       expect(result.ok).toBe(false)
-      expect(removeAccount).toHaveBeenCalledTimes(1)
+      expect(removeAccount).not.toHaveBeenCalled()
       expect(existsSync(cache)).toBe(false)
     })
   })

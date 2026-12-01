@@ -59,4 +59,9 @@ describe('drainWithCap', () => {
   it('leaves headroom under the main-process 12 s quit ceiling', () => {
     expect(QUIT_DRAIN_CAP_MS).toBeLessThanOrEqual(8_000)
   })
+
+  it('finishes the renderer drain before main stops waiting', async () => {
+    const { QUIT_FLUSH_CEILING_MS } = await import('../../../main/lifecycle/app-quit-lifecycle')
+    expect(QUIT_DRAIN_CAP_MS).toBeLessThanOrEqual(QUIT_FLUSH_CEILING_MS)
+  })
 })

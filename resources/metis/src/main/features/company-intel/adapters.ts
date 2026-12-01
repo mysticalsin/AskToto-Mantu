@@ -1,0 +1,276 @@
+/**
+ * adapters.ts: one adapter per source. Each is told the company (name, domain, ticker) and an http that can reach only
+ * the hosts the adapter names. An adapter returns plain items with a source, a date and a link, or nothing. It makes
+ * no claim of its own and holds no key: a source that needs one is a slot in the catalogue, with no adapter here.
+ */
+import { DEFAULT_PUBLISHERS, INTEL_SOURCES, type CompanyRef, type IntelItem, type IntelSourceDef, type Publisher } from '@shared/live-coach/company-intel'
+import type { IntelHttp } from './http'
+import { findFeedLinks, parseEdgarSubmissions, parseGdelt, parseRss, parseWikipediaSummary } from './parse'
+import { registrableDomain } from './resolve'
+
+export interface AdapterContext {
+  http: IntelHttp
+  signal: AbortSignal
+  /** Today, `YYYY-MM-DD`: the date a profile carries. */
+  today: string
+  nowMs: number
+  /** The contact address for the SEC from the admin policy, or empty. The only value here a person's own setting cannot supply. */
+  contact: string
+  publishers: readonly Publisher[]
+}
+
+export interface IntelAdapter {
+  def: IntelSourceDef
+  /** The hosts this adapter may contact for this company, in the egress allowlist's own form (`*.x.com` allowed). */
+  hosts(company: CompanyRef, publishers: readonly Publisher[]): string[]
+  run(company: CompanyRef, ctx: AdapterContext): Promise<IntelItem[]>
+}
+
+const SOURCE = (id: string): IntelSourceDef => {
+  const def = INTEL_SOURCES.find((s) => s.id === id)
+  if (!def) throw new Error(`unknown intel source ${id}`)
+  return def
+}
+
+const stemOf = (name: string): string => name.replace(/\s+(inc|corp|corporation|ltd|limited|llc|gmbh|sas|sa|plc|ag|nv|bv|group|holdings)\.?$/i, '').trim()
+const squash = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, '')
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const hostIn = (url: string, domains: readonly string[]): boolean => {
+  try {
+    const h = new URL(url).hostname.toLowerCase()
+    return domains.some((d) => h === d || h.endsWith(`.${d}`))
+  } catch {
+    return false
+  }
+}
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
+}
+
+/** Whole-word mention of the company in a headline or summary. */
+export function mentions(text: string, company: CompanyRef): boolean {
+  const stem = stemOf(company.name)
+  return stem.length >= 3 && new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe(stem)}($|[^\\p{L}\\p{N}])`, 'iu').test(text)
+}
+
+/** The feeds a person added in Settings are publishers too: named by their host, trusted for that registrable domain. */
+export function publishersFrom(extraFeeds: readonly string[]): Publisher[] {
+  const added: Publisher[] = []
+  for (const feed of extraFeeds) {
+    try {
+      const u = new URL(feed)
+      if (u.protocol !== 'https:') continue
+      added.push({ name: u.hostname.replace(/^www\./, ''), domains: [registrableDomain(u.hostname)], feed: u.href })
+    } catch {
+      // not an address
+    }
+  }
+  return [...DEFAULT_PUBLISHERS, ...added]
+}
+
+const item = (def: IntelSourceDef, kind: IntelItem['kind'], sourceName: string, f: Pick<IntelItem, 'title' | 'snippet' | 'url' | 'date'>): IntelItem => ({
+  sourceId: def.id,
+  sourceName,
+  tier: def.tier,
+  kind,
+  ...f
+})
+
+/** GDELT asks for one request every 5 seconds: a call that comes sooner is skipped, and the cache carries on. */
+const GDELT_GAP_MS = 5_000
+
+function gdeltAdapter(): IntelAdapter {
+  let last = Number.NEGATIVE_INFINITY
+  return {
+    def: SOURCE('gdelt-news'),
+    hosts: () => ['api.gdeltproject.org'],
+    async run(company, ctx) {
+      if (ctx.nowMs - last < GDELT_GAP_MS) return []
+      last = ctx.nowMs
+      const domains = ctx.publishers.flatMap((p) => p.domains)
+      const query = `"${stemOf(company.name)}" (${domains.map((d) => `domainis:${d}`).join(' OR ')})`
+      const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=25&format=json&timespan=3months&sort=datedesc`
+      const res = await ctx.http(url, { signal: ctx.signal })
+      if (!res || res.status !== 200) return []
+      const out: IntelItem[] = []
+      for (const e of parseGdelt(parseJson(res.text))) {
+        const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
+        if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
+        out.push(item(SOURCE('gdelt-news'), 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date }))
+      }
+      return out
+    }
+  }
+}
+
+const publisherFeeds: IntelAdapter = {
+  def: SOURCE('publisher-feeds'),
+  hosts: (_c, publishers) => publishers.flatMap((p) => (p.feed ? [new URL(p.feed).hostname] : [])),
+  async run(company, ctx) {
+    const feeds = ctx.publishers.filter((p): p is Publisher & { feed: string } => p.feed !== null)
+    const lists = await Promise.all(
+      feeds.map(async (pub) => {
+        const res = await ctx.http(pub.feed, { signal: ctx.signal })
+        if (!res || res.status !== 200) return []
+        return parseRss(res.text)
+          .filter((e) => e.date && hostIn(e.link, pub.domains) && mentions(`${e.title} ${e.summary}`, company))
+          .map((e) => item(this.def, 'news', pub.name, { title: e.title, snippet: e.summary, url: e.link, date: e.date as string }))
+      })
+    )
+    return lists.flat()
+  }
+}
+
+const NEWSROOM_PATHS = ['/newsroom', '/press', '/news'] as const
+const NEWSROOM_HOSTS = ['news', 'newsroom', 'press'] as const
+/** One request's own limit. A host that never answers costs this much, not the whole source's time. */
+const REQUEST_MS = 2_500
+
+/** One request with its own time limit: slow or silent hosts end here as a null answer. */
+async function probe(ctx: AdapterContext, url: string, ms = REQUEST_MS): Promise<{ status: number; text: string } | null> {
+  const ac = new AbortController()
+  const onAbort = (): void => ac.abort()
+  ctx.signal.addEventListener('abort', onAbort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      ac.abort()
+      resolve(null)
+    }, ms)
+  })
+  try {
+    return await Promise.race([ctx.http(url, { signal: ac.signal }), late])
+  } finally {
+    if (timer) clearTimeout(timer)
+    ctx.signal.removeEventListener('abort', onAbort)
+  }
+}
+
+/** A company named without an address: its plain `.com` is the one place to look, and is only ever read for a feed. */
+export function guessDomain(name: string): string | null {
+  const s = squash(stemOf(name))
+  return /^[a-z0-9]{2,40}$/.test(s) ? `${s}.com` : null
+}
+
+const newsroom: IntelAdapter = {
+  def: SOURCE('company-newsroom'),
+  hosts: (c) => {
+    const d = c.domain ?? guessDomain(c.name)
+    return d ? [d, `*.${d}`] : []
+  },
+  async run(company, ctx) {
+    const domain = company.domain ?? guessDomain(company.name)
+    if (!domain) return []
+    const own = [domain]
+    const pages = ['/', ...NEWSROOM_PATHS].map((p) => `https://${domain}${p}`).concat(NEWSROOM_HOSTS.map((h) => `https://${h}.${domain}/`))
+    // Every page is tried at once: one that hangs or refuses must not hold back the one that has the feed.
+    const answers = await Promise.all(pages.map((url) => probe(ctx, url)))
+    if (answers.every((a) => a === null)) throw new Error('newsroom unreachable')
+    const feeds: string[] = []
+    answers.forEach((page, i) => {
+      if (!page || page.status !== 200) return
+      for (const f of findFeedLinks(page.text, pages[i] as string)) if (hostIn(f, own) && !/comments/i.test(f) && !feeds.includes(f)) feeds.push(f)
+    })
+    const lists = await Promise.all(
+      feeds.slice(0, 2).map(async (feed) => {
+        const res = await probe(ctx, feed)
+        if (!res || res.status !== 200) return []
+        return parseRss(res.text)
+          .filter((e) => e.date && hostIn(e.link, own))
+          .map((e) => item(this.def, 'press', `${stemOf(company.name)} newsroom`, { title: e.title, snippet: e.summary, url: e.link, date: e.date as string }))
+      })
+    )
+    return lists.find((l) => l.length > 0) ?? []
+  }
+}
+
+const FORM_LABEL: Record<string, string> = {
+  '8-K': 'Current report (8-K)',
+  '10-K': 'Annual report (10-K)',
+  '10-Q': 'Quarterly report (10-Q)',
+  '6-K': 'Foreign issuer report (6-K)',
+  '20-F': 'Annual report (20-F)',
+  'S-1': 'Registration statement (S-1)',
+  'DEF 14A': 'Proxy statement (DEF 14A)'
+}
+const CONTACT = /^[^\s@()]+@[^\s@()]+\.[^\s@()]+$/
+const TICKERS_URL = 'https://www.sec.gov/files/company_tickers.json'
+const TICKERS_MAX_BYTES = 4 * 1024 * 1024
+
+interface TickerRow {
+  cik: number
+  ticker: string
+  title: string
+}
+
+/** The contact the SEC asks readers to give. It comes from the admin policy only, never from a user's own profile. */
+export const validContact = (contact: string): boolean => CONTACT.test(contact)
+
+const TICKER_INDEX_MS = 24 * 60 * 60_000
+
+function edgar(): IntelAdapter {
+  let index: { at: number; rows: TickerRow[] } | null = null
+  /** One download at a time: a second lookup shares it, so a failed one never overwrites a good one. */
+  let loading: Promise<TickerRow[]> | null = null
+  const download = async (ctx: Parameters<IntelAdapter['run']>[1], userAgent: string): Promise<TickerRow[]> => {
+    const res = await ctx.http(TICKERS_URL, { signal: ctx.signal, maxBytes: TICKERS_MAX_BYTES, userAgent })
+    const json = res && res.status === 200 ? (parseJson(res.text) as Record<string, unknown> | null) : null
+    const rows = json && typeof json === 'object' ? Object.values(json).flatMap((r) => { const x = r as { cik_str?: unknown; ticker?: unknown; title?: unknown } | null; return x && typeof x.cik_str === 'number' && typeof x.ticker === 'string' && typeof x.title === 'string' ? [{ cik: x.cik_str, ticker: x.ticker, title: x.title }] : [] }) : []
+    // Only a file with rows is kept: a timeout or an unusable answer leaves nothing, so the next lookup tries again.
+    if (rows.length > 0) index = { at: ctx.nowMs, rows }
+    return rows
+  }
+  return {
+    def: SOURCE('sec-edgar'),
+    hosts: () => ['www.sec.gov', 'data.sec.gov'],
+    async run(company, ctx) {
+      // The SEC blocks readers that do not say who they are. With no admin-set contact there is no call.
+      if (!validContact(ctx.contact)) return []
+      const userAgent = `Metis-CompanyIntel/1.0 (${ctx.contact})`
+      const rows = index && ctx.nowMs - index.at <= TICKER_INDEX_MS ? index.rows : await (loading ??= download(ctx, userAgent).finally(() => { loading = null }))
+      const want = company.ticker?.toUpperCase()
+      const key = squash(stemOf(company.name))
+      const row = (want ? rows.find((r) => r.ticker.toUpperCase() === want) : undefined) ?? rows.find((r) => squash(stemOf(r.title)) === key)
+      if (!row) return []
+      const res = await ctx.http(`https://data.sec.gov/submissions/CIK${String(row.cik).padStart(10, '0')}.json`, { signal: ctx.signal, userAgent })
+      if (!res || res.status !== 200) return []
+      return parseEdgarSubmissions(parseJson(res.text))
+        .filter((f) => FORM_LABEL[f.form])
+        .slice(0, 6)
+        .map((f) => item(this.def, 'filing', 'SEC EDGAR', { title: `${FORM_LABEL[f.form]}${f.description ? `: ${f.description}` : ''}`, snippet: '', url: f.link, date: f.date }))
+    }
+  }
+}
+
+const COMPANY_WORDS = /\b(company|corporation|manufacturer|retailer|bank|firm|conglomerate|group|multinational|business|provider|brand|startup|organi[sz]ation|enterprise|maker|developer|insurer|airline|operator|supplier|consultancy)\b/i
+
+const wikipedia: IntelAdapter = {
+  def: SOURCE('wikipedia'),
+  hosts: () => ['en.wikipedia.org'],
+  async run(company, ctx) {
+    const title = encodeURIComponent(stemOf(company.name).replace(/ /g, '_'))
+    const res = await ctx.http(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}?redirect=true`, { signal: ctx.signal })
+    if (!res || res.status !== 200) return []
+    const s = parseWikipediaSummary(parseJson(res.text))
+    // A person, a place or a thing with the same name is not the company.
+    if (!s || !COMPANY_WORDS.test(`${s.description} ${s.extract.slice(0, 200)}`)) return []
+    return [item(this.def, 'profile', 'Wikipedia', { title: s.description ? `${s.title}: ${s.description}` : s.title, snippet: s.extract, url: s.link, date: ctx.today })]
+  }
+}
+
+/** The adapters that exist. A source in the catalogue without one is a slot. */
+export function buildAdapters(): IntelAdapter[] {
+  return [newsroom, edgar(), gdeltAdapter(), publisherFeeds, wikipedia]
+}
+
+/** Every fixed host a source can contact: the contract docs/NETWORK-EGRESS.md must list. A company's own domain is dynamic. */
+export const STATIC_INTEL_HOSTS: readonly string[] = [
+  ...new Set([
+    ...buildAdapters().flatMap((a) => a.hosts({ name: 'x', domain: null, country: null, ticker: null, confidence: 1 }, DEFAULT_PUBLISHERS)),
+    ...DEFAULT_PUBLISHERS.flatMap((p) => (p.feed ? [new URL(p.feed).hostname] : []))
+  ])
+]

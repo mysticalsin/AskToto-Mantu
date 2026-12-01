@@ -925,7 +925,7 @@ export function deletePreservedBrainIndex(
 function assertRebuildKeyContextAllowsPreserve(indexBytes: Buffer): void {
   const kind = envelopeKeyKind(indexBytes)
   if (kind === 'keychain') {
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE || !isKeychainAvailable()) {
+    if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1' || !isKeychainAvailable()) {
       throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
     }
     return

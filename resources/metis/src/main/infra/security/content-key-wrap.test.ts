@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCipheriv, randomBytes } from 'node:crypto'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -136,11 +137,13 @@ describe('content-key wrap: generate / wrap / unwrap', () => {
     expect(unwrapped.key.equals(key)).toBe(true)
   })
 
-  it('falls back to the file backend when packaged but safeStorage is unavailable', () => {
+  it('does not mint a raw file key when packaged production safeStorage is unavailable', () => {
     appState.isPackaged = true
     vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false)
     const wrapped = wrapContentKey(generateContentKey())
-    expect(wrapped.ok && wrapped.wrapped.startsWith('F:')).toBe(true)
+    expect(wrapped.ok).toBe(false)
+    if (!wrapped.ok) expect(wrapped.reason).toBe('unavailable')
+    expect(existsSync(join(userData, 'secret-key.bin'))).toBe(false)
   })
 
   it("reads a legacy bare-base64 keychain value as 'S:'", () => {
@@ -167,14 +170,17 @@ describe('content-key wrap: generate / wrap / unwrap', () => {
     expect(f.ok && unwrapContentKey(f.wrapped).ok).toBe(true)
   })
 
-  it("explicit keychain recovery lets the local keystore read 'S:' and reports it", () => {
+  it('explicit keychain recovery still refuses S: while the local keystore is forced', () => {
     const key = generateContentKey()
     const s = 'S:' + safeStorage.encryptString(key.toString('base64')).toString('base64')
     process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    vi.mocked(safeStorage.isEncryptionAvailable).mockClear()
+    vi.mocked(safeStorage.decryptString).mockClear()
     const recovered = unwrapContentKey(s, { allowKeychainRecovery: true })
-    expect(recovered.ok && recovered.key.equals(key) && recovered.keychainRecovery).toBe(true)
-    vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false)
-    expect(unwrapContentKey(s, { allowKeychainRecovery: true }).ok).toBe(false)
+    expect(recovered.ok).toBe(false)
+    if (!recovered.ok) expect(recovered.reason).toBe('refused')
+    expect(safeStorage.isEncryptionAvailable).not.toHaveBeenCalled()
+    expect(safeStorage.decryptString).not.toHaveBeenCalled()
   })
 
   it('returns unavailable (never throws) for malformed, truncated and foreign input', () => {

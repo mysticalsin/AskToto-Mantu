@@ -30,23 +30,20 @@ import { useConfirm } from '../../ui/confirm-context'
 import {
   DUST_OAUTH_IDLE,
   type DustOAuthState,
-  useDustLiveSessionCheck,
-  useDustOAuthPolling
+  useDustOAuthPolling,
+  useAutoPickDustWorkspace
 } from './dust-setup-effects'
 import { AgentPicker } from './AgentPicker'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import {
   beginDustSignIn,
   dustAgentsOutcome,
-  dustImportFailureState,
-  dustImportPatch,
   dustRemoveFallbackProvider,
   listDustAgentsSafe
 } from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
-import { pickReadyProvider } from './provider-readiness'
-import { autoPickDustWorkspace } from '../dust-signin/dust-sign-in-flow'
+import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
 
 export function DustSetup({
   settings,
@@ -77,7 +74,7 @@ export function DustSetup({
     msg: null,
     ok: false
   })
-  // Native OAuth sign-in after the managed Dust CLI is installed (phases: see DustOAuthState).
+  // Native OAuth sign-in (phases: see DustOAuthState).
   const [oauth, setOauth] = useState<DustOAuthState>(DUST_OAUTH_IDLE)
   // The run that owns the card. A connect, save, refresh, remove or disconnect takes over: earlier runs stop painting,
   // and an import's busy state, a key save, or a sign-in that is starting or finishing ends. After each await a run
@@ -97,13 +94,10 @@ export function DustSetup({
   const linkId = useId()
   const wsId = useId()
   const thinkSel = useId()
-  // The manual API-key path is collapsed by default so the one-click "Set up Dust automatically" button
-  // is the obvious choice; users who already hold an admin key expand it.
+  // The manual API-key path is collapsed by default: "Set up Dust automatically" is the obvious choice.
   const [showKeyPath, setShowKeyPath] = useState(false)
 
   const isEu = /eu\.dust\.tt/i.test(settings.dustBaseUrl)
-  // The one-click CLI setup (dustImportCli/dustSetupCli) is cross-platform now (dust-secret-store reads
-  // the session on macOS/Windows/Linux), so it's the primary path on every OS — no per-platform gating.
   const locked = settings.managedKeys.includes('provider')
   // Same independent-key gap as the provider tiles: allowedProviders can restrict Dust without also
   // locking the 'provider' managed key — badge those controls "Restricted" rather than letting a save
@@ -147,7 +141,7 @@ export function DustSetup({
     setErr(verdict.ok ? null : verdict.message)
   }
 
-  // Live-ping after OAuth finish / CLI import (key already persisted in main). testApiKey + listDustAgents
+  // Live-ping after OAuth finish (key already persisted in main). testApiKey + listDustAgents
   // (view:'list'); empty/restricted/401/dead session is not Connected. Never auto-sends a chat.
   const proveAfterConnect = async (
     workspaceId: string,
@@ -164,33 +158,6 @@ export function DustSetup({
     return verdict
   }
 
-  // Import an existing `dust login` CLI session (token + workspace + region) from the keychain — the
-  // migration path for a user who already has the CLI installed. The primary path is startDustOAuth below,
-  // which installs the managed Dust CLI then signs in (native OAuth). No system Node.js.
-  const connectCli = async (): Promise<void> => {
-    const run = takeOver()
-    setCli({ busy: true, msg: null, ok: false })
-    try {
-      await importCliSession(run)
-    } catch {
-      if (!stale(run)) setCli({ busy: false, ok: false, msg: 'Could not import the Dust CLI session. Try again.' })
-    }
-  }
-  const importCliSession = async (run: number): Promise<void> => {
-    const r = await window.toto.dustImportCli()
-    if (stale(run)) return
-    if (!r.ok) {
-      setCli(dustImportFailureState(r))
-      return
-    }
-    // Import set key/workspace/region in main; make Dust active + refresh.
-    const { wsChanged, patch: next } = dustImportPatch(settings, r.workspaceId)
-    await patch(next)
-    if (stale(run)) return
-    setCli({ busy: true, ok: false, msg: 'Checking Dust connection…' })
-    await proveAfterConnect(r.workspaceId || settings.dustWorkspaceId, run, wsChanged ? DUST_BASE_AGENT_ID : agent)
-  }
-
   const oauthIdle = DUST_OAUTH_IDLE
   // The way out of a sign-in step the user owns (browser step, workspace picker): back to idle, nothing is dropped.
   const cancelCls = 'no-drag cl-focus self-center text-[11px] text-[color:var(--cl-muted-foreground)] underline'
@@ -203,11 +170,7 @@ export function DustSetup({
     if (!stale(run)) setOauth(next)
   }
 
-  // Poll at the server-given cadence while waiting for the user to finish the browser step (RFC 8628).
   useDustOAuthPolling(oauth, setOauth)
-  // Feature 003 FR-005: the saved/policy workspace, or the only one, is used without asking.
-  const autoWorkspace = oauth.phase === 'picking' ? autoPickDustWorkspace(oauth.workspaces ?? [], settings.dustWorkspaceId) : null
-  useEffect(() => void (autoWorkspace && pickDustWorkspace(autoWorkspace.sId)), [autoWorkspace?.sId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Step 3: the user picked a workspace — finish the login and load its agents.
   const pickDustWorkspace = async (sId: string): Promise<void> => {
@@ -233,6 +196,7 @@ export function DustSetup({
     if (stale(run)) return
     if (!verdict.ok) setOauth({ ...oauthIdle, phase: 'error', error: verdict.message })
   }
+  useAutoPickDustWorkspace(oauth, settings.dustWorkspaceId, pickDustWorkspace)
 
   // Save a Dust API key (manual alternative to the CLI). Dust keeps its own key, independent of the
   // raw-provider key field — so Dust stays self-contained whatever the active provider is.
@@ -390,9 +354,6 @@ export function DustSetup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keySaved, hasWs])
 
-  // Live session probe on open, for CLI-origin connections only (see useDustLiveSessionCheck).
-  useDustLiveSessionCheck({ keySaved, hasWs, settings, setCli, setErr, connectEpoch })
-
   const setThinkAgent = (sId: string): void =>
     patch({ providerModelsThinking: { ...settings.providerModelsThinking, dust: sId.trim() } })
 
@@ -414,8 +375,7 @@ export function DustSetup({
   return (
     <Section title={active ? 'Dust CLI · Your agents (active)' : 'Dust CLI · Your agents'} icon={Link2}>
       <div className="flex flex-col gap-4">
-        {/* PRIMARY — install the managed Dust CLI, then native OAuth (main/dust-oauth.ts). One
-            click installs @dust-tt/dust-cli into userData and opens the browser for consent. */}
+        {/* PRIMARY — native OAuth (main/dust-oauth.ts). One click opens the browser for consent. */}
         <div className="flex flex-col gap-2 rounded-[12px] border border-[var(--cl-primary)]/40 bg-[var(--cl-primary-soft)]/50 p-3.5">
           {oauth.phase === 'waiting' ? (
             // Browser consent step: the code in case the browser needs it re-typed, and a way out if the tab was closed.
@@ -538,24 +498,15 @@ export function DustSetup({
                 type="button"
                 onClick={() => void startDustOAuth()}
                 disabled={oauth.phase === 'starting' || cli.busy || locked}
-                className="no-drag cl-focus flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--cl-primary)] px-4 py-3 text-[14px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                className="no-drag cl-focus flex w-full items-center justify-center gap-2 rounded-[10px] bg-[var(--cl-primary)] px-4 py-3 text-[15px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
               >
                 {oauth.phase === 'starting' ? <InlineOrb kind="connecting" /> : <Wand2 size={16} />}
-                {oauth.phase === 'starting' ? 'Installing Dust CLI…' : 'Set up Dust automatically'}
+                {oauth.phase === 'starting' ? 'Starting sign-in…' : 'Set up Dust automatically'}
               </button>
               <span className="text-center text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                Installs the Dust CLI, then opens your browser to sign in and pick your workspace.
+                Opens your browser to sign in and pick your workspace.
                 {locked && <span className={'ml-1 ' + managedChipCls}>Managed by your organization</span>}
               </span>
-              <button
-                type="button"
-                onClick={() => void connectCli()}
-                disabled={cli.busy || oauth.phase === 'starting' || locked}
-                className="no-drag cl-focus mx-auto flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)] underline disabled:opacity-50"
-              >
-                {cli.busy && <InlineOrb kind="connecting" />}
-                Already signed in with the Dust CLI? Import that session
-              </button>
             </>
           )}
           {oauth.error && (
@@ -789,8 +740,8 @@ export function DustSetup({
               <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
                 <Info size={13} className="mt-0.5 shrink-0" />
                 <span>
-                  Your saved agent is not in this workspace anymore. Pick one below so asks and Spotlight Ref work
-                  again.
+                  Your saved agent is not in this workspace anymore. Pick one below so answers and past deals search
+                  work again.
                 </span>
               </div>
             )}
@@ -837,21 +788,21 @@ export function DustSetup({
             emptyOption="Same as base agent"
           />
 
-          {/* Spotlight Ref agent is also hard-locked — not a picker. Same read-only pattern as base. */}
+          {/* The past deals agent is also hard-locked, not a picker. Same read-only pattern as base. */}
           <div className="mt-1 flex flex-col gap-1">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-              Spotlight Ref agent · finds sales references for the live use case
+              Past deals agent · finds similar past deals for this meeting
               <span className={managedChipCls}>Managed by your organization</span>
             </span>
             {spotlightAgentMissing && (
               <div className="flex items-start gap-1.5 rounded-[8px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/10 px-2.5 py-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
                 <Info size={13} className="mt-0.5 shrink-0" />
-                <span>The Spotlight Ref agent is not in this workspace.</span>
+                <span>The past deals agent is not in this workspace.</span>
               </div>
             )}
             <div className={'w-full opacity-60 ' + ctl}>
               {spotlightAgent
-                ? (agents?.find((a) => a.sId === spotlightAgent)?.name ?? spotlightAgent)
+                ? dustAgentLabel(agents, spotlightAgent, 'Set by your organization')
                 : 'Not configured yet'}
             </div>
           </div>
@@ -881,18 +832,16 @@ export function DustSetup({
               : err && keySaved && hasWs
                 ? err
                 : connected
-                  ? `Workspace ${settings.dustWorkspaceId}. Base: ${selectedAgentName || agent}${
-                      thinkAgent
-                        ? `, Thinking: ${agents?.find((a) => a.sId === thinkAgent)?.name || thinkAgent}`
-                        : ' (thinking → same as base)'
+                  ? `Connected. Base agent: ${dustAgentLabel(agents, agent, dustAgentMissingFallback(agents))}. Thinking agent: ${
+                      thinkAgent ? dustAgentLabel(agents, thinkAgent, dustAgentMissingFallback(agents)) : 'same as base'
                     }.`
                   : loading && keySaved && hasWs
                     ? 'Checking Dust connection…'
-                    : 'Connect from the Dust CLI above, or finish steps 1–4.'}
+                    : 'Not connected yet. Select Set up Dust automatically above.'}
           </span>
           {storedAgentMissing ? null : active ? (
             <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-              <CircleCheck size={12} /> Active
+              <CircleCheck size={12} /> Ready
             </span>
           ) : locked ? (
             <span className={managedChipCls}>Managed by your organization</span>

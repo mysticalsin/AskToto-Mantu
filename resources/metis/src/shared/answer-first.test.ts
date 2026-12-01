@@ -86,3 +86,39 @@ describe('wordCount', () => {
     expect(wordCount('')).toBe(0)
   })
 })
+
+describe('ANSWER_FIRST_RAIL format rules', () => {
+  it('allows and shapes markdown tables, lists, math and fenced code, even next to a terse register', () => {
+    expect(ANSWER_FIRST_RAIL).toMatch(/FORMAT:/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/real markdown table/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/separator row/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/fenced block with a language tag/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/explanation goes after the fence/i)
+  })
+
+  it('tells the model a follow-up applies to the last Assistant answer, and to reply in the user language', () => {
+    expect(ANSWER_FIRST_RAIL).toMatch(/follow-up/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/last Assistant answer/)
+    expect(ANSWER_FIRST_RAIL).toMatch(/language the user writes in/)
+  })
+
+  it('stays short: the rail rides on every typed ask', () => {
+    expect(ANSWER_FIRST_RAIL.length).toBeLessThan(1_200)
+  })
+})
+
+describe('F10: a code fence is never "the question restated"', () => {
+  const q = 'Show a Python function that reverses a string.'
+  it('keeps an opening fence whose language word appears in the question', () => {
+    const t = '```python\ndef f(s):\n    return s[::-1]\n```'
+    expect(stripLeadingFiller(t, q)).toBe(t)
+    expect(stripRestatedQuestion(t, q)).toBe(t)
+  })
+  it('keeps a short first line that is only a fragment of the question', () => {
+    expect(stripRestatedQuestion('Python\nUse slicing.', q)).toBe('Python\nUse slicing.')
+    expect(stripRestatedQuestion('String reversal. Use s[::-1].', q)).toBe('String reversal. Use s[::-1].')
+  })
+  it('still drops a genuine echo of the whole question', () => {
+    expect(stripRestatedQuestion('Show a Python function that reverses a string. Use s[::-1].', q)).toBe('Use s[::-1].')
+  })
+})

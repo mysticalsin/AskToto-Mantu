@@ -1,4 +1,5 @@
 import { Notification } from 'electron'
+import { darwinNoticeActions } from './quiet-notice-actions'
 import { startQuietMonitor } from './infra/scheduler/quiet-monitor'
 import {
   clearDeferredQuietCard,
@@ -13,14 +14,16 @@ import {
   quietCardSignals,
   readOsFocusSignal,
   readScreenShareSignal,
+  timeCriticalNoticeAction,
   type QuietPolicyInput
 } from './quiet-policy'
-import type {
-  QuietAction,
-  QuietDeferredBatch,
-  QuietMode,
-  QuietOutputChannel,
-  QuietPolicy
+import {
+  QUIET_OUTPUT_CHANNELS,
+  type QuietAction,
+  type QuietDeferredBatch,
+  type QuietMode,
+  type QuietOutputChannel,
+  type QuietPolicy
 } from '@shared/quiet-mode-settings'
 
 export interface QuietOutputDependencies {
@@ -29,6 +32,8 @@ export interface QuietOutputDependencies {
   readScreenShare?: () => QuietPolicyInput['screenShare']
   readFocus?: () => QuietPolicyInput['focus']
   onQuietReleased?: (batch: QuietDeferredBatch) => void
+  /** Fired from the existing monitor tick, and only when the evaluated policy actually changes. */
+  onQuietPolicyChanged?: (policy: QuietPolicy) => void
   now?: () => number
   monitorIntervalMs?: number
 }
@@ -37,6 +42,88 @@ let quietInputReader: (() => QuietPolicyInput) | null = null
 let quietOutputGate: ReturnType<typeof createQuietOutputGate> | null = null
 let stopMonitor: (() => void) | null = null
 let stopSessionEnd: (() => void) | null = null
+
+interface HeldNotice {
+  title: string
+  body: string
+  onClick?: () => void
+  /** macOS notification buttons. Omitted on other platforms and when the caller passed none. */
+  actions?: { text: string }[]
+  onAction?: (index: number) => void
+  /** Failed show() attempts. A second failure drops the notice so the quiet monitor cannot spin. */
+  attempts?: number
+}
+
+const HELD_RELEASE_ATTEMPTS = 2
+
+/** Reminders and import notices deferred for a real share, Always, or text Focus. Not the toast channel. */
+let heldNotices: HeldNotice[] = []
+
+function presentQuietNotice(notice: HeldNotice): void {
+  const buttons = darwinNoticeActions(notice.actions)
+  const notification = new Notification({
+    title: notice.title,
+    body: notice.body,
+    ...(buttons ? { actions: buttons } : {})
+  })
+  if (notice.onClick) notification.on('click', notice.onClick)
+  if (notice.onAction) notification.on('action', (_event, index) => notice.onAction?.(index))
+  notification.show()
+}
+
+function rememberHeld(notice: HeldNotice, attempts: number): void {
+  if (attempts >= HELD_RELEASE_ATTEMPTS) return
+  heldNotices.push({
+    title: notice.title,
+    body: notice.body,
+    ...(attempts > 0 ? { attempts } : {}),
+    ...(notice.onClick ? { onClick: notice.onClick } : {}),
+    ...(notice.actions ? { actions: notice.actions } : {}),
+    ...(notice.onAction ? { onAction: notice.onAction } : {})
+  })
+}
+
+function flushHeldNotices(input: QuietPolicyInput): void {
+  if (timeCriticalNoticeAction(input) === 'defer' || heldNotices.length === 0) return
+  if (!Notification.isSupported()) return
+  const batch = heldNotices
+  heldNotices = []
+  for (const notice of batch) {
+    try {
+      presentQuietNotice(notice)
+    } catch {
+      rememberHeld(notice, (notice.attempts ?? 0) + 1)
+    }
+  }
+}
+
+function isTimeCriticalNotice(options: { ownerNotice?: boolean; onClick?: () => void }): boolean {
+  if (options.ownerNotice === true) return true
+  if (options.ownerNotice === false) return false
+  return typeof options.onClick === 'function'
+}
+
+function offerTimeCriticalNotice(options: HeldNotice): QuietAction {
+  const input = currentQuietInput()
+  if (quietOutputGate) quietOutputGate.refresh(input)
+  else flushHeldNotices(input)
+  if (timeCriticalNoticeAction(input) !== 'defer') {
+    if (!Notification.isSupported()) return 'drop'
+    try {
+      presentQuietNotice(options)
+    } catch (error) {
+      rememberHeld(options, 1)
+      throw error
+    }
+    return 'allow'
+  }
+  rememberHeld(options, 0)
+  return 'defer'
+}
+
+function policyKey(policy: QuietPolicy): string {
+  return QUIET_OUTPUT_CHANNELS.map((channel) => policy[channel]).join('\n')
+}
 
 function currentQuietInput(): QuietPolicyInput {
   return (
@@ -92,19 +179,31 @@ export function quietActionForAsk(channel: QuietOutputChannel): QuietAction {
 }
 
 export function configureQuietOutput(deps: QuietOutputDependencies): void {
+  // Production configures once, before any notice. A later configure starts clear.
+  heldNotices = []
   quietInputReader = () => ({
     quietMode: deps.getQuietMode?.() ?? 'calls-and-screen-sharing',
     inCall: deps.isInCall?.() ?? false,
     screenShare: deps.readScreenShare?.() ?? readScreenShareSignal(),
     focus: deps.readFocus?.() ?? readOsFocusSignal()
   })
-  quietOutputGate = createQuietOutputGate({
+  const gate = createQuietOutputGate({
     now: deps.now ?? Date.now,
     onReleased: (batch) => {
       noteQuietSignals(quietCardSignals(currentQuietInput()))
       deps.onQuietReleased?.(batch)
     }
   })
+  quietOutputGate = {
+    offer(channel, input, directRequest, deliver) {
+      flushHeldNotices(input)
+      return gate.offer(channel, input, directRequest, deliver)
+    },
+    refresh(input) {
+      flushHeldNotices(input)
+      gate.refresh(input)
+    }
+  }
   stopMonitor?.()
   stopMonitor = null
   stopSessionEnd?.()
@@ -114,13 +213,48 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
     deps.onQuietReleased?.({ channels: ['proactiveSuggestion', 'autoAnswerCard'], startedAtMs: at, releasedAtMs: at })
   })
   if (deps.isInCall || deps.readScreenShare || deps.readFocus) {
-    stopMonitor = startQuietMonitor(() => quietOutputGate?.refresh(currentQuietInput()), deps.monitorIntervalMs ?? 500)
+    let lastKey: string | null = null
+    try {
+      lastKey = policyKey(evaluateQuietPolicy(quietInputReader()))
+    } catch {
+      lastKey = null
+    }
+    stopMonitor = startQuietMonitor(() => {
+      let input: QuietPolicyInput
+      try {
+        input = currentQuietInput()
+      } catch {
+        return
+      }
+      try {
+        quietOutputGate?.refresh(input)
+      } catch {
+        /* a failed release must not hide the policy change */
+      }
+      let policy: QuietPolicy
+      try {
+        policy = evaluateQuietPolicy(input)
+      } catch {
+        return
+      }
+      const key = policyKey(policy)
+      if (key === lastKey) return
+      try {
+        deps.onQuietPolicyChanged?.(policy)
+      } catch {
+        // A failed push leaves lastKey unchanged so the next tick retries the same policy.
+        return
+      }
+      lastKey = key
+    }, deps.monitorIntervalMs ?? 500)
   }
 }
 
 /**
- * The one place a native notification is created. Unsolicited ones go through the quiet output gate; a
+ * The one place a native notification is created. Unsolicited ambient toasts go through the quiet output gate; a
  * `directRequest` (the owner just asked for it, for example connecting an account) is never suppressed.
+ * Meeting reminders reach this with a click target and no new flag. That click, or `ownerNotice`, uses the coach
+ * hold and keeps the title, body and click so a real deferral can be shown once on release.
  */
 export function showQuietNotification(options: {
   title: string
@@ -128,19 +262,25 @@ export function showQuietNotification(options: {
   directRequest?: boolean
   /** Updater and other system notices are never held by quiet mode. */
   systemNotice?: boolean
+  /** Import completion sets this. A click target selects the same rule when the flag is omitted. */
+  ownerNotice?: boolean
   onClick?: () => void
+  /** Buttons on the notification (macOS only); `onAction` receives the index of the one pressed. */
+  actions?: { text: string }[]
+  onAction?: (index: number) => void
 }): QuietAction {
-  if (!Notification.isSupported()) return 'drop'
-  const deliver = (): void => {
-    const notification = new Notification({ title: options.title, body: options.body })
-    if (options.onClick) notification.on('click', options.onClick)
-    notification.show()
-  }
   if (options.systemNotice === true) {
-    deliver()
+    if (!Notification.isSupported()) return 'drop'
+    presentQuietNotice(options)
     return 'allow'
   }
-  return submitQuietOutput('toast', options.directRequest === true, deliver)
+  if (options.directRequest === true) {
+    if (!Notification.isSupported()) return 'drop'
+    return submitQuietOutput('toast', true, () => presentQuietNotice(options))
+  }
+  if (isTimeCriticalNotice(options)) return offerTimeCriticalNotice(options)
+  if (!Notification.isSupported()) return 'drop'
+  return submitQuietOutput('toast', false, () => presentQuietNotice(options))
 }
 
 /** The completion notice for a finished audio import. */
@@ -148,5 +288,5 @@ export function notifyImportComplete(job: { title: string; recapError?: string }
   const body = job.recapError
     ? `${job.title} transcript is ready. Summary needs a retry.`
     : `${job.title} transcript and summary are ready.`
-  return showQuietNotification({ title: 'Import complete', body, onClick })
+  return showQuietNotification({ title: 'Import complete', body, onClick, ownerNotice: true })
 }

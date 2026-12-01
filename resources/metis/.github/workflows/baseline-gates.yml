@@ -5,7 +5,7 @@ name: M2-0263 baseline gates
 # runner image, exit code and pass/fail/skip counts per gate, plus each failing test with its owning
 # ticket. Tests run here, in CI only. The tool comes from the branch this run is dispatched on; each
 # measured ref is checked out separately, because the baseline commit predates the tool and the
-# M2-0190 isolation wrappers (scripts/hermetic/), which the tool applies to license-server and swift test.
+# M2-0190 isolation wrappers (scripts/hermetic/), which the tool applies when those trees exist at the ref.
 # A gate absent at a ref is recorded NOT_PRESENT rather than dropped.
 on:
   workflow_dispatch:

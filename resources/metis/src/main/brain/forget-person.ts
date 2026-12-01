@@ -16,10 +16,11 @@ import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { readAliasMap, resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
-import { addSuppressedForms } from './forget-suppress'
+import { addSuppressedForms, SuppressionListUnreadableError } from './forget-suppress'
 import { makeMatcher, scrubDeep, scrubExtractionOf, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
+import { forgetPersonFromAgendaMemory } from './agenda-memory'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
   publishEntity,
@@ -182,7 +183,18 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   for (const mt of person.meetings) files.add(mt.file)
 
   // 1. Suppress first, so a concurrent ingest cannot resurrect while the rest runs.
-  await addSuppressedForms(s, forms)
+  try {
+    await addSuppressedForms(s, forms)
+  } catch (error) {
+    if (!(error instanceof SuppressionListUnreadableError)) throw error
+    // Nothing has been written yet. The receipt names no one: only the short id hash.
+    auditLog('brain.person_forgotten', {
+      idHash: personIdHash(id),
+      complete: false,
+      refused: 'suppression_list_unreadable'
+    })
+    return { ok: false, error: 'Try again shortly.' }
+  }
 
   // 2. Stored meeting extractions.
   for (const fileSlug of listMeetingExtractions(s)) {
@@ -252,6 +264,12 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
   } catch (error) {
     mainLog.warn(`[brain] deal decisions could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    await forgetPersonFromAgendaMemory(s, forms)
+  } catch (error) {
+    mainLog.warn(`[brain] agenda memory could not be scrubbed after an erasure: ${String(error)}`)
     complete = false
   }
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)

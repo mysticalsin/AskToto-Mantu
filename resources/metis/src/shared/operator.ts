@@ -20,8 +20,7 @@ export interface StreamCacheUsage {
   cacheTtl?: CacheTtl
 }
 
-/** No Operator ships with Métis (feature 002, Mantu-owned endpoints only). An install reports to an Operator only
- *  when Settings, `METIS_OPERATOR_URL` or managed policy names one; with none, every Operator call is skipped. */
+/** No Operator host is compiled in. Settings, METIS_OPERATOR_URL, or managed `operatorUrl` set one. */
 export const DEFAULT_OPERATOR_URL = ''
 
 export const CF_CONNECT_PATH = '/cloudflare/connect'
@@ -51,11 +50,11 @@ export function resolveOperatorCredential(
 ): string {
   const saved = settings.operatorLicenseToken?.trim() || settings.operatorIngestSecret?.trim()
   if (saved) return saved
-  // An environment credential belongs only to its configured (or shipped default) endpoint.
+  const base = resolveOperatorBaseUrl(settings, env)
+  if (!base) return ''
+  // An environment credential belongs only to that same configured endpoint.
   // A renderer-controlled URL override must never redirect that credential to another service.
-  return resolveOperatorBaseUrl(settings, env) === resolveOperatorBaseUrl({}, env)
-    ? env.METIS_OPERATOR_INGEST_SECRET?.trim() || ''
-    : ''
+  return base === resolveOperatorBaseUrl({}, env) ? env.METIS_OPERATOR_INGEST_SECRET?.trim() || '' : ''
 }
 
 /** Tier a zero-config auto-enrolled seat receives from the Worker: usage and health reporting only. It carries
@@ -114,32 +113,44 @@ export function operatorManagedSeat(
   return true
 }
 
-/** HTTPS Operator `/cloudflare/connect`. Null if the base is not https. */
+/**
+ * True only when METIS_OPERATOR_URL is exactly '' and Settings has no address.
+ * An omitted env key is not this case. No host is compiled in, so an unset address still resolves to ''.
+ */
+export function operatorAddressCleared(
+  settings: { operatorUrl?: string } | null | undefined = {},
+  env: Record<string, string | undefined> = nodeEnv()
+): boolean {
+  return !settings?.operatorUrl?.trim() && env.METIS_OPERATOR_URL === ''
+}
+
+/** HTTPS Operator `/cloudflare/connect`. Null when no https base resolves. */
 export function cloudflareConnectHref(
   settings: { operatorUrl?: string } | null | undefined = {},
   env: Record<string, string | undefined> = nodeEnv()
 ): string | null {
-  const raw = (settings?.operatorUrl || env.METIS_OPERATOR_URL || DEFAULT_OPERATOR_URL).trim()
-  if (!/^https:\/\//i.test(raw)) return null
-  return `${raw.replace(/\/$/, '')}${CF_CONNECT_PATH}`
+  const base = resolveOperatorBaseUrl(settings, env)
+  return base ? `${base}${CF_CONNECT_PATH}` : null
 }
 
 /**
  * HTTPS Operator base for heartbeat / ingest / skills / Open Operator.
- * Settings → METIS_OPERATOR_URL → DEFAULT_OPERATOR_URL (empty: no Operator ships). Whitespace-only values are empty.
- * Empty everywhere resolves to '' and every Operator feature stays off. Non-https overrides stay empty.
+ * Settings, then METIS_OPERATOR_URL, then DEFAULT_OPERATOR_URL. Whitespace-only values are empty.
+ * Nothing is compiled in, so an unset address resolves to '' until settings, env, or managed config sets https.
+ * Non-https overrides stay empty. An explicitly cleared address (see operatorAddressCleared) resolves to ''.
  */
 export function resolveOperatorBaseUrl(
   settings: { operatorUrl?: string } | null | undefined = {},
   env: Record<string, string | undefined> = nodeEnv()
 ): string {
+  if (operatorAddressCleared(settings, env)) return ''
   const fromSettings = settings?.operatorUrl?.trim() ?? ''
   const fromEnv = env.METIS_OPERATOR_URL?.trim() ?? ''
   const raw = (fromSettings || fromEnv || DEFAULT_OPERATOR_URL).replace(/\/$/, '')
   return /^https:\/\//i.test(raw) ? raw : ''
 }
 
-/** True when a usable HTTPS Operator base resolves (Settings, env, or shipped DEFAULT). */
+/** True when a usable HTTPS Operator base resolves from Settings, env, or a non-empty default. */
 export function operatorUrlConfigured(
   settings: { operatorUrl?: string } | null | undefined,
   env: Record<string, string | undefined> = nodeEnv()
@@ -147,7 +158,7 @@ export function operatorUrlConfigured(
   return Boolean(resolveOperatorBaseUrl(settings, env))
 }
 
-/** Explicit Settings/env URL only — not the shipped DEFAULT. Retained for settings compatibility. */
+/** Explicit Settings or env URL only. An empty default does not count. */
 export function operatorUrlExplicit(
   settings: { operatorUrl?: string } | null | undefined,
   env: Record<string, string | undefined> = nodeEnv()

@@ -291,6 +291,19 @@
     opacity: 0.82;
   }
 }
+/* Idle, hidden, or unfocused: decorative compositor loops stop. The transparent overlay
+   composites in the GPU process as well as the renderer, so a paused animation drops both. */
+html.metis-decor-paused .aw-hidden-rainbow::before,
+html.metis-decor-paused .onboard-hero-poster,
+html.metis-decor-paused .onboard-hero-video video {
+  animation-play-state: paused;
+}
+/* After onboarding completes, leftover tour motion stays off even while the person is typing. */
+html.metis-onboarding-settled .onboard-hero-poster,
+html.metis-onboarding-settled .onboard-hero-video video,
+html.metis-onboarding-settled .onboard-kinetic-grid {
+  animation: none !important;
+}
 @media (prefers-reduced-motion: reduce) {
   .aw-hidden-rainbow::before {
     animation: none;
@@ -343,4 +356,15 @@
   .demo-cursor {
     display: none;
   }
+}
+
+/* The onboarding demo's bar is a recording of the real one, not a live control: its input shows no caret, keeps the
+   default cursor and reads dimmer than a field you can type in. The preview is also inert, so it cannot take focus. */
+.demo-preview input {
+  caret-color: transparent;
+  cursor: default;
+  user-select: none;
+}
+.demo-preview input::placeholder {
+  opacity: 0.6;
 }
