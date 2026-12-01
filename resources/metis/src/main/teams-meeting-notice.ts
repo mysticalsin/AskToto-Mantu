@@ -13,6 +13,7 @@ import {
 import { getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
+import { tryTeamsPresenceJoin } from './teams-meeting-presence'
 
 export { TEAMS_NOTICE_TEXT }
 
@@ -310,9 +311,9 @@ async function threadFromJoin(
   deps: TeamsNoticeDeps,
   joinUrl: string,
   signal: AbortSignal
-): Promise<'no-chat' | { threadId: string }> {
+): Promise<'no-chat' | { threadId: string; joinWebUrl: string }> {
   const fromLink = threadIdFromJoinUrl(joinUrl)
-  if (fromLink) return { threadId: fromLink }
+  if (fromLink) return { threadId: fromLink, joinWebUrl: joinUrl }
   // Newer short links (teams.microsoft.com/meet/…) do not carry the thread id: ask Graph for the meeting's chat.
   const token = await deps.getToken(ONLINE_MEETING_SCOPES)
   if (!token) return 'no-chat'
@@ -324,14 +325,14 @@ async function threadFromJoin(
   if (!meetingRes.ok) return 'no-chat'
   const meetings = (await meetingRes.json()) as { value?: Array<{ chatInfo?: { threadId?: string } }> }
   const threadId = meetings.value?.[0]?.chatInfo?.threadId
-  return typeof threadId === 'string' && threadId ? { threadId } : 'no-chat'
+  return typeof threadId === 'string' && threadId ? { threadId, joinWebUrl: joinUrl } : 'no-chat'
 }
 
 async function findThreadId(
   deps: TeamsNoticeDeps,
   token: string,
   signal: AbortSignal
-): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string }> {
+): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
   const now = deps.now()
   // Wide enough for a long meeting that began hours ago, small enough to stay inside one page of results.
   const start = new Date(now - 8 * 60 * 60_000).toISOString()
@@ -374,7 +375,7 @@ function knownRows(deps: TeamsNoticeDeps): readonly CalendarEventLite[] | null |
 async function resolveMeeting(
   deps: TeamsNoticeDeps,
   signal: AbortSignal
-): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string }> {
+): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
   const known = knownRows(deps)
   if (known !== undefined) {
     if (!known) return 'no-teams-meeting'
@@ -429,6 +430,21 @@ export async function tellTeamsMeetingChat(
   enabled: boolean,
   deps: TeamsNoticeDeps = defaultDeps
 ): Promise<TeamsNoticeOutcome> {
+  if (enabled === true && deps === defaultDeps) {
+    const presence = await tryTeamsPresenceJoin(true, async () => {
+      const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
+      const found = await resolveMeeting(deps, signal).catch(() => 'no-teams-meeting' as const)
+      return typeof found === 'string' ? null : { threadId: found.threadId, joinWebUrl: found.joinWebUrl }
+    })
+    if (
+      presence.status === 'joined' ||
+      presence.status === 'already-joined' ||
+      presence.status === 'cancelled' ||
+      presence.status === 'pending-leave-blocked'
+    ) {
+      return 'posted'
+    }
+  }
   const outcome = await tell(enabled, deps)
   if (outcome !== 'off') deps.log(`[teams-notice] ${outcome}`)
   if (outcome !== 'off' && outcome !== 'no-teams-meeting') {

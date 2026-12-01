@@ -16,6 +16,8 @@ export type BrainStructureRequest =
   | { op: 'restore' }
   | { op: 'share-preview'; path: string }
   | { op: 'share'; path: string }
+  | { op: 'company-status' }
+  | { op: 'bind-server'; id: string }
 
 /** Settings and IPC view of the personal brain layout. No meeting text. */
 export interface BrainStructureView {

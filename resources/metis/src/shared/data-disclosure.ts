@@ -475,6 +475,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/teams-meeting-notice']
   },
   {
+    id: 'teams-presence-active',
+    kind: 'app-component',
+    title: 'Teams presence active session',
+    reads:
+      'The thread id and request id of an active Teams presence join so Métis can leave cleanly after a stop or crash.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed as soon as the leave request is confirmed.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-presence-active.json'],
+    evidence: ['src/main/teams-meeting-presence']
+  },
+  {
     id: 'cli-login-memory',
     kind: 'app-component',
     title: 'CLI login memory',

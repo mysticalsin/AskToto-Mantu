@@ -11,6 +11,7 @@ import {
 } from '@shared/brain-structure'
 import type { Settings } from '@shared/ipc'
 import { installedCompanyBrain, previewCompanyShare, shareToCompanyBrain } from '../brain/foundation/company'
+import { installedCompanyBrainLink } from '../brain/foundation/company-link'
 import { readText } from '../brain/foundation/io'
 import { FOLDER_TYPE } from '../brain/foundation/legacy-map'
 import { foundationStatus, startReorganize, startRestore } from '../brain/foundation/maintain'
@@ -49,16 +50,28 @@ function badPath(value: string): boolean {
   return value.includes('..') || value.includes('\\') || value.startsWith('/') || /^[A-Za-z]:/.test(value)
 }
 
-function readRequest(raw: unknown): { op: string; path?: string } | null {
+function readRequest(raw: unknown): { op: string; path?: string; id?: string } | null {
   if (!raw || typeof raw !== 'object') return null
   const rec = raw as Record<string, unknown>
   const op = rec.op
-  if (op !== 'status' && op !== 'reorganize' && op !== 'restore' && op !== 'share' && op !== 'share-preview') {
+  if (
+    op !== 'status' &&
+    op !== 'reorganize' &&
+    op !== 'restore' &&
+    op !== 'share' &&
+    op !== 'share-preview' &&
+    op !== 'company-status' &&
+    op !== 'bind-server'
+  ) {
     return null
   }
   if (op === 'share' || op === 'share-preview') {
     if (typeof rec.path !== 'string' || rec.path.length === 0 || badPath(rec.path)) return null
     return { op, path: rec.path }
+  }
+  if (op === 'bind-server') {
+    if (typeof rec.id !== 'string' || rec.id.length === 0) return null
+    return { op, id: rec.id }
   }
   return { op }
 }
@@ -107,22 +120,49 @@ export function registerBrainStructureIpc(deps: BrainStructureIpcDeps): void {
     if (request.op === 'status') return foundationStatus(deps.settings())
     if (request.op === 'reorganize') return settleOp('reorganize', () => startReorganize(deps.settings()))
     if (request.op === 'restore') return settleOp('restore', () => startRestore(deps.settings()))
+    if (request.op === 'company-status') {
+      const link = installedCompanyBrainLink()
+      if (!link) return { ok: true, line: 'Off', items: [], progress: '' }
+      const st = await link.status()
+      return { ok: true, line: st.line, items: [], progress: '' }
+    }
+    if (request.op === 'bind-server') {
+      const link = installedCompanyBrainLink()
+      if (!link || !request.id) return { ...EMPTY, error: 'unavailable', line: 'Company knowledge is unavailable.' }
+      const bound = await link.bindServer(request.id)
+      return bound.ok
+        ? { ok: true, line: bound.line, items: [], progress: '' }
+        : { ok: false, error: 'refused', line: bound.line, items: [], progress: '' }
+    }
     if (!request.path) return { ...EMPTY, error: 'invalid' }
     const root = foundationRoot(deps.settings())
     if (!root) return { ...EMPTY, error: 'unavailable' }
     const page = await diskPage(root, request.path)
     if (!page) return { ...EMPTY, error: 'invalid' }
+    const link = installedCompanyBrainLink()
     if (request.op === 'share-preview') {
+      if (link) {
+        const preview = await link.sharePreview(page)
+        return preview.ok
+          ? { ok: true, line: preview.line, items: [], progress: '' }
+          : { ok: false, error: preview.error, line: preview.line, items: [], progress: '' }
+      }
       const preview = previewCompanyShare(page)
       return preview.ok
         ? { ok: true, line: preview.preview, items: [], progress: '' }
-        : { ok: false, error: preview.error, line: '', items: [], progress: '' }
+        : { ok: false, error: preview.error, line: 'Refused.', items: [], progress: '' }
+    }
+    if (link) {
+      const shared = await link.share(page, event.sender?.id)
+      return shared.ok
+        ? { ok: true, line: shared.line, items: [], progress: '' }
+        : { ok: false, error: 'refused', line: shared.line, items: [], progress: '' }
     }
     const brain = installedCompanyBrain()
-    if (!brain) return { ...EMPTY, error: 'unavailable' }
+    if (!brain) return { ...EMPTY, error: 'unavailable', line: 'Company knowledge is unavailable.' }
     const shared = await shareToCompanyBrain(brain, page)
     return shared.ok
-      ? { ok: true, line: '', items: [], progress: '' }
-      : { ok: false, error: 'refused', line: '', items: [], progress: '' }
+      ? { ok: true, line: 'Shared.', items: [], progress: '' }
+      : { ok: false, error: 'refused', line: 'Could not share.', items: [], progress: '' }
   })
 }

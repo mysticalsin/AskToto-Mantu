@@ -21,6 +21,7 @@ import { catalogEntries, createCatalogDraft } from './catalog'
 import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
 import { createResearchSource } from './research-source'
+import { activateCompanyBrainLink, createCompanyBrainLink } from '../../brain/foundation/company-link'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
 import { createRegisteredStdioSpawn } from './stdio-registered-spawn'
@@ -132,16 +133,36 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     registry,
     catalog: { list: () => catalogEntries(policy()), draft: draftFromCatalog }
   })
-  deps.ownerSession.onRevoked((ref, reason) => {
-    if (reason !== 'sign-out' && reason !== 'auth-changed') return
-    void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
-  })
-  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
-  // `m365.enabled` is still parsed so a managed file stays valid. Nothing in this process opens a connect card from it.
-  const research = createResearchSource({
+  const companyBrain = createCompanyBrainLink({
     enabled: () => scope() !== null,
     registry,
     service
   })
-  return { registry, service, research, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  activateCompanyBrainLink(companyBrain)
+  deps.ownerSession.onRevoked((ref, reason) => {
+    if (reason !== 'sign-out' && reason !== 'auth-changed') return
+    companyBrain.reset()
+    void service.onRevoked({ ownerKey: ref.ownerKey, tenantKey: ref.tenantKey })
+  })
+  // CAP-30: the Ask research source. Only owner-opted, read-class, single-query tools are ever called (research-source).
+  // `m365.enabled` is still parsed so a managed file stays valid. Nothing in this process opens a connect card from it.
+  const baseResearch = createResearchSource({
+    enabled: () => scope() !== null,
+    registry,
+    service
+  })
+  const research = {
+    gather: async (prompt: string, signal?: AbortSignal) => {
+      const [base, company] = await Promise.all([
+        baseResearch.gather(prompt, signal),
+        companyBrain.askBlock(prompt, { signal }).catch(() => null)
+      ])
+      if (!company || signal?.aborted) return base
+      return {
+        blocks: [...base.blocks, company.block],
+        sources: [...base.sources, company.source]
+      }
+    }
+  }
+  return { registry, service, research, companyBrain, m365Allowed: (): boolean => m365PolicyAllows(policy) }
 }

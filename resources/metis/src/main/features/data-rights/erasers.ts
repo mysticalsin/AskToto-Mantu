@@ -318,6 +318,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'upgrade-receipts': pathEraser(entry('upgrade-receipts'), host),
     'export-receipts': pathEraser(entry('export-receipts'), host),
     'teams-notice-told': pathEraser(entry('teams-notice-told'), host),
+    'teams-presence-active': pathEraser(entry('teams-presence-active'), host),
     'main-log': {
       async erase() {
         await host.clearMainLog()

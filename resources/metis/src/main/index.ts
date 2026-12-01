@@ -630,6 +630,7 @@ import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
 import { tellTeamsMeetingChat } from './teams-meeting-notice'
+import { teamsMeetingPresence } from './teams-meeting-presence'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
@@ -1607,6 +1608,7 @@ const inputSessionLifecycleController = new InputSessionLifecycleController({
   releaseSpeakerEmbedding
 })
 function hardStopInputSession(reason: import('@shared/input-session').InputSessionStopReason): void {
+  void teamsMeetingPresence.onStop()
   inputSessionLifecycleController.hardStopInputSession(reason)
 }
 
@@ -6919,6 +6921,7 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignOut, async (e) => {
     assertMainWindow(e)
+    await teamsMeetingPresence.finishExit()
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
@@ -8816,6 +8819,7 @@ function registerIpc(): void {
     },
     noteListeningStopped: () => {
       noteMeetingListening(false)
+      void teamsMeetingPresence.onStop()
     },
     onMeetingStart: () => {
       if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
@@ -9631,6 +9635,7 @@ function runDeferredBrainBootIfNeeded(): void {
   )
   void catchUpIntelligenceIndexIfNeeded().catch((e) => mainLog.error('[intelligence-index] launch catch-up failed:', e))
   void runConsolidationIfDue().catch((e) => mainLog.warn('[brain] demoted consolidation check failed:', e))
+  void teamsMeetingPresence.recoverCrashedSessionOnBoot().catch(() => undefined)
 }
 const quitLifecycle = installAppQuitLifecycle(app, {
   speechPackDesktop: () => speechPackDesktop,

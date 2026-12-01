@@ -13,6 +13,7 @@ export interface RecallSearchResult {
   hits: RecallHit[]
   total: number
   authRequired?: boolean
+  companyLine?: string
 }
 
 /** The note under capped search results, or null when every match is shown. */

@@ -66,6 +66,7 @@ export type DataStoreId =
   | 'operator-records'
   | 'cloud-sync-copies'
   | 'teams-notice-told'
+  | 'teams-presence-active'
 
 export type DataClass =
   | 'meeting-content'
@@ -718,7 +719,10 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({ id: 'teams-notice-told', label: 'Teams notice dedupe', dataClass: 'cache', location: 'user-data',
     encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams notice post'],
-    names: ['teams-notice-told.json'], owner: 'teams-meeting-notice.ts', paths: ['teams-notice-told.json'] })
+    names: ['teams-notice-told.json'], owner: 'teams-meeting-notice.ts', paths: ['teams-notice-told.json'] }),
+  row({ id: 'teams-presence-active', label: 'Teams presence session', dataClass: 'cache', location: 'user-data',
+    encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams presence join'],
+    names: ['teams-presence-active.json'], owner: 'teams-meeting-presence.ts', paths: ['teams-presence-active.json'] })
 ]
 
 export const DATA_STORE_IDS: readonly DataStoreId[] = DATA_STORES.map((entry) => entry.id)

@@ -224,6 +224,18 @@ export function CalendarTab({
           disabled={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
         />
+        <ToggleRow
+          label="Join the call as Métis"
+          desc="Join Teams meetings quietly through your org presence service and leave automatically when recording stops."
+          on={settings.teamsPresenceJoin !== false}
+          onChange={(v) => void patch({ teamsPresenceJoin: v })}
+          disabled={
+            settings.teamsChatNotice !== true ||
+            !(settings.teamsPresenceUrl ?? '').trim() ||
+            settings.managedKeys.includes('teamsPresenceJoin')
+          }
+          icon={Video}
+        />
       </Section>
 
       {/* Microsoft / Outlook */}

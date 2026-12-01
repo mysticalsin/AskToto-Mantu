@@ -29,6 +29,7 @@ import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
 import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
 import { showOnDisplaySchema } from './display-target-schema'
+import { TEAMS_PRESENCE_DEFAULTS, TEAMS_PRESENCE_SETTINGS_SHAPE } from './teams-presence-contract'
 export type {
   InputSessionContext,
   InputSessionFailureReason,
@@ -1055,6 +1056,7 @@ export const BaseSettingsSchema = z.object({
   meetingAutoRecord: z.boolean().default(false),
   teamsChatNotice: z.boolean().default(true), // on unless the user turns it off
   teamsChatNoticeSetByUser: z.boolean().default(false), // stored choice marker; the Settings toggle sets it with teamsChatNotice
+  ...TEAMS_PRESENCE_SETTINGS_SHAPE,
   keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
   // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
@@ -1560,6 +1562,7 @@ export const DEFAULT_SETTINGS: Settings = {
   meetingAutoRecord: false,
   teamsChatNotice: true,
   teamsChatNoticeSetByUser: false,
+  ...TEAMS_PRESENCE_DEFAULTS,
   keepOnTop: false,
   temperature: 0.4,
   contentProtection: CONTENT_PROTECTION_DEFAULT,
