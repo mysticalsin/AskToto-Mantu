@@ -32,9 +32,10 @@ describe('playClick tactile tap', () => {
     expect(click).toMatch(/if \(!soundsOn\) return/)
   })
 
-  it('stays silent when the master gate is off and wires the bundled button click asset', () => {
+  it('stays silent when the master gate is off and wires the bundled click and voice-to-text assets', () => {
     const src = readFileSync(join(__dirname, 'sound.ts'), 'utf8')
-    expect(src).toContain('../assets/button-click.mp3')
+    expect(src).toContain('../assets/button-click.mp3?inline')
+    expect(src).toContain('../assets/voice-to-text.mp3?inline')
     setSoundsEnabled(false)
     expect(() => playClick()).not.toThrow()
     setSoundsEnabled(true)

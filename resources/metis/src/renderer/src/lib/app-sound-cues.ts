@@ -36,12 +36,15 @@ export function useAppSoundCues(
     setSoundsEnabled(uiSounds ?? true)
   }, [uiSounds])
 
-  // Soft click feedback on any button press — one global listener; playClick() self-gates on the master
-  // setting, so turning "Interface sounds" off silences it everywhere.
+  // Soft click feedback on any button press — one global listener; playClick()/playCue() self-gate on the
+  // master "Interface sounds" switch, so turning it off silences clicks and Speak to Text audio everywhere.
   useEffect(() => {
     const onClick = (e: MouseEvent): void => {
       const el = e.target as HTMLElement | null
-      if (el && el.closest('button')) playClick()
+      const btn = el?.closest('button')
+      if (!btn) return
+      if (btn.hasAttribute('data-bar-speak-to-write')) playCue('listen')
+      else playClick()
     }
     window.addEventListener('click', onClick)
     return () => window.removeEventListener('click', onClick)

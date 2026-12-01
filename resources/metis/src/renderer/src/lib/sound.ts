@@ -1,7 +1,8 @@
-import buttonClickAssetUrl from '../assets/button-click.mp3'
+import buttonClickAssetUrl from '../assets/button-click.mp3?inline'
+import voiceToTextAssetUrl from '../assets/voice-to-text.mp3?inline'
 
 /**
- * Subtle UI sound cues (bundled tactile button click + WebAudio cues).
+ * Subtle UI sound cues (bundled tactile button click + voice-to-text murmur + WebAudio cues).
  * Each cue spins up a short-lived AudioContext and closes it right after, so nothing stays resident.
  * Call sites gate on the user's `soundCues` setting; `uiSounds` (Interface sounds) gates everything here.
  */
@@ -14,12 +15,15 @@ export function setSoundsEnabled(on: boolean): void {
   soundsOn = on
 }
 
-// One reused AudioContext + pre-decoded AudioBuffer for click feedback. Creating a fresh context per click
-// would quickly hit Chromium's ~6-live-context cap on rapid clicking; a single shared context avoids that.
+// One reused AudioContext + pre-decoded AudioBuffers for click & voice-to-text feedback. Creating a fresh
+// context per click would quickly hit Chromium's ~6-live-context cap on rapid clicking; a single shared context avoids that.
 let clickCtx: AudioContext | null = null
 let clickBuffer: AudioBuffer | null = null
 let clickDecodePromise: Promise<AudioBuffer | null> | null = null
+let voiceBuffer: AudioBuffer | null = null
+let voiceDecodePromise: Promise<AudioBuffer | null> | null = null
 const CLICK_ASSET_GAIN = 0.45
+const VOICE_ASSET_GAIN = 0.55
 
 function decodeDataUrlBytes(url: string): ArrayBuffer | null {
   const match = /^data:[^;,]+;base64,([A-Za-z0-9+/=]+)$/.exec(url)
@@ -30,41 +34,56 @@ function decodeDataUrlBytes(url: string): ArrayBuffer | null {
   return bytes.buffer
 }
 
-function playDecodedClick(ctx: AudioContext, buffer: AudioBuffer): void {
+function playDecodedBuffer(ctx: AudioContext, buffer: AudioBuffer, gainValue: number): void {
   const src = ctx.createBufferSource()
   src.buffer = buffer
   const gain = ctx.createGain()
-  gain.gain.value = CLICK_ASSET_GAIN
+  gain.gain.value = gainValue
   src.connect(gain).connect(ctx.destination)
   src.start(ctx.currentTime)
+}
+
+function decodeAssetOnce(ctx: AudioContext, url: string): Promise<AudioBuffer | null> {
+  if (!url) return Promise.resolve(null)
+  // Decode Vite-inlined data:audio/mpeg;base64 directly without fetch() so strict Electron CSP connect-src is never tripped.
+  const inlineBytes = decodeDataUrlBytes(url)
+  if (inlineBytes) {
+    return ctx.decodeAudioData(inlineBytes.slice(0)).catch(() => null)
+  }
+  if (typeof fetch !== 'function') return Promise.resolve(null)
+  return fetch(url)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((arr) => (arr ? ctx.decodeAudioData(arr.slice(0)) : null))
+    .catch(() => null)
 }
 
 function ensureClickBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
   if (clickBuffer) return Promise.resolve(clickBuffer)
   if (clickDecodePromise) return clickDecodePromise
-  if (!buttonClickAssetUrl) return Promise.resolve(null)
-  // Decode Vite-inlined data:audio/mpeg;base64 directly without fetch() so strict Electron CSP connect-src is never tripped.
-  const inlineBytes = decodeDataUrlBytes(buttonClickAssetUrl)
-  if (inlineBytes) {
-    clickDecodePromise = ctx
-      .decodeAudioData(inlineBytes.slice(0))
-      .then((decoded) => {
-        clickBuffer = decoded
-        return decoded
-      })
-      .catch(() => null)
-    return clickDecodePromise
-  }
-  if (typeof fetch !== 'function') return Promise.resolve(null)
-  clickDecodePromise = fetch(buttonClickAssetUrl)
-    .then((res) => (res.ok ? res.arrayBuffer() : null))
-    .then((arr) => (arr ? ctx.decodeAudioData(arr.slice(0)) : null))
-    .then((decoded) => {
-      if (decoded) clickBuffer = decoded
-      return decoded
-    })
-    .catch(() => null)
+  clickDecodePromise = decodeAssetOnce(ctx, buttonClickAssetUrl).then((decoded) => {
+    if (decoded) clickBuffer = decoded
+    return decoded
+  })
   return clickDecodePromise
+}
+
+function ensureVoiceBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (voiceBuffer) return Promise.resolve(voiceBuffer)
+  if (voiceDecodePromise) return voiceDecodePromise
+  voiceDecodePromise = decodeAssetOnce(ctx, voiceToTextAssetUrl).then((decoded) => {
+    if (decoded) voiceBuffer = decoded
+    return decoded
+  })
+  return voiceDecodePromise
+}
+
+function sharedClickCtx(): AudioContext | null {
+  const AudioCtx =
+    window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!AudioCtx) return null
+  if (!clickCtx) clickCtx = new AudioCtx()
+  if (clickCtx.state === 'suspended') void clickCtx.resume()
+  return clickCtx
 }
 
 /** Tactile tap contract — not an 880Hz sine beep. Body stays under 500Hz. */
@@ -77,21 +96,17 @@ export const CLICK_PEAK = 0.032
 export function playClick(): void {
   if (!soundsOn) return
   try {
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    if (!clickCtx) clickCtx = new AudioCtx()
-    const ctx = clickCtx
-    if (ctx.state === 'suspended') void ctx.resume()
+    const ctx = sharedClickCtx()
+    if (!ctx) return
 
     if (clickBuffer) {
-      playDecodedClick(ctx, clickBuffer)
+      playDecodedBuffer(ctx, clickBuffer, CLICK_ASSET_GAIN)
       return
     }
 
     if (buttonClickAssetUrl) {
       void ensureClickBuffer(ctx).then((decoded) => {
-        if (decoded && soundsOn) playDecodedClick(ctx, decoded)
+        if (decoded && soundsOn) playDecodedBuffer(ctx, decoded, CLICK_ASSET_GAIN)
       })
       return
     }
@@ -145,6 +160,23 @@ export const LISTEN_PEAK = 0.022
 
 export function playCue(kind: Cue): void {
   if (!soundsOn) return
+  if (kind === 'listen' && voiceToTextAssetUrl) {
+    try {
+      const ctx = sharedClickCtx()
+      if (ctx) {
+        if (voiceBuffer) {
+          playDecodedBuffer(ctx, voiceBuffer, VOICE_ASSET_GAIN)
+          return
+        }
+        void ensureVoiceBuffer(ctx).then((decoded) => {
+          if (decoded && soundsOn) playDecodedBuffer(ctx, decoded, VOICE_ASSET_GAIN)
+        })
+        return
+      }
+    } catch {
+      /* fall back to WebAudio listen cue below */
+    }
+  }
   try {
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
