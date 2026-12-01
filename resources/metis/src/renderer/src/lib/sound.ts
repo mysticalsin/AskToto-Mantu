@@ -18,21 +18,53 @@ export function setSoundsEnabled(on: boolean): void {
 // would quickly hit Chromium's ~6-live-context cap on rapid clicking; a single shared context avoids that.
 let clickCtx: AudioContext | null = null
 let clickBuffer: AudioBuffer | null = null
-let clickDecodeStarted = false
+let clickDecodePromise: Promise<AudioBuffer | null> | null = null
 const CLICK_ASSET_GAIN = 0.45
 
-function ensureClickBuffer(ctx: AudioContext): void {
-  if (clickDecodeStarted || !buttonClickAssetUrl || typeof fetch !== 'function') return
-  clickDecodeStarted = true
-  void fetch(buttonClickAssetUrl)
+function decodeDataUrlBytes(url: string): ArrayBuffer | null {
+  const match = /^data:[^;,]+;base64,([A-Za-z0-9+/=]+)$/.exec(url)
+  if (!match || typeof atob !== 'function') return null
+  const bin = atob(match[1])
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes.buffer
+}
+
+function playDecodedClick(ctx: AudioContext, buffer: AudioBuffer): void {
+  const src = ctx.createBufferSource()
+  src.buffer = buffer
+  const gain = ctx.createGain()
+  gain.gain.value = CLICK_ASSET_GAIN
+  src.connect(gain).connect(ctx.destination)
+  src.start(ctx.currentTime)
+}
+
+function ensureClickBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
+  if (clickBuffer) return Promise.resolve(clickBuffer)
+  if (clickDecodePromise) return clickDecodePromise
+  if (!buttonClickAssetUrl) return Promise.resolve(null)
+  // Decode Vite-inlined data:audio/mpeg;base64 directly without fetch() so strict Electron CSP connect-src is never tripped.
+  const inlineBytes = decodeDataUrlBytes(buttonClickAssetUrl)
+  if (inlineBytes) {
+    clickDecodePromise = ctx
+      .decodeAudioData(inlineBytes.slice(0))
+      .then((decoded) => {
+        clickBuffer = decoded
+        return decoded
+      })
+      .catch(() => null)
+    return clickDecodePromise
+  }
+  if (typeof fetch !== 'function') return Promise.resolve(null)
+  clickDecodePromise = fetch(buttonClickAssetUrl)
     .then((res) => (res.ok ? res.arrayBuffer() : null))
     .then((arr) => (arr ? ctx.decodeAudioData(arr.slice(0)) : null))
     .then((decoded) => {
       if (decoded) clickBuffer = decoded
+      return decoded
     })
-    .catch(() => {
-      // Fall back to synthesized tap if decoding fails in a restricted runtime.
-    })
+    .catch(() => null)
+  return clickDecodePromise
 }
 
 /** Tactile tap contract — not an 880Hz sine beep. Body stays under 500Hz. */
@@ -47,33 +79,20 @@ export function playClick(): void {
   try {
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) {
-      if (buttonClickAssetUrl && typeof Audio === 'function') {
-        const el = new Audio(buttonClickAssetUrl)
-        el.volume = CLICK_ASSET_GAIN
-        void el.play().catch(() => {})
-      }
-      return
-    }
+    if (!AudioCtx) return
     if (!clickCtx) clickCtx = new AudioCtx()
     const ctx = clickCtx
     if (ctx.state === 'suspended') void ctx.resume()
-    ensureClickBuffer(ctx)
 
     if (clickBuffer) {
-      const src = ctx.createBufferSource()
-      src.buffer = clickBuffer
-      const gain = ctx.createGain()
-      gain.gain.value = CLICK_ASSET_GAIN
-      src.connect(gain).connect(ctx.destination)
-      src.start(ctx.currentTime)
+      playDecodedClick(ctx, clickBuffer)
       return
     }
 
-    if (buttonClickAssetUrl && typeof Audio === 'function') {
-      const el = new Audio(buttonClickAssetUrl)
-      el.volume = CLICK_ASSET_GAIN
-      void el.play().catch(() => {})
+    if (buttonClickAssetUrl) {
+      void ensureClickBuffer(ctx).then((decoded) => {
+        if (decoded && soundsOn) playDecodedClick(ctx, decoded)
+      })
       return
     }
 
