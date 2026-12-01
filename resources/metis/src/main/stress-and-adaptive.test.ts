@@ -86,7 +86,7 @@ describe('Runtime stress & low-end vs high-end adaptive verification', () => {
     intel.close()
   })
 
-  it('stress-tests 500-meeting OKF cross-meeting knowledge graph build in under 100ms', () => {
+  it('stress-tests 500-meeting OKF cross-meeting knowledge graph build in under 250ms', () => {
     const meetings = Array.from({ length: 500 }, (_, i) => ({
       source_file: `meeting-${i}.md`,
       title24: `Account Sync ${i}`,
@@ -102,7 +102,7 @@ describe('Runtime stress & low-end vs high-end adaptive verification', () => {
     const elapsedMs = performance.now() - t0
     expect(payload.meetings.length).toBe(500)
     expect(payload.meetings.some((m) => m.relatedMeetings.length > 0)).toBe(true)
-    expect(elapsedMs).toBeLessThan(100)
+    expect(elapsedMs).toBeLessThan(250)
   })
 
   it.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')(

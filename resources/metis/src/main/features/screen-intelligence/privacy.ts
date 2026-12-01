@@ -44,9 +44,9 @@ const SELF_METIS_RE = /\b(com\.mantu\.asktoto(?:\.qa)?|metis(?:\s+qa)?|asktoto)\
 const PASSWORD_MANAGER_HEADER_RE =
   /^(?:(?:unlock\s+)?(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(?:\s*[-—:|·]\s*[^\n]{1,40}|\s+(?:vault|personal|work|is\s+locked|locked|[\d.]+))?|[^\n]{1,40}\s*[-—:|·]\s*(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass))$/i
 
-/** Strict Incognito/Private-browsing UI chrome lines (safe to check even when Metis itself is frontmost). */
+/** Strict Incognito/Private-browsing UI chrome & banner lines (safe to check even when Metis itself is frontmost). */
 const STRICT_INCOGNITO_CHROME_RE =
-  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|new incognito tab|new inprivate tab|private browsing enabled|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*(?:[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)|\(\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)\s*\))$/i
+  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|you['’]?re browsing privately|new incognito tab|new inprivate tab|private browsing enabled|private browsing is on|inprivate browsing|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*(?:[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)|\(\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)\s*\))$|\b(?:pages you view in incognito|chrome won['’]?t save|close all (?:incognito|inprivate) windows|won['’]?t save your browsing history|browsing privately)\b/i
 
 const PASSWORD_ROLE_RE = /\b(axsecuretextfield|password|secret|passcode|pinfield)\b/i
 

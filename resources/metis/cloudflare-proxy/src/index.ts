@@ -34,6 +34,8 @@ export interface Env {
    * compared against the bearer token. Example: `["tony:9f2c…","dana:71ab…"]`. See README § Per-user keys.
    */
   METIS_PROXY_KEYS?: string
+  /** Optional dedicated revocable enterprise app key, independent of METIS_PROXY_KEY/METIS_PROXY_KEYS. */
+  METIS_EMBEDDED_KEY?: string
   /**
    * Optional plain var (NOT a secret): pin one AI Gateway instead of the account default. Set it in
    * wrangler.jsonc `vars` when the operator wants this proxy's traffic isolated behind a gateway with
@@ -187,8 +189,43 @@ function checkChatBody(raw: string): BodyCheck {
   return { ok: true, body: changed ? JSON.stringify(obj) : raw }
 }
 
-/** The one route Métis calls. OpenAI-shaped, so an openai-kind client works against it unchanged. */
+/** Allowed Cloudflare System One extraction models served by POST /v1/clairic. */
+export const PROXY_CLAIRIC_MODELS: readonly string[] = ['@cf/cloudflare/clairic', '@cf/cloudflare/clairic-flash']
+
+type ClairicBodyCheck = { ok: true; model: string; body: string } | { ok: false; message: string }
+
+/** Validates a System One `@cf/cloudflare/clairic` extraction payload (text + up to 4 images + fields schema). */
+function checkClairicBody(raw: string): ClairicBodyCheck {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, message: 'Request body must be JSON.' }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, message: 'Request body must be a JSON object.' }
+  }
+  const obj = { ...(parsed as Record<string, unknown>) }
+  const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : '@cf/cloudflare/clairic'
+  if (!PROXY_CLAIRIC_MODELS.includes(model)) {
+    return { ok: false, message: 'Clairic model is not allowed through this proxy.' }
+  }
+  delete obj.model
+  if (!obj.fields || typeof obj.fields !== 'object' || Array.isArray(obj.fields) || Object.keys(obj.fields).length === 0) {
+    return { ok: false, message: 'fields must be a non-empty object.' }
+  }
+  const hasState = typeof obj.state === 'string' && obj.state.trim().length > 0
+  const hasImage = typeof obj.image === 'string' && obj.image.trim().length > 0
+  const hasImages = Array.isArray(obj.images) && obj.images.length > 0 && obj.images.length <= 4 && obj.images.every((i) => typeof i === 'string')
+  if (!hasState && !hasImage && !hasImages) {
+    return { ok: false, message: 'Request must provide state, image, or images (max 4).' }
+  }
+  return { ok: true, model, body: JSON.stringify(obj) }
+}
+
+/** Routes Métis calls: OpenAI-shaped chat + Cloudflare System One Clairic extraction. */
 const CHAT_ROUTE = '/v1/chat/completions'
+const CLAIRIC_ROUTE = '/v1/clairic'
 const HEALTH_ROUTE = '/health'
 
 const encoder = new TextEncoder()
@@ -332,6 +369,7 @@ function parseProxyKeys(raw: string): string[] | null {
 function configuredKeys(env: Env): string[] | null {
   const keys: string[] = []
   if (env.METIS_PROXY_KEY) keys.push(env.METIS_PROXY_KEY)
+  if (env.METIS_EMBEDDED_KEY) keys.push(env.METIS_EMBEDDED_KEY)
   if (env.METIS_PROXY_KEYS) {
     const parsed = parseProxyKeys(env.METIS_PROXY_KEYS)
     if (parsed === null) return null
@@ -541,10 +579,10 @@ export default {
       })
     }
 
-    if (pathname !== CHAT_ROUTE) {
-      return errorResponse(404, 'Not found. This proxy serves POST /v1/chat/completions and GET /health.')
+    if (pathname !== CHAT_ROUTE && pathname !== CLAIRIC_ROUTE) {
+      return errorResponse(404, 'Not found. This proxy serves POST /v1/chat/completions, POST /v1/clairic and GET /health.')
     }
-    if (request.method !== 'POST') return errorResponse(405, 'Use POST for /v1/chat/completions.')
+    if (request.method !== 'POST') return errorResponse(405, `Use POST for ${pathname}.`)
 
     // Checked before the key compare so a half-deployed Worker says so plainly instead of rejecting
     // every correct key as invalid — and, more importantly, so an unset key set can never be matched by
@@ -599,9 +637,26 @@ export default {
         : configErrorResponse(503, 'The RATE_LIMITER Durable Object binding is missing. The operator must deploy it.')
     }
 
-    const upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-      env.CF_ACCOUNT_ID
-    )}/ai/v1/chat/completions`
+    const body = await readCappedBody(request)
+    if (body === null) return errorResponse(413, 'Request is too large.')
+
+    let upstreamUrl: string
+    let upstreamBody: string
+    if (pathname === CLAIRIC_ROUTE) {
+      const checked = checkClairicBody(body)
+      if (!checked.ok) return errorResponse(400, checked.message)
+      upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+        env.CF_ACCOUNT_ID
+      )}/ai/run/${checked.model}`
+      upstreamBody = checked.body
+    } else {
+      const checked = checkChatBody(body)
+      if (!checked.ok) return errorResponse(400, checked.message)
+      upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+        env.CF_ACCOUNT_ID
+      )}/ai/v1/chat/completions`
+      upstreamBody = checked.body
+    }
 
     // Built fresh rather than copied from the incoming request: the caller's Authorization header must
     // not travel upstream, and nothing the caller sends can be smuggled into the account's request.
@@ -615,17 +670,12 @@ export default {
     const gatewayId = env.CF_AI_GATEWAY_ID?.trim()
     if (gatewayId) upstreamHeaders.set('cf-aig-gateway-id', gatewayId)
 
-    const body = await readCappedBody(request)
-    if (body === null) return errorResponse(413, 'Request is too large.')
-    const checked = checkChatBody(body)
-    if (!checked.ok) return errorResponse(400, checked.message)
-
     let upstream: Response
     try {
       upstream = await fetch(upstreamUrl, {
         method: 'POST',
         headers: upstreamHeaders,
-        body: checked.body
+        body: upstreamBody
       })
     } catch {
       // The thrown error is deliberately not read: a fetch failure can stringify the request it was

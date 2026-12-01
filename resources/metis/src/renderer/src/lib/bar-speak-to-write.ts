@@ -209,6 +209,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let startedAt = 0
   let autoStopTimer: ReturnType<typeof setTimeout> | null = null
   let errorTimer: ReturnType<typeof setTimeout> | null = null
+  let starting = false
 
   const clearTimers = (): void => {
     if (autoStopTimer !== null) {
@@ -287,12 +288,13 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   }
 
   const start = async (): Promise<void> => {
-    if (disposed || state === 'listening' || state === 'transcribing') return
+    if (disposed || starting || state === 'listening' || state === 'transcribing') return
     if (errorTimer !== null) {
       clearTimer(errorTimer)
       errorTimer = null
     }
     const currentRun = ++runId
+    starting = true
     chunks = []
     capturedRawSamples = 0
 
@@ -311,6 +313,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         acquiredStream = await getUserMedia({ audio: true })
       }
     } catch {
+      if (currentRun === runId) starting = false
       if (disposed || currentRun !== runId) return
       emitTemporaryError('Microphone unavailable. Check microphone permission.')
       return
@@ -378,6 +381,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       } else {
         proc.connect(ctx.destination)
       }
+      starting = false
       emit('listening', null)
 
       autoStopTimer = setTimer(() => {
@@ -387,6 +391,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
       }, maxDurationMs)
     } catch {
+      if (currentRun === runId) starting = false
       stopMediaTracks(acquiredStream)
       releaseCaptureResources()
       if (!disposed && currentRun === runId) {
@@ -500,12 +505,16 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     if (disposed || state === 'transcribing') return
     if (state === 'listening') {
       await stop()
+    } else if (starting) {
+      // Second click while getUserMedia/AudioContext is still opening cancels instead of re-arming.
+      cancel()
     } else {
       await start()
     }
   }
 
   const cancel = (): void => {
+    starting = false
     runId += 1
     chunks = []
     capturedRawSamples = 0
@@ -517,6 +526,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   }
 
   const dispose = (): void => {
+    starting = false
     disposed = true
     runId += 1
     chunks = []

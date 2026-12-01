@@ -6,12 +6,12 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { cpus, totalmem } from 'node:os'
+import { cpus, freemem, totalmem } from 'node:os'
 import { dirname } from 'node:path'
 import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
-import { asrThreadsForCpu } from '../shared/device-budget'
+import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 import { selectHardwareSpeechProfile } from '../shared/speech-hardware-tier'
 import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
 import {
@@ -180,13 +180,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       const isoLang = whisperIsoLanguageCode(language ?? files.language)
       const key = `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
       const totalMem = totalmem()
-      const threads = selectHardwareSpeechProfile({
+      const hwThreads = selectHardwareSpeechProfile({
         totalMemoryBytes: totalMem,
-        availableMemoryBytes: Math.round(totalMem * 0.5),
+        availableMemoryBytes: freemem(),
         cpuCores: cpus().length,
         arch: process.arch,
         platform: process.platform
       }).asrThreads
+      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
       const config = whisperSherpaRecognizerConfig(files, threads, isoLang)
       if (recognizer) {
         if (recognizerKey !== key) throw new Error('Parakeet model files changed while the helper was active.')
@@ -214,13 +215,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     }
     const native = addon()
     const totalMem = totalmem()
-    const threads = selectHardwareSpeechProfile({
+    const hwThreads = selectHardwareSpeechProfile({
       totalMemoryBytes: totalMem,
-      availableMemoryBytes: Math.round(totalMem * 0.5),
+      availableMemoryBytes: freemem(),
       cpuCores: cpus().length,
       arch: process.arch,
       platform: process.platform
     }).asrThreads
+    const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
     recognizer = new native.OfflineRecognizer({
       ...parakeetRecognizerConfig(files, threads),
       decodingMethod,

@@ -559,9 +559,6 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       }
       if (activeWindowId() !== forWindowId) return
       const at = now()
-      heldSpeakerWindow = forWindowId
-      heldSpeakerScores = read.speakers.slice(0, 16)
-      if (heldSpeakerScores.length > 0) noteHeldSpeakers(forWindowId, heldSpeakerScores, at)
       const empty = !(read.text && read.text.trim())
       const ocrLines = empty ? [] : read.text!.split('\n')
       const frontNow = watcher?.current()
@@ -574,11 +571,14 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         privateWindow: deps.privateWindow?.(),
         extraExcludedApps: deps.excludedAppIds?.()
       })
-      if (postReadSensitive.excluded) {
+      if (postReadSensitive.excluded || deps.privateViewOn()) {
         forgetScreen()
         reader.clear()
         return undefined
       }
+      heldSpeakerWindow = forWindowId
+      heldSpeakerScores = read.speakers.slice(0, 16)
+      if (heldSpeakerScores.length > 0) noteHeldSpeakers(forWindowId, heldSpeakerScores, at)
       const description = empty ? NO_SCREEN_TEXT_MESSAGE : read.text!
       cache = {
         description,

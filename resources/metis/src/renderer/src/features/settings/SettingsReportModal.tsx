@@ -55,7 +55,7 @@ export function SettingsReportModal({
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bug size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
-            <h2 className="m-0 text-[14px] font-semibold text-[color:var(--cl-foreground)]">
+            <h2 className="m-0 text-[13px] font-semibold text-[color:var(--cl-foreground)]">
               Report an issue or suggest a feature
             </h2>
           </div>

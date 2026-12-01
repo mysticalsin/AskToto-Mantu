@@ -4,11 +4,13 @@
  * triggers deferred after boot, on OS wake/resume or unlock-screen, and on a lightweight hourly check
  * for devices left open across midnight. Never blocks startup; single-flight guarded.
  */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { powerMonitor } from 'electron'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { mainLog, auditLog } from '../logger'
-import { readOkfState, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
+import { OKF_DIR_NAME, readOkfState, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
 
 export interface OkfDailySchedulerDeps {
   getSettings: () => Settings
@@ -48,7 +50,10 @@ export async function triggerOkfOrganize(
 
   const run = (async () => {
     const brain = await deps.readBrainDashboard(settings)
-    if (!options.force && (brain.meetings?.length ?? 0) === 0 && (brain.people?.length ?? 0) === 0) {
+    const hasExistingOkf = existsSync(join(dir, OKF_DIR_NAME))
+    // Only skip an empty brain when no OKF directory exists yet; if OKF pages were previously published,
+    // still run organize so emptying the brain prunes stale managed pages cleanly.
+    if (!options.force && !hasExistingOkf && (brain.meetings?.length ?? 0) === 0 && (brain.people?.length ?? 0) === 0) {
       return { ran: false, receipt: readOkfState(dir).lastSummary }
     }
     return runOkfDailyOrganize({ brainDir: dir, brain, force: options.force, nowMs })

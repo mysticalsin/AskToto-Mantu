@@ -972,3 +972,56 @@ describe('in-memory rate bucket cap (MF-44)', () => {
     expect(proxyRateLimitBucketCount()).toBe(PROXY_RL_MEMORY_CAP)
   }, 30_000)
 })
+
+describe('POST /v1/clairic (Cloudflare System One multimodal extraction)', () => {
+  it('forwards authenticated Clairic text+image requests to /ai/run/@cf/cloudflare/clairic and strips model', async () => {
+    const calls = stubUpstream(
+      new Response(JSON.stringify({ success: true, result: { summary: { value: 'Q4 deck' } } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    const req = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: '@cf/cloudflare/clairic',
+        state: 'Q4 ARR $42M',
+        images: ['data:image/jpeg;base64,AAAA'],
+        fields: { summary: { type: 'text' } }
+      })
+    })
+    const res = await worker.fetch(req, env())
+    expect(res.status).toBe(200)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]![0]).toContain(`/accounts/${ACCOUNT_ID}/ai/run/@cf/cloudflare/clairic`)
+    const forwarded = JSON.parse(String(calls[0]![1].body)) as Record<string, unknown>
+    expect(forwarded.model).toBeUndefined()
+    expect(forwarded.images).toEqual(['data:image/jpeg;base64,AAAA'])
+  })
+
+  it('rejects unauthenticated, disallowed model, or missing-fields Clairic requests without calling Cloudflare', async () => {
+    const calls = stubUpstream(new Response('{}', { status: 200 }))
+    const badModel = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', state: 'hi', fields: { a: { type: 'text' } } })
+    })
+    expect((await worker.fetch(badModel, env())).status).toBe(400)
+
+    const noFields = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${PROXY_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ state: 'hi', fields: {} })
+    })
+    expect((await worker.fetch(noFields, env())).status).toBe(400)
+
+    const noAuth = new Request('https://proxy.example/v1/clairic', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ state: 'hi', fields: { a: { type: 'text' } } })
+    })
+    expect((await worker.fetch(noAuth, env())).status).toBe(401)
+    expect(calls).toHaveLength(0)
+  })
+})

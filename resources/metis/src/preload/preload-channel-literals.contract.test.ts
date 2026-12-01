@@ -41,6 +41,8 @@ const PRELOADS: readonly PreloadMirror[] = [
       IPC.brainStatus,
       IPC.brainBackfill,
       IPC.brainIntelligencePass,
+      IPC.brainOkfForceOrganize,
+      IPC.brainOkfStatus,
       CALL_TYPE_IPC.intelligenceList,
       CALL_TYPE_IPC.intelligenceSet,
       BRAIN_GOVERNANCE_IPC.status,

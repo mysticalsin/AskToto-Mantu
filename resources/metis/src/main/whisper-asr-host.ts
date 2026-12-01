@@ -22,7 +22,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { existsSync } from 'node:fs'
-import { cpus, totalmem } from 'node:os'
+import { cpus, freemem, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { selectHardwareSpeechProfile } from '../shared/speech-hardware-tier'
 import {
@@ -103,12 +103,16 @@ function loadTransformers(): any | null {
 
 export function whisperSessionOptions(
   cpuCount: number = cpus().length,
-  totalMemoryBytes: number = totalmem()
+  totalMemoryBytes?: number,
+  availableMemoryBytes?: number
 ): { intraOpNumThreads: number; interOpNumThreads: 1 } {
+  const total = totalMemoryBytes ?? totalmem()
+  const avail =
+    availableMemoryBytes ?? (totalMemoryBytes === undefined ? freemem() : Math.round(total * 0.5))
   return {
     intraOpNumThreads: selectHardwareSpeechProfile({
-      totalMemoryBytes,
-      availableMemoryBytes: Math.round(totalMemoryBytes * 0.5),
+      totalMemoryBytes: total,
+      availableMemoryBytes: avail,
       cpuCores: cpuCount,
       arch: process.arch,
       platform: process.platform

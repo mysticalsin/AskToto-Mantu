@@ -11,7 +11,7 @@
  * - Supports on-demand Force Run from the Mantu Intelligence dashboard button.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
@@ -332,10 +332,194 @@ async function runRustBinary(binaryPath: string, outDir: string, payload: OkfPay
   }
 }
 
+function isSymlinkPath(p: string): boolean {
+  try {
+    return lstatSync(p).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+function writeFileSafeNoSymlink(filePath: string, content: string): boolean {
+  const parent = dirname(filePath)
+  if (isSymlinkPath(parent) || isSymlinkPath(filePath)) return false
+  mkdirSync(parent, { recursive: true })
+  if (existsSync(filePath)) {
+    try {
+      if (readFileSync(filePath, 'utf8') === content) return false
+    } catch {
+      /* overwrite */
+    }
+  }
+  writeFileSync(filePath, content, 'utf8')
+  return true
+}
+
+function jsSlugify(input: string): string {
+  return (
+    input
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || 'untitled'
+  )
+}
+
+function uniqueJsMdFile(baseSlug: string, active: Set<string>): string {
+  const first = `${baseSlug}.md`
+  if (!active.has(first)) {
+    active.add(first)
+    return first
+  }
+  for (let n = 2; ; n += 1) {
+    const candidate = `${baseSlug}-${n}.md`
+    if (!active.has(candidate)) {
+      active.add(candidate)
+      return candidate
+    }
+  }
+}
+
+function isManagedFrontmatterJs(text: string): boolean {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith('---')) return false
+  const rest = trimmed.slice(3)
+  const end = rest.indexOf('\n---')
+  if (end === -1) return false
+  return rest.slice(0, end).split(/\r?\n/).some((line) => line.trim() === 'managed_by: metis-okf')
+}
+
+function pruneStaleManagedJs(dir: string, activeFiles: Set<string>): number {
+  if (!existsSync(dir) || isSymlinkPath(dir)) return 0
+  let pruned = 0
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.md') || name === 'index.md' || activeFiles.has(name)) continue
+    const full = join(dir, name)
+    if (isSymlinkPath(full)) continue
+    try {
+      if (!lstatSync(full).isFile()) continue
+      const content = readFileSync(full, 'utf8')
+      if (isManagedFrontmatterJs(content)) {
+        unlinkSync(full)
+        pruned += 1
+      }
+    } catch {
+      /* ignore individual prune error */
+    }
+  }
+  return pruned
+}
+
 function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfOrganizeReceipt {
   const t0 = Date.now()
-  const folders = ['people', 'organizations', 'projects', 'decisions', 'meetings', 'topics', 'sources']
-  for (const f of folders) mkdirSync(join(outDir, f), { recursive: true })
+  let filesWritten = 0
+  let filesPruned = 0
+  const folders = ['people', 'organizations', 'projects', 'decisions', 'meetings', 'topics', 'sources'] as const
+  for (const f of folders) {
+    const dir = join(outDir, f)
+    if (!isSymlinkPath(dir)) mkdirSync(dir, { recursive: true })
+  }
+
+  const writeCategory = (
+    folder: string,
+    title: string,
+    items: Array<{ label: string; slugBase: string; collisionSlugBase?: string; body: string }>
+  ) => {
+    const dir = join(outDir, folder)
+    const active = new Set<string>()
+    const indexRows: string[] = []
+    for (const item of items) {
+      const primary = `${item.slugBase}.md`
+      const file = !active.has(primary)
+        ? (active.add(primary), primary)
+        : uniqueJsMdFile(item.collisionSlugBase || item.slugBase, active)
+      if (writeFileSafeNoSymlink(join(dir, file), item.body)) filesWritten += 1
+      indexRows.push(`- [${item.label}](./${file})`)
+    }
+    filesPruned += pruneStaleManagedJs(dir, active)
+    const idxBody = [
+      '---',
+      'type: index',
+      `title: ${JSON.stringify(title)}`,
+      `timestamp: "${payload.generatedAt}"`,
+      'managed_by: metis-okf',
+      '---',
+      '',
+      `# ${title}`,
+      '',
+      ...(indexRows.length > 0 ? indexRows : ['_No entries yet._']),
+      ''
+    ].join('\n')
+    if (writeFileSafeNoSymlink(join(dir, 'index.md'), idxBody)) filesWritten += 1
+    return active.size
+  }
+
+  const peopleCount = writeCategory(
+    'people',
+    'People',
+    payload.people.filter((p) => p.name).map((p) => ({
+      label: p.name,
+      slugBase: jsSlugify(p.name),
+      body: `---\ntype: person\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n`
+    }))
+  )
+  const orgsCount = writeCategory(
+    'organizations',
+    'Organizations',
+    payload.organizations.filter((o) => o.name).map((o) => ({
+      label: o.name,
+      slugBase: jsSlugify(o.name),
+      body: `---\ntype: organization\ntitle: ${JSON.stringify(o.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${o.name}\n`
+    }))
+  )
+  const projCount = writeCategory(
+    'projects',
+    'Projects & Deals',
+    payload.projects.filter((p) => p.name).map((p) => ({
+      label: p.name,
+      slugBase: jsSlugify(p.name),
+      body: `---\ntype: project\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n`
+    }))
+  )
+  const decCount = writeCategory(
+    'decisions',
+    'Decisions & Commitments',
+    payload.decisions.filter((d) => d.title).map((d, i) => ({
+      label: d.title,
+      slugBase: jsSlugify(d.date ? `${d.date}-${d.title}` : `${i + 1}-${d.title}`),
+      body: `---\ntype: decision\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
+    }))
+  )
+  const mtgCount = writeCategory(
+    'meetings',
+    'Meetings',
+    payload.meetings.filter((m) => m.title).map((m) => ({
+      label: m.title,
+      slugBase: jsSlugify(m.title),
+      collisionSlugBase: m.date ? jsSlugify(`${m.title}-${m.date}`) : undefined,
+      body: `---\ntype: meeting\ntitle: ${JSON.stringify(m.title)}\ntimestamp: "${m.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${m.title}\n\n${m.summary}\n`
+    }))
+  )
+  const topicsList = [...new Set(payload.meetings.flatMap((m) => m.topics).filter(Boolean))]
+  const topicCount = writeCategory(
+    'topics',
+    'Topics',
+    topicsList.map((t) => ({
+      label: t,
+      slugBase: jsSlugify(t),
+      body: `---\ntype: topic\ntitle: ${JSON.stringify(t)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${t}\n`
+    }))
+  )
+  writeCategory('sources', 'Sources', [
+    {
+      label: 'Métis Meetings & Mantu Intelligence',
+      slugBase: 'metis-meetings',
+      body: `---\ntype: data-source\ntitle: "Métis Meetings & Mantu Intelligence"\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# Métis Meetings & Mantu Intelligence\n`
+    }
+  ])
+
   const rootIndex = [
     '---',
     'type: index',
@@ -346,36 +530,42 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
     '',
     '# Mantu Intelligence Second Brain',
     '',
-    `- [People](./people/index.md) (${payload.people.length})`,
-    `- [Organizations](./organizations/index.md) (${payload.organizations.length})`,
-    `- [Projects & Deals](./projects/index.md) (${payload.projects.length})`,
-    `- [Decisions & Commitments](./decisions/index.md) (${payload.decisions.length})`,
-    `- [Meetings](./meetings/index.md) (${payload.meetings.length})`,
+    `- [People](./people/index.md) (${peopleCount})`,
+    `- [Organizations](./organizations/index.md) (${orgsCount})`,
+    `- [Projects & Deals](./projects/index.md) (${projCount})`,
+    `- [Decisions & Commitments](./decisions/index.md) (${decCount})`,
+    `- [Meetings](./meetings/index.md) (${mtgCount})`,
+    `- [Topics](./topics/index.md) (${topicCount})`,
     '- [Sources](./sources/index.md) (1)',
     ''
   ].join('\n')
-  writeFileSync(join(outDir, 'index.md'), rootIndex, 'utf8')
+  if (writeFileSafeNoSymlink(join(outDir, 'index.md'), rootIndex)) filesWritten += 1
+
   const logPath = join(outDir, 'log.md')
-  const prev = existsSync(logPath) ? readFileSync(logPath, 'utf8') : '---\ntype: log\ntitle: "Second Brain Activity Log"\n---\n\n# Activity Log\n\n'
   const links = payload.meetings.reduce((n, m) => n + m.relatedMeetings.length, 0)
-  writeFileSync(
-    logPath,
-    prev + `- \`${payload.generatedAt}\` · OKF organize (js-fallback): ${payload.meetings.length} meetings, ${payload.people.length} people, ${links} links\n`,
-    'utf8'
-  )
+  if (!isSymlinkPath(logPath)) {
+    const prev = existsSync(logPath)
+      ? readFileSync(logPath, 'utf8')
+      : '---\ntype: log\ntitle: "Second Brain Activity Log"\n---\n\n# Activity Log\n\n'
+    writeFileSafeNoSymlink(
+      logPath,
+      prev + `- \`${payload.generatedAt}\` · OKF organize (js-fallback): ${mtgCount} meetings, ${peopleCount} people, ${links} links (wrote ${filesWritten}, pruned ${filesPruned})\n`
+    )
+  }
+
   return {
     ok: true,
     engine: 'js-fallback',
     date: localCalendarDay(nowMs),
     forced: false,
-    filesWritten: 2,
-    filesPruned: 0,
-    people: payload.people.length,
-    organizations: payload.organizations.length,
-    projects: payload.projects.length,
-    decisions: payload.decisions.length,
-    meetings: payload.meetings.length,
-    topics: new Set(payload.meetings.flatMap((m) => m.topics)).size,
+    filesWritten,
+    filesPruned,
+    people: peopleCount,
+    organizations: orgsCount,
+    projects: projCount,
+    decisions: decCount,
+    meetings: mtgCount,
+    topics: topicCount,
     connections: links,
     durationMs: Date.now() - t0
   }

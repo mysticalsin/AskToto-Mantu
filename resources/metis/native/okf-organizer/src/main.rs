@@ -296,7 +296,43 @@ fn is_managed_frontmatter(text: &str) -> bool {
     rest[..end].lines().any(|line| line.trim() == MANAGED_MARKER)
 }
 
+fn unique_md_file(base_slug: &str, active: &mut BTreeSet<String>) -> String {
+    let first = format!("{}.md", base_slug);
+    if active.insert(first.clone()) {
+        return first;
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("{}-{}.md", base_slug, n);
+        if active.insert(candidate.clone()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+fn unique_meeting_md_file(title: &str, date: &str, active: &mut BTreeSet<String>) -> String {
+    let base_slug = slugify(title);
+    let primary = format!("{}.md", base_slug);
+    if active.insert(primary.clone()) {
+        return primary;
+    }
+    if !date.is_empty() {
+        let dated_slug = slugify(&format!("{}-{}", base_slug, date));
+        return unique_md_file(&dated_slug, active);
+    }
+    unique_md_file(&base_slug, active)
+}
+
 fn write_if_changed(path: &Path, content: &str) -> io::Result<bool> {
+    if let Some(parent) = path.parent() {
+        if let Ok(pmeta) = fs::symlink_metadata(parent) {
+            if pmeta.file_type().is_symlink() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to write inside symlinked directory"));
+            }
+        }
+        fs::create_dir_all(parent)?;
+    }
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to overwrite symlink"));
@@ -307,14 +343,19 @@ fn write_if_changed(path: &Path, content: &str) -> io::Result<bool> {
             }
         }
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     fs::write(path, content)?;
     Ok(true)
 }
 
 fn prune_stale_managed(dir: &Path, active_files: &BTreeSet<String>) -> io::Result<usize> {
+    // Refuse to list or prune through a symlinked category directory.
+    let dir_meta = match fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(_) => return Ok(0),
+    };
+    if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+        return Ok(0);
+    }
     let mut pruned = 0usize;
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
@@ -440,8 +481,7 @@ fn main() {
             let name = item.get_str("name");
             if name.is_empty() { continue; }
             let slug = slugify(&name);
-            let file = format!("{}.md", slug);
-            if !people_active.insert(file.clone()) { continue; }
+            let file = unique_md_file(&slug, &mut people_active);
             let role = item.get_str("role");
             let org = item.get_str("organization");
             let meetings = item.get_str_list("meetings");
@@ -483,8 +523,7 @@ fn main() {
             let name = item.get_str("name");
             if name.is_empty() { continue; }
             let slug = slugify(&name);
-            let file = format!("{}.md", slug);
-            if !orgs_active.insert(file.clone()) { continue; }
+            let file = unique_md_file(&slug, &mut orgs_active);
             let domain = item.get_str("domain");
             let people = item.get_str_list("people");
             let projects = item.get_str_list("projects");
@@ -525,8 +564,7 @@ fn main() {
             let name = item.get_str("name");
             if name.is_empty() { continue; }
             let slug = slugify(&name);
-            let file = format!("{}.md", slug);
-            if !proj_active.insert(file.clone()) { continue; }
+            let file = unique_md_file(&slug, &mut proj_active);
             let org = item.get_str("organization");
             let stage = item.get_str("stage");
             let value = item.get_str("value");
@@ -562,8 +600,7 @@ fn main() {
             if title.is_empty() { continue; }
             let date = item.get_str("date");
             let slug = slugify(&if date.is_empty() { format!("{}-{}", i + 1, title) } else { format!("{}-{}", date, title) });
-            let file = format!("{}.md", slug);
-            if !dec_active.insert(file.clone()) { continue; }
+            let file = unique_md_file(&slug, &mut dec_active);
             let owner = item.get_str("owner");
             let status = item.get_str("status");
             let meeting = item.get_str("meeting");
@@ -598,10 +635,8 @@ fn main() {
         for item in arr {
             let title = item.get_str("title");
             if title.is_empty() { continue; }
-            let slug = slugify(&title);
-            let file = format!("{}.md", slug);
-            if !mtg_active.insert(file.clone()) { continue; }
             let date = item.get_str("date");
+            let file = unique_meeting_md_file(&title, &date, &mut mtg_active);
             let summary = item.get_str("summary");
             let people = item.get_str_list("people");
             let orgs = item.get_str_list("organizations");
@@ -658,8 +693,7 @@ fn main() {
     let mut topic_index = Vec::new();
     for (topic, mtgs) in &topic_to_meetings {
         let slug = slugify(topic);
-        let file = format!("{}.md", slug);
-        if !topic_active.insert(file.clone()) { continue; }
+        let file = unique_md_file(&slug, &mut topic_active);
         let mut md = format!(
             "---\ntype: topic\ntitle: {}\ndescription: {}\ntimestamp: {}\n{}\n---\n\n# {}\n\n## Mentioned In\n\n",
             yaml_escape(topic),
@@ -711,25 +745,30 @@ fn main() {
         files_written += 1;
     }
 
-    // Append-only root log.md
+    // Append-only root log.md (symlink-safe: refuses to read or overwrite symlinked log.md)
     let log_path = out_root.join("log.md");
-    let mut log_text = fs::read_to_string(&log_path).unwrap_or_else(|_| {
-        "---\ntype: log\ntitle: \"Second Brain Activity Log\"\n---\n\n# Activity Log\n\n".to_string()
-    });
-    log_text.push_str(&format!(
-        "- `{}` · OKF organize & clean: {} meetings, {} people, {} organizations, {} projects, {} decisions, {} topics, {} links (wrote {}, pruned {})\n",
-        ts,
-        mtg_index.len(),
-        people_index.len(),
-        orgs_index.len(),
-        proj_index.len(),
-        dec_index.len(),
-        topic_index.len(),
-        connections_count,
-        files_written,
-        files_pruned
-    ));
-    let _ = fs::write(&log_path, log_text);
+    let log_is_symlink = fs::symlink_metadata(&log_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if !log_is_symlink {
+        let mut log_text = fs::read_to_string(&log_path).unwrap_or_else(|_| {
+            "---\ntype: log\ntitle: \"Second Brain Activity Log\"\n---\n\n# Activity Log\n\n".to_string()
+        });
+        log_text.push_str(&format!(
+            "- `{}` · OKF organize & clean: {} meetings, {} people, {} organizations, {} projects, {} decisions, {} topics, {} links (wrote {}, pruned {})\n",
+            ts,
+            mtg_index.len(),
+            people_index.len(),
+            orgs_index.len(),
+            proj_index.len(),
+            dec_index.len(),
+            topic_index.len(),
+            connections_count,
+            files_written,
+            files_pruned
+        ));
+        let _ = write_if_changed(&log_path, &log_text);
+    }
 
     let elapsed_ms = t0.elapsed().as_millis();
     println!(

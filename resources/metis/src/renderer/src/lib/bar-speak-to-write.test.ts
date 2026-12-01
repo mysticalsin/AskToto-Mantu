@@ -389,4 +389,33 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     expect(text).toBe('summarize the Q4 pipeline')
     expect(onTranscript).toHaveBeenCalledWith('summarize the Q4 pipeline')
   })
+
+  it('cancels startup on a second toggle() click while getUserMedia is still opening and stops the stream', async () => {
+    const env = createFakeAudioEnv(16_000)
+    let resolveGum!: (s: typeof env.stream) => void
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<typeof env.stream>((resolve) => {
+          resolveGum = resolve
+        })
+    )
+    const states: BarSpeakToWriteState[] = []
+    const controller = createBarSpeakToWriteController({
+      getUserMedia,
+      createAudioContext: () => env.ctx,
+      onStateChange: (s) => states.push(s),
+      onTranscript: vi.fn()
+    })
+
+    const firstToggle = controller.toggle()
+    // Second click while mic/Bluetooth is still opening must cancel instead of re-arming.
+    await controller.toggle()
+    resolveGum(env.stream)
+    await firstToggle
+
+    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    expect(env.trackStop).toHaveBeenCalledTimes(1)
+    expect(controller.getState()).toBe('idle')
+    expect(states).not.toContain('listening')
+  })
 })

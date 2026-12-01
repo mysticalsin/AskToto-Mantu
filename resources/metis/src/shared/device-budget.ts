@@ -24,16 +24,6 @@ export function listeningAsrThreads(cpuCount: number, ramGB: number): number {
   return byCpu
 }
 
-/**
- * How long an unchanged description stays fresh after a matching frame hash.
- * The wait doubles, and every machine stops at 30s. A changed frame is hashed
- * within 6s, so this wait does not hide it.
- */
-export function staticScreenHoldMs(passes: number): number {
-  const count = Number.isFinite(passes) ? Math.max(0, Math.floor(passes)) : 0
-  return Math.min(30_000, 6_000 * 2 ** Math.min(count, 6))
-}
-
 export interface AdaptiveDeviceBudget {
   tier: 'low-end' | 'mid-range' | 'high-end'
   asrThreads: number
@@ -75,4 +65,14 @@ export function adaptiveDeviceBudget(cpuCount: number, ramGB: number): AdaptiveD
     ocrIdleIntervalMs: 8_000,
     ocrInteractiveEdge: 1920
   }
+}
+
+/**
+ * How long an unchanged description stays fresh after a matching frame hash.
+ * The wait doubles, and every machine stops at 30s. A changed frame is hashed
+ * within 6s, so this wait does not hide it.
+ */
+export function staticScreenHoldMs(passes: number): number {
+  const count = Number.isFinite(passes) ? Math.max(0, Math.floor(passes)) : 0
+  return Math.min(30_000, 6_000 * 2 ** Math.min(count, 6))
 }

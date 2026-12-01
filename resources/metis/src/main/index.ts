@@ -210,13 +210,14 @@ import { registerWriteupIpc } from './ipc/writeup'
 import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
-import { diagnosticsIdentity, ocrCapture, ocrCheckEngine, screenOcr, type OcrCopy } from './features/screen-ocr/host'
+import { diagnosticsIdentity, ocrCapture, ocrCheckEngine, screenOcr, stopAllOcrHelpers, type OcrCopy } from './features/screen-ocr/host'
 import {
   matchDisplaySource,
   resolveSourceDisplayId,
   selectReadableDisplayCapture
 } from './features/screen-ocr/multi-display-fallback'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
+import { clearClairicCache, extractWithClairic } from './features/screen-ocr/clairic-ocr'
 import { modelSupportsVision } from './features/screen-ocr/visual-escalation'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
@@ -544,6 +545,7 @@ function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]):
   if (settings.privateView) {
     try {
       if (app.isReady()) liveScreenIntel().clear()
+      clearClairicCache()
     } catch {
       /* non-fatal during early boot */
     }
@@ -1038,6 +1040,7 @@ import { freezeAsciiUserAgent } from './app-user-agent'
 import {
   importEmbeddedCloudflareKey,
   embeddedCloudflareKeyAvailable,
+  getEmbeddedCloudflareCredential,
   restoreEmbeddedCloudflareKey
 } from './embedded-cloudflare-key'
 
@@ -4814,7 +4817,7 @@ function askVisionForScreenCheck(
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
 const liveScreenIntel = () =>
   getLiveScreenIntelligence({
-    store: { dbPath: join(app.getPath('userData'), 'screen-intelligence.sqlite'), maxEvents: 500 }
+    store: { dbPath: ':memory:', maxEvents: 500 }
   })
 
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
@@ -5124,6 +5127,7 @@ const quitTrace = createQuitTrace(!app.isPackaged && app.commandLine.hasSwitch('
 const stopAllSidecars = createStopAll(
   [
     { name: 'screen-preprocess', stop: () => screenPreprocess.stop() },
+    { name: 'ocr-frame-host', stop: () => stopAllOcrHelpers() },
     { name: 'import-decoders', stop: () => ffmpegDecoders.forEach((decoder) => decoder.cancel()) },
     { name: 'whisper-import-host', stop: () => void stopWhisperHost().catch(() => undefined) },
     { name: 'parakeet-host', stop: () => killParakeetHostForQuit() },
@@ -7443,7 +7447,10 @@ function registerIpc(): void {
           req.image = undefined
           req.visionImage = undefined
           ocrCapture.forget()
-          if (postScreenExclusion.reason === 'private-view') liveScreenIntel().clear()
+          if (postScreenExclusion.reason === 'private-view') {
+            liveScreenIntel().clear()
+            clearClairicCache()
+          }
           if (wasVisionAsk) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
         } else {
           try {
@@ -7471,11 +7478,37 @@ function registerIpc(): void {
           } catch {
             /* keep primary OCR context intact */
           }
+          const visualCandidate =
+            rawAskImage ?? (req.wantsScreenContext ? latestAmbientVisionImage(screenPreprocess) ?? undefined : undefined)
+          // Embedded enterprise Cloudflare Workers AI System One (`@cf/cloudflare/clairic`) extraction:
+          // Prefers the single enterprise Cloudflare credential embedded in the app bundle so every
+          // employee automatically gets fast multimodal text+image screen understanding with zero setup,
+          // falling back to Settings-configured Cloudflare or instant local zero-copy 1920px OCR.
+          const embeddedCf = getEmbeddedCloudflareCredential()
+          const userCfToken = getApiKey('cloudflare')
+          const cfToken = embeddedCf?.token || userCfToken || ''
+          const cfBaseUrl = embeddedCf?.baseUrl || s.cloudflareBaseUrl
+          if ((wasVisionAsk || req.wantsScreenContext) && cfToken && cfBaseUrl && !preScreenExclusion.excluded && !privateViewOn()) {
+            const clairic = await extractWithClairic({
+              token: cfToken,
+              cloudflareBaseUrl: cfBaseUrl,
+              state: freshScreenText,
+              imageBase64: visualCandidate,
+              question: req.prompt
+            })
+            if (clairic && !privateViewOn()) {
+              mainLog.info('[screen-ocr] clairic multimodal extraction', {
+                model: clairic.model,
+                durationMs: clairic.durationMs,
+                cached: clairic.cached
+              })
+              const existingCtx = typeof req.screenContext === 'string' ? req.screenContext : freshScreenText
+              req.screenContext = `${clairic.formatted}\n\n${existingCtx}`
+            }
+          }
           // Step-2 visual escalation (Cluely-style OCR-first, vision-only-when-needed):
           // Only after ALL privacy checks passed, attach the compressed screenshot when charts, images,
           // diagrams, visual prompts, or sparse/garbled OCR need deeper multimodal understanding.
-          const visualCandidate =
-            rawAskImage ?? (req.wantsScreenContext ? latestAmbientVisionImage(screenPreprocess) ?? undefined : undefined)
           if ((wasVisionAsk || req.wantsScreenContext) && visualCandidate && !preScreenExclusion.excluded && !privateViewOn()) {
             const esc = ocrCapture.escalateVisual(visualCandidate, req)
             if (esc.escalate) {
@@ -7503,6 +7536,27 @@ function registerIpc(): void {
           isBrowserTarget(frontNow?.windowId, frontNow?.title) ||
           isSelfMetisTarget(frontNow?.windowId, frontNow?.title)
         if (!unverifiedSensitiveSurface && !privateViewOn()) {
+          // Try embedded enterprise Cloudflare `@cf/cloudflare/clairic` extraction on pure-image/chart screens first
+          const embeddedCf = getEmbeddedCloudflareCredential()
+          const userCfToken = getApiKey('cloudflare')
+          const cfToken = embeddedCf?.token || userCfToken || ''
+          const cfBaseUrl = embeddedCf?.baseUrl || s.cloudflareBaseUrl
+          if (cfToken && cfBaseUrl) {
+            const clairic = await extractWithClairic({
+              token: cfToken,
+              cloudflareBaseUrl: cfBaseUrl,
+              imageBase64: rawAskImage,
+              question: req.prompt
+            })
+            if (clairic && !privateViewOn()) {
+              mainLog.info('[screen-ocr] clairic zero-text visual extraction', {
+                model: clairic.model,
+                durationMs: clairic.durationMs,
+                cached: clairic.cached
+              })
+              req.screenContext = clairic.formatted
+            }
+          }
           const targetPid = req.providerOverride ?? s.provider
           const targetModel = s.providerModels[targetPid] ?? ''
           if (modelSupportsVision(targetPid, targetModel)) {

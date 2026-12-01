@@ -143,23 +143,30 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
 }> {
   const { sources, primaryDisplayId, encodeSource, readText } = opts
   const initialEncoded = await encodeSource(opts.src)
-  if (!initialEncoded || initialEncoded.width < 1 || initialEncoded.height < 1 || !initialEncoded.image) {
-    return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
-  }
-  if (sources.length <= 1 || typeof readText !== 'function') {
+  const initialValid = Boolean(
+    initialEncoded && initialEncoded.width >= 1 && initialEncoded.height >= 1 && initialEncoded.image
+  )
+  if (sources.length <= 1) {
     return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
   }
 
-  let initialText: string | null = null
-  try {
-    initialText = await readText(initialEncoded.ocrImage ?? initialEncoded.image)
-  } catch {
-    initialText = null
-  }
-  const initialReadable = hasReadableScreenText(initialText)
-  const initialSubstantive = substantiveScreenTextScore(initialText)
-  // Fast path: cursor display already has substantive non-chrome window text (>= ~2-3 real words).
-  if (initialReadable && initialSubstantive >= 12) {
+  let initialReadable = false
+  let initialSubstantive = 0
+  if (initialValid && typeof readText === 'function') {
+    let initialText: string | null = null
+    try {
+      initialText = await readText(initialEncoded!.ocrImage ?? initialEncoded!.image)
+    } catch {
+      initialText = null
+    }
+    initialReadable = hasReadableScreenText(initialText)
+    initialSubstantive = substantiveScreenTextScore(initialText)
+    // Keep the cursor display whenever it has ANY real non-chrome text (even short screens like "New Tab"
+    // or "Sign in"); only fall back to other displays when the cursor display is blank or pure menu-bar chrome.
+    if (initialReadable && initialSubstantive > 0) {
+      return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
+    }
+  } else if (initialValid && typeof readText !== 'function') {
     return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
   }
 
@@ -183,12 +190,14 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
     try {
       const altEncoded = await encodeSource(candidate)
       if (!altEncoded || altEncoded.width < 1 || altEncoded.height < 1 || !altEncoded.image) continue
+      if (typeof readText !== 'function') {
+        return { src: candidate, matched: undefined, switched: true, encoded: altEncoded }
+      }
       const altText = await readText(altEncoded.ocrImage ?? altEncoded.image)
       const altReadable = hasReadableScreenText(altText)
       const altSubstantive = substantiveScreenTextScore(altText)
-      if (!altReadable) continue
-      // Fast-path win: a monitor with genuine substantive application content beats menu-bar chrome.
-      if (altSubstantive >= 12 && altSubstantive > initialSubstantive) {
+      // Fast-path win: a monitor with genuine substantive application content beats blank/menu-bar chrome.
+      if (altReadable && altSubstantive >= 12 && altSubstantive > initialSubstantive) {
         return {
           src: candidate,
           matched: undefined,
@@ -196,11 +205,13 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
           encoded: altEncoded
         }
       }
-      // Otherwise record the best non-empty fallback and keep scanning remaining displays so
-      // an empty menu-bar monitor (substantive=0) never shadows a later monitor with real windows.
+      // Record the best valid/readable fallback and keep scanning remaining displays so an empty
+      // menu-bar monitor (substantive=0) never shadows a later monitor with real windows.
       if (
-        (altSubstantive > initialSubstantive || !initialReadable) &&
-        (!bestFallback || altSubstantive > bestFallback.substantive)
+        (!initialValid || altSubstantive > initialSubstantive || (!initialReadable && altReadable)) &&
+        (!bestFallback ||
+          altSubstantive > bestFallback.substantive ||
+          (altSubstantive === bestFallback.substantive && altReadable && !bestFallback.readable))
       ) {
         bestFallback = {
           candidate,

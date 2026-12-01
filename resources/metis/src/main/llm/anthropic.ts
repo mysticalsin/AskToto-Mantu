@@ -55,7 +55,8 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
   let aborted = false
   let wd: { ping: () => void; clear: () => void }
   let usedTtl: CacheTtl = '1h'
-  let usedVision = Boolean(opts.req.visionImage)
+  let includeVision = Boolean(opts.req.visionImage)
+  let usedVision = includeVision
   let emittedText = false
   let current: ReturnType<Anthropic['messages']['stream']> | null = null
   const fail = (e: unknown): void => {
@@ -70,9 +71,9 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
   // Omit it there; older models keep honoring the user's temperature setting.
   const noTemperature = /claude-(opus-4-[789]|opus-[5-9]|sonnet-[5-9]|fable|mythos)/i.test(opts.model)
 
-  const start = (ttl: CacheTtl, includeVisionImage: boolean): ReturnType<Anthropic['messages']['stream']> => {
+  const start = (ttl: CacheTtl): ReturnType<Anthropic['messages']['stream']> => {
     usedTtl = ttl
-    usedVision = includeVisionImage && Boolean(opts.req.visionImage)
+    usedVision = includeVision && Boolean(opts.req.visionImage)
     const stream = client.messages.stream({
       model: opts.model,
       max_tokens: opts.req.mode === 'recap' ? 8192 : 4096, // recaps run long — give them headroom
@@ -88,12 +89,13 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
   const maybeRetry = (e: unknown): boolean => {
     if (usedTtl === '1h' && isTtlRejection(e)) {
       wd.clear()
-      attach(start('5m', usedVision))
+      attach(start('5m'))
       return true
     }
     if (usedVision && !emittedText && isVisionRejection(e)) {
+      includeVision = false
       wd.clear()
-      attach(start(usedTtl, false))
+      attach(start(usedTtl))
       return true
     }
     return false
@@ -138,7 +140,7 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
       })
   }
 
-  attach(start('1h', Boolean(opts.req.visionImage)))
+  attach(start('1h'))
   return {
     abort: () => {
       aborted = true

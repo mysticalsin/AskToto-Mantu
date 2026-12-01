@@ -1,5 +1,5 @@
 import { sweepExpired, type SweepDeps } from './meeting-retention'
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { join, basename, resolve } from 'node:path'
 import { safeMeetingBasename } from './meeting-path'
 import {
@@ -310,7 +310,11 @@ async function cleanupDeletedMeetingDerivedData(settings: Settings, safeName: st
     const detail = error instanceof Error ? error.message : String(error)
     mainLog.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)
   })
-  if (existsSync(brainDir(settings))) {
+  const hasBrainDir = await access(brainDir(settings)).then(
+    () => true,
+    () => false
+  )
+  if (hasBrainDir) {
     await exciseDeletedMeeting(settings, safeName).catch((error) => {
       const detail = error instanceof Error ? error.message : String(error)
       mainLog.warn(`[brain] excise failed for a deleted meeting: ${detail}`)

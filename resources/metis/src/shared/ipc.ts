@@ -139,6 +139,8 @@ export const IPC = {
   brainStatus: 'brain:status',
   brainBackfill: 'brain:backfill',
   brainIntelligencePass: 'brain:intelligencePass',
+  brainOkfForceOrganize: 'brain:okfForceOrganize',
+  brainOkfStatus: 'brain:okfStatus',
   brainRead: 'brain:read',
   brainEntityNames: 'brain:entityNames',
   restoreEmbeddedCloudflareKey: 'settings:restoreEmbeddedCloudflareKey',

@@ -40,9 +40,9 @@ async function mainSystemLines(image: string): Promise<ScreenText | null> {
   if (process.platform === 'win32' && winOcrHelperPresent()) {
     if (!mainWinOcr) {
       mainWinOcr = createWinOcrReader({ log: (message) => mainLog.warn(message) })
-      if (!mainWinStopWired && typeof app?.once === 'function') {
+      if (!mainWinStopWired && typeof app?.on === 'function') {
         mainWinStopWired = true
-        app.once('before-quit', () => mainWinOcr?.stop())
+        app.on('will-quit', () => mainWinOcr?.stop())
       }
     }
     const result = await mainWinOcr.readLines(image)
@@ -50,6 +50,17 @@ async function mainSystemLines(image: string): Promise<ScreenText | null> {
     return { width: result.width, height: result.height, lines: result.lines }
   }
   return null
+}
+
+/** Stops both the metis-ocr-frame utilityProcess and any main-process Windows PowerShell OCR helper on quit. */
+export function stopAllOcrHelpers(): void {
+  try {
+    frames().stop()
+  } catch {
+    /* utility host may not have been started */
+  }
+  mainWinOcr?.stop()
+  mainWinOcr = null
 }
 
 /** Drops cached main-process fallback readers so unit tests run isolated. */

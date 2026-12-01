@@ -47,7 +47,7 @@ export interface LiveScreenObservation {
 
 export interface LiveScreenStatus {
   pausedByUser: boolean
-  storageBackend: 'sqlite' | 'memory'
+  storageBackend: 'file' | 'memory'
   storedEvents: number
   lastCaptureAt: number | null
   lastApplication: string | null
