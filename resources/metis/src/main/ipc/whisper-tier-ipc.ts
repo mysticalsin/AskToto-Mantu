@@ -171,7 +171,10 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     const target = (raw as { target?: unknown } | null | undefined)?.target === 'voxtral' ? 'voxtral' : 'whisper'
     try {
       if (target === 'voxtral') {
-        if (removeVoxtral) await removeVoxtral()
+        if (!removeVoxtral) {
+          return { ok: false, error: 'Voxtral voice-to-text model is not available on this build.' }
+        }
+        await removeVoxtral()
       } else {
         await removeModels()
       }

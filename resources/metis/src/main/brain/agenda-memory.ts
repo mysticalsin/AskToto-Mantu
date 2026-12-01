@@ -17,7 +17,7 @@
  * - Excludes any record linked to a confidential meeting at read/query time.
  * - Supports full GDPR erasure via `forgetPersonFromAgendaMemory`.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type {
@@ -93,6 +93,9 @@ const STOPWORDS = new Set([
 interface AgendaMemoryStore {
   schema_version: number
   updated_at: number
+  /** Salted SHA-256 hashes of forgotten names/emails so future calendar syncs never resurrect erased people. */
+  suppressed_salt?: string
+  suppressed_hashes?: string[]
   records: AgendaMemoryRecord[]
 }
 
@@ -279,40 +282,68 @@ function agendaFilePath(s: Settings): string {
   return join(brainDir(s), AGENDA_MEMORY_FILE)
 }
 
-function parseStore(raw: unknown): AgendaMemoryStore {
-  if (!raw || typeof raw !== 'object') {
-    return { schema_version: AGENDA_MEMORY_SCHEMA_VERSION, updated_at: 0, records: [] }
-  }
+function parseStore(raw: unknown): AgendaMemoryStore | null {
+  if (!raw || typeof raw !== 'object') return null
   const obj = raw as Partial<AgendaMemoryStore>
-  const records = Array.isArray(obj.records)
-    ? obj.records.filter(
-        (r): r is AgendaMemoryRecord =>
-          !!r &&
-          typeof r === 'object' &&
-          typeof r.id === 'string' &&
-          typeof r.subject === 'string' &&
-          typeof r.date === 'string' &&
-          typeof r.startMs === 'number' &&
-          Array.isArray(r.attendees)
-      )
-    : []
+  if (!Array.isArray(obj.records)) return null
+  const records = obj.records.filter(
+    (r): r is AgendaMemoryRecord =>
+      !!r &&
+      typeof r === 'object' &&
+      typeof r.id === 'string' &&
+      typeof r.subject === 'string' &&
+      typeof r.date === 'string' &&
+      typeof r.startMs === 'number' &&
+      Array.isArray(r.attendees)
+  )
+  const suppressed_hashes = Array.isArray(obj.suppressed_hashes)
+    ? obj.suppressed_hashes.filter((h): h is string => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)).slice(0, 2000)
+    : undefined
   return {
     schema_version: typeof obj.schema_version === 'number' ? obj.schema_version : AGENDA_MEMORY_SCHEMA_VERSION,
     updated_at: typeof obj.updated_at === 'number' ? obj.updated_at : 0,
+    ...(typeof obj.suppressed_salt === 'string' && obj.suppressed_salt.length >= 16
+      ? { suppressed_salt: obj.suppressed_salt }
+      : {}),
+    ...(suppressed_hashes?.length ? { suppressed_hashes } : {}),
     records
   }
 }
 
-function readRawStoreSync(s: Settings): AgendaMemoryStore {
+type RawStoreReadResult =
+  | { ok: true; store: AgendaMemoryStore }
+  | { ok: false }
+
+function readRawStoreStrict(s: Settings): RawStoreReadResult {
   const path = agendaFilePath(s)
   if (!existsSync(path)) {
-    return { schema_version: AGENDA_MEMORY_SCHEMA_VERSION, updated_at: 0, records: [] }
+    return { ok: true, store: { schema_version: AGENDA_MEMORY_SCHEMA_VERSION, updated_at: 0, records: [] } }
   }
   try {
-    return parseStore(JSON.parse(readSavedFile(path)))
+    const parsed = parseStore(JSON.parse(readSavedFile(path)))
+    if (!parsed) return { ok: false }
+    return { ok: true, store: parsed }
   } catch {
-    return { schema_version: AGENDA_MEMORY_SCHEMA_VERSION, updated_at: 0, records: [] }
+    return { ok: false }
   }
+}
+
+function hashSuppressedToken(salt: string, normalized: string): string {
+  return createHash('sha256').update(`${salt}:${normalized}`).digest('hex')
+}
+
+function isAttendeeSuppressed(
+  att: AgendaMemoryAttendee,
+  salt: string | undefined,
+  suppressedSet: ReadonlySet<string>
+): boolean {
+  if (!salt || suppressedSet.size === 0) return false
+  if (att.email && suppressedSet.has(hashSuppressedToken(salt, att.email.toLowerCase()))) return true
+  if (att.name) {
+    const nk = normNameKey(att.name)
+    if (nk && suppressedSet.has(hashSuppressedToken(salt, nk))) return true
+  }
+  return false
 }
 
 async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<void> {
@@ -398,6 +429,12 @@ function buildIndex(records: AgendaMemoryRecord[], mtimeMs: number, size: number
 }
 
 function loadIndexSync(s: Settings): AgendaIndexCache | null {
+  // Enforce G19 partition lock on EVERY read path (including in-memory cache hits).
+  try {
+    assertMemoryOpen()
+  } catch {
+    return null
+  }
   const path = agendaFilePath(s)
   let st: { mtimeMs: number; size: number }
   try {
@@ -408,8 +445,9 @@ function loadIndexSync(s: Settings): AgendaIndexCache | null {
   }
   const hit = indexCache.get(path)
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit
-  const store = readRawStoreSync(s)
-  const built = buildIndex(store.records, st.mtimeMs, st.size)
+  const read = readRawStoreStrict(s)
+  if (!read.ok) return null
+  const built = buildIndex(read.store.records, st.mtimeMs, st.size)
   if (indexCache.size >= INDEX_CACHE_MAX) indexCache.clear()
   indexCache.set(path, built)
   return built
@@ -458,19 +496,59 @@ export async function recordAgendaEvents(
 ): Promise<{ saved: number; total: number }> {
   const nowMs = opts?.nowMs ?? Date.now()
   const incoming: AgendaMemoryRecord[] = []
+  const retractedIds = new Set<string>()
   for (const ev of events) {
+    if (isSensitiveEvent(ev)) {
+      // If a previously stored event later became private, confidential, cancelled, or declined, retract it!
+      if (Number.isFinite(ev.startMs) && ev.startMs > 0 && typeof ev.subject === 'string' && ev.subject.trim()) {
+        const subject = cleanField(ev.subject, MAX_SUBJECT_CHARS)
+        if (subject) retractedIds.add(recordIdFor(subject, ev.startMs))
+      }
+      continue
+    }
     const rec = eventToRecord(ev)
     if (rec) incoming.push(rec)
   }
-  if (incoming.length === 0) {
+  if (incoming.length === 0 && retractedIds.size === 0) {
     const existing = loadIndexSync(s)
     return { saved: 0, total: existing?.records.length ?? 0 }
   }
   return withAgendaWriteLock(async () => {
-    const store = readRawStoreSync(s)
+    const read = readRawStoreStrict(s)
+    // Never overwrite existing history when a transient read/decrypt/parse error occurs.
+    if (!read.ok) {
+      mainLog.warn('[brain] agenda memory unreadable; skipping write to prevent data loss')
+      return { saved: 0, total: 0 }
+    }
+    const store = read.store
+    const salt = store.suppressed_salt
+    const suppressedSet = new Set(store.suppressed_hashes ?? [])
     const byId = new Map<string, AgendaMemoryRecord>()
-    for (const r of store.records) byId.set(r.id, r)
-    for (const rec of incoming) {
+    for (const r of store.records) {
+      if (!retractedIds.has(r.id)) byId.set(r.id, r)
+    }
+    for (const rawRec of incoming) {
+      // Honor persisted GDPR suppression hashes so re-syncing never resurrects a forgotten person.
+      const filteredAttendees =
+        salt && suppressedSet.size > 0
+          ? rawRec.attendees.filter((a) => !isAttendeeSuppressed(a, salt, suppressedSet))
+          : rawRec.attendees
+      if (rawRec.attendees.length > 0 && filteredAttendees.length === 0) continue
+      const rec: AgendaMemoryRecord =
+        filteredAttendees.length === rawRec.attendees.length
+          ? rawRec
+          : {
+              ...rawRec,
+              attendees: filteredAttendees,
+              orgs: [...new Set(filteredAttendees.map((a) => a.org).filter((o): o is string => !!o))].slice(0, 16),
+              domains: [
+                ...new Set(
+                  filteredAttendees
+                    .map((a) => a.email?.split('@')[1])
+                    .filter((d): d is string => !!d && d.length <= 120)
+                )
+              ].slice(0, 20)
+            }
       const prev = byId.get(rec.id)
       byId.set(rec.id, prev ? mergeRecord(prev, rec) : rec)
     }
@@ -478,6 +556,8 @@ export async function recordAgendaEvents(
     await writeRawStore(s, {
       schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
       updated_at: nowMs,
+      ...(salt ? { suppressed_salt: salt } : {}),
+      ...(store.suppressed_hashes?.length ? { suppressed_hashes: store.suppressed_hashes } : {}),
       records: nextRecords
     })
     return { saved: incoming.length, total: nextRecords.length }
@@ -508,22 +588,34 @@ function scoreExtractionMatch(rec: AgendaMemoryRecord, x: MeetingExtraction): nu
   const xDateMs = x.date ? Date.parse(`${x.date}T12:00:00Z`) : Number.NaN
   if (Number.isFinite(xDateMs) && Math.abs(rec.startMs - xDateMs) > 2 * DAY_MS) return 0
   let score = 0
+  let titleHits = 0
+  let attendeeHits = 0
   if (x.date && rec.date === x.date) score += 3
+  const xTitle = normNameKey(x.title24 || x.source_file || '')
+  const rTitle = normNameKey(rec.subject)
+  const exactTitle = Boolean(xTitle && rTitle && xTitle === rTitle)
+  if (exactTitle) score += 6
   const xTitleTokens = new Set(tokenize(x.title24 || x.source_file || ''))
   const rTitleTokens = tokenize(rec.subject)
   for (const tok of rTitleTokens) {
-    if (xTitleTokens.has(tok)) score += 3
+    if (xTitleTokens.has(tok)) {
+      score += 3
+      titleHits += 1
+    }
   }
   const recPeople = new Set(
     rec.attendees.flatMap((a) => [a.name ? normNameKey(a.name) : '', ...(a.name ? tokenize(a.name) : [])]).filter(Boolean)
   )
   for (const p of x.people ?? []) {
     const nk = normNameKey(p.name)
-    if (nk && recPeople.has(nk)) score += 4
-    else {
+    if (nk && recPeople.has(nk)) {
+      score += 4
+      attendeeHits += 1
+    } else {
       for (const tok of tokenize(p.name)) {
         if (recPeople.has(tok)) {
           score += 2
+          attendeeHits += 1
           break
         }
       }
@@ -533,6 +625,9 @@ function scoreExtractionMatch(rec: AgendaMemoryRecord, x: MeetingExtraction): nu
     const acc = normNameKey(x.account.name)
     if (rec.orgs.some((o) => normNameKey(o) === acc)) score += 3
   }
+  // Prevent false cross-links between unrelated same-day meetings sharing 1 generic title word:
+  // require either attendee overlap, an exact normalized title match, or >= 2 distinct shared title tokens.
+  if (attendeeHits === 0 && !exactTitle && titleHits < 2) return 0
   return score
 }
 
@@ -548,8 +643,9 @@ export async function enrichAgendaWithMeetingExtraction(
   const { topics, summary } = summarizeExtraction(x)
   if (!x.source_file && topics.length === 0 && !summary) return { linked: false }
   return withAgendaWriteLock(async () => {
-    const store = readRawStoreSync(s)
-    if (store.records.length === 0) return { linked: false }
+    const read = readRawStoreStrict(s)
+    if (!read.ok || read.store.records.length === 0) return { linked: false }
+    const store = read.store
     let bestIdx = -1
     let bestScore = 0
     for (let i = 0; i < store.records.length; i++) {
@@ -559,7 +655,7 @@ export async function enrichAgendaWithMeetingExtraction(
         bestIdx = i
       }
     }
-    if (bestIdx < 0 || bestScore < 5) return { linked: false }
+    if (bestIdx < 0 || bestScore < 6) return { linked: false }
     const target = store.records[bestIdx]
     const updated: AgendaMemoryRecord = {
       ...target,
@@ -570,6 +666,7 @@ export async function enrichAgendaWithMeetingExtraction(
     const nextRecords = [...store.records]
     nextRecords[bestIdx] = updated
     await writeRawStore(s, {
+      ...store,
       schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
       updated_at: Date.now(),
       records: nextRecords
@@ -700,12 +797,43 @@ export function queryAgendaMemory(
   }
   ranked.sort((a, b) => b.score - a.score || idx.records[b.idx].startMs - idx.records[a.idx].startMs)
 
+  // Compute visible (Nx) counts strictly over non-confidential records so confidential meetings never leak into counts.
+  const visiblePersonCounts = opts?.confidential?.size
+    ? (() => {
+        const counts = new Map<string, PersonIndexStat>()
+        for (const rec of idx.records) {
+          if (isConfidentialRecord(rec, opts.confidential)) continue
+          const seen = new Set<string>()
+          for (const att of rec.attendees) {
+            const keys = [att.name ? normNameKey(att.name) : '', att.email?.toLowerCase() ?? ''].filter(Boolean)
+            for (const k of keys) {
+              if (seen.has(k)) continue
+              seen.add(k)
+              const prev = counts.get(k)
+              if (!prev) {
+                counts.set(k, {
+                  emails: new Set(att.email ? [att.email] : []),
+                  lastMetMs: rec.startMs,
+                  lastMetDate: rec.date,
+                  lastMetTitle: rec.subject,
+                  count: 1
+                })
+              } else {
+                prev.count += 1
+              }
+            }
+          }
+        }
+        return counts
+      })()
+    : idx.byPersonKey
+
   return ranked.slice(0, maxResults).map(({ idx: rIdx, score }) => {
     const record = idx.records[rIdx]
     return {
       record,
       score,
-      line: formatAgendaLine(record, idx.byPersonKey, { ownEmails: opts?.ownEmails })
+      line: formatAgendaLine(record, visiblePersonCounts, { ownEmails: opts?.ownEmails })
     }
   })
 }
@@ -780,45 +908,62 @@ export async function forgetPersonFromAgendaMemory(
   s: Settings,
   forms: readonly string[]
 ): Promise<{ scrubbedRecords: number; removedAttendees: number }> {
-  const needles = new Set<string>()
+  const nameNeedles = new Set<string>()
+  const emailNeedles = new Set<string>()
   for (const f of forms) {
-    const n = normNameKey(f)
-    if (n.length >= 2) needles.add(n)
     const em = sanitizeEmail(f)
-    if (em) needles.add(em)
+    if (em) {
+      emailNeedles.add(em)
+      continue
+    }
+    const n = normNameKey(f)
+    if (n.length >= 2) nameNeedles.add(n)
   }
-  if (needles.size === 0) return { scrubbedRecords: 0, removedAttendees: 0 }
+  if (nameNeedles.size === 0 && emailNeedles.size === 0) return { scrubbedRecords: 0, removedAttendees: 0 }
 
   return withAgendaWriteLock(async () => {
-    const path = agendaFilePath(s)
-    if (!existsSync(path)) return { scrubbedRecords: 0, removedAttendees: 0 }
-    const store = readRawStoreSync(s)
-    if (store.records.length === 0) return { scrubbedRecords: 0, removedAttendees: 0 }
+    const read = readRawStoreStrict(s)
+    if (!read.ok) {
+      throw new Error('Agenda memory is unreadable; cannot guarantee erasure.')
+    }
+    const store = read.store
+    const salt = store.suppressed_salt ?? randomBytes(16).toString('hex')
+    const suppressedSet = new Set(store.suppressed_hashes ?? [])
 
     const matchesNeedle = (att: AgendaMemoryAttendee): boolean => {
-      if (att.email && needles.has(att.email.toLowerCase())) return true
+      if (att.email && emailNeedles.has(att.email.toLowerCase())) return true
       if (att.name) {
         const nk = normNameKey(att.name)
-        if (nk && needles.has(nk)) return true
+        if (nk && nameNeedles.has(nk)) return true
       }
+      // Match email local-part only against multi-word full names (e.g. "sarah chen" -> "sarah.chen@...")
+      // to avoid over-matching unrelated colleagues sharing a single first name.
       if (att.email) {
         const local = normNameKey(att.email.split('@')[0] ?? '')
-        if (local.length >= 4 && needles.has(local)) return true
+        if (local.includes(' ') && nameNeedles.has(local)) return true
       }
       return false
     }
 
-    // Two-pass discovery: if any meeting links a matching name to an email address (e.g. "Sarah Chen" -> "schen@acme.com"),
-    // add that email to needles so email-only appearances in other meetings are erased too.
+    // Two-pass discovery: collect exact emails bound to matching attendee names so email-only
+    // appearances in other meetings and future syncs are erased too.
     for (const rec of store.records) {
       for (const att of rec.attendees) {
-        if (att.email && matchesNeedle(att)) needles.add(att.email.toLowerCase())
+        if (att.email && matchesNeedle(att)) emailNeedles.add(att.email.toLowerCase())
       }
     }
 
+    // Persist salted SHA-256 hashes of all forgotten names + discovered emails so future calendar syncs never resurrect them.
+    for (const n of nameNeedles) suppressedSet.add(hashSuppressedToken(salt, n))
+    for (const em of emailNeedles) suppressedSet.add(hashSuppressedToken(salt, em))
+
     const textMatchesNeedle = (text: string): boolean => {
+      const lower = text.toLowerCase()
+      for (const em of emailNeedles) {
+        if (lower.includes(em)) return true
+      }
       const hay = ` ${normNameKey(text)} `
-      for (const n of needles) {
+      for (const n of nameNeedles) {
         if (n.length >= 4 && hay.includes(` ${n} `)) return true
       }
       return false
@@ -833,7 +978,9 @@ export async function forgetPersonFromAgendaMemory(
       const removedHere = rec.attendees.length - keptAttendees.length
       const summaryHit = !!(rec.coveredSummary && textMatchesNeedle(rec.coveredSummary))
       const subjectHit = textMatchesNeedle(rec.subject)
-      if (removedHere === 0 && !summaryHit && !subjectHit) {
+      const keptTopics = rec.coveredTopics?.filter((t) => !textMatchesNeedle(t))
+      const topicsHit = !!(rec.coveredTopics && keptTopics && keptTopics.length !== rec.coveredTopics.length)
+      if (removedHere === 0 && !summaryHit && !subjectHit && !topicsHit) {
         nextRecords.push(rec)
         continue
       }
@@ -855,17 +1002,18 @@ export async function forgetPersonFromAgendaMemory(
         attendees: keptAttendees,
         orgs,
         domains,
-        ...(summaryHit ? { coveredSummary: undefined } : {})
+        ...(summaryHit ? { coveredSummary: undefined } : {}),
+        ...(topicsHit ? { coveredTopics: keptTopics?.length ? keptTopics : undefined } : {})
       })
     }
 
-    if (scrubbedRecords > 0) {
-      await writeRawStore(s, {
-        schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
-        updated_at: Date.now(),
-        records: nextRecords
-      })
-    }
+    await writeRawStore(s, {
+      schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
+      updated_at: Date.now(),
+      suppressed_salt: salt,
+      suppressed_hashes: [...suppressedSet].slice(0, 2000),
+      records: nextRecords
+    })
     return { scrubbedRecords, removedAttendees }
   })
 }

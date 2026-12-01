@@ -13,6 +13,7 @@
  */
 import { createHash } from 'node:crypto'
 import {
+  createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -148,18 +149,30 @@ async function downloadAndVerifyFile(
   }
   armTimeout(REQUEST_TIMEOUT_MS, 'Download request timed out')
 
+  let out: ReturnType<typeof createWriteStream> | null = null
   try {
     const res = await fetchImpl(file.url, { signal: controller.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!res.body) throw new Error('Empty response body')
 
     const hash = createHash('sha256')
-    const out = createWriteStream(partPath, { flags: 'w', mode: 0o600 })
+    out = createWriteStream(partPath, { flags: 'w', mode: 0o600 })
+    let streamErr: Error | null = null
+    const closed = new Promise<void>((resolve) => {
+      out!.once('close', () => resolve())
+    })
+    // Always attach an error listener so ENOSPC / EPERM / EBUSY never become an uncaught main-process crash.
+    out.on('error', (err) => {
+      streamErr = err instanceof Error ? err : new Error(String(err))
+      if (!controller.signal.aborted) controller.abort(streamErr)
+    })
+
     const reader = res.body.getReader()
     let written = 0
 
     try {
       while (true) {
+        if (streamErr) throw streamErr
         armTimeout(IDLE_TIMEOUT_MS, 'Download stalled')
         const { done, value } = await reader.read()
         if (done) break
@@ -171,15 +184,27 @@ async function downloadAndVerifyFile(
         hash.update(value)
         if (!out.write(value)) {
           await new Promise<void>((resolve, reject) => {
-            out.once('drain', resolve)
-            out.once('error', reject)
+            if (streamErr) return reject(streamErr)
+            const onDrain = (): void => {
+              out!.off('error', onErr)
+              resolve()
+            }
+            const onErr = (err: Error): void => {
+              out!.off('drain', onDrain)
+              reject(err)
+            }
+            out!.once('drain', onDrain)
+            out!.once('error', onErr)
           })
         }
         onBytes(value.byteLength)
       }
+      if (streamErr) throw streamErr
       await new Promise<void>((resolve, reject) => {
-        out.end((err?: Error | null) => (err ? reject(err) : resolve()))
+        out!.end((err?: Error | null) => (err ? reject(err) : resolve()))
       })
+      await closed
+      out = null
     } finally {
       reader.releaseLock()
     }
@@ -193,11 +218,34 @@ async function downloadAndVerifyFile(
     }
     renameSync(partPath, destPath)
   } catch (err) {
-    rmSync(partPath, { force: true })
+    if (out) {
+      const closing = new Promise<void>((resolve) => {
+        if (out!.closed || out!.destroyed) return resolve()
+        out!.once('close', () => resolve())
+        out!.destroy()
+      })
+      await closing
+      out = null
+    }
+    try {
+      rmSync(partPath, { force: true })
+    } catch {
+      /* ignore cleanup error on locked temp file */
+    }
     throw err
   } finally {
     if (timer) clearTimeout(timer)
   }
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(filePath)
+    stream.on('data', (chunk: string | Buffer) => hash.update(chunk))
+    stream.on('end', () => resolve(hash.digest('hex')))
+    stream.on('error', reject)
+  })
 }
 
 export interface VoxtralProvisioner {
@@ -216,10 +264,33 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
   let bytesDone = 0
   let lastError: string | undefined
   let inflight: Promise<InstalledVoxtralFiles | null> | null = null
+  // Per-file SHA-256 verification cache keyed by path -> (mtimeMs, size, verifiedSha256)
+  const verifiedHashCache = new Map<string, { mtimeMs: number; size: number; sha256: string }>()
 
   const modelDir = (): string => join(deps.rootDir(), 'voxtral-mini-4b-realtime-2602')
   const markerPath = (): string => join(deps.rootDir(), USER_REMOVED_MARKER)
   const isUserRemoved = (): boolean => existsSync(markerPath())
+
+  const verifyFileIntegrity = async (filePath: string, expected: VoxtralModelFile): Promise<boolean> => {
+    try {
+      const st = statSync(filePath)
+      if (st.size !== expected.bytes) return false
+      const cached = verifiedHashCache.get(filePath)
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.sha256 === expected.sha256) {
+        return true
+      }
+      const actual = await sha256File(filePath)
+      if (actual !== expected.sha256) {
+        verifiedHashCache.delete(filePath)
+        return false
+      }
+      verifiedHashCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, sha256: actual })
+      return true
+    } catch {
+      verifiedHashCache.delete(filePath)
+      return false
+    }
+  }
 
   const installedFiles = (): InstalledVoxtralFiles | null => {
     const dir = modelDir()
@@ -234,12 +305,23 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
     }
   }
 
+  const verifyInstalledFiles = async (): Promise<InstalledVoxtralFiles | null> => {
+    const candidate = installedFiles()
+    if (!candidate) return null
+    const [ggufOk, mmprojOk] = await Promise.all([
+      verifyFileIntegrity(candidate.ggufPath, spec.gguf),
+      verifyFileIntegrity(candidate.mmprojPath, spec.mmproj)
+    ])
+    return ggufOk && mmprojOk ? candidate : null
+  }
+
   const getState = async (): Promise<VoxtralDeviceState> => {
     const specs = await deps.readSpecs(false)
     const decision = evaluateVoxtralHardware(specs)
     const installed = installedFiles()
     const runtimeOk = deps.llamaServerAvailable() && !deps.isCloudOnly()
-    const available = runtimeOk && (decision.eligible || installed !== null)
+    // Strictly hardware-gated: ineligible low-end hosts never report Voxtral available or ready.
+    const available = runtimeOk && decision.eligible
     const effectiveStatus: VoxtralModelStatus = !available
       ? 'unavailable'
       : inflight
@@ -254,7 +336,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
       status: effectiveStatus,
       eligible: decision.eligible,
       recommended: decision.recommended && runtimeOk,
-      ready: installed !== null && runtimeOk,
+      ready: installed !== null && available,
       available,
       label: spec.label,
       bytesTotal: spec.totalBytes,
@@ -270,15 +352,10 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
 
   const install = async (): Promise<InstalledVoxtralFiles | null> => {
     if (inflight) return inflight
-    const existing = installedFiles()
-    if (existing) {
-      status = 'ready'
-      bytesDone = spec.totalBytes
-      lastError = undefined
-      return existing
-    }
 
-    const run = (async (): Promise<InstalledVoxtralFiles | null> => {
+    // Defer execution by one microtask so `inflight = run` always binds BEFORE `finally` clears it,
+    // preventing a synchronous pre-await throw from latching a dead rejected promise.
+    const run = Promise.resolve().then(async (): Promise<InstalledVoxtralFiles | null> => {
       try {
         if (deps.isCloudOnly()) throw new Error('On-device Voxtral downloads are disabled in Cloud-only mode.')
         if (!deps.llamaServerAvailable()) throw new Error('Local AI runtime is not available on this device.')
@@ -287,6 +364,16 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
         if (!decision.eligible) {
           throw new Error(`This device does not meet Voxtral requirements (${decision.reason}).`)
         }
+
+        // Only reuse pre-existing files after hardware/policy gates AND full SHA-256 verification pass.
+        const existingVerified = await verifyInstalledFiles()
+        if (existingVerified) {
+          status = 'ready'
+          bytesDone = spec.totalBytes
+          lastError = undefined
+          return existingVerified
+        }
+
         if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
           throw new Error('Model downloads from huggingface.co are blocked by network policy.')
         }
@@ -307,20 +394,19 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
 
         for (const file of spec.files) {
           const dest = join(modelDir(), file.filename)
-          try {
-            if (statSync(dest).size === file.bytes) {
-              bytesDone += file.bytes
-              continue
-            }
-          } catch {
-            /* not yet downloaded */
+          if (await verifyFileIntegrity(dest, file)) {
+            bytesDone += file.bytes
+            continue
           }
           await downloadAndVerifyFile(file, dest, deps.fetchImpl, (delta) => {
             bytesDone = Math.min(spec.totalBytes, bytesDone + delta)
           })
+          // Cache verified hash immediately after atomic rename.
+          const st = statSync(dest)
+          verifiedHashCache.set(dest, { mtimeMs: st.mtimeMs, size: st.size, sha256: file.sha256 })
         }
 
-        const ready = installedFiles()
+        const ready = await verifyInstalledFiles()
         if (!ready) throw new Error(VERIFY_ERROR)
         status = 'ready'
         bytesDone = spec.totalBytes
@@ -335,7 +421,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
       } finally {
         inflight = null
       }
-    })()
+    })
 
     inflight = run
     return run
@@ -345,6 +431,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
     if (inflight) {
       await inflight.catch(() => undefined)
     }
+    verifiedHashCache.clear()
     rmSync(modelDir(), { recursive: true, force: true })
     mkdirSync(deps.rootDir(), { recursive: true })
     writeFileSync(markerPath(), `${Date.now()}\n`, { encoding: 'utf8', mode: 0o600 })
@@ -356,11 +443,10 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
 
   const canRunNow = async (): Promise<InstalledVoxtralFiles | null> => {
     if (deps.isCloudOnly() || !deps.llamaServerAvailable()) return null
-    const files = installedFiles()
-    if (!files) return null
     const specs = await deps.readSpecs(true)
-    if (specs.availableMemoryBytes < VOXTRAL_RUNTIME_FLOOR_BYTES) return null
-    return files
+    const decision = evaluateVoxtralHardware(specs)
+    if (!decision.eligible || specs.availableMemoryBytes < VOXTRAL_RUNTIME_FLOOR_BYTES) return null
+    return verifyInstalledFiles()
   }
 
   return { getState, install, remove, installedFiles, canRunNow }
