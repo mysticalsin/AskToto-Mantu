@@ -1673,7 +1673,7 @@ function rebindExclusiveMainWindow(event: Electron.IpcMainInvokeEvent | Electron
     }
   }
   const decision = bindExclusiveMainWindow({
-    exclusiveLive: onboardingExclusiveLive(),
+    exclusiveLive: exclusiveStageLive(),
     senderUrl,
     topFrame: !!frame && frame.parent === null,
     senderContentsId,
@@ -2608,6 +2608,20 @@ function overlayRendererUrl(): string {
   return rendererUrl
 }
 
+/** Post-onboarding SSO SignInWall: also owns full-screen display whenever auth is required and signed out. */
+function ssoGateExclusiveLive(): boolean {
+  try {
+    return getSettings().onboardingDone === true && !requireAuth()
+  } catch {
+    return false
+  }
+}
+
+/** True whenever EITHER Onboarding OR the SSO SignInWall owns full-screen exclusive display. */
+function exclusiveStageLive(): boolean {
+  return onboardingExclusiveLive() || ssoGateExclusiveLive()
+}
+
 /**
  * Constructor `transparent` cannot be flipped later (Electron 39). Exclusive must be created
  * opaque; overlay after onboardingDone must be created transparent. Recreate when they disagree.
@@ -2775,7 +2789,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
 function applyOverlaySurfaceChrome(): void {
   if (!win || win.isDestroyed()) return
   const chrome = skipUnchangedChrome(win) // runs on every reveal, park and surface change
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     try {
       chrome.setBackgroundColor(EXCLUSIVE_ONBOARDING_BACKGROUND)
       chrome.setOpacity(exclusiveFirstFrameOpacity(win))
@@ -2838,7 +2852,7 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
       return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
-    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
+    ownsDisplay: () => exclusiveStageLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2875,7 +2889,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
   const expiresAt = Date.now() + EXCLUSIVE_BOUNDS_WATCH_DURATION_MS
   let reconciliations = 0
   exclusiveBoundsWatchTimer = setInterval(() => {
-    if (!onboardingExclusiveLive() || w.isDestroyed() || win !== w) {
+    if (!exclusiveStageLive() || w.isDestroyed() || win !== w) {
       stopExclusiveBoundsWatch()
       return
     }
@@ -3011,7 +3025,7 @@ const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboarding
     readState: (overlay) => ({
       sameOverlay: win === overlay,
       overlayDestroyed: overlay.isDestroyed(),
-      onboardingLive: onboardingExclusiveLive(),
+      onboardingLive: exclusiveStageLive(),
       overlayTransparent: overlayWindowTransparent,
       listeningActive: isMeetingListening(),
       audioArmed: speechCaptureGrants.isArmed(),
@@ -3028,7 +3042,7 @@ const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboarding
 /** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
 function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
   const keepOnTop = getSettings().keepOnTop === true
-  return overlayAppWindow({ platform: process.platform, onboardingLive: onboardingExclusiveLive(), transparent, keepOnTop })
+  return overlayAppWindow({ platform: process.platform, onboardingLive: exclusiveStageLive(), transparent, keepOnTop })
 }
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
@@ -3078,7 +3092,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // that overlapped Tony's work. Auto-resize must not shrink this until onboardingDone; exit then
   // parks hide/island at bounds.y (notch strip) so the hardware island can hit. getSettings() is file-keystore-safe here.
   const placementDisplay = targetDisplay ?? displayTarget.current()
-  const onboardingLive = onboardingExclusiveLive()
+  const onboardingLive = exclusiveStageLive()
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(placementDisplay)
   const placementMetrics = getDisplayMetrics(placementDisplay)
@@ -3362,7 +3376,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     applyOverlayChrome({ type: 'renderer-gone' })
     currentWidth = BAR_WIDTH
     try { resetOverlayAir(() => (overlayPointerOverAir = false), applyHideClickThrough) } catch { /* still reload */ }
-    if (onboardingExclusiveLive() && !self.isDestroyed()) {
+    if (exclusiveStageLive() && !self.isDestroyed()) {
       const retainedOwnership = applyExclusiveOnboardingStage(self)
       // A transparent renderer can crash after Settings durably re-arms onboarding but before its
       // replay IPC runs. The exclusive helper then creates the opaque successor itself; this retiring
@@ -3467,7 +3481,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
   let exclusiveRevealed = false
   const revealExclusiveWhenPainted = (): void => {
     if (win !== overlay || overlay.isDestroyed()) return
-    if (!onboardingExclusiveLive()) return
+    if (!exclusiveStageLive()) return
     if (exclusiveRevealed) return
     exclusiveRevealed = true
     // FITO-185-T: Electron 43+ never SFS (185-S). showInactive left Act 1 behind Finder while
@@ -3529,8 +3543,12 @@ function resizeTopFor(display: Electron.Display, layout: OverlayLayout, resting:
 
 function resizeTo(height: number): void {
   if (!win) return
-  // Exclusive onboarding owns the display. Auto-resize must not shrink to the 880×816 card.
+  // Exclusive onboarding or SSO SignInWall owns the display. Auto-resize must not shrink to a small card.
   if (onboardingExclusiveLive()) {
+    applyExclusiveOnboardingStage(win)
+    return
+  }
+  if (ssoGateExclusiveLive()) {
     applyExclusiveOnboardingStage(win)
     return
   }
@@ -3593,7 +3611,7 @@ function resizeTo(height: number): void {
  *  auto-resize then settles the height to whichever surface is shown. */
 function setMinimizedWidth(narrow: boolean): void {
   orbDrag.end() // a collapse/expand is a non-drag window change: it clears a lost drag end
-  if (onboardingExclusiveLive()) return
+  if (exclusiveStageLive()) return
   // Hide/Island: ignore collapse. Do not grow a pill and do not jump layout to Bar.
   if (narrow && !overlayAllowsMinimize(liveOverlayLayout())) return
   // Flip BEFORE resizeTo so the pill's own resize reports (while narrow) never clobber lastBarHeight,
@@ -3770,7 +3788,7 @@ function applyRightEdgeBounds(
 }
 
 function overlayCursorWatchWanted(): boolean {
-  if (onboardingExclusiveLive()) return false
+  if (exclusiveStageLive()) return false
   try {
     return shouldWatchOverlayCursor(process.platform, getSettings().onboardingDone, liveOverlayLayout())
   } catch {
@@ -4004,7 +4022,7 @@ function pointerInIslandOrBar(opts?: { ignoreWindow?: boolean }): boolean {
  * Fresh launch and mouse-away park 8×2. Expand Métis is Bar-only.
  */
 function healHideGhostSlab(): boolean {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return false
   const layout = liveOverlayLayout()
   if (!overlayUsesHover(layout)) return false
   // Circle pill is Bar-only. Hide + Expand Métis is the 880×1017 ghost.
@@ -4023,7 +4041,7 @@ function healHideGhostSlab(): boolean {
 
 /** Returns true only when the window was actually parked on this call. */
 function parkOverlayAfterHideSpring(force = false): boolean {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return false
   if (settingsSurfaceOpen() || (overlayPinned() && !force)) return false
   if (force) applyOverlayChrome({ type: 'drop-pin' })
   // Do not refuse park because the hover latch is stuck. If the pointer is
@@ -4088,10 +4106,10 @@ const overlayClickThrough = (): boolean => overlayPointerNow().ignore
 const overlayClickThroughForward = (): boolean => overlayPointerNow().forward
 function overlayPointerNow(): ReturnType<typeof overlayMouseIgnore> {
   const live = win && !win.isDestroyed() ? win : null
-  const hide = !!live && !settingsSurfaceOpen() && islandResting() && !isMinimized() && !onboardingExclusiveLive() &&
+  const hide = !!live && !settingsSurfaceOpen() && islandResting() && !isMinimized() && !exclusiveStageLive() &&
     parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(live.getBounds())) === 'hide'
   return overlayMouseIgnore({ platform: process.platform, hideClickThrough: hide,
-    pointerOverAir: overlayPointerOverAir, onboardingLive: onboardingExclusiveLive() })
+    pointerOverAir: overlayPointerOverAir, onboardingLive: exclusiveStageLive() })
 }
 /**
  * Re-park after a layout switch. It is not an explicit Hide, so it never carries an earlier Hide's park
@@ -4112,7 +4130,7 @@ function parkOverlayForLayoutChange(): void {
  * remains for renderer compatibility; top-center preserves the existing notch-aware behavior. */
 function anchorTopCenter(): void {
   if (!win) return
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     applyExclusiveOnboardingStage(win)
     return
   }
@@ -4137,7 +4155,7 @@ function anchorTopCenter(): void {
 /** Reveal from the auto-hide peek: widen to the full bar and grow height downward from the same
  *  safe Y. Leave collapse is the inverse (resizeTo with peek height, same Y). */
 function restoreBarWidth(): void {
-  if (!win || onboardingExclusiveLive()) return
+  if (!win || exclusiveStageLive()) return
   // Do not un-park Hide just to bounce off Settings. That left islandResting
   // false on a 880×1017 slab so mouse-away could not park 8×2.
   if (settingsSurfaceOpen()) return
@@ -4177,7 +4195,7 @@ function restoreBarWidth(): void {
 }
 
 function repairOverlayBoundsForReveal(): void {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return
   const b = win.getBounds()
   const display = screen.getDisplayMatching(b)
   // Right-edge rects lie inside the work area by construction; a generic height clamp would cut the drawer.
@@ -4205,7 +4223,7 @@ function repairOverlayBoundsForReveal(): void {
  * Closing Settings calls leaveSettingsSurface then setWindowMode, which re-parks Hide/Island.
  */
 function applySettingsSurface(): void {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return
   applyOverlayChrome({ type: 'open-settings' })
   currentWidth = SETTINGS_WINDOW_MIN.width
   const display = screen.getDisplayMatching(win.getBounds())
@@ -4241,7 +4259,7 @@ function leaveSettingsSurface(): void {
 // settings renders as a panel under the bar now, so the window only ever lives in 'bar' mode.
 function setWindowMode(): void {
   if (!win) return
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     applyExclusiveOnboardingStage(win)
     return
   }
@@ -4984,8 +5002,9 @@ const orbDrag = createOrbDrag({
 })
 
 function moveBy(dx: number, dy: number): void {
-  // Exclusive onboarding owns the display. Click-hold / scroll-nudge must not drag it off-screen.
+  // Exclusive onboarding or SSO SignInWall owns the display. Click-hold / scroll-nudge must not drag it off-screen.
   if (onboardingExclusiveLive()) return
+  if (ssoGateExclusiveLive()) return
   // Self-heal a null win (e.g. a one-time createWindow() throw during boot) — mirrors sendHotkey/
   // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
   const w = ensureWindow()
@@ -5028,7 +5047,7 @@ function registerScreenListeners(): void {
 function reanchorOverlayWindow(): void {
   // D10-12: `win` stays non-null (but destroyed) between recreateOverlayWindow()'s destroy() and its closed event.
   if (!win || win.isDestroyed()) return
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     applyExclusiveOnboardingStage(win, displayTarget.displayFor(win.getBounds()))
     return
   }
@@ -5060,10 +5079,10 @@ const overlayReconciler = createOverlayReconciler({
     contentProtection: contentProtectionOn(),
     clickThrough: overlayClickThrough(),
     clickThroughForward: overlayClickThroughForward(),
-    exclusive: onboardingExclusiveLive(),
+    exclusive: exclusiveStageLive(),
     delegateBounds:
       !win ||
-      onboardingExclusiveLive() ||
+      exclusiveStageLive() ||
       (islandResting() && overlayUsesHover(liveOverlayLayout())) ||
       (!settingsSurfaceOpen() &&
         resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge')
@@ -6892,6 +6911,9 @@ function registerIpc(): void {
     refreshScreenPreprocess() // start background screen pre-analysis if eligible now that we're signed in
     voiceActions?.onSignedIn()
     if (status.ok) runDeferredBrainBootIfNeeded()
+    if (status.ok && requireAuth() && !onboardingExclusiveLive() && !overlayWindowTransparent) {
+      exitExclusiveOnboardingStage()
+    }
     return status
   })
   ipcMain.handle(IPC.authSignOut, async (e) => {
@@ -6902,6 +6924,9 @@ function registerIpc(): void {
     setSettings({ microsoftAuth: 'signedOut' })
     if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
     await importJobs?.cancelAll()
+    if (ssoGateExclusiveLive() && overlayWindowTransparent) {
+      replaceTransparentOverlayWithExclusiveOnboarding()
+    }
   })
   // --- Calendar ---
   ipcMain.handle(IPC.timeSavedRead, (e) => {
@@ -8821,7 +8846,7 @@ function registerIpc(): void {
     // was behind it. Floor/ceiling guard against a measurement glitch reporting something absurd — the
     // ceiling is BAR_WIDTH itself since nothing legitimately needs to be wider than the full bar (a lower
     // ceiling here once clipped a wider toast's own content that had genuinely asked for more room).
-    if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && !onboardingExclusiveLive()) {
+    if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && !exclusiveStageLive()) {
       // +10 (not the height report's +2) gives the pill's own box-shadow/glow room to render without
       // being hard-clipped at the window edge — see the .aw-pill / .aw-mark-glow comments in styles.css.
       // Circle/Jarvis rest reports ~41; the old Math.max(120, …) floor left a 120 slab, never 41.
@@ -8908,6 +8933,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.windowMoveBy, (e, d: unknown) => {
     assertMainWindow(e)
     if (onboardingExclusiveLive()) return
+    if (ssoGateExclusiveLive()) return
     const { dx, dy, end } = (d ?? {}) as { dx?: number; dy?: number; end?: boolean }
     if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) {
       if (end === true) { orbDrag.end(); moveSizeLatch.release() } else moveBy(dx, dy)
@@ -9073,7 +9099,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         })
         bootWork.run('primeAsrBundledStatus', () => asrAssetsIpc.primeBundledStatus())
       })
-      if (onboardingExclusiveLive()) {
+      if (exclusiveStageLive()) {
         try {
           registerIpc()
           await yieldBeforeBootWindow() // M2-0031: IPC registration, window construction and first show are separate tasks
