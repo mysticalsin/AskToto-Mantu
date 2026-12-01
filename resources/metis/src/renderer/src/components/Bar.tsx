@@ -476,13 +476,15 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               ? 'Listening... speak now, click mic to write'
               : props.speakingToWrite === 'transcribing'
                 ? 'Writing what you said...'
-                : props.listening
-                  ? hasAnswer
-                    ? 'Ask a follow-up about the meeting…'
-                    : 'Ask anything about the meeting'
-                  : hasAnswer
-                    ? 'Ask a follow-up…'
-                    : 'Ask anything to Métis!'
+                : props.speakingToWrite === 'error'
+                  ? props.speakToWriteMessage || 'Could not transcribe speech. Click mic to try again.'
+                  : props.listening
+                    ? hasAnswer
+                      ? 'Ask a follow-up about the meeting…'
+                      : 'Ask anything about the meeting'
+                    : hasAnswer
+                      ? 'Ask a follow-up…'
+                      : 'Ask anything to Métis!'
           }
           spellCheck={false}
           aria-label="Ask Métis anything"
@@ -510,6 +512,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                     ? props.speakToWriteMessage || 'Could not transcribe speech. Click to try again.'
                     : 'Speak to write: press, speak, and Métis writes for you'
             }
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={() => props.onToggleSpeakToWrite?.()}
             className={[
               'no-drag focus-ring flex-none grid h-[38px] w-[38px] place-items-center rounded-[10px] border transition-colors duration-[var(--duration-hover)]',

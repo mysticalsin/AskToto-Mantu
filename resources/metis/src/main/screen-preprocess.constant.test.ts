@@ -128,15 +128,22 @@ describe('constant screen reader', () => {
     h.sp.stop()
   })
 
-  it('does not read an excluded app and drops any cached text', async () => {
+  it('does not read an excluded app, preserves cache on self-Metis focus, and drops cache on sensitive excluded apps', async () => {
     const h = harness()
     h.setWindow('com.example.notes')
     await h.sp._test.describeForWindow('com.example.notes')
     expect(h.sp._test.peekCache()?.description).toContain('Quarterly review')
+    // Focusing Metis itself does not run OCR on Metis AND keeps the underlying window cache warm for 0ms clicks:
     h.setWindow('com.mantu.asktoto')
     h.advance(8_000)
     h.setImage('IMG_B')
     await h.sp._test.describeForWindow('com.mantu.asktoto')
+    expect(h.sp._test.peekCache()?.description).toContain('Quarterly review')
+    expect(h.ocrCalls()).toBe(1)
+    // Switching to an excluded sensitive app (e.g. password manager) immediately wipes cached text and never reads:
+    h.setWindow('com.1password.1password')
+    h.advance(8_000)
+    await h.sp._test.describeForWindow('com.1password.1password')
     expect(h.sp._test.peekCache()).toBeNull()
     expect(h.ocrCalls()).toBe(1)
     h.sp.stop()

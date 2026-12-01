@@ -33,3 +33,46 @@ export function staticScreenHoldMs(passes: number): number {
   const count = Number.isFinite(passes) ? Math.max(0, Math.floor(passes)) : 0
   return Math.min(30_000, 6_000 * 2 ** Math.min(count, 6))
 }
+
+export interface AdaptiveDeviceBudget {
+  tier: 'low-end' | 'mid-range' | 'high-end'
+  asrThreads: number
+  ocrCpuPausePercent: number
+  ocrIdleIntervalMs: number
+  ocrInteractiveEdge: number
+}
+
+/**
+ * Hardware-adaptive runtime budget so Métis stays fluid on 4-core/8GB laptops (without dropping
+ * features or UX) while scaling to peak responsiveness on 10+ core / 24GB+ workstations.
+ */
+export function adaptiveDeviceBudget(cpuCount: number, ramGB: number): AdaptiveDeviceBudget {
+  const cores = Number.isFinite(cpuCount) ? Math.max(1, Math.floor(cpuCount)) : 4
+  const ram = Number.isFinite(ramGB) ? Math.max(0, ramGB) : 8
+  const asrThreads = listeningAsrThreads(cores, ram)
+  if (cores <= 4 || ram <= 8) {
+    return {
+      tier: 'low-end',
+      asrThreads,
+      ocrCpuPausePercent: 55,
+      ocrIdleIntervalMs: 10_000,
+      ocrInteractiveEdge: 1920
+    }
+  }
+  if (cores >= 10 && ram >= 24) {
+    return {
+      tier: 'high-end',
+      asrThreads,
+      ocrCpuPausePercent: 80,
+      ocrIdleIntervalMs: 6_000,
+      ocrInteractiveEdge: 1920
+    }
+  }
+  return {
+    tier: 'mid-range',
+    asrThreads,
+    ocrCpuPausePercent: 70,
+    ocrIdleIntervalMs: 8_000,
+    ocrInteractiveEdge: 1920
+  }
+}

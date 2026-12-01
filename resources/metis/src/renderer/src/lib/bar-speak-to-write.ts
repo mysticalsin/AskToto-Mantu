@@ -38,6 +38,8 @@ export interface BarSpeakScriptProcessorNode extends BarSpeakAudioNode {
 
 export interface BarSpeakAudioContext {
   sampleRate: number
+  state?: string
+  resume?: () => Promise<void> | void
   destination: unknown
   createMediaStreamSource: (stream: BarSpeakMediaStream) => BarSpeakAudioNode
   createScriptProcessor: (
@@ -302,7 +304,12 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     let acquiredStream: BarSpeakMediaStream
     try {
       const getUserMedia = deps.getUserMedia ?? defaultGetUserMedia
-      acquiredStream = await getUserMedia({ audio: audioConstraint })
+      try {
+        acquiredStream = await getUserMedia({ audio: audioConstraint })
+      } catch {
+        // Disconnected/stale deviceId or strict channelCount: retry with default system microphone.
+        acquiredStream = await getUserMedia({ audio: true })
+      }
     } catch {
       if (disposed || currentRun !== runId) return
       emitTemporaryError('Microphone unavailable. Check microphone permission.')
@@ -317,6 +324,20 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     try {
       const createAudioContext = deps.createAudioContext ?? defaultCreateAudioContext
       const ctx = createAudioContext()
+      // Electron/Chromium may start AudioContext suspended after an async getUserMedia boundary;
+      // resume explicitly so onaudioprocess always fires and never records 0 samples silently.
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        await Promise.resolve(ctx.resume())
+      }
+      if (disposed || currentRun !== runId) {
+        stopMediaTracks(acquiredStream)
+        try {
+          void ctx.close()
+        } catch {
+          /* ignore */
+        }
+        return
+      }
       const src = ctx.createMediaStreamSource(acquiredStream)
       const proc = ctx.createScriptProcessor(4096, 1, 1)
       const rate = Number.isFinite(ctx.sampleRate) && ctx.sampleRate > 0 ? ctx.sampleRate : BAR_SPEAK_TARGET_SAMPLE_RATE
@@ -400,46 +421,79 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     const language = deps.getLanguage?.()
     const normalizedLang = language && language !== 'auto' ? language : undefined
 
-    try {
-      let reply: SpeakFeedReply = ''
-      let decoded = false
-      if (useWhisper && deps.whisperSherpaFeed) {
-        reply = await deps.whisperSherpaFeed(samples, 'you', startedAt, false, normalizedLang)
-        // whisper-tier-ipc returns '' (string) when no tier is installed, and an object ({ text })
-        // whenever an installed Whisper tier handled the audio (including { text: '' } on silence).
-        decoded = (reply !== null && typeof reply === 'object') || extractSpeakFeedText(reply).length > 0
-      }
-      if (decoded) {
-        /* Whisper answered */
-      } else if (useApple && deps.appleSpeechFeed) {
-        reply = await deps.appleSpeechFeed(samples, 'you', startedAt, false)
-      } else if (deps.parakeetFeed) {
-        reply = await deps.parakeetFeed(samples, 'you', startedAt, false, normalizedLang)
-      } else if (deps.appleSpeechFeed) {
-        reply = await deps.appleSpeechFeed(samples, 'you', startedAt, false)
-      } else {
-        if (!disposed && currentRun === runId) {
-          emitTemporaryError('Speech engine is unavailable.')
+    type EngineAttempt = {
+      id: 'whisper' | 'apple' | 'parakeet'
+      run: () => Promise<SpeakFeedReply>
+    }
+    const whisperAttempt: EngineAttempt | null = deps.whisperSherpaFeed
+      ? {
+          id: 'whisper',
+          run: () => deps.whisperSherpaFeed!(samples, 'you', startedAt, false, normalizedLang)
         }
-        return ''
-      }
+      : null
+    const appleAttempt: EngineAttempt | null = deps.appleSpeechFeed
+      ? {
+          id: 'apple',
+          run: () => deps.appleSpeechFeed!(samples, 'you', startedAt, false)
+        }
+      : null
+    const parakeetAttempt: EngineAttempt | null = deps.parakeetFeed
+      ? {
+          id: 'parakeet',
+          run: () => deps.parakeetFeed!(samples, 'you', startedAt, false, normalizedLang)
+        }
+      : null
 
-      if (disposed || currentRun !== runId) return ''
+    // Ordered failover ladder: try preferred engine first, then automatically fall back to any other
+    // available on-device engine (crucial on lean macOS builds where Parakeet isn't bundled so
+    // Apple Speech / Whisper still transcribe immediately instead of returning empty).
+    const ordered: EngineAttempt[] = (
+      useWhisper
+        ? [whisperAttempt, appleAttempt, parakeetAttempt]
+        : useApple
+          ? [appleAttempt, whisperAttempt, parakeetAttempt]
+          : [parakeetAttempt, whisperAttempt, appleAttempt]
+    ).filter((a): a is EngineAttempt => a !== null)
 
-      const text = extractSpeakFeedText(reply)
-      if (!text) {
-        emitTemporaryError('No speech detected. Try again.')
-        return ''
-      }
-      deps.onTranscript(text)
-      emit('idle', null)
-      return text
-    } catch {
+    if (ordered.length === 0) {
       if (!disposed && currentRun === runId) {
-        emitTemporaryError('Could not transcribe speech. Try again.')
+        emitTemporaryError('Speech engine is unavailable.')
       }
       return ''
     }
+
+    let text = ''
+    let hadError = false
+    for (const engine of ordered) {
+      try {
+        const reply = await engine.run()
+        if (disposed || currentRun !== runId) return ''
+        const candidate = extractSpeakFeedText(reply)
+        if (candidate) {
+          text = candidate
+          break
+        }
+        // If an installed Whisper tier explicitly decoded silence ({ text: '' }), stop here instead
+        // of re-running fallback engines on silence — unless it returned '' (uninstalled).
+        if (engine.id === 'whisper' && reply !== null && typeof reply === 'object') {
+          break
+        }
+      } catch {
+        hadError = true
+      }
+    }
+
+    if (disposed || currentRun !== runId) return ''
+
+    if (!text) {
+      emitTemporaryError(
+        hadError ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.'
+      )
+      return ''
+    }
+    deps.onTranscript(text)
+    emit('idle', null)
+    return text
   }
 
   const toggle = async (): Promise<void> => {

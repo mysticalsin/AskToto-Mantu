@@ -417,6 +417,11 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       privateWindow: deps.privateWindow?.(),
       extraExcludedApps: deps.excludedAppIds?.()
     })
+    if (isSelfMetisWindow(forWindowId)) {
+      // Clicking Métis itself focuses our overlay over the user's real app — do NOT wipe the warm
+      // cache of the underlying window on a background tick; simply defer until focus returns.
+      return 'deferred'
+    }
     if (sensitive.excluded || appExcluded(forWindowId, deps.excludedAppIds?.() ?? [])) {
       forgetScreen()
       reader.clear()

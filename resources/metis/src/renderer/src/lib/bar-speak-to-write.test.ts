@@ -341,4 +341,52 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     expect(gain.disconnect).toHaveBeenCalled()
     expect(env.trackStop).toHaveBeenCalled()
   })
+
+  it('resumes a suspended AudioContext and falls back to default mic when a saved micDeviceId is disconnected', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const resume = vi.fn(async () => undefined)
+    const ctx = { ...env.ctx, state: 'suspended', resume }
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('OverconstrainedError'))
+      .mockResolvedValueOnce(env.stream)
+    const onTranscript = vi.fn()
+    const controller = createBarSpeakToWriteController({
+      getMicDeviceId: () => 'missing-bt-headset',
+      getUserMedia,
+      createAudioContext: () => ctx,
+      appleSpeechFeed: async () => 'hello from default mic',
+      onStateChange: () => undefined,
+      onTranscript
+    })
+    await controller.start()
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+    expect(resume).toHaveBeenCalledOnce()
+    env.pushChunk(new Float32Array(1600).fill(0.2))
+    await controller.stop()
+    expect(onTranscript).toHaveBeenCalledWith('hello from default mic')
+  })
+
+  it('automatically fails over from empty lean-build parakeetFeed to appleSpeechFeed', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const parakeetFeed = vi.fn(async () => '')
+    const appleSpeechFeed = vi.fn(async () => ({ text: 'summarize the Q4 pipeline' }))
+    const onTranscript = vi.fn()
+    const controller = createBarSpeakToWriteController({
+      getAsrBackend: () => 'parakeet',
+      getUserMedia: async () => env.stream,
+      createAudioContext: () => env.ctx,
+      parakeetFeed,
+      appleSpeechFeed,
+      onStateChange: () => undefined,
+      onTranscript
+    })
+    await controller.start()
+    env.pushChunk(new Float32Array(1600).fill(0.2))
+    const text = await controller.stop()
+    expect(parakeetFeed).toHaveBeenCalledOnce()
+    expect(appleSpeechFeed).toHaveBeenCalledOnce()
+    expect(text).toBe('summarize the Q4 pipeline')
+    expect(onTranscript).toHaveBeenCalledWith('summarize the Q4 pipeline')
+  })
 })
