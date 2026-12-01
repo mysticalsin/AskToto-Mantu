@@ -151,6 +151,7 @@ async function downloadAndVerifyFile(
 
   let out: ReturnType<typeof createWriteStream> | null = null
   let closed: Promise<void> | null = null
+  let verifiedPart = false
   try {
     const res = await fetchImpl(file.url, { signal: controller.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -218,9 +219,37 @@ async function downloadAndVerifyFile(
     if (digest !== file.sha256) {
       throw new Error(`SHA-256 mismatch for ${file.filename}`)
     }
-    // Windows renameSync throws EPERM if an existing corrupt destination file is still present.
-    if (existsSync(destPath)) rmSync(destPath, { force: true })
-    renameSync(partPath, destPath)
+    verifiedPart = true
+
+    // Atomic replacement: POSIX renameSync replaces directly; on Windows (where renameSync over an existing
+    // target throws EPERM/EEXIST), move old target aside to .bak first and restore it if the new rename fails.
+    try {
+      renameSync(partPath, destPath)
+    } catch (renameErr) {
+      if (!existsSync(destPath)) throw renameErr
+      const bakPath = `${destPath}.bak`
+      try {
+        rmSync(bakPath, { force: true })
+      } catch {
+        /* ignore stale backup removal */
+      }
+      renameSync(destPath, bakPath)
+      try {
+        renameSync(partPath, destPath)
+      } catch (swapErr) {
+        try {
+          renameSync(bakPath, destPath)
+        } catch {
+          /* best-effort restore */
+        }
+        throw swapErr
+      }
+      try {
+        rmSync(bakPath, { force: true })
+      } catch {
+        /* best-effort backup cleanup */
+      }
+    }
   } catch (err) {
     if (out) {
       if (!out.destroyed) out.destroy()
@@ -228,10 +257,13 @@ async function downloadAndVerifyFile(
       out = null
       closed = null
     }
-    try {
-      rmSync(partPath, { force: true })
-    } catch {
-      /* ignore cleanup error on locked temp file */
+    // Only delete unverified partial files; keep a SHA-256-verified part intact if rename hit a transient lock.
+    if (!verifiedPart) {
+      try {
+        rmSync(partPath, { force: true })
+      } catch {
+        /* ignore cleanup error on locked temp file */
+      }
     }
     throw err
   } finally {
