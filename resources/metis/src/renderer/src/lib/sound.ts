@@ -62,6 +62,7 @@ function ensureClickBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
   if (clickDecodePromise) return clickDecodePromise
   clickDecodePromise = decodeAssetOnce(ctx, buttonClickAssetUrl).then((decoded) => {
     if (decoded) clickBuffer = decoded
+    else clickDecodePromise = null
     return decoded
   })
   return clickDecodePromise
@@ -72,6 +73,7 @@ function ensureVoiceBuffer(ctx: AudioContext): Promise<AudioBuffer | null> {
   if (voiceDecodePromise) return voiceDecodePromise
   voiceDecodePromise = decodeAssetOnce(ctx, voiceToTextAssetUrl).then((decoded) => {
     if (decoded) voiceBuffer = decoded
+    else voiceDecodePromise = null
     return decoded
   })
   return voiceDecodePromise
@@ -178,10 +180,8 @@ export function playCue(kind: Cue): void {
     }
   }
   try {
-    const AudioCtx =
-      window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
+    const ctx = sharedClickCtx()
+    if (!ctx) return
     const t0 = ctx.currentTime
 
     const tone = (freq: number, start: number, dur: number, peak: number): void => {
@@ -220,9 +220,6 @@ export function playCue(kind: Cue): void {
       tone(311.13, 0, 0.18, 0.045)
       tone(233.08, 0.085, 0.2, 0.045)
     }
-
-    // Close shortly after the longest cue (~0.28s) so the context never lingers.
-    setTimeout(() => void ctx.close().catch(() => {}), 500)
   } catch {
     /* audio unavailable — stay silent */
   }

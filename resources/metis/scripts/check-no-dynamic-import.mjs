@@ -371,6 +371,9 @@ function lineAndText(source, offset) {
 
 /** Runtime dynamic import() calls. Type positions, comments, and strings are omitted. */
 export function runtimeDynamicImportHits(source) {
+  // Exact fast-path: masking comments only turns comments into spaces, so an `import(` can only
+  // appear after masking if `import` is followed by `(`, `/*`, or `//` in the raw source.
+  if (!/(?:^|[^\w.$])import\s*(?:\(|\/[/*])/.test(source)) return []
   const masked = maskCommentsAndStrings(source)
   const hits = []
   const re = /(?:^|[^\w.$])import\s*\(/g
@@ -405,7 +408,9 @@ function isDirectRun() {
   const entry = process.argv[1]
   if (!entry) return false
   try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(entry))
+    const a = realpathSync(fileURLToPath(import.meta.url))
+    const b = realpathSync(resolve(entry))
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
   } catch {
     return false
   }

@@ -163,4 +163,13 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     expect(isSameScriptPath(scriptFile.toUpperCase(), url, 'win32')).toBe(true)
     expect(isSameScriptPath(scriptFile, url, 'darwin')).toBe(true)
   })
+
+  it('keeps Three.js and CSS imports separated from cold-boot vendor chunks in electron.vite.config.ts', async () => {
+    const { readFileSync } = await import('node:fs')
+    const cfg = readFileSync(join(__dirname, '..', 'electron.vite.config.ts'), 'utf8')
+    expect(cfg).toContain('/\\.css(?:$|\\?)/.test(id)')
+    expect(cfg).toContain("return 'vendor-three'")
+    expect(cfg).toContain("return 'vendor-orbs'")
+    expect(cfg).not.toContain('(three|thinking-orbs)')
+  })
 })
