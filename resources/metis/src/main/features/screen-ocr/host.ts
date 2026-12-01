@@ -11,9 +11,10 @@ import { decodeMainFrame, mainFingerprintBase64, mainNativeOps } from './main-na
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
-import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk } from './screen-ask'
+import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk, imageBytes } from './screen-ask'
 import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
+import { shouldEscalateScreenVisual, type VisualEscalationDecision } from './visual-escalation'
 import { createWinOcrReader, winOcrHelperPresent, type WinOcrReader } from './win-ocr'
 import {
   CAPTURE_FOLLOW_UP_TTL_MS,
@@ -155,23 +156,25 @@ function readingNeedsAccurateOcr(reading: ScreenReading | null | undefined): boo
 
 async function readTextWithFallback(image: string): Promise<string | null> {
   // Pixels are decoded here. Rust ocr-core runs only in the utility process, never on this thread.
+  // Interactive user screen reads (Capture screen / Summarize screen) run 1920px `accurate` neural OCR
+  // FIRST (~65-85 ms warm on Apple Silicon), avoiding fast-mode gibberish on dark Retina IDEs, Excel,
+  // and Slack, with automatic fallback to fast mode and the out-of-process system helper.
   const pixels = decodeMainFrame(image)
-  let fastFlat: string | null = null
+  try {
+    const accurateText = await frames().readText(image, pixels)
+    if (typeof accurateText === 'string' && accurateText.trim().length > 0 && !isGarbledOcrText(accurateText)) {
+      return accurateText
+    }
+  } catch {
+    // Accurate read failed or timed out. Fast mode and system helper still get a turn.
+  }
   try {
     const primary = await frames().readLines(image, pixels)
     const flat = readableFlat(primary)
-    if (flat && !readingNeedsAccurateOcr(primary)) return flat
-    fastFlat = flat
+    if (flat) return flat
   } catch {
-    // Fast read failed. Accurate mode and the system helper still get a turn.
+    // Fast read failed. The system helper still gets a turn.
   }
-  try {
-    const text = await frames().readText(image, pixels)
-    if (typeof text === 'string' && text.trim().length > 0) return text
-  } catch {
-    // Accurate read failed. The system helper still gets a turn.
-  }
-  if (fastFlat) return fastFlat
   return readableFlat(await mainReadScreen(image))
 }
 
@@ -228,11 +231,10 @@ export const screenOcr = createScreenOcr({
 })
 
 /**
- * OCR reads a smaller copy first. 1280 px is the upper edge sent to the helper. The helper's own first
- * pass is 960 px, and it only tries 1280 when that pass finds no lines. A 1920 px copy missed the 400 ms
- * budget on this machine.
+ * OCR captures at up to 1920 px long edge so 10-11pt text on Retina/4K monitors (IDEs, spreadsheets,
+ * Slack, slides, portrait contracts) stays crisp for neural OCR while keeping reads under ~85 ms warm.
  */
-export const OCR_MAX_EDGE = 1280
+export const OCR_MAX_EDGE = 1920
 
 /** The optional OCR copy a captured frame carries inside main, plus the luma print used to match the ring. */
 export type OcrCopy = { ocrImage?: string; print?: FramePrint | null }
@@ -358,6 +360,27 @@ export const ocrCapture = {
     if (ok) screenTextMemory.remember(req.screenContext)
     releaseFrame()
     return ok
+  },
+  /**
+   * Step-2 visual escalation: called ONLY AFTER Step-1 on-device OCR AND all privacy gates pass.
+   * Attaches a compact base64 JPEG (`req.visionImage`) ONLY when charts, images, diagrams, visual
+   * prompts, or sparse/garbled OCR need deeper multimodal inspection on a vision-capable provider.
+   */
+  escalateVisual: (
+    rawImage: string | undefined,
+    req: { prompt: string; screenContext?: string; visionImage?: string }
+  ): VisualEscalationDecision => {
+    const ocrText = typeof req.screenContext === 'string' ? req.screenContext : ''
+    const decision = shouldEscalateScreenVisual({
+      ocrText,
+      prompt: req.prompt,
+      garbled: isGarbledOcrText(ocrText)
+    })
+    if (decision.escalate && rawImage) {
+      const clean = imageBytes(rawImage)
+      if (clean.length > 0) req.visionImage = clean
+    }
+    return decision
   },
   /**
    * Called once per answer/vision ask. A vision ask is grounded in on-device text (the ring when the frame

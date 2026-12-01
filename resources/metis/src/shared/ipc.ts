@@ -840,6 +840,10 @@ const AskStartBaseSchema = z.object({
    *  conversation tail when a meeting is live). Main-assembled ONLY — cleared after parse and set from the
    *  local cache — so a hostile renderer can't smuggle screen text into the prompt. Capped like brainContext. */
   screenContext: z.string().max(8000).optional(),
+  /** Main-only Step-2 visual escalation JPEG (raw base64, no data: prefix). Cleared unconditionally after
+   *  IPC parse in main and ONLY populated by main AFTER on-device OCR + privacy checks when charts, images,
+   *  diagrams, or insufficient OCR require deeper multimodal inspection by a vision-capable provider. */
+  visionImage: z.string().optional(),
   // Bounded like brainContext above: an unbounded array let a hostile renderer make main forward an ever-growing history.
   history: z.array(ChatTurnSchema).max(50).default([]),
   // Composer attachments (G54): ids main issued and the conversation shown. Never contents; main refuses a mismatch.

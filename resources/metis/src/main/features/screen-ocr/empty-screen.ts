@@ -6,11 +6,13 @@ export interface ScreenAskCarrier {
   mode: string
   image?: string
   screenContext?: string
+  visionImage?: string
 }
 
 /**
- * After on-device OCR. Drops a vision frame so no model receives pixels.
- * A blank read is 'empty': the canned line, and the caller must not call a model.
+ * After on-device OCR. Drops a raw vision frame (`image`) after Step-1 OCR.
+ * A blank read is 'empty' unless main explicitly attached a Step-2 escalated `visionImage`
+ * (for pure charts, diagrams, or photos that passed all privacy gates).
  */
 export function settleScreenAsk(req: ScreenAskCarrier): 'empty' | 'continue' {
   const wasVision = req.mode === 'vision'
@@ -24,7 +26,15 @@ export function settleScreenAsk(req: ScreenAskCarrier): 'empty' | 'continue' {
     if (req.image !== undefined) delete req.image
     if (wasVision) req.mode = 'answer'
   }
-  if (blank) return 'empty'
-  if (wasVision && hadPixels && !(req.screenContext && req.screenContext.trim())) return 'empty'
+  const hasEscalatedVisual = typeof req.visionImage === 'string' && req.visionImage.length > 0
+  if (blank) {
+    if (hasEscalatedVisual) {
+      req.screenContext =
+        'Visual screen capture attached (image, chart, or diagram with minimal readable text extracted by on-device OCR).'
+      return 'continue'
+    }
+    return 'empty'
+  }
+  if (wasVision && hadPixels && !(req.screenContext && req.screenContext.trim()) && !hasEscalatedVisual) return 'empty'
   return 'continue'
 }

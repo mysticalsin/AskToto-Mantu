@@ -256,6 +256,8 @@ describe('screen-ocr host stability and async-only fallback', () => {
     const out = await screenOcr.read(SAMPLE_IMAGE)
     expect(out).toBe(crisp)
     expect(mocks.readText).toHaveBeenCalledTimes(1)
+    // Interactive screenOcr.read tries accurate neural OCR FIRST — never even calls fast readLines when accurate succeeds!
+    expect(mocks.readLines).not.toHaveBeenCalled()
 
     // Structured readScreen (ambient ring) must ALSO escalate so scrambled fast text is never cached!
     const accurateReading: ScreenReading = { text: SAMPLE_LINES, pictures: [] }

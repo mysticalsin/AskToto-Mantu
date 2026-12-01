@@ -22,7 +22,6 @@ import { MantuMark } from './MantuMark'
 import { ModePicker } from './ModePicker'
 import { InlineOrb } from './AgentStatus'
 import { modeLabel, type ConversationMode, type CustomMode } from '@shared/ipc'
-import { formatScreenFreshness } from '@shared/perception'
 import { accelLabel } from '../lib/keys'
 import { preloadView } from '../lib/lazy-views'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
@@ -85,47 +84,6 @@ export const ElapsedClock = memo(function ElapsedClock({
       ].join(' ')}
     >
       {clock(seconds)}
-    </span>
-  )
-})
-
-/** A capture this old is no longer "fresh" enough to vouch for — past this, the chip hides itself
- *  rather than sit there reading "Seen 300s ago" for the rest of the meeting. */
-const SCREEN_FRESHNESS_MAX_AGE_MS = 60_000
-
-/** Screen-capture freshness chip ("Seen 0.3s ago") — owns its own 500ms tick, same pattern as
- *  ElapsedClock above. Previously this ticked via App-level state (setInterval + setState in App.tsx),
- *  which re-rendered the ENTIRE App tree (including Bar's ~500-line JSX and whichever body was mounted)
- *  every half second for as long as a screen-grounded answer was showing. Isolating the tick here means
- *  it only ever re-renders this one chip. Renders nothing when capturedAt is null/undefined (no
- *  screen-grounded answer active right now) OR once the capture has aged past SCREEN_FRESHNESS_MAX_AGE_MS
- *  — it reappears the instant a NEW capture lands, since `stale` is re-derived from the fresh capturedAt
- *  prop + Date.now() on every render, not counted up independently. */
-const ScreenFreshnessChip = memo(function ScreenFreshnessChip({
-  capturedAt
-}: {
-  capturedAt?: number | null
-}): JSX.Element | null {
-  const [, setTick] = useState(0)
-  const stale = capturedAt == null || Date.now() - capturedAt > SCREEN_FRESHNESS_MAX_AGE_MS
-  useEffect(() => {
-    if (capturedAt == null) return
-    // Once stale, further ticking would only ever re-confirm "still nothing to show" — the chip is
-    // already unmounted below — so the interval stops here instead of ticking uselessly for the rest
-    // of the meeting. A fresh capturedAt (new capture) re-runs this effect and starts a new interval.
-    if (stale) return
-    const iv = setInterval(() => setTick((t) => t + 1), 500)
-    return () => clearInterval(iv)
-  }, [capturedAt, stale])
-  if (stale) return null
-  return (
-    <span className="flex flex-none items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] text-[color:var(--color-ink-2)]">
-      <span className="h-[6px] w-[6px] rounded-full bg-[var(--color-accent)]" />
-      <Eye size={11} strokeWidth={ICON_STROKE} />
-      {/* tabular-nums + a min-width reserve enough stable space for the widest state ("Seen 0.3s ago") so
-          the once-a-second re-render (now/0.3s/59s ago, etc.) never nudges this chip's width and causes
-          the toolbar around it to micro-reflow. */}
-      <span className="inline-block min-w-[13ch] tabular-nums">{formatScreenFreshness(capturedAt)}</span>
     </span>
   )
 })
@@ -434,15 +392,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </button>
         )}
 
-        {/* Screen-freshness chip (e.g. 'Seen 0.3s ago') — real screen-capture age; ticks itself every
-              500ms (see ScreenFreshnessChip above) so it never reads stale. */}
-        <ScreenFreshnessChip capturedAt={props.screenCapturedAt} />
-
-        {/* "Heard live" chip — sibling of the screen-freshness chip above (same pill styling), driven
-              directly by the real listening state (props.listening, sourced from useListen()'s live audio
-              pipeline) rather than a separate signal. Kept as its own chip instead of merged into
-              contextLabel because the two facts are independent: a screen can be stale while audio is
-              live, or vice versa — a single chip could only ever show one of them at a time. */}
+        {/* "Heard live" chip — driven directly by live listening state (props.listening).
+            Screen freshness ("Seen Ns ago") pill removed per owner request to keep the bar uncluttered. */}
         {props.listening && (
           <span
             // Degraded capture (mic-only / no-mic) turns the chip amber with the honest label — the

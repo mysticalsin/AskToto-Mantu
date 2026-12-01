@@ -36,23 +36,21 @@ describe('on-device OCR is the only screen reader', () => {
     expect(follow).toContain('askedForScreen')
   })
 
-  it('sends at most a 1280 px copy and the helper takes a fast 960 pass first', () => {
+  it('captures at 1920 px for Retina/4K typography and supports accurate neural recognition in the helper', () => {
     const host = readModuleSource(__dirname, './host').text
     const frameHost = readModuleSource(__dirname, '../../ocr-frame-host').text
     const parent = readModuleSource(__dirname, '../../infra/process/ocr-frame-parent').text
-    expect(host).toContain('export const OCR_MAX_EDGE = 1280')
-    expect(frameHost).toContain('const OCR_MAX_EDGE = 1280')
+    expect(host).toContain('export const OCR_MAX_EDGE = 1920')
+    expect(frameHost).toContain('const OCR_MAX_EDGE = 1920')
     expect(parent).not.toContain('ocr-scan-worker')
     expect(parent).not.toContain('scan(')
     const swift = readFileSync(
       join(dirname(readModuleSource(__dirname, './host').path), '../../../../native/mac-helper/OcrEngine.swift'),
       'utf8'
     )
-    expect(swift).toContain('recognitionLevel = .fast')
-    expect(swift).toContain('usesLanguageCorrection = false')
-    expect(swift).toContain('private let firstPassEdge = 960')
-    expect(swift).toContain('private let secondPassEdge = 1280')
-    expect(swift).not.toContain('.accurate')
+    expect(swift).toContain('private let firstPassEdge = 1280')
+    expect(swift).toContain('private let secondPassEdge = 1920')
+    expect(swift).toContain('.accurate')
   })
 
   it('the Windows helper stays one long-lived process at below-normal priority', () => {

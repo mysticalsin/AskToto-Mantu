@@ -283,10 +283,51 @@ export function streamDust(opts: StreamOptions): StreamHandle {
         mentions: [{ configurationId: opts.model }],
         context: dustContext()
       }
+      // Step-2 visual escalation ONLY (never Step 1): when on-device OCR detected charts, diagrams,
+      // images, or insufficient text, upload the single compressed JPEG as a Dust conversation fragment
+      // so the Dust agent (e.g. Mantu Métis app) can inspect visuals deeply. Degrades seamlessly to
+      // crisp 1920px OCR text if upload is unavailable or fails.
+      let visualFragment: { fileId: string; title: string; context: Record<string, unknown> } | null = null
+      if (opts.req.visionImage && typeof api.uploadFile === 'function') {
+        try {
+          const imgBytes = Buffer.from(opts.req.visionImage, 'base64')
+          if (imgBytes.byteLength > 0 && imgBytes.byteLength <= 4 * 1024 * 1024) {
+            const fileObject = new File([imgBytes], 'screen-capture.jpg', { type: 'image/jpeg' })
+            const uploaded = await api.uploadFile({
+              contentType: 'image/jpeg',
+              fileName: 'screen-capture.jpg',
+              fileSize: imgBytes.byteLength,
+              useCase: 'conversation',
+              fileObject,
+              signal: controller.signal
+            })
+            if (uploaded && !uploaded.isErr?.() && uploaded.value?.sId) {
+              visualFragment = {
+                fileId: uploaded.value.sId,
+                title: 'Screen capture',
+                context: dustContext()
+              }
+            }
+          }
+        } catch {
+          /* best-effort visual escalation — crisp OCR text in messageBody remains intact */
+        }
+      }
       const reusable = cachedConversation()
       if (reusable) {
         // This ask claimed a conversation created elsewhere (e.g. the prewarm), so nobody must wait on it.
         releaseGate()
+        if (visualFragment && typeof api.postContentFragment === 'function') {
+          try {
+            await api.postContentFragment({
+              conversationId: reusable.conversationId,
+              contentFragment: visualFragment,
+              signal: controller.signal
+            })
+          } catch {
+            /* fall back to OCR text without blocking the user message */
+          }
+        }
         // Same meeting, same agent — continue the existing conversation instead of starting cold.
         const posted = await api.postUserMessage({
           conversationId: reusable.conversationId,
@@ -323,6 +364,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
           title: null,
           visibility: 'unlisted',
           message: messageBody,
+          ...(visualFragment ? { contentFragments: [visualFragment] } : {}),
           signal: controller.signal
         })
         releaseGate()

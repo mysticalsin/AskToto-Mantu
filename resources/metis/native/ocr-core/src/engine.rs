@@ -142,7 +142,11 @@ impl Engine {
         let fitted = fit(width, height, max_edge);
         downscale(pixels, width, height, fitted, &mut self.scratch.bgra);
         let len = (fitted.width as usize) * (fitted.height as usize) * 4;
-        contrast(&mut self.scratch.bgra[..len], &mut self.scratch.samples);
+        // Skip global linear contrast stretch on Accurate mode: Apple Vision's neural recognizer reads
+        // low-contrast dark-mode and anti-aliased thin glyphs more reliably from unclipped pixel values.
+        if mode == Mode::Fast {
+            contrast(&mut self.scratch.bgra[..len], &mut self.scratch.samples);
+        }
         let recognized = self.recognize_plane(Plane::Full, fitted.width, fitted.height, len, mode);
         let lines = match recognized {
             Ok(lines) => lines,

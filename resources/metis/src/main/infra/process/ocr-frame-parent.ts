@@ -169,10 +169,12 @@ function defaultFork(): FrameChild {
 export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFrameParent {
   const fork = options.fork ?? defaultFork
   const hangMs = options.hangMs ?? 15_000
+  const coldAccurateHangMs = Math.max(hangMs, 35_000)
   const idleMs = options.idleMs ?? OCR_FRAME_IDLE_MS
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   const now = options.now ?? (() => Date.now())
   let child: FrameChild | null = null
+  let childAccurateWarm = false
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
   let reason: string | null = null
@@ -212,6 +214,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     if (child) return child
     try {
       child = fork()
+      childAccurateWarm = false
     } catch {
       return null
     }
@@ -267,17 +270,18 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     idleTimer.unref?.()
   }
 
-  const ask = (body: Record<string, unknown>): Promise<FrameReply | null> => {
+  const ask = (body: Record<string, unknown>, timeoutOverrideMs?: number): Promise<FrameReply | null> => {
     clearIdle()
     const target = ensureChild()
     if (!target) return Promise.resolve(null)
     const id = String(nextId++)
+    const waitMs = timeoutOverrideMs ?? hangMs
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(id)
         penalize(target)
         resolve(null)
-      }, hangMs)
+      }, waitMs)
       pending.set(id, (reply) => {
         clearTimeout(timer)
         resolve(reply)
@@ -299,8 +303,10 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     image: string,
     pixels?: OcrFramePixels | null
   ): Promise<ScreenReading | null> => {
-    const reply = await ask(withPixels({ type: 'read', image, mode }, pixels))
+    const budget = mode === 'accurate' && !childAccurateWarm ? coldAccurateHangMs : hangMs
+    const reply = await ask(withPixels({ type: 'read', image, mode }, pixels), budget)
     assertReadable(reply)
+    if (mode === 'accurate') childAccurateWarm = true
     noteEngine(reply)
     if (!reply.text || !(reply.text.width > 0 && reply.text.height > 0)) return null
     const speakers = speakerScoresOf(reply.speakers)
@@ -328,8 +334,10 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
       }
     },
     async readText(image, pixels) {
-      const reply = await ask(withPixels({ type: 'read', image, mode: 'accurate' }, pixels))
+      const budget = !childAccurateWarm ? coldAccurateHangMs : hangMs
+      const reply = await ask(withPixels({ type: 'read', image, mode: 'accurate' }, pixels), budget)
       assertReadable(reply)
+      childAccurateWarm = true
       noteEngine(reply)
       return typeof reply.flat === 'string' ? reply.flat : null
     },

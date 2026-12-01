@@ -1,8 +1,9 @@
 //! Downscale and contrast into buffers that grow once, then stay put.
 
-/// 1280 keeps a 1200 px card at full size. A 960 box-filter closed the eye of "e" and lost categories.
+/// Fast background pass stays at 1280 px for ultra-low idle CPU; interactive/escalated Accurate neural
+/// pass runs at 1920 px so 10-11pt Retina/4K UI text (dark IDEs, Excel, Slack, slides) reads crisply.
 pub const FAST_EDGE: u32 = 1280;
-pub const ACCURATE_EDGE: u32 = 1280;
+pub const ACCURATE_EDGE: u32 = 1920;
 
 #[derive(Clone, Copy)]
 pub struct Fit {

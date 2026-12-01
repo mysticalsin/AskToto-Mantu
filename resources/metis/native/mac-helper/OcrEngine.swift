@@ -33,8 +33,8 @@ private func applyBackgroundQos() {
     setpriority(PRIO_PROCESS, 0, 19)
 }
 
-private let firstPassEdge = 960
-private let secondPassEdge = 1280
+private let firstPassEdge = 1280
+private let secondPassEdge = 1920
 private let cellCount = 32
 private let cellDelta: UInt64 = 16
 private let strongCellDelta: UInt64 = 48
@@ -162,7 +162,32 @@ private func recognizeFast(_ image: CGImage) throws -> [OcrLine] {
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        traceOcr("ocr vision w=\(image.width) h=\(image.height)")
+        traceOcr("ocr vision level=fast w=\(image.width) h=\(image.height)")
+        try handler.perform([request])
+        var lines: [OcrLine] = []
+        for observation in request.results ?? [] {
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let box = observation.boundingBox
+            lines.append(
+                OcrLine(
+                    text: candidate.string,
+                    confidence: Double(candidate.confidence),
+                    box: [box.origin.x, box.origin.y, box.size.width, box.size.height]
+                )
+            )
+        }
+        return lines
+    }
+}
+
+private func recognizeAccurate(_ image: CGImage) throws -> [OcrLine] {
+    try autoreleasepool {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.recognitionLanguages = ["en-US", "fr-FR"]
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        traceOcr("ocr vision level=accurate w=\(image.width) h=\(image.height)")
         try handler.perform([request])
         var lines: [OcrLine] = []
         for observation in request.results ?? [] {
@@ -246,14 +271,14 @@ private func recognize(_ image: CGImage) throws -> OcrResult {
         }
     }
     var lines = try recognizeFast(scaled(image, maxEdge: firstPassEdge))
-    if lines.isEmpty && max(image.width, image.height) > firstPassEdge {
-        lines = try recognizeFast(scaled(image, maxEdge: secondPassEdge))
+    if lines.isEmpty {
+        lines = try recognizeAccurate(scaled(image, maxEdge: secondPassEdge))
     }
     traceOcr(String(format: "ocr mode=full ms=%.0f", (CFAbsoluteTimeGetCurrent() - started) * 1000))
     return remember(cells, lines, image)
 }
 
-/// Decode at the recognition size. A full 1440p bitmap misses the pass budget before Vision starts.
+/// Decode at the recognition size. 1920 px preserves dense Retina/4K UI typography cleanly.
 func decodeCapped(_ data: Data, maxEdge: Int) -> CGImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
     let edge = max(1, maxEdge)
@@ -266,12 +291,8 @@ func decodeCapped(_ data: Data, maxEdge: Int) -> CGImage? {
 }
 
 func recognizeData(_ data: Data) throws -> OcrResult? {
-    guard let first = decodeCapped(data, maxEdge: firstPassEdge) else { return nil }
-    let recognized = try recognize(first)
-    if !recognized.lines.isEmpty { return recognized }
-    guard let larger = decodeCapped(data, maxEdge: secondPassEdge) else { return recognized }
-    if max(larger.width, larger.height) <= max(first.width, first.height) { return recognized }
-    return try recognize(larger)
+    guard let full = decodeCapped(data, maxEdge: secondPassEdge) else { return nil }
+    return try recognize(full)
 }
 
 func runOcr(inputPath: String) -> Never {

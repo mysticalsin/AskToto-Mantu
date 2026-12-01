@@ -4,6 +4,7 @@ import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } fro
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
+import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
 
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
 const cacheUnsupported = new Set<string>()
@@ -13,7 +14,14 @@ function cacheEndpointKey(opts: StreamOptions): string {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function openaiMessages(req: AskStart, system: string, breakpoint = false, cachedPrefix?: string, volatile?: string): any[] {
+function openaiMessages(
+  req: AskStart,
+  system: string,
+  breakpoint = false,
+  cachedPrefix?: string,
+  volatile?: string,
+  includeVisionImage = false
+): any[] {
   const systemContent =
     breakpoint && cachedPrefix !== undefined
       ? [
@@ -23,7 +31,17 @@ function openaiMessages(req: AskStart, system: string, breakpoint = false, cache
       : system
   const msgs: any[] = [{ role: 'system', content: systemContent }]
   for (const t of req.history) msgs.push({ role: t.role, content: t.content })
-  msgs.push({ role: 'user', content: userText(req) })
+  if (includeVisionImage && req.visionImage) {
+    msgs.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: userText(req) },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${req.visionImage}`, detail: 'auto' } }
+      ]
+    })
+  } else {
+    msgs.push({ role: 'user', content: userText(req) })
+  }
   return msgs
 }
 
@@ -64,6 +82,17 @@ function isPromptCacheRejection(e: unknown): boolean {
       body.includes('prompt_cache_key') ||
       body.includes('prompt_cache_options') ||
       body.includes('prompt_cache_breakpoint'))
+  )
+}
+function isVisionImageRejection(e: unknown): boolean {
+  const body = rejectionBody(e)
+  return (
+    !!body &&
+    (body.includes('image_url') ||
+      body.includes('multimodal') ||
+      body.includes('does not support image') ||
+      body.includes('vision is not supported') ||
+      body.includes('invalid content type'))
   )
 }
 
@@ -121,11 +150,13 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     const wantCache =
       isOpenAICloudCacheEligible(opts.providerId, opts.kind, !!opts.llamaSlotOptions) &&
       !cacheUnsupported.has(cacheEndpointKey(opts))
+    const wantVisionImage = Boolean(opts.req.visionImage && modelSupportsVision(opts.providerId, opts.model))
     const doStream = async (
       includeUsage: boolean,
       includeEffort: boolean,
       includeResponseFormat = true,
-      includePromptCache = wantCache
+      includePromptCache = wantCache,
+      includeVisionImage = wantVisionImage
     ): Promise<{
       usage: ReturnType<typeof mapOpenAIUsage>
       sawReasoning: boolean
@@ -137,7 +168,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       const params: any = {
         model: opts.model,
         stream: true,
-        messages: openaiMessages(opts.req, opts.system, includePromptCache, cachedPrefix, volatile)
+        messages: openaiMessages(opts.req, opts.system, includePromptCache, cachedPrefix, volatile, includeVisionImage)
       }
       if (includePromptCache) {
         if (opts.promptCacheKey) params.prompt_cache_key = opts.promptCacheKey
@@ -245,29 +276,38 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       // Prompt-cache fields join the same ladder: a 400 strips them once and marks the endpoint
       // unsupported so later asks do not keep paying the extra round trip.
       try {
-        usageResult = await doStream(true, true, true, wantCache)
+        usageResult = await doStream(true, true, true, wantCache, wantVisionImage)
       } catch (e1) {
         if (controller.signal.aborted) throw e1
         const dropUsage = isStreamOptionsRejection(e1)
         const dropEffort = isReasoningEffortRejection(e1)
         const dropFormat = isResponseFormatRejection(e1)
         const dropCache = isPromptCacheRejection(e1)
-        if (!dropUsage && !dropEffort && !dropFormat && !dropCache) throw e1
+        const dropVision = wantVisionImage && isVisionImageRejection(e1)
+        if (!dropUsage && !dropEffort && !dropFormat && !dropCache && !dropVision) throw e1
         if (dropCache) cacheUnsupported.add(cacheEndpointKey(opts))
         try {
-          usageResult = await doStream(!dropUsage, !dropEffort, !dropFormat, wantCache && !dropCache)
+          usageResult = await doStream(
+            !dropUsage,
+            !dropEffort,
+            !dropFormat,
+            wantCache && !dropCache,
+            wantVisionImage && !dropVision
+          )
         } catch (e2) {
           if (controller.signal.aborted) throw e2
           const dropCache2 = isPromptCacheRejection(e2)
+          const dropVision2 = wantVisionImage && isVisionImageRejection(e2)
           if (dropCache2) cacheUnsupported.add(cacheEndpointKey(opts))
           if (
             !isStreamOptionsRejection(e2) &&
             !isReasoningEffortRejection(e2) &&
             !isResponseFormatRejection(e2) &&
-            !dropCache2
+            !dropCache2 &&
+            !dropVision2
           )
             throw e2
-          usageResult = await doStream(false, false, false, false)
+          usageResult = await doStream(false, false, false, false, false)
         }
       }
       wd.clear()

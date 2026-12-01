@@ -5,7 +5,20 @@ import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, i
 
 function anthropicMessages(req: AskStart): Anthropic.MessageParam[] {
   const msgs: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }))
-  msgs.push({ role: 'user', content: userText(req) })
+  if (req.visionImage) {
+    msgs.push({
+      role: 'user',
+      content: [
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/jpeg', data: req.visionImage }
+        },
+        { type: 'text', text: userText(req) }
+      ]
+    })
+  } else {
+    msgs.push({ role: 'user', content: userText(req) })
+  }
   return msgs
 }
 

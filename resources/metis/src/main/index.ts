@@ -217,6 +217,7 @@ import {
   selectReadableDisplayCapture
 } from './features/screen-ocr/multi-display-fallback'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
+import { modelSupportsVision } from './features/screen-ocr/visual-escalation'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
@@ -7331,9 +7332,11 @@ function registerIpc(): void {
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
       if (answerInstantly(req, turn, s)) return
-      // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
-      // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
+      // screenContext and visionImage are MAIN-ONLY fields (like brainContext): never trust values the
+      // renderer sent. Clear unconditionally after parse, then set strictly from main's own on-device
+      // screen pipeline AFTER all privacy gates pass.
       req.screenContext = undefined
+      req.visionImage = undefined
       // req.redactPrompt marks a prompt that is itself transcript-derived rather than user-typed (e.g. the fact-check
       // fallback): redact it too. Typed-claim asks never set it, so typed prompts are untouched.
       if (s.redactSensitive && req.redactPrompt) req.prompt = redactSecrets(req.prompt)
@@ -7376,6 +7379,9 @@ function registerIpc(): void {
       // Privacy-by-design pre-gate: evaluate foreground exclusions BEFORE ambient context, followUp
       // (`groundScreenAsk` rewrites `req.mode` to 'answer' and deletes `req.image`), or vision OCR.
       const wasVisionAsk = req.mode === 'vision' || Boolean(req.image)
+      // Keep a local reference ONLY inside main for Step-2 visual escalation AFTER both pre- and post-OCR
+      // privacy gates pass (never attached if excluded, privateView, or text-rich OCR is sufficient).
+      const rawAskImage = typeof req.image === 'string' && req.image.trim().length > 0 ? req.image : undefined
       const frontBefore = screenPreprocess.foreground()
       const preScreenExclusion = isSensitiveScreenTarget({
         appId: frontBefore?.windowId ?? '',
@@ -7428,6 +7434,7 @@ function registerIpc(): void {
         if (postScreenExclusion.excluded) {
           req.screenContext = undefined
           req.image = undefined
+          req.visionImage = undefined
           ocrCapture.forget()
           if (postScreenExclusion.reason === 'private-view') liveScreenIntel().clear()
           if (wasVisionAsk) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
@@ -7451,6 +7458,33 @@ function registerIpc(): void {
             }
           } catch {
             /* keep primary OCR context intact */
+          }
+          // Step-2 visual escalation (Cluely-style OCR-first, vision-only-when-needed):
+          // Only after ALL privacy checks passed, attach the compressed screenshot when charts, images,
+          // diagrams, visual prompts, or sparse/garbled OCR need deeper multimodal understanding.
+          if (wasVisionAsk && rawAskImage && !preScreenExclusion.excluded && !privateViewOn()) {
+            const esc = ocrCapture.escalateVisual(rawAskImage, req)
+            if (esc.escalate) {
+              mainLog.info('[screen-ocr] step-2 visual escalation', {
+                reason: esc.reason,
+                pictureCount: esc.pictureCount
+              })
+            }
+          }
+        }
+      } else if (wasVisionAsk && rawAskImage && !preScreenExclusion.excluded && !privateViewOn()) {
+        // Pure image/chart/photo screen where Step-1 OCR found zero text: escalate to Step-2 vision
+        // ONLY when the active/target provider actually accepts images (e.g. Dust, Claude, GPT-4o,
+        // Gemini, Grok) and pre-screen privacy passed. Text-only providers still get NO_SCREEN_TEXT_MESSAGE.
+        const targetPid = req.providerOverride ?? s.provider
+        const targetModel = s.providerModels[targetPid] ?? ''
+        if (modelSupportsVision(targetPid, targetModel)) {
+          const esc = ocrCapture.escalateVisual(rawAskImage, req)
+          if (esc.escalate) {
+            mainLog.info('[screen-ocr] step-2 visual escalation (zero-text visual)', {
+              reason: esc.reason,
+              pictureCount: esc.pictureCount
+            })
           }
         }
       }

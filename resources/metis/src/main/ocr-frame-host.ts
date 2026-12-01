@@ -14,9 +14,9 @@ import { scoreSpeakingTiles } from './features/speaker-from-screen/scores'
 import { extractScreenLines } from './mac-helper'
 import { createWinOcrReader, winOcrHelperPresent } from './features/screen-ocr/win-ocr'
 
-const OCR_MAX_EDGE = 1280
+const OCR_MAX_EDGE = 1920
 const OCR_JPEG_QUALITY = 90
-const VISION_JPEG_QUALITY = 72
+const VISION_JPEG_QUALITY = 78
 
 try {
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL)
@@ -301,4 +301,22 @@ if (port) {
     queue = queue.then(() => handle(raw).then((reply) => port.postMessage(reply)))
   })
   port.start?.()
+  // Prewarm Apple Vision's CoreML/ANE accurate recognizer asynchronously on a tiny 32x32 blank
+  // frame so the first user-triggered Capture Screen / Summarize Screen responds in ~75 ms instead
+  // of paying the 15-25 s cold CoreML graph compilation penalty during an interactive click.
+  if (reported.engine === 'rust' && process.platform === 'darwin') {
+    const prewarmTimer = setTimeout(() => {
+      queue = queue.then(async () => {
+        try {
+          suppliedPixels = { data: Buffer.alloc(32 * 32 * 4, 240), width: 32, height: 32 }
+          await bridge.ocrRead('prewarm', 'accurate')
+        } catch {
+          // Best-effort prewarm only.
+        } finally {
+          suppliedPixels = null
+        }
+      })
+    }, 250)
+    prewarmTimer.unref?.()
+  }
 }
