@@ -3,10 +3,11 @@
  * Blocks password managers, private/incognito windows, and password fields before any
  * screen text is indexed, delta-diffed, or stored.
  *
- * NOTE: Métis's own bundle IDs (`com.mantu.asktoto*`) are intentionally NOT excluded here:
- * Métis hides its own overlay from OS screen capture via `contentProtection`, so when the
- * user clicks Capture Screen / Summarize Screen (focusing Métis), OS capture reads the user's
- * work window behind Métis. Excluding Métis here broke every Capture Screen / Summarize Screen click.
+ * NOTE: Métis's own bundle IDs (`com.mantu.asktoto*`) are intentionally NOT in `DEFAULT_EXCLUDED_APPS`:
+ * clicking Capture Screen / Summarize Screen briefly focuses Métis, so excluding Métis globally broke
+ * every interactive capture. Instead, background ambient ticks defer when Métis is focused (preserving
+ * the underlying app's warm OCR cache), `liveScreenIntel` skips persisting self-focused captures when
+ * content protection is off, and strict Incognito / password-manager chrome checks still run on OCR lines.
  */
 
 export const DEFAULT_EXCLUDED_APPS: readonly string[] = [
@@ -41,11 +42,11 @@ const SELF_METIS_RE = /\b(com\.mantu\.asktoto(?:\.qa)?|metis(?:\s+qa)?|asktoto)\
  * "Passwords.kdbx - KeePassXC", "Bitwarden Vault", "Keychain Access") without matching long prose sentences.
  */
 const PASSWORD_MANAGER_HEADER_RE =
-  /^(?:(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(?:\s*[-—:|·]\s*[^\n]{1,40}|\s+(?:vault|personal|work|[\d.]+))?|[^\n]{1,40}\s*[-—:|·]\s*(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass))$/i
+  /^(?:(?:unlock\s+)?(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(?:\s*[-—:|·]\s*[^\n]{1,40}|\s+(?:vault|personal|work|is\s+locked|locked|[\d.]+))?|[^\n]{1,40}\s*[-—:|·]\s*(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass))$/i
 
 /** Strict Incognito/Private-browsing UI chrome lines (safe to check even when Metis itself is frontmost). */
 const STRICT_INCOGNITO_CHROME_RE =
-  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|new incognito tab|new inprivate tab|private browsing enabled|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)$/i
+  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|new incognito tab|new inprivate tab|private browsing enabled|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*(?:[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)|\(\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)\s*\))$/i
 
 const PASSWORD_ROLE_RE = /\b(axsecuretextfield|password|secret|passcode|pinfield)\b/i
 
@@ -68,12 +69,12 @@ function normalizeId(value: string | undefined): string {
   return (value ?? '').trim().toLowerCase()
 }
 
-function isBrowserTarget(appId?: string, appName?: string): boolean {
+export function isBrowserTarget(appId?: string, appName?: string): boolean {
   const combined = `${appId ?? ''} ${appName ?? ''}`.trim()
   return combined.length > 0 && BROWSER_APP_RE.test(combined)
 }
 
-function isSelfMetisTarget(appId?: string, appName?: string): boolean {
+export function isSelfMetisTarget(appId?: string, appName?: string): boolean {
   const combined = `${appId ?? ''} ${appName ?? ''}`.trim()
   return combined.length === 0 || SELF_METIS_RE.test(combined)
 }

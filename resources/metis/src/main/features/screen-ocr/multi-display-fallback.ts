@@ -172,6 +172,13 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
       return aPrimary - bPrimary
     })
 
+  let bestFallback: {
+    candidate: TSource
+    encoded: EncodedDisplayFrame
+    readable: boolean
+    substantive: number
+  } | null = null
+
   for (const candidate of others) {
     try {
       const altEncoded = await encodeSource(candidate)
@@ -179,7 +186,9 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
       const altText = await readText(altEncoded.ocrImage ?? altEncoded.image)
       const altReadable = hasReadableScreenText(altText)
       const altSubstantive = substantiveScreenTextScore(altText)
-      if (altReadable && (altSubstantive > initialSubstantive || (!initialReadable && altReadable))) {
+      if (!altReadable) continue
+      // Fast-path win: a monitor with genuine substantive application content beats menu-bar chrome.
+      if (altSubstantive >= 12 && altSubstantive > initialSubstantive) {
         return {
           src: candidate,
           matched: undefined,
@@ -187,8 +196,30 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
           encoded: altEncoded
         }
       }
+      // Otherwise record the best non-empty fallback and keep scanning remaining displays so
+      // an empty menu-bar monitor (substantive=0) never shadows a later monitor with real windows.
+      if (
+        (altSubstantive > initialSubstantive || !initialReadable) &&
+        (!bestFallback || altSubstantive > bestFallback.substantive)
+      ) {
+        bestFallback = {
+          candidate,
+          encoded: altEncoded,
+          readable: altReadable,
+          substantive: altSubstantive
+        }
+      }
     } catch {
       // Ignore candidate failure and try next display.
+    }
+  }
+
+  if (bestFallback) {
+    return {
+      src: bestFallback.candidate,
+      matched: undefined,
+      switched: true,
+      encoded: bestFallback.encoded
     }
   }
 

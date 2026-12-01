@@ -136,4 +136,25 @@ describe('selectReadableDisplayCapture', () => {
     ]
     expect(matchDisplaySource(sourcesWithBlankIds, 303, displays)?.id).toBe('screen:2:0')
   })
+
+  it('keeps scanning past a score-0 menu-bar display when the cursor monitor is completely blank', async () => {
+    const blankCursor = { id: 'screen:1:0', display_id: '1', img: 'blank' }
+    const menuOnly = { id: 'screen:2:0', display_id: '2', img: 'menu' }
+    const workMonitor = { id: 'screen:3:0', display_id: '3', img: 'work' }
+    const readText = vi.fn(async (img: string) => {
+      if (img === 'blank') return ''
+      if (img === 'menu') return 'Metis QA File Edit View Window Help Mon Nov 30 18:45 100%'
+      return 'Quarterly P&L Forecast and Client Renewal Plan'
+    })
+    const res = await selectReadableDisplayCapture({
+      src: blankCursor,
+      matched: blankCursor,
+      sources: [blankCursor, menuOnly, workMonitor],
+      primaryDisplayId: 2,
+      encodeSource: async (s) => ({ image: s.img, ocrImage: s.img, width: 1280, height: 720, print: null }),
+      readText
+    })
+    expect(res.src).toBe(workMonitor)
+    expect(res.switched).toBe(true)
+  })
 })

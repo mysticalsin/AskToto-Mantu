@@ -3,9 +3,9 @@ import type { AskStart } from '@shared/ipc'
 import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 
-function anthropicMessages(req: AskStart): Anthropic.MessageParam[] {
+function anthropicMessages(req: AskStart, includeVisionImage = true): Anthropic.MessageParam[] {
   const msgs: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }))
-  if (req.visionImage) {
+  if (includeVisionImage && req.visionImage) {
     msgs.push({
       role: 'user',
       content: [
@@ -30,6 +30,12 @@ function isTtlRejection(e: unknown): boolean {
   )
 }
 
+function isVisionRejection(e: unknown): boolean {
+  const status = (e as { status?: number })?.status
+  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  return status === 400 || blob.includes('400') || blob.includes('image') || blob.includes('invalid_request_error')
+}
+
 function systemBlocks(opts: StreamOptions, ttl: CacheTtl): Anthropic.TextBlockParam[] {
   const cached = opts.systemParts?.cachedPrefix ?? opts.system
   const volatile = opts.systemParts?.volatile ?? ''
@@ -49,6 +55,8 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
   let aborted = false
   let wd: { ping: () => void; clear: () => void }
   let usedTtl: CacheTtl = '1h'
+  let usedVision = Boolean(opts.req.visionImage)
+  let emittedText = false
   let current: ReturnType<Anthropic['messages']['stream']> | null = null
   const fail = (e: unknown): void => {
     if (settled || aborted) return // user-initiated abort isn't an error
@@ -62,18 +70,33 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
   // Omit it there; older models keep honoring the user's temperature setting.
   const noTemperature = /claude-(opus-4-[789]|opus-[5-9]|sonnet-[5-9]|fable|mythos)/i.test(opts.model)
 
-  const start = (ttl: CacheTtl): ReturnType<Anthropic['messages']['stream']> => {
+  const start = (ttl: CacheTtl, includeVisionImage: boolean): ReturnType<Anthropic['messages']['stream']> => {
     usedTtl = ttl
+    usedVision = includeVisionImage && Boolean(opts.req.visionImage)
     const stream = client.messages.stream({
       model: opts.model,
       max_tokens: opts.req.mode === 'recap' ? 8192 : 4096, // recaps run long — give them headroom
       ...(noTemperature ? {} : { temperature: opts.temperature }),
       // Breakpoint on the last STABLE system block. 1h TTL: meetings have coffee-break gaps.
       system: systemBlocks(opts, ttl),
-      messages: anthropicMessages(opts.req)
+      messages: anthropicMessages(opts.req, usedVision)
     })
     current = stream
     return stream
+  }
+
+  const maybeRetry = (e: unknown): boolean => {
+    if (usedTtl === '1h' && isTtlRejection(e)) {
+      wd.clear()
+      attach(start('5m', usedVision))
+      return true
+    }
+    if (usedVision && !emittedText && isVisionRejection(e)) {
+      wd.clear()
+      attach(start(usedTtl, false))
+      return true
+    }
+    return false
   }
 
   const attach = (stream: ReturnType<Anthropic['messages']['stream']>): void => {
@@ -85,16 +108,13 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
       stream.abort()
     }, opts.idleMs)
     stream.on('text', (t: string) => {
+      emittedText = true
       wd.ping()
       opts.handlers.onDelta(t)
     })
     stream.on('error', (e: unknown) => {
       if (settled || aborted) return
-      if (usedTtl === '1h' && isTtlRejection(e)) {
-        wd.clear()
-        attach(start('5m'))
-        return
-      }
+      if (maybeRetry(e)) return
       fail(e)
     })
     stream
@@ -112,16 +132,12 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
       })
       .catch((e: unknown) => {
         if (settled || aborted) return
-        if (usedTtl === '1h' && isTtlRejection(e)) {
-          wd.clear()
-          attach(start('5m'))
-          return
-        }
+        if (maybeRetry(e)) return
         fail(e)
       })
   }
 
-  attach(start('1h'))
+  attach(start('1h', Boolean(opts.req.visionImage)))
   return {
     abort: () => {
       aborted = true

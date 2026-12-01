@@ -15,6 +15,8 @@ export {
   isSensitiveScreenTarget,
   isPasswordAccessibilityNode,
   containsPrivateBrowserChrome,
+  isBrowserTarget,
+  isSelfMetisTarget,
   DEFAULT_EXCLUDED_APPS
 } from './privacy'
 export {

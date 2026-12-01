@@ -597,7 +597,12 @@ import { buildPrewarmMessages } from './llm/prewarm'
 import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
 import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
 import { createScreenPreprocess, latestAmbientVisionImage, type ScreenPreprocess } from './screen-preprocess'
-import { getLiveScreenIntelligence, isSensitiveScreenTarget } from './features/screen-intelligence'
+import {
+  getLiveScreenIntelligence,
+  isBrowserTarget,
+  isSelfMetisTarget,
+  isSensitiveScreenTarget
+} from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
 import { createStopAll } from './infra/process/stop-all'
 import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
@@ -4727,11 +4732,12 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
   // sources, so the cursor's own monitor can be filtered out (asleep/waking, HDR switch, protected content) while another
   // survives. Flag it (CaptureResult's field; the renderer's soft "captured a different monitor" notice consumes it)
   // rather than send the other monitor to the vision provider silently. A blank display_id proves nothing: no mismatch.
-  const capturedId = resolveSourceDisplayId(src)
-  const displayMismatch = switchedDisplay || (!matched && capturedId !== '')
+  const capturedId = String(src.display_id ?? '')
+  const displayMismatch = !matched && (capturedId !== '' || (typeof switchedDisplay === 'boolean' && switchedDisplay))
   // Report the display actually captured, not the one requested: that makes getScreenshot's "captured a different
   // display" guard a real check, and keeps a wrong-monitor frame from being cached under the cursor's display.
-  const dispId = /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
+  // When `matched` succeeded (including Windows ordinal matching where `screen:N:0` != Display.id), keep `disp.id`.
+  const dispId = matched ? disp.id : /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
   return {
     image: encoded.image,
     width: encoded.width,
@@ -7441,15 +7447,20 @@ function registerIpc(): void {
           if (wasVisionAsk) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
         } else {
           try {
-            liveScreenIntel().observe({
-              timestamp: Date.now(),
-              appId: frontNow?.windowId ?? '',
-              appName: frontNow?.title ?? '',
-              windowTitle: frontNow?.title ?? '',
-              visualHash: `screen-${Date.now().toString(16)}`,
-              ocrLines: freshLines,
-              privateViewOn: privateViewOn()
-            })
+            // Never index Métis's own overlay lines into persistent screen-history SQLite when
+            // content protection is off and Métis itself is the focused window.
+            const selfOverlayVisible = !s.contentProtection && isSelfMetisTarget(frontNow?.windowId, frontNow?.title)
+            if (!selfOverlayVisible) {
+              liveScreenIntel().observe({
+                timestamp: Date.now(),
+                appId: frontNow?.windowId ?? '',
+                appName: frontNow?.title ?? '',
+                windowTitle: frontNow?.title ?? '',
+                visualHash: `screen-${Date.now().toString(16)}`,
+                ocrLines: freshLines,
+                privateViewOn: privateViewOn()
+              })
+            }
             const recentChanges = liveScreenIntel()
               .deltas.recentDeltas(4)
               .filter((d) => d.eventType !== 'initial' && d.addedLines.length > 0)
@@ -7460,9 +7471,6 @@ function registerIpc(): void {
           } catch {
             /* keep primary OCR context intact */
           }
-          // Step-2 visual escalation (Cluely-style OCR-first, vision-only-when-needed):
-          // Only after ALL privacy checks passed, attach the compressed screenshot when charts, images,
-          // diagrams, visual prompts, or sparse/garbled OCR need deeper multimodal understanding.
           // Step-2 visual escalation (Cluely-style OCR-first, vision-only-when-needed):
           // Only after ALL privacy checks passed, attach the compressed screenshot when charts, images,
           // diagrams, visual prompts, or sparse/garbled OCR need deeper multimodal understanding.
@@ -7479,18 +7487,32 @@ function registerIpc(): void {
           }
         }
       } else if (wasVisionAsk && rawAskImage && !preScreenExclusion.excluded && !privateViewOn()) {
-        // Pure image/chart/photo screen where Step-1 OCR found zero text: escalate to Step-2 vision
-        // ONLY when the active/target provider actually accepts images (e.g. Dust, Claude, GPT-4o,
-        // Gemini, Grok) and pre-screen privacy passed. Text-only providers still get NO_SCREEN_TEXT_MESSAGE.
-        const targetPid = req.providerOverride ?? s.provider
-        const targetModel = s.providerModels[targetPid] ?? ''
-        if (modelSupportsVision(targetPid, targetModel)) {
-          const esc = ocrCapture.escalateVisual(rawAskImage, req)
-          if (esc.escalate) {
-            mainLog.info('[screen-ocr] step-2 visual escalation (zero-text visual)', {
-              reason: esc.reason,
-              pictureCount: esc.pictureCount
-            })
+        // Pure image/chart/photo screen where Step-1 OCR found zero text: re-check live foreground privacy
+        // AND refuse zero-text pixel escalation on browsers or self-focused Métis (where Incognito /
+        // password-manager indicators are only detectable via OCR chrome lines). Only verified non-browser,
+        // non-excluded apps (e.g. Preview, Keynote, Figma, Photos) escalate zero-text pixels.
+        const frontNow = screenPreprocess.foreground()
+        const zeroTextExclusion = isSensitiveScreenTarget({
+          appId: frontNow?.windowId ?? '',
+          appName: frontNow?.title ?? '',
+          windowTitle: frontNow?.title ?? '',
+          privateViewOn: privateViewOn()
+        })
+        const unverifiedSensitiveSurface =
+          zeroTextExclusion.excluded ||
+          isBrowserTarget(frontNow?.windowId, frontNow?.title) ||
+          isSelfMetisTarget(frontNow?.windowId, frontNow?.title)
+        if (!unverifiedSensitiveSurface && !privateViewOn()) {
+          const targetPid = req.providerOverride ?? s.provider
+          const targetModel = s.providerModels[targetPid] ?? ''
+          if (modelSupportsVision(targetPid, targetModel)) {
+            const esc = ocrCapture.escalateVisual(rawAskImage, req)
+            if (esc.escalate) {
+              mainLog.info('[screen-ocr] step-2 visual escalation (zero-text visual)', {
+                reason: esc.reason,
+                pictureCount: esc.pictureCount
+              })
+            }
           }
         }
       }

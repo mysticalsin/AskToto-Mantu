@@ -360,13 +360,28 @@ export function streamDust(opts: StreamOptions): StreamHandle {
         messageSId = posted.value.sId
         auditLog('dust.conversation', { action: 'reused' })
       } else {
-        const created = await api.createConversation({
+        let created = await api.createConversation({
           title: null,
           visibility: 'unlisted',
           message: messageBody,
           ...(visualFragment ? { contentFragments: [visualFragment] } : {}),
           signal: controller.signal
         })
+        if (
+          created.isErr() &&
+          visualFragment &&
+          !stopped() &&
+          !controller.signal.aborted &&
+          !/\b(401|403|unauthori|forbidden|token|expired)\b/i.test(created.error.message)
+        ) {
+          // If the Dust agent rejected the visual contentFragment, degrade cleanly to text-only OCR once.
+          created = await api.createConversation({
+            title: null,
+            visibility: 'unlisted',
+            message: messageBody,
+            signal: controller.signal
+          })
+        }
         releaseGate()
         if (stopped()) return
         if (created.isErr()) {

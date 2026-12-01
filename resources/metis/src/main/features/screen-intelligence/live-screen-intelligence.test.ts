@@ -264,6 +264,26 @@ describe('Live Screen Intelligence subsystem', () => {
         ocrLines: ['Passwords.kdbx - KeePassXC', 'Root Entry']
       })
     ).toBeNull()
+    expect(
+      engine.observe({
+        timestamp: clock + 6_850,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-paren-incognito-behind-metis',
+        ocrLines: ['Plan (Incognito)', 'Private roadmap draft']
+      })
+    ).toBeNull()
+    expect(
+      engine.observe({
+        timestamp: clock + 6_900,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-unlock-1p-behind-metis',
+        ocrLines: ['Unlock 1Password', 'Enter your account password']
+      })
+    ).toBeNull()
     const metisClickDelta = engine.observe({
       timestamp: clock + 7_000,
       appId: 'com.mantu.asktoto.qa',

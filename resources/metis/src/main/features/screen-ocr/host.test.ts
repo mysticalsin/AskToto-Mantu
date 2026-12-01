@@ -276,4 +276,11 @@ describe('screen-ocr host stability and async-only fallback', () => {
     expect(sparseEscalated).toEqual(accurateReading)
     expect(mocks.readAccurate).toHaveBeenCalledTimes(2)
   })
+
+  it('does not misclassify code, JSON, or punctuation-heavy screens as garbled OCR', () => {
+    const codeSnippet = '# 1. Feed stdin | a => b -> c :: { "ok": true, "ms": 11.5 } --flag foo_bar'
+    expect(isGarbledOcrText(codeSnippet)).toBe(false)
+    const tableSnippet = '| Q1 | Q2 | Q3 | Q4 | +14.2% | $42,000 | 0xFF |'
+    expect(isGarbledOcrText(tableSnippet)).toBe(false)
+  })
 })

@@ -79,12 +79,7 @@ async function mainReadScreen(image: string): Promise<ScreenReading | null> {
   }
 }
 
-/**
- * Detect low-quality / garbled fast-pass OCR (e.g., Apple Vision `fast` mode on dense dark-mode
- * Retina/4K UIs) where tokens have replacement glyphs, embedded digits/symbols inside words
- * (`rt8ilyR8vqnue`, `BNPP£ilb&8`), or symbol soup, so we escalate to `accurate` neural OCR.
- */
-export function isGarbledOcrText(text: string): boolean {
+function ocrGarbleStats(text: string): { total: number; garbled: number; clean: number } {
   const body = text
     .split('\n')
     .filter(
@@ -95,19 +90,26 @@ export function isGarbledOcrText(text: string): boolean {
     )
     .join(' ')
     .trim()
-  if (body.length < 12) return false
+  if (body.length < 12) return { total: 0, garbled: 0, clean: 0 }
   const words = body.split(/\s+/).filter(Boolean)
-  if (words.length < 4) return false
 
+  let total = 0
   let cleanWords = 0
   let garbledWords = 0
   for (const w of words) {
-    const core = w.replace(/^[("'[{<`.,;:!?-]+|[)"'\]}>`.,;:!?-]+$/g, '')
-    if (!core) {
-      garbledWords += 1
-      continue
-    }
+    const core = w.replace(/^[("'[{<`.,;:!?#*>|+=-]+|[)"'\]}>`.,;:!?#*>|+=-]+$/g, '')
+    // Pure punctuation/operators (e.g. `#`, `|`, `->`, `=>`, `::`, `//`, `·`) are normal in code,
+    // markdown, tables, and UI chrome — exclude them instead of counting them as garbled glyphs.
+    if (!core) continue
+    total += 1
     const hasReplacement = core.includes('\uFFFD')
+    const isUrlOrPath =
+      /^(https?:\/\/|\/|[A-Za-z]:\\)/.test(core) ||
+      (core.includes('/') && core.includes('.')) ||
+      /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(core)
+    const isCodeIdentifier =
+      /^[A-Za-z_$][A-Za-z0-9_$-]*(?:\.[A-Za-z_$][A-Za-z0-9_$-]*)*$/.test(core) &&
+      (core.includes('_') || core.includes('.') || core.includes('-') || /^[a-z]+[A-Z][A-Za-z0-9]*$/.test(core))
     const hasDigitInsideLetters = /[A-Za-zÀ-ÖØ-öø-ÿ]\d[A-Za-zÀ-ÖØ-öø-ÿ]/.test(core)
     const hasSymbolInsideWord = /[A-Za-z0-9À-ÖØ-öø-ÿ][£&¥§|~^`\\][A-Za-z0-9À-ÖØ-öø-ÿ]/.test(core)
     const letters = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) ?? []).length
@@ -115,11 +117,10 @@ export function isGarbledOcrText(text: string): boolean {
     const alnumRatio = alnum / Math.max(1, core.length)
     const letterRatio = letters / Math.max(1, core.length)
     const isSymbolSoup = alnum === 0 || (alnumRatio < 0.4 && core.length >= 2)
-    const isUrlOrPath = /^(https?:\/\/|\/|[A-Za-z]:\\)/.test(core) || (core.includes('/') && core.includes('.'))
 
     if (
       hasReplacement ||
-      (!isUrlOrPath && (hasDigitInsideLetters || hasSymbolInsideWord)) ||
+      (!isUrlOrPath && !isCodeIdentifier && (hasDigitInsideLetters || hasSymbolInsideWord)) ||
       isSymbolSoup
     ) {
       garbledWords += 1
@@ -132,14 +133,28 @@ export function isGarbledOcrText(text: string): boolean {
         core
       )
     const isCleanNumberOrCode =
-      /^[$€£¥+-]?\d[\d,.:/%-]*[A-Za-z%]?$/.test(core) || /^[A-Z]{1,4}\d{1,4}(?:\.\d+)?[A-Za-z%]?$/.test(core)
-    if (isCleanWord || isCommonTwoLetter || isCleanNumberOrCode || isUrlOrPath) {
+      /^[$€£¥+-]?\d[\d,.:/%-]*[A-Za-z%]?$/.test(core) ||
+      /^[A-Z]{1,4}\d{1,4}(?:\.\d+)?[A-Za-z%]?$/.test(core) ||
+      /^0x[0-9a-fA-F]+$/.test(core)
+    if (isCleanWord || isCommonTwoLetter || isCleanNumberOrCode || isUrlOrPath || isCodeIdentifier) {
       cleanWords += 1
     }
   }
+  return { total, garbled: garbledWords, clean: cleanWords }
+}
 
-  const total = Math.max(1, words.length)
-  return garbledWords / total >= 0.15 || cleanWords / total < 0.45
+/**
+ * Detect low-quality / garbled fast-pass OCR (e.g., Apple Vision `fast` mode on dense dark-mode
+ * Retina/4K UIs) where tokens have replacement glyphs, embedded digits/symbols inside words
+ * (`rt8ilyR8vqnue`, `BNPP£ilb&8`), or symbol soup, so we escalate to `accurate` neural OCR.
+ * Preserves legitimate code, punctuation, URLs, JSON, and numeric tables without false positives.
+ */
+export function isGarbledOcrText(text: string): boolean {
+  const { total, garbled, clean } = ocrGarbleStats(text)
+  if (total < 4) return false
+  const garbleRatio = garbled / total
+  const cleanRatio = clean / total
+  return (garbled >= 2 && garbleRatio >= 0.15) || (total >= 6 && garbled >= 1 && cleanRatio < 0.35)
 }
 
 /** True when a fast-mode reading missed text (left as picture boxes) or produced garbled glyphs. */
@@ -160,10 +175,12 @@ async function readTextWithFallback(image: string): Promise<string | null> {
   // FIRST (~65-85 ms warm on Apple Silicon), avoiding fast-mode gibberish on dark Retina IDEs, Excel,
   // and Slack, with automatic fallback to fast mode and the out-of-process system helper.
   const pixels = decodeMainFrame(image)
+  let accurateCandidate: string | null = null
   try {
     const accurateText = await frames().readText(image, pixels)
-    if (typeof accurateText === 'string' && accurateText.trim().length > 0 && !isGarbledOcrText(accurateText)) {
-      return accurateText
+    if (typeof accurateText === 'string' && accurateText.trim().length > 0) {
+      if (!isGarbledOcrText(accurateText)) return accurateText
+      accurateCandidate = accurateText
     }
   } catch {
     // Accurate read failed or timed out. Fast mode and system helper still get a turn.
@@ -171,10 +188,19 @@ async function readTextWithFallback(image: string): Promise<string | null> {
   try {
     const primary = await frames().readLines(image, pixels)
     const flat = readableFlat(primary)
-    if (flat) return flat
+    if (flat) {
+      if (!accurateCandidate) return flat
+      // Never downgrade an accurate read to a worse fast read: prefer whichever has lower garble rate.
+      const acc = ocrGarbleStats(accurateCandidate)
+      const fst = ocrGarbleStats(flat)
+      const accRate = acc.total > 0 ? acc.garbled / acc.total : 0
+      const fstRate = fst.total > 0 ? fst.garbled / fst.total : 1
+      return fstRate < accRate && !isGarbledOcrText(flat) ? flat : accurateCandidate
+    }
   } catch {
     // Fast read failed. The system helper still gets a turn.
   }
+  if (accurateCandidate) return accurateCandidate
   return readableFlat(await mainReadScreen(image))
 }
 
