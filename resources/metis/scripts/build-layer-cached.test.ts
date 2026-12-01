@@ -31,10 +31,17 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     for (const out of [
       'out/main/index.js',
       'out/main/parakeet-asr-host.js',
+      'out/main/speaker-embedding-host.js',
+      'out/main/parakeet-extract-host.js',
       'out/main/whisper-asr-host.js',
       'out/main/ocr-frame-host.js',
+      'out/main/meeting-speech-worker.js',
       'out/preload/index.js',
       'out/preload/intelligence.js',
+      'out/preload/import-decoder.js',
+      'out/preload/permission-helper.js',
+      'out/preload/confirm-window.js',
+      'out/preload/dictation-hud.js',
       'out/preload/coach.js',
       'out/renderer/index.html'
     ]) {
@@ -56,9 +63,11 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     expect(clean.dirty).toEqual([])
     expect(clean.cached).toEqual(['main', 'preload', 'renderer'])
 
-    // Adding/editing a unit test file invalidates ZERO build layers!
+    // Adding/editing a unit test file or test helper invalidates ZERO build layers!
     writeFileSync(join(root, 'src/main/feature.test.ts'), 'expect(1).toBe(1)\n')
     writeFileSync(join(root, 'src/renderer/App.test.tsx'), 'expect(1).toBe(1)\n')
+    mkdirSync(join(root, 'src/renderer/test-helpers'), { recursive: true })
+    writeFileSync(join(root, 'src/renderer/test-helpers/fake.ts'), 'export const fake = 1\n')
     expect(planCachedBuildLayers({ rootDir: root, stampDir, env: {} }).dirty).toEqual([])
 
     // Editing src/main/** invalidates ONLY main (preload and renderer stay cached!)

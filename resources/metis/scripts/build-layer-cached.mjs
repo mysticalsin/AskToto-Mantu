@@ -59,15 +59,26 @@ const LAYER_SPEC = {
     requiredOutputs: [
       'out/main/index.js',
       'out/main/parakeet-asr-host.js',
+      'out/main/speaker-embedding-host.js',
+      'out/main/parakeet-extract-host.js',
       'out/main/whisper-asr-host.js',
-      'out/main/ocr-frame-host.js'
+      'out/main/ocr-frame-host.js',
+      'out/main/meeting-speech-worker.js'
     ]
   },
   preload: {
     dirs: ['src/preload', 'src/shared'],
     files: ['electron.vite.config.ts', 'package.json', 'package-lock.json', 'tsconfig.node.json'],
     envKeys: ['METIS_QA_IDENTITY'],
-    requiredOutputs: ['out/preload/index.js', 'out/preload/intelligence.js', 'out/preload/coach.js']
+    requiredOutputs: [
+      'out/preload/index.js',
+      'out/preload/intelligence.js',
+      'out/preload/import-decoder.js',
+      'out/preload/permission-helper.js',
+      'out/preload/confirm-window.js',
+      'out/preload/dictation-hud.js',
+      'out/preload/coach.js'
+    ]
   },
   renderer: {
     dirs: ['src/renderer', 'src/shared'],
@@ -98,7 +109,7 @@ function walkNonTestFiles(dir, out) {
     }
     const full = join(dir, entry.name)
     if (entry.isDirectory()) {
-      if (entry.name === '__fixtures__' || entry.name === '__mocks__') continue
+      if (entry.name === '__fixtures__' || entry.name === '__mocks__' || entry.name === 'test-helpers') continue
       walkNonTestFiles(full, out)
     } else if (entry.isFile() && !TEST_FILE_RE.test(entry.name) && !DOC_FILE_RE.test(entry.name)) {
       out.push(full)
