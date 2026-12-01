@@ -355,8 +355,34 @@ function writeFileSafeNoSymlink(filePath: string, content: string): boolean {
   return true
 }
 
+const RESERVED_OKF_SLUGS = new Set([
+  'index',
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  'com1',
+  'com2',
+  'com3',
+  'com4',
+  'com5',
+  'com6',
+  'com7',
+  'com8',
+  'com9',
+  'lpt1',
+  'lpt2',
+  'lpt3',
+  'lpt4',
+  'lpt5',
+  'lpt6',
+  'lpt7',
+  'lpt8',
+  'lpt9'
+])
+
 function jsSlugify(input: string): string {
-  return (
+  const base =
     input
       .normalize('NFKD')
       .replace(/[\u0300-\u036f]/g, '')
@@ -364,7 +390,7 @@ function jsSlugify(input: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 64) || 'untitled'
-  )
+  return RESERVED_OKF_SLUGS.has(base) ? `${base}-note` : base
 }
 
 function uniqueJsMdFile(baseSlug: string, active: Set<string>): string {

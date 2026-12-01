@@ -57,9 +57,15 @@ function seededMarkerPath(): string {
   return join(app.getPath('userData'), '.cloudflare-key-seeded')
 }
 
-/** Absolute path of the packaged encrypted blob (ciphertext only — see the file header). */
+/** Absolute path of the packaged (or local dev) encrypted blob (ciphertext only — see the file header). */
 function bundlePath(): string {
-  return join(process.resourcesPath, 'cloudflare-embed', 'key.json')
+  const packaged = join(process.resourcesPath, 'cloudflare-embed', 'key.json')
+  if (existsSync(packaged)) return packaged
+  if (app.isPackaged === false && typeof app.getAppPath === 'function') {
+    const devBlob = join(app.getAppPath(), 'build', 'cloudflare-embed', 'key.json')
+    if (existsSync(devBlob)) return devBlob
+  }
+  return packaged
 }
 
 /**

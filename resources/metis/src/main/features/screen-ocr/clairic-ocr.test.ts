@@ -7,7 +7,8 @@ import {
   clearClairicCache,
   extractWithClairic,
   formatClairicResponse,
-  resolveClairicEndpoint
+  resolveClairicEndpoint,
+  selectClairicModel
 } from './clairic-ocr'
 
 describe('Cloudflare @cf/cloudflare/clairic System One multimodal OCR', () => {
@@ -165,5 +166,49 @@ describe('Cloudflare @cf/cloudflare/clairic System One multimodal OCR', () => {
     } finally {
       server.close()
     }
+  })
+
+  it('drops in-flight results and refuses to cache them if clearClairicCache fires mid-request', async () => {
+    clearClairicCache()
+    expect(selectClairicModel(true)).toBe(CLAIRIC_MODEL_ID)
+    expect(selectClairicModel(false)).toBe(CLAIRIC_FLASH_MODEL_ID)
+
+    let releaseFetch!: () => void
+    const gate = new Promise<void>((r) => {
+      releaseFetch = r
+    })
+    let calls = 0
+    const delayedFetch = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) await gate
+      return new Response(
+        JSON.stringify({
+          success: true,
+          result: { answers: { summary: { value: 'Secret screen content', confidence: 0.99 } } }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      )
+    })
+
+    const inflight = extractWithClairic({
+      token: 'cf-test-token-123456789012345',
+      cloudflareBaseUrl: 'https://metis-cloudflare-proxy.example.workers.dev/v1',
+      state: 'Sensitive screen before Private View',
+      fetchFn: delayedFetch as unknown as typeof fetch
+    })
+    clearClairicCache()
+    releaseFetch()
+
+    expect(await inflight).toBeNull()
+
+    // A subsequent call after Private View turns off must NOT get a stale cached hit
+    const after = await extractWithClairic({
+      token: 'cf-test-token-123456789012345',
+      cloudflareBaseUrl: 'https://metis-cloudflare-proxy.example.workers.dev/v1',
+      state: 'Sensitive screen before Private View',
+      fetchFn: delayedFetch as unknown as typeof fetch
+    })
+    expect(after?.cached).toBe(false)
+    expect(calls).toBe(2)
   })
 })

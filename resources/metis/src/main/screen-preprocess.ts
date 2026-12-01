@@ -302,6 +302,12 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   function noteHeldSpeakers(windowId: string, scores: readonly { name: string; score: number }[], at: number): void {
     const front = watcher?.current()
     const title = front && front.windowId === windowId ? front.title : ''
+    const excluded = appExcluded(windowId, deps.excludedAppIds?.() ?? [])
+    const privateWindow = deps.privateViewOn() || deps.privateWindow?.() === true
+    if (excluded || privateWindow) {
+      forgetScreen()
+      return
+    }
     const gatePlatform = platform === 'win32' ? 'win32' : platform === 'darwin' ? 'darwin' : 'other'
     noteScreenScores({
       platform: gatePlatform,
@@ -309,8 +315,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       title,
       permission: 'granted',
       screenContextOn: true,
-      excluded: false,
-      privateWindow: false,
+      excluded,
+      privateWindow,
       scores,
       at
     })
@@ -320,6 +326,26 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   function replayHeldSpeakers(windowId: string): void {
     if (heldSpeakerWindow !== windowId || activeWindowId() !== windowId) return
     if (heldSpeakerScores.length === 0) return
+    const front = watcher?.current()
+    const title = front && front.windowId === windowId ? front.title : ''
+    const cachedLines =
+      cache && cache.windowId === windowId && cache.description !== NO_SCREEN_TEXT_MESSAGE
+        ? cache.description.split('\n')
+        : undefined
+    const sensitive = isSensitiveScreenTarget({
+      appId: windowId,
+      appName: title,
+      windowTitle: title,
+      ocrLines: cachedLines,
+      privateViewOn: deps.privateViewOn(),
+      privateWindow: deps.privateWindow?.(),
+      extraExcludedApps: deps.excludedAppIds?.()
+    })
+    if (sensitive.excluded || deps.privateViewOn()) {
+      forgetScreen()
+      reader.clear()
+      return
+    }
     noteHeldSpeakers(windowId, heldSpeakerScores, now())
   }
 

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -284,6 +284,30 @@ describe('Live Screen Intelligence subsystem', () => {
         ocrLines: ['Unlock 1Password', 'Enter your account password']
       })
     ).toBeNull()
+    expect(
+      engine.observe({
+        timestamp: clock + 6_920,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-long-chrome-incognito-banner',
+        ocrLines: [
+          'Pages you view in incognito tabs will not stick around in your browser history, cookie store, or search history after you close all of your open tabs.'
+        ]
+      })
+    ).toBeNull()
+    expect(
+      engine.observe({
+        timestamp: clock + 6_940,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-edge-inprivate-banner',
+        ocrLines: ["You're browsing InPrivate", 'Microsoft Edge deletes your browsing info when you close all InPrivate windows.']
+      })
+    ).toBeNull()
+    expect(engine.store.backend).toBe('memory')
+    expect(existsSync(dbPath)).toBe(false)
     const metisClickDelta = engine.observe({
       timestamp: clock + 7_000,
       appId: 'com.mantu.asktoto.qa',

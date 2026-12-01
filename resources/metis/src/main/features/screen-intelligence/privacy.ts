@@ -44,9 +44,13 @@ const SELF_METIS_RE = /\b(com\.mantu\.asktoto(?:\.qa)?|metis(?:\s+qa)?|asktoto)\
 const PASSWORD_MANAGER_HEADER_RE =
   /^(?:(?:unlock\s+)?(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(?:\s*[-—:|·]\s*[^\n]{1,40}|\s+(?:vault|personal|work|is\s+locked|locked|[\d.]+))?|[^\n]{1,40}\s*[-—:|·]\s*(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass))$/i
 
-/** Strict Incognito/Private-browsing UI chrome & banner lines (safe to check even when Metis itself is frontmost). */
+/** Strict Incognito/Private-browsing UI chrome & tab-title lines (safe to check even when Metis itself is frontmost). */
 const STRICT_INCOGNITO_CHROME_RE =
-  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|you['’]?re browsing privately|new incognito tab|new inprivate tab|private browsing enabled|private browsing is on|inprivate browsing|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*(?:[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)|\(\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)\s*\))$|\b(?:pages you view in incognito|chrome won['’]?t save|close all (?:incognito|inprivate) windows|won['’]?t save your browsing history|browsing privately)\b/i
+  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|you['’]?re browsing privately|you['’]?re browsing inprivate|new incognito tab|new inprivate tab|private browsing enabled|private browsing is on|inprivate browsing|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*(?:[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)|\(\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)\s*\))$/i
+
+/** Unambiguous browser private-browsing splash/banner sentences (often >80 chars on full-width displays). */
+const STRICT_INCOGNITO_BANNER_RE =
+  /\b(?:you['’]?ve gone incognito|you['’]?re browsing inprivate|you['’]?re browsing privately|pages you view in incognito|chrome won['’]?t save|close all (?:incognito|inprivate) windows|won['’]?t save your browsing history|microsoft edge deletes your browsing info)\b/i
 
 const PASSWORD_ROLE_RE = /\b(axsecuretextfield|password|secret|passcode|pinfield)\b/i
 
@@ -101,6 +105,7 @@ export function containsPrivateBrowserChrome(
     checked += 1
     if (browser && PRIVATE_WINDOW_RE.test(trimmed)) return 'private-window'
     if (selfOrUnknown && trimmed.length <= 80 && STRICT_INCOGNITO_CHROME_RE.test(trimmed)) return 'private-window'
+    if (selfOrUnknown && trimmed.length <= 320 && STRICT_INCOGNITO_BANNER_RE.test(trimmed)) return 'private-window'
     if (checked <= 8 && trimmed.length <= 72 && PASSWORD_MANAGER_HEADER_RE.test(trimmed)) return 'excluded-app'
     if (checked >= 12) break
   }

@@ -237,6 +237,35 @@ impl<'a> Parser<'a> {
     }
 }
 
+fn is_reserved_slug(slug: &str) -> bool {
+    matches!(
+        slug,
+        "index"
+            | "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
+    )
+}
+
 fn slugify(raw: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
@@ -260,12 +289,17 @@ fn slugify(raw: &str) -> String {
         }
     }
     let trimmed = out.trim_matches('-').to_string();
-    if trimmed.is_empty() {
+    let base = if trimmed.is_empty() {
         "untitled".into()
     } else if trimmed.len() > 72 {
         trimmed[..72].trim_matches('-').to_string()
     } else {
         trimmed
+    };
+    if is_reserved_slug(&base) {
+        format!("{}-note", base)
+    } else {
+        base
     }
 }
 

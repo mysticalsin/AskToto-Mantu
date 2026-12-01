@@ -82,10 +82,17 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>()
+let cacheEpoch = 0
 
-/** Immediately purge all cached Clairic extractions (called on Private View activation / sign-out). */
+/** Immediately purge all cached Clairic extractions and invalidate any in-flight request's cache write. */
 export function clearClairicCache(): void {
+  cacheEpoch += 1
   cache.clear()
+}
+
+/** Pick the fastest Clairic System One model: 27B multimodal when an image is attached, 9B flash for text-only. */
+export function selectClairicModel(hasImage: boolean): ClairicModelId {
+  return hasImage ? CLAIRIC_MODEL_ID : CLAIRIC_FLASH_MODEL_ID
 }
 
 /**
@@ -358,6 +365,7 @@ export async function extractWithClairic(opts: ClairicExtractionInput): Promise<
   }
 
   const startedAt = Date.now()
+  const reqEpoch = cacheEpoch
   try {
     const fetchImpl = opts.fetchFn ?? globalThis.fetch
     const res = await fetchImpl(endpoint.url, {
@@ -373,6 +381,10 @@ export async function extractWithClairic(opts: ClairicExtractionInput): Promise<
     const json = (await res.json().catch(() => null)) as unknown
     const parsed = formatClairicResponse(json, model)
     if (!parsed) return null
+
+    // If Private View / sign-out called clearClairicCache() while this request was in flight,
+    // drop the result and NEVER repopulate the cache.
+    if (cacheEpoch !== reqEpoch) return null
 
     const out = { model, formatted: parsed.formatted, fields: parsed.fields }
     rememberCache(key, out)

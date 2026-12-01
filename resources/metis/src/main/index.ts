@@ -217,7 +217,7 @@ import {
   selectReadableDisplayCapture
 } from './features/screen-ocr/multi-display-fallback'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
-import { clearClairicCache, extractWithClairic } from './features/screen-ocr/clairic-ocr'
+import { clearClairicCache, extractWithClairic, selectClairicModel } from './features/screen-ocr/clairic-ocr'
 import { modelSupportsVision } from './features/screen-ocr/visual-escalation'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
@@ -7494,7 +7494,8 @@ function registerIpc(): void {
               cloudflareBaseUrl: cfBaseUrl,
               state: freshScreenText,
               imageBase64: visualCandidate,
-              question: req.prompt
+              question: req.prompt,
+              model: selectClairicModel(Boolean(visualCandidate))
             })
             if (clairic && !privateViewOn()) {
               mainLog.info('[screen-ocr] clairic multimodal extraction', {
@@ -7519,53 +7520,58 @@ function registerIpc(): void {
             }
           }
         }
-      } else if (wasVisionAsk && rawAskImage && !preScreenExclusion.excluded && !privateViewOn()) {
-        // Pure image/chart/photo screen where Step-1 OCR found zero text: re-check live foreground privacy
-        // AND refuse zero-text pixel escalation on browsers or self-focused Métis (where Incognito /
-        // password-manager indicators are only detectable via OCR chrome lines). Only verified non-browser,
-        // non-excluded apps (e.g. Preview, Keynote, Figma, Photos) escalate zero-text pixels.
-        const frontNow = screenPreprocess.foreground()
-        const zeroTextExclusion = isSensitiveScreenTarget({
-          appId: frontNow?.windowId ?? '',
-          appName: frontNow?.title ?? '',
-          windowTitle: frontNow?.title ?? '',
-          privateViewOn: privateViewOn()
-        })
-        const unverifiedSensitiveSurface =
-          zeroTextExclusion.excluded ||
-          isBrowserTarget(frontNow?.windowId, frontNow?.title) ||
-          isSelfMetisTarget(frontNow?.windowId, frontNow?.title)
-        if (!unverifiedSensitiveSurface && !privateViewOn()) {
-          // Try embedded enterprise Cloudflare `@cf/cloudflare/clairic` extraction on pure-image/chart screens first
-          const embeddedCf = getEmbeddedCloudflareCredential()
-          const userCfToken = getApiKey('cloudflare')
-          const cfToken = embeddedCf?.token || userCfToken || ''
-          const cfBaseUrl = embeddedCf?.baseUrl || s.cloudflareBaseUrl
-          if (cfToken && cfBaseUrl) {
-            const clairic = await extractWithClairic({
-              token: cfToken,
-              cloudflareBaseUrl: cfBaseUrl,
-              imageBase64: rawAskImage,
-              question: req.prompt
-            })
-            if (clairic && !privateViewOn()) {
-              mainLog.info('[screen-ocr] clairic zero-text visual extraction', {
-                model: clairic.model,
-                durationMs: clairic.durationMs,
-                cached: clairic.cached
+      } else if ((wasVisionAsk || req.wantsScreenContext) && !preScreenExclusion.excluded && !privateViewOn()) {
+        const fallbackVisual =
+          rawAskImage ?? (req.wantsScreenContext ? latestAmbientVisionImage(screenPreprocess) ?? undefined : undefined)
+        if (fallbackVisual) {
+          // Pure image/chart/photo screen where Step-1 OCR found zero text: re-check live foreground privacy
+          // AND refuse zero-text pixel escalation on browsers or self-focused Métis (where Incognito /
+          // password-manager indicators are only detectable via OCR chrome lines). Only verified non-browser,
+          // non-excluded apps (e.g. Preview, Keynote, Figma, Photos) escalate zero-text pixels.
+          const frontNow = screenPreprocess.foreground()
+          const zeroTextExclusion = isSensitiveScreenTarget({
+            appId: frontNow?.windowId ?? '',
+            appName: frontNow?.title ?? '',
+            windowTitle: frontNow?.title ?? '',
+            privateViewOn: privateViewOn()
+          })
+          const unverifiedSensitiveSurface =
+            zeroTextExclusion.excluded ||
+            isBrowserTarget(frontNow?.windowId, frontNow?.title) ||
+            isSelfMetisTarget(frontNow?.windowId, frontNow?.title)
+          if (!unverifiedSensitiveSurface && !privateViewOn()) {
+            // Try embedded enterprise Cloudflare `@cf/cloudflare/clairic` extraction on pure-image/chart screens first
+            const embeddedCf = getEmbeddedCloudflareCredential()
+            const userCfToken = getApiKey('cloudflare')
+            const cfToken = embeddedCf?.token || userCfToken || ''
+            const cfBaseUrl = embeddedCf?.baseUrl || s.cloudflareBaseUrl
+            if (cfToken && cfBaseUrl) {
+              const clairic = await extractWithClairic({
+                token: cfToken,
+                cloudflareBaseUrl: cfBaseUrl,
+                imageBase64: fallbackVisual,
+                question: req.prompt,
+                model: selectClairicModel(true)
               })
-              req.screenContext = clairic.formatted
+              if (clairic && !privateViewOn()) {
+                mainLog.info('[screen-ocr] clairic zero-text visual extraction', {
+                  model: clairic.model,
+                  durationMs: clairic.durationMs,
+                  cached: clairic.cached
+                })
+                req.screenContext = clairic.formatted
+              }
             }
-          }
-          const targetPid = req.providerOverride ?? s.provider
-          const targetModel = s.providerModels[targetPid] ?? ''
-          if (modelSupportsVision(targetPid, targetModel)) {
-            const esc = ocrCapture.escalateVisual(rawAskImage, req)
-            if (esc.escalate) {
-              mainLog.info('[screen-ocr] step-2 visual escalation (zero-text visual)', {
-                reason: esc.reason,
-                pictureCount: esc.pictureCount
-              })
+            const targetPid = req.providerOverride ?? s.provider
+            const targetModel = s.providerModels[targetPid] ?? ''
+            if (modelSupportsVision(targetPid, targetModel)) {
+              const esc = ocrCapture.escalateVisual(fallbackVisual, req)
+              if (esc.escalate) {
+                mainLog.info('[screen-ocr] step-2 visual escalation (zero-text visual)', {
+                  reason: esc.reason,
+                  pictureCount: esc.pictureCount
+                })
+              }
             }
           }
         }
