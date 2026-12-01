@@ -100,12 +100,34 @@ if (isMain) {
     console.log(`[ensure-intelligence-bundle] up to date (${check.hash.slice(0, 8)}) — skipped`)
     process.exit(0)
   }
-  const result = spawnSync('npm', ['run', 'build:intelligence'], {
-    cwd: ROOT,
-    stdio: 'inherit',
-    shell: process.platform === 'win32'
-  })
+  // Two-tier layer cache: if intelligence/node_modules exists and package-lock.json hash matches,
+  // skip `npm ci` and run only `npm run build` (~260 ms vs ~1.5 s) so small UI edits stay instant.
+  const lockPath = join(intelligenceRoot, 'package-lock.json')
+  const depsHashFile = join(intelligenceRoot, '.deps-lock-hash')
+  const nmDir = join(intelligenceRoot, 'node_modules')
+  const lockHash = existsSync(lockPath) ? createHash('sha256').update(readFileSync(lockPath)).digest('hex') : ''
+  const savedDepsHash = existsSync(depsHashFile) ? readFileSync(depsHashFile, 'utf8').trim() : ''
+  const depsReady = Boolean(lockHash && existsSync(nmDir) && savedDepsHash === lockHash)
+
+  const result = depsReady
+    ? spawnSync('npm', ['run', 'build'], {
+        cwd: intelligenceRoot,
+        stdio: 'inherit',
+        shell: process.platform === 'win32'
+      })
+    : spawnSync('npm', ['run', 'build:intelligence'], {
+        cwd: ROOT,
+        stdio: 'inherit',
+        shell: process.platform === 'win32'
+      })
   if (result.status !== 0) process.exit(result.status ?? 1)
+  if (lockHash) {
+    try {
+      writeFileSync(depsHashFile, `${lockHash}\n`, 'utf8')
+    } catch {
+      /* non-fatal deps stamp write */
+    }
+  }
   if (!intelligenceBundlePresent()) {
     console.error('intelligence/dist/index.html missing after build:intelligence')
     process.exit(1)

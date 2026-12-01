@@ -29,6 +29,10 @@ const MIN_READABLE_NON_SPACE_CHARS = 3
 /** Standard empty-desktop menu-bar / taskbar / clock / battery tokens that appear even on blank monitors. */
 const MENU_BAR_CHROME_WORDS = new Set([
   'finder',
+  'metis',
+  'métis',
+  'asktoto',
+  'qa',
   'file',
   'edit',
   'view',
@@ -154,8 +158,8 @@ export async function selectReadableDisplayCapture<TSource extends ScreenSourceL
   }
   const initialReadable = hasReadableScreenText(initialText)
   const initialSubstantive = substantiveScreenTextScore(initialText)
-  // Fast path: cursor display already has substantive non-chrome text.
-  if (initialReadable && initialSubstantive >= 3) {
+  // Fast path: cursor display already has substantive non-chrome window text (>= ~2-3 real words).
+  if (initialReadable && initialSubstantive >= 12) {
     return { src: opts.src, matched: opts.matched, switched: false, encoded: initialEncoded }
   }
 

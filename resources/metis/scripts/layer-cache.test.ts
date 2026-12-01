@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { computeOkfOrganizerInputHash, okfOrganizerUpToDate } from './build-okf-organizer.mjs'
 import { computeIntelligenceInputHash, intelligenceBundleUpToDate } from './ensure-intelligence-bundle.mjs'
 import { makeTrayIcons } from './make-tray-icons.mjs'
 
@@ -76,5 +77,44 @@ describe('Mac and Windows build layer caching', () => {
       expect(wf).toContain('key: ocr-core-prebuilt-win32-x64-')
       expect(wf).not.toContain('key: runtime-assets-')
     }
+  })
+
+  it('invalidates the Rust OKF organizer hash only when native/okf-organizer inputs change', () => {
+    const root = mkdtempSync(join(tmpdir(), 'metis-okf-cache-'))
+    dirs.push(root)
+    const okfDir = join(root, 'native', 'okf-organizer')
+    mkdirSync(join(okfDir, 'src'), { recursive: true })
+    writeFileSync(join(okfDir, 'Cargo.toml'), '[package]\nname = "okf-organizer"\nversion = "0.1.0"\n')
+    writeFileSync(join(okfDir, 'src', 'main.rs'), 'fn main() {}\n')
+
+    const binPath = join(root, 'okf-organizer')
+    const stampPath = join(root, '.okf-organizer.sha256')
+    writeFileSync(binPath, Buffer.alloc(16_384, 1))
+
+    const hash1 = computeOkfOrganizerInputHash(okfDir, root)
+    expect(okfOrganizerUpToDate(okfDir, binPath, stampPath, root).upToDate).toBe(false)
+
+    writeFileSync(stampPath, `${hash1}\n`)
+    expect(okfOrganizerUpToDate(okfDir, binPath, stampPath, root)).toEqual({ upToDate: true, hash: hash1 })
+
+    writeFileSync(join(okfDir, 'src', 'main.rs'), 'fn main() { println!("v2"); }\n')
+    const afterEdit = okfOrganizerUpToDate(okfDir, binPath, stampPath, root)
+    expect(afterEdit.upToDate).toBe(false)
+    expect(afterEdit.hash).not.toBe(hash1)
+  })
+
+  it('keeps native cache stamps outside packaged resource dirs and enforces authoritative hashes', () => {
+    const macHelper = readFileSync(join(REPO, 'scripts/build-mac-helper.mjs'), 'utf8')
+    const ocrCore = readFileSync(join(REPO, 'scripts/build-ocr-core.mjs'), 'utf8')
+    const electronDist = readFileSync(join(REPO, 'scripts/provision-electron-dist.mjs'), 'utf8')
+    const intel = readFileSync(join(REPO, 'scripts/ensure-intelligence-bundle.mjs'), 'utf8')
+
+    expect(macHelper).toContain("join(repoRoot, 'build', '.mac-helper.sha256')")
+    expect(macHelper).toContain('savedHash ? savedHash === inputHash : mtimeFresh')
+    expect(ocrCore).toContain("join(ROOT, 'build', `.ocr-core-${target}.sha256`)")
+    expect(ocrCore).toContain('stageOcrAddon(target,')
+    expect(electronDist).toContain("join(REPO_ROOT, 'build', `.electron-shasums-v${version}.txt`)")
+    expect(electronDist).toContain('sha256Of(dest) === expected')
+    expect(intel).toContain("join(intelligenceRoot, '.deps-lock-hash')")
   })
 })

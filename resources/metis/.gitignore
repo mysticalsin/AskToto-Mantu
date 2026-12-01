@@ -38,8 +38,10 @@ build/lean-stage/
 build/lean-measurements/
 # Pre-sized tray images, generated from build/icon.png by scripts/make-tray-icons.mjs in prebuild.
 build/tray/
-build/.tray-icons.sha256
+build/.*.sha256
+build/.electron-shasums-*.txt
 intelligence/.dist-build-hash
+intelligence/.deps-lock-hash
 native/okf-organizer/target/
 .vite/
 coverage/

@@ -63,7 +63,7 @@ vi.mock('./win-ocr', () => ({
   })
 }))
 
-import { readScreen, resetMainOcrReaderForTests, screenOcr } from './host'
+import { isGarbledOcrText, readScreen, resetMainOcrReaderForTests, screenOcr } from './host'
 
 const SAMPLE_LINES: ScreenText = {
   width: 1280,
@@ -223,5 +223,25 @@ describe('screen-ocr host stability and async-only fallback', () => {
     expect(ocrRead).not.toHaveBeenCalled()
     expect(mocks.loadOcrNative).not.toHaveBeenCalled()
     expect(result?.text.lines).toHaveLength(2)
+  })
+
+  it('escalates to accurate neural OCR when fast mode returns garbled low-quality fragments', async () => {
+    expect(isGarbledOcrText('a | ; # ! x . ~ % ^ & * q r s t u v w')).toBe(true)
+    expect(isGarbledOcrText('Quarterly Revenue Review Q4 Dashboard Summary for Mantu')).toBe(false)
+
+    mocks.readLines.mockResolvedValue({
+      text: {
+        width: 1280,
+        height: 831,
+        lines: [{ text: 'a | ; # ! x . ~ % ^ & * q r s t u v w', x: 0, y: 0, w: 400, h: 16 }]
+      },
+      pictures: []
+    })
+    const crisp = "Text visible on the user's screen (on-device OCR). Q4 Board Deck: EUR 42M pipeline."
+    mocks.readText.mockResolvedValue(crisp)
+    if (!screenOcr.read) return
+    const out = await screenOcr.read(SAMPLE_IMAGE)
+    expect(out).toBe(crisp)
+    expect(mocks.readText).toHaveBeenCalledTimes(1)
   })
 })

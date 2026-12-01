@@ -78,13 +78,38 @@ async function mainReadScreen(image: string): Promise<ScreenReading | null> {
   }
 }
 
+/**
+ * Detect low-quality / garbled fast-pass OCR (e.g., Apple Vision `fast` mode on dense Retina/4K UI)
+ * where most tokens are 1-2 character fragments or symbol soup so we automatically escalate to
+ * `accurate` neural OCR instead of handing unreadable text to the AI model.
+ */
+export function isGarbledOcrText(text: string): boolean {
+  const body = text.replace(/^Text visible on the user's screen[^\n]*\n?/i, '').trim()
+  if (body.length < 18) return false
+  const words = body.split(/\s+/).filter(Boolean)
+  if (words.length < 6) return false
+  let cleanWords = 0
+  let symbolHeavy = 0
+  for (const w of words) {
+    const letters = (w.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/g) ?? []).length
+    const ratio = letters / Math.max(1, w.length)
+    if (letters >= 3 && ratio >= 0.7) cleanWords += 1
+    if (ratio < 0.4 && w.length >= 2) symbolHeavy += 1
+  }
+  const cleanRatio = cleanWords / words.length
+  const symbolRatio = symbolHeavy / words.length
+  return cleanRatio < 0.35 || symbolRatio > 0.35
+}
+
 async function readTextWithFallback(image: string): Promise<string | null> {
   // Pixels are decoded here. Rust ocr-core runs only in the utility process, never on this thread.
   const pixels = decodeMainFrame(image)
+  let fastFlat: string | null = null
   try {
     const primary = await frames().readLines(image, pixels)
     const flat = readableFlat(primary)
-    if (flat) return flat
+    if (flat && !isGarbledOcrText(flat)) return flat
+    fastFlat = flat
   } catch {
     // Fast read failed. Accurate mode and the system helper still get a turn.
   }
@@ -94,6 +119,7 @@ async function readTextWithFallback(image: string): Promise<string | null> {
   } catch {
     // Accurate read failed. The system helper still gets a turn.
   }
+  if (fastFlat) return fastFlat
   return readableFlat(await mainReadScreen(image))
 }
 

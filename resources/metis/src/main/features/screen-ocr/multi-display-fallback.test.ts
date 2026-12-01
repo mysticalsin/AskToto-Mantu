@@ -100,6 +100,7 @@ describe('selectReadableDisplayCapture', () => {
     const extBlank = { id: 'screen:200:0', display_id: '200', img: 'ext-menu-bar-only' }
     const builtInWork = { id: 'screen:100:0', display_id: '100', img: 'work-slides' }
     expect(substantiveScreenTextScore('Finder File Edit View Go Window Help Mon Nov 30 18:45 100%')).toBe(0)
+    expect(substantiveScreenTextScore('Metis QA File Edit View Window Help Mon Nov 30 18:45 100%')).toBe(0)
     const readText = vi.fn(async (img: string) =>
       img === 'ext-menu-bar-only'
         ? 'Finder File Edit View Go Window Help Mon Nov 30 18:45 100%'

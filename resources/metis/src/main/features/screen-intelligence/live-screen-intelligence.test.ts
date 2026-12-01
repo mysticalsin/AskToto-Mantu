@@ -232,7 +232,38 @@ describe('Live Screen Intelligence subsystem', () => {
     expect(ideDelta).not.toBeNull()
     expect(ideDelta?.meaningful).toBe(true)
 
-    // Focusing Metis itself (clicking Capture screen / Summarize screen) must also allow reading the screen behind Metis
+    // Focusing Metis itself (clicking Capture screen / Summarize screen) must allow reading normal screens behind Metis,
+    // while STILL blocking Incognito / Private Browsing or password-manager vaults sitting behind Metis!
+    expect(
+      engine.observe({
+        timestamp: clock + 6_000,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-incognito-behind-metis',
+        ocrLines: ['New Incognito Tab', "You've gone incognito", 'Private bank account balance']
+      })
+    ).toBeNull()
+    expect(
+      engine.observe({
+        timestamp: clock + 6_500,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-vault-behind-metis',
+        ocrLines: ['1Password - Personal', 'Master Vault', 'Corporate SSH Keys']
+      })
+    ).toBeNull()
+    expect(
+      engine.observe({
+        timestamp: clock + 6_800,
+        appId: 'com.mantu.asktoto.qa',
+        appName: 'Metis QA',
+        windowTitle: 'Metis QA',
+        visualHash: 'hash-keepass-behind-metis',
+        ocrLines: ['Passwords.kdbx - KeePassXC', 'Root Entry']
+      })
+    ).toBeNull()
     const metisClickDelta = engine.observe({
       timestamp: clock + 7_000,
       appId: 'com.mantu.asktoto.qa',

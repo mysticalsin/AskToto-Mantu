@@ -34,7 +34,18 @@ const PRIVATE_WINDOW_RE =
 const BROWSER_APP_RE =
   /\b(chrome|safari|edge|edgemac|firefox|brave|arc|opera|vivaldi|orion|chromium|tor browser|browser)\b/i
 
-const PASSWORD_MANAGER_HEADER_RE = /^(1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(\s+[\d.]+)?$/i
+const SELF_METIS_RE = /\b(com\.mantu\.asktoto(?:\.qa)?|metis(?:\s+qa)?|asktoto)\b/i
+
+/**
+ * Matches standalone password-manager vault window headers (e.g. "1Password", "1Password - Personal",
+ * "Passwords.kdbx - KeePassXC", "Bitwarden Vault", "Keychain Access") without matching long prose sentences.
+ */
+const PASSWORD_MANAGER_HEADER_RE =
+  /^(?:(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass)(?:\s*[-—:|·]\s*[^\n]{1,40}|\s+(?:vault|personal|work|[\d.]+))?|[^\n]{1,40}\s*[-—:|·]\s*(?:1password|bitwarden|keepassxc|keychain access|lastpass|dashlane|proton pass))$/i
+
+/** Strict Incognito/Private-browsing UI chrome lines (safe to check even when Metis itself is frontmost). */
+const STRICT_INCOGNITO_CHROME_RE =
+  /^(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e|fen[êe]tre priv[ée]e|you['’]?ve gone incognito|you are in incognito|new incognito tab|new inprivate tab|private browsing enabled|tor browser)(?:\s*[-—:|·]\s*[^\n]{1,40})?$|[^\n]{1,60}\s*[-—]\s*(?:incognito|inprivate|private browsing|private window|navigation priv[ée]e)$/i
 
 const PASSWORD_ROLE_RE = /\b(axsecuretextfield|password|secret|passcode|pinfield)\b/i
 
@@ -62,10 +73,17 @@ function isBrowserTarget(appId?: string, appName?: string): boolean {
   return combined.length > 0 && BROWSER_APP_RE.test(combined)
 }
 
+function isSelfMetisTarget(appId?: string, appName?: string): boolean {
+  const combined = `${appId ?? ''} ${appName ?? ''}`.trim()
+  return combined.length === 0 || SELF_METIS_RE.test(combined)
+}
+
 /**
  * Inspect top chrome/header OCR lines for private-browsing or password-manager indicators.
- * Scoped to web browsers for Incognito/InPrivate chrome markers and short standalone app headers
- * for password managers so docs, IDEs, chats, or slides merely mentioning those words are NEVER blocked.
+ * - On web browsers: any PRIVATE_WINDOW_RE match in top 12 lines blocks capture.
+ * - When Metis itself is frontmost (Capture Screen / Summarize Screen click) or foreground app is unknown:
+ *   strict browser-chrome / window-title markers still block Incognito/InPrivate and password-manager vaults
+ *   sitting behind the Metis bar, while prose in IDEs/docs/chats is never falsely blocked.
  */
 export function containsPrivateBrowserChrome(
   lines: readonly string[] | undefined,
@@ -74,13 +92,15 @@ export function containsPrivateBrowserChrome(
 ): 'private-window' | 'excluded-app' | null {
   if (!lines || lines.length === 0) return null
   const browser = isBrowserTarget(appId, appName)
+  const selfOrUnknown = isSelfMetisTarget(appId, appName)
   let checked = 0
   for (const raw of lines) {
     const trimmed = raw.trim()
     if (!trimmed) continue
     checked += 1
     if (browser && PRIVATE_WINDOW_RE.test(trimmed)) return 'private-window'
-    if (checked <= 5 && trimmed.length <= 32 && PASSWORD_MANAGER_HEADER_RE.test(trimmed)) return 'excluded-app'
+    if (selfOrUnknown && trimmed.length <= 80 && STRICT_INCOGNITO_CHROME_RE.test(trimmed)) return 'private-window'
+    if (checked <= 8 && trimmed.length <= 72 && PASSWORD_MANAGER_HEADER_RE.test(trimmed)) return 'excluded-app'
     if (checked >= 12) break
   }
   return null
