@@ -31,6 +31,7 @@ import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } f
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import type { MatchKeyEntry } from './match-key-cache'
+import { queryAgendaMemory } from './agenda-memory'
 
 export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
@@ -556,6 +557,16 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
       )
         addRenderedFieldSource(velocity)
     }
+  }
+
+  // Fast O(1) lookup over encrypted past agenda memory (attendee names, emails, dates/times,
+  // cross-linked covered topics). Runs for both Ask/Receipt Mode and Live Coach grounding.
+  try {
+    confidentialSet ??= await readConfidentialMeetingsMemo(s)
+    const agendaHits = queryAgendaMemory(s, text, { confidential: confidentialSet, maxResults: 4 })
+    for (const hit of agendaHits) lines.push(hit.line)
+  } catch {
+    // Agenda memory is strictly additive; never degrade core brain recall if unreadable.
   }
 
   if (lines.length === 0) {

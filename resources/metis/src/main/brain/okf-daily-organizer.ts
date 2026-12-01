@@ -48,7 +48,15 @@ export interface OkfOrganizeReceipt {
 
 export interface OkfPayload {
   generatedAt: string
-  people: Array<{ name: string; role: string; organization: string; meetings: string[] }>
+  people: Array<{
+    name: string
+    role: string
+    organization: string
+    email?: string
+    lastMet?: string
+    meetingCount?: number
+    meetings: string[]
+  }>
   organizations: Array<{ name: string; domain: string; people: string[]; projects: string[] }>
   projects: Array<{ name: string; organization: string; stage: string; value: string }>
   decisions: Array<{ title: string; date: string; owner: string; status: string; meeting: string }>
@@ -175,12 +183,64 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     }
   }
 
-  const people = (brain.people ?? []).map((p) => ({
-    name: cleanText(p.name),
-    role: cleanText(p.role),
-    organization: p.account ? orgById.get(p.account) ?? cleanText(p.account) : '',
-    meetings: (p.meetings ?? []).map((ref) => cleanText(ref.title || ref.file)).filter(Boolean)
-  }))
+  const normKey = (v: string): string =>
+    v
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+
+  const agendaPeople = brain.agendaPeople ?? {}
+  const agendaHistory = brain.agendaHistory ?? []
+
+  const peopleByKey = new Map<string, OkfPayload['people'][number]>()
+  for (const p of brain.people ?? []) {
+    const name = cleanText(p.name)
+    if (!name) continue
+    const key = normKey(name)
+    const ag = agendaPeople[key]
+    peopleByKey.set(key, {
+      name,
+      role: cleanText(p.role),
+      organization: p.account ? orgById.get(p.account) ?? cleanText(p.account) : '',
+      ...(ag?.emails[0] ? { email: cleanText(ag.emails[0]) } : {}),
+      ...(ag?.lastMetDate ? { lastMet: ag.lastMetDate } : {}),
+      ...(ag?.meetingCount ? { meetingCount: ag.meetingCount } : {}),
+      meetings: (p.meetings ?? []).map((ref) => cleanText(ref.title || ref.file)).filter(Boolean)
+    })
+  }
+  // Enrich with agenda-only contacts (bounded so low-end machines stay fast).
+  for (const rec of agendaHistory.slice(0, 200)) {
+    const mtgTitle = cleanText(rec.subject)
+    for (const att of rec.attendees) {
+      const name = cleanText(att.name)
+      if (!name) continue
+      const key = normKey(name)
+      if (!key) continue
+      const existing = peopleByKey.get(key)
+      if (existing) {
+        if (!existing.email && att.email) existing.email = cleanText(att.email)
+        if (!existing.organization && att.org) existing.organization = cleanText(att.org)
+        if (!existing.lastMet || rec.date > existing.lastMet) existing.lastMet = rec.date
+        if (mtgTitle && !existing.meetings.includes(mtgTitle) && existing.meetings.length < 25) {
+          existing.meetings.push(mtgTitle)
+        }
+      } else if (peopleByKey.size < 300) {
+        const ag = agendaPeople[key]
+        peopleByKey.set(key, {
+          name,
+          role: '',
+          organization: cleanText(att.org),
+          ...(att.email ? { email: cleanText(att.email) } : {}),
+          lastMet: ag?.lastMetDate || rec.date,
+          meetingCount: ag?.meetingCount || 1,
+          meetings: mtgTitle ? [mtgTitle] : []
+        })
+      }
+    }
+  }
+  const people = [...peopleByKey.values()]
 
   const organizations = (brain.accounts ?? []).map((a) => ({
     name: cleanText(a.name),
@@ -260,16 +320,20 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     }
   }
 
+  const recordedMeetingKeys = new Set<string>()
   const meetings = meetingsRaw.map((m, i) => {
     const key = m.source_file || `meeting-${i}`
     const title = meetingTitleByFile.get(key) ?? `Meeting ${i + 1}`
+    const date = cleanText(m.date)
+    recordedMeetingKeys.add(`${date}|${normKey(title)}`)
+    if (m.source_file) recordedMeetingKeys.add(`file:${m.source_file}`)
     const summaryParts = [
       ...(m.signals ?? []).slice(0, 2).map((s) => cleanText(s.statement)),
       ...(m.topics ?? []).slice(0, 3).map((t) => cleanText(t))
     ].filter(Boolean)
     return {
       title,
-      date: cleanText(m.date),
+      date,
       summary: summaryParts.length > 0 ? summaryParts.join(' · ') : title,
       people: (m.people ?? []).map((p) => cleanText(p.name)).filter(Boolean),
       organizations: m.account?.name ? [cleanText(m.account.name)] : [],
@@ -278,6 +342,35 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
       relatedMeetings: [...(relatedMap.get(key) ?? [])].slice(0, 12)
     }
   })
+
+  // Append past agenda meetings not already represented by a recorded meeting extraction.
+  for (const rec of agendaHistory.slice(0, 120)) {
+    const title = cleanText(rec.subject)
+    if (!title) continue
+    if (rec.linkedMeetingFile && recordedMeetingKeys.has(`file:${rec.linkedMeetingFile}`)) continue
+    const dedupe = `${rec.date}|${normKey(title)}`
+    if (recordedMeetingKeys.has(dedupe)) continue
+    recordedMeetingKeys.add(dedupe)
+    const attendeeLabels = rec.attendees
+      .map((a) => (a.name && a.email ? `${cleanText(a.name)} <${cleanText(a.email)}>` : cleanText(a.name || a.email)))
+      .filter(Boolean)
+      .slice(0, 6)
+    const summaryParts = [
+      `${rec.date}${rec.durationMin > 0 ? ` (${rec.durationMin}m)` : ''}`,
+      attendeeLabels.length > 0 ? `Attendees: ${attendeeLabels.join(', ')}` : '',
+      rec.coveredSummary ? `Covered: ${cleanText(rec.coveredSummary)}` : ''
+    ].filter(Boolean)
+    meetings.push({
+      title,
+      date: cleanText(rec.date),
+      summary: summaryParts.join(' · ') || title,
+      people: rec.attendees.map((a) => cleanText(a.name)).filter(Boolean),
+      organizations: rec.orgs.map((o) => cleanText(o)).filter(Boolean),
+      projects: [],
+      topics: (rec.coveredTopics ?? []).map((t) => cleanText(t)).filter(Boolean),
+      relatedMeetings: []
+    })
+  }
 
   return {
     generatedAt: new Date(nowMs).toISOString(),
@@ -485,11 +578,19 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
   const peopleCount = writeCategory(
     'people',
     'People',
-    payload.people.filter((p) => p.name).map((p) => ({
-      label: p.name,
-      slugBase: jsSlugify(p.name),
-      body: `---\ntype: person\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n`
-    }))
+    payload.people.filter((p) => p.name).map((p) => {
+      const metaLines = [
+        p.role ? `- **Role:** ${p.role}` : '',
+        p.email ? `- **Email:** ${p.email}` : '',
+        p.organization ? `- **Organization:** ${p.organization}` : '',
+        p.lastMet ? `- **Last met:** ${p.lastMet}${p.meetingCount && p.meetingCount > 1 ? ` (${p.meetingCount} meetings)` : ''}` : ''
+      ].filter(Boolean)
+      return {
+        label: p.name,
+        slugBase: jsSlugify(p.name),
+        body: `---\ntype: person\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n${metaLines.length ? '\n' + metaLines.join('\n') + '\n' : ''}`
+      }
+    })
   )
   const orgsCount = writeCategory(
     'organizations',

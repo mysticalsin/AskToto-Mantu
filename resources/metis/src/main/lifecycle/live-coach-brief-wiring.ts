@@ -8,6 +8,7 @@ import { readAliasMap } from '../brain/corrections'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetings } from '../brain/publish'
+import { queryAgendaMemory } from '../brain/agenda-memory'
 import {
   loadAccount,
   loadDeal,
@@ -88,6 +89,15 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
         return out
       }
       return out
+    },
+    agendaHistory(settings, query) {
+      const text = [query.title, ...query.orgs, ...query.domains].filter(Boolean).join(' ')
+      const ownEmail = authStatus().email?.toLowerCase()
+      return queryAgendaMemory(settings, text, {
+        confidential: query.confidential,
+        maxResults: 6,
+        ownEmails: ownEmail ? new Set([ownEmail]) : undefined
+      }).map((hit) => hit.record)
     }
   })
   // Once the QA harness has stood in a calendar it is the only one read, so a calendar cached before the seed cannot hide it.

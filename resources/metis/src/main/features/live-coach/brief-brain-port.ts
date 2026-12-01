@@ -7,6 +7,7 @@ import { citation, type BriefFact, type BriefInput } from '@shared/live-coach/br
 import { resolveCoachAccount } from './meeting-context'
 import { excludeConfidentialFromEntity } from '../../brain/context-retention'
 import { renderNonNumeric } from '../../brain/publish-provenance'
+import type { AgendaMemoryRecord } from '@shared/brain'
 
 /** What the brief reads from the brain. Production wires the real store; tests pass fakes. */
 export interface BrainBriefIo {
@@ -23,6 +24,11 @@ export interface BrainBriefIo {
   ownDomains?(): readonly string[]
   /** Former account names from the brain alias map, keyed by slug. */
   aliasToAccount?(): ReadonlyMap<string, string>
+  /** Past agenda meetings matching this upcoming call (names, emails, dates, covered topics). */
+  agendaHistory?(
+    settings: Settings,
+    query: { title: string; orgs: readonly string[]; domains: readonly string[]; confidential: ReadonlySet<string> }
+  ): readonly AgendaMemoryRecord[]
 }
 
 export type BrainBriefRead = { kind: 'ready'; input: BriefInput } | { kind: 'empty' } | { kind: 'unavailable' }
@@ -116,7 +122,73 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           io.aliasToAccount?.() ?? null
         )
         const account = matched ? excludeConfidentialFromEntity(matched, confidential) : null
-        if (!account) return { kind: 'empty' }
+        const ownDomains = (io.ownDomains?.() ?? []).map((d) => d.toLowerCase())
+        const agendaHits =
+          io.agendaHistory?.(settings, {
+            title,
+            orgs: counterpartOrgs,
+            domains,
+            confidential
+          }) ?? []
+        const isOwnAttendee = (email?: string): boolean => {
+          if (!email) return false
+          const dom = email.split('@')[1]?.toLowerCase() ?? ''
+          return ownDomains.some((od) => dom === od || dom.endsWith(`.${od}`))
+        }
+        const buildAgendaPeople = (existingNames: Set<string>): Array<{ name: string; role: string | null }> => {
+          const stats = new Map<string, { name: string; email?: string; count: number; lastDate: string }>()
+          for (const rec of agendaHits) {
+            for (const att of rec.attendees) {
+              if (isOwnAttendee(att.email)) continue
+              const display = (att.name || att.email || '').trim()
+              if (!display) continue
+              const key = norm(display)
+              if (existingNames.has(key)) continue
+              const prev = stats.get(key)
+              if (!prev) {
+                stats.set(key, { name: display, email: att.email, count: 1, lastDate: rec.date })
+              } else {
+                prev.count += 1
+                if (!prev.email && att.email) prev.email = att.email
+                if (rec.date > prev.lastDate) prev.lastDate = rec.date
+              }
+            }
+          }
+          return [...stats.values()].slice(0, 6).map((p) => {
+            const parts: string[] = []
+            if (p.email && p.email !== p.name) parts.push(p.email)
+            parts.push(p.count > 1 ? `met ${p.count}x, last ${p.lastDate}` : `last met ${p.lastDate}`)
+            return { name: p.name, role: parts.join(' · ').slice(0, 140) }
+          })
+        }
+
+        if (!account) {
+          if (agendaHits.length === 0) return { kind: 'empty' }
+          const latestAgenda = agendaHits[0]
+          const companyLabel =
+            counterpartOrgs[0]?.replace(/^\w/, (c) => c.toUpperCase()) ||
+            latestAgenda.orgs[0]?.replace(/^\w/, (c) => c.toUpperCase()) ||
+            title.slice(0, 60)
+          const coveredText =
+            latestAgenda.coveredSummary ||
+            (latestAgenda.coveredTopics?.length ? `Covered: ${latestAgenda.coveredTopics.join(', ')}` : '') ||
+            latestAgenda.subject
+          return {
+            kind: 'ready',
+            input: {
+              meetingKey,
+              company: companyLabel,
+              lastMeeting: {
+                text: coveredText.slice(0, 140),
+                source: latestAgenda.subject.slice(0, MAX_ROLE_SOURCE_CHARS),
+                date: latestAgenda.date
+              },
+              commitments: [],
+              people: buildAgendaPeople(new Set()),
+              objections: []
+            }
+          }
+        }
 
         const people: PersonEntity[] = []
         // The exclusion clears a confidential role sidecar but leaves the plain `role` mirror, so roles are read
@@ -180,12 +252,58 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           ...deals.flatMap((d) => d.signals.filter((s) => s.kind === 'objection'))
         ].map((s) => fact(s.statement, s.meeting))
 
+        const latestAgenda = agendaHits[0]
+        const latestAccountDate = latest?.date ?? ''
+        const lastMeeting: BriefFact | null =
+          latestAgenda && (!latest || latestAgenda.date > latestAccountDate)
+            ? {
+                text: (
+                  latestAgenda.coveredSummary ||
+                  (latestAgenda.coveredTopics?.length
+                    ? `${latestAgenda.subject} — ${latestAgenda.coveredTopics.join(', ')}`
+                    : latestAgenda.subject)
+                ).slice(0, 140),
+                source: latestAgenda.subject.slice(0, MAX_ROLE_SOURCE_CHARS),
+                date: latestAgenda.date
+              }
+            : latest
+              ? fact(latest.title || fileLabel(latest.file), latest.file, latest.date)
+              : null
+
+        // Enrich matched Brain people with email/last-met from agenda when role is absent, plus add any agenda-only attendees.
+        const agendaEmailByName = new Map<string, { email?: string; count: number; lastDate: string }>()
+        for (const rec of agendaHits) {
+          for (const att of rec.attendees) {
+            if (!att.name) continue
+            const k = norm(att.name)
+            const prev = agendaEmailByName.get(k)
+            if (!prev) agendaEmailByName.set(k, { email: att.email, count: 1, lastDate: rec.date })
+            else {
+              prev.count += 1
+              if (!prev.email && att.email) prev.email = att.email
+              if (rec.date > prev.lastDate) prev.lastDate = rec.date
+            }
+          }
+        }
+        const enrichedPeople = people.map((p) => {
+          const baseRole = roleOf(p)
+          const ag = agendaEmailByName.get(norm(p.name))
+          if (!ag) return { name: p.name, role: baseRole }
+          const agSuffix = [ag.email, ag.count > 1 ? `${ag.count}x` : `last ${ag.lastDate}`].filter(Boolean).join(' · ')
+          if (!baseRole) return { name: p.name, role: agSuffix.slice(0, 140) || null }
+          if (ag.email && !baseRole.includes(ag.email)) {
+            return { name: p.name, role: `${baseRole} · ${ag.email}`.slice(0, 160) }
+          }
+          return { name: p.name, role: baseRole }
+        })
+        const extraAgendaPeople = buildAgendaPeople(personNames)
+
         const input: BriefInput = {
           meetingKey,
           company: account.name,
-          lastMeeting: latest ? fact(latest.title || fileLabel(latest.file), latest.file, latest.date) : null,
+          lastMeeting,
           commitments,
-          people: people.map((p) => ({ name: p.name, role: roleOf(p) })),
+          people: [...enrichedPeople, ...extraAgendaPeople].slice(0, MAX_PEOPLE_READ),
           objections
         }
         return { kind: 'ready', input }

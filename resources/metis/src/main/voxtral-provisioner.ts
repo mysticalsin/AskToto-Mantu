@@ -1,0 +1,455 @@
+/**
+ * Hardware-gated downloader, verifier, and runtime admission manager for Mistral's latest
+ * Voice-to-Text model: `Voxtral-Mini-4B-Realtime-2602`
+ * (`ggml-org/Voxtral-Mini-4B-Realtime-2602-GGUF`, Apache-2.0, Q4_K_M + Q8_0 audio projector).
+ *
+ * Design invariants for zero-stutter performance:
+ * - Strictly eligible only on >= 16 GB RAM, >= 6 CPU cores, >= 5 GB available RAM, >= 5 GB free disk.
+ *   Low-end 4-core / 8 GB laptops stay 100% on Parakeet / Whisper Base + s1-mini with zero Voxtral cost.
+ * - Streams download chunks directly to `.part` files on disk while computing SHA-256 inline (no RAM
+ *   buffering, zero UI stutter), then verifies exact byte length + exact SHA-256 before atomic rename.
+ * - Runs on Métis's existing `llama-server` (`libmtmd` `input_audio`, llama.cpp PR #30629) — zero extra binaries.
+ * - Live runtime memory floor (`5 GiB` available RAM) prevents paging if a 16 GB host is under pressure.
+ */
+import { createHash } from 'node:crypto'
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { cpus, totalmem } from 'node:os'
+import { join } from 'node:path'
+import { app, net } from 'electron'
+import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import {
+  VOXTRAL_REALTIME_4B_SPEC,
+  VOXTRAL_RUNTIME_FLOOR_BYTES,
+  evaluateVoxtralHardware,
+  type VoxtralDeviceState,
+  type VoxtralModelFile,
+  type VoxtralModelSpec,
+  type VoxtralModelStatus
+} from '@shared/speech-hardware-tier'
+import type { DeviceHardwareSpecs } from '@shared/whisper-device-tier'
+import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
+import { resolveBinaryPath } from './llm/local-runtime'
+import { hostAllowed } from './net/egress-policy'
+import * as loggerMod from './logger'
+import * as storeMod from './store'
+import { readFreeDiskBytes } from './whisper-device-provisioner'
+
+const GIB = 1024 ** 3
+const DISK_HEADROOM_BYTES = GIB
+const REQUEST_TIMEOUT_MS = 60_000
+const IDLE_TIMEOUT_MS = 120_000
+const HUGGINGFACE_HOST = 'huggingface.co'
+const USER_REMOVED_MARKER = '.user-removed'
+const MAX_VOXTRAL_WAV_BASE64_BYTES = 25 * 1024 * 1024
+
+export interface InstalledVoxtralFiles {
+  spec: VoxtralModelSpec
+  ggufPath: string
+  mmprojPath: string
+}
+
+export interface VoxtralProvisionerDeps {
+  rootDir: () => string
+  spec?: VoxtralModelSpec
+  readSpecs: (refreshMemory: boolean) => Promise<DeviceHardwareSpecs>
+  llamaServerAvailable: () => boolean
+  isCloudOnly: () => boolean
+  egressAllowed: (host: string) => boolean
+  fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+  log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
+}
+
+const SAVE_ERROR = 'Could not save the Voxtral voice-to-text model on this device.'
+const CONNECTION_ERROR = 'Voxtral Realtime 4B could not be downloaded. Check your connection and try again.'
+const GENERIC_ERROR = 'Voxtral Realtime 4B could not be downloaded. Try again.'
+const VERIFY_ERROR = 'The downloaded Voxtral voice-to-text model did not pass SHA-256 verification.'
+
+export function voxtralUserError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  if (text.startsWith('Not enough free disk space') || text.startsWith('This device does not meet')) return text
+  const http = text.match(/\bHTTP (\d{3})\b/)
+  if (http) return `Voxtral Realtime 4B could not be downloaded (HTTP ${http[1]}). Try again.`
+  if (/stalled|timeout/i.test(text)) return CONNECTION_ERROR
+  if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
+  const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
+  if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
+  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+    return CONNECTION_ERROR
+  }
+  if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR
+  return text.length > 0 && text.length <= 240 ? text : GENERIC_ERROR
+}
+
+async function defaultReadSpecs(rootDir: string, refreshMemory: boolean): Promise<DeviceHardwareSpecs> {
+  if (refreshMemory) {
+    try {
+      await refreshVmStatReading()
+    } catch {
+      /* fall back to cached memory reading */
+    }
+  }
+  const availBytes = Math.round(availableMemoryGB() * GIB)
+  return {
+    totalMemoryBytes: totalmem(),
+    availableMemoryBytes: availBytes,
+    cpuCores: Math.max(1, cpus().length),
+    arch: process.arch,
+    platform: process.platform,
+    freeDiskBytes: readFreeDiskBytes(rootDir)
+  }
+}
+
+function defaultLlamaAvailable(): boolean {
+  try {
+    return resolveBinaryPath().some((c) => existsSync(c.path))
+  } catch {
+    return false
+  }
+}
+
+function defaultDeps(): VoxtralProvisionerDeps {
+  const rootDir = (): string => join(app.getPath('userData'), 'voxtral-audio')
+  return {
+    rootDir,
+    spec: VOXTRAL_REALTIME_4B_SPEC,
+    readSpecs: (refreshMemory) => defaultReadSpecs(rootDir(), refreshMemory),
+    llamaServerAvailable: defaultLlamaAvailable,
+    isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
+    egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
+    fetchImpl: (url, init) => net.fetch(url, init),
+    log: {
+      info: (...args) => loggerMod.mainLog.info(...args),
+      warn: (...args) => loggerMod.mainLog.warn(...args)
+    }
+  }
+}
+
+async function downloadAndVerifyFile(
+  file: VoxtralModelFile,
+  destPath: string,
+  fetchImpl: VoxtralProvisionerDeps['fetchImpl'],
+  onBytes: (delta: number) => void
+): Promise<void> {
+  const partPath = `${destPath}.part`
+  rmSync(partPath, { force: true })
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const armTimeout = (ms: number, reason: string): void => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(new Error(reason)), ms)
+  }
+  armTimeout(REQUEST_TIMEOUT_MS, 'Download request timed out')
+
+  try {
+    const res = await fetchImpl(file.url, { signal: controller.signal })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    if (!res.body) throw new Error('Empty response body')
+
+    const hash = createHash('sha256')
+    const out = createWriteStream(partPath, { flags: 'w', mode: 0o600 })
+    const reader = res.body.getReader()
+    let written = 0
+
+    try {
+      while (true) {
+        armTimeout(IDLE_TIMEOUT_MS, 'Download stalled')
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value || value.byteLength === 0) continue
+        written += value.byteLength
+        if (written > file.bytes) {
+          throw new Error(`Downloaded size exceeded expected ${file.bytes} bytes`)
+        }
+        hash.update(value)
+        if (!out.write(value)) {
+          await new Promise<void>((resolve, reject) => {
+            out.once('drain', resolve)
+            out.once('error', reject)
+          })
+        }
+        onBytes(value.byteLength)
+      }
+      await new Promise<void>((resolve, reject) => {
+        out.end((err?: Error | null) => (err ? reject(err) : resolve()))
+      })
+    } finally {
+      reader.releaseLock()
+    }
+
+    if (written !== file.bytes) {
+      throw new Error(`Expected ${file.bytes} bytes, got ${written}`)
+    }
+    const digest = hash.digest('hex')
+    if (digest !== file.sha256) {
+      throw new Error(`SHA-256 mismatch for ${file.filename}`)
+    }
+    renameSync(partPath, destPath)
+  } catch (err) {
+    rmSync(partPath, { force: true })
+    throw err
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export interface VoxtralProvisioner {
+  getState(): Promise<VoxtralDeviceState>
+  install(): Promise<InstalledVoxtralFiles | null>
+  remove(): Promise<void>
+  installedFiles(): InstalledVoxtralFiles | null
+  canRunNow(): Promise<InstalledVoxtralFiles | null>
+}
+
+export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDeps> = {}): VoxtralProvisioner {
+  const deps: VoxtralProvisionerDeps = { ...defaultDeps(), ...overrides }
+  const spec = deps.spec ?? VOXTRAL_REALTIME_4B_SPEC
+
+  let status: VoxtralModelStatus = 'idle'
+  let bytesDone = 0
+  let lastError: string | undefined
+  let inflight: Promise<InstalledVoxtralFiles | null> | null = null
+
+  const modelDir = (): string => join(deps.rootDir(), 'voxtral-mini-4b-realtime-2602')
+  const markerPath = (): string => join(deps.rootDir(), USER_REMOVED_MARKER)
+  const isUserRemoved = (): boolean => existsSync(markerPath())
+
+  const installedFiles = (): InstalledVoxtralFiles | null => {
+    const dir = modelDir()
+    const ggufPath = join(dir, spec.gguf.filename)
+    const mmprojPath = join(dir, spec.mmproj.filename)
+    try {
+      if (statSync(ggufPath).size !== spec.gguf.bytes) return null
+      if (statSync(mmprojPath).size !== spec.mmproj.bytes) return null
+      return { spec, ggufPath, mmprojPath }
+    } catch {
+      return null
+    }
+  }
+
+  const getState = async (): Promise<VoxtralDeviceState> => {
+    const specs = await deps.readSpecs(false)
+    const decision = evaluateVoxtralHardware(specs)
+    const installed = installedFiles()
+    const runtimeOk = deps.llamaServerAvailable() && !deps.isCloudOnly()
+    const available = runtimeOk && (decision.eligible || installed !== null)
+    const effectiveStatus: VoxtralModelStatus = !available
+      ? 'unavailable'
+      : inflight
+        ? 'downloading'
+        : installed
+          ? 'ready'
+          : status === 'error'
+            ? 'error'
+            : 'idle'
+
+    return {
+      status: effectiveStatus,
+      eligible: decision.eligible,
+      recommended: decision.recommended && runtimeOk,
+      ready: installed !== null && runtimeOk,
+      available,
+      label: spec.label,
+      bytesTotal: spec.totalBytes,
+      bytesDone: installed ? spec.totalBytes : bytesDone,
+      progress: installed ? 1 : spec.totalBytes > 0 ? Math.min(1, bytesDone / spec.totalBytes) : 0,
+      ramGB: decision.ramGB,
+      cpuCores: decision.cpuCores,
+      userRemoved: isUserRemoved(),
+      reason: decision.reason,
+      ...(effectiveStatus === 'error' && lastError ? { error: lastError } : {})
+    }
+  }
+
+  const install = async (): Promise<InstalledVoxtralFiles | null> => {
+    if (inflight) return inflight
+    const existing = installedFiles()
+    if (existing) {
+      status = 'ready'
+      bytesDone = spec.totalBytes
+      lastError = undefined
+      return existing
+    }
+
+    const run = (async (): Promise<InstalledVoxtralFiles | null> => {
+      try {
+        if (deps.isCloudOnly()) throw new Error('On-device Voxtral downloads are disabled in Cloud-only mode.')
+        if (!deps.llamaServerAvailable()) throw new Error('Local AI runtime is not available on this device.')
+        const specs = await deps.readSpecs(true)
+        const decision = evaluateVoxtralHardware(specs)
+        if (!decision.eligible) {
+          throw new Error(`This device does not meet Voxtral requirements (${decision.reason}).`)
+        }
+        if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
+          throw new Error('Model downloads from huggingface.co are blocked by network policy.')
+        }
+        const freeDisk = specs.freeDiskBytes
+        const needed = spec.totalBytes + DISK_HEADROOM_BYTES
+        if (freeDisk !== null && freeDisk !== undefined && freeDisk < needed) {
+          const needGb = (needed / GIB).toFixed(1)
+          const haveGb = (freeDisk / GIB).toFixed(1)
+          throw new Error(`Not enough free disk space for Voxtral Realtime 4B (need ${needGb} GB, ${haveGb} GB free).`)
+        }
+
+        mkdirSync(modelDir(), { recursive: true })
+        rmSync(markerPath(), { force: true })
+        status = 'downloading'
+        bytesDone = 0
+        lastError = undefined
+        deps.log.info('[voxtral] download started', { bytes: spec.totalBytes, ramGB: decision.ramGB })
+
+        for (const file of spec.files) {
+          const dest = join(modelDir(), file.filename)
+          try {
+            if (statSync(dest).size === file.bytes) {
+              bytesDone += file.bytes
+              continue
+            }
+          } catch {
+            /* not yet downloaded */
+          }
+          await downloadAndVerifyFile(file, dest, deps.fetchImpl, (delta) => {
+            bytesDone = Math.min(spec.totalBytes, bytesDone + delta)
+          })
+        }
+
+        const ready = installedFiles()
+        if (!ready) throw new Error(VERIFY_ERROR)
+        status = 'ready'
+        bytesDone = spec.totalBytes
+        lastError = undefined
+        deps.log.info('[voxtral] download verified and ready', { bytes: spec.totalBytes })
+        return ready
+      } catch (err) {
+        status = 'error'
+        lastError = voxtralUserError(err)
+        deps.log.warn('[voxtral] download failed:', lastError)
+        throw new Error(lastError)
+      } finally {
+        inflight = null
+      }
+    })()
+
+    inflight = run
+    return run
+  }
+
+  const remove = async (): Promise<void> => {
+    if (inflight) {
+      await inflight.catch(() => undefined)
+    }
+    rmSync(modelDir(), { recursive: true, force: true })
+    mkdirSync(deps.rootDir(), { recursive: true })
+    writeFileSync(markerPath(), `${Date.now()}\n`, { encoding: 'utf8', mode: 0o600 })
+    status = 'idle'
+    bytesDone = 0
+    lastError = undefined
+    deps.log.info('[voxtral] model removed by user')
+  }
+
+  const canRunNow = async (): Promise<InstalledVoxtralFiles | null> => {
+    if (deps.isCloudOnly() || !deps.llamaServerAvailable()) return null
+    const files = installedFiles()
+    if (!files) return null
+    const specs = await deps.readSpecs(true)
+    if (specs.availableMemoryBytes < VOXTRAL_RUNTIME_FLOOR_BYTES) return null
+    return files
+  }
+
+  return { getState, install, remove, installedFiles, canRunNow }
+}
+
+/**
+ * Builds an OpenAI-compatible `/v1/chat/completions` Voice-to-Text payload for Métis's bundled
+ * `llama-server` (`libmtmd` `input_audio`, llama.cpp PR #30629) running
+ * `Voxtral-Mini-4B-Realtime-2602-Q4_K_M.gguf` + `mmproj-Voxtral-Mini-4B-Realtime-2602-Q8_0.gguf`.
+ * Pure speech-to-text ONLY (temperature 0, verbatim transcript, no commentary).
+ */
+export function buildVoxtralTranscribePayload(
+  wavBase64: string,
+  language?: string
+): {
+  model: string
+  temperature: number
+  messages: Array<{
+    role: 'user'
+    content: Array<
+      | { type: 'text'; text: string }
+      | { type: 'input_audio'; input_audio: { data: string; format: 'wav' } }
+    >
+  }>
+} {
+  const cleaned = wavBase64.trim()
+  if (!cleaned || cleaned.length > MAX_VOXTRAL_WAV_BASE64_BYTES) {
+    throw new Error('Voxtral audio chunk is empty or exceeds the 25 MB limit.')
+  }
+  const langHint = typeof language === 'string' && language.trim() && language.trim().toLowerCase() !== 'auto'
+    ? ` Language: ${language.trim()}.`
+    : ''
+  return {
+    model: VOXTRAL_REALTIME_4B_SPEC.gguf.filename,
+    temperature: 0,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `Transcribe this speech verbatim into plain text with no commentary.${langHint}`
+          },
+          { type: 'input_audio', input_audio: { data: cleaned, format: 'wav' } }
+        ]
+      }
+    ]
+  }
+}
+
+/**
+ * Hardware-aware `llama-server` argv for running Voxtral-Mini-4B-Realtime-2602 voice-to-text
+ * without starving the Electron UI or causing audio stutters.
+ */
+export function buildVoxtralLlamaServerArgs(
+  files: InstalledVoxtralFiles,
+  port: number,
+  cpuCores = Math.max(1, cpus().length)
+): string[] {
+  // Cap CPU threads to leave headroom for Electron compositor + audio worklets (zero stutter).
+  const threads = Math.max(2, Math.min(6, Math.floor(cpuCores * 0.5)))
+  return [
+    '-m',
+    files.ggufPath,
+    '--mmproj',
+    files.mmprojPath,
+    '--host',
+    '127.0.0.1',
+    '--port',
+    String(port),
+    '-c',
+    String(files.spec.ctxSize),
+    '-t',
+    String(threads),
+    '-ngl',
+    '99',
+    '--parallel',
+    '1',
+    '--flash-attn',
+    'on'
+  ]
+}
+
+let singleton: VoxtralProvisioner | null = null
+function getSingleton(): VoxtralProvisioner {
+  return (singleton ??= createVoxtralProvisioner())
+}
+
+export const getVoxtralDeviceState = (): Promise<VoxtralDeviceState> => getSingleton().getState()
+export const installVoxtralModel = (): Promise<InstalledVoxtralFiles | null> => getSingleton().install()
+export const removeVoxtralModel = (): Promise<void> => getSingleton().remove()
+export const canRunVoxtralNow = (): Promise<InstalledVoxtralFiles | null> => getSingleton().canRunNow()

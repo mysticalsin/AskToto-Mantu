@@ -70,15 +70,25 @@ export function createSpeechPackBridge(transport: {
     whisperTierState(): Promise<WhisperDeviceTierState> {
       return transport.invoke(IPC.whisperTierState) as Promise<WhisperDeviceTierState>
     },
-    whisperTierInstall(): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
-      return transport.invoke(IPC.whisperTierInstall) as Promise<{
+    whisperTierInstall(
+      options?: { target?: 'whisper' | 'voxtral' }
+    ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
+      const invokeInstall = options
+        ? transport.invoke(IPC.whisperTierInstall, options)
+        : transport.invoke(IPC.whisperTierInstall)
+      return invokeInstall as Promise<{
         ok: boolean
         state?: WhisperDeviceTierState
         error?: string
       }>
     },
-    whisperTierRemove(): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
-      return transport.invoke(IPC.whisperTierRemove) as Promise<{
+    whisperTierRemove(
+      options?: { target?: 'whisper' | 'voxtral' }
+    ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
+      const invokeRemove = options
+        ? transport.invoke(IPC.whisperTierRemove, options)
+        : transport.invoke(IPC.whisperTierRemove)
+      return invokeRemove as Promise<{
         ok: boolean
         state?: WhisperDeviceTierState
         error?: string

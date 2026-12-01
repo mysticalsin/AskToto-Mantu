@@ -17,6 +17,8 @@ import {
 } from './store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
+import { readConfidentialMeetings } from './publish'
+import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
@@ -118,6 +120,9 @@ export async function readBrainDashboard(s: Settings) {
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
+  const confidential = await readConfidentialMeetings(s).catch(() => new Set<string>())
+  const agendaHistory = readAgendaMemory(s, { confidential })
+  const agendaPeople = readAgendaPeopleSummary(s, { confidential })
   return {
     index: publicIndex,
     graph,
@@ -126,6 +131,8 @@ export async function readBrainDashboard(s: Settings) {
     deals: deals.filter((deal): deal is NonNullable<typeof deal> => !!deal).map(stripEntityReceipts),
     meetings: publicMeetings,
     decisions: decisionsForLiveDeals(decisionsRead.decisions, dealSlugs, readAliasMap(s)),
-    decisionsUnavailable: decisionsRead.decisionsUnavailable
+    decisionsUnavailable: decisionsRead.decisionsUnavailable,
+    ...(agendaHistory.length > 0 ? { agendaHistory } : {}),
+    ...(Object.keys(agendaPeople).length > 0 ? { agendaPeople } : {})
   }
 }

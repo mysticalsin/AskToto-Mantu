@@ -5,6 +5,8 @@ import { createCoachSources } from '../features/live-coach/coach-sources'
 import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
 import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { buildBrainContextWithSources } from '../brain/context'
+import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
+import { calendarPastHistoryForBrain } from '../calendar'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
@@ -197,7 +199,9 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
             },
             brainSearch: async (query) => {
               try {
-                return brainLookupFrom(await buildBrainContextWithSources(callDeps.getSettings(), query))
+                const s = callDeps.getSettings()
+                void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+                return brainLookupFrom(await buildBrainContextWithSources(s, query))
               } catch {
                 return { ok: false, reason: 'failed' }
               }

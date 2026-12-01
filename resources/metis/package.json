@@ -27,6 +27,7 @@
     "check:built-offline": "node scripts/check-built-offline.mjs",
     "prebuild": "node scripts/ensure-electron-runtime.mjs --check-only && node scripts/check-no-dynamic-import.mjs && node scripts/check-offline-package.mjs && node scripts/ensure-intelligence-bundle.mjs && node scripts/make-tray-icons.mjs",
     "build": "electron-vite build",
+    "build:cached": "node scripts/build-layer-cached.mjs",
     "postbuild": "node scripts/check-built-offline.mjs",
     "preview": "node scripts/ensure-electron-runtime.mjs --check-only && electron-vite preview",
     "start": "node scripts/ensure-electron-runtime.mjs --check-only && electron-vite preview",

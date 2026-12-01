@@ -7,7 +7,9 @@ import { IPC } from '@shared/ipc'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { isSessionSpeakerLabel, systemSpeakerFeed } from '@shared/speaker-names'
 import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
+import type { VoxtralDeviceState } from '@shared/speech-hardware-tier'
 import type { InstalledWhisperTier } from '../whisper-device-provisioner'
+import type { InstalledVoxtralFiles } from '../voxtral-provisioner'
 import type { WhisperSherpaFiles } from '../parakeet'
 
 interface WhisperFeedPayload {
@@ -37,6 +39,9 @@ export interface WhisperTierIpcDependencies {
   getTierState(): Promise<WhisperDeviceTierState>
   installRecommendedTier(): Promise<InstalledWhisperTier | null>
   removeModels(): Promise<void>
+  getVoxtralState?(): Promise<VoxtralDeviceState>
+  installVoxtral?(): Promise<InstalledVoxtralFiles | null>
+  removeVoxtral?(): Promise<void>
   bestInstalledTier(): Promise<InstalledWhisperTier | null>
   whisperSherpaTranscribe(
     samples: Float32Array,
@@ -101,6 +106,9 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     getTierState,
     installRecommendedTier,
     removeModels,
+    getVoxtralState,
+    installVoxtral,
+    removeVoxtral,
     bestInstalledTier,
     whisperSherpaTranscribe,
     getSettings,
@@ -109,39 +117,71 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     observeOperatorAudio
   } = deps
 
+  const readCombinedState = async (): Promise<WhisperDeviceTierState> => {
+    const base = await getTierState()
+    if (!getVoxtralState) return base
+    try {
+      const voxtral = await getVoxtralState()
+      return { ...base, voxtral }
+    } catch {
+      return base
+    }
+  }
+
   ipcMain.handle(IPC.whisperTierState, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return unavailableState()
-    return getTierState()
+    return readCombinedState()
   })
 
-  ipcMain.handle(IPC.whisperTierInstall, async (e) => {
+  ipcMain.handle(IPC.whisperTierInstall, async (e, raw?: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in to Métis before downloading this model.' }
+    const target = (raw as { target?: unknown } | null | undefined)?.target === 'voxtral' ? 'voxtral' : 'whisper'
     try {
+      if (target === 'voxtral') {
+        if (!installVoxtral) return { ok: false, error: 'Voxtral audio model is not available on this build.' }
+        const installed = await installVoxtral()
+        const state = await readCombinedState()
+        if (!installed && !state.voxtral?.ready) {
+          return { ok: false, state, error: state.voxtral?.error ?? 'Could not install Mistral Voxtral Realtime 4B.' }
+        }
+        return { ok: true, state }
+      }
       const installed = await installRecommendedTier()
-      const state = await getTierState()
+      const state = await readCombinedState()
       if (!installed && !state.ready) {
         return { ok: false, state, error: state.error ?? 'Could not install the Whisper model.' }
       }
       return { ok: true, state }
     } catch (error) {
-      const state = await getTierState().catch(() => unavailableState())
-      const message = error instanceof Error && error.message ? error.message : 'Could not install the Whisper model.'
+      const state = await readCombinedState().catch(() => unavailableState())
+      const fallbackMsg =
+        target === 'voxtral'
+          ? 'Could not install Mistral Voxtral Realtime 4B.'
+          : 'Could not install the Whisper model.'
+      const message = error instanceof Error && error.message ? error.message : fallbackMsg
       return { ok: false, state, error: message }
     }
   })
 
-  ipcMain.handle(IPC.whisperTierRemove, async (e) => {
+  ipcMain.handle(IPC.whisperTierRemove, async (e, raw?: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in to Métis before managing models.' }
+    const target = (raw as { target?: unknown } | null | undefined)?.target === 'voxtral' ? 'voxtral' : 'whisper'
     try {
-      await removeModels()
-      const state = await getTierState()
+      if (target === 'voxtral') {
+        if (removeVoxtral) await removeVoxtral()
+      } else {
+        await removeModels()
+      }
+      const state = await readCombinedState()
       return { ok: true, state }
     } catch (error) {
-      const state = await getTierState().catch(() => unavailableState())
-      const message = error instanceof Error && error.message ? error.message : 'Could not remove the Whisper model.'
+      const state = await readCombinedState().catch(() => unavailableState())
+      const fallbackMsg =
+        target === 'voxtral' ? 'Could not remove Mistral Voxtral Realtime 4B.' : 'Could not remove the Whisper model.'
+      const message = error instanceof Error && error.message ? error.message : fallbackMsg
       return { ok: false, state, error: message }
     }
   })

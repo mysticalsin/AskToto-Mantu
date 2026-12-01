@@ -4,8 +4,10 @@
  */
 import { marketedRamGB } from './device-budget'
 import type { LanguageName } from './lang-id'
+import type { VoxtralDeviceState } from './speech-hardware-tier'
 
 export type WhisperDeviceTierId = 'whisper-base' | 'whisper-small' | 'whisper-turbo'
+export type WhisperTierActionTarget = 'whisper' | 'voxtral'
 
 export interface WhisperTierFile {
   readonly filename: string
@@ -60,6 +62,8 @@ export interface WhisperDeviceTierState {
   cpuCores: number
   userRemoved: boolean
   error?: string
+  /** Hardware-gated Mistral Voxtral Mini 3B Audio-LLM state (eligible on >= 16 GB RAM / >= 6 cores). */
+  voxtral?: VoxtralDeviceState
 }
 
 const GIB = 1024 ** 3

@@ -56,6 +56,7 @@ import {
 } from './lifecycle/meeting-phase-wiring'
 import { registerAsrFeedIpc } from './ipc/asr-feed-ipc'
 import { registerWhisperTierIpc } from './ipc/whisper-tier-ipc'
+import { getVoxtralDeviceState, installVoxtralModel, removeVoxtralModel } from './voxtral-provisioner'
 import { registerMeetingAttendeesIpc } from './ipc/meeting-attendees-ipc'
 import { registerMeetingPhaseIpc } from './ipc/meeting-phase-ipc'
 import { refreshActiveMeetingAttendees } from './features/speaker-attribution/meeting-attendees-context'
@@ -7068,6 +7069,9 @@ function registerIpc(): void {
     getTierState: getWhisperDeviceTierState,
     installRecommendedTier: () => installRecommendedWhisperTier({ explicit: true }),
     removeModels: removeWhisperDeviceModels,
+    getVoxtralState: getVoxtralDeviceState,
+    installVoxtral: installVoxtralModel,
+    removeVoxtral: removeVoxtralModel,
     bestInstalledTier: bestInstalledWhisperTier,
     whisperSherpaTranscribe,
     getSettings,

@@ -93,6 +93,8 @@ import {
 import { brainDir as resolveBrainDir } from '../brain/brain-root'
 import { readOkfState } from '../brain/okf-daily-organizer'
 import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
+import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
+import { calendarPastHistoryForBrain } from '../calendar'
 
 export interface BrainIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -163,6 +165,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // backlog pass for saved transcripts that predate the brain; new saves already call enqueueIngest.
     // This is deliberately fire-and-forget so a slow OneDrive listing never delays the window itself.
     if (result.ok) {
+      void syncAgendaMemoryIfDue(getSettings(), () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
       void (async () => {
         try {
           // Source versions, not only a count of successful filenames, decide whether Intelligence is
@@ -376,7 +379,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   ipcMain.handle(IPC.brainRead, async (e) => {
     assertBrainReader(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    return readBrainDashboard(getSettings())
+    const s = getSettings()
+    void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+    return readBrainDashboard(s)
   })
   // Canonical people/account NAMES ONLY (never quotes, roles, deals, or any other entity field) — feeds
   // the renderer's ASR entity-casing bias (lib/entity-casing.ts) so a live transcript can spell a known

@@ -88,6 +88,7 @@ import {
 } from './store'
 import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
+import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
 import {
@@ -1061,6 +1062,10 @@ export async function ingestExtraction(
   const aliasMap = readAliasMap(s)
   applyCorrections(x, aliasMap)
   await writeMeetingExtraction(s, extractionSlug(key), x)
+  // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
+  if (x.call_type?.category !== 'recruiting') {
+    await enrichAgendaWithMeetingExtraction(s, x).catch(() => undefined)
+  }
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)

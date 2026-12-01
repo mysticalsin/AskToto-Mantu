@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, rmSync } from 'node:fs'
 import { resolve } from 'path'
-import { defineConfig } from 'electron-vite'
+import { defineConfig, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { rendererInputs } from './scripts/design/renderer-inputs'
@@ -64,7 +64,14 @@ if (PACKAGE_PROFILE !== 'full' && PACKAGE_PROFILE !== 'lean') {
   throw new Error(`METIS_PACKAGE_PROFILE must be exactly "full" or "lean"; received ${JSON.stringify(PACKAGE_PROFILE)}`)
 }
 
-export default defineConfig({
+const REQUESTED_LAYERS = new Set(
+  (process.env.METIS_BUILD_LAYERS || 'main,preload,renderer')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+)
+
+const fullConfig: UserConfig = {
   main: {
     define: {
       __METIS_QA_IDENTITY__: JSON.stringify(QA_IDENTITY),
@@ -76,6 +83,7 @@ export default defineConfig({
     // Electron. Electron 43 does not: shipping it wedges startup inside snapshot_deserialize_main.
     build: {
       bytecode: MAIN_BYTECODE,
+      reportCompressedSize: false,
       // A readable Windows CI diagnostic maps startup stacks to their original source without changing
       // packaged builds. The diagnostic workflow never packages or releases this output.
       sourcemap: process.env.METIS_QA_STARTUP_SOURCEMAP === '1',
@@ -114,6 +122,7 @@ export default defineConfig({
     build: {
       externalizeDeps: { exclude: ['zod'] },
       minify: 'esbuild', // preload parses before first paint — same unminified-default fix as renderer
+      reportCompressedSize: false,
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/preload/index.ts'),
@@ -158,14 +167,24 @@ export default defineConfig({
       // bytes on the entry chunk and on every lazy view's first click). Main stays readable for
       // crash-log stack traces; the renderer is where the cold-start parse cost lives.
       minify: 'esbuild',
+      reportCompressedSize: false,
       rollupOptions: {
         output: {
           banner: `/*! metis-package-profile:${PACKAGE_PROFILE} */`,
-          manualChunks(id) {
+          manualChunks(id: string) {
             if (!id.includes('node_modules')) return
             if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
-            if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return 'vendor-icons'
+            if (/[\\/]node_modules[\\/](lucide-react|simple-icons)[\\/]/.test(id)) return 'vendor-icons'
             if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return 'vendor-zod'
+            if (/[\\/]node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/.test(id)) {
+              return 'vendor-motion'
+            }
+            if (/[\\/]node_modules[\\/](three|thinking-orbs)[\\/]/.test(id)) return 'vendor-three'
+            if (
+              /[\\/]node_modules[\\/](streamdown|remark-|rehype-|unified|micromark|mdast-|hast-)/.test(id)
+            ) {
+              return 'vendor-markdown'
+            }
             return undefined
           }
         },
@@ -177,4 +196,10 @@ export default defineConfig({
     optimizeDeps: { exclude: ['@huggingface/transformers'] },
     worker: { format: 'es' }
   }
+}
+
+export default defineConfig({
+  ...(REQUESTED_LAYERS.has('main') ? { main: fullConfig.main } : {}),
+  ...(REQUESTED_LAYERS.has('preload') ? { preload: fullConfig.preload } : {}),
+  ...(REQUESTED_LAYERS.has('renderer') ? { renderer: fullConfig.renderer } : {})
 })

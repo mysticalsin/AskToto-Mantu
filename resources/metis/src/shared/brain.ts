@@ -668,6 +668,44 @@ export const BrainIndexSchema = z.object({
 })
 export type BrainIndex = z.infer<typeof BrainIndexSchema>
 
+/** One attendee captured from a past calendar event (never stores private/confidential events). */
+export interface AgendaMemoryAttendee {
+  name?: string
+  email?: string
+  org?: string
+  role?: 'organizer' | 'required' | 'optional' | 'attendee'
+}
+
+/** One past meeting remembered from the Outlook / M365 agenda, optionally cross-linked to a Brain extraction. */
+export interface AgendaMemoryRecord {
+  id: string
+  subject: string
+  /** UTC calendar date (YYYY-MM-DD). */
+  date: string
+  startIso: string
+  endIso: string
+  startMs: number
+  endMs: number
+  durationMin: number
+  allDay?: boolean
+  online?: boolean
+  location?: string
+  attendees: AgendaMemoryAttendee[]
+  orgs: string[]
+  domains: string[]
+  linkedMeetingFile?: string
+  coveredTopics?: string[]
+  coveredSummary?: string
+}
+
+/** Per-person agenda summary (emails, last met date/title, total meeting count). */
+export interface AgendaPersonSummary {
+  emails: string[]
+  lastMetDate: string
+  lastMetTitle: string
+  meetingCount: number
+}
+
 /** Full assembled dataset returned by IPC brain:read — everything the Intelligence dashboard renders. */
 export interface BrainRead {
   index: BrainIndex
@@ -682,6 +720,10 @@ export interface BrainRead {
   decisions?: Record<string, DealDecision>
   /** The decisions sidecar could not be read on this device (decisions is then empty). */
   decisionsUnavailable?: boolean
+  /** Past agenda meetings (attendee names, emails, dates/times, cross-linked covered topics). */
+  agendaHistory?: AgendaMemoryRecord[]
+  /** Fast per-person agenda summary keyed by lowercased normalized name. */
+  agendaPeople?: Record<string, AgendaPersonSummary>
 }
 
 /** Renderer/dashboard-facing status summary. */

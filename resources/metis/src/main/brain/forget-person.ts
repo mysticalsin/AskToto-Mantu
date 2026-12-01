@@ -20,6 +20,7 @@ import { addSuppressedForms, SuppressionListUnreadableError } from './forget-sup
 import { makeMatcher, scrubDeep, scrubExtractionOf, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
+import { forgetPersonFromAgendaMemory } from './agenda-memory'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
   publishEntity,
@@ -263,6 +264,12 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
   } catch (error) {
     mainLog.warn(`[brain] deal decisions could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    await forgetPersonFromAgendaMemory(s, forms)
+  } catch (error) {
+    mainLog.warn(`[brain] agenda memory could not be scrubbed after an erasure: ${String(error)}`)
     complete = false
   }
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)

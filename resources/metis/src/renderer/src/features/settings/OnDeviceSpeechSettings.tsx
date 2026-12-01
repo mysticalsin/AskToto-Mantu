@@ -12,6 +12,7 @@ import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
 import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
 import { WhisperDeviceModelCard } from './WhisperDeviceModelCard'
+import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'>
 
@@ -46,6 +47,7 @@ export function OnDeviceSpeechSettings({
       <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
       <WhisperDeviceModelCard engine={settings.asrEngine} />
+      <VoxtralAudioModelCard />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine

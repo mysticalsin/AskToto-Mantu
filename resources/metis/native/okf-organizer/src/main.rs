@@ -518,6 +518,12 @@ fn main() {
             let file = unique_md_file(&slug, &mut people_active);
             let role = item.get_str("role");
             let org = item.get_str("organization");
+            let email = item.get_str("email");
+            let last_met = item.get_str("lastMet");
+            let meeting_count = match item.get("meetingCount") {
+                Some(Json::Num(n)) if *n >= 1.0 => *n as usize,
+                _ => 0,
+            };
             let meetings = item.get_str_list("meetings");
             let mut md = format!(
                 "---\ntype: person\ntitle: {}\ndescription: {}\ntimestamp: {}\n{}\n---\n\n# {}\n\n",
@@ -528,8 +534,16 @@ fn main() {
                 name
             );
             if !role.is_empty() { md.push_str(&format!("- **Role:** {}\n", role)); }
+            if !email.is_empty() { md.push_str(&format!("- **Email:** {}\n", email)); }
             if !org.is_empty() {
                 md.push_str(&format!("- **Organization:** [{}](../organizations/{}.md)\n", org, slugify(&org)));
+            }
+            if !last_met.is_empty() {
+                if meeting_count > 1 {
+                    md.push_str(&format!("- **Last met:** {} ({} meetings)\n", last_met, meeting_count));
+                } else {
+                    md.push_str(&format!("- **Last met:** {}\n", last_met));
+                }
             }
             if !meetings.is_empty() {
                 md.push_str("\n## Meetings\n\n");
