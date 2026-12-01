@@ -42,6 +42,24 @@ export function intelligenceBundlePresent(path = INTELLIGENCE_BUNDLE_INDEX) {
   }
 }
 
+const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i
+const DOC_FILE_RE = /\.md$/i
+
+function canonicalPackageJsonBytes(file) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return Buffer.from(
+      JSON.stringify({
+        version: parsed.version ?? '',
+        dependencies: parsed.dependencies ?? {},
+        devDependencies: parsed.devDependencies ?? {}
+      })
+    )
+  } catch {
+    return readFileSync(file)
+  }
+}
+
 function walkSortedFiles(dir, out) {
   let entries
   try {
@@ -53,8 +71,12 @@ function walkSortedFiles(dir, out) {
   for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name.startsWith('.')) continue
     const full = join(dir, entry.name)
-    if (entry.isDirectory()) walkSortedFiles(full, out)
-    else if (entry.isFile()) out.push(full)
+    if (entry.isDirectory()) {
+      if (entry.name === '__fixtures__' || entry.name === '__mocks__') continue
+      walkSortedFiles(full, out)
+    } else if (entry.isFile() && !TEST_FILE_RE.test(entry.name) && !DOC_FILE_RE.test(entry.name)) {
+      out.push(full)
+    }
   }
 }
 
@@ -68,9 +90,10 @@ export function computeIntelligenceInputHash(intelligenceRoot = join(ROOT, 'inte
   for (const dir of INPUT_DIRS) walkSortedFiles(join(intelligenceRoot, dir), files)
   files.sort()
   for (const file of files) {
-    hash.update(relative(intelligenceRoot, file).replace(/\\/g, '/'))
+    const relPath = relative(intelligenceRoot, file).replace(/\\/g, '/')
+    hash.update(relPath)
     hash.update('\0')
-    hash.update(readFileSync(file))
+    hash.update(relPath === 'package.json' ? canonicalPackageJsonBytes(file) : readFileSync(file))
     hash.update('\0')
   }
   return hash.digest('hex')

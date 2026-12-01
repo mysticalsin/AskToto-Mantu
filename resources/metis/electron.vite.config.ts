@@ -174,6 +174,9 @@ const fullConfig: UserConfig = {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return
             if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
+            if (/[\\/]node_modules[\\/](@radix-ui|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(id)) {
+              return 'vendor-ui'
+            }
             if (/[\\/]node_modules[\\/](lucide-react|simple-icons)[\\/]/.test(id)) return 'vendor-icons'
             if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return 'vendor-zod'
             if (/[\\/]node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/.test(id)) {

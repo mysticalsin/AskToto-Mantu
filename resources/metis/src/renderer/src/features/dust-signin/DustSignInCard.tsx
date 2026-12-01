@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { CircleCheck, KeyRound } from 'lucide-react'
+import { CircleCheck } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { InlineOrb } from '../../components/AgentStatus'
+import { ProviderLogoOrb } from '../../ui/ProviderLogo'
 import { useConfirm } from '../../ui/confirm-context'
 import { dustConnectionFacts, dustConnectionStatus } from '../settings/connections/dust-connection-status'
 import { signOutDust } from '../settings/connections/dust-sign-out'
@@ -65,8 +66,8 @@ export function DustSignInCard({
       aria-label="Dust"
       className="cl-card flex min-w-0 flex-col gap-2 px-4 py-4"
     >
-      <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-        <KeyRound size={14} aria-hidden="true" />
+      <div className="flex items-center gap-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+        <ProviderLogoOrb id="dust" size={20} />
         Dust
       </div>
       {status.kind === 'blocked' ? (

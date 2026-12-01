@@ -13,6 +13,8 @@ interface IntelligenceWorkDependencies {
   list(): Promise<MissingSummary[]>
   generate(meeting: MissingSummary): Promise<string | undefined>
   save(file: string, recap: string, recapStatus: 'complete'): Promise<{ ok: boolean }>
+  /** Called right after a recap rewrite lands on disk so the active backfill re-indexes the new sourceVersion. */
+  onRecapSaved?(file: string): void | Promise<void>
   backfill(options: BackfillStartOptions, beforeComplete: Promise<unknown>): BackfillRun | Promise<BackfillRun>
   logFailure(error: unknown): void
 }
@@ -28,6 +30,11 @@ async function recapMissingMeetings(deps: IntelligenceWorkDependencies): Promise
         if (!recap?.trim() || !(await deps.save(meeting.file, recap, 'complete')).ok) {
           failed++
           continue
+        }
+        try {
+          await deps.onRecapSaved?.(meeting.file)
+        } catch (error) {
+          deps.logFailure(error)
         }
         recapped++
       } catch (error) {

@@ -15,6 +15,10 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'parakeet',
   'whisper',
   'apple speech',
+  'voxtral',
+  'superwhisper',
+  's1-mini',
+  'speech & audio models',
   'speaker identification',
   'transcript source',
   'nova',
@@ -23,6 +27,7 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   // Voice actions (V06)
   'voice actions',
   'speech to text',
+  'speak to text',
   'hold to talk',
   'talk shortcut',
   'push to talk',

@@ -23,6 +23,22 @@ const DEFAULT_STAMP_DIR = join(ROOT, 'build', '.layer-cache')
 export const BUILD_LAYERS = ['main', 'preload', 'renderer']
 
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i
+const DOC_FILE_RE = /\.md$/i
+
+function canonicalPackageJsonBytes(file) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return Buffer.from(
+      JSON.stringify({
+        version: parsed.version ?? '',
+        dependencies: parsed.dependencies ?? {},
+        devDependencies: parsed.devDependencies ?? {}
+      })
+    )
+  } catch {
+    return readFileSync(file)
+  }
+}
 
 const LAYER_SPEC = {
   main: {
@@ -84,7 +100,7 @@ function walkNonTestFiles(dir, out) {
     if (entry.isDirectory()) {
       if (entry.name === '__fixtures__' || entry.name === '__mocks__') continue
       walkNonTestFiles(full, out)
-    } else if (entry.isFile() && !TEST_FILE_RE.test(entry.name)) {
+    } else if (entry.isFile() && !TEST_FILE_RE.test(entry.name) && !DOC_FILE_RE.test(entry.name)) {
       out.push(full)
     }
   }
@@ -110,9 +126,10 @@ export function computeLayerInputHash(layer, rootDir = ROOT, env = process.env) 
   }
   const sorted = [...files].sort()
   for (const file of sorted) {
-    hash.update(relative(rootDir, file).replace(/\\/g, '/'))
+    const relPath = relative(rootDir, file).replace(/\\/g, '/')
+    hash.update(relPath)
     hash.update('\0')
-    hash.update(readFileSync(file))
+    hash.update(relPath === 'package.json' ? canonicalPackageJsonBytes(file) : readFileSync(file))
     hash.update('\0')
   }
   return hash.digest('hex')

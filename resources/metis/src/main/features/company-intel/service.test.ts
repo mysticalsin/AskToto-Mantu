@@ -114,6 +114,72 @@ describe('company intel service', () => {
     expect((await setup({ on: [] }).intel.test('Acme')).kind).toBe('off')
     expect((await setup({ body: JSON.stringify({ articles: [] }) }).intel.test('Acme')).kind).toBe('empty')
   })
+  it('test with a company: runs enabled sources in Settings even while liveCoach is off, while prefetch stays quiet', async () => {
+    const t = setup({ coach: false, on: ['gdelt-news'] })
+    expect(await t.intel.prefetch(meeting)).toBeNull()
+    expect(t.fetchFn).not.toHaveBeenCalled()
+    const reply = await t.intel.test('Acme')
+    expect(reply.kind).toBe('ready')
+    expect(reply.brief?.bullets[0]?.sourceName).toBe('Reuters')
+    // Cached preview is still invisible to live calls while liveCoach is off.
+    expect(t.pipeline.cached({ name: 'Acme', domain: 'acme.com', country: null, ticker: null, confidence: 1 })).toBeNull()
+  })
+  it('test: Wikipedia falls back to company search when the exact title is a non-company or disambiguation page', async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      const ok = (body: unknown) => ({ status: 200, headers: { get: () => null }, text: async () => JSON.stringify(body) })
+      if (url.includes('/page/summary/Apple?')) {
+        return ok({ type: 'standard', title: 'Apple', description: 'Edible fruit', extract: 'An apple is a round, edible fruit.' })
+      }
+      if (url.includes('/w/api.php?') && url.includes('Apple')) {
+        return ok({ query: { search: [{ title: 'Apple Inc.' }, { title: 'Apple pie' }] } })
+      }
+      if (url.includes('/page/summary/Apple_Inc.?')) {
+        return ok({
+          type: 'standard',
+          title: 'Apple Inc.',
+          description: 'American multinational technology company',
+          extract: 'Apple Inc. is an American multinational technology company headquartered in Cupertino.',
+          content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Apple_Inc.' } }
+        })
+      }
+      return { status: 404, headers: { get: () => null }, text: async () => '' }
+    })
+    const pipeline = createIntelPipeline({
+      settings: () => ({ liveCoach: false, companyIntelSources: { wikipedia: true }, companyIntelFeeds: [] }),
+      fetchFn,
+      now: () => NOW
+    })
+    const reply = await createCompanyIntel({ pipeline, ownDomains: () => [] }).test('Apple')
+    expect(reply.kind).toBe('ready')
+    expect(reply.brief?.bullets[0]).toMatchObject({
+      sourceName: 'Wikipedia',
+      text: expect.stringContaining('Apple Inc.')
+    })
+  })
+  it('test: company newsroom falls back to official site metadata when no RSS feed is advertised', async () => {
+    const fetchFn = vi.fn(async (url: string) => {
+      if (url === 'https://mantu.com/') {
+        return {
+          status: 200,
+          headers: { get: () => null },
+          text: async () =>
+            '<html><head><title>Mantu - Independent consulting group</title><meta name="description" content="Mantu is an independent international consulting group providing advisory and technology services worldwide."></head><body></body></html>'
+        }
+      }
+      return { status: 404, headers: { get: () => null }, text: async () => '' }
+    })
+    const pipeline = createIntelPipeline({
+      settings: () => ({ liveCoach: false, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }),
+      fetchFn,
+      now: () => NOW
+    })
+    const reply = await createCompanyIntel({ pipeline, ownDomains: () => [] }).test('Mantu')
+    expect(reply.kind).toBe('ready')
+    expect(reply.brief?.bullets[0]).toMatchObject({
+      sourceName: 'Mantu website',
+      url: 'https://mantu.com/'
+    })
+  })
   it('lists every source with its tier, off unless switched on', () => {
     const rows = setup({ on: ['wikipedia'] }).intel.sources()
     expect(rows.find((r) => r.id === 'wikipedia')).toMatchObject({ tier: 'C', allowed: true, slot: false })

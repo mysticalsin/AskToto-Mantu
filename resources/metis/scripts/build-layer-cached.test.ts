@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { computeLayerInputHash, planCachedBuildLayers, writeLayerStamps } from './build-layer-cached.mjs'
+import { computeIntelligenceInputHash } from './ensure-intelligence-bundle.mjs'
 
 describe('build-layer-cached per-layer invalidation isolation', () => {
   let root: string
@@ -87,5 +88,41 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     const hBefore = computeLayerInputHash('renderer', root, {})
     writeFileSync(join(root, 'src/shared/ipc.ts'), 'export const IPC = { v: 2 }\n')
     expect(computeLayerInputHash('renderer', root, {})).not.toBe(hBefore)
+  })
+
+  it('ignores package.json script edits and intelligence test/doc edits while invalidating on real dep edits', () => {
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ version: '2.20.0', scripts: { a: '1' }, dependencies: { zod: '4.0.0' } })
+    )
+    const p1 = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    writeLayerStamps(p1.dirty, p1.hashes, stampDir)
+
+    // Script-only edit in package.json invalidates ZERO build layers.
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ version: '2.20.0', scripts: { a: '2', extra: '3' }, dependencies: { zod: '4.0.0' } })
+    )
+    expect(planCachedBuildLayers({ rootDir: root, stampDir, env: {} }).dirty).toEqual([])
+
+    // Dependency bump invalidates affected layers.
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({ version: '2.20.0', scripts: { a: '2' }, dependencies: { zod: '4.1.0' } })
+    )
+    expect(planCachedBuildLayers({ rootDir: root, stampDir, env: {} }).dirty).toEqual(['main', 'preload', 'renderer'])
+
+    // Intelligence hash ignores test & markdown edits, invalidates on src edits.
+    const intel = join(root, 'intelligence')
+    mkdirSync(join(intel, 'src'), { recursive: true })
+    writeFileSync(join(intel, 'src', 'App.tsx'), 'export const App = () => 1\n')
+    writeFileSync(join(intel, 'package.json'), JSON.stringify({ version: '1.0.0', scripts: { t: '1' }, dependencies: {} }))
+    const ih1 = computeIntelligenceInputHash(intel)
+    writeFileSync(join(intel, 'src', 'App.test.tsx'), 'expect(1).toBe(1)\n')
+    writeFileSync(join(intel, 'src', 'NOTES.md'), '# docs\n')
+    writeFileSync(join(intel, 'package.json'), JSON.stringify({ version: '1.0.0', scripts: { t: '2' }, dependencies: {} }))
+    expect(computeIntelligenceInputHash(intel)).toBe(ih1)
+    writeFileSync(join(intel, 'src', 'App.tsx'), 'export const App = () => 2\n')
+    expect(computeIntelligenceInputHash(intel)).not.toBe(ih1)
   })
 })

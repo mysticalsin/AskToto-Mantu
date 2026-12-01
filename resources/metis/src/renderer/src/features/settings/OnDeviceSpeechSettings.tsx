@@ -11,10 +11,12 @@ import { OptionalComponentsSection, type OptionalComponentsBridge } from './Opti
 import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
 import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
+import { SpeechModelCatalog } from './SpeechModelCatalog'
 import { WhisperDeviceModelCard } from './WhisperDeviceModelCard'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
-type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'>
+type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
+  Partial<Pick<PublicSettings, 'localLlm'>>
 
 /** The full set of local-engine controls, hidden by an organization cloud-only profile. */
 export function OnDeviceSpeechSettings({
@@ -32,6 +34,7 @@ export function OnDeviceSpeechSettings({
   return (
     <>
       <ActiveSpeechEngine engine={settings.asrEngine} />
+      <SpeechModelCatalog settings={settings} patch={patch} />
       <CoreAsrAssetsRow backup={speech.backup} />
       {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}
       {speech.lean === true ? (

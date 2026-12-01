@@ -11,6 +11,7 @@ import {
 import { ctl } from '../../ui/ctl'
 import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
+import { ProviderLogoOrb } from '../../ui/ProviderLogo'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
@@ -438,6 +439,7 @@ function FallbackOrderEditor({
               className="flex items-center gap-2 rounded-[8px] border border-[var(--cl-border)] bg-white/[0.02] px-2.5 py-1.5"
             >
               <span className="w-4 text-[11px] tabular-nums text-[color:var(--cl-muted-foreground)]">{i + 1}</span>
+              <ProviderLogoOrb id={p} size={18} />
               <span className="flex-1 text-[12px] text-[color:var(--cl-foreground)]">{PROVIDERS[p].label}</span>
               <button
                 type="button"

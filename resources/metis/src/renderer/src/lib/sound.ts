@@ -1,7 +1,9 @@
+import buttonClickAssetUrl from '../assets/button-click.mp3'
+
 /**
- * Subtle UI sound cues (WebAudio, no asset files). Kept very quiet and short — Apple-like, not gamey.
+ * Subtle UI sound cues (bundled tactile button click + WebAudio cues).
  * Each cue spins up a short-lived AudioContext and closes it right after, so nothing stays resident.
- * Call sites gate on the user's `soundCues` setting; this module just plays when asked.
+ * Call sites gate on the user's `soundCues` setting; `uiSounds` (Interface sounds) gates everything here.
  */
 type Cue = 'ready' | 'send' | 'error' | 'listen'
 
@@ -12,9 +14,26 @@ export function setSoundsEnabled(on: boolean): void {
   soundsOn = on
 }
 
-// One reused AudioContext for click feedback. Creating a fresh context per click would quickly hit
-// Chromium's ~6-live-context cap on rapid clicking; a single shared context avoids that entirely.
+// One reused AudioContext + pre-decoded AudioBuffer for click feedback. Creating a fresh context per click
+// would quickly hit Chromium's ~6-live-context cap on rapid clicking; a single shared context avoids that.
 let clickCtx: AudioContext | null = null
+let clickBuffer: AudioBuffer | null = null
+let clickDecodeStarted = false
+const CLICK_ASSET_GAIN = 0.45
+
+function ensureClickBuffer(ctx: AudioContext): void {
+  if (clickDecodeStarted || !buttonClickAssetUrl || typeof fetch !== 'function') return
+  clickDecodeStarted = true
+  void fetch(buttonClickAssetUrl)
+    .then((res) => (res.ok ? res.arrayBuffer() : null))
+    .then((arr) => (arr ? ctx.decodeAudioData(arr.slice(0)) : null))
+    .then((decoded) => {
+      if (decoded) clickBuffer = decoded
+    })
+    .catch(() => {
+      // Fall back to synthesized tap if decoding fails in a restricted runtime.
+    })
+}
 
 /** Tactile tap contract — not an 880Hz sine beep. Body stays under 500Hz. */
 export const CLICK_BODY_HZ = 210
@@ -22,16 +41,42 @@ export const CLICK_OVERTONE_RATIO = 2.4
 export const CLICK_DURATION_S = 0.055
 export const CLICK_PEAK = 0.032
 
-/** Quiet, dark, tactile tap (trackpad / iPhone keyboard energy). Gated by the master setting. */
+/** Crisp tactile click sound (bundled MP3 decoded once into WebAudio, with quiet synthesized fallback). Gated by the master setting. */
 export function playClick(): void {
   if (!soundsOn) return
   try {
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
+    if (!AudioCtx) {
+      if (buttonClickAssetUrl && typeof Audio === 'function') {
+        const el = new Audio(buttonClickAssetUrl)
+        el.volume = CLICK_ASSET_GAIN
+        void el.play().catch(() => {})
+      }
+      return
+    }
     if (!clickCtx) clickCtx = new AudioCtx()
     const ctx = clickCtx
     if (ctx.state === 'suspended') void ctx.resume()
+    ensureClickBuffer(ctx)
+
+    if (clickBuffer) {
+      const src = ctx.createBufferSource()
+      src.buffer = clickBuffer
+      const gain = ctx.createGain()
+      gain.gain.value = CLICK_ASSET_GAIN
+      src.connect(gain).connect(ctx.destination)
+      src.start(ctx.currentTime)
+      return
+    }
+
+    if (buttonClickAssetUrl && typeof Audio === 'function') {
+      const el = new Audio(buttonClickAssetUrl)
+      el.volume = CLICK_ASSET_GAIN
+      void el.play().catch(() => {})
+      return
+    }
+
     const t0 = ctx.currentTime
     const dur = CLICK_DURATION_S
     const peak = CLICK_PEAK

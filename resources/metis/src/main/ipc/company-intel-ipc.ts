@@ -15,6 +15,8 @@ export interface CompanyIntelIpcDeps {
   authorizeSender: AuthorizeSender
   requireAuth(): boolean
   coachingAllowed(): boolean
+  /** Org-level coaching policy check for Settings manual test (does not require liveCoach toggle to be on yet). */
+  testAllowed?(): boolean
   consent: { get(meetingKey: string): Promise<ConsentState> }
   intel: {
     sources(): IntelSourceStatus[]
@@ -44,7 +46,8 @@ export function registerCompanyIntelIpc(deps: CompanyIntelIpcDeps): void {
   deps.ipcMain.handle(COMPANY_INTEL_IPC.test, async (event: IpcMainInvokeEvent, raw: unknown) => {
     owner(event, 'company-intel.test')
     const parsed = IntelTestRequestSchema.safeParse(raw)
-    if (!deps.requireAuth() || !deps.coachingAllowed() || !parsed.success) return OFF
+    const allowed = deps.testAllowed ? deps.testAllowed() : deps.coachingAllowed()
+    if (!deps.requireAuth() || !allowed || !parsed.success) return OFF
     return deps.intel.test(parsed.data.company).catch((): IntelTestReply => ({ kind: 'empty', brief: null }))
   })
   deps.ipcMain.handle(COMPANY_INTEL_IPC.brief, async (event: IpcMainInvokeEvent) => {

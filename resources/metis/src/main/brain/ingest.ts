@@ -2415,6 +2415,7 @@ function maybeCompleteBackfillRun(): void {
       completionError('scan-failed')
     } else {
       const idx = await readIndexAsync(observer.s)
+      let verifiedIncomplete = false
       for (const [key, version] of current) {
         const record = idx.ingested[key]
         if (record?.ok && record.sourceVersion === version) {
@@ -2423,11 +2424,21 @@ function maybeCompleteBackfillRun(): void {
           continue
         }
         observeSource(key)
+        verifiedIncomplete = true
         // Check AFTER publication as well as recap prerequisites: either can overlap source writes.
         completionError(!record?.ok && !hasUsableProvider(getSettings()) ? 'no-provider' : 'incomplete')
       }
-      if (Object.keys(idx.ingested).some((key) => !current.has(key)) || idx.replayPending || idx.sourceRefreshRequested)
+      if (Object.keys(idx.ingested).some((key) => !current.has(key)) || idx.replayPending || idx.sourceRefreshRequested) {
+        verifiedIncomplete = true
         completionError('incomplete')
+      }
+      // If a transient LLM extraction error set 'incomplete' earlier, but the post-ingest deterministic
+      // fallback or re-ingest recovered every meeting on disk to ok at its exact current sourceVersion,
+      // clear the stale 'incomplete' error so Intelligence does not show a false "Retry Update" banner.
+      if (!verifiedIncomplete && observer.error === 'incomplete') {
+        observer.error = undefined
+        for (const key of observer.sources.keys()) observer.sources.set(key, false)
+      }
     }
     await updateIndex(observer.s, (idx) => {
       idx.backfillRequested = !!observer.error

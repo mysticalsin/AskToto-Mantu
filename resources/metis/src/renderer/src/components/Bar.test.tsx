@@ -494,14 +494,14 @@ describe('Bar speak-to-write mic button, report issue button, and centered ModeP
   it('renders the press-speak-write Mic button across idle, listening, and transcribing states', () => {
     const idle = renderToStaticMarkup(<Bar {...props({ speakingToWrite: 'idle', onToggleSpeakToWrite: vi.fn() })} />)
     expect(idle).toContain('data-bar-speak-to-write="idle"')
-    expect(idle).toContain('aria-label="Speak to write"')
-    expect(idle).toContain('title="Speak to write: press, speak, and Métis writes for you"')
+    expect(idle).toContain('aria-label="Speak to Text"')
+    expect(idle).toContain('title="Speak to Text: press, speak, and Métis writes for you"')
 
     const listening = renderToStaticMarkup(
       <Bar {...props({ speakingToWrite: 'listening', onToggleSpeakToWrite: vi.fn() })} />
     )
     expect(listening).toContain('data-bar-speak-to-write="listening"')
-    expect(listening).toContain('aria-label="Stop speaking and write"')
+    expect(listening).toContain('aria-label="Stop Speak to Text"')
     expect(listening).toContain('aria-pressed="true"')
     expect(listening).toContain('placeholder="Listening... speak now, click mic to write"')
 

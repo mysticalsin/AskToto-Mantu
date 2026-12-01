@@ -146,6 +146,33 @@ export function parseEdgarSubmissions(json: unknown): Filing[] {
   return out
 }
 
+export interface HtmlProfile {
+  title: string
+  description: string
+}
+
+const ERROR_PAGE = /\b(access denied|just a moment|attention required|forbidden|page not found|not found|403|404|cloudflare|captcha|verify you are human|domain for sale|parked)\b/i
+
+/** Official title and meta description from a company's own HTML page when it publishes no RSS feed. */
+export function parseHtmlProfile(html: string): HtmlProfile | null {
+  const head = html.slice(0, 120_000)
+  const rawTitle = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1]
+  const title = text(rawTitle)
+  let description = ''
+  for (const m of head.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = m[0]
+    if (!/(?:name|property)=["'](?:description|og:description)["']/i.test(tag)) continue
+    const content = /content=(?:"([^"]*)"|'([^']*)')/i.exec(tag)
+    const val = text(content?.[1] ?? content?.[2])
+    if (val.length >= 20) {
+      description = val
+      break
+    }
+  }
+  if (!description || ERROR_PAGE.test(title) || ERROR_PAGE.test(description)) return null
+  return { title: title || description.slice(0, 100), description }
+}
+
 export interface WikiSummary {
   title: string
   description: string

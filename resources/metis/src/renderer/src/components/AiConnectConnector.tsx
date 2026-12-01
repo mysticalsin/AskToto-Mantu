@@ -4,6 +4,7 @@
  */
 import type { ReactNode } from 'react'
 import { cliVersionLabel, type AiCliKey } from '@shared/ai-clis'
+import { ProviderLogo } from '../ui/ProviderLogo'
 
 const PRIMARY = [
   'no-drag cl-focus rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px]',
@@ -36,12 +37,6 @@ export interface ConnectorRow {
   ariaLabel: string
   useFirst: ConnectorUseFirst | null
   limit: ReactNode
-}
-
-function mark(label: string): string {
-  const parts = label.split(/\s+/).filter(Boolean)
-  const letters = parts.length >= 2 ? `${parts[0]?.[0] ?? ''}${parts[1]?.[0] ?? ''}` : label.slice(0, 2)
-  return letters.toUpperCase()
 }
 
 export function AiConnectConnector({
@@ -123,12 +118,12 @@ export function AiConnectConnector({
                     data-ready={selected ? 'true' : undefined}
                     aria-hidden="true"
                     className={[
-                      'grid h-9 w-9 shrink-0 place-items-center rounded-[10px] border',
-                      'border-[var(--cl-border)] text-[11px] font-medium'
+                      'grid h-9 w-9 shrink-0 place-items-center rounded-full border',
+                      'border-[var(--cl-border)]'
                     ].join(' ')}
                     style={{ color: 'var(--cl-primary)', background: 'var(--cl-primary-soft)' }}
                   >
-                    {mark(row.label)}
+                    <ProviderLogo id={row.key} size={18} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">

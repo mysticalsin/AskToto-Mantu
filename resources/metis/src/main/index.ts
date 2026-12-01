@@ -2202,6 +2202,8 @@ function wireIntelligenceIndexWork(): void {
             mode: meeting.mode
           } as ImportJob),
         save: (file, recap, status) => updateMeetingRecap(getSettings(), file, recap, status),
+        onRecapSaved: (file) =>
+          enqueueIngest(join(resolveMeetingsFolder(getSettings()), file), { force: true, reingest: true }),
         backfill: requestBackfillRun,
         logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error)
       },

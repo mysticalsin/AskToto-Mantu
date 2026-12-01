@@ -44,6 +44,8 @@ export interface LiveCoachWiringDeps {
   providerDeps(): CoachCallDeps
   /** The organisation's coaching switch (the same source as `coaching` in the governance status). */
   coachingAllowed(): boolean
+  /** Org-level coaching allowance (without requiring the per-user liveCoach toggle), used for Settings intel preview. */
+  orgCoachingAllowed?(): boolean
   /** True only when the policy is readable and turns coaching off; the renderer hides the coach then. */
   coachingOff(): boolean
   /** What the consent store and the QA harness decision are built from, so the caller passes one dependency. */
@@ -240,6 +242,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     authorizeSender,
     requireAuth,
     coachingAllowed: deps.coachingAllowed,
+    testAllowed: deps.orgCoachingAllowed ?? deps.coachingAllowed,
     consent,
     intel
   })

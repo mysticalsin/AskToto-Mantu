@@ -116,11 +116,11 @@ export function createCompanyIntel(deps: CompanyIntelDeps) {
       const anyOn = deps.pipeline.sources().some((s) => s.allowed && !s.slot)
       if (!anyOn) return { kind: 'off', brief: null }
       const company: CompanyRef = { name: clean, domain: guessDomain(clean), country: null, ticker: null, confidence: 1 }
-      const brief = await deps.pipeline.lookup(company)
-      if (brief) return { kind: 'ready', brief, ...(deps.pipeline.needsContact?.() === true ? { needsContact: true } : {}) }
+      const brief = await deps.pipeline.lookup(company, { preview: true })
+      const needsContact = deps.pipeline.needsContact?.({ preview: true }) === true
+      if (brief) return { kind: 'ready', brief, ...(needsContact ? { needsContact: true } : {}) }
       const failed = deps.pipeline.failed?.(company) ?? []
       const timedOut = deps.pipeline.timedOut?.(company) === true
-      const needsContact = deps.pipeline.needsContact?.() === true
       return { kind: 'empty', brief: null, ...(failed.length > 0 ? { failed } : {}), ...(timedOut ? { timedOut: true } : {}), ...(needsContact ? { needsContact } : {}) }
     }
   }

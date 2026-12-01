@@ -47,7 +47,7 @@ describe('Dictation disabled reason', () => {
   })
 })
 
-describe('Unified Speak to write (Dictation) behavior', () => {
+describe('Unified Speak to Text (Dictation) behavior', () => {
   it('suppresses shortcut clash warning when voiceActions is off and shows it when voiceActions is on', () => {
     const offClash = render(true, { voiceEnabled: false, sameChord: true })
     expect(offClash).not.toContain(DICTATION_COPY.clash)
@@ -56,14 +56,14 @@ describe('Unified Speak to write (Dictation) behavior', () => {
     expect(onClash).toContain(DICTATION_COPY.clash)
   })
 
-  it('shows unified Speak to write row in Shortcuts and hides Voice actions row when disabled', () => {
+  it('shows unified Speak to Text row in Shortcuts and hides Voice actions row when disabled', () => {
     const base = {
       shortcuts: {},
       voiceActions: { ...DEFAULT_VOICE_ACTIONS_SETTINGS, enabled: false }
     } as unknown as PublicSettings
     const hiddenVoice = renderToStaticMarkup(createElement(Shortcuts, { settings: base, patch: () => undefined }))
     expect(hiddenVoice).toContain('data-dictation-shortcut-row')
-    expect(hiddenVoice).toContain('Speak to write (Dictation)')
+    expect(hiddenVoice).toContain('Speak to Text (Dictation)')
     expect(hiddenVoice).not.toContain('data-voice-shortcut-row')
 
     const enabledVoice = renderToStaticMarkup(
@@ -79,7 +79,7 @@ describe('Unified Speak to write (Dictation) behavior', () => {
     expect(enabledVoice).toContain('data-voice-shortcut-row')
   })
 
-  it('orders Speech engine before Speak to write (Dictation) in AudioTab and omits Voice actions', () => {
+  it('orders Speech engine before Speak to Text (Dictation) in AudioTab and omits Voice actions', () => {
     const prevWin = (globalThis as { window?: unknown }).window
     ;(globalThis as { window?: unknown }).window = { toto: {} }
     try {

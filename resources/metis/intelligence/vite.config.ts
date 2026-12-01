@@ -15,6 +15,7 @@ export default defineConfig({
         manualChunks(id: string) {
           if (!id.includes('node_modules')) return undefined
           if (/[\\/]node_modules[\\/](react|react-dom|scheduler|react-router)/.test(id)) return 'vendor-react'
+          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return 'vendor-icons'
           if (/[\\/]node_modules[\\/](framer-motion|motion-dom|motion-utils)[\\/]/.test(id)) return 'vendor-motion'
           if (/[\\/]node_modules[\\/](vis-network|vis-data|vis-util|hammerjs)[\\/]/.test(id)) return 'vendor-graph'
           return undefined
