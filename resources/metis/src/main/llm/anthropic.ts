@@ -108,19 +108,20 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
       stream.abort()
     }, opts.idleMs)
     stream.on('text', (t: string) => {
+      if (current !== stream || settled || aborted) return
       emittedText = true
       wd.ping()
       opts.handlers.onDelta(t)
     })
     stream.on('error', (e: unknown) => {
-      if (settled || aborted) return
+      if (current !== stream || settled || aborted) return
       if (maybeRetry(e)) return
       fail(e)
     })
     stream
       .finalMessage()
       .then((m: { usage?: unknown; stop_reason?: unknown }) => {
-        if (settled) return
+        if (current !== stream || settled || aborted) return
         settled = true
         wd.clear()
         const stopReason = typeof m.stop_reason === 'string' && m.stop_reason ? m.stop_reason : 'unexpected_eof'
@@ -131,7 +132,7 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
         opts.handlers.onDone(mapAnthropicUsage(m.usage, usedTtl), completion)
       })
       .catch((e: unknown) => {
-        if (settled || aborted) return
+        if (current !== stream || settled || aborted) return
         if (maybeRetry(e)) return
         fail(e)
       })

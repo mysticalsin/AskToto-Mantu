@@ -97,9 +97,12 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
   let cleanWords = 0
   let garbledWords = 0
   for (const w of words) {
-    const core = w.replace(/^[("'[{<`.,;:!?#*>|+=-]+|[)"'\]}>`.,;:!?#*>|+=-]+$/g, '')
-    // Pure punctuation/operators (e.g. `#`, `|`, `->`, `=>`, `::`, `//`, `·`) are normal in code,
-    // markdown, tables, and UI chrome — exclude them instead of counting them as garbled glyphs.
+    const core = w.replace(
+      /^[("'[{<`.,;:!?#*>|+=/·•—–→←…-]+|[)"'\]}>`.,;:!?#*>|+=/·•—–→←…-]+$/g,
+      ''
+    )
+    // Pure punctuation/operators (e.g. `#`, `|`, `->`, `=>`, `::`, `//`, `/*`, `*/`, `·`, `•`, `—`)
+    // are normal in code, markdown, tables, and UI chrome — exclude them instead of counting them as garbled glyphs.
     if (!core) continue
     total += 1
     const hasReplacement = core.includes('\uFFFD')
