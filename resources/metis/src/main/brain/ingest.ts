@@ -536,6 +536,7 @@ function isUnattendedModelWork(job: Job): boolean {
 function promoteQueuedBackfill(): void {
   for (const job of queue) if (job.origin === 'backfill') job.trigger = 'user'
   if (backfillPreparing) pendingBackfillTrigger = 'user'
+  if (sourceRefreshRunning || rebuildStarting) pendingSourceRefreshTrigger = 'user'
   pump()
 }
 
@@ -576,6 +577,7 @@ let pendingBackfillTrigger: WorkTrigger = 'automatic'
 // A source refresh is a clean rebuild scheduled by the durable index marker. Keep it distinct from a
 // normal backfill so a later periodic scan cannot start a second rebuild while corrections replay.
 let sourceRefreshRunning = false
+let pendingSourceRefreshTrigger: WorkTrigger = 'automatic'
 // `done` is a terminal queue count, not a successful-ingest count. Keep failures separately so the
 // renderer can show honest progress instead of saying every settled job was mapped successfully.
 let backfillFailed = 0
@@ -590,6 +592,7 @@ type BackfillObserver = {
   settling: boolean
   published: boolean
   initialOkSourceVersions: Map<string, string | undefined>
+  nonSourceIncomplete?: boolean
   error?: CompletionError
 }
 export let backfillObserver: BackfillObserver | null = null
@@ -1515,6 +1518,7 @@ function maybeFinishDrain(): void {
           try {
             await cb()
           } catch (e) {
+            if (backfillObserver && !(e instanceof PublicationFailure)) backfillObserver.nonSourceIncomplete = true
             completionError(e instanceof PublicationFailure ? 'publication-failed' : 'incomplete')
             mainLog.error('[brain] onDrained callback threw:', e)
           }
@@ -1964,6 +1968,7 @@ export async function startRebuild(
     return await performStartRebuild(s, options)
   } finally {
     rebuildStarting = false
+    pendingSourceRefreshTrigger = 'automatic'
     maybeFinishDrain()
   }
 }
@@ -2040,7 +2045,10 @@ async function performStartRebuild(
     i.revision = before.revision + 1
     i.sourceRefreshRequested = preserveSourceRefresh
   })
-  const r = await startReplayBackfill(s, { allowSourceRefresh: true, trigger: options.trigger }, options.onFinished)
+  const effectiveTrigger: WorkTrigger | undefined =
+    options.trigger === 'user' || pendingSourceRefreshTrigger === 'user' ? 'user' : options.trigger
+  pendingSourceRefreshTrigger = 'automatic'
+  const r = await startReplayBackfill(s, { allowSourceRefresh: true, trigger: effectiveTrigger }, options.onFinished)
   return { queued: r.queued }
 }
 
@@ -2096,7 +2104,7 @@ export async function requestSourceRefresh(s: Settings = getSettings(), assertAd
   assertAdmission?.()
 }
 
-async function maybeStartSourceRefreshAsync(assertAdmission?: () => void): Promise<void> {
+async function maybeStartSourceRefreshAsync(assertAdmission?: () => void, trigger?: WorkTrigger): Promise<void> {
   if (sourceRefreshRunning || rebuildStarting || rebuildWorkBusy()) return
   const s = getSettings()
   const unavailable = await indexUnavailableAsync(s)
@@ -2114,6 +2122,7 @@ async function maybeStartSourceRefreshAsync(assertAdmission?: () => void): Promi
   sourceRefreshRunning = true
   void startRebuild(s, {
     sourceRefresh: true,
+    ...(trigger ? { trigger } : {}),
     onFinished: () => {
       sourceRefreshRunning = false
       sourceRefreshWorkKeys = new Set()
@@ -2293,7 +2302,7 @@ async function requestBackfillRunAsync(
     }
     observeSourceRefreshWorkFromIndex(before)
     const startingSourceRefresh = before.sourceRefreshRequested && !before.replayPending && !sourceRefreshRunning
-    if (startingSourceRefresh) await maybeStartSourceRefreshAsync()
+    if (startingSourceRefresh) await maybeStartSourceRefreshAsync(undefined, options.trigger)
     // A source-refresh rebuild owns the follow-up scan. Do not race it with a plain forced backfill:
     // startRebuild's async preflight would otherwise see this request's scan as overlapping work.
     run.result =
@@ -2311,8 +2320,10 @@ async function requestBackfillRunAsync(
       !rebuildReplayTask &&
       !hasActiveBackfill() &&
       !backfillLintPending
-    )
+    ) {
+      observer.nonSourceIncomplete = true
       completionError('incomplete')
+    }
   } catch (error) {
     await observeSourcesReachableDuringFailedScan(observer)
     await preserveSourceRefreshRetryWorkFromObserver(observer)
@@ -2365,7 +2376,10 @@ function addCompletionGate(observer: BackfillObserver, prerequisite?: Promise<un
     .then(
       () => {},
       () => {
-        if (backfillObserver === observer) completionError('incomplete')
+        if (backfillObserver === observer) {
+          observer.nonSourceIncomplete = true
+          completionError('incomplete')
+        }
       }
     )
     .then(() => {
@@ -2431,14 +2445,19 @@ function maybeCompleteBackfillRun(): void {
         // Check AFTER publication as well as recap prerequisites: either can overlap source writes.
         completionError(!record?.ok && !hasUsableProvider(getSettings()) ? 'no-provider' : 'incomplete')
       }
-      if (Object.keys(idx.ingested).some((key) => !current.has(key)) || idx.replayPending || idx.sourceRefreshRequested) {
+      if (
+        Object.keys(idx.ingested).some((key) => !current.has(key)) ||
+        idx.replayPending ||
+        idx.sourceRefreshRequested
+      ) {
         verifiedIncomplete = true
         completionError('incomplete')
       }
       // If a transient LLM extraction error set 'incomplete' earlier, but the post-ingest deterministic
       // fallback or re-ingest recovered every meeting on disk to ok at its exact current sourceVersion,
       // clear the stale 'incomplete' error so Intelligence does not show a false "Retry Update" banner.
-      if (!verifiedIncomplete && observer.error === 'incomplete') {
+      // Never clear an 'incomplete' error caused by a rejected prerequisite gate (such as a failed recap).
+      if (!verifiedIncomplete && !observer.nonSourceIncomplete && observer.error === 'incomplete') {
         observer.error = undefined
         for (const key of observer.sources.keys()) observer.sources.set(key, false)
       }
@@ -2513,9 +2532,12 @@ async function startBackfillAsync(
       updateIndexDetached(s, (i) => {
         i.backfillRequested = true
       })
+    const drift = classifySourceDrift(scan, idx)
+    const reingestKeys = new Set(options.reingestKeys)
+    for (const k of drift.changed) reingestKeys.add(k)
     const already = new Set(
       Object.entries(idx.ingested)
-        .filter(([k, v]) => v.ok && !options.reingestKeys?.has(k))
+        .filter(([k, v]) => v.ok && !reingestKeys.has(k))
         .map(([k]) => k)
     )
     // An extraction file is a resumable checkpoint, not proof of a successful ingest: a crash can land
@@ -2563,7 +2585,10 @@ async function startBackfillAsync(
         continue
       }
       if (admission.action === 'revive') toRevive.push(source.key)
-      const strategy = extractedSlugs.has(extractionSlug(source.key)) ? ('reconcile' as const) : undefined
+      const strategy =
+        !reingestKeys.has(source.key) && extractedSlugs.has(extractionSlug(source.key))
+          ? ('reconcile' as const)
+          : undefined
       if (providerAvailable || strategy === 'reconcile') {
         candidates.push({
           file: source.file,
