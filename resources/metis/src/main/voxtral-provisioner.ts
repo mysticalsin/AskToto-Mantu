@@ -150,6 +150,7 @@ async function downloadAndVerifyFile(
   armTimeout(REQUEST_TIMEOUT_MS, 'Download request timed out')
 
   let out: ReturnType<typeof createWriteStream> | null = null
+  let closed: Promise<void> | null = null
   try {
     const res = await fetchImpl(file.url, { signal: controller.signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -158,7 +159,7 @@ async function downloadAndVerifyFile(
     const hash = createHash('sha256')
     out = createWriteStream(partPath, { flags: 'w', mode: 0o600 })
     let streamErr: Error | null = null
-    const closed = new Promise<void>((resolve) => {
+    closed = new Promise<void>((resolve) => {
       out!.once('close', () => resolve())
     })
     // Always attach an error listener so ENOSPC / EPERM / EBUSY never become an uncaught main-process crash.
@@ -205,6 +206,7 @@ async function downloadAndVerifyFile(
       })
       await closed
       out = null
+      closed = null
     } finally {
       reader.releaseLock()
     }
@@ -216,16 +218,15 @@ async function downloadAndVerifyFile(
     if (digest !== file.sha256) {
       throw new Error(`SHA-256 mismatch for ${file.filename}`)
     }
+    // Windows renameSync throws EPERM if an existing corrupt destination file is still present.
+    if (existsSync(destPath)) rmSync(destPath, { force: true })
     renameSync(partPath, destPath)
   } catch (err) {
     if (out) {
-      const closing = new Promise<void>((resolve) => {
-        if (out!.closed || out!.destroyed) return resolve()
-        out!.once('close', () => resolve())
-        out!.destroy()
-      })
-      await closing
+      if (!out.destroyed) out.destroy()
+      if (!out.closed && closed) await closed
       out = null
+      closed = null
     }
     try {
       rmSync(partPath, { force: true })
