@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 import { TRANSCRIPT_LINE_KEYS, TranscriptLineSchema, type TranscriptLine } from '@shared/transcript-line'
-import { formatTranscriptWithClocks, sanitizeSpeakerName } from './transcript-format'
+import { formatTranscriptWithClocks, sanitizeSpeakerName, transcriptClock } from './transcript-format'
 
 export type { SpeechDecoded, SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
 
@@ -117,8 +117,7 @@ export function refuseReservedSpeechProse(...values: string[]): void {
 }
 
 function displayClock(t: number): string {
-  const date = new Date(t)
-  return [date.getHours(), date.getMinutes(), date.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':')
+  return transcriptClock(t)
 }
 
 export function encodeSpeechTranscript(

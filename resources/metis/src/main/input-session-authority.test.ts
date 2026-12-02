@@ -265,6 +265,33 @@ describe('explicit push-to-talk versus ambient interactive leases', () => {
       reason: 'busy'
     })
   })
+
+  it('preemptAmbientProbe revokes the Settings mic meter probe without touching wake or explicit leases', () => {
+    const { sessions, revoked } = recording()
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    expect(sessions.start(owner, probe).ok).toBe(true)
+    expect(recording().sessions.preemptAmbientProbe()).toBe(false)
+    expect(sessions.preemptAmbientProbe()).toBe(true)
+    expect(sessions.activeLease).toBeNull()
+    expect(revoked).toEqual(['arbitration-preempted'])
+
+    expect(sessions.start(owner, wake).ok).toBe(true)
+    expect(sessions.preemptAmbientProbe()).toBe(false)
+    expect(sessions.activeLease?.source).toBe('wake')
+    sessions.hardStop('cancelled')
+
+    expect(sessions.start(owner, { source: 'deliberate-talk', purpose: 'command', activation: 'explicit' }).ok).toBe(
+      true
+    )
+    expect(sessions.preemptAmbientProbe()).toBe(false)
+    expect(sessions.activeLease?.activation).toBe('explicit')
+    sessions.hardStop('cancelled')
+
+    expect(sessions.start(owner, { ...probe, activation: 'explicit' }).ok).toBe(false)
+    expect(
+      sessions.start(owner, { source: 'application-probe', purpose: 'command', activation: 'ambient' }).ok
+    ).toBe(false)
+  })
 })
 
 describe('InputSessionAuthority observers for the voice session', () => {

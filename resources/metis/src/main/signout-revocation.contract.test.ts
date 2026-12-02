@@ -182,4 +182,8 @@ describe('index.ts — one revoke covers the whole privileged surface', () => {
       "setSessionClearedHandler(commandControl.wrapLifecycleListener('auth_session_cleared',revokePrivilegedSurface))"
     )
   })
+
+  it('AC-3: revokePrivilegedSurface tears down the coach window', () => {
+    expect(revokeBody()).toContain('revokeCoachSurface()')
+  })
 })

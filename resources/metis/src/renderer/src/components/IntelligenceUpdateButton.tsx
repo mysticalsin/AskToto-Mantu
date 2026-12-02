@@ -34,7 +34,10 @@ export function IntelligenceUpdateButton({
     <button
       type="button"
       data-intelligence-update=""
-      onClick={onClick}
+      onClick={() => {
+        if (disabled || updating) return
+        onClick()
+      }}
       disabled={disabled || updating}
       title={title}
       aria-busy={updating || undefined}

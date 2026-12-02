@@ -63,6 +63,33 @@ export interface AsrModelDownloadState {
 const IDLE: AsrModelDownloadState = { status: 'idle', progress: 0 }
 let state: AsrModelDownloadState = IDLE
 let inFlight: Promise<boolean> | null = null
+let transfer = 0
+let stopDownload: AbortController | null = null
+
+const SAVE_ERROR = 'Could not save the transcription model on this computer.'
+const CONNECTION_ERROR = 'The transcription model could not be downloaded. Check the connection and try again.'
+const GENERIC_ERROR = 'The transcription model could not be downloaded. Try again.'
+const VERIFY_ERROR = 'The downloaded model did not verify.'
+const SIGN_IN_ERROR = 'Sign in to Métis before downloading this model.'
+const RUNTIME_ERROR = 'This install cannot download the transcription model.'
+const POLICY_ERROR = 'This download is not available for this account.'
+
+/** Failure text the settings row can show. Disk refusals stay specific. Paths never do. */
+export function asrModelUserError(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  if (text.startsWith('Not enough free disk space')) return text.replaceAll('\u2014', '.')
+  const http = text.match(/\bHTTP (\d{3})\b/)
+  if (http) return `The transcription model could not be downloaded (HTTP ${http[1]}). Try again.`
+  if (/stalled|timeout/i.test(text)) return CONNECTION_ERROR
+  if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
+  const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
+  if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
+  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+    return CONNECTION_ERROR
+  }
+  if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR
+  return text.length > 0 && text.length <= 240 ? text : GENERIC_ERROR
+}
 
 export function asrModelDownloadState(): AsrModelDownloadState {
   return state
@@ -129,23 +156,66 @@ function assertRoomForAll(bytes: number, dir: string): void {
   if (freeBytes >= needed) return
   const gb = (n: number): string => `${(n / 1e9).toFixed(1)} GB`
   throw new Error(
-    `Not enough free disk space for the high-accuracy transcription model — needs ${gb(needed)} ` +
+    `Not enough free disk space for the high-accuracy transcription model. Needs ${gb(needed)} ` +
       `(${gb(bytes)} of model files plus ${gb(DISK_HEADROOM_BYTES)} of headroom) but only ` +
       `${gb(freeBytes)} is available. Free up space and try again.`
   )
+}
+
+function aborted(signal: AbortSignal): Error {
+  const reason = signal.reason
+  return reason instanceof Error ? reason : new Error('removed')
+}
+
+/** `reader.read()` does not settle when the idle timer aborts, so the read watches the signal itself. */
+function readChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
+  if (signal.aborted) return Promise.reject(aborted(signal))
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(aborted(signal))
+      void reader.cancel().catch(() => undefined)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error instanceof Error ? error : new Error('removed'))
+      }
+    )
+  })
 }
 
 async function downloadOne(
   spec: AsrModelSpec,
   file: AsrModelFile,
   dest: string,
-  onChunk: (n: number) => void
+  onChunk: (n: number) => void,
+  parent?: AbortSignal
 ): Promise<void> {
+  parent?.throwIfAborted()
   mkdirSync(dirname(dest), { recursive: true })
-  const partial = `${dest}.partial`
-  rmSync(partial, { force: true })
+  // The ticket keeps a removed transfer from deleting the partial a newer transfer is writing.
+  const partial = `${dest}.${transfer}.partial`
+  for (const stale of [partial, `${dest}.partial`]) rmSync(stale, { force: true })
 
   const ctrl = new AbortController()
+  const stopParent = (): void => {
+    if (!ctrl.signal.aborted) ctrl.abort(parent?.reason ?? new Error('removed'))
+  }
+  if (parent?.aborted) stopParent()
+  else parent?.addEventListener('abort', stopParent, { once: true })
+  const stopped = (): void => {
+    if (!ctrl.signal.aborted) return
+    const reason = ctrl.signal.reason
+    throw reason instanceof Error ? reason : new Error('removed')
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   const arm = (ms: number, why: string): void => {
     clearTimeout(timer)
@@ -158,6 +228,7 @@ async function downloadOne(
   try {
     const url = asrModelFileUrl(spec, file)
     const res = await net.fetch(url, { signal: ctrl.signal })
+    stopped()
     if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
     // Catch a redirect to a login/error page on the declared length rather than after streaming a
     // gigabyte to disk. A missing content-length is not fatal — the post-write checks still bind.
@@ -184,12 +255,13 @@ async function downloadOne(
       (async function* () {
         try {
           for (;;) {
-            const { done, value } = await reader.read()
+            const { done, value } = await readChunk(reader, ctrl.signal)
             if (done) {
               completed = true
               return
             }
             if (!value) continue
+            stopped()
             if (receivedBytes + value.byteLength > file.bytes) {
               const error = new Error(`${file.path}: response exceeded pinned ${file.bytes} bytes`)
               ctrl.abort(error)
@@ -201,8 +273,12 @@ async function downloadOne(
             yield value
           }
         } finally {
-          if (!completed) await reader.cancel().catch(() => {})
-          reader.releaseLock()
+          try {
+            if (!completed) await reader.cancel().catch(() => {})
+            reader.releaseLock()
+          } catch {
+            // The idle abort already cancelled this reader. Cleanup must not replace the stall error.
+          }
         }
       })(),
       writer
@@ -217,7 +293,8 @@ async function downloadOne(
         `${file.path}: sha256 ${digest.slice(0, 12)}… does not match the pinned ${file.sha256.slice(0, 12)}…`
       )
     }
-    // Only now may it exist under its real name.
+    // Only now may it exist under its real name. A removal must not rename onto a newer transfer.
+    stopped()
     renameSync(partial, dest)
   } catch (err) {
     ctrl.abort()
@@ -229,6 +306,7 @@ async function downloadOne(
     throw err
   } finally {
     clearTimeout(timer)
+    parent?.removeEventListener('abort', stopParent)
   }
 }
 
@@ -239,10 +317,14 @@ async function downloadOne(
  */
 export function ensureHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): Promise<boolean> {
   if (inFlight) return inFlight
-  inFlight = run(spec).finally(() => {
-    inFlight = null
+  const box: { current: Promise<boolean> | null } = { current: null }
+  const task = run(spec)
+  const tracked = task.finally(() => {
+    if (inFlight === box.current) inFlight = null
   })
-  return inFlight
+  box.current = tracked
+  inFlight = tracked
+  return tracked
 }
 
 /** High-tier transfer admission; policy is read at explicit intent and immediately before networking. */
@@ -251,52 +333,78 @@ export async function ensureHighTierAsrModelExplicit(options: {
   runtimeAvailable: () => Promise<boolean>
   authorityReadable: () => boolean | Promise<boolean>
   onTransfer: () => void
-}): Promise<boolean> {
-  if (!options.authenticated || !(await options.runtimeAvailable()) || !(await options.authorityReadable()))
-    return false
+}): Promise<{ ok: true } | { ok: false; error?: string }> {
+  if (!options.authenticated) return { ok: false, error: SIGN_IN_ERROR }
+  if (!(await options.runtimeAvailable())) return { ok: false, error: RUNTIME_ERROR }
+  if (!(await options.authorityReadable())) return { ok: false, error: POLICY_ERROR }
   options.onTransfer()
-  return ensureHighTierAsrModel()
+  const ready = await ensureHighTierAsrModel()
+  if (ready) return { ok: true }
+  const error = asrModelDownloadState().error
+  return error ? { ok: false, error } : { ok: false }
 }
 
 async function run(spec: AsrModelSpec): Promise<boolean> {
+  const ticket = transfer
+  const stop = new AbortController()
+  stopDownload = stop
+  const live = (): boolean => transfer === ticket && !stop.signal.aborted
+
   if (await isHighTierAsrModelReady(spec)) {
+    if (!live()) return false
     state = { status: 'ready', progress: 1 }
     return true
   }
   const dir = asrModelDir(spec)
   const total = asrModelBytes(spec)
   try {
+    if (!live()) return false
     mkdirSync(dir, { recursive: true })
     // The WHOLE transfer, before any of it starts. Per-file would pass seven times and still fill the disk.
     assertRoomForAll(total, dir)
   } catch (e) {
-    state = { status: 'error', progress: 0, error: e instanceof Error ? e.message : String(e) }
-    mainLog.warn('[asr-model] refused:', state.error)
+    if (!live()) return false
+    const error = asrModelUserError(e)
+    state = { status: 'error', progress: 0, error }
+    mainLog.warn('[asr-model] refused:', error)
     return false
   }
 
+  if (!live()) return false
   state = { status: 'downloading', progress: 0 }
-  // Files already valid from an interrupted run are credited to progress rather than re-fetched — that is
+  // Files already valid from an interrupted run are credited to progress rather than re-fetched. That is
   // what makes a resumed download resume rather than restart.
   let done = 0
   for (const file of spec.files) {
+    if (!live()) return false
     if (await fileIsValid(join(dir, ...file.path.split('/')), file)) done += file.bytes
   }
+  if (!live()) return false
   state = { status: 'downloading', progress: total ? done / total : 0 }
 
   for (const file of spec.files) {
+    if (!live()) return false
     const dest = join(dir, ...file.path.split('/'))
     if (await fileIsValid(dest, file)) continue
     try {
       let sinceFile = 0
-      await downloadOne(spec, file, dest, (n) => {
-        sinceFile += n
-        state = { status: 'downloading', progress: total ? Math.min(1, (done + sinceFile) / total) : 0 }
-      })
+      await downloadOne(
+        spec,
+        file,
+        dest,
+        (n) => {
+          if (!live()) return
+          sinceFile += n
+          state = { status: 'downloading', progress: total ? Math.min(1, (done + sinceFile) / total) : 0 }
+        },
+        stop.signal
+      )
+      if (!live()) return false
       done += file.bytes
       state = { status: 'downloading', progress: total ? Math.min(1, done / total) : 0 }
     } catch (e) {
-      const error = e instanceof Error ? e.message : String(e)
+      if (!live()) return false
+      const error = asrModelUserError(e)
       state = { status: 'error', progress: state.progress, error }
       mainLog.warn(`[asr-model] ${file.path} failed:`, error)
       return false
@@ -304,18 +412,36 @@ async function run(spec: AsrModelSpec): Promise<boolean> {
   }
 
   // Belt and braces: prove the whole set before declaring it usable, rather than trusting the loop above.
+  if (!live()) return false
   if (!(await isHighTierAsrModelReady(spec))) {
-    state = { status: 'error', progress: state.progress, error: 'The downloaded model did not verify.' }
+    if (!live()) return false
+    state = { status: 'error', progress: state.progress, error: VERIFY_ERROR }
     return false
   }
+  if (!live()) return false
   state = { status: 'ready', progress: 1 }
   mainLog.info(`[asr-model] ${spec.id} ready (${(total / 1e9).toFixed(2)} GB)`)
   return true
 }
 
-/** Remove the fetched model. Frees 1.61 GB and returns imports to the bundled floor. */
-export function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): void {
+/**
+ * Remove the fetched model. Frees 1.61 GB and returns imports to the bundled floor.
+ * The generation bump and directory delete happen before this returns, so a successor can start.
+ * The returned promise settles only after the aborted transfer has finished, so it cannot commit later.
+ */
+export function removeHighTierAsrModel(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): Promise<void> {
+  transfer += 1
+  stopDownload?.abort()
+  stopDownload = null
+  const pending = inFlight
+  inFlight = null
   const dir = asrModelDir(spec)
   if (existsSync(dir)) rmSync(dir, { recursive: true, force: true })
   state = IDLE
+  return pending
+    ? pending.then(
+        () => undefined,
+        () => undefined
+      )
+    : Promise.resolve()
 }

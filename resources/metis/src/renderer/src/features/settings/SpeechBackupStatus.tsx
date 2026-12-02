@@ -11,6 +11,18 @@ import {
 
 const PARAKEET = 'asr.parakeet-tdt-0.6b-v3-int8'
 
+/**
+ * The snapshot read when the transfer was queued says "waiting" and is not re-read while bytes flow, so a live tick
+ * moves a waiting snapshot too (and makes it a download). Any other state keeps what main reported.
+ */
+export function liveBackup(
+  backup: SpeechBackupSnapshot | undefined,
+  live: { bytesDone: number; bytesTotal: number } | null
+): SpeechBackupSnapshot | undefined {
+  if (!backup || !live || (backup.state !== 'downloading' && backup.state !== 'waiting')) return backup
+  return { ...backup, ...live, state: 'downloading' }
+}
+
 /** The lean on-device backup as the settings page sees it: whether this is a lean package, and the backup state. */
 export function useSpeechBackup(bridge: SpeechPackBridge): {
   lean: boolean | null
@@ -29,7 +41,8 @@ export function useSpeechBackup(bridge: SpeechPackBridge): {
   }, [bridge])
   useEffect(() => {
     void refresh()
-    // Download ticks only move the percentage; any other transition re-reads the state.
+    // Download ticks only move the percentage; any other transition re-reads the state. The state read at the
+    // queued event is still "waiting", so ticks must also move a waiting snapshot (see `liveBackup`).
     return bridge.onSpeechPackProgress((progress) => {
       if (progress.componentId !== PARAKEET) return
       if (progress.state === 'downloading') setLive({ bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal })
@@ -40,7 +53,7 @@ export function useSpeechBackup(bridge: SpeechPackBridge): {
   const backup = snapshot?.backup
   return {
     lean: snapshot ? snapshot.packageProfile.profile === 'lean' : null,
-    backup: backup && live && backup.state === 'downloading' ? { ...backup, ...live } : backup,
+    backup: liveBackup(backup, live),
     parakeet: row ? { componentId: PARAKEET, manifestIdentity: row.manifestIdentity } : null,
     refresh
   }

@@ -61,6 +61,31 @@ export function isForbiddenFlashBackground(color: string): boolean {
   return n === '#ffffff' || n === '#fff' || n === '#000000' || n === '#000'
 }
 
-export function settingsSurfaceMinSize(): { width: number; height: number } {
-  return { width: SETTINGS_WINDOW_MIN.width, height: SETTINGS_WINDOW_MIN.height }
+function positiveLength(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+/**
+ * Floor Electron will allow for Settings. 880×800 when that fits in the work area.
+ * A shorter fitted height is the floor on a short display, and it is never taller than
+ * the work area, so setBounds can shrink. Missing or non-finite input keeps the 800
+ * floor, then caps it to a real work-area height when one was supplied.
+ */
+export function settingsSurfaceMinSize(
+  fittedHeight?: number,
+  workAreaHeight?: number
+): { width: number; height: number } {
+  const width = SETTINGS_WINDOW_MIN.width
+  const preferred = SETTINGS_WINDOW_MIN.height
+  if (fittedHeight == null && workAreaHeight == null) return { width, height: preferred }
+  const fitted = positiveLength(fittedHeight, preferred)
+  const area = positiveLength(workAreaHeight, fitted)
+  return { width, height: Math.min(fitted, area, preferred) }
+}
+
+/** Visible Settings height. Taller than the floor when content exceeds 800 and the work area can hold it. */
+export function settingsOpenedHeight(requested: number, minimum: number, workAreaHeight: number): number {
+  const ask = positiveLength(requested, minimum)
+  const area = positiveLength(workAreaHeight, ask)
+  return Math.min(Math.max(ask, minimum), area)
 }

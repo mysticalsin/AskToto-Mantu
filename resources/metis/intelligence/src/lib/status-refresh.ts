@@ -52,12 +52,14 @@ export function startSingleFlightStatusPolling<T>({
   read,
   onStatus,
   onError,
-  intervalMs
+  intervalMs,
+  shouldPoll = () => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
 }: {
   read: () => Promise<T>
   onStatus: (status: T) => void
   onError?: (error: unknown) => void
   intervalMs: number
+  shouldPoll?: () => boolean
 }): {
   refresh: () => Promise<T>
   stop: () => void
@@ -73,6 +75,7 @@ export function startSingleFlightStatusPolling<T>({
     }
   })
   const timer = setInterval(() => {
+    if (!shouldPoll()) return
     void reader.poll().catch(() => {
       // onError already observed this failure; the same timer owns the retry.
     })

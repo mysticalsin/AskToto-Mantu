@@ -33,7 +33,6 @@ function hostFor(user: string, extra: Partial<ErasureHost> = {}): ErasureHost {
     purgeGraph: noop,
     clearArtifacts: noop,
     clearHistoryCache: noop,
-    clearTaskBrowserProfile: noop,
     purgeOperatorQueue: noop,
     clearMainLog: async () => undefined,
     runCredentialCleanup: noop,
@@ -56,31 +55,6 @@ describe('custom MCP registry erasure (P1-3)', () => {
     expect(await eraser?.present?.()).toBe(true)
     expect(await eraser?.erase()).toEqual({ outcome: 'erased', count: 1 })
     expect(existsSync(join(user, 'custom-mcp'))).toBe(false)
-    expect(await eraser?.present?.()).toBe(false)
-  })
-})
-
-describe('Microsoft 365 research state erasure (CAP-30)', () => {
-  it('is a delete row that removes m365-research.json', async () => {
-    expect(dataStoresFor('delete').map((e) => e.id)).toContain('m365-research')
-    const user = userDataRoot()
-    put(join(user, 'm365-research.json'))
-    const eraser = createProductionErasers(hostFor(user))['m365-research']
-    expect(await eraser?.present?.()).toBe(true)
-    expect(await eraser?.erase()).toEqual({ outcome: 'erased', count: 1 })
-    expect(existsSync(join(user, 'm365-research.json'))).toBe(false)
-    expect(await eraser?.present?.()).toBe(false)
-  })
-})
-
-describe('Microsoft 365 research state leftover temp file [REVIEW-S1213-S12-4]', () => {
-  it('erases a crash-leftover m365-research.json.tmp too', async () => {
-    const user = userDataRoot()
-    put(join(user, 'm365-research.json.tmp'))
-    const eraser = createProductionErasers(hostFor(user))['m365-research']
-    expect(await eraser?.present?.()).toBe(true)
-    expect(await eraser?.erase()).toMatchObject({ outcome: 'erased' })
-    expect(existsSync(join(user, 'm365-research.json.tmp'))).toBe(false)
     expect(await eraser?.present?.()).toBe(false)
   })
 })

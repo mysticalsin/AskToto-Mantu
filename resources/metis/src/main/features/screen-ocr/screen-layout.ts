@@ -31,9 +31,11 @@ export interface ScreenText {
 export interface ScreenReading {
   text: ScreenText
   pictures: NormalizedBox[]
+  /** On-device speaking scores. Absent when no name label was scored. Pixels stay in the helper. */
+  speakers?: readonly { name: string; score: number }[]
 }
 
-/** Shorter than this and the screen is image-heavy or empty: the vision caption reads it better. */
+/** Shorter than this and the screen is image-heavy or empty: there is not enough text to describe it. */
 export const SCREEN_TEXT_MIN_USEFUL_CHARS = 40
 /** Keeps a dense document screen from crowding out the conversation in the ask prompt. */
 export const SCREEN_TEXT_MAX_CHARS = 2_000
@@ -172,26 +174,18 @@ function renderBlock(block: Block, width: number, height: number, typicalHeight:
   return `${tag}\n${block.rows.map(rowText).join('\n')}`
 }
 
-/** A picture region (picture-regions.ts) as fractions of the screen, with the vision model's caption when it ran. */
-export interface ScreenPicture extends NormalizedBox {
-  caption?: string
-}
-
-/** A caption is one or two sentences; anything longer is the model rambling. */
-const MAX_CAPTION_CHARS = 300
+/** A picture region (picture-regions.ts) as fractions of the screen. OCR lists it by position. */
+export type ScreenPicture = NormalizedBox
 
 function renderPicture(picture: ScreenPicture): string {
   const { x, y, w, h } = picture
   const tag = `[${pct(x, 1)}-${pct(x + w, 1)}%, ${pct(y, 1)}-${pct(y + h, 1)}%]`
-  const caption = (picture.caption ?? '').replace(/\s+/g, ' ').trim()
-  if (!caption) return `${tag} picture, chart or video (not described)`
-  return `${tag} ${caption.length > MAX_CAPTION_CHARS ? `${caption.slice(0, MAX_CAPTION_CHARS)}…` : caption}`
+  return `${tag} picture, chart or video (not described)`
 }
 
 /**
- * The screen-context string for an OCR result, or null when the screen has too little text to be worth it (the
- * caller then falls back to the vision caption, exactly as before OCR existed). `pictures` are the regions OCR
- * cannot read; they are listed after the text, with their captions when the on-device vision model described them.
+ * The screen-context string for an OCR result, or null when the screen has too little text to be worth it.
+ * `pictures` are the regions OCR cannot read. They are listed by position after the text.
  */
 export function formatScreenText(screen: ScreenText, pictures: readonly ScreenPicture[] = []): string | null {
   const { width, height } = screen

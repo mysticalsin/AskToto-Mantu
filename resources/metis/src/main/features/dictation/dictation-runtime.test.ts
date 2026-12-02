@@ -21,13 +21,36 @@ vi.mock('../../mac-helper', () => ({
 }))
 
 // The Windows script gateway (G24) is replaced the same way: no test here ever spawns powershell.exe.
-const winAx = vi.hoisted(() => ({ present: false, snapshot: vi.fn(async (): Promise<unknown> => null) }))
+const winAx = vi.hoisted(() => ({
+  present: false,
+  snapshot: vi.fn(async (): Promise<unknown> => null),
+  warm: vi.fn(),
+  stop: vi.fn()
+}))
 vi.mock('../../win-ax-helper', () => ({
   winAxHelperPresent: () => winAx.present,
-  winAxHelperClient: { snapshot: () => winAx.snapshot(), insert: async () => null }
+  winAxHelperClient: { snapshot: () => winAx.snapshot(), insert: async () => null },
+  warmWinAxHelper: () => winAx.warm(),
+  stopWinAxHelper: () => winAx.stop()
 }))
 
+// The real macOS adapter is wrapped only to see what the runtime hands it (the insert mode).
+const macPortsDeps = vi.hoisted(() => ({
+  calls: [] as Array<{ allowPaste?: () => boolean; pasteApps?: () => readonly string[] }>
+}))
+vi.mock('./dictation-insert-mac', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./dictation-insert-mac')>()
+  return {
+    ...actual,
+    createMacDictationPorts: (deps: { allowPaste?: () => boolean; pasteApps?: () => readonly string[] }) => {
+      macPortsDeps.calls.push(deps)
+      return actual.createMacDictationPorts(deps as never)
+    }
+  }
+})
+
 const wiringCalls: VoiceChordWiringDeps[] = []
+const chordState = { status: 'running' as ChordWatcherStatus }
 const chordFake = {
   start: vi.fn(),
   refresh: vi.fn(),
@@ -35,7 +58,7 @@ const chordFake = {
   onInputSessionStop: vi.fn(),
   stop: vi.fn(),
   suspendedReason: () => null,
-  status: (): ChordWatcherStatus => 'running'
+  status: (): ChordWatcherStatus => chordState.status
 }
 vi.mock('../../voice/chord-wiring', () => ({
   createVoiceChordWiring: (deps: VoiceChordWiringDeps) => {
@@ -139,12 +162,16 @@ function setup(over: Partial<DictationRuntimeDeps> & { stored?: Partial<typeof D
   return { runtime, deps, state, authority, activation, ports, sent, statusSent, wiring }
 }
 
-beforeEach(() => vi.useFakeTimers())
+beforeEach(() => {
+  vi.useFakeTimers()
+  chordState.status = 'running'
+  macPortsDeps.calls.length = 0
+})
 
 describe('dictation runtime: a second chord on its own supervised watcher (G22)', () => {
-  it('is a Preview feature: ON in QA, OFF in release, an explicit choice wins', () => {
+  it('ships ON in QA and release builds, an explicit choice wins', () => {
     expect(setup({ qaIdentity: true }).wiring().enabled()).toBe(true)
-    expect(setup({ qaIdentity: false }).wiring().enabled()).toBe(false)
+    expect(setup({ qaIdentity: false }).wiring().enabled()).toBe(true)
     const on = { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: true }
     expect(
       setup({ qaIdentity: false, stored: { dictation: on } })
@@ -310,6 +337,32 @@ describe('dictation runtime: a held chord opens a dictation capture, never a voi
     winAx.snapshot.mockReset()
   })
 
+  it('on Windows the persistent insertion helper starts with the watcher, only while dictation is on, and stops on dispose', () => {
+    winAx.warm.mockClear()
+    winAx.stop.mockClear()
+    const on = setup({ ports: undefined, platform: 'win32' })
+    on.runtime.start()
+    expect(winAx.warm).toHaveBeenCalledTimes(1)
+    on.runtime.refresh()
+    expect(winAx.warm).toHaveBeenCalledTimes(2)
+    on.runtime.dispose()
+    expect(winAx.stop).toHaveBeenCalledTimes(1)
+    winAx.warm.mockClear()
+    const off = setup({
+      ports: undefined,
+      platform: 'win32',
+      qaIdentity: false,
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } }
+    })
+    off.runtime.start()
+    expect(winAx.warm).not.toHaveBeenCalled()
+    const mac = setup({ ports: undefined, platform: 'darwin' })
+    mac.runtime.start()
+    mac.runtime.dispose()
+    expect(winAx.warm).not.toHaveBeenCalled()
+    expect(winAx.stop).toHaveBeenCalledTimes(1)
+  })
+
   it('is refused while a meeting records and nothing is captured', async () => {
     const h = setup()
     h.runtime.start()
@@ -442,6 +495,113 @@ describe('dictation runtime: the renderer status (G30)', () => {
   })
 })
 
+describe('dictation runtime: a dead key is never silent', () => {
+  it.each([
+    ['running', 'running'],
+    ['restarting', 'running'],
+    ['paused', 'paused'],
+    ['inert', 'unavailable'],
+    ['failed', 'stopped'],
+    ['stopped', 'stopped']
+  ] as const)('watcher status %s reads as shortcut %s, pushed as soon as it changes', (status, shortcut) => {
+    const h = setup()
+    h.runtime.start()
+    expect(h.runtime.status().shortcut).toBe('running')
+    const before = h.statusSent.length
+    chordState.status = status
+    h.wiring().onStatus?.(status)
+    expect(h.runtime.status().shortcut).toBe(shortcut)
+    const last = h.statusSent.at(-1)?.payload as { shortcut: string; revision: number }
+    expect(last.shortcut).toBe(shortcut)
+    if (shortcut !== 'running') expect(h.statusSent.length).toBe(before + 1)
+    expect(DictationStatusSchema.safeParse(last).success).toBe(true)
+  })
+
+  it('a watcher status change moves the revision forward, so the pill cannot drop it as stale', () => {
+    const h = setup()
+    h.runtime.start()
+    const before = (h.statusSent.at(-1)?.payload as { revision: number }).revision
+    chordState.status = 'paused'
+    h.wiring().onStatus?.('paused')
+    expect((h.statusSent.at(-1)?.payload as { revision: number }).revision).toBeGreaterThan(before)
+  })
+
+  it('switched off reads as off, whatever the watcher says', () => {
+    const h = setup({ stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } } })
+    h.runtime.start()
+    chordState.status = 'paused'
+    expect(h.runtime.status()).toMatchObject({ enabled: false, shortcut: 'off' })
+  })
+})
+
+describe('dictation runtime: the insert mode reaches the macOS adapter', () => {
+  it('reads the setting at every insertion: auto allows a paste fallback, type forbids it, a change applies at once', () => {
+    let mode: 'auto' | 'type' = 'auto'
+    const h = setup({
+      ports: undefined,
+      platform: 'darwin',
+      getSettings: () => ({
+        voiceActions: {
+          ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+          dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, insertMode: mode }
+        }
+      })
+    })
+    h.runtime.start()
+    const allow = macPortsDeps.calls.at(-1)?.allowPaste
+    expect(allow?.()).toBe(true)
+    mode = 'type'
+    expect(allow?.()).toBe(false)
+  })
+})
+
+describe('dictation runtime: the per-app paste list reaches both adapters', () => {
+  it('reads the stored list at every insertion on macOS, empty by default, and a change applies at once', () => {
+    let apps: string[] = []
+    const h = setup({
+      ports: undefined,
+      platform: 'darwin',
+      getSettings: () => ({
+        voiceActions: {
+          ...DEFAULT_VOICE_ACTIONS_SETTINGS,
+          dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, pasteInApps: apps }
+        }
+      })
+    })
+    h.runtime.start()
+    const read = macPortsDeps.calls.at(-1)?.pasteApps
+    expect(read?.()).toEqual([])
+    apps = [' Word ', 'word', 'Terminal']
+    expect(read?.()).toEqual(['Word', 'Terminal'])
+  })
+})
+
+describe('dictation runtime: a refusal with no visible window', () => {
+  it('goes to notify (never silent) when the window is hidden, and stays in the pill when it is visible', async () => {
+    const notify = vi.fn()
+    let visible = false
+    const h = setup({
+      notify,
+      window: () => ({
+        isDestroyed: () => false,
+        isVisible: () => visible,
+        webContents: { send: () => undefined }
+      })
+    })
+    h.runtime.start()
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    expect(notify).toHaveBeenCalledWith(DICTATION_REASON_COPY.window_hidden)
+
+    notify.mockClear()
+    visible = true
+    h.wiring().onChordEvent?.({ type: 'released', reason: 'release' })
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    expect(notify).not.toHaveBeenCalled()
+  })
+})
+
 describe('dictation runtime: lifecycle (G22)', () => {
   it('a hard stop, a meeting and a renderer reset end the turn; refresh re-reads the setting', async () => {
     for (const end of ['hard', 'meeting', 'reset'] as const) {
@@ -518,5 +678,118 @@ describe('dictation runtime: the encrypted segment journal (G26)', () => {
     await dictate(h)
     h.runtime.dispose()
     expect(sink.draftPreserved).toHaveBeenCalledWith('turn-a', expect.objectContaining({ text: 'Synthetic words' }))
+  })
+})
+
+describe('dictation runtime: the recognizer is released after the burst', () => {
+  async function dictate(h: ReturnType<typeof setup>): Promise<void> {
+    h.runtime.start()
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    h.state.lease = lease('dictation')
+    h.runtime.report({ turnId: 'turn-a', phase: 'capturing' })
+    h.wiring().onChordEvent?.({ type: 'released', reason: 'release' })
+    h.runtime.onTranscript('synthetic words')
+    await flush()
+  }
+
+  it('releases the model 60s after a turn, not before, not at boot, and not while speech is shared', async () => {
+    const release = vi.fn(async () => {})
+    const ensure = vi.fn(async () => {})
+    const idle = setup({
+      parakeet: { ensure, release },
+      asrSharedBusy: () => false
+    } as Partial<DictationRuntimeDeps>)
+    idle.runtime.start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).not.toHaveBeenCalled()
+
+    await dictate(idle)
+    await vi.advanceTimersByTimeAsync(59_999)
+    expect(release).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(release).toHaveBeenCalledTimes(1)
+
+    const busyRelease = vi.fn(async () => {})
+    const busy = setup({
+      parakeet: { ensure: vi.fn(async () => {}), release: busyRelease },
+      asrSharedBusy: () => true
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(busy)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(busyRelease).not.toHaveBeenCalled()
+  })
+
+  it('releases once a shared owner lets go, without releasing while that owner holds it', async () => {
+    let shared = true
+    const release = vi.fn(async () => {})
+    const h = setup({
+      parakeet: { ensure: vi.fn(async () => {}), release },
+      asrSharedBusy: () => shared
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(h)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).not.toHaveBeenCalled()
+    shared = false
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not load a new turn until the in-flight release has finished', async () => {
+    let open: (() => void) | null = null
+    const order: string[] = []
+    const ensure = vi.fn(async () => {
+      order.push('ensure')
+    })
+    const release = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          open = () => {
+            order.push('release')
+            resolve()
+          }
+        })
+    )
+    const h = setup({
+      parakeet: { ensure, release },
+      asrSharedBusy: () => false
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(h)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(release).toHaveBeenCalledTimes(1)
+    h.state.lease = null
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    expect(order.filter((item) => item === 'ensure').length).toBe(1)
+    open!()
+    await flush()
+    expect(order.filter((item) => item === 'ensure').length).toBe(2)
+    expect(order.at(-2)).toBe('release')
+    expect(order.at(-1)).toBe('ensure')
+  })
+
+  it('does not load again if dispose wins the in-flight release', async () => {
+    let open: (() => void) | null = null
+    const ensure = vi.fn(async () => {})
+    const release = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          open = resolve
+        })
+    )
+    const h = setup({
+      parakeet: { ensure, release },
+      asrSharedBusy: () => false
+    } as Partial<DictationRuntimeDeps>)
+    await dictate(h)
+    await vi.advanceTimersByTimeAsync(60_000)
+    h.state.lease = null
+    h.wiring().onChordEvent?.(armed)
+    await flush()
+    const armedCalls = ensure.mock.calls.length
+    h.runtime.dispose()
+    open!()
+    await flush()
+    expect(ensure.mock.calls.length).toBe(armedCalls)
   })
 })

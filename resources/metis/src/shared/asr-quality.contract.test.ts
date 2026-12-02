@@ -8,7 +8,7 @@ import { readModuleSource } from '../test-helpers/module-source'
 const root = process.cwd()
 const read = (rel: string): string => readFileSync(join(root, rel), 'utf8').replace(/\r\n/g, '\n')
 const settingsSource = (): string =>
-  ['src/renderer/src/features/settings/AiSection.tsx', 'src/renderer/src/features/settings/AudioTab.tsx']
+  ['src/renderer/src/features/settings/WhisperQualityRow.tsx', 'src/renderer/src/features/settings/AudioTab.tsx']
     .map(read)
     .join('\n')
 
@@ -20,7 +20,7 @@ describe('ASR quality ship — stored preference and truthful runtime reporting'
     expect(read('src/renderer/src/App.tsx')).toMatch(/settings\?\.asrQuality \?\? 'best'/)
     expect(read('src/renderer/src/lib/listen.ts')).toMatch(/useRef<'best' \| 'fast'>\('best'\)/)
     expect(read('src/renderer/src/lib/listen.ts')).toMatch(/quality: 'best' \| 'fast' = 'best'/)
-    expect(read('src/renderer/src/lib/listen.ts')).toMatch(
+    expect(read('src/renderer/src/lib/listen-worker-host.ts')).toMatch(
       /const warmQuality = asrQuality === 'fast' \? 'fast' : 'best'/
     )
     expect(read('src/renderer/src/App.tsx')).toMatch(/settings\?\.asrQuality \?\? 'best'/)
@@ -63,8 +63,9 @@ describe('ASR quality ship — languages, switch, echo, meaning', () => {
   })
 
   it('echo silence is not an empty-run stall', () => {
-    expect(read('src/renderer/src/lib/listen.ts')).toMatch(/if \(feedEmptyIsEcho\(res\)\)/)
-    expect(read('src/main/index.ts')).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
+    expect(read('src/renderer/src/lib/listen-decode-pump.ts')).toMatch(/if \(feedEmptyIsEcho\(res\)\)/)
+    // The live feed handlers moved to ipc/asr-feed-ipc.ts. The echo return itself is unchanged.
+    expect(read('src/main/ipc/asr-feed-ipc.ts')).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
   })
 
   it('documents actual packaged models and RAM-based fresh setup, not the development-only quality switch (MQA-311)', () => {

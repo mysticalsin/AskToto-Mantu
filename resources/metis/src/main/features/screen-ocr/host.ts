@@ -1,130 +1,466 @@
-import { app, nativeImage, type NativeImage } from 'electron'
+import { app, type NativeImage } from 'electron'
 import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-summary'
+import { ocrFrames } from '../../infra/process/ocr-frame-parent'
+import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
 import { mainLog } from '../../logger'
-import { extractScreenLines, extractScreenText, macHelperPresent } from '../../mac-helper'
+import { extractScreenLines, macHelperPresent } from '../../mac-helper'
 import { createScreenOcr } from './engine'
-import { findPictureRegions, type Bitmap, type NormalizedBox } from './picture-regions'
-import type { ScreenReading } from './screen-layout'
-import { createWinOcrReader, winOcrHelperPresent } from './win-ocr'
+import { encodeFrameCopies } from './frame-encode'
+import type { FramePrint } from './frame-fingerprint'
+import { decodeMainFrame, mainFingerprintBase64, mainNativeOps } from './main-native-image'
+import { createCpuSample } from './read-cadence'
+import { createReaderGates } from './reader-gates'
+import { formatOcrScreenFallback } from './ocr-screen-summary'
+import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk, imageBytes } from './screen-ask'
+import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
+import { activeScreenRing } from './screen-ring'
+import { shouldEscalateScreenVisual, type VisualEscalationDecision } from './visual-escalation'
+import { createWinOcrReader, winOcrHelperPresent, type WinOcrReader } from './win-ocr'
+import {
+  CAPTURE_FOLLOW_UP_TTL_MS,
+  createOcrCopyMemory,
+  type CaptureFollowUpRequest,
+  type VisionFallbackRequest
+} from './vision-fallback'
 
-// Windows only, and only when the helper script shipped: an engine that can never read must not count as OCR, or
-// screen-preprocess would capture on every window switch for nothing. The helper itself starts on the first read.
-const winOcr =
-  process.platform === 'win32' && winOcrHelperPresent() ? createWinOcrReader({ log: (m) => mainLog.info(m) }) : null
+export { screenTerms } from './screen-terms'
 
-/** The process-wide OCR engine selection: macOS Vision via the mac helper, Windows' built-in OCR on Windows. */
+const frames = (): ReturnType<typeof ocrFrames> => ocrFrames()
+
+let mainWinOcr: WinOcrReader | null = null
+let mainWinStopWired = false
+
+/**
+ * Out-of-process async OCR fallback for main. NEVER load or invoke synchronous Rust ocr-core on
+ * Electron's main thread (Thread 0): ocr-core spins nested CFRunLoopRunSpecificWithOptions on the
+ * calling thread, which can stall or deadlock AppKit's main runloop.
+ */
+async function mainSystemLines(image: string): Promise<ScreenText | null> {
+  if (process.platform === 'darwin') return extractScreenLines(image)
+  if (process.platform === 'win32' && winOcrHelperPresent()) {
+    if (!mainWinOcr) {
+      mainWinOcr = createWinOcrReader({ log: (message) => mainLog.warn(message) })
+      if (!mainWinStopWired && typeof app?.on === 'function') {
+        mainWinStopWired = true
+        app.on('will-quit', () => mainWinOcr?.stop())
+      }
+    }
+    const result = await mainWinOcr.readLines(image)
+    if (!result) return null
+    return { width: result.width, height: result.height, lines: result.lines }
+  }
+  return null
+}
+
+/** Stops both the metis-ocr-frame utilityProcess and any main-process Windows PowerShell OCR helper on quit. */
+export function stopAllOcrHelpers(): void {
+  try {
+    frames().stop()
+  } catch {
+    /* utility host may not have been started */
+  }
+  mainWinOcr?.stop()
+  mainWinOcr = null
+}
+
+/** Drops cached main-process fallback readers so unit tests run isolated. */
+export function resetMainOcrReaderForTests(): void {
+  mainWinOcr?.stop()
+  mainWinOcr = null
+}
+
+function isValidScreenReading(reading: ScreenReading | null | undefined): reading is ScreenReading {
+  return Boolean(reading && reading.text.width >= 1 && reading.text.height >= 1)
+}
+
+/** Positioned text worth showing. An empty fast pass is not a finished read. */
+function readableFlat(reading: ScreenReading | null | undefined): string | null {
+  if (!isValidScreenReading(reading)) return null
+  const flat = formatScreenText(reading.text, reading.pictures)
+  return flat && flat.trim().length > 0 ? flat : null
+}
+
+async function mainReadScreen(image: string): Promise<ScreenReading | null> {
+  try {
+    const text = await mainSystemLines(image)
+    if (!text || text.width < 1 || text.height < 1) return null
+    return { text, pictures: [] }
+  } catch {
+    return null
+  }
+}
+
+function ocrGarbleStats(text: string): { total: number; garbled: number; clean: number } {
+  const body = text
+    .split('\n')
+    .filter(
+      (line) =>
+        !/^Text visible on the user's screen/i.test(line.trim()) &&
+        !/^Pictures or charts on screen/i.test(line.trim()) &&
+        !/^\[(?:Top bar|Bottom bar|Left sidebar|Main|Right sidebar|Picture or chart)/i.test(line.trim())
+    )
+    .join(' ')
+    .trim()
+  if (body.length < 12) return { total: 0, garbled: 0, clean: 0 }
+  const words = body.split(/\s+/).filter(Boolean)
+
+  let total = 0
+  let cleanWords = 0
+  let garbledWords = 0
+  for (const w of words) {
+    const core = w.replace(
+      /^[("'[{<`.,;:!?#*>|+=/·•—–→←…-]+|[)"'\]}>`.,;:!?#*>|+=/·•—–→←…-]+$/g,
+      ''
+    )
+    // Pure punctuation/operators (e.g. `#`, `|`, `->`, `=>`, `::`, `//`, `/*`, `*/`, `·`, `•`, `—`)
+    // are normal in code, markdown, tables, and UI chrome — exclude them instead of counting them as garbled glyphs.
+    if (!core) continue
+    total += 1
+    const hasReplacement = core.includes('\uFFFD')
+    const isUrlOrPath =
+      /^(https?:\/\/|\/|[A-Za-z]:\\)/.test(core) ||
+      (core.includes('/') && core.includes('.')) ||
+      /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(core)
+    const isCodeIdentifier =
+      /^[A-Za-z_$][A-Za-z0-9_$-]*(?:\.[A-Za-z_$][A-Za-z0-9_$-]*)*$/.test(core) &&
+      (core.includes('_') || core.includes('.') || core.includes('-') || /^[a-z]+[A-Z][A-Za-z0-9]*$/.test(core))
+    const hasDigitInsideLetters = /[A-Za-zÀ-ÖØ-öø-ÿ]\d[A-Za-zÀ-ÖØ-öø-ÿ]/.test(core)
+    const hasSymbolInsideWord = /[A-Za-z0-9À-ÖØ-öø-ÿ][£&¥§|~^`\\][A-Za-z0-9À-ÖØ-öø-ÿ]/.test(core)
+    const letters = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) ?? []).length
+    const alnum = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/g) ?? []).length
+    const alnumRatio = alnum / Math.max(1, core.length)
+    const letterRatio = letters / Math.max(1, core.length)
+    const isSymbolSoup = alnum === 0 || (alnumRatio < 0.4 && core.length >= 2)
+
+    if (
+      hasReplacement ||
+      (!isUrlOrPath && !isCodeIdentifier && (hasDigitInsideLetters || hasSymbolInsideWord)) ||
+      isSymbolSoup
+    ) {
+      garbledWords += 1
+      continue
+    }
+
+    const isCleanWord = letters >= 3 && letterRatio >= 0.8
+    const isCommonTwoLetter =
+      /^(?:am|an|as|at|au|be|by|ce|de|do|du|en|et|go|he|if|il|in|is|it|je|la|le|ma|me|my|ne|no|of|on|or|ou|sa|se|si|so|ta|to|tu|un|up|us|we)$/i.test(
+        core
+      )
+    const isCleanNumberOrCode =
+      /^[$€£¥+-]?\d[\d,.:/%-]*[A-Za-z%]?$/.test(core) ||
+      /^[A-Z]{1,4}\d{1,4}(?:\.\d+)?[A-Za-z%]?$/.test(core) ||
+      /^0x[0-9a-fA-F]+$/.test(core)
+    if (isCleanWord || isCommonTwoLetter || isCleanNumberOrCode || isUrlOrPath || isCodeIdentifier) {
+      cleanWords += 1
+    }
+  }
+  return { total, garbled: garbledWords, clean: cleanWords }
+}
+
+/**
+ * Detect low-quality / garbled fast-pass OCR (e.g., Apple Vision `fast` mode on dense dark-mode
+ * Retina/4K UIs) where tokens have replacement glyphs, embedded digits/symbols inside words
+ * (`rt8ilyR8vqnue`, `BNPP£ilb&8`), or symbol soup, so we escalate to `accurate` neural OCR.
+ * Preserves legitimate code, punctuation, URLs, JSON, and numeric tables without false positives.
+ */
+export function isGarbledOcrText(text: string): boolean {
+  const { total, garbled, clean } = ocrGarbleStats(text)
+  if (total < 4) return false
+  const garbleRatio = garbled / total
+  const cleanRatio = clean / total
+  return (garbled >= 2 && garbleRatio >= 0.15) || (total >= 6 && garbled >= 1 && cleanRatio < 0.35)
+}
+
+/** True when a fast-mode reading missed text (left as picture boxes) or produced garbled glyphs. */
+function readingNeedsAccurateOcr(reading: ScreenReading | null | undefined): boolean {
+  if (!isValidScreenReading(reading)) return true
+  const rawText = reading.text.lines
+    .map((line) => line.text.trim())
+    .filter(Boolean)
+    .join(' ')
+  if (!rawText) return true
+  if (rawText.length < 40 && reading.pictures.length > 0) return true
+  return isGarbledOcrText(rawText)
+}
+
+async function readTextWithFallback(image: string): Promise<string | null> {
+  // Pixels are decoded here. Rust ocr-core runs only in the utility process, never on this thread.
+  // Interactive user screen reads (Capture screen / Summarize screen) run 1920px `accurate` neural OCR
+  // FIRST (~65-85 ms warm on Apple Silicon), avoiding fast-mode gibberish on dark Retina IDEs, Excel,
+  // and Slack, with automatic fallback to fast mode and the out-of-process system helper.
+  const pixels = decodeMainFrame(image)
+  let accurateCandidate: string | null = null
+  try {
+    const accurateText = await frames().readText(image, pixels)
+    if (typeof accurateText === 'string' && accurateText.trim().length > 0) {
+      if (!isGarbledOcrText(accurateText)) return accurateText
+      accurateCandidate = accurateText
+    }
+  } catch {
+    // Accurate read failed or timed out. Fast mode and system helper still get a turn.
+  }
+  try {
+    const primary = await frames().readLines(image, pixels)
+    const flat = readableFlat(primary)
+    if (flat) {
+      if (!accurateCandidate) return flat
+      // Never downgrade an accurate read to a worse fast read: prefer whichever has lower garble rate.
+      const acc = ocrGarbleStats(accurateCandidate)
+      const fst = ocrGarbleStats(flat)
+      const accRate = acc.total > 0 ? acc.garbled / acc.total : 0
+      const fstRate = fst.total > 0 ? fst.garbled / fst.total : 1
+      return fstRate < accRate && !isGarbledOcrText(flat) ? flat : accurateCandidate
+    }
+  } catch {
+    // Fast read failed. The system helper still gets a turn.
+  }
+  if (accurateCandidate) return accurateCandidate
+  return readableFlat(await mainReadScreen(image))
+}
+
+async function readLinesWithFallback(image: string): Promise<ScreenReading | null> {
+  const pixels = decodeMainFrame(image)
+  let fastPrimary: ScreenReading | null = null
+  try {
+    const primary = await frames().readLines(image, pixels)
+    if (readableFlat(primary)) {
+      if (!readingNeedsAccurateOcr(primary)) return primary
+      fastPrimary = primary
+    }
+  } catch {
+    // Fast read failed. Accurate lines and the system helper still get a turn.
+  }
+  try {
+    const accurate = await frames().readAccurate(image, pixels)
+    if (readableFlat(accurate)) return accurate
+    if (fastPrimary) return fastPrimary
+    // Utility-process OCR succeeded and confirmed a blank/text-free frame: return it directly
+    // instead of falling through to the 8-17s macOS helper fallback on wallpapers/empty screens.
+    if (isValidScreenReading(accurate)) return accurate
+  } catch {
+    // Accurate read failed. The system helper still gets a turn.
+  }
+  if (fastPrimary) return fastPrimary
+  return mainReadScreen(image)
+}
+
+function currentOcrEngine() {
+  const report = frames().engineReport()
+  return describeOcrEngine({
+    platform: process.platform,
+    arch: process.arch,
+    active: report.active,
+    reason: report.reason
+  })
+}
+
+/** Settings self-check label. Names the engine that last reported, including a system fallback. */
+export function ocrCheckEngine(): string {
+  return ocrEngineLabel(currentOcrEngine())
+}
+
+/** The process-wide OCR engine. Reads try the frame utility process first, with main-process fallback. */
 export const screenOcr = createScreenOcr({
   platform: process.platform,
   helperPresent: macHelperPresent,
-  extract: extractScreenText,
-  extractLines: extractScreenLines,
+  extract: (image) => readTextWithFallback(image),
+  extractLines: (image) => readLinesWithFallback(image).then((reading) => reading?.text ?? null),
   windowsHelperPresent: () => winOcrHelperPresent(),
-  windowsRead: winOcr ? (imageB64) => winOcr.read(imageB64) : undefined,
-  windowsReadLines: winOcr ? (imageB64) => winOcr.readLines(imageB64) : undefined
+  windowsRead: (image) => readTextWithFallback(image),
+  windowsReadLines: (image) => readLinesWithFallback(image).then((reading) => reading?.text ?? null)
 })
 
 /**
- * OCR reads a sharper copy of the frame than the vision model gets. Measured on Windows' engine: at 1280 px a
- * 1080p screen's small text loses accents and symbols (€ read as E); at its native 1920 px they come back, for
- * about 20 ms more per read. 1920 keeps the capture cost modest on 4K screens too.
+ * OCR captures at up to 1920 px long edge so 10-11pt text on Retina/4K monitors (IDEs, spreadsheets,
+ * Slack, slides, portrait contracts) stays crisp for neural OCR while keeping reads under ~85 ms warm.
  */
 export const OCR_MAX_EDGE = 1920
-const OCR_JPEG_QUALITY = 90
-/** Picture crops sent to the on-device vision model: enough for a chart's labels, small enough to stay quick. */
-const CROP_MAX_EDGE = 768
 
-/** The optional OCR copy a captured frame carries inside main. */
-export type OcrCopy = { ocrImage?: string }
+/** The optional OCR copy a captured frame carries inside main, plus the luma print used to match the ring. */
+export type OcrCopy = { ocrImage?: string; print?: FramePrint | null }
 
 /** The edge a capture's thumbnail should render at: OCR's when an OCR engine will read the frame. */
 export function captureMaxEdge(visionMaxEdge: number): number {
   return screenOcr.read ? Math.max(visionMaxEdge, OCR_MAX_EDGE) : visionMaxEdge
 }
 
-/**
- * The OCR copy of a captured frame (base64 JPEG), or undefined when no OCR engine reads frames here or the frame is
- * no larger than the vision copy anyway. It stays in the main process: see withoutOcrImage.
- */
-export function ocrCopyOf(img: NativeImage, visionMaxEdge: number): string | undefined {
-  if (!screenOcr.read) return undefined
-  const { width, height } = img.getSize()
-  const edge = Math.max(width, height)
-  if (edge <= visionMaxEdge) return undefined
-  const scale = Math.min(1, OCR_MAX_EDGE / edge)
-  const size = { width: Math.round(width * scale), height: Math.round(height * scale) }
-  const copy = scale < 1 ? img.resize({ ...size, quality: 'best' }) : img
-  return copy.toJPEG(OCR_JPEG_QUALITY).toString('base64')
-}
-
-/** A capture as the window process may receive it: the OCR copy is main-only and never crosses IPC. */
-export function withoutOcrImage<T extends { ocrImage?: string }>(shot: T): Omit<T, 'ocrImage'> {
-  const { ocrImage: _ocrImage, ...rest } = shot
+/** A capture as the window process may receive it: the OCR copy and the print stay in main. */
+export function withoutOcrImage<T extends { ocrImage?: string; print?: unknown }>(
+  shot: T
+): Omit<T, 'ocrImage' | 'print'> {
+  const { ocrImage: _ocrImage, print: _print, ...rest } = shot
   return rest
 }
 
-function decode(imageB64: string): NativeImage | null {
-  const img = nativeImage.createFromBuffer(Buffer.from(imageB64, 'base64'))
-  return img.isEmpty() ? null : img
-}
-
-function bitmapOf(imageB64: string): Bitmap | null {
-  const img = decode(imageB64)
-  if (!img) return null
-  const { width, height } = img.getSize()
-  return { data: img.toBitmap(), width, height }
+function ringLatest(): { text: string; confirmedAt: number; print?: FramePrint | null } | null {
+  const snap = activeScreenRing()?.latest()
+  if (!snap) return null
+  return { text: snap.text, confirmedAt: snap.confirmedAt, print: snap.print }
 }
 
 /**
- * One on-device reading of a frame: OCR lines from the sharper copy, and picture regions found in the vision copy
- * with the OCR text masked out. Null when there is no OCR engine or it read nothing.
+ * One on-device reading of a frame. The helper returns OCR lines and picture regions. Null when there is
+ * no OCR engine or it read nothing.
  */
 export async function readScreen(shot: { image: string; ocrImage?: string }): Promise<ScreenReading | null> {
-  const readLines = screenOcr.readLines
-  if (!readLines) return null
-  const text = await readLines(shot.ocrImage ?? shot.image)
-  if (!text || !(text.width > 0 && text.height > 0)) return null
-  const boxes = text.lines.map((l) => ({
-    x: l.x / text.width,
-    y: l.y / text.height,
-    w: l.w / text.width,
-    h: l.h / text.height
-  }))
-  let pictures: NormalizedBox[] = []
-  try {
-    const bitmap = bitmapOf(shot.image)
-    if (bitmap) pictures = findPictureRegions(bitmap, boxes)
-  } catch (e) {
-    mainLog.warn('[screen-ocr] picture regions skipped:', e instanceof Error ? e.message : String(e))
-  }
-  return { text, pictures }
+  if (!screenOcr.readLines) return null
+  return readLinesWithFallback(shot.ocrImage ?? shot.image)
 }
 
-/** A region of a frame as a base64 JPEG for the on-device vision model, or null when it is too small to describe. */
-export function cropImage(imageB64: string, box: NormalizedBox): string | null {
-  const img = decode(imageB64)
-  if (!img) return null
-  const { width, height } = img.getSize()
-  const x = Math.max(0, Math.floor(box.x * width))
-  const y = Math.max(0, Math.floor(box.y * height))
-  const w = Math.min(width - x, Math.ceil(box.w * width))
-  const h = Math.min(height - y, Math.ceil(box.h * height))
-  if (w < 16 || h < 16) return null
-  let crop = img.crop({ x, y, width: w, height: h })
-  const edge = Math.max(w, h)
-  if (edge > CROP_MAX_EDGE) {
-    const scale = CROP_MAX_EDGE / edge
-    crop = crop.resize({ width: Math.round(w * scale), height: Math.round(h * scale), quality: 'best' })
+const ocrCopies = createOcrCopyMemory()
+const screenTextMemory = createScreenTextMemory({ ttlMs: CAPTURE_FOLLOW_UP_TTL_MS })
+/** The sharper JPEG is only the input to the next OCR. It is dropped after that read, or after this if no ask comes. */
+const COPY_HOLD_MS = 60_000
+let releaseTimer: ReturnType<typeof setTimeout> | null = null
+
+function releaseFrame(): void {
+  if (releaseTimer) clearTimeout(releaseTimer)
+  releaseTimer = null
+  ocrCopies.forget()
+}
+
+function armRelease(): void {
+  if (releaseTimer) clearTimeout(releaseTimer)
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null
+    ocrCopies.forget()
+  }, COPY_HOLD_MS)
+  releaseTimer.unref?.()
+}
+
+function askDeps(redact: boolean): {
+  latest: typeof ringLatest
+  redact: boolean
+  log: (message: string) => void
+  now: () => number
+  framePrint: (image: string) => FramePrint | null | Promise<FramePrint | null>
+} {
+  return {
+    latest: ringLatest,
+    redact,
+    log: (message) => mainLog.warn(message),
+    now: () => Date.now(),
+    // Reuse the capture-time luma print synchronously when available; fall back to main NativeImage if utility lacks it.
+    framePrint: async (image) =>
+      ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image)
   }
-  return crop.toJPEG(85).toString('base64')
 }
 
 /** The capture and screen-preprocess hooks index.ts wires, in one place so its capture code stays short. */
 export const ocrCapture = {
   maxEdge: captureMaxEdge,
-  copyOf: ocrCopyOf,
   strip: withoutOcrImage,
+  /** Resize and fingerprint off the main thread when available, with main NativeImage fallback when utility lacks Skia. */
+  encodeFrame: async (
+    bitmap: Uint8Array,
+    width: number,
+    height: number,
+    visionMaxEdge: number,
+    fallbackImage?: NativeImage
+  ): Promise<{
+    image: string
+    width: number
+    height: number
+    ocrImage?: string
+    print: FramePrint | null
+  } | null> => {
+    const encoded = await frames().encode(bitmap, width, height, visionMaxEdge)
+    if (encoded && encoded.width >= 1 && encoded.height >= 1 && encoded.image) return encoded
+    if (!fallbackImage) return encoded
+    const copies = encodeFrameCopies(mainNativeOps, fallbackImage, {
+      visionMaxEdge,
+      ocrMaxEdge: OCR_MAX_EDGE,
+      visionQuality: 72,
+      ocrQuality: 90
+    })
+    if (!copies) return null
+    return {
+      image: copies.vision.image,
+      width: copies.vision.width,
+      height: copies.vision.height,
+      ...(copies.ocr ? { ocrImage: copies.ocr.image } : {}),
+      print: copies.print
+    }
+  },
+  /** Holds a fresh frame's OCR copy and luma print until the ask reads it (main-only); returns the frame. */
+  remember: <T extends { image: string; ocrImage?: string; print?: FramePrint | null }>(frame: T): T => {
+    ocrCopies.remember(frame.image, frame.ocrImage, frame.print)
+    armRelease()
+    return frame
+  },
+  /**
+   * A screenshot ask is answered from on-device text. The frame is removed here, so no model is sent pixels.
+   * Empty text becomes the plain "nothing readable" line. The JPEG is dropped after the read.
+   */
+  textOnlyAsk: async (req: VisionFallbackRequest, redact: boolean): Promise<boolean> => {
+    const ok = await groundScreenAsk(req, {
+      ...askDeps(redact),
+      read: async (image) => (screenOcr.read ? screenOcr.read(ocrCopies.take(image) ?? image) : null)
+    })
+    if (ok) screenTextMemory.remember(req.screenContext)
+    releaseFrame()
+    return ok
+  },
+  /**
+   * Step-2 visual escalation: called ONLY AFTER Step-1 on-device OCR AND all privacy gates pass.
+   * Attaches a compact base64 JPEG (`req.visionImage`) ONLY when charts, images, diagrams, visual
+   * prompts, or sparse/garbled OCR need deeper multimodal inspection on a vision-capable provider.
+   */
+  escalateVisual: (
+    rawImage: string | undefined,
+    req: { prompt: string; screenContext?: string; visionImage?: string }
+  ): VisualEscalationDecision => {
+    const ocrText = typeof req.screenContext === 'string' ? req.screenContext : ''
+    const decision = shouldEscalateScreenVisual({
+      ocrText,
+      prompt: req.prompt,
+      garbled: isGarbledOcrText(ocrText)
+    })
+    if (decision.escalate && rawImage) {
+      const clean = imageBytes(rawImage)
+      if (clean.length > 0) req.visionImage = clean
+    }
+    return decision
+  },
+  /**
+   * Called once per answer/vision ask. A vision ask is grounded in on-device text (the ring when the frame
+   * matches and the text is under 3 s old), then the JPEG is dropped. A later question reuses that text.
+   */
+  followUp: async (
+    req: CaptureFollowUpRequest,
+    opts: { redact: boolean; blocked: boolean }
+  ): Promise<boolean | undefined> => {
+    const asked = askedForScreen(req)
+    if (opts.blocked) {
+      releaseFrame()
+      screenTextMemory.forget()
+      activeScreenRing()?.clear()
+      return followUpVerdict(false, asked)
+    }
+    if (req.mode === 'vision' && req.image) {
+      const ok = await groundScreenAsk(req, {
+        ...askDeps(opts.redact),
+        read: async (image) => (screenOcr.read ? screenOcr.read(ocrCopies.peek(image) ?? image) : null)
+      })
+      if (ok) screenTextMemory.remember(req.screenContext)
+      releaseFrame()
+      return followUpVerdict(ok, asked)
+    }
+    return followUpVerdict(screenTextMemory.apply(req, opts.redact), asked)
+  },
+  forget: (): void => {
+    releaseFrame()
+    screenTextMemory.forget()
+  },
+  formatFallback: formatOcrScreenFallback,
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
-  preprocessDeps: { readScreen: screenOcr.readLines ? readScreen : undefined, cropImage }
+  preprocessDeps: {
+    readScreen: screenOcr.readLines ? readScreen : undefined,
+    fingerprint: async (image: string): Promise<FramePrint | null> =>
+      ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image),
+    readerGates: createReaderGates(),
+    cpuSample: createCpuSample()
+  }
 }
 
 /** The content-free identity the diagnostics summary reports, including the OCR capability state. */
@@ -133,6 +469,7 @@ export function diagnosticsIdentity(): DiagnosticsIdentity {
     version: app.getVersion(),
     platform: process.platform,
     arch: process.arch,
-    ocr: screenOcr.availability()
+    ocr: screenOcr.availability(),
+    ocrEngine: currentOcrEngine()
   }
 }

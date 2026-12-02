@@ -1,0 +1,3 @@
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+ FAIL  src/main/ipc/brain-connectors.test.ts > Connect on a local program keeps the row and the process together > reads connected on every settings load in this process, and disconnected after a rela
+      Tests  1 failed | 5 passed (6)

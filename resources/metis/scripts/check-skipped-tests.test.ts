@@ -7,7 +7,11 @@ import { describe, expect, it } from 'vitest'
 const REPO = join(__dirname, '..')
 const CHECKER = join(REPO, 'scripts', 'check-skipped-tests.mjs')
 const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true'
-const BASELINE: Record<string, number> = { win32: 51, darwin: hostedCi ? 49 : 24, linux: hostedCi ? 45 : 48 }
+// Same counts as BASELINE in check-skipped-tests.mjs, before the off-CI pwsh allowance.
+// The synthetic report emits exactly this many pending skips. G2 adds one live Parakeet
+// case on every platform. Darwin and linux also include the Windows OCR helper's +2,
+// which this mirror had not picked up.
+const BASELINE: Record<string, number> = { win32: 52, darwin: hostedCi ? 52 : 27, linux: hostedCi ? 48 : 51 }
 // Mirrors check-skipped-tests.mjs: off hosted CI on a host without `pwsh`, windows/baseline.contract.test.ts
 // skips its four pwsh-driven cases and the checker raises the baseline by exactly four.
 const pwshMissing =

@@ -8,8 +8,10 @@ import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+import { CalendarTab } from './CalendarTab'
 import { DangerZoneSection } from './DangerZoneSection'
 import { DataRightsSection } from './DataRightsSection'
+import { meetingsFolderOutcome } from './meetings-folder'
 import { loginItemView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 
@@ -30,17 +32,23 @@ export function teamFolderAddError(result: PublicSettings | TeamFolderRefusal): 
 export const FOLDER_CHANGED_NOTE =
   'Meetings already in the previous folder stay there. Métis now saves, lists and cleans up only this folder.'
 
-/** Settings → Meetings: where meetings are saved, team transcript folders, encryption, login item, retention. */
+/**
+ * Settings → Meetings: the calendar connection and alerts first, then where meetings are saved, team transcript
+ * folders, encryption, login item, retention.
+ */
 export function MeetingsTab({
   settings,
-  patch
+  patch,
+  onSignOut
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
+  /** Passed to the calendar cards: the app's full log-out, so a live meeting is flushed first. */
+  onSignOut?: () => void | Promise<void>
 }): JSX.Element {
-  // openMeetingsFolder resolves a non-empty string on failure (e.g. the folder was deleted/unmounted) —
-  // surface it instead of silently discarding it (was `void window.toto.openMeetingsFolder()`).
-  const [meetingsFolderErr, setMeetingsFolderErr] = useState<string | null>(null)
+  // openMeetingsFolder resolves a non-empty string on failure (e.g. the folder was deleted/unmounted). Either way the
+  // click ends in a visible line: the folder opens in the system file manager, which can sit behind the app.
+  const [folderOpen, setFolderOpen] = useState<{ ok: boolean; text: string } | null>(null)
   // HIG (Settings): a refused folder is explained next to its control and the last valid folder stays.
   const [folderPickErr, setFolderPickErr] = useState<string | null>(null)
   const [teamFolderErr, setTeamFolderErr] = useState<string | null>(null)
@@ -57,9 +65,11 @@ export function MeetingsTab({
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
     <>
+      <CalendarTab settings={settings} patch={patch} onSignOut={onSignOut} />
       <Section
         title="Meetings & transcripts"
         desc="Meetings are saved here as notes your Dust agents can read."
+        notice="privacy"
         icon={FolderOpen}
       >
         <div className="cl-card px-3 py-2.5">
@@ -98,8 +108,7 @@ export function MeetingsTab({
               type="button"
               disabled={settings.managedKeys.includes('meetingsFolder')}
               onClick={async () => {
-                const result = await window.toto.openMeetingsFolder()
-                setMeetingsFolderErr(result || null)
+                setFolderOpen(meetingsFolderOutcome(await window.toto.openMeetingsFolder()))
               }}
               className={[
                 'no-drag cl-focus flex items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.1]',
@@ -124,9 +133,19 @@ export function MeetingsTab({
               {FOLDER_CHANGED_NOTE}
             </div>
           )}
-          {meetingsFolderErr && (
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[color:var(--cl-destructive)]">
-              <AlertCircle size={12} className="shrink-0" /> {meetingsFolderErr}
+          {folderOpen && (
+            <div
+              role="status"
+              className={`mt-1.5 flex items-center gap-1.5 text-[11px] ${
+                folderOpen.ok ? 'text-[color:var(--cl-muted-foreground)]' : 'text-[color:var(--cl-destructive)]'
+              }`}
+            >
+              {folderOpen.ok ? (
+                <CircleCheck size={12} className="shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle size={12} className="shrink-0" aria-hidden="true" />
+              )}{' '}
+              {folderOpen.text}
             </div>
           )}
         </div>

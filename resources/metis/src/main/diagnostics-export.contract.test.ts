@@ -60,7 +60,9 @@ describe('diagnostics export — logs out, content never', () => {
 
   it('routes through the shared export service and is wired from index.ts', () => {
     expect(exportIpcSrc).toMatch(/exporter\.exportDirectory\(/)
-    expect(indexSrc).toMatch(/registerExportIpc\(/)
+    expect(indexSrc).toMatch(/registerSupportIpc\(/)
+    const supportSrc = readModuleSource(__dirname, './lifecycle/support-wiring').text
+    expect(supportSrc).toMatch(/registerExportIpc\(/)
   })
 
   it('G84: the preview is gated, read-only and shares the export collector (no second code path)', () => {

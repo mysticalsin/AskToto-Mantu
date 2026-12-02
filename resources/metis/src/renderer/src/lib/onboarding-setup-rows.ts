@@ -3,8 +3,9 @@ import {
   isRepairRequiredBundleMessage,
   isRetryableBundleMessage
 } from '@shared/bundle-response'
-import { Cloud, FolderLock, Mic, MonitorUp, Sparkles } from 'lucide-react'
-import type { AsrAssetsStatus, PermissionStatus, PublicSettings } from '@shared/ipc'
+import { Cloud, FolderLock, Keyboard, Mic, MonitorUp, Sparkles } from 'lucide-react'
+import type { AsrAssetsStatus, PermissionStatus, PlatformPermissions, PublicSettings } from '@shared/ipc'
+import { isWindows } from './keys'
 import { MEETING_AUDIO_SCREEN_LABEL } from './screen-permission-copy'
 import { speechPackSetupRowVisible, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 
@@ -21,15 +22,18 @@ export interface SetupRow {
   state: SetupRowState
   detail?: string
   progress?: number
+  /** The row's download is waiting or has stopped, so it offers "Try again" (lean on-device speech only). */
+  retry?: boolean
 }
 
-export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting): SetupRow[] {
+export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting, windows: boolean = isWindows): SetupRow[] {
   return [
     ...(speechPackSetupRowVisible(policy)
       ? [{ key: 'asr', label: 'On-device transcription', icon: Sparkles, state: 'checking' } satisfies SetupRow]
       : []),
     { key: 'brain', label: 'Private meeting brain', icon: FolderLock, state: 'checking' },
     { key: 'mic', label: 'Microphone', icon: Mic, state: 'checking' },
+    { key: 'access', label: windows ? 'Typing and keys' : 'Accessibility', icon: Keyboard, state: 'checking' },
     { key: 'screen', label: MEETING_AUDIO_SCREEN_LABEL, icon: MonitorUp, state: 'checking' },
     { key: 'ai', label: 'Métis AI', icon: Cloud, state: 'checking' }
   ]
@@ -42,6 +46,27 @@ export function setupRowsForSpeechPackPolicy(policy: LocalSpeechPackSetting): Se
 export function micRowStatus(status: PermissionStatus | undefined): { state: SetupRowState; detail: string } {
   if (status === 'granted') return { state: 'ready', detail: 'granted' }
   if (status === 'denied') return { state: 'blocked', detail: 'permission denied' }
+  return { state: 'action', detail: 'needs permission' }
+}
+
+/**
+ * The row for what dictation needs besides the microphone. macOS: Accessibility, which types the dictated text and
+ * watches the hold-to-talk key; the app can only open its pane (never prompt, Apple HIG), so anything but a grant is an
+ * action. Windows has no such permission, so the row stands for the microphone privacy setting that dictation and
+ * hold-to-talk still depend on: a denied microphone is the one thing to fix there.
+ */
+export function accessRowStatus(
+  perms: Pick<PlatformPermissions, 'microphone' | 'accessibility'> | null | undefined,
+  windows: boolean = isWindows
+): { state: SetupRowState; detail: string } {
+  if (windows) {
+    return perms?.microphone === 'denied'
+      ? { state: 'action', detail: 'Windows microphone privacy is off for desktop apps' }
+      : { state: 'ready', detail: 'nothing to allow on Windows, microphone privacy is on' }
+  }
+  if (perms?.accessibility === 'granted' || perms?.accessibility === 'not-required') {
+    return { state: 'ready', detail: 'granted' }
+  }
   return { state: 'action', detail: 'needs permission' }
 }
 
@@ -66,21 +91,13 @@ export function asrStatusWhileStillDownloading(prev?: AsrAssetsStatus | null): A
 /** Act 3 transcription row. Never skip a missing bundle. Immutable package failures explain how to recover. */
 export function asrAssetsRowStatus(
   input: AsrAssetsStatus | null | undefined,
-  engine?: PublicSettings['asrEngine']
+  _engine?: PublicSettings['asrEngine']
 ): { state: SetupRowState; detail: string; progress?: number } {
   const s = input ?? IDLE_ASR_STATUS
   if (s.ready || s.status === 'ready') {
-    const selected =
-      engine === 'parakeet'
-        ? 'Parakeet'
-        : engine === 'whisper'
-          ? 'Whisper base'
-          : engine === 'apple'
-            ? 'Apple Speech'
-            : null
     return {
       state: 'ready',
-      detail: `Parakeet + Whisper base files ready.${selected ? ` Selected for live meetings: ${selected}.` : ''}`
+      detail: 'Speech model files are ready on this device.'
     }
   }
   if (s.status === 'error') {
@@ -136,9 +153,17 @@ export function firstRunCanFinish(input: { asrReady: boolean; consent: boolean }
   return input.consent
 }
 
-/** An enabled setup CTA must not look disabled just because permissions need attention. */
-export function setupContinueLabel(needsPermissions: boolean): string {
-  return needsPermissions ? 'Continue anyway' : 'Continue'
+/** The setup CTA is always plain "Continue": it is enabled and must not read as a skip. */
+export function setupContinueLabel(): string {
+  return 'Continue'
+}
+
+/** One short note naming what is not ready (microphone, screen) so Continue stays honest; null when nothing needs attention. */
+export function setupNotReadyNote(rows: readonly SetupRow[]): string | null {
+  const open = rows
+    .filter((r) => (r.key === 'mic' || r.key === 'screen') && ['action', 'blocked', 'restart'].includes(r.state))
+    .map((r) => r.label)
+  return open.length ? `Not ready yet: ${open.join(', ')}. You can finish ${open.length > 1 ? 'them' : 'it'} later in Settings.` : null
 }
 
 export function asrStatusIsReady(status: AsrAssetsStatus | null | undefined): boolean {
@@ -153,4 +178,58 @@ export function summarizeSetupRows(rows: SetupRow[]): SetupScanSummary {
   const scanDone = rows.length > 0 && rows.every((r) => r.state !== 'checking')
   const allReady = scanDone && rows.every((r) => r.state === 'ready' || r.state === 'skipped')
   return { scanDone, allReady }
+}
+
+/**
+ * The Métis AI row must resolve, never spin. Settings can still be loading when the scan reaches this row, so it waits a
+ * short, bounded time for them and then says plainly that AI is not available yet instead of staying on "checking".
+ */
+export const AI_ROW_WAIT_MS = 2_000
+/** The CLI probe, armed when detection starts, must leave "checking" inside this budget. */
+export const AI_PROBE_BUDGET_MS = 8_000
+
+let probeDeadline: number | null = null
+
+/** Arm the clock at the CLI race and return that budget. A later call replaces the deadline.
+ *  The race must use the returned milliseconds: time already spent on the setup stagger does not count. */
+export function beginAiProbeBudget(now = Date.now(), budgetMs = AI_PROBE_BUDGET_MS): number {
+  probeDeadline = now + budgetMs
+  return budgetMs
+}
+
+/** Drop the clock so a caller that never armed it keeps the original settings grace. */
+export function endAiProbeBudget(): void {
+  probeDeadline = null
+}
+
+/** Milliseconds left in the armed clock, or the full budget when no clock is armed. */
+export function aiProbeMsLeft(now = Date.now()): number {
+  if (probeDeadline === null) return AI_PROBE_BUDGET_MS
+  return Math.max(0, probeDeadline - now)
+}
+
+/** Resolve with the probe, or null when it hangs, rejects, or the remaining budget is gone. */
+export async function raceWithBudget<T>(probe: Promise<T>, budgetMs: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), Math.max(0, budgetMs))
+  })
+  try {
+    return await Promise.race([probe.then((value) => value, () => null), timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export async function settleAiRowStatus<S>(
+  read: () => S | null | undefined,
+  status: (s: S | null | undefined) => { state: SetupRowState; detail: string },
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  maxMs = AI_ROW_WAIT_MS
+): Promise<{ state: SetupRowState; detail: string }> {
+  const step = 150
+  const cap = probeDeadline === null ? maxMs : Math.min(maxMs, aiProbeMsLeft())
+  for (let waited = 0; read() == null && waited < cap; waited += step) await wait(step)
+  const settled = status(read())
+  return settled.state === 'checking' ? { state: 'action', detail: 'not available yet: settings did not load' } : settled
 }

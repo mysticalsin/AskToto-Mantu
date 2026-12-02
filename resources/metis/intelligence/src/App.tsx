@@ -11,7 +11,6 @@ import { AccountsView } from './views/AccountsView'
 import { PeopleView } from './views/PeopleView'
 import { StatsView } from './views/StatsView'
 import { MeetingsView } from './views/MeetingsView'
-import { RecruitingView } from './views/RecruitingView'
 import { ConnectionsView } from './views/ConnectionsView'
 import { EmbedView } from './views/EmbedView'
 
@@ -20,7 +19,20 @@ import { EmbedView } from './views/EmbedView'
 // is src/main only), so dynamic import is safe here, and Vite splits it into its own chunk.
 const GraphView = lazy(() => import('./views/GraphView').then((m) => ({ default: m.GraphView })))
 
-function LoadingOrError({ loading, error }: { loading: boolean; error: string | null }) {
+function formatGeneratedAt(generated: string | undefined): string {
+  if (!generated || !Number.isFinite(Date.parse(generated))) return ''
+  return new Date(generated).toLocaleString()
+}
+
+function LoadingOrError({
+  loading,
+  error,
+  onRetry
+}: {
+  loading: boolean
+  error: string | null
+  onRetry?: () => void
+}) {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center text-sm text-white/40">
@@ -35,6 +47,15 @@ function LoadingOrError({ loading, error }: { loading: boolean; error: string | 
             brain bridge). Prefixing every one with "Failed to load data.json" told a user inside
             Métis — where data.json is never read — to go fix a file that is not involved. */}
         <p className="text-sm text-rose-300">{error}</p>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="mt-4 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/85 transition-colors hover:border-mantu/50 hover:bg-mantu/20"
+          >
+            Retry
+          </button>
+        )}
       </div>
     )
   }
@@ -42,10 +63,11 @@ function LoadingOrError({ loading, error }: { loading: boolean; error: string | 
 }
 
 function DashboardRoutes() {
-  const { data, loading, error, stale, status, refreshStatus } = useDashboardData()
+  const { data, loading, error, stale, status, refreshStatus, reload } = useDashboardData()
   // Key the boundary on the route so switching tabs remounts it fresh and clears a prior view's error;
   // NavBar sits outside it, so navigation always recovers a crashed view.
   const { pathname } = useLocation()
+  const generatedLabel = formatGeneratedAt(data?.meta.generated)
 
   return (
     <div className="min-h-screen">
@@ -55,21 +77,28 @@ function DashboardRoutes() {
           must never read as current. Live-brain mode regenerates on read, so no banner needed. */}
       {data && !data.meta.is_placeholder && !window.intelligence && (
         <div className="border-b border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] text-white/50" role="status">
-          Static data file, as of {new Date(data.meta.generated).toLocaleString()}. Open inside Métis for live numbers.
+          Static data file{generatedLabel ? `, as of ${generatedLabel}` : ''}. Open inside Métis for live numbers.
         </div>
       )}
       {/* The numbers below are the last good read, and the newest one failed. Say so rather than
           letting a dead bridge present frozen figures as current. */}
       {data && stale && (
         <div
-          className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-200"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-200"
           role="status"
         >
-          Showing the last successful read. The latest refresh failed: {stale}
+          <span>Showing the last successful read. The latest refresh failed: {stale}</span>
+          <button
+            type="button"
+            onClick={reload}
+            className="rounded border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-100 transition-colors hover:bg-amber-400/20"
+          >
+            Retry
+          </button>
         </div>
       )}
       {!data ? (
-        <LoadingOrError loading={loading} error={error} />
+        <LoadingOrError loading={loading} error={error} onRetry={reload} />
       ) : (
         <ErrorBoundary key={pathname}>
           <Routes>
@@ -94,8 +123,8 @@ function DashboardRoutes() {
               }
             />
             <Route path="/connections" element={<ConnectionsView data={data} />} />
-            <Route path="/recruiting" element={<RecruitingView />} />
             <Route path="/meetings" element={<MeetingsView data={data} />} />
+            <Route path="*" element={<BriefingView data={data} />} />
           </Routes>
         </ErrorBoundary>
       )}

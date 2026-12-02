@@ -33,6 +33,10 @@
   /* The single warning amber: every warning surface (badges, banners, BrainView 'mixed' state) reads this
      token with no inline fallback, so the palette cannot drift. */
   --color-warn: #fac775;
+  /* The live coach's opaque surface, the same two stops as the Right edge drawer,
+     so light ink reads over any desktop. */
+  --color-coach-surface-top: #15052b;
+  --color-coach-surface-bottom: #0c0319;
 
   /* Glass surfaces — neutral dark gray with a faint Mantu-purple undertone (desaturated so the bar reads
      clearly over any desktop), still translucent but opaque enough to stay legible. Accents stay purple.
@@ -85,7 +89,8 @@
     inset 0 0.5px 0 var(--color-rim-light);
   --shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.5), 0 4px 28px rgba(127, 0, 218, 0.12),
     inset 0 1px 0 var(--color-rim-light);
-  /* Settings sheet: the overlay window gutter is 6px (p-1.5), so the sheet shadow stays inside it (offset + blur <= 6). */
+  /* Settings sheet: the overlay window gutter is 6px (p-1.5), so the sheet shadow stays
+     inside it (offset + blur <= 6). */
   --shadow-sheet: 0 1px 4px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--color-rim-light);
   --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.35);
 
@@ -108,6 +113,47 @@
   --z-ring: 2;
   --z-toast: 40;
   --z-popover: 50;
+
+  /* Connect-your-AI identity on the dark card (Settings #291050, shell #14012a). Dots and
+     borders clear 3:1. Light-card values live on .design-capture: the app shell stays dark. */
+  --color-cli-claude: #efbfb3;
+  --color-cli-codex: #aaf8b1;
+  --color-cli-gemini: #b3bdef;
+  --color-cli-cursor: #aaf2f8;
+  --color-cli-grok: #efb3d1;
+  --color-cli-dust: #dbb3ef;
+  /* Mark-moment note field. The speech panel names --color-surface and must stay unset. */
+  --color-mark-note: #16161a;
+  --color-chip-wash: rgba(255, 255, 255, 0.05);
+  --color-chip-wash-quiet: rgba(255, 255, 255, 0.04);
+  --color-listen-live: #43d5dc;
+  --shadow-accent-button: 0 4px 14px -4px rgba(127, 0, 218, 0.45);
+  /* Right-edge drawer paints, moved off right-edge-sidecar.css. Values unchanged. */
+  --color-re-line-strong: rgba(255, 255, 255, 0.14);
+  --color-re-line: rgba(255, 255, 255, 0.12);
+  --color-re-line-faint: rgba(255, 255, 255, 0.07);
+  --color-re-action-border: rgba(255, 255, 255, 0.09);
+  --color-re-fill-10: rgba(255, 255, 255, 0.1);
+  --color-re-header-wash: rgba(255, 255, 255, 0.065);
+  --color-re-history-fill: rgba(255, 255, 255, 0.055);
+  --color-re-placeholder: rgba(255, 255, 255, 0.46);
+  --color-re-attach: rgba(255, 255, 255, 0.62);
+  --color-re-chip-meta: rgba(255, 255, 255, 0.55);
+  --color-re-shadow-58: rgba(0, 0, 0, 0.58);
+  --color-re-shadow-62: rgba(0, 0, 0, 0.62);
+  --color-re-shadow-28: rgba(0, 0, 0, 0.28);
+  --color-re-shadow-line: rgba(112, 30, 216, 0.07);
+  --color-re-drawer-border: rgba(157, 82, 255, 0.27);
+  --color-re-mark-fill: rgba(113, 31, 198, 0.16);
+  --color-re-chat-fill: rgba(4, 1, 10, 0.42);
+  --color-re-focus-ring: rgba(127, 0, 218, 0.16);
+  --color-re-active-fill: rgba(121, 37, 211, 0.22);
+  --color-re-chip-border: rgba(159, 90, 248, 0.45);
+  --color-re-chip-line: rgba(159, 90, 248, 0.34);
+  --color-re-chip-scrim: rgba(4, 1, 10, 0.34);
+  --color-re-meeting-wash: rgba(240, 113, 122, 0.06);
+  --color-re-notice-border: rgba(240, 113, 122, 0.24);
+  --color-re-notice-fill: rgba(240, 113, 122, 0.08);
 }
 
 :root {
@@ -139,6 +185,26 @@
   --aw-glass-bot: rgba(16, 6, 36, 0.99);
   --aw-btnfill: rgba(127, 0, 218, 0.45);
   --aw-btnfill-hover: rgba(127, 0, 218, 0.62);
+
+  /* Dictation HUD pill (dictation-hud/hud.css) */
+  --color-hud-ink: #f5f5f7;
+  --color-hud-warn: #ff9f0a;
+
+  /* API key provider marks (Settings -> AI -> ApiKeyOne) */
+  --color-provider-anthropic: #c96442;
+  --color-provider-openai: #0e8c6b;
+  --color-provider-nvidia: #5c8f00;
+  --color-provider-deepseek: #3d55d6;
+  --color-provider-minimax: #c43b5c;
+  --color-provider-kimi: #4a4a4a;
+  --color-provider-openrouter: #3d6fd6;
+  --color-provider-groq: #c2412d;
+  --color-provider-mistral: #c4841d;
+  --color-provider-grok: #5c5c5c;
+  --color-provider-dust: #7a45b8;
+  --color-provider-gemini: #2f4fa8;
+  --color-provider-cloudflare: #c45e12;
+  --color-provider-custom: #5c6570;
 }
 
 .cl-root {
@@ -190,6 +256,13 @@
   --dc-hair: rgba(27, 21, 36, 0.14);
   --dc-accent: #7f00da;
   --dc-danger: #b3261e;
+  /* Same six tools, darkened so the dot clears 3:1 on the light capture card. */
+  --color-cli-claude: #8b2f18;
+  --color-cli-codex: #146c32;
+  --color-cli-gemini: #102693;
+  --color-cli-cursor: #0f6670;
+  --color-cli-grok: #8b1852;
+  --color-cli-dust: #65188b;
 }
 @media (prefers-color-scheme: dark) {
   .design-capture {
@@ -200,6 +273,12 @@
     --dc-hair: rgba(255, 255, 255, 0.16);
     --dc-accent: #b388f0;
     --dc-danger: #f0717a;
+    --color-cli-claude: #efbfb3;
+    --color-cli-codex: #aaf8b1;
+    --color-cli-gemini: #b3bdef;
+    --color-cli-cursor: #aaf2f8;
+    --color-cli-grok: #efb3d1;
+    --color-cli-dust: #dbb3ef;
   }
 }
 

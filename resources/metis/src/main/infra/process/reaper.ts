@@ -469,7 +469,18 @@ function parsePosixPsLine(line: string): (Omit<ProcessIdentity, 'exeRealpath'> &
 
 /** The PowerShell that lists every process with its parent, start time, path and arguments (exported for tests). */
 export const WINDOWS_PROCESS_LIST_SCRIPT = [
-  'Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public static class MetisProcNative { [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetProcessTimes(IntPtr hProcess, out long creation, out long exit, out long kernel, out long user); [DllImport("shell32.dll", SetLastError=true)] public static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string commandLine, out int argc); [DllImport("kernel32.dll")] public static extern IntPtr LocalFree(IntPtr handle); public static string[] SplitCommandLine(string commandLine) { if (String.IsNullOrWhiteSpace(commandLine)) return new string[0]; int argc = 0; IntPtr argv = CommandLineToArgvW(commandLine, out argc); if (argv == IntPtr.Zero) return new string[] { commandLine }; try { string[] args = new string[argc]; for (int i = 0; i < argc; i++) args[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? ""; return args; } finally { LocalFree(argv); } } }\'',
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static" +
+    ' class MetisProcNative { [DllImport("kernel32.dll", SetLastError=true)] public static extern' +
+    ' bool GetProcessTimes(IntPtr hProcess, out long creation, out long exit, out long kernel, out' +
+    ' long user); [DllImport("shell32.dll", SetLastError=true)] public static extern IntPtr' +
+    ' CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string commandLine, out int argc);' +
+    ' [DllImport("kernel32.dll")] public static extern IntPtr LocalFree(IntPtr handle); public' +
+    ' static string[] SplitCommandLine(string commandLine) { if' +
+    ' (String.IsNullOrWhiteSpace(commandLine)) return new string[0]; int argc = 0; IntPtr argv =' +
+    ' CommandLineToArgvW(commandLine, out argc); if (argv == IntPtr.Zero) return new string[] {' +
+    ' commandLine }; try { string[] args = new string[argc]; for (int i = 0; i < argc; i++) args[i]' +
+    ' = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? ""; return args; }' +
+    " finally { LocalFree(argv); } } }'",
   '$items = @()',
   // One CIM query for every process (~0.2 s), indexed by pid; a per-process query took ~58 s on a busy PC.
   '$cimById = @{}',
@@ -479,9 +490,12 @@ export const WINDOWS_PROCESS_LIST_SCRIPT = [
   '    $cim = $cimById[[int]$p.Id]',
   '    if ($null -eq $cim) { continue }',
   '    [long]$creation = 0; [long]$exit = 0; [long]$kernel = 0; [long]$user = 0',
-  '    if (-not [MetisProcNative]::GetProcessTimes($p.Handle, [ref]$creation, [ref]$exit, [ref]$kernel, [ref]$user)) { continue }',
+  '    if (-not [MetisProcNative]::GetProcessTimes($p.Handle, [ref]$creation, [ref]$exit,' +
+    ' [ref]$kernel, [ref]$user)) { continue }',
   '    if ([string]::IsNullOrWhiteSpace($p.Path)) { continue }',
-  '    $items += @{ pid = [int]$p.Id; ppid = [int]$cim.ParentProcessId; pgid = [int]$p.Id; osStartTime = [DateTime]::FromFileTimeUtc($creation).ToString("o"); exeRealpath = $p.Path; args = @([MetisProcNative]::SplitCommandLine($cim.CommandLine)) }',
+  '    $items += @{ pid = [int]$p.Id; ppid = [int]$cim.ParentProcessId; pgid = [int]$p.Id;' +
+    ' osStartTime = [DateTime]::FromFileTimeUtc($creation).ToString("o"); exeRealpath = $p.Path;' +
+    ' args = @([MetisProcNative]::SplitCommandLine($cim.CommandLine)) }',
   '  } catch { }',
   '}',
   '$items | ConvertTo-Json -Compress'

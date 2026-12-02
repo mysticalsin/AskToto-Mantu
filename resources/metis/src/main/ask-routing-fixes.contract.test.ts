@@ -64,7 +64,7 @@ describe('MQA-009 — a fact-check ask still receives screenContext', () => {
     // No fact-check exclusion anywhere in the moved injector (a re-added exclusion would fail here and below).
     expect(module).not.toMatch(/factcheck/)
     expect(blockAfter(indexSrc, BRAIN_GATE)).not.toMatch(/applyAmbientScreenContext/)
-    expect(indexSrc).toMatch(/const screenGrounded = applyAmbientScreenContext\(req, \{/)
+    expect(indexSrc).toMatch(/(?:const|let) screenGrounded = applyAmbientScreenContext\(req, \{/)
   })
 
   it("the injector's guard admits a fact-check ask and still excludes non-answer / non-screen asks (behaviour)", () => {
@@ -207,25 +207,13 @@ describe('MQA-013 — settle/outcome resolve a renamed deal by its stable id', (
   })
 })
 
-describe('MQA-228 — the screenshot-incapable advice respects the org allowlist', () => {
-  it('the vision-gap message is built by visionSwitchAdvice, not a static provider pair', () => {
-    expect(indexSrc).toMatch(/can't read screenshots\. \$\{visionSwitchAdvice\(provider\)\}/)
-    expect(indexSrc).not.toMatch(/can't read screenshots\. Switch to Claude or GPT/)
-  })
-
-  it('the advice only ever names an ALLOWED vision-capable provider, preferring a configured one', () => {
-    const body = blockAfter(indexSrc, 'const visionSwitchAdvice = (blocked: ProviderId): string =>')
-    // Candidate filter: vision-capable AND on the allowlist (null allowlist = unrestricted), never local.
-    expect(body).toMatch(
-      /p !== blocked && p !== 'local' && providerVisionOk\(p\) && \(!allowed \|\| allowed\.includes\(p\)\)/
+describe('MQA-228 — a blank screen does not advise a vision provider', () => {
+  it('fails the turn with the canned line after OCR, with no switch advice', () => {
+    expect(indexSrc).toMatch(
+      /settleScreenAsk\(req\) === 'empty'\) return askTurns\.fail\(req\.id, NO_SCREEN_TEXT_MESSAGE\)/
     )
-    // Immediately-actionable first: a keyed / CLI-connected candidate outranks a merely-allowed one.
-    expect(body).toMatch(/PROVIDERS\[p\]\.kind === 'cli'/)
-    expect(body).toMatch(/getApiKey\(p\)\.length > 0 \|\| operatorFundedProviders\(\)\.includes\(p\)/)
-  })
-
-  it('a policy that leaves no vision route says so, instead of advising an impossible switch', () => {
-    const body = blockAfter(indexSrc, 'const visionSwitchAdvice = (blocked: ProviderId): string =>')
-    expect(body).toMatch(/Your organization's approved providers can't read screenshots/)
+    expect(indexSrc).not.toMatch(/visionSwitchAdvice/)
+    expect(indexSrc).not.toMatch(/can't read screenshots/)
+    expect(indexSrc).not.toMatch(/providerVisionOk/)
   })
 })

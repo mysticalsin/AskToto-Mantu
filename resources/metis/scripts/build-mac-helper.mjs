@@ -9,17 +9,18 @@
 // runs don't pay the swiftc startup. Signing needs no extra step here — electron-builder's
 // hardenedRuntime pass signs every executable found inside the packed .app (same mechanism as the
 // llama-server and ffmpeg sidecars).
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const sourceDir = join(repoRoot, 'native', 'mac-helper')
 const source = join(sourceDir, 'main.swift')
-// main.swift is the entry point; every other top-level .swift file in the directory (ComputerControl.swift) is part of
-// the same module and has to be compiled with it, or swiftc fails with "cannot find '<symbol>' in scope".
+// main.swift is the entry point. Every other top-level .swift file in the directory is part of the same module
+// and has to be compiled with it, or swiftc fails with "cannot find '<symbol>' in scope".
 const sources = [
   source,
   ...readdirSync(sourceDir)
@@ -30,6 +31,20 @@ const sources = [
 const privacyPlist = join(repoRoot, 'native', 'mac-helper', 'Info.plist')
 const outDir = join(repoRoot, 'resources', 'mac-helper')
 const outBinary = join(outDir, 'metis-mac-helper')
+// Content-hash stamp kept OUTSIDE resources/mac-helper/ so no dotfile ships inside extraResources.
+const stampFile = join(repoRoot, 'build', '.mac-helper.sha256')
+
+function computeMacHelperInputHash() {
+  const hash = createHash('sha256')
+  const inputs = [...sources, privacyPlist, fileURLToPath(import.meta.url)].sort()
+  for (const file of inputs) {
+    hash.update(relative(repoRoot, file).replace(/\\/g, '/'))
+    hash.update('\0')
+    hash.update(readFileSync(file))
+    hash.update('\0')
+  }
+  return hash.digest('hex')
+}
 
 // The mac package is universal, so this sidecar has to carry both slices: the helper is spawned by the
 // main process, and an arm64-only helper is simply not executable on an Intel Mac — screen context
@@ -59,19 +74,32 @@ if (!existsSync(source) || !existsSync(privacyPlist)) {
 }
 execFileSync('plutil', ['-lint', privacyPlist], { stdio: 'pipe' })
 
-// The freshness check tests the SLICES as well as the timestamp. Before this script went universal it
-// emitted an arm64-only binary, and that leftover is newer than an unchanged main.swift — so an mtime
-// test alone would skip the rebuild and quietly ship a helper that cannot run on Intel.
+// Content-hash AND mtime freshness check: survives git checkout, detached worktrees, and CI cache restores
+// where source mtimes are newer than the cached binary even though bytes are identical.
 const wanted = TARGETS.map((t) => t.arch)
 const existing = existsSync(outBinary) ? archesOf(outBinary) : []
 const hasAllSlices = wanted.every((a) => existing.includes(a))
-if (
-  hasAllSlices &&
-  statSync(outBinary).mtimeMs >= Math.max(...sources.map((f) => statSync(f).mtimeMs), statSync(privacyPlist).mtimeMs)
-) {
+const inputHash = computeMacHelperInputHash()
+const savedHash = existsSync(stampFile) ? readFileSync(stampFile, 'utf8').trim() : ''
+const mtimeFresh =
+  existsSync(outBinary) &&
+  statSync(outBinary).mtimeMs >=
+    Math.max(
+      ...sources.map((f) => statSync(f).mtimeMs),
+      statSync(privacyPlist).mtimeMs,
+      statSync(fileURLToPath(import.meta.url)).mtimeMs
+    )
+// When a content-hash stamp exists, trust it authoritatively so older-mtime checkouts still invalidate.
+// Only fall back to mtimeFresh when bootstrapping from an older pre-stamp binary.
+const inputsUpToDate = savedHash ? savedHash === inputHash : mtimeFresh
+if (hasAllSlices && inputsUpToDate) {
   try {
     assertMacHelperSpeechUsage(outBinary, wanted)
-    console.log(`[build-mac-helper] universal binary is up to date (${existing.join(', ')}) — skipped`)
+    if (savedHash !== inputHash) {
+      mkdirSync(dirname(stampFile), { recursive: true })
+      writeFileSync(stampFile, `${inputHash}\n`, 'utf8')
+    }
+    console.log(`[build-mac-helper] universal binary is up to date (${existing.join(', ')}, ${inputHash.slice(0, 8)}) — skipped`)
     process.exit(0)
   } catch {
     console.log('[build-mac-helper] existing binary lacks embedded Speech privacy metadata — rebuilding')
@@ -139,4 +167,6 @@ if (missing.length) {
   process.exit(1)
 }
 assertMacHelperSpeechUsage(outBinary, wanted)
+mkdirSync(dirname(stampFile), { recursive: true })
+writeFileSync(stampFile, `${inputHash}\n`, 'utf8')
 console.log(`[build-mac-helper] built ${outBinary} (${built.join(', ')})`)

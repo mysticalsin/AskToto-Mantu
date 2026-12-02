@@ -43,7 +43,7 @@ export function providerTileDisabledReason(opts: {
  *  answer to the same org allowlist. */
 export const API_KEY_PROVIDERS: ProviderId[] = ['anthropic', 'openai', 'nvidia', 'minimax']
 
-/** Where step 5's "Something else (DeepSeek, Qwen, Mistral, and more). Pick it in Settings" link lands.
+/** Where step 5's "Something else (DeepSeek, Mistral, and more). Pick it in Settings" link lands.
  *  It used to be the literal 'anthropic', which walked straight past the data-residency allowlist the
  *  tile grid directly above it filters on — under an allowlist that omits Anthropic the link finished
  *  onboarding on a provider main rejects on every ask. `null` = the org approves no API-key provider at

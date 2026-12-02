@@ -24,13 +24,22 @@ function functionBody(name: string): string {
 }
 
 describe('M2-0036 Restart Métis window tray state wiring', () => {
-  it.each(['setListeningActive', 'setAudioArmed', 'setLegacyListeningActive', 'setCloudSttIpcOwner'])(
+  it.each(['setListeningActive', 'onAudioArmedChanged', 'setCloudSttIpcOwner'])(
     '%s refreshes the tray menu when the capture state changes',
     (name) => {
       const body = functionBody(name)
       expect(body).toContain('rebuildTrayMenu()')
     }
   )
+
+  it('an armed-audio change keeps the setup self-test from changing the capture identity', () => {
+    expect(indexSrc).toContain('new SpeechCaptureGrantRegistry(onAudioArmedChanged)')
+    const body = functionBody('onAudioArmedChanged')
+    expect(body).toContain('if (!audioSelfTest)')
+    expect(body.indexOf('if (!audioSelfTest)')).toBeLessThan(body.indexOf('speechPackCaptureRevision += 1'))
+    expect(body).toContain('queueMicrotask(() => speechPackDesktop?.refresh())')
+    expect(body).toContain('queueMicrotask(() => rebuildTrayMenu())')
+  })
 
   it('the audio arming IPC updates the tray restart state through the setter', () => {
     const start = indexSrc.indexOf('ipcMain.handle(IPC.armAudio')
@@ -47,8 +56,28 @@ describe('M2-0036 Restart Métis window tray state wiring', () => {
     expect(stop).toBeGreaterThan(start)
     expect(push).toBeGreaterThan(stop)
 
-    expect(indexSrc.slice(start, stop)).toContain('setCloudSttIpcOwner(owner)')
-    expect(indexSrc.slice(start, stop)).toContain('setCloudSttIpcOwner(null)')
-    expect(indexSrc.slice(stop, push)).toContain('setCloudSttIpcOwner(null)')
+    expect(indexSrc).toMatch(/createCloudSttIpcLifecycle<CloudSttIpcOwner>\(\{[^}]*setOwner:\s*setCloudSttIpcOwner/)
+    expect(indexSrc.slice(start, stop)).toContain('cloudSttIpc.start(')
+    expect(indexSrc.slice(stop, push)).toContain('cloudSttIpc.stop(')
+    expect(indexSrc.slice(start, push)).not.toMatch(/cloudSttIpcOwner\s*=[^=]/)
+  })
+})
+
+describe('R6: setup self-tests do not pause the speech download', () => {
+  it('the speech pack and model provisioning use the download capture check, not the restart one', () => {
+    expect(indexSrc).toMatch(/captureActive: captureActiveForDownloads,/)
+    expect(indexSrc.match(/captureActive: captureActiveForDownloads,/g)).toHaveLength(2)
+  })
+
+  it('the arm IPC records the self-test purpose and a self-test arm leaves the capture identity alone', () => {
+    const start = indexSrc.indexOf('ipcMain.handle(IPC.armAudio')
+    expect(indexSrc.slice(start, start + 600)).toContain("purpose === 'self-test'")
+    expect(functionBody('onAudioArmedChanged')).toMatch(/if \(!audioSelfTest\) \{\s*speechPackCaptureRevision \+= 1/)
+  })
+
+  it('the onboarding self-tests arm with the self-test purpose', () => {
+    const lib = join(__dirname, '../renderer/src/lib')
+    expect(readFileSync(join(lib, 'loopback-self-test.ts'), 'utf8')).toContain("armAudio(true, 'self-test')")
+    expect(readFileSync(join(lib, 'meeting-audio-test.ts'), 'utf8')).toContain("armAudio(armed, 'self-test')")
   })
 })

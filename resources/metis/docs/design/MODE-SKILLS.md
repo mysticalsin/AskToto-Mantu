@@ -1,15 +1,14 @@
 ---
 project: Métis
 type: locked-mode-skills-contract
-owns: shipped operator skills for the nine builtin conversation modes, plus the shared humanizer and Ask caveman
+owns: shipped operator skills for the five builtin conversation modes, plus the shared humanizer and Ask caveman
 does-not-own: overlay chrome (Bar / Island / Hide), Overlay 58, Brain 69, user-editable mode prompts
-ready-to-merge: no until Devon Mac-shows Interview + Cold Calling + Support answers that use the skill, and Settings cannot edit it
+ready-to-merge: no until a Mac shows Interview and Cold call answers that use the skill, and Settings cannot edit it
 ---
 
 # Locked mode skills
 
-**Status:** Draft — ready-to-merge: no until Devon Mac-shows Interview + Cold Calling + Support
-answers that use the skill (see frontmatter).
+**Status:** Draft. Builtin modes are General, Meeting, Sales, Cold call, and Interview.
 
 the owner's rule: the visible prompt in Settings → Personalize stays user-editable. The thing that actually makes the LLM sharp is a **shipped skill** that runs in the background. Nobody can change that skill unless the owner ships a Métis release of that specific file.
 
@@ -17,26 +16,25 @@ This file is the contract. Implement only what it names.
 
 ## What ships
 
-Nine builtin modes (`CONVERSATION_MODES` in `src/shared/ipc.ts`):
+Five builtin modes (`CONVERSATION_MODES` in `src/shared/ipc.ts`). Custom modes stay. Retired ids fold:
+recruiting into interview, negotiation into sales, presentation into meeting, support into general.
 
 | id | label | Skill job |
 | --- | --- | --- |
-| `interview` | Interview | Candidate copilot. Best answers. STAR / CAR unlabeled. I, not we. First sentence answers the real question. |
-| `recruiting` | Recruiting | Interviewer. Drive the owner's Amaris / Mantu interview sheet through conversation. One open question at a time. |
-| `meeting` | Meeting | Live copilot. Next 15 to 40 seconds, or the one question that unblocks the room. |
-| `sales` | Sales | Live seller. Discovery before talking. One move. Next step. |
-| `negotiation` | Negotiation | Live deal. One move. Never concede for free. |
-| `presentation` | Presentation | Live presenter. Land the point. Recover a blank. |
-| `support` | Support | Human, calm, specific. One empathy clause, then the fix. |
-| `general` | General | Always-on. Sharpest person in the room. Next line or one best question. |
-| `cold-call` | Cold Calling | Live caller. 70 / 30 listen. One discovery question or one spoken line. Not a prep memo. |
+| `general` | General | Always-on. Next line or one question. Support: one empathy line, then the fix. |
+| `meeting` | Meeting | Next useful line, or the question that unblocks the room. Presenting: headline, one proof. |
+| `sales` | Sales | One move, then a next step. Negotiation: never concede for free. |
+| `cold-call` | Cold call | Live caller. One discovery question or one spoken line. Not a prep memo. |
+| `interview` | Interview | Candidate answers, plus the interviewer sheet. One open question at a time. |
 
 Plus two shared skills:
 
 | id | path | Job |
 | --- | --- | --- |
 | `humanizer` | `skills/humanizer/SKILL.md` | Spoken lines a colleague would actually say. Embedded in every mode skill. Also composed after every ask. |
-| `caveman` | `skills/caveman/SKILL.md` | Ask answer register. Default **full**. Off via "stop caveman" / "normal mode". Auto-Clarity drops it for warnings. Not a tenth conversation mode. Not Operator pack push. |
+| `caveman` | `skills/caveman/SKILL.md` | Ask answer register. Not a sixth conversation mode. |
+
+Default **full**. Off via "stop caveman" / "normal mode". Auto-Clarity drops it for warnings. Not Operator pack push.
 
 Files:
 
@@ -51,7 +49,7 @@ Each file starts with a YAML header:
 ```
 ---
 id: interview
-version: 1.1.0
+version: 1.2.0
 locked: true
 ---
 ```
@@ -69,11 +67,14 @@ Cited here only. None of these files are copied into `skills/`.
 - [noamseg/interview-coach-skill](https://github.com/noamseg/interview-coach-skill) and Melodic Software interview-coach. Interviewer inner monologue. Two or three follow-ups. Probe for specifics (number, owner, trade-off).
 - [conorbronsdon/avoid-ai-writing](https://github.com/conorbronsdon/avoid-ai-writing) and [hannsxpeter/humanizer](https://github.com/hannsxpeter/humanizer). Em dashes out. No Certainly / Great question / I hope this helps. No delve, leverage, robust, seamless, game-changer. No "It's not X, it's Y". Contractions. Mix short and long. Spoken register. Never invent first-person experience the transcript does not support.
 
-## Recruiting spine (the owner's interview sheet)
+## Interviewer sheet (inside Interview)
 
-`recruiting` is the interviewer. `interview` is the candidate. Do not mix them.
+The candidate half of `interview` stays the candidate. The interviewer sheet is the section
+`## When you are the interviewer` in that same skill. Do not put sheet cells above that heading.
 
-the owner's Amaris / Mantu interview sheet is the **recruiting** skill's backbone. Drive the sheet through conversation. Track which cells are already filled from the live transcript. The next question is the highest-value **empty** cell. Do not read the form out loud. Never yes / no. After they answer, one precise follow-up, then score silently.
+Drive the sheet through conversation. Track which cells are already filled from the live transcript.
+The next question is the highest-value **empty** cell. Do not read the form out loud. Never yes / no.
+After they answer, one precise follow-up, then score silently.
 
 Sheet cells the skill must cover over a live interview (not in one dump):
 
@@ -99,10 +100,12 @@ Kill-the-process empty cells outrank nice-to-have color: work permit, real avail
 
 ## Mode split (exact)
 
-- `recruiting`: YOU = interviewer. THEM = candidate. Best open-ended question. Short.
-- `interview`: YOU = candidate. THEM = interviewer. Best answer. STAR unlabeled. I, not we. First sentence answers the real question.
+- `interview`, candidate half: YOU = candidate. THEM = interviewer. Best answer. STAR unlabeled. I, not we.
+  First sentence answers the real question.
+- `interview`, interviewer half: YOU = interviewer. THEM = candidate. Best open-ended question. Short.
 - `cold-call`: live caller. 70 / 30 listen. One discovery question or one spoken line. Not a prep memo.
-- `sales` / `negotiation` / `presentation` / `support` / `meeting` / `general`: live copilot. Next 15 to 40 seconds of speech, **or** the one best question. Never a dump.
+- `sales` / `meeting` / `general`: live copilot. Next 15 to 40 seconds of speech, **or** the one best question.
+  Never a dump. Negotiation, presenting, and support are sections of those three skills.
 
 ## Lock
 
@@ -163,7 +166,8 @@ Builtin modes may show a read-only line: the skill is locked to this Métis buil
 
 Write each skill as a world-class operator playbook. Not adjective soup. Concrete moves, what to listen for, what to say, what never to do.
 
-Output format stays compatible with the existing first-person spoken line plus an optional `Backup:` line, unless the mode already differs (recruiting is a short question). Never write `Backup: none`.
+Output format stays compatible with the existing first-person spoken line plus an optional `Backup:` line.
+The interviewer half is a short question. Never write `Backup: none`.
 
 Humanizer (spoken and written the user will say out loud or send):
 

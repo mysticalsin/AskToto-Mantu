@@ -8,7 +8,7 @@
  * offer, and the single-use capability tokens that bridge those → import-jobs, plus the pure filename
  * humanizer import-jobs' own title derivation is based on.
  */
-import { dialog, type BrowserWindow } from 'electron'
+import { app, dialog, type BrowserWindow } from 'electron'
 import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -106,15 +106,52 @@ export function offerAudioPaths(paths: string[]): ImportAudioPickResult {
   return assemblePickResult(files, skipped)
 }
 
+/** The window the picker may sit on: only one the person can actually see and that is big enough to hold a sheet.
+ *  A hidden, minimized or tiny overlay would swallow the dialog, so the picker then opens unparented. */
+export function audioPickerParent(win: BrowserWindow | null): BrowserWindow | null {
+  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return null
+  const { width, height } = win.getBounds()
+  return width >= 400 && height >= 300 ? win : null
+}
+
 /** Open a native multi-file picker filtered to audio extensions. Stats each result so the 500 MB source
- *  cap and the mtime the saved meeting will use as startedAt are both known before any bytes are read. */
-export async function pickAudioFile(win: BrowserWindow | null): Promise<ImportAudioPickResult> {
+ *  cap and the mtime the saved meeting will use as startedAt are both known before any bytes are read.
+ *  The app is brought forward first (an accessory app has no key window), so the dialog always shows.
+ *  The overlay is a click-through, content-protected, always-on-top window, so on a Mac the dialog is a plain
+ *  window (never a sheet on it) and the overlay steps below it while it is open. Windows keeps the owner window. */
+export async function pickAudioFile(
+  win: BrowserWindow | null,
+  platform: NodeJS.Platform = process.platform
+): Promise<ImportAudioPickResult> {
   const opts = audioPickerDialogOptions()
-  // Anchor to `win` when it exists (same LSUIElement-accessory-app reasoning as pickFolder/recapPdf in
-  // index.ts) so the dialog actually surfaces instead of silently hanging with nothing to attach to.
-  const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
-  if (r.canceled || !r.filePaths.length) return { cancelled: true }
-  return offerAudioPaths(r.filePaths)
+  const parent = platform === 'darwin' ? null : audioPickerParent(win)
+  let steppedDown: BrowserWindow | null = null
+  try {
+    if (win && !win.isDestroyed() && win.isAlwaysOnTop()) {
+      win.setAlwaysOnTop(false)
+      steppedDown = win
+    }
+  } catch {
+    /* the dialog still opens */
+  }
+  try {
+    app.focus({ steal: true })
+  } catch {
+    /* focusing is a nicety; the dialog still opens */
+  }
+  try {
+    const r = parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts)
+    if (r.canceled || !r.filePaths.length) return { cancelled: true }
+    return offerAudioPaths(r.filePaths)
+  } catch {
+    return { error: 'Could not open the file window. Try again.' }
+  } finally {
+    try {
+      if (steppedDown && !steppedDown.isDestroyed()) steppedDown.setAlwaysOnTop(true, 'screen-saver')
+    } catch {
+      /* the overlay re-asserts its own level on the next move */
+    }
+  }
 }
 
 /** Consume a single-use pick capability and verify the source did not change after selection. */

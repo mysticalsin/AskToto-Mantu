@@ -3,16 +3,34 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import type { CaptureDegraded as CaptureStateDegraded } from './lib/listen-capture-state'
+import type { CaptureDegraded as CaptureStateDegraded, CaptureHealth } from './lib/listen-capture-state'
 import type { CaptureDegraded } from './lib/listen'
+import {
+  initialListenSession,
+  listenPhaseReducer,
+  projectListenPublicState,
+  projectListenView
+} from './lib/listen-phase-reducer'
 import { sourceIndexOf } from '../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../test-helpers/module-source'
 
 // Normalize CRLF → LF (same rationale as App.capture-permission.test.ts): Windows checkouts would
 // otherwise break any anchor whose newline sits mid-string.
-const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
+const app = readAppSurface()
 const listenPath = join(__dirname, 'lib', 'listen.ts')
 const listen = readFileSync(listenPath, 'utf8').replace(/\r\n/g, '\n')
+const decode = readModuleSource(__dirname, './lib/listen-decode-pump').text.replace(/\r\n/g, '\n')
+const broker = readModuleSource(__dirname, './lib/listen-broker-transport').text.replace(/\r\n/g, '\n')
+const stopController = readModuleSource(__dirname, './lib/listen-stop-controller').text.replace(/\r\n/g, '\n')
 // The recovery note literals moved out of listen.ts into listen-notes.ts (0a89199f); listen.ts imports them.
 const listenNotesModule = readModuleSource(__dirname, './lib/listen-notes')
 const listenNotesPath = listenNotesModule.path
@@ -258,16 +276,115 @@ describe('mic-only capture degradation stays visible', () => {
     expect(listen).toMatch(
       /export type \{ CaptureDegraded, CaptureHealth, CaptureSelectionOutcome \} from '\.\/listen-capture-state'/
     )
-    expect(listen).toMatch(/captureDegraded: CaptureDegraded \| null/)
+    expect(decode).toMatch(/captureDegraded: CaptureDegraded \| null/)
     // Set from the start()-time soft note, with the Screen-Recording cause carried as `permission`.
-    expect(listen).toMatch(/const micCaptured = capturedTracks\.includes\('microphone'\)/)
-    expect(listen).toMatch(/side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/)
-    // Reset on every fresh start and on final teardown — a stale flag must not leak across sessions.
-    expect(listen).toMatch(
-      /error: null,\s+captureDegraded: null,\s+captureHealth: null,\s+noSpeechWarning: false,[\s\S]*?listening: true,\s+capturing: false,\s+paused: false/
+    expect(decode).toMatch(/const micCaptured = capturedTracks\.includes\('microphone'\)/)
+    expect(decode).toMatch(/side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/)
+    // Fresh start clears the previous session in the phase reducer, then projects that clear onto the
+    // view. listening/capturing/paused are no longer a sibling literal of captureDegraded: null.
+    // runListenStart owns the dispatch; useListen still projects the reducer view.
+    expect(broker).toMatch(/type: 'START_REQUEST'/)
+    expect(listen).toMatch(/projectListenView\(/)
+    const them = {
+      side: 'them' as const,
+      note: 'System audio needs Screen Recording permission.',
+      permission: true
+    }
+    const you = { side: 'you' as const, note: 'Microphone unavailable.', permission: true }
+    const health: CaptureHealth = {
+      requestedDevice: false,
+      selectionOutcome: 'unavailable',
+      inputSampleRate: null,
+      inputChannelCount: null,
+      processingSampleRate: 16000,
+      trackState: 'unavailable'
+    }
+    const prior = {
+      ...initialListenSession(),
+      phase: 'drained' as const,
+      error: 'previous session',
+      captureDegraded: them,
+      captureHealth: health,
+      noSpeechWarning: true
+    }
+    const started = listenPhaseReducer(prior, {
+      type: 'START_REQUEST',
+      epoch: 8,
+      startedAt: 10,
+      startToken: Symbol('fresh'),
+      error: null,
+      recognizerStatus: null
+    })
+    expect(started.captureDegraded).toBeNull()
+    expect(started.captureHealth).toBeNull()
+    expect(started.noSpeechWarning).toBe(false)
+    expect(started.error).toBeNull()
+    const gated = listenPhaseReducer(
+      { ...prior, captureDegraded: you },
+      {
+        type: 'START_REQUEST',
+        epoch: 9,
+        startedAt: 11,
+        startToken: Symbol('gate'),
+        error: 'Confirm cloud speech disclosure before starting Listen.',
+        recognizerStatus: null
+      }
     )
-    expect(listen).toMatch(
-      /listening: false,\s+capturing: false,\s+paused: false,\s+loading: false,\s+error,\s+captureDegraded: null,\s+captureHealth: null/
+    expect(gated.captureDegraded).toBeNull()
+    expect(gated.error).toBe('Confirm cloud speech disclosure before starting Listen.')
+    const admitted = listenPhaseReducer(started, { type: 'MAIN_ADMITTED', epoch: 8 })
+    expect(admitted.captureDegraded).toBeNull()
+    expect(projectListenPublicState(admitted)).toMatchObject({
+      listening: true,
+      capturing: false,
+      paused: false
+    })
+    const staleAdmit = listenPhaseReducer(started, { type: 'MAIN_ADMITTED', epoch: 7 })
+    expect(staleAdmit.admitted).toBe(false)
+    expect(projectListenPublicState(staleAdmit).listening).toBe(false)
+    const view = projectListenView(
+      {
+        captureDegraded: them,
+        captureHealth: health,
+        noSpeechWarning: true,
+        error: 'previous session',
+        listening: false,
+        capturing: true,
+        paused: true
+      },
+      admitted
+    )
+    expect(view).toMatchObject({
+      captureDegraded: null,
+      captureHealth: null,
+      noSpeechWarning: false,
+      listening: true,
+      capturing: false,
+      paused: false
+    })
+    const stopping = {
+      ...initialListenSession(),
+      phase: 'stopping' as const,
+      epoch: 8,
+      admitted: true,
+      captureDegraded: them,
+      captureHealth: health,
+      noSpeechWarning: true
+    }
+    expect(listenPhaseReducer(stopping, { type: 'STOP_DRAINED', epoch: 1, error: 'ended' }).captureDegraded).toBe(them)
+    const drained = listenPhaseReducer(stopping, { type: 'STOP_DRAINED', epoch: 8, error: 'ended' })
+    expect(drained.captureDegraded).toBeNull()
+    expect(drained.captureHealth).toBeNull()
+    expect(projectListenPublicState(drained)).toMatchObject({
+      listening: false,
+      capturing: false,
+      paused: false
+    })
+    expect(stopController).toMatch(
+      new RegExp(
+        'listening: false,\\s+capturing: false,\\s+paused: false,\\s+' +
+          'loading: false,\\s+error,\\s+captureDegraded: null,\\s+captureHealth: null'
+      )
     )
   })
 
@@ -279,16 +396,13 @@ describe('mic-only capture degradation stays visible', () => {
   it("the Bar's Heard-live chip flips to an honest amber Mic-only/No-mic state while degraded", () => {
     expect(bar).toMatch(/captureDegraded\?: CaptureDegraded \| null/)
     expect(bar).toMatch(/props\.captureDegraded\.side === 'them' \? 'Mic only' : 'No mic'/)
-    // Degradation retains priority, but the tooltip starts with its note and appends safe mic and
-    // recognizer facts; paused capture intentionally omits every live-status detail.
+    // A plain capture note stays on the hover. Rates, engines, and preflight wording stay off it.
     const heardLiveChip = bar.slice(
       sourceIndexOf(bar, '/* "Heard live" chip'),
       sourceIndexOf(bar, 'className={[', sourceIndexOf(bar, '/* "Heard live" chip'))
     )
-    // Feature 003 FR-009: the same facts in plain words (lib/live-chip-title.ts, which owns the paused rule).
-    expect(heardLiveChip).toMatch(
-      /title=\{liveChipTitle\(\{\s*paused: !!props\.paused,\s*degradedNote: props\.captureDegraded\?\.note,\s*selectionOutcome: props\.captureHealth\?\.selectionOutcome,\s*recognizer: props\.recognizerStatus\s*\}\)\}/
-    )
+    expect(heardLiveChip).toMatch(/title=\{heardLiveChipTitle\(/)
+    expect(heardLiveChip).not.toMatch(/Hz|preflight|Live microphone:|Transcription:|recognizerStatus/)
     expect(bar).toMatch(
       /props\.captureDegraded \|\|\s*props\.noSpeechWarning \|\|\s*props\.captureHealth\?\.selectionOutcome === 'fallback-default'/
     )

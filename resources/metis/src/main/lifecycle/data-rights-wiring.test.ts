@@ -61,7 +61,6 @@ function setup() {
     purgeGraph: () => undefined,
     clearArtifacts: () => undefined,
     clearHistoryCache: () => undefined,
-    clearTaskBrowserProfile: async () => true,
     purgeOperatorQueue: () => undefined,
     clearMainLog: async () => undefined,
     runCredentialCleanup: async () => ({ failed: 0 })

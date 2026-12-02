@@ -33,7 +33,7 @@ export function isProfileRecoveryFileName(name: string): boolean {
 /**
  * Whether a profile-root entry is encrypted under this profile's file key, so a freshly minted key could
  * never open it. A plaintext settings.json is deliberately not one: it proves a profile exists, not that
- * secrets would be orphaned.
+ * secrets would be orphaned. A `plain:` key file shares this name; the mint path skips it after reading the prefix.
  */
 export function isEncryptedProfileFileName(name: string): boolean {
   return name === 'auth-session.bin' || /^key-.+\.bin$/.test(name)

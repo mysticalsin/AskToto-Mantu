@@ -9,8 +9,8 @@
  * a few idle minutes. One read at a time; a second caller waits its turn.
  *
  * Launch contract: the pinned absolute System32 powershell.exe, `-File` with the shipped script and no argument
- * words. The screenshot goes to stdin. Anything missing, slow or malformed reads as "no OCR" (null), which callers
- * already treat as "fall back to the vision caption". No screen text is ever logged.
+ * words. The screenshot goes to stdin. Anything missing, slow or malformed reads as null (no text). One process
+ * serves every frame. No screen text is ever logged.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'

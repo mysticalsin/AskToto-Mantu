@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plug } from 'lucide-react'
 import type { CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
 import { Section } from '../../ui/Section'
@@ -9,9 +9,15 @@ import {
   serverActions,
   researchDisclosure,
   toggleResearchTool,
+  showableServer,
   toServerRow,
   type ChipTone
 } from './custom-mcp-view-model'
+
+const CUSTOM_SERVER_DESC =
+  'Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, ' +
+  'and your organisation can block any server. A tool you tick for Ask receives the question you type; ' +
+  'it is the only thing sent.'
 
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
@@ -27,7 +33,7 @@ const TONE: Record<ChipTone, string> = {
  * This panel lists, adds (https only; stdio is policy-managed), refreshes, enables, disables and removes, and
  * lets the owner opt read tools in to Ask research. Tool descriptions are rendered as plain text nodes only.
  */
-export function CustomMcpSection(): JSX.Element {
+export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): JSX.Element | null {
   const [servers, setServers] = useState<CustomMcpView[]>([])
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -36,24 +42,48 @@ export function CustomMcpSection(): JSX.Element {
   const [auth, setAuth] = useState<'none' | 'bearer'>('none')
   const [secret, setSecret] = useState('')
 
-  const reload = useCallback(async (): Promise<void> => {
-    const r = await window.toto.customMcp.list()
-    if (r.ok) setServers(r.servers)
-    else setMessage(describeError(r))
+  const loadAttempt = useRef(0)
+  const running = useRef(false)
+  const reload = useCallback(async (keepMessage = false): Promise<void> => {
+    const id = ++loadAttempt.current
+    try {
+      const r = await window.toto.customMcp.list()
+      if (loadAttempt.current !== id) return
+      if (r?.ok === true && Array.isArray(r.servers) && r.servers.every(showableServer)) {
+        setServers(r.servers)
+        return
+      }
+      if (keepMessage) return
+      // A missing or unusable list uses one fixed sentence. A refusal keeps its own copy.
+      setMessage(r && r.ok === false ? describeError(r) : 'Could not load custom servers. Try again.')
+    } catch {
+      if (loadAttempt.current !== id || keepMessage) return
+      setMessage('Could not load custom servers. Try again.')
+    }
   }, [])
   useEffect(() => {
     void reload()
   }, [reload])
 
   const run = async (op: () => Promise<CustomMcpResponse>): Promise<boolean> => {
+    if (running.current) return false
+    running.current = true
     setBusy(true)
     setMessage(null)
     try {
       const r = await op()
-      if (!r.ok) setMessage(describeError(r))
+      if (!r || r.ok !== true) {
+        setMessage(r && r.ok === false ? describeError(r) : 'Could not update custom servers. Try again.')
+        await reload(true)
+        return false
+      }
       await reload()
-      return r.ok
+      return true
+    } catch {
+      setMessage('Could not update custom servers. Try again.')
+      return false
     } finally {
+      running.current = false
       setBusy(false)
     }
   }
@@ -64,23 +94,23 @@ export function CustomMcpSection(): JSX.Element {
       setMessage(built.message)
       return
     }
-    const ok = await run(() => window.toto.customMcp.draft(built.payload))
-    // The secret lives only in this field until the draft call returns; clear it either way.
-    setSecret('')
-    if (ok) {
-      setLabel('')
-      setUrl('')
+    try {
+      const ok = await run(() => window.toto.customMcp.draft(built.payload))
+      if (ok) {
+        setLabel('')
+        setUrl('')
+      }
+    } finally {
+      // The secret lives only in this field until the draft call returns; clear it even when the call throws.
+      setSecret('')
     }
   }
 
-  return (
-    <Section
-      title="Custom MCP servers"
-      desc="Read-only research sources you add yourself. Nothing is used until you review its tools and turn it on, and your organisation can block any server. A tool you tick for Ask receives the question you type; it is the only thing sent."
-      icon={Plug}
-    >
+  if (embedded && servers.length === 0 && !message) return null
+  const body = (
+    <>
       <div className="flex flex-col gap-2">
-        {servers.length === 0 && (
+        {servers.length === 0 && !message && (
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No custom servers yet.</p>
         )}
         {servers.map((v) => {
@@ -190,6 +220,7 @@ export function CustomMcpSection(): JSX.Element {
           )
         })}
 
+        {embedded ? null : (
         <div className="flex flex-col gap-2 rounded-[10px] border border-dashed border-[var(--cl-border)] p-3">
           <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add an https server</span>
           <input
@@ -232,12 +263,24 @@ export function CustomMcpSection(): JSX.Element {
             </button>
           </div>
         </div>
+        )}
         {message && (
-          <p role="status" className="text-[11px] text-amber-300">
+          <p role="alert" className="text-[11px] text-amber-300">
             {message}
           </p>
         )}
       </div>
+    </>
+  )
+  if (embedded) return body
+  return (
+    <Section
+      title="Custom MCP servers"
+      desc={CUSTOM_SERVER_DESC}
+      notice="privacy"
+      icon={Plug}
+    >
+      {body}
     </Section>
   )
 }

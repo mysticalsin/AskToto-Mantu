@@ -21,7 +21,7 @@ export function permissionAskTargets(kind?: unknown): { microphone: boolean; scr
 /** M2-0429: the Screen Recording diagnosis and this build's identity, supplied by main once it has built
  *  them (capture-permissions/screen-permission.ts). Registered rather than imported so every existing
  *  getPlatformPermissions() caller reports the diagnosis with no change of its own. */
-type ScreenDiagnosisProvider = () => Pick<PlatformPermissions, 'screenDiagnosis' | 'identity'>
+type ScreenDiagnosisProvider = () => Pick<PlatformPermissions, 'screenDiagnosis' | 'identity' | 'appBundlePath'>
 let screenDiagnosisProvider: ScreenDiagnosisProvider | null = null
 
 export function setScreenDiagnosisProvider(provider: ScreenDiagnosisProvider | null): void {
@@ -79,9 +79,14 @@ export async function probeScreenCapture(): Promise<boolean> {
   }
 }
 
+/** Set by macStatus: the last microphone read was 'restricted' (a profile or parental control, which no prompt or
+ *  pane can lift). Kept from the same read so reporting it costs no second call. */
+let lastMicRestricted = false
+
 function macStatus(accessType: 'microphone' | 'camera' | 'screen'): PermissionStatus {
   if (systemPreferences.getMediaAccessStatus) {
     const s = systemPreferences.getMediaAccessStatus(accessType)
+    if (accessType === 'microphone') lastMicRestricted = s === 'restricted'
     if (s === 'granted') return 'granted'
     // 'restricted' is a profile or parental control the person cannot lift from here: it reads as blocked, never
     // as a prompt that would do nothing (D1-5).
@@ -124,6 +129,15 @@ export function getNativeSpeechPermissions(): Pick<PlatformPermissions, 'microph
   return { microphone: 'not-required', screenRecording: 'not-required' }
 }
 
+/** Read-only Accessibility trust: the prompt flag is never passed, so this can never raise a system prompt. */
+function macAccessibilityStatus(): PermissionStatus {
+  try {
+    return systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'denied'
+  } catch {
+    return 'unknown'
+  }
+}
+
 export function getPlatformPermissions(): PlatformPermissions {
   const base = basePlatformPermissions()
   return screenDiagnosisProvider ? { ...base, ...screenDiagnosisProvider() } : base
@@ -134,14 +148,19 @@ function basePlatformPermissions(): PlatformPermissions {
     // The TCC status is authoritative on macOS. Fall back to probe evidence only when TCC is
     // non-committal ('not-determined' → 'unknown'), so a successful capture still reads as ready.
     const screen = macStatus('screen')
+    const microphone = macStatus('microphone')
     return {
-      microphone: macStatus('microphone'),
-      screenRecording: screen === 'unknown' ? (screenProbeResult ?? 'unknown') : screen
+      microphone,
+      ...(lastMicRestricted ? { microphoneRestricted: true } : {}),
+      screenRecording: screen === 'unknown' ? (screenProbeResult ?? 'unknown') : screen,
+      accessibility: macAccessibilityStatus()
     }
   }
   if (process.platform === 'win32') {
+    const microphone = windowsMicStatus()
     return {
-      microphone: windowsMicStatus(),
+      microphone,
+      ...(lastMicRestricted ? { microphoneRestricted: true } : {}),
       screenRecording: windowsScreenStatus()
     }
   }

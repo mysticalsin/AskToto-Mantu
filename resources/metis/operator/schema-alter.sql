@@ -575,3 +575,15 @@ CREATE INDEX IF NOT EXISTS meeting_audit_key ON meeting_audit (meeting_key, at);
 CREATE INDEX IF NOT EXISTS meeting_audit_at ON meeting_audit (at);
 
 CREATE INDEX IF NOT EXISTS meeting_deliveries_pkg ON meeting_deliveries (package_id);
+
+CREATE TABLE IF NOT EXISTS feedback_reports (
+  id TEXT PRIMARY KEY, device_id TEXT NOT NULL, license_jti TEXT, received_at INTEGER NOT NULL,
+  kind TEXT NOT NULL, text TEXT NOT NULL, app_version TEXT NOT NULL, platform TEXT NOT NULL,
+  arch TEXT NOT NULL, os_version TEXT NOT NULL, crash_json TEXT,
+  status TEXT NOT NULL DEFAULT 'new',            -- new | validated | rejected | ticketed
+  severity INTEGER, owner_title TEXT, owner_note TEXT, decided_at INTEGER,
+  ticket_id INTEGER, ticket_url TEXT, ticket_error TEXT, purge_after INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS feedback_reports_status ON feedback_reports(status, received_at);
+CREATE TABLE IF NOT EXISTS feedback_blobs (
+  report_id TEXT NOT NULL, kind TEXT NOT NULL,   -- diagnostics | screenshot
+  body TEXT NOT NULL, bytes INTEGER NOT NULL, purge_after INTEGER NOT NULL, PRIMARY KEY (report_id, kind));

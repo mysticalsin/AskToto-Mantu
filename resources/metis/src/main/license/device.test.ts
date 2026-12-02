@@ -35,6 +35,14 @@ describe('readHardwareIdentity(win32) — every PowerShell query is the pinned S
       expect(call[0]).toBe(WINDOWS_POWERSHELL)
     }
   })
+
+  it('hides the Windows console window on every hardware identity PowerShell call', () => {
+    readHardwareIdentity('win32')
+    expect(h.fake).toHaveBeenCalledTimes(3)
+    for (const call of h.fake.mock.calls) {
+      expect(call[2]).toEqual(expect.objectContaining({ windowsHide: true }))
+    }
+  })
 })
 
 describe('device identity', () => {
@@ -43,9 +51,7 @@ describe('device identity', () => {
     const b = hashDeviceId('C02X1234KQ8L', 'darwin')
     expect(a).toBe(b)
     expect(a).toMatch(/^[0-9a-f]{64}$/)
-    expect(a).toBe(
-      createHash('sha256').update(`${DEVICE_HASH_PREFIX}\0C02X1234KQ8L\0darwin`, 'utf8').digest('hex')
-    )
+    expect(a).toBe(createHash('sha256').update(`${DEVICE_HASH_PREFIX}\0C02X1234KQ8L\0darwin`, 'utf8').digest('hex'))
   })
 
   it('hashed device id changes when the serial or platform changes', () => {

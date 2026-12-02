@@ -13,13 +13,7 @@ import { describe, it, expect } from 'vitest'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../ui/PanelLoading'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import {
-  pickReadyProvider,
-  detectHint,
-  licenseErrorMessage,
-  SETTINGS_CONTENT_SCROLL_CLASS,
-  settingsScrollClipsOverflowX
-} from './Settings'
+import { pickReadyProvider, detectHint, SETTINGS_CONTENT_SCROLL_CLASS, settingsScrollClipsOverflowX } from './Settings'
 import { licenseErrorMessage as onboardingLicenseErrorMessage } from './OnboardingExperience'
 import { licenseErrorMessage as gateLicenseErrorMessage } from './LicenseGate'
 
@@ -59,13 +53,13 @@ const source = sourceFiles
 
 describe('legacy licence activation errors', () => {
   it('explains a non-persistent device setup without blaming the network', () => {
-    const message = licenseErrorMessage('device_identity_unavailable')
+    const message = gateLicenseErrorMessage('device_identity_unavailable')
     expect(message).toMatch(/data folder.*writable/i)
     expect(message).not.toMatch(/server|network|machine id|license key/i)
   })
 
-  it('explains insecure server addresses and local device setup on every activation surface', () => {
-    for (const copy of [licenseErrorMessage, onboardingLicenseErrorMessage, gateLicenseErrorMessage]) {
+  it('explains insecure server addresses and local device setup on the surfaces that stay', () => {
+    for (const copy of [onboardingLicenseErrorMessage, gateLicenseErrorMessage]) {
       expect(copy('insecure_url')).toMatch(/HTTPS.*localhost.*HTTP/i)
       expect(copy('device_identity_unavailable')).toMatch(/data folder.*writable/i)
     }
@@ -81,24 +75,12 @@ function blockAfter(startAnchor: string, endMarker: string): string {
   return source.slice(start, end)
 }
 
-describe('connectCli() branches on accessDenied instead of misdirecting into a generic "no session" message (finding 3)', () => {
-  // The failure messages moved to dust-setup-calls.ts (dustImportFailureState), unchanged.
-  const block = blockAfter('export function dustImportFailureState', '\n// FILE: ')
+describe('Dust sign-in does not import a CLI session', () => {
+  const block = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
 
-  it('checks r.accessDenied before falling through to the generic no-session message', () => {
-    const deniedIdx = block.indexOf('r.accessDenied')
-    const genericIdx = block.indexOf('No Dust CLI session found')
-    expect(deniedIdx).toBeGreaterThan(-1)
-    expect(genericIdx).toBeGreaterThan(-1)
-    expect(deniedIdx).toBeLessThan(genericIdx)
-  })
-
-  it('the accessDenied branch returns before reaching the generic no-session message', () => {
-    const deniedIdx = block.indexOf('if (r.accessDenied)')
-    const nextReturn = block.indexOf('return', deniedIdx)
-    const genericIdx = block.indexOf('No Dust CLI session found', deniedIdx)
-    expect(nextReturn).toBeGreaterThan(-1)
-    expect(nextReturn).toBeLessThan(genericIdx)
+  it('calls dustLoginBegin and does not install or import a CLI', () => {
+    expect(block).toMatch(/window\.toto\.dustLoginBegin\(\)/)
+    expect(block).not.toMatch(/dustInstallCli|dustImportCli|dustProbeSession/)
   })
 })
 
@@ -114,8 +96,8 @@ describe('disconnectDust() clears dustTokenMintedAt (finding 4)', () => {
   })
 })
 
-describe('the Custom provider tile can actually be selected (finding 5)', () => {
-  const block = blockAfter('{shown.map((id) => (', '))}\n          </div>')
+describe('the Custom provider can actually be selected (finding 5)', () => {
+  const block = blockAfter('const activateSaved = (id: ProviderId)', '\n  return (')
 
   it(
     "seeds a valid https:// customBaseUrl alongside provider:'custom' so SettingsSchema's refine " +
@@ -139,42 +121,85 @@ describe('About footer version', () => {
   })
 })
 
+function aboutTabSource(): string {
+  const start = source.indexOf('// FILE: features/settings/AboutTab.tsx\n')
+  if (start < 0) throw new Error('AboutTab.tsx missing from the settings contract source')
+  const end = source.indexOf('\n// FILE: ', start + 1)
+  return source.slice(start, end < 0 ? source.length : end)
+}
+
 describe('About footer Support / Send feedback address', () => {
   it('reads the mailbox from a build-time constant', () => {
-    expect(source).toMatch(/declare const __METIS_FEEDBACK_EMAIL__:\s*string/)
-    expect(source).toMatch(/typeof __METIS_FEEDBACK_EMAIL__ === 'string'/)
-    expect(source).toMatch(/__METIS_FEEDBACK_EMAIL__\.trim\(\) : ''/)
+    const about = aboutTabSource()
+    expect(about).toMatch(/declare const __METIS_FEEDBACK_EMAIL__:\s*string/)
+    expect(about).toMatch(/typeof __METIS_FEEDBACK_EMAIL__ === 'string'/)
+    expect(about).toMatch(/typeof raw === 'string' \? raw\.trim\(\) : ''/)
+    expect(about).toMatch(/feedbackAddress\(\s*typeof __METIS_FEEDBACK_EMAIL__/)
   })
 
-  it('hides both feedback links when the build-time constant is unset', () => {
-    const block = blockAfter('METIS_FEEDBACK_EMAIL ? (', ') : null')
-    expect(block).toContain('Support')
-    expect(block).toContain('Send feedback')
+  it('shows one status when the build-time address is empty', () => {
+    const about = aboutTabSource()
+    expect(about).toContain('No feedback address in this build.')
+    expect(about).toMatch(/role="status"/)
+    expect(about).not.toMatch(/\) : null/)
+    expect(about).not.toMatch(/<form/)
   })
 
-  it('preserves the feedback subject on the configured mailto link', () => {
-    expect(source).toMatch(/href=\{`mailto:\$\{METIS_FEEDBACK_EMAIL\}`\}/)
-    expect(source).toMatch(/href=\{`mailto:\$\{METIS_FEEDBACK_EMAIL\}\?subject=M%C3%A9tis%20feedback`\}/)
+  it('gives Privacy, Data handling, Support, and the report row a focus ring', () => {
+    const about = aboutTabSource()
+    const linkClass = about.match(/const FOOTER_LINK_CLASS =\s*'([^']*)'/)
+    expect(linkClass?.[1]).toContain('focus-ring')
+    expect(linkClass?.[1]).toContain('no-drag')
+    for (const label of ['Privacy', 'Data handling', 'Support']) {
+      const at = about.lastIndexOf(label)
+      expect(at).toBeGreaterThan(-1)
+      const tag = about.slice(about.lastIndexOf('<a', at), at)
+      expect(tag).toContain('FOOTER_LINK_CLASS')
+    }
+    expect(about).not.toContain('Send feedback')
+    const row = about.lastIndexOf('Report a problem or suggest a feature')
+    expect(row).toBeGreaterThan(-1)
+    const button = about.slice(about.lastIndexOf('<button', row), row)
+    expect(button).toContain('focus-ring')
+    expect(button).toContain('no-drag')
+  })
+
+  it('keeps Support as the only mailto and does not offer a feedback mailto', () => {
+    const about = aboutTabSource()
+    expect(about).toMatch(/href=\{`mailto:\$\{email\}`\}/)
+    expect(about).not.toMatch(/subject=M%C3%A9tis%20feedback/)
+    expect(about).toMatch(/address=\{METIS_FEEDBACK_EMAIL\}/)
   })
 
   it('contains no literal mailbox in the footer', () => {
     expect(source).not.toMatch(/mailto:[^`$"]/)
+    expect(aboutTabSource()).not.toMatch(/mailto:[^`$"{]/)
   })
 })
 
-describe('MQA-060 — the Test button is not offered in the state where it can only fail', () => {
-  const block = blockAfter('onClick={onTest}', '</button>')
+describe('one API key field verifies a paste before storing it', () => {
+  const verify = (): string => blockAfter('const verifyAndSave = async', '\n  const onKeyChange')
+  const save = (): string => blockAfter('const onSave = async', '\n  const recover')
 
-  it('is disabled on an empty input, because the stored key is never sent back to the renderer', () => {
-    // Without this the button is enabled whenever a key is SAVED (the field is always empty on open —
-    // it is cleared on mount, on provider change and after every save), so the only thing it can
-    // produce there is onTest's "Paste a key above to test it." error.
-    expect(block).toMatch(/disabled=\{[^}]*!key\.trim\(\)/)
+  it('checks the pasted key before saveKey, and does not save a rejection', () => {
+    const block = verify()
+    expect(block.indexOf('await testKey(provider, secret)')).toBeGreaterThan(-1)
+    const tested = block.indexOf('await testKey(provider, secret)')
+    const stored = block.indexOf('await saveKey(provider, secret)')
+    expect(tested).toBeLessThan(stored)
+    expect(block).toMatch(/if \(!res\.ok\)/)
   })
 
-  it('explains in the tooltip why a saved key cannot be re-tested', () => {
-    expect(block).toMatch(/title=/)
-    expect(block).toMatch(/saved key is never shown here/)
+  it('keeps the field on the draft, never a saved secret', () => {
+    const field = blockAfter('aria-label="Paste any API key"', 'onPaste=')
+    expect(field).toMatch(/value=\{draft\}/)
+    expect(field).not.toMatch(/hasKeys/)
+  })
+
+  it('an empty field does not save', () => {
+    const block = save()
+    expect(block).toMatch(/Paste a key above to save it/)
+    expect(block).not.toMatch(/saveKey/)
   })
 })
 
@@ -252,20 +277,19 @@ describe('MQA-095 — provider auto-selection respects the org allowlist', () =>
 })
 
 // MQA-062 — the CLI cards used to render straight off the persisted `cliConnected` flag with no live
-// check, so a `claude logout` in a terminal left them reading Connected/Active indefinitely. Dust already
-// states the rule for this credential class (lib/dust-live-check.ts: "Persisted state can lie … opening
-// Settings must verify the real session instead of taking 'already connected' for granted") and
-// implements it for itself; this is the same check for the two CLI providers.
+// check, so a `claude logout` in a terminal left them reading Connected/Active indefinitely. Opening
+// Settings verifies the real session instead of trusting "already connected".
 describe('MQA-062 — CLI Integration verifies the real session when the panel opens', () => {
-  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const [claudeState')
+  const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const disconnectCli')
 
   it('probes through main, not by spawning a billed testCli from the renderer', () => {
     expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
     expect(block()).not.toMatch(/cliTest/)
   })
 
-  it('only fires when something claims to be connected', () => {
-    expect(block()).toMatch(/if \(!cliConnected\['claude-cli'\] && !cliConnected\['codex-cli'\]\) return/)
+  it('fires on open even with nothing connected: main connects a CLI that signed in since the last start', () => {
+    expect(block()).not.toMatch(/if \(!cliConnected\['claude-cli'\]/)
+    expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
   })
 
   it('runs once per mount — the ref is set before the await, not after', () => {
@@ -278,25 +302,9 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
   })
 })
 
-describe('CLI Connect treats a weekly cap as signed-in, not disconnected', () => {
-  it('the Connect handler keeps weekly-limit on the done path', () => {
-    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
-    expect(body).toMatch(/r\.session === 'weekly-limit'/)
-    expect(body).toMatch(/phase: 'done'/)
-  })
-
-  it('installs in-flow when the session probe says missing, then proves again', () => {
-    const body = blockAfter('const connect = async (id: CliId)', 'const cancel =')
-    expect(body).toMatch(/r\.session === 'missing'/)
-    expect(body).toMatch(/cliInstall/)
-    expect(body).toMatch(/r\.session === 'signed-out'/)
-    expect(body).toMatch(/cliLogin/)
-  })
-})
-
 describe('CLI Integration copy — managed install, not npm i -g', () => {
   it('does not advertise npm i -g as the happy path', () => {
-    const block = blockAfter('title="CLI Integration"', 'icon={Link2}')
+    const block = blockAfter('title="AI from your CLI"', 'icon={Link2}')
     expect(block).not.toMatch(/npm i -g/)
     // The install requirement is a chip on the card now; the managed-install behaviour lives in the setup flow.
     expect(block).toMatch(/chip="Local install"/)
@@ -306,32 +314,17 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
   })
 })
 
-describe('Set up automatically shows an honest status chip', () => {
-  // The install/connect flows moved to features/settings/cli-card-flow.ts (createCliCardFlow), same steps.
-  const flow = (): string => blockAfter('export function createCliCardFlow', '\n// FILE: ')
-  const cli = (): string =>
-    blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx') + flow()
-  const install = (): string => blockAfter('const runInstall = async (id: CliId)', 'const connect = async')
+describe('Connect your AI: Settings hosts the one shared card', () => {
+  const cli = (): string => blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')
 
-  it('keeps Set up automatically and walks install → login → Connected', () => {
+  it('keeps the real-session check and the disconnect, and drops the duplicate CLI notice', () => {
     const body = cli()
-    expect(body).toMatch(/Set up automatically/)
-    expect(body).toMatch(/data-cli-setup-chip/)
-    expect(body).toMatch(/Waiting for login/)
-    expect(body).toMatch(/canShowConnected/)
-    expect(body).toMatch(/nextCliSetupStep/)
-    expect(install()).toMatch(/api\.cliInstall\(id/)
-    expect(install()).toMatch(/api\.cliTest\(id\)/)
-    expect(install()).toMatch(/api\.cliLogin\(id\)/)
+    expect(body).toMatch(/<AiConnectCard/)
+    expect(body).toMatch(/cliVerifySessions\(\)/)
     expect(body).toMatch(/lastClickedCli/)
-    expect(body).toMatch(/CLI Integration/)
-  })
-
-  it('a click without a working binary cannot show Connected', () => {
-    const body = install()
-    expect(body).toMatch(/if \(!binaryPresent\)/)
-    expect(body).toMatch(/canShowConnected\(\{ binaryPresent, testOk \}\)/)
-    expect(body).not.toMatch(/phase: 'done'[\s\S]{0,80}binaryPresent: false/)
+    expect(body).toMatch(/AI from your CLI/)
+    expect(body).not.toMatch(/title="CLI Integration"/)
+    expect(body).not.toMatch(/AskSourceNote|This uses your local CLI login|noticeDismissed/)
   })
 })
 
@@ -340,7 +333,8 @@ describe('Set up automatically shows an honest status chip', () => {
 // with its own download-page fallback ("Always reachable so the user is never stranded") hidden, because
 // that link renders only in phase 'blocked' or 'idle'.
 describe('MQA-164 — a failed update download leaves the Settings row with a way out', () => {
-  const block = (): string => blockAfter('function UpdatesSection(', '\n// FILE: features/settings/TapControlCard.tsx')
+  const block = (): string =>
+    blockAfter('function UpdatesSection(', '\n// FILE: features/settings/UserMemorySection.tsx')
 
   it('tells the user only tested releases are offered, without release-channel jargon (P4)', () => {
     expect(block()).toMatch(/Métis only offers tested releases/)
@@ -369,79 +363,46 @@ describe('MQA-164 — a failed update download leaves the Settings row with a wa
   })
 })
 
-describe('Set up Dust installs the managed CLI, then signs in', () => {
-  it('beginDustSignIn starts the CLI install in the background, then signs in without waiting on it (feature 003 FR-004)', () => {
-    // The sign-in start lives in dust-setup-calls.ts (beginDustSignIn); startDustOAuth awaits it.
+describe('Set up Dust signs in through the browser', () => {
+  it('beginDustSignIn signs in without installing a CLI', () => {
     const body = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
-    expect(body).toMatch(/void window\.toto\.dustInstallCli\(\)\.catch\(/)
     expect(body).toMatch(/window\.toto\.dustLoginBegin\(\)/)
-    expect(body.indexOf('dustInstallCli()')).toBeLessThan(body.indexOf('dustLoginBegin()'))
-    expect(body).not.toMatch(/await window\.toto\.dustInstallCli/)
+    expect(body).not.toMatch(/dustInstallCli/)
   })
 
-  it('the Set up Dust button copy is install, not reconnect / No CLI', () => {
+  it('the Set up Dust button copy is browser sign-in, not a CLI install', () => {
     const block = blockAfter("title={active ? 'Dust CLI · Your agents (active)'", '\n// FILE: ')
     const copy = block.replace(/^\s*\/\/.*$/gm, '')
-    expect(copy).toMatch(/Installing Dust CLI/)
-    expect(copy).toMatch(/Installs the Dust CLI, then opens your browser/)
+    expect(copy).toMatch(/Starting sign-in/)
+    expect(copy).toMatch(/Opens your browser to sign in/)
+    expect(copy).not.toMatch(/Installing Dust CLI/)
+    expect(copy).not.toMatch(/Installs the Dust CLI/)
     expect(copy).not.toMatch(/No CLI/)
     expect(copy.toLowerCase()).not.toMatch(/reconnect dust in settings/)
   })
 })
 
-describe('BRAIN-CONNECTORS — one-click ClickUp and Plane, Polo form stays', () => {
-  const product = blockAfter('function ProductConnectCard(', '\nexport function ClickupCard(')
+describe('BRAIN-CONNECTORS — one Connections section, Polo form stays', () => {
   const polo = blockAfter('function McpConnectionCard(', '\nexport const primaryBtnStyle')
-  const intelligence = blockAfter('function IntelligenceTab(', '\nexport function GraphSection(')
-  const productCopy = product.replace(/^\s*\/\/.*$/gm, '')
+  const section = readFileSync(join(__dirname, '../features/settings/BrainConnectionsSection.tsx'), 'utf8')
 
-  it('ClickUp and Plane default cards have no MCP URL field', () => {
-    const clickup = blockAfter('function ClickupCard(', '\nexport function PlaneCard(')
-    const plane = blockAfter('function PlaneCard(', '\nexport const OPERATOR_ENTITLEMENT_LABELS')
-    expect(productCopy).not.toMatch(/MCP endpoint URL/)
-    expect(clickup).toMatch(/<ClickUpMark/)
-    expect(plane).toMatch(/<PlaneMark/)
-    expect(intelligence).toMatch(/<ClickupCard /)
-    expect(intelligence).toMatch(/<PlaneCard /)
-  })
-
-  it('ClickUp Connect is the default CTA — no endpoint or key input until Advanced opens', () => {
-    expect(product).toMatch(/\{connecting \? waitingLabel : 'Connect'\}/)
-    expect(product).toMatch(/advanced \? \(/)
-    expect(product).toMatch(/API key/)
-    const keyInput = product.indexOf('type="password"')
-    const advancedGate = product.indexOf('{advanced ? (')
-    expect(keyInput).toBeGreaterThan(advancedGate)
-  })
-
-  it('Polo Pre-Sales still has the existing URL + key + Test + Save form', () => {
+  it('Polo Pre-Sales still has the URL, key, Test and Save form', () => {
     expect(polo).toMatch(/MCP endpoint URL/)
     expect(polo).toMatch(/API key/)
     expect(polo).toMatch(/Test connection/)
     expect(polo).toMatch(/Save/)
-    expect(intelligence).toMatch(/kind="bidstack"/)
-    expect(intelligence).toMatch(/defaultLabel="Polo Pre-Sales"/)
-    expect(intelligence).not.toMatch(/kind="plane"/)
+    expect(section).toMatch(/kind="bidstack"/)
+    expect(section).toMatch(/defaultLabel="Polo Pre-Sales"/)
+    expect(section).toMatch(/data-connection-row="odoo"/)
+    expect(section).toMatch(/data-connection-row="hubspot"/)
+    expect(section).toMatch(/data-connection-row="spotlight-ref"/)
+    expect(section).toMatch(/data-connection-row="custom"/)
+    expect(section).not.toMatch(/kind="plane"|kind="clickup"|<PlaneCard|<ClickupCard/)
   })
 
-  it('never auto-sends: product-connect cards have no useEffect that connects or pushes', () => {
-    expect(product).not.toMatch(/useEffect/)
-    expect(product).not.toMatch(/mcpPush/)
-    expect(product).toMatch(/onClick=\{\(\) => void runConnect\(\)\}/)
-  })
-
-  it('ClickUp connected line names the destination list when known', () => {
-    expect(product).toMatch(/Tasks go to \$\{conn\.clickupListName\}/)
-    expect(product).toMatch(/clickupListName: r\.clickupListName/)
-  })
-
-  it('official marks are the vendored simple-icons paths, not Lucide stand-ins', () => {
-    const clickup = readFileSync(join(__dirname, 'brand/ClickUpMark.tsx'), 'utf8')
-    const plane = readFileSync(join(__dirname, 'brand/PlaneMark.tsx'), 'utf8')
-    expect(clickup).toMatch(/#7B68EE/)
-    expect(clickup).toMatch(/M2 18\.439l3\.69-2\.828/)
-    expect(plane).toMatch(/currentColor/)
-    expect(plane).toMatch(/M0 5\.358a\.854/)
+  it('does not start a local program from the card', () => {
+    expect(section).not.toMatch(/spawn\(|exec\(|execFile\(/)
+    expect(section).toMatch(/commandConfirmed/)
   })
 })
 
@@ -451,11 +412,11 @@ describe('Dust instant validate proves a live connection', () => {
   const setup = (): string => blockAfter('function DustSetup(', '\n// FILE: ')
   const copy = (): string => setup().replace(/^\s*\/\/.*$/gm, '')
 
-  it('CLI import does not paint ok:true / Loading agents before the live prove', () => {
-    const connect = blockAfter('const connectCli = async ()', '\n  const oauthIdle')
-    expect(connect).not.toMatch(/ok:\s*true[\s\S]{0,80}Loading agents/)
-    expect(connect).toMatch(/proveAfterConnect/)
-    expect(connect).toMatch(/Checking Dust connection/)
+  it('sign-in does not import a CLI session, and a finished sign-in still proves the connection', () => {
+    const body = setup()
+    expect(body).not.toMatch(/dustImportCli|Import that session|dustInstallCli/)
+    expect(body).toMatch(/proveAfterConnect/)
+    expect(body).toMatch(/Checking Dust connection/)
   })
 
   it('OAuth workspace pick awaits the live prove and fails the oauth phase on error', () => {
@@ -490,11 +451,10 @@ describe('Dust instant validate proves a live connection', () => {
     expect(setup()).toMatch(/Checking Dust connection/)
   })
 
-  it('Reconnect starts the CLI install, but a failed install never blocks sign-in (feature 003 FR-004), never Connected', () => {
+  it('Reconnect signs in without installing a CLI, and the start path never reads Connected', () => {
     const start = blockAfter('export async function beginDustSignIn', '\n/** What a list answer means')
-    expect(start).toMatch(/dustInstallCli/)
-    expect(start.indexOf('dustInstallCli')).toBeLessThan(start.indexOf('dustLoginBegin'))
-    expect(start).not.toMatch(/if \(!installed\.ok\)/)
+    expect(start).toMatch(/dustLoginBegin/)
+    expect(start).not.toMatch(/dustInstallCli/)
     expect(start).toMatch(/phase: 'error'/)
     expect(start).not.toMatch(/Connected/)
   })
@@ -506,31 +466,31 @@ describe('Dust instant validate proves a live connection', () => {
   })
 })
 
-describe('Settings placement-aware overlay controls', () => {
-  it('places position first and resolves Bar rest from the normalized placement', () => {
+describe('Settings overlay controls', () => {
+  it('offers no position picker (the right edge is the Coach) and resolves Bar rest from the migrated placement', () => {
     expect(source).toMatch(/overlayShowsBarRestPicker/)
     expect(source).toMatch(
       /resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout/
     )
-    expect(source).toMatch(/persistOverlayPlacement\(id, settings\.overlayLayout, patch\)/)
+    expect(source).not.toMatch(/OverlayPlacementPicker|persistOverlayPlacement/)
     expect(source).toMatch(/OverlayOrbPicker/)
     expect(source).toMatch(/overlayOrbStyle: id/)
     expect(source).not.toMatch(/Applies when Overlay chrome is Bar/)
     const appearance = source.slice(source.indexOf('title="Appearance"'), source.indexOf('title="Language"'))
-    expect(appearance.indexOf('<OverlayPlacementPicker')).toBeLessThan(appearance.indexOf('<OverlayChromePicker'))
     expect(appearance).toMatch(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const barRestStart = appearance.search(/overlayShowsBarRestPicker\(\s*resolveOverlayPresentation/)
     const orbStart = appearance.indexOf('<OverlayOrbPicker', barRestStart)
     const gated = appearance.slice(barRestStart, appearance.indexOf(') : null}', orbStart))
     expect(gated).toMatch(/<OverlayOrbPicker/)
-    expect(gated).toMatch(/Bar rest/)
+    expect(gated).toMatch(/Minimized bar look/)
     const orbBlock = source.slice(source.indexOf('<OverlayOrbPicker'), source.indexOf('<OverlayOrbPicker') + 400)
     expect(orbBlock).not.toMatch(/\u2014/)
   })
 
-  it('keeps the separate Metis command shortcut visible and configurable', () => {
-    expect(source).toContain("'metis-command': 'Summon Métis command'")
-    expect(source).toContain("'metis-command': 'General'")
+  it('does not offer a separate Metis command shortcut, and Ask stays a Settings row', () => {
+    expect(source).not.toContain("'metis-command'")
+    expect(source).not.toContain('Summon Métis command')
+    expect(source).toContain("ask: 'Ask (global)'")
   })
 })
 
@@ -591,12 +551,11 @@ describe('Operator control plane lives on Cloudflare, not in Settings', () => {
     expect(source).not.toMatch(/Only operational metadata leaves this device/)
     // Open Operator is for managed seats only: an automatic reporting seat has nothing to open.
     expect(source).toMatch(/\{settings\.operatorConfigured && \(\s*<button[\s\S]{0,240}operatorOpen/)
-    // Feature 002: no Operator ships, so the field never advertises a built-in address.
-    expect(source).not.toMatch(/DEFAULT_OPERATOR_URL/)
-    expect(source).toMatch(/Leave empty for no Operator\./)
+    expect(source).toMatch(/DEFAULT_OPERATOR_URL/)
+    expect(source).toMatch(/Leave empty to use \{DEFAULT_OPERATOR_URL\}/)
     // The sentence now lives in OperatorUrlField, so its line breaks differ; only whitespace is tolerant here.
     expect(source).toMatch(
-      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the\s+new\s+service/
+      /Changing this address disconnects your licence;\s+activate it again\s+for\s+the new service/
     )
     expect(source).not.toMatch(/Empty means no fleet heartbeat/)
     expect(source).not.toMatch(/metis-operator\.example\.workers\.dev/)
@@ -646,15 +605,15 @@ describe('Cloudflare tile opens Operator OAuth, not a key-paste card', () => {
 
 describe('M2-0412 fleet model policy — "managed by your organization" banner', () => {
   it('reads modelPolicyCapabilities.askChat (Worker-authoritative, never client-computed) and shows the portal as the source', () => {
-    const block = blockAfter('const askChatPolicy = settings.modelPolicyCapabilities.askChat', '{/* CLI Integration')
+    const block = blockAfter('const askChatPolicy = settings.modelPolicyCapabilities.askChat', '{/* AI from your CLI')
     expect(block).toMatch(/askChatPolicy &&/)
     expect(block).toMatch(/Managed by your organization/)
     expect(block).toMatch(/set on the Operator portal/)
   })
 
-  it('never lets the provider tiles below silently offer a choice outside the fleet policy', () => {
+  it('never lets provider controls silently offer a choice outside the fleet policy', () => {
     expect(source).toContain('const providerLocked = locked || modelPolicyLocked')
-    expect(source).toContain('locked={providerLocked}')
+    expect(source).toContain('providerLocked ? null')
     expect(source).toContain('disabled={providerLocked}')
     expect(source).toContain('askChatPolicy.provider')
     expect(source).toContain('askChatPolicy.model')

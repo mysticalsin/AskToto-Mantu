@@ -15,6 +15,7 @@
  *   - Size belongs to the renderer's own resizing. A free-form plan restores POSITION and keeps the live
  *     size, apart from the height ceiling the display imposes.
  *   - A window whose display disappeared goes to the top edge of the nearest work area (DESIGN.md).
+ *   - Session chrome is the one mutable record in this module. The planner does not read it.
  */
 import type { OverlayLayout } from '@shared/overlay-chrome'
 import { clampAxis, clampHeight } from '../../island/geometry'
@@ -45,6 +46,8 @@ export interface OverlayDesired {
   alwaysOnTop: boolean
   contentProtection: boolean
   clickThrough: boolean
+  /** When ignoring, also forward mouse moves (Windows air). Absent means do not forward. */
+  clickThroughForward?: boolean
   layout: OverlayLayout
   parked: boolean
 }
@@ -60,6 +63,8 @@ export interface OverlayObserved {
 export interface OverlayApplied {
   contentProtection: boolean | null
   clickThrough: boolean | null
+  /** Present only when the last applied click-through forwarded moves. */
+  clickThroughForward?: boolean
 }
 
 export type OverlayAction =
@@ -68,7 +73,7 @@ export type OverlayAction =
   | { kind: 'show' }
   | { kind: 'alwaysOnTop' }
   | { kind: 'contentProtection'; on: boolean }
-  | { kind: 'clickThrough'; on: boolean }
+  | { kind: 'clickThrough'; on: boolean; forward?: boolean }
 
 const sameRect = (a: Rect, b: Rect): boolean =>
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
@@ -143,6 +148,8 @@ export interface OverlayPlanInput<D extends DisplayInfo> {
   /** Push the properties the window cannot report back, even if they look current. */
   reassert: boolean
   barMinHeight: number
+  /** The display the person asked Métis to show on (Settings, "Show Métis on"); null in pointer mode. */
+  target?: D | null
   /** DESIGN.md top-edge placement for a window of this size on `display`. */
   topEdgePosition(width: number, height: number, display: D): { x: number; y: number }
 }
@@ -151,15 +158,17 @@ function planBounds<D extends DisplayInfo>(input: OverlayPlanInput<D>): OverlayA
   const { desired, observed, displays } = input
   const anchor = desired.anchor
   const anchorDisplayGone = desired.anchorDisplayId !== null && !displays.some((d) => d.id === desired.anchorDisplayId)
+  const chosen = input.target ? (displays.find((d) => d.id === input.target?.id) ?? null) : null
+  const offChosen = chosen !== null && nearestDisplay(observed.bounds, displays)?.id !== chosen.id
   if (input.mode === 'delegate') {
     const drifted = anchor !== null && !sameRect(anchor, observed.bounds)
-    return input.forceReanchor || anchorDisplayGone || drifted ? [{ kind: 'reanchor' }] : []
+    return input.forceReanchor || anchorDisplayGone || offChosen || drifted ? [{ kind: 'reanchor' }] : []
   }
   if (displays.length === 0) return []
   const from = anchor ?? observed.bounds
   let target: Rect
-  if (anchorDisplayGone) {
-    const display = nearestDisplay(from, displays)
+  if (anchorDisplayGone || offChosen) {
+    const display = chosen ?? nearestDisplay(from, displays)
     if (!display) return []
     const height = clampHeight(observed.bounds.height, display.workArea.height, input.barMinHeight)
     const { x, y } = input.topEdgePosition(observed.bounds.width, height, display)
@@ -182,8 +191,140 @@ export function planOverlayPass<D extends DisplayInfo>(input: OverlayPlanInput<D
   if (input.reassert || applied.contentProtection !== desired.contentProtection) {
     actions.push({ kind: 'contentProtection', on: desired.contentProtection })
   }
-  if (input.reassert || applied.clickThrough !== desired.clickThrough) {
-    actions.push({ kind: 'clickThrough', on: desired.clickThrough })
+  const wantForward = desired.clickThrough === true && desired.clickThroughForward === true
+  const hadForward = applied.clickThroughForward === true
+  if (input.reassert || applied.clickThrough !== desired.clickThrough || hadForward !== wantForward) {
+    actions.push(
+      wantForward
+        ? { kind: 'clickThrough', on: desired.clickThrough, forward: true }
+        : { kind: 'clickThrough', on: desired.clickThrough }
+    )
   }
   return actions
+}
+
+/** Session chrome for the overlay window. One record, one transition. */
+export interface OverlayChrome {
+  minimized: boolean
+  islandResting: boolean
+  pinned: boolean
+  settingsSurfaceOpen: boolean
+  parkLatched: boolean
+}
+
+export type OverlayChromeEvent =
+  | { type: 'restore-session'; minimized: boolean; islandResting: boolean; settingsSurfaceOpen: boolean }
+  | { type: 'exclusive-onboarding' }
+  | { type: 'clear-minimized' }
+  | { type: 'renderer-gone' }
+  | { type: 'set-resting'; islandResting: boolean }
+  | { type: 'minimize' }
+  | { type: 'expand-pill' }
+  | { type: 'drop-pin' }
+  | { type: 'set-pin'; pinned: boolean }
+  | { type: 'begin-park' }
+  | { type: 'latch-park'; latched: boolean }
+  | { type: 'clear-latch' }
+  | { type: 'layout-park' }
+  | { type: 'reveal' }
+  | { type: 'open-settings' }
+  | { type: 'leave-settings'; hover: boolean }
+  | { type: 'surface-open' }
+  | { type: 'placement-moved' }
+
+export function initialOverlayChrome(): OverlayChrome {
+  return { minimized: false, islandResting: false, pinned: false, settingsSurfaceOpen: false, parkLatched: false }
+}
+
+function copyChrome(record: OverlayChrome | null | undefined): OverlayChrome {
+  if (!record || typeof record !== 'object') return initialOverlayChrome()
+  return {
+    minimized: record.minimized === true,
+    islandResting: record.islandResting === true,
+    pinned: record.pinned === true,
+    settingsSurfaceOpen: record.settingsSurfaceOpen === true,
+    parkLatched: record.parkLatched === true
+  }
+}
+
+/** Next chrome record. Does not mutate `record`. Unknown events leave the flags as they are. */
+export function transitionOverlayChrome(record: OverlayChrome, event: OverlayChromeEvent): OverlayChrome {
+  const next = copyChrome(record)
+  if (!event || typeof event !== 'object' || typeof (event as { type?: unknown }).type !== 'string') return next
+  switch (event.type) {
+    case 'restore-session':
+      next.minimized = event.minimized === true
+      next.islandResting = event.islandResting === true
+      next.settingsSurfaceOpen = event.settingsSurfaceOpen === true
+      break
+    case 'exclusive-onboarding':
+      next.minimized = false
+      next.islandResting = false
+      next.settingsSurfaceOpen = false
+      break
+    case 'clear-minimized':
+    case 'renderer-gone':
+    case 'expand-pill':
+      next.minimized = false
+      break
+    case 'set-resting':
+      next.islandResting = event.islandResting === true
+      break
+    case 'minimize':
+      next.islandResting = false
+      next.minimized = true
+      break
+    case 'drop-pin':
+      next.pinned = false
+      break
+    case 'set-pin':
+      next.pinned = event.pinned === true
+      break
+    case 'begin-park':
+      next.islandResting = true
+      break
+    case 'latch-park':
+      next.parkLatched = event.latched === true
+      break
+    case 'clear-latch':
+    case 'placement-moved':
+      next.parkLatched = false
+      break
+    case 'layout-park':
+      next.parkLatched = false
+      next.islandResting = true
+      break
+    case 'reveal':
+      next.parkLatched = false
+      next.islandResting = false
+      break
+    case 'open-settings':
+      next.settingsSurfaceOpen = true
+      next.islandResting = false
+      next.minimized = false
+      break
+    case 'leave-settings':
+      next.settingsSurfaceOpen = false
+      if (event.hover === true) next.islandResting = true
+      break
+    case 'surface-open':
+      next.islandResting = false
+      break
+    default:
+      return next
+  }
+  return next
+}
+
+let overlayChromeState: OverlayChrome = initialOverlayChrome()
+
+/** A copy of the live session chrome. */
+export function readOverlayChrome(): OverlayChrome {
+  return copyChrome(overlayChromeState)
+}
+
+/** The only writer of session chrome. */
+export function applyOverlayChrome(event: OverlayChromeEvent): OverlayChrome {
+  overlayChromeState = transitionOverlayChrome(overlayChromeState, event)
+  return readOverlayChrome()
 }

@@ -101,11 +101,6 @@ const RBAC_MATRIX: Row[] = [
   { method: 'GET', path: '/v1/admin/brain-policy.json', role: 'admin' },
   { method: 'PUT', path: '/v1/admin/brain-policy.json', role: 'owner', body: {} },
   { method: 'GET', path: '/v1/admin/brain-privacy.json', role: 'admin' },
-  // CAP-41 meeting bot: settings read is any-admin, the audit trail and every mutation (switches, quotas, kill switch) are owner-only
-  { method: 'GET', path: '/v1/admin/meeting-bot/settings.json', role: 'admin' },
-  { method: 'PUT', path: '/v1/admin/meeting-bot/settings.json', role: 'owner', body: {} },
-  { method: 'POST', path: '/v1/admin/meeting-bot/kill-switch', role: 'owner', body: { on: true } },
-  { method: 'GET', path: '/v1/admin/meeting-bot/audit.json', role: 'owner' },
   // enrolment: reads are any-admin, every mutation is owner-only
   { method: 'GET', path: '/v1/admin/enroll-tokens', role: 'admin' },
   { method: 'POST', path: '/v1/admin/enroll-tokens', role: 'owner', body: {} },
@@ -114,7 +109,13 @@ const RBAC_MATRIX: Row[] = [
   // speech route evidence: readiness is any-admin, import/revoke are owner-only
   { method: 'GET', path: '/v1/admin/speech/readiness', role: 'admin' },
   { method: 'POST', path: '/v1/admin/speech/evidence', role: 'owner', body: {} },
-  { method: 'POST', path: `/v1/admin/speech/evidence/${UUID}/revoke`, role: 'owner', body: {} }
+  { method: 'POST', path: `/v1/admin/speech/evidence/${UUID}/revoke`, role: 'owner', body: {} },
+  // Feedback inbox: every route is owner-only (D-FB-04). Ticket creation is a later brief.
+  { method: 'GET', path: '/v1/admin/feedback.json', role: 'owner' },
+  { method: 'GET', path: `/v1/admin/feedback/${UUID}.json`, role: 'owner' },
+  { method: 'GET', path: `/v1/admin/feedback/${UUID}/screenshot`, role: 'owner' },
+  { method: 'POST', path: `/v1/admin/feedback/${UUID}/decision`, role: 'owner', body: {} },
+  { method: 'POST', path: `/v1/admin/feedback/${UUID}/ticket`, role: 'owner', body: {} }
 ]
 
 function env(overrides: Partial<Env> = {}): Env {

@@ -244,7 +244,7 @@ export function enrollmentOnResume(): void {
 /** What Settings shows. `enrolled` covers any working credential, including an administrator's licence. */
 export function operatorReportingStatusFor(s: EnrollSettings): OperatorReportingStatus {
   if (!operatorReportingAllowed()) return 'off-by-policy'
-  // No Operator named anywhere (none ships with Métis): nothing reports, so nothing is disclosed as reporting.
+  // The Operator address was cleared to empty: nothing reports, so nothing is disclosed as reporting.
   if (!resolveOperatorBaseUrl(s)) return 'not-configured'
   if (operatorManagedSeat(s) || resolveOperatorTelemetryCredential(s)) return 'enrolled'
   return s.operatorEnrollState === 'revoked' ? 'revoked' : 'pending'

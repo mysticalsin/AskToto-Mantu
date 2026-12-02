@@ -5,7 +5,7 @@
  *
  *  1. A SEPARATE field (`reasoning_content` on the OpenAI-compatible delta). openai.ts already keeps
  *     this out of the answer — it only pings the stall watchdog with it — so nothing to do here.
- *  2. INLINE tags inside `content` itself: `<think>…</think>` and friends. Qwen, DeepSeek-R1 distills,
+ *  2. INLINE tags inside `content` itself: `<think>…</think>` and friends. DeepSeek-R1 distills,
  *     GLM, QwQ and several Workers AI models emit this shape, and it streams straight through to the
  *     renderer as if it were the answer. That is what this file fixes.
  *
@@ -53,7 +53,7 @@ const WRAPPER_RE = new RegExp(`</?(?:${ANSWER_WRAPPERS.join('|')})(?:\\s[^>]*)?>
 
 /**
  * Three dialects, because "reasoning model" is not one wire format:
- *  - XML-ish `<think>…</think>` — Qwen, DeepSeek-R1 distills, GLM, QwQ.
+ *  - XML-ish `<think>…</think>` — DeepSeek-R1 distills, GLM, reasoning models.
  *  - Unicode-bracket `◁think▷…◁/think▷` — Kimi (K2 and the -for-coding line). Deliberately NOT the
  *    ASCII '<': those are U+25C1/U+25B7 triangles, so the XML branch never sees them.
  *  - OpenAI harmony `<|channel|>analysis<|message|>…<|end|>` — gpt-oss. This one matters here and now:

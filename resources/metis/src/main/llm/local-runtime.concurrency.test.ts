@@ -1,10 +1,3 @@
-/**
- * local-runtime.concurrency.test.ts — F1 (startup race) + F2 (model switch), proven against a fully faked
- * `child_process.spawn` + global `fetch` so the timing of "spawn → listening-on log line → health 200" is
- * fully controllable and deterministic. Lives in its own file (not local-runtime.test.ts) because it mocks
- * `node:child_process` module-wide, which would otherwise break local-runtime.test.ts's real-binary
- * integration block.
- */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -14,14 +7,8 @@ import { LOCAL_MODELS, spawnProfileFor } from './local-models'
 import type { PackageRuntimeContract } from '../features/components/speech-pack/package-contract'
 import { configurePackageRuntimeContractProvider } from '../features/components/speech-pack/package-runtime-state'
 
-// MQA-248: these literals used to be `{ gguf, mmproj }` alone, missing the ctxSize/parallel/gpuLayers that
-// ModelPaths gained when the sidecar learned to size itself to the machine. That is the identical defect
-// that shipped `-c undefined` into a tagged release from local-runtime.test.ts — the same omission, in a
-// sibling file, invisible for the same two reasons: both tsconfigs exclude **/*.test.ts, so no test file is
-// typechecked, and these tests mock the spawn so nothing ever read the bad value at runtime.
-//
-// Derived from the real profile rather than hardcoded, so it cannot drift from production again.
-const SPAWN_PROFILE = { ...spawnProfileFor(LOCAL_MODELS[LOCAL_MODELS.length - 1], 16, 8), vision: false }
+// SPAWN_PROFILE is derived from the real profile so spawn args cannot drift.
+const SPAWN_PROFILE = { ...spawnProfileFor(LOCAL_MODELS[LOCAL_MODELS.length - 1], 16, 8) }
 // Spawn and file existence are mocked; this unique fixture namespace needs no on-disk directory.
 const PACKAGED_RESOURCES = join(tmpdir(), `metis-runtime-concurrency-${randomUUID()}`)
 let originalResourcesPath: PropertyDescriptor | undefined
@@ -685,6 +672,18 @@ describe('F2 — model switch', () => {
 })
 
 describe('switch-kill hardening — model switch defers instead of killing an active stream', () => {
+  it('a late endStream from before stop does not drop a stream that began afterwards', () => {
+    const first = staticRuntime.beginStream()
+    expect(staticRuntime.activeStreams()).toBe(1)
+    staticRuntime.stop()
+    expect(staticRuntime.activeStreams()).toBe(0)
+    staticRuntime.beginStream()
+    staticRuntime.endStream(first)
+    expect(staticRuntime.activeStreams()).toBe(1)
+    staticRuntime.endStream()
+    expect(staticRuntime.activeStreams()).toBe(0)
+  })
+
   afterEach(() => {
     // Drain any stream left open by a test that intentionally never called endStream() — stop()'s own
     // afterEach hook above doesn't know about activeStreamCount, and a leaked count would spill into the
@@ -710,8 +709,8 @@ describe('switch-kill hardening — model switch defers instead of killing an ac
       expect(spawnState.calls).toHaveLength(1)
       stop()
       expect(procA.kill).toHaveBeenCalledTimes(1)
-      endStream()
       await refused
+      endStream()
       expect(spawnState.calls).toHaveLength(1)
       expect(getState()).toBe('stopped')
       expect(isRunning()).toBe(false)

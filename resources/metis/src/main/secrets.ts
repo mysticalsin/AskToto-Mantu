@@ -8,15 +8,17 @@
  * user to allow access — a huge UX pain that blocks daily development.
  *
  * BACKEND SELECTION (checked per-call so env-var overrides work mid-run in tests):
- *   FILE backend — when ANY of:
- *     • !app.isPackaged   (dev / electron-vite dev mode)
- *     • process.env.ASKTOTO_LOCAL_KEYSTORE is set
+ *   FILE backend — unpackaged dev and packaged QA-identity builds only, when ANY of:
+ *     • !isPackagedBuild()   (dev / electron-vite dev mode)
+ *     • ASKTOTO_LOCAL_KEYSTORE === '1' (no other string; ignored in production; see localKeystoreEnabled)
  *     • safeStorage.isEncryptionAvailable() returns false (Linux without secret-service, CI)
  *   → Per-install 32-byte key persisted to <userData>/secret-key.bin (mode 0o600).
  *   → AES-256-GCM; format: [12-byte IV][16-byte authTag][ciphertext].
  *   → NEVER touches the macOS Keychain → no Keychain prompts in dev.
+ *   → A production build (packaged, not QA-identity) never selects this backend. If OS credential
+ *     storage cannot wrap the key, it throws FileKeystoreRefusedError and writes no raw key.
  *
- *   SAFE-STORAGE backend — packaged app, safeStorage available, env override off.
+ *   SAFE-STORAGE backend — packaged production app, safeStorage available, env override off.
  *   → OS Keychain (macOS), Windows DPAPI, or Linux secret-service.
  *   → Callers continue to call safeStorage directly in the prod path; this module is the
  *     file-backend half only, imported where safeStorage was used before.
@@ -47,6 +49,8 @@ import {
   type MasterKeyItem
 } from './infra/process/mac-keychain-key'
 import { QA_IDENTITY_BUILD } from './qa-identity'
+import { isPackagedBuild } from './dev-env'
+import { mainLog } from './logger'
 import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX } from '@shared/encrypted-profile-recovery'
 import type { ProviderId } from '@shared/providers'
 
@@ -62,7 +66,6 @@ const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
   openai: 'OPENAI_API_KEY',
   nvidia: 'NVIDIA_API_KEY',
   deepseek: 'DEEPSEEK_API_KEY',
-  qwen: 'DASHSCOPE_API_KEY',
   minimax: 'MINIMAX_API_KEY',
   kimi: 'KIMI_API_KEY',
   openrouter: 'OPENROUTER_API_KEY',
@@ -72,6 +75,7 @@ const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
   dust: 'DUST_API_KEY',
   'claude-cli': '',
   'codex-cli': '',
+  'gemini-cli': '',
   gemini: 'GEMINI_API_KEY',
   // The Worker secret is not a Cloudflare account token; that credential never leaves operator infrastructure.
   cloudflare: 'METIS_PROXY_KEY',
@@ -113,6 +117,35 @@ export class ProfileKeyMissingError extends Error {
   }
 }
 
+/** Packaged shipping build. QA-identity packages stay on the dev file keystore. Fail-closed if packaged throws. */
+export function isProductionKeystoreBuild(): boolean {
+  return isPackagedBuild() && !QA_IDENTITY_BUILD
+}
+
+/** Production refused to use or create a raw 32-byte secret-key.bin. OS credential storage is required. */
+export class FileKeystoreRefusedError extends Error {
+  constructor() {
+    super('secrets: raw file keystore is refused in production builds; OS credential storage is required')
+    this.name = 'FileKeystoreRefusedError'
+  }
+}
+
+const KEYSTORE_WARNING = {
+  'dev-qa-active': '[secrets] using unprotected local file keystore (dev/QA only)',
+  'prod-env-ignored': '[secrets] ignoring ASKTOTO_LOCAL_KEYSTORE=1 in production build',
+  'prod-refused': '[secrets] refusing raw file keystore in production build: OS credential storage unavailable'
+} as const
+
+type KeystoreWarningCode = keyof typeof KEYSTORE_WARNING
+const warnedKeystore = new Set<KeystoreWarningCode>()
+
+/** One line per code per process. The text is fixed: no secret, path, or key bytes. */
+function warnKeystoreOnce(code: KeystoreWarningCode): void {
+  if (warnedKeystore.has(code)) return
+  warnedKeystore.add(code)
+  mainLog.warn(KEYSTORE_WARNING[code])
+}
+
 /** Cached per-install key — module-level singleton, never re-read after first load. */
 let _key: Buffer | null = null
 
@@ -121,13 +154,62 @@ let _key: Buffer | null = null
  * Evaluated per-call so env-var changes (e.g. integration tests) are respected
  * without restarting the process.
  */
+/** Only the exact value `1` enables the file keystore. `true`, `yes`, and any other string do not. */
+export function localKeystoreEnabled(): boolean {
+  if (process.env.ASKTOTO_LOCAL_KEYSTORE !== '1') return false
+  // A planted env must not downgrade a shipping build. Dev and QA-identity builds still honour it.
+  if (isProductionKeystoreBuild()) {
+    warnKeystoreOnce('prod-env-ignored')
+    return false
+  }
+  return true
+}
+
+let keystoreImpliedByUserData = false
+
+/**
+ * An isolated profile (`ASKTOTO_USERDATA`) uses the file keystore for Métis secrets. That implication
+ * is not an explicit Dust refusal: only a keystore that was already `1` before this call forces Dust off.
+ */
+export function noteUserDataLocalKeystore(): void {
+  if (!process.env.ASKTOTO_USERDATA) return
+  if (process.env.ASKTOTO_LOCAL_KEYSTORE == null) keystoreImpliedByUserData = true
+  process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
+}
+
+/** True only when the file keystore was forced on purpose, not implied by an isolated profile path. */
+export function localKeystoreExplicitlyForced(): boolean {
+  return localKeystoreEnabled() && !keystoreImpliedByUserData
+}
+
+export function resetLocalKeystoreImplicationForTests(): void {
+  keystoreImpliedByUserData = false
+}
+
 export function useFileBackend(): boolean {
-  try {
-    return !app.isPackaged || !!process.env.ASKTOTO_LOCAL_KEYSTORE || !safeStorage.isEncryptionAvailable()
-  } catch {
-    // app not ready (test environment) — default to file backend
+  // Checked before safeStorage. On macOS, isEncryptionAvailable() can itself touch the login Keychain.
+  if (localKeystoreEnabled()) {
+    warnKeystoreOnce('dev-qa-active')
     return true
   }
+  // Production never selects the raw file backend, even when OS credential storage is unavailable.
+  if (isProductionKeystoreBuild()) {
+    try {
+      if (!safeStorage.isEncryptionAvailable()) warnKeystoreOnce('prod-refused')
+    } catch {
+      warnKeystoreOnce('prod-refused')
+    }
+    return false
+  }
+  let fileBackend = true
+  try {
+    fileBackend = !isPackagedBuild() || !safeStorage.isEncryptionAvailable()
+  } catch {
+    // safeStorage not ready (test environment) — dev/QA stay on the file backend
+    fileBackend = true
+  }
+  if (fileBackend) warnKeystoreOnce('dev-qa-active')
+  return fileBackend
 }
 
 /**
@@ -142,7 +224,8 @@ export function useFileBackend(): boolean {
  *   is not directly usable without this device's keychain.
  *   Legacy files (exactly 32 raw bytes, written before this change) are detected on read and
  *   migrated to the wrapped format in-place.
- *   When safeStorage is unavailable (Linux / CI), the raw key is written as before.
+ *   When safeStorage is unavailable, dev and QA-identity builds still write the raw key. A production
+ *   build refuses instead of leaving that key beside the ciphertext.
  *
  * WINDOWS / DPAPI BINDING (the cost of wrapping):
  *   safeStorage on Windows is DPAPI, scoped to the signed-in Windows USER. Once secret-key.bin is
@@ -155,6 +238,9 @@ export function useFileBackend(): boolean {
  *   that archives them and starts a fresh local profile without deleting anything.
  */
 export function isKeychainAvailable(): boolean {
+  // A forced local keystore is not keychain-available. Returning here skips the darwin probe
+  // that used to run before any caller reached decryptString.
+  if (localKeystoreEnabled()) return false
   try {
     return safeStorage.isEncryptionAvailable()
   } catch {
@@ -187,28 +273,49 @@ function persistKeyFileAtomically(p: string, key: Buffer): void {
   }
 }
 
+/** Read a profile file, or null when it is absent or unreadable. One call site so the sync count stays put. */
+function readFileOrNull(path: string): Buffer | null {
+  try {
+    return readFileSync(path)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A `key-<provider>.bin` whose bytes start with `plain:` is legacy plaintext, not ciphertext under the
+ * file key. It must not block minting the key that replaces it. A short, unreadable, or other file still
+ * counts as encrypted state. `auth-session.bin` is never plaintext.
+ */
+function isLegacyPlainKeyFile(dir: string, name: string): boolean {
+  if (!/^key-.+\.bin$/.test(name)) return false
+  const buf = readFileOrNull(join(dir, name))
+  return buf !== null && buf.length >= 6 && buf.subarray(0, 6).toString('utf8') === 'plain:'
+}
+
 /** True when this profile already holds files only the lost or emptied key could open (D7-5, D7-8). */
 function encryptedProfileFilesExist(dir: string): boolean {
   try {
-    return readdirSync(dir).some(isEncryptedProfileFileName)
+    return readdirSync(dir).some((name) => isEncryptedProfileFileName(name) && !isLegacyPlainKeyFile(dir, name))
   } catch {
     return false
   }
 }
 
 /**
- * macOS login-Keychain master key (owner decision 2026-10-26). main/index.ts sets ASKTOTO_MAC_KEYCHAIN_KEY only
- * when IT chose the macOS file-keystore default; an operator or QA ASKTOTO_LOCAL_KEYSTORE keeps meaning "pure
- * file keystore" and never reaches `security`. safeStorage stays off on macOS: on an ad-hoc-signed build it
+ * macOS login-Keychain master key (owner decision 2026-10-26). Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY
+ * without the file keystore. An explicit ASKTOTO_LOCAL_KEYSTORE=1 ignores that inherited flag and never
+ * reaches `security`. safeStorage stays off whenever the Keychain flag is set: on an ad-hoc-signed build it
  * prompts for the login password during boot. See infra/process/mac-keychain-key.ts.
  */
+function macKeychainSelected(): boolean {
+  return process.platform === 'darwin' && isPackagedBuild() && process.env.ASKTOTO_MAC_KEYCHAIN_KEY === '1'
+}
+
 function macKeychainKeyMode(): boolean {
-  return (
-    process.platform === 'darwin' &&
-    app.isPackaged &&
-    process.env.ASKTOTO_LOCAL_KEYSTORE === '1' &&
-    process.env.ASKTOTO_MAC_KEYCHAIN_KEY === '1'
-  )
+  // An explicit local keystore ignores an inherited ASKTOTO_MAC_KEYCHAIN_KEY=1.
+  if (localKeystoreEnabled()) return false
+  return macKeychainSelected()
 }
 
 function keychainItem(): MasterKeyItem {
@@ -297,18 +404,18 @@ function loadKey({
   if (_key) return _key
 
   const p = join(app.getPath('userData'), KEY_FILE)
-  // `ASKTOTO_LOCAL_KEYSTORE` is an explicit opt-out of macOS Keychain / Windows DPAPI. It is used
-  // for isolated packaged QA and recovery environments specifically so first-run settings writes
-  // cannot trigger a platform credential prompt. Availability alone is not consent to use it.
-  const localKeystoreForced = !!process.env.ASKTOTO_LOCAL_KEYSTORE
+  // Dev/QA opt out of macOS Keychain / Windows DPAPI so a first settings write cannot prompt.
+  // Production ignores the env: availability alone is not consent to store a raw key.
+  const localKeystoreForced = localKeystoreEnabled()
   // Do not even probe Keychain when the file backend is forced. On macOS that synchronous probe can
   // display a credential dialog behind onboarding and block the first settings save before the UI can
   // explain what happened. The forced local keystore is deliberately independent of that OS service.
-  const keychainAvailable = !localKeystoreForced && isKeychainAvailable()
   // The file backend is the default for unpackaged/dev runs. Never create a Keychain-wrapped key in
   // that mode: a later test/build or a different unsigned binary must remain able to use the raw local
-  // keystore without inheriting a signature-bound credential it cannot unlock.
-  const canWrap = app.isPackaged && !localKeystoreForced && keychainAvailable
+  // keystore without inheriting a signature-bound credential it cannot unlock. The macOS `security`
+  // master key is the same kind of opt-out: a failed `security` call keeps an existing raw file (the
+  // only copy) and must not fall through into safeStorage. Production still refuses to create one.
+  const canWrap = isPackagedBuild() && !localKeystoreForced && !macKeychainSelected() && isKeychainAvailable()
 
   let item: MasterKeyItem | null = null
   let stored: Buffer | null = null
@@ -331,7 +438,8 @@ function loadKey({
     return (_key = stored)
   }
   if (hasKeyFile) {
-    const buf = readFileSync(p)
+    const buf = readFileOrNull(p)
+    if (!buf) throw new KeychainKeyRecoveryError()
     zeroByteKeyFile = buf.length === 0
     const viaKeychain = item ? keyFromKeychain(p, item, stored, buf) : null
     if (viaKeychain) return (_key = viaKeychain)
@@ -364,11 +472,27 @@ function loadKey({
           throw new KeychainKeyRecoveryError()
         }
       }
-    } else {
-      // No keychain available now. A raw 32-byte key is usable directly.
+    } else if (isProductionKeystoreBuild() && !macKeychainKeyMode()) {
+      // Never use a raw key, and never replace a wrapped key with raw bytes, while OS storage is down.
+      // The file stays byte-intact so a later Keychain/DPAPI recovery can still migrate it.
+      // macOS Keychain mode is exempt: a failed migration keeps using the existing raw file (the only copy).
       if (buf.length === 32) {
+        warnKeystoreOnce('prod-refused')
+        throw new FileKeystoreRefusedError()
+      }
+      if (buf.length > 0) throw new KeychainKeyRecoveryError()
+    } else {
+      // Dev/QA, or a production Keychain migration that did not take the file. A raw key stays usable.
+      // Only dev/QA may unwrap a wrapped key onto raw bytes.
+      if (buf.length === 32) {
+        if (!isProductionKeystoreBuild()) warnKeystoreOnce('dev-qa-active')
         _key = buf
-      } else if (allowKeychainMigration && !localKeystoreForced && buf.length > 0) {
+      } else if (
+        !isProductionKeystoreBuild() &&
+        allowKeychainMigration &&
+        !localKeystoreForced &&
+        buf.length > 0
+      ) {
         // An old signed build may have Keychain-wrapped the same file key. Try the original
         // safeStorage decrypt during an explicit user write even when availability is reporting false:
         // macOS can briefly report stale availability while the Keychain is still able to answer, and
@@ -379,6 +503,7 @@ function loadKey({
           const unwrapped = Buffer.from(safeStorage.decryptString(buf), 'base64')
           if (unwrapped.length !== 32) throw new KeychainKeyRecoveryError()
           persistKeyFileAtomically(p, unwrapped)
+          warnKeystoreOnce('dev-qa-active')
           _key = unwrapped
         } catch (e) {
           if (e instanceof KeychainKeyRecoveryError) throw e
@@ -418,10 +543,15 @@ function loadKey({
       _keyInKeychain = true
       return (_key = fresh)
     } catch {
-      /* Keychain unavailable: the file backend below is unchanged */
+      /* Keychain unavailable. Dev/QA persist a raw file below; production refuses that write. */
     }
   }
+  if (!canWrap && isProductionKeystoreBuild()) {
+    warnKeystoreOnce('prod-refused')
+    throw new FileKeystoreRefusedError()
+  }
   persistKeyFileAtomically(p, canWrap ? safeStorage.encryptString(fresh.toString('base64')) : fresh)
+  if (!canWrap) warnKeystoreOnce('dev-qa-active')
   _key = fresh
   return _key
 }
@@ -431,6 +561,7 @@ export function resetSecretKeyCache(): void {
   _key = null
   _keyInKeychain = false
   _probedInKeychain = null
+  warnedKeystore.clear()
 }
 
 /**
@@ -481,8 +612,12 @@ export function fileKeyState(): 'absent' | 'locked' | 'available' {
     return 'locked'
   }
   if (buf.length === 0) return encryptedProfileFilesExist(dirname(p)) ? 'locked' : 'absent'
-  if (buf.length === 32) return 'available'
-  if (process.env.ASKTOTO_LOCAL_KEYSTORE || !isKeychainAvailable()) return 'locked'
+  if (buf.length === 32) {
+    // A raw key cannot be used in production until OS credential storage can wrap or hold it.
+    if (isProductionKeystoreBuild() && !isKeychainAvailable() && !macKeychainKeyMode()) return 'locked'
+    return 'available'
+  }
+  if (localKeystoreEnabled() || !isKeychainAvailable()) return 'locked'
   try {
     return Buffer.from(safeStorage.decryptString(buf), 'base64').length === 32 ? 'available' : 'locked'
   } catch {

@@ -21,21 +21,25 @@
  *   - `current.json` (the version pointer managedCliEntry()/managedCliCommand() read) is written via a
  *     temp-file + rename, so a crash mid-write can never leave a torn/partial pointer on disk.
  *
- * KNOWN LIMITATION: the vendored tar reader below is intentionally minimal — plain ustar headers only
- * (name/prefix fields, octal sizes, 512-byte blocks/padding). It does NOT understand GNU longname or PAX
- * extended-header records for paths over the ustar 100-char name limit; such an entry would extract under
- * its truncated ustar name instead of the intended long path. It silently skips (but correctly seeks past)
- * any header type it doesn't recognize — including PAX global headers, which real npm-published tarballs
- * commonly carry — so those do not break extraction of the regular files/dirs we actually need.
+ * KNOWN LIMITATION: the vendored tar reader (cli-installer-tar.ts) is intentionally minimal: plain ustar headers
+ * only, no GNU longname or PAX extended records. The full note is in that module's header.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join, parse, relative } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createHash, randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
+import { readTarEntries } from './cli-installer-tar'
+import {
+  placeKeytarNative,
+  verifyPinnedNativeDeps,
+  writeLockedManifest,
+  type NpmLockfile,
+  type PinnedNativeDeps
+} from './cli-installer-pinned-deps'
 import {
   MANAGED_NODE_MISSING_CLI_ERROR,
   NPM_MISSING_NODE_ERROR,
@@ -54,12 +58,27 @@ export interface CliInstallProgress {
 }
 
 export interface ManagedCliSpec {
-  id: 'claude' | 'codex' | 'dust'
+  id: 'claude' | 'codex'
   npmPackage: string
   binRelPath: string
-  /** Dust CLI is ESM + node_modules (keytar). Claude/Codex ship a self-contained JS entry. */
+  /** When set, production dependencies are installed after the tarball is unpacked. */
   needsNpmInstall?: boolean
+  /**
+   * Exact reviewed release. When set, the registry is asked for this version (never `latest`), must answer with this
+   * version and this `dist.integrity`, and the tarball bytes are verified against the pinned value, so a moved tag or
+   * a republished package cannot change what gets installed. Claude and Codex are intentionally unpinned: they are
+   * the owner's own provider CLIs and are kept current.
+   */
+  pin?: { version: string; integrity: string }
+  /**
+   * Hash-pinned dependency tree for a package that needs `npm ci`. Install scripts never run: the lockfile
+   * fixes every package by sha512 and a native module comes from a sha256-pinned archive.
+   */
+  pinnedDeps?: PinnedNativeDeps
 }
+
+export { assertReviewedLockfile } from './cli-installer-pinned-deps'
+export type { NpmLockfile, PinnedNativeDeps }
 
 export type ManagedCliId = ManagedCliSpec['id']
 
@@ -76,12 +95,6 @@ export const MANAGED_CLIS: Record<ManagedCliId, ManagedCliSpec> = {
     // tarball once it's available — this mirrors claude's single-JS-entry layout but codex's bin
     // layout hasn't been verified directly.
     binRelPath: 'bin/codex.js'
-  },
-  dust: {
-    id: 'dust',
-    npmPackage: '@dust-tt/dust-cli',
-    binRelPath: 'dist/index.js',
-    needsNpmInstall: true
   }
 }
 
@@ -98,13 +111,6 @@ class CliInstallAbortError extends Error {
   }
 }
 
-/** Keep unpromoted files intact if the OS has not yet confirmed a killed child's exit. */
-class CliInstallTerminationPendingError extends Error {
-  constructor(readonly afterExit: (cleanup: () => void) => void) {
-    super('Dust CLI startup check could not confirm process termination')
-    this.name = 'CliInstallTerminationPendingError'
-  }
-}
 
 /** True for our own cancellation sentinel, a fetch/stream AbortError, or a signal already flagged
  *  aborted by the time the error surfaced — any of these means the caller asked to stop, not a real
@@ -113,57 +119,6 @@ function isCancellation(err: unknown, signal: AbortSignal | undefined): boolean 
   if (err instanceof CliInstallAbortError) return true
   if (err instanceof Error && err.name === 'AbortError') return true
   return !!signal?.aborted
-}
-
-// ─── Vendored minimal tar reader (see KNOWN LIMITATION in the module doc comment) ──────────────────
-
-const TAR_BLOCK = 512
-
-interface TarEntry {
-  name: string
-  type: string
-  data: Buffer
-}
-
-/** Read a NUL-terminated (or fully-padded) ASCII field out of a tar header block. */
-function readTarField(header: Buffer, start: number, length: number): string {
-  const slice = header.subarray(start, start + length)
-  const nul = slice.indexOf(0)
-  return slice.toString('utf8', 0, nul === -1 ? slice.length : nul)
-}
-
-/** Tar sizes are ASCII octal, NUL/space padded. Empty/garbage fields read as 0 rather than throwing —
- *  this is a minimal reader, not a validating one (see module doc comment). */
-function readOctalField(header: Buffer, start: number, length: number): number {
-  const raw = readTarField(header, start, length).trim()
-  if (!raw) return 0
-  const n = parseInt(raw, 8)
-  return Number.isFinite(n) ? n : 0
-}
-
-/** Parse a ustar byte buffer into entries. Stops at the first all-zero header block (standard tar
- *  end-of-archive marker) or when fewer than 512 bytes remain. Every entry's data is fully materialized
- *  in memory — fine for CLI-sized npm packages (single-digit MB), not meant for huge archives. */
-function readTarEntries(tarBuf: Buffer): TarEntry[] {
-  const entries: TarEntry[] = []
-  let offset = 0
-  while (offset + TAR_BLOCK <= tarBuf.length) {
-    const header = tarBuf.subarray(offset, offset + TAR_BLOCK)
-    if (header.every((b) => b === 0)) break
-
-    const name = readTarField(header, 0, 100)
-    const type = String.fromCharCode(header[156] || 0)
-    const size = readOctalField(header, 124, 12)
-    const prefix = readTarField(header, 345, 155)
-    const fullName = prefix ? `${prefix}/${name}` : name
-
-    offset += TAR_BLOCK
-    const data = Buffer.from(tarBuf.subarray(offset, offset + size))
-    offset += Math.ceil(size / TAR_BLOCK) * TAR_BLOCK
-
-    entries.push({ name: fullName, type, data })
-  }
-  return entries
 }
 
 /** Zip-slip guard: reject an absolute path (POSIX or a Windows drive letter) or any path containing a
@@ -179,7 +134,7 @@ function assertSafeTarPath(name: string): void {
 
 /** Gunzip + extract a npm tarball into `destDir`. Only regular files ('0'/'') and directories ('5') are
  *  materialized; every other tar entry type (symlinks, PAX headers, etc.) is skipped — see the module doc
- *  comment's KNOWN LIMITATION. */
+ *  note's KNOWN LIMITATION in cli-installer-tar.ts. */
 function extractTarball(gz: Buffer, destDir: string): void {
   const tarBuf = gunzipSync(gz)
   for (const entry of readTarEntries(tarBuf)) {
@@ -206,12 +161,16 @@ interface NpmLatestMeta {
 /** The npm registry's per-version packument lookup. Scoped package names contain a literal '/' between
  *  scope and name, which must be percent-encoded (the registry treats an unescaped '/' as a path
  *  separator); the leading '@' is conventionally left unescaped. */
-function registryLatestUrl(npmPackage: string): string {
-  return `https://registry.npmjs.org/${npmPackage.replace('/', '%2f')}/latest`
+function registryVersionUrl(npmPackage: string, version: string): string {
+  return `https://registry.npmjs.org/${npmPackage.replace('/', '%2f')}/${version}`
 }
 
-async function fetchLatestMeta(npmPackage: string, signal: AbortSignal | undefined): Promise<NpmLatestMeta> {
-  const res = await fetch(registryLatestUrl(npmPackage), { signal })
+async function fetchLatestMeta(
+  npmPackage: string,
+  signal: AbortSignal | undefined,
+  pin?: ManagedCliSpec['pin']
+): Promise<NpmLatestMeta> {
+  const res = await fetch(registryVersionUrl(npmPackage, pin?.version ?? 'latest'), { signal })
   if (!res.ok) {
     throw new Error(`npm registry lookup failed for ${npmPackage}: HTTP ${res.status}`)
   }
@@ -220,7 +179,13 @@ async function fetchLatestMeta(npmPackage: string, signal: AbortSignal | undefin
   if (typeof version !== 'string' || typeof dist?.tarball !== 'string' || typeof dist?.integrity !== 'string') {
     throw new Error(`npm registry response for ${npmPackage} is missing version/dist.tarball/dist.integrity`)
   }
-  return { version, tarball: dist.tarball, integrity: dist.integrity }
+  if (pin && version !== pin.version) {
+    throw new Error(`npm registry answered ${npmPackage}@${version}, not the pinned ${pin.version}`)
+  }
+  if (pin && dist.integrity !== pin.integrity) {
+    throw new Error(`${npmPackage}@${version} integrity does not match the pinned value; nothing was installed`)
+  }
+  return { version, tarball: dist.tarball, integrity: pin ? pin.integrity : dist.integrity }
 }
 
 /** Verify the downloaded tarball bytes against npm's published `dist.integrity` (a Subresource-Integrity
@@ -366,7 +331,7 @@ export async function installManagedCli(
   try {
     throwIfAborted()
     onProgress({ phase: 'resolving' })
-    const meta = await fetchLatestMeta(spec.npmPackage, signal)
+    const meta = await fetchLatestMeta(spec.npmPackage, signal, spec.pin)
 
     throwIfAborted()
     const buf = await downloadTarball(meta.tarball, onProgress, signal)
@@ -374,6 +339,9 @@ export async function installManagedCli(
     throwIfAborted()
     onProgress({ phase: 'verifying' })
     verifyIntegrity(buf, meta.integrity)
+
+    // Everything the dependency install will trust is checked here, before the first byte is written or spawned.
+    const native = spec.needsNpmInstall ? await verifyPinnedNativeDeps(spec, meta.version, buf, signal) : null
 
     throwIfAborted()
     onProgress({ phase: 'extracting' })
@@ -392,12 +360,14 @@ export async function installManagedCli(
     if (spec.needsNpmInstall) {
       throwIfAborted()
       onProgress({ phase: 'extracting' })
-      // Dust CLI's production deps include keytar — need official Node, not Electron-as-node.
+      // A package with pinned native deps needs official Node, not Electron-as-node.
       await ensureManagedNode()
       throwIfAborted()
-      prepareManagedPackageForProduction(join(tmpDir, 'package'))
-      await npmInstallProduction(join(tmpDir, 'package'), signal)
-      if (id === 'dust') await verifyManagedDustReady(entryInTmp, meta.version, signal)
+      const packageDir = join(tmpDir, 'package')
+      prepareManagedPackageForProduction(packageDir)
+      if (native) await writeLockedManifest(packageDir, native.lockText)
+      await npmInstallProduction(packageDir, signal)
+      if (native) await placeKeytarNative(packageDir, native.keytarNode)
     }
 
     throwIfAborted()
@@ -420,8 +390,7 @@ export async function installManagedCli(
           /* best-effort cleanup — the outer error is what matters to the caller */
         }
       }
-      if (err instanceof CliInstallTerminationPendingError) err.afterExit(cleanup)
-      else cleanup()
+      cleanup()
     }
     const cancelled = isCancellation(err, signal)
     const message = cancelled ? 'cancelled' : humanizeNpmInstallError(err)
@@ -478,7 +447,7 @@ export function requireManagedNodePath(): string {
 }
 
 /** The { command, args, env } to spawn `id`'s managed CLI, or null if it isn't installed. Always runs the
- *  vendored managed Node (also what lets Dust's keytar native addon load); throws if that Node is missing. */
+ *  vendored managed Node; throws if that Node is missing. */
 export function managedCliCommand(
   id: ManagedCliId
 ): { command: string; args: string[]; env: Record<string, string> } | null {
@@ -487,7 +456,10 @@ export function managedCliCommand(
   return { command: requireManagedNodePath(), args: [found.entry], env: {} }
 }
 
-const NPM_INSTALL_ARGS = ['install', '--omit=dev', '--no-fund', '--no-audit'] as const
+// SEC-06: `npm ci` installs exactly the reviewed lockfile (sha512 for every package) and refuses any drift.
+// `--ignore-scripts` keeps keytar's install script (an unhashed GitHub download, else a source build) from running;
+// its native module is placed afterwards from a sha256-pinned archive (placeKeytarNative).
+const NPM_INSTALL_ARGS = ['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'] as const
 
 export class ManagedNpmMissingError extends Error {
   constructor(message: string = NPM_MISSING_NODE_ERROR) {
@@ -542,135 +514,6 @@ export function prepareManagedPackageForProduction(packageDir: string): void {
   writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n', 'utf8')
 }
 
-/** A staged Dust package is not ready until its actual entry loads under the portable runtime. */
-export async function verifyManagedDustReady(entry: string, version: string, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) throw new CliInstallAbortError()
-  const portable = resolveManagedNode()
-  if (!portable) throw new Error('Dust CLI startup check requires the managed Node runtime')
-  const home = mkdtempSync(join(dirname(entry), '.metis-readiness-'))
-  const homeDrive = process.platform === 'win32' ? parse(home).root.replace(/[\\/]$/, '') : ''
-  const env = withNodeOnPath(
-    {
-      ...sanitizedSpawnEnv(),
-      HOME: home,
-      USERPROFILE: home,
-      HOMEDRIVE: homeDrive,
-      HOMEPATH: home.slice(homeDrive.length),
-      APPDATA: join(home, 'appdata'),
-      LOCALAPPDATA: join(home, 'localappdata'),
-      XDG_CONFIG_HOME: join(home, 'config'),
-      XDG_DATA_HOME: join(home, 'data'),
-      XDG_CACHE_HOME: join(home, 'cache'),
-      CI: '1',
-      NO_UPDATE_NOTIFIER: '1'
-    },
-    portable.node
-  )
-  let cleanupDeferred = false
-  const cleanupHome = (): void => {
-    try {
-      rmSync(home, { recursive: true, force: true })
-    } catch {
-      /* temporary, credential-free profile */
-    }
-  }
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(portable.node, [entry, '--version'], {
-        cwd: dirname(entry),
-        env,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore']
-      })
-      let output = ''
-      let settled = false
-      let exitConfirmed = false
-      let terminationError: Error | undefined
-      let killTimer: ReturnType<typeof setTimeout> | undefined
-      let terminationTimer: ReturnType<typeof setTimeout> | undefined
-      const finish = (error?: Error): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        clearTimeout(killTimer)
-        clearTimeout(terminationTimer)
-        signal?.removeEventListener('abort', onAbort)
-        if (error) reject(error)
-        else resolve()
-      }
-      const afterExit = (cleanup: () => void): void => {
-        if (exitConfirmed) {
-          cleanup()
-          return
-        }
-        const run = (): void => {
-          child.removeListener('exit', run)
-          child.removeListener('close', run)
-          cleanup()
-        }
-        child.once('exit', run)
-        child.once('close', run)
-      }
-      const kill = (signal: NodeJS.Signals): void => {
-        try {
-          child.kill(signal)
-        } catch {
-          /* escalation still runs; never assume kill means exited */
-        }
-      }
-      const stop = (error: Error): void => {
-        if (settled || terminationError) return
-        terminationError = error
-        if (exitConfirmed) {
-          finish(error)
-          return
-        }
-        clearTimeout(timer)
-        kill('SIGTERM')
-        killTimer = setTimeout(() => {
-          kill('SIGKILL')
-          terminationTimer = setTimeout(() => {
-            cleanupDeferred = true
-            afterExit(cleanupHome)
-            finish(new CliInstallTerminationPendingError(afterExit))
-          }, 1000)
-        }, 1000)
-      }
-      const onAbort = (): void => stop(new CliInstallAbortError())
-      const timer = setTimeout(() => stop(new Error('Dust CLI startup check timed out after 30 seconds')), 30_000)
-      child.stdout?.on('data', (chunk: Buffer) => {
-        if (settled || terminationError) return
-        if (chunk.byteLength > 1024 - output.length) {
-          stop(new Error('Dust CLI startup check returned unexpected output'))
-          return
-        }
-        output += chunk.toString('utf8')
-      })
-      child.once('error', (error) => {
-        const failure = new Error(`Dust CLI startup check failed: ${error.message}`)
-        if (child.pid && !exitConfirmed) stop(failure)
-        else finish(failure)
-      })
-      child.once('exit', () => {
-        exitConfirmed = true
-        if (terminationError) finish(terminationError)
-      })
-      child.once('close', (code) => {
-        exitConfirmed = true
-        if (terminationError) finish(terminationError)
-        else if (code !== 0) finish(new Error(`Dust CLI startup check failed (exit ${code ?? 'unknown'})`))
-        else if (output.trim() !== `Dust CLI v${version}`)
-          finish(new Error('Dust CLI startup check returned the wrong version'))
-        else finish()
-      })
-      signal?.addEventListener('abort', onAbort, { once: true })
-      if (signal?.aborted) onAbort()
-    })
-  } finally {
-    if (!cleanupDeferred) cleanupHome()
-  }
-}
-
 /** Official Node: win32 `node.exe` sits next to `node_modules/npm`; darwin/linux `bin/node` uses `../lib`. */
 export function resolveNpmCliJs(nodePath: string, exists: (p: string) => boolean = existsSync): string | null {
   const dir = dirname(nodePath)
@@ -713,7 +556,7 @@ export function npmInstallProductionSpawn(): { command: string; args: string[]; 
   return planNpmInstallSpawn({ portableNode: resolveManagedNode()?.node ?? null })
 }
 
-/** Local `npm install --omit=dev` inside the extracted package — not `npm i -g`, not a system Node. */
+/** Local `npm ci --omit=dev --ignore-scripts` inside the extracted package, not `npm i -g`, not a system Node. */
 export function npmInstallProduction(packageDir: string, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let spec: { command: string; args: string[]; env: Record<string, string> }
@@ -746,7 +589,7 @@ export function npmInstallProduction(packageDir: string, signal?: AbortSignal): 
         return
       }
       if (code !== 0) {
-        const raw = `npm install --omit=dev failed in ${packageDir} (exit ${code})`
+        const raw = `npm ci --omit=dev failed in ${packageDir} (exit ${code})`
         reject(new Error(npmInstallLooksLikeMissingBinary(code) ? humanizeNpmInstallError(new Error(raw)) : raw))
         return
       }

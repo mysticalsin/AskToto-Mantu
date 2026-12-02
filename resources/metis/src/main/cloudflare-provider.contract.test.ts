@@ -43,6 +43,7 @@ const secretsSource = read('secrets.ts')
 const sealedSource = readModuleSource(__dirname, './sealed-credential').text
 const openaiSource = read('llm', 'openai.ts')
 const settingsSource = read('..', 'renderer', 'src', 'features', 'settings', 'AiSection.tsx')
+const apiKeyOneSource = read('..', 'renderer', 'src', 'features', 'settings', 'ApiKeyOne.tsx')
 const indexHtml = read('..', 'renderer', 'index.html')
 
 /** Follow the moved map through the actual reader and both encrypted writer branches. */
@@ -289,7 +290,7 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
   it('pickFailover refuses a bring-your-own-endpoint provider that has none', () => {
     // Cloudflare ships a default model, so the key + model checks alone would let the failover walk hand
     // it to streamOpenAI with no baseURL — where the SDK default base URL is OpenAI's own backend.
-    const eligible = sliceFrom('const eligible = ', "req.mode !== 'vision'")
+    const eligible = sliceFrom('const eligible = ', 'const budgetBlocked')
     // A funded provider may bypass its BYOK endpoint only while there is NO user key. A user key must
     // never be sent to an SDK default endpoint merely because that provider is also funded.
     expect(eligible).toMatch(
@@ -298,16 +299,20 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     expect(eligible).toMatch(/!allowed \|\| allowed\.includes\(p\)/)
   })
 
-  it('MQA-214: visionAvailable refuses to advertise vision on a provider with no endpoint, so no screen is captured for a request that cannot be sent', () => {
+  it('MQA-214: visionAvailable refuses a provider with no endpoint, and no provider is vision-capable', () => {
     // Without this gate a stored METIS_PROXY_KEY and no Worker URL — the ordinary state between the
     // operator sending the key and sending the URL — lights up the screen-ask affordances and prewarms
     // REAL captures (App.tsx canPrewarm → Bar.tsx onFocus → prewarmCapture) for an unsendable request.
-    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(
-      /\(managedVisionReady\(p\) \|\| !requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)\)/
-    )
-    const managed = sliceFrom('const managedVisionReady =', 'const providerVisionReady =')
-    expect(managed).toMatch(/!hasApiKey\(p\) &&\s*funded\.includes\(p\) &&\s*!!operatorVisionModel\(\s*p,/)
-    expect(sliceFrom('function publicSettings()', 'const managedVisionReady =')).toMatch(
+    expect(sliceFrom('visionAvailable:', '|| localVisionReady')).toMatch(/screenAnswerReady\(p\)/)
+    const ready = sliceFrom('const screenAnswerReady =', 'const providerReady =')
+    expect(ready).toMatch(/!requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)/)
+    expect(ready).toMatch(/hasApiKey\(p\) \|\| funded\.includes\(p\)/)
+    expect(ready).not.toMatch(/operatorVisionModel|PROVIDERS\[p\]\.vision/)
+    expect(indexSource).not.toMatch(/OPERATOR_VISION_MODEL|operatorVisionModel/)
+    expect(Object.values(PROVIDERS).filter((def) => def.vision).map((def) => def.id)).toEqual([])
+    expect(indexSource).not.toMatch(/providerVisionOk/)
+    expect(indexSource).toMatch(/settleScreenAsk\(req\)/)
+    expect(sliceFrom('function publicSettings()', 'const screenAnswerReady =')).toMatch(
       /const funded = operatorFundedProviders\(\)/
     )
   })
@@ -335,7 +340,8 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
 describe('Settings offers Cloudflare connect, not a paste happy path', () => {
   it('opens Operator /cloudflare/connect from the provider tile and a Log in button', () => {
     expect(settingsSource).toMatch(/connectCloudflare/)
-    expect(settingsSource).toMatch(/window\.toto\.cloudflareConnect/)
+    // 5bc3c5093f moved window.toto.cloudflareConnect into useCloudflareConnect.
+    expect(settingsSource).toMatch(/useCloudflareConnect/)
     expect(settingsSource).toMatch(/data-cf-aig-connect/)
     expect(settingsSource).toMatch(/Log in to Cloudflare/)
     expect(settingsSource).toMatch(/id === 'cloudflare' \? connectCloudflare/)
@@ -344,8 +350,8 @@ describe('Settings offers Cloudflare connect, not a paste happy path', () => {
   })
 
   it('auto-opens Advanced for every provider that needs a URL, not just Custom by name', () => {
-    expect(settingsSource).toMatch(/useState\(requiresUserBaseUrl\(provider\)\)/)
-    expect(settingsSource).toMatch(/if \(requiresUserBaseUrl\(provider\)\) setAdv\(true\)/)
+    expect(apiKeyOneSource).toMatch(/useState\(requiresUserBaseUrl\(provider\)\)/)
+    expect(apiKeyOneSource).toMatch(/if \(requiresUserBaseUrl\(provider\)\) setAdvOpen\(true\)/)
   })
 
   it('does not offer Worker URL + METIS_PROXY_KEY paste as the happy path', () => {

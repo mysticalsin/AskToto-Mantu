@@ -12,7 +12,9 @@ import { readModuleSource } from '../test-helpers/module-source'
 // file guarantees index.ts is still WIRED to that predicate, and that the renderer still pins Spotlight Ref
 // while leaving the generic follow-up cascade able to fail over — on every version.
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const appSrc = readFileSync(join(__dirname, '..', 'renderer', 'src', 'App.tsx'), 'utf8')
+const rendererDir = join(__dirname, '..', 'renderer', 'src')
+const appSrc = readModuleSource(rendererDir, './App').text
+const quickSrc = readModuleSource(rendererDir, './features/answer/useQuickActions').text
 // The wins lookup moved out of App.tsx (Q02, to keep App.tsx under its architecture baseline); the pin follows it.
 const winsSrc = readModuleSource(__dirname, '../renderer/src/lib/spotlight-wins').text
 
@@ -49,9 +51,7 @@ describe('pinned Dust-agent requests never fail over to a generic provider', () 
     expect(indexSrc).toMatch(
       /hasFailoverTarget = provider !== 'local' && !!pickFailover\(attempted\.concat\(provider\)\)/
     )
-    // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask) —
-    // the pin is on the provider/preferFree args pickFailover-vs-failover parity actually depends on.
-    expect(indexSrc).toMatch(/provider !== 'local' && failover\(attempted\.concat\(provider\), preferFree, race\)/)
+    expect(indexSrc).toMatch(/provider !== 'local' && failover\(attempted\.concat\(provider\), preferFree\)/)
   })
 
   it('the first-attempt local-fallback seam suppresses pinned requests too (not only pickFailover)', () => {
@@ -68,15 +68,15 @@ describe('pinned Dust-agent requests never fail over to a generic provider', () 
 
 describe('renderer pins Spotlight Ref to Dust but lets the generic follow-up cascade fail over', () => {
   it('spotlightRef forces BOTH the locked agent and the Dust provider', () => {
-    const call = sliceCall(appSrc, 'const spotlightRef = useCallback', 'ask.run(')
+    const call = sliceCall(quickSrc, 'const spotlightRef = useCallback', 'ask.run(')
     expect(call).toMatch(/agentOverride: refAgent/)
     expect(call).toMatch(/providerOverride: 'dust'/)
   })
 
   it('spotlightRef does not dead-end on dustListAgents / reconnect copy', () => {
-    const start = appSrc.indexOf('const spotlightRef = useCallback')
-    const end = appSrc.indexOf('const generateFollowup = useCallback', start)
-    const body = appSrc.slice(start, end)
+    const start = quickSrc.indexOf('const spotlightRef = useCallback')
+    const end = quickSrc.indexOf('const onQuickAction = useCallback', start)
+    const body = quickSrc.slice(start, end)
     const executable = body.replace(/^\s*\/\/.*$/gm, '')
     expect(executable).not.toMatch(/dustListAgents/)
     expect(executable.toLowerCase()).not.toMatch(/reconnect/)
@@ -85,7 +85,7 @@ describe('renderer pins Spotlight Ref to Dust but lets the generic follow-up cas
   it('generateFollowup drafts the email via the BASE Métis Dust agent (no agentOverride, failover-safe), else the active provider', () => {
     const call = appSrc.slice(
       appSrc.indexOf('const generateFollowup = useCallback'),
-      appSrc.indexOf('const capture = useCallback')
+      appSrc.indexOf('const startListen = useCallback')
     )
     // The email itself is the base Métis agent: providerOverride 'dust' with NO agentOverride, so a Dust
     // outage still fails over to a configured cloud provider rather than dead-ending. The draft comes from

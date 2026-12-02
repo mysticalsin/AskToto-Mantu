@@ -9,9 +9,8 @@
  * — so a 500-name brain (the brain:entityNames cap) rebuilt 500 Unicode RegExps per animation frame.
  *
  * There is no jsdom / @testing-library harness in this repo (vitest runs the `node` environment, see
- * vitest.config.ts), so the hook is driven through a minimal hooks host — the same approach
- * lib/tap/tap-control.audit.test.ts already uses. Only the render body matters here, so effects are
- * recorded and never committed.
+ * vitest.config.ts), so the hook is driven through a minimal hooks host. Only the render body matters
+ * here, so effects are recorded and never committed.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 

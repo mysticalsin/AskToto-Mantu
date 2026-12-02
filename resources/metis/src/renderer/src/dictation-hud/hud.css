@@ -1,0 +1,78 @@
+/* The dictation HUD: a small dark pill, always the same in light and dark mode (a system-style indicator). */
+:root {
+  color-scheme: dark;
+}
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  font: 13px/1.2 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+.hud {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% - 8px);
+  height: calc(100% - 8px);
+  margin: 4px;
+  padding: 0 16px;
+  border-radius: 999px;
+  color: var(--color-hud-ink);
+  background: rgba(24, 24, 27, 0.92);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+.hud[data-state='starting'],
+.hud[data-state='listening'],
+.hud[data-state='thinking'],
+.hud[data-state='inserting'],
+.hud[data-state='done'],
+.hud[data-state='failed'] {
+  opacity: 1;
+  transform: none;
+}
+.hud-bars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  flex: none;
+}
+.hud-bars i {
+  --h: 0.15;
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-hud-ink);
+  transform: scaleY(var(--h));
+  transition: transform 60ms linear;
+}
+.hud[data-state='starting'] .hud-bars i,
+.hud[data-state='thinking'] .hud-bars i,
+.hud[data-state='inserting'] .hud-bars i {
+  opacity: 0.5;
+}
+.hud[data-state='failed'] .hud-bars i {
+  background: var(--color-hud-warn);
+}
+.hud-label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud,
+  .hud-bars i {
+    transition: none;
+  }
+}

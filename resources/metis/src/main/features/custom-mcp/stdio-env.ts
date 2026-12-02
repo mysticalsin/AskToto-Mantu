@@ -1,3 +1,15 @@
+import { userInfo } from 'node:os'
+import { resolveWindowsSystemRootForHost } from '../../windows-system-root'
+
+/** The home directory from the OS account database (not the environment); undefined when it cannot be read. */
+function hostHomedir(): string | undefined {
+  try {
+    return userInfo().homedir
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Environment for a stdio MCP server: an allowlist copied from the host environment, a minimal fixed
  * PATH, and the registration's own variables, which may never carry secrets or loader/runtime hooks.
@@ -12,6 +24,27 @@ export class StdioEnvError extends Error {
 
 const WIN_ALLOW = ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'] as const
 const POSIX_ALLOW = ['HOME', 'TMPDIR', 'LANG'] as const
+
+/**
+ * Parent names a Métis child may inherit. PATH is the parent's PATH (CLIs and npm need it), not the
+ * minimal stdio PATH that buildStdioEnv pins.
+ */
+export const SHARED_CHILD_ENV_NAMES = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG'
+] as const
+
+/** Locale names beyond LANG (`LC_ALL`, `LC_CTYPE`, and the rest of the LC_* family). */
+export const CHILD_ENV_LC_NAME = /^LC_[A-Z0-9_]+$/i
 
 /**
  * What a registration may set (an ALLOWLIST; everything else is refused):
@@ -53,7 +86,10 @@ export function buildStdioEnv(opts: StdioEnvOptions = {}): Record<string, string
     if (typeof v === 'string' && v !== '' && !v.includes('\0')) out[name] = v
   }
   if (win) {
-    const root = out.SystemRoot ?? 'C:\\Windows'
+    // The child's PATH and SystemRoot come from the validated system root, never a raw planted variable.
+    const root = resolveWindowsSystemRootForHost(base, hostHomedir())
+    out.SystemRoot = root
+    if (out.WINDIR !== undefined) out.WINDIR = root
     out.PATH = `${root}\\System32;${root}`
   } else {
     out.PATH = '/usr/bin:/bin'

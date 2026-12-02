@@ -10,6 +10,7 @@ import {
   emptyModelPolicyEntry,
   type ModelPolicyDocument
 } from '@shared/model-policy'
+import { readModuleSource } from '../test-helpers/module-source'
 import {
   getSettings,
   setSettings,
@@ -31,7 +32,7 @@ import {
   adminManagedContent,
   managedPolicyAuthority
 } from './store'
-import { decryptSecret } from './secrets'
+import { decryptSecret, resetSecretKeyCache } from './secrets'
 import * as winSecurity from './win-security'
 import {
   getPublishedSettingsObservation,
@@ -123,6 +124,39 @@ function operatorPolicy(localSpeechPack: ModelPolicyDocument['localSpeechPack'])
 describe('store', () => {
   let userData: string
 
+  it('a settings mtime lease hides an external write and setSettings stays live', async () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ temperature: 0.1 }), 'utf8')
+    resetSettingsCacheForTests()
+    expect(getSettings().temperature).toBe(0.1)
+    const store = (await import('./store')) as {
+      leaseSettingsMtimes?: (ttlMs: number) => void
+      releaseSettingsMtimeLease?: () => void
+    }
+    expect(typeof store.leaseSettingsMtimes).toBe('function')
+    expect(typeof store.releaseSettingsMtimeLease).toBe('function')
+    store.leaseSettingsMtimes!(60_000)
+    expect(getSettings().temperature).toBe(0.1)
+    const settingsFile = join(userData, 'settings.json')
+    writeFileSync(settingsFile, JSON.stringify({ temperature: 0.8 }), 'utf8')
+    const bumped = new Date(Date.now() + 10_000)
+    utimesSync(settingsFile, bumped, bumped)
+    expect(getSettings().temperature).toBe(0.1)
+    setSettings({ temperature: 0.2 })
+    expect(getSettings().temperature).toBe(0.2)
+    store.releaseSettingsMtimeLease!()
+    expect(getSettings().temperature).toBe(0.2)
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true, temperature: 0.2 }), 'utf8')
+    resetSettingsCacheForTests()
+    store.leaseSettingsMtimes!(60_000)
+    getSettings()
+    writeFileSync(settingsFile, JSON.stringify({ onboardingDone: false, temperature: 0.2 }), 'utf8')
+    const bumpedAgain = new Date(Date.now() + 20_000)
+    utimesSync(settingsFile, bumpedAgain, bumpedAgain)
+    expect(getSettings().onboardingDone).toBe(true)
+    store.releaseSettingsMtimeLease!()
+    expect(getSettings().onboardingDone).toBe(false)
+  })
+
   it('publishes actual settings cache hits and closes an unreadable profile observation', () => {
     writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
     const observed = vi.fn()
@@ -144,22 +178,20 @@ describe('store', () => {
     }
   })
 
-  it('projects the fresh lean route, persists it on the first unrelated write, and preserves it after restart', async () => {
+  it('a fresh lean profile listens on the device: no cloud route is derived, and Parakeet is the engine', async () => {
     await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
-    const projected = getSettings()
-    expect(projected.brokerSpeech).toEqual({ transport: 'broker-v1', engine: 'cloudflare-nova3' })
-    expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    const fresh = getSettings()
+    expect(fresh.brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(fresh.brokerSpeech.transport).not.toBe('broker-v1')
+    expect(fresh.asrEngine).toBe('parakeet')
 
     const saved = setSettings({ temperature: 0.42 })
-    expect(saved.brokerSpeech).toEqual(projected.brokerSpeech)
-    expect(readPersisted(join(userData, 'settings.json'))).toMatchObject({
-      temperature: 0.42,
-      brokerSpeech: projected.brokerSpeech
-    })
+    expect(saved.brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(readPersisted(join(userData, 'settings.json'))).not.toHaveProperty('brokerSpeech')
 
     resetSettingsCacheForTests()
     await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
-    expect(getSettings().brokerSpeech).toEqual(projected.brokerSpeech)
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
   })
 
   it('does not derive the fresh lean route for a pre-existing or malformed managed profile', async () => {
@@ -347,6 +379,7 @@ describe('store', () => {
   afterEach(() => {
     rmSync(userData, { recursive: true, force: true })
     vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
 
@@ -461,7 +494,7 @@ describe('store', () => {
     expect(s.provider).toBe('openai') // user wins
     expect(s.temperature).toBe(0.9) // user wins over managed
     expect(s.suggestEverySec).toBe(30) // managed wins over default
-    expect(s.contentProtection).toBe(true) // untouched default
+    expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
   })
 
   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
@@ -556,7 +589,7 @@ describe('store', () => {
     try {
       const keyFile = join(userData, 'key-minimax.bin')
       writeFileSync(keyFile, Buffer.from('plain:sk-legacy-0001'))
-
+      resetSecretKeyCache()
       // First read returns the plaintext...
       expect(getApiKey('minimax')).toBe('sk-legacy-0001')
       // ...and the file on disk is no longer the legacy plaintext marker, nor readable plaintext.
@@ -603,14 +636,14 @@ describe('store', () => {
   })
 
   describe('RAM-aware fresh ASR default', () => {
-    it('selects Whisper for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
+    it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
       const settingsFile = join(userData, 'settings.json')
 
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(settingsFile)).toBe(false)
       hardware.totalmem.mockReturnValue(4 * 1024 ** 3)
       resetSettingsCacheForTests()
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(hardware.totalmem).toHaveBeenCalledTimes(1)
       expect(existsSync(settingsFile)).toBe(false)
     })
@@ -648,18 +681,14 @@ describe('store', () => {
       expect(getSettings().asrEngine).toBe('apple')
     })
 
-    it('persists the derived Whisper choice when a fresh setup completes', () => {
-      expect(getSettings().asrEngine).toBe('whisper')
+    it('never persists Whisper as a derived engine when a fresh high-RAM setup completes', () => {
+      expect(getSettings().asrEngine).toBe('parakeet')
       expect(existsSync(join(userData, 'settings.json'))).toBe(false)
 
       const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 123 })
 
-      expect(completed.asrEngine).toBe('whisper')
-      expect(readPersisted(join(userData, 'settings.json'))).toMatchObject({
-        onboardingDone: true,
-        onboardingDoneAt: 123,
-        asrEngine: 'whisper'
-      })
+      expect(completed.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, onboardingDoneAt: 123 })
     })
 
     it('keeps a low-RAM completion sparse because Parakeet is already the completed-profile fallback', () => {
@@ -673,7 +702,7 @@ describe('store', () => {
     it('does not persist a derived engine on unrelated writes while setup is incomplete', () => {
       const saved = setSettings({ temperature: 0.42 })
 
-      expect(saved.asrEngine).toBe('whisper')
+      expect(saved.asrEngine).toBe('parakeet')
       expect(readPersisted(join(userData, 'settings.json'))).toEqual({ temperature: 0.42 })
     })
 
@@ -784,6 +813,48 @@ describe('store', () => {
       expect(s.provider).toBe(DEFAULT_SETTINGS.provider)
       expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
     })
+
+    it('an empty settings.json still recovers the profile', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(settingsFile, '')
+      const recovered = JSON.stringify({
+        provider: 'openai',
+        profile: { name: 'Ada Example', company: 'Example Studio' }
+      })
+      writeFileSync(`${settingsFile}.recovered`, recovered, 'utf8')
+
+      const s = getSettings()
+
+      expect(s.profile.name).toBe('Ada Example')
+      expect(s.profile.company).toBe('Example Studio')
+      expect(s.provider).toBe('openai')
+      expect(readFileSync(`${settingsFile}.recovered`, 'utf8')).toBe(recovered)
+    })
+
+    it('a whitespace-only settings.json still recovers the profile', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(settingsFile, ' \n\t')
+      writeFileSync(
+        `${settingsFile}.recovered`,
+        JSON.stringify({ profile: { name: 'Ada Example', company: 'Example Studio' } }),
+        'utf8'
+      )
+
+      const s = getSettings()
+
+      expect(s.profile.name).toBe('Ada Example')
+      expect(s.profile.company).toBe('Example Studio')
+    })
+  })
+
+  describe('durable settings replace', () => {
+    it('writes settings through writeFileDurableSync at the save and the legacy migration', () => {
+      const text = readModuleSource(__dirname, './store').text
+      const calls = text.match(
+        /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
+      )
+      expect(calls).toHaveLength(2)
+    })
   })
 
   describe('mcpConnections migration from legacy bidstackEndpointUrl/bidstackConnected/bidstackTools', () => {
@@ -847,13 +918,13 @@ describe('store', () => {
           bidstackTools: ['push_meeting_recap'],
           mcpConnections: [
             {
-              id: 'plane',
-              kind: 'plane',
-              label: 'Plane',
-              endpointUrl: 'https://mcp.plane.so/http/api-key/mcp',
+              id: 'odoo',
+              kind: 'odoo',
+              label: 'Odoo',
+              endpointUrl: 'https://odoo.example.test/mcp',
               connected: true,
-              tools: ['workitem'],
-              extraHeaders: { 'X-Workspace-slug': 'acme' }
+              tools: ['search'],
+              extraHeaders: {}
             }
           ]
         }),
@@ -863,13 +934,13 @@ describe('store', () => {
       const s = getSettings()
       expect(s.mcpConnections).toEqual([
         {
-          id: 'plane',
-          kind: 'plane',
-          label: 'Plane',
-          endpointUrl: 'https://mcp.plane.so/http/api-key/mcp',
+          id: 'odoo',
+          kind: 'odoo',
+          label: 'Odoo',
+          endpointUrl: 'https://odoo.example.test/mcp',
           connected: true,
-          tools: ['workitem'],
-          extraHeaders: { 'X-Workspace-slug': 'acme' }
+          tools: ['search'],
+          extraHeaders: {}
         }
       ])
     })
@@ -887,7 +958,7 @@ describe('store', () => {
           onboardingDone: true,
           onboardingDoneAt: Date.now(),
           backgroundScreenContext: true,
-          localLlm: { enabled: true, useFor: { suggest: false, summary: false, vision: false } }
+          localLlm: { enabled: true, useFor: { suggest: false, summary: false } }
         }),
         'utf8'
       )
@@ -907,7 +978,7 @@ describe('store', () => {
     const legacyLocal = {
       enabled: true,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: true, summary: true, vision: true },
+      useFor: { suggest: true, summary: true },
       fallback: true
     }
 
@@ -920,7 +991,7 @@ describe('store', () => {
       const s = getSettings()
       expect(s.localLlm.enabled).toBe(false)
       expect(s.localLlm.fallback).toBe(false)
-      expect(s.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+      expect(s.localLlm.useFor).toEqual({ suggest: false, summary: false })
       expect(s.routingMode).toBe('api')
     })
 
@@ -1102,11 +1173,10 @@ describe('store', () => {
       // What the Worker actually puts on the wire when Cloudflare rejects the OPERATOR's account token.
       // The '[metis-proxy-config]' prefix exists so the ask path can tell an operator fault from an
       // ordinary 502 blip; it is routing plumbing, and a user cannot act on it.
-      chatCompletionsCreate.mockRejectedValue(
-        new Error(
-          '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.'
-        )
-      )
+      vi.stubGlobal('fetch', async () => new Response(
+        '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. ' +
+          'The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.',
+        { status: 502 }))
 
       const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
 

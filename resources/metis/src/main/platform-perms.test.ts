@@ -254,6 +254,7 @@ describe('screen diagnosis provider', () => {
     expect(getPlatformPermissions()).toEqual({
       microphone: 'denied',
       screenRecording: 'denied',
+      accessibility: 'unknown',
       screenDiagnosis,
       identity
     })
@@ -308,5 +309,19 @@ describe('D1-5 — a macOS-restricted permission reads as denied, not unknown', 
     setPlatform('win32')
     vi.mocked(systemPreferences.getMediaAccessStatus).mockReturnValue('restricted')
     expect(getPlatformPermissions().microphone).toBe('denied')
+  })
+})
+
+describe('microphoneRestricted: a profile or parental control reads as managed, not as a missing OK', () => {
+  it('flags a restricted microphone on macOS and Windows, and not a plain denial', () => {
+    for (const p of ['darwin', 'win32'] as const) {
+      setPlatform(p)
+      vi.mocked(systemPreferences.getMediaAccessStatus).mockImplementation((k: string) =>
+        k === 'microphone' ? 'restricted' : 'granted'
+      )
+      expect(getPlatformPermissions()).toMatchObject({ microphone: 'denied', microphoneRestricted: true })
+      vi.mocked(systemPreferences.getMediaAccessStatus).mockImplementation(() => 'denied')
+      expect(getPlatformPermissions().microphoneRestricted).toBeFalsy()
+    }
   })
 })

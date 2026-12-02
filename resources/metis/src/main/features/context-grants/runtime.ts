@@ -5,6 +5,7 @@ import type { AttachmentService } from '../attachments'
 import type { DocumentGrants } from './document-grants'
 import { utf8Bytes, type ManifestLog } from './manifest'
 import type { SnapshotStore } from './snapshot-store'
+import { noteAskAttachments } from '../history-merge'
 import type { UserMemory } from '../user-memory'
 
 /** The parts of an ask the manifest and the granted context care about. `prompt` is rewritten in place. */
@@ -117,6 +118,10 @@ export function createContextRuntime(deps: ContextRuntimeDeps): ContextRuntime {
         })
         if (!taken) throw new AttachmentSendError('not-found')
         if (!taken.ok) throw new AttachmentSendError(taken.reason)
+        await noteAskAttachments(
+          input.attachmentConversationKey ?? '',
+          taken.items.map((item) => ({ name: item.name, bytes: item.bytes }))
+        )
         let attachBudget = TURN_CONTEXT_MAX_CHARS
         for (const item of taken.items) {
           if (item.kind === 'image') {

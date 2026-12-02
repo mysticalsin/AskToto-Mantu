@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import {
   constants as fsConstants,
   closeSync,
+  cpSync,
   existsSync,
   fstatSync,
   lstatSync,
@@ -41,6 +42,17 @@ const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
 const electronArchiveTools = createRequire(import.meta.url)('app-builder-lib/out/util/electronGet.js')
 const zipReader = createRequire(import.meta.url)('unzipper')
+
+function isWindowsSigningConfigured(env = process.env, config = null) {
+  if (env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') return false
+  return Boolean(
+    env.WIN_CSC_LINK?.trim() ||
+      env.CSC_LINK?.trim() ||
+      env.AZURE_TENANT_ID?.trim() ||
+      config?.win?.azureSignOptions ||
+      config?.win?.signtoolOptions?.sign
+  )
+}
 
 function sameFileVersion(left, right) {
   return (
@@ -318,6 +330,15 @@ export default async function afterPack(context) {
   // npm can retain optional native packages for multiple platforms in a reused checkout. Keep only
   // the reviewed target addon so a cross-build cannot silently ship an unused foreign executable.
   const unpackedModules = join(resourceDir, 'app.asar.unpacked', 'node_modules')
+  // electron-builder 26 omits this transitive optional platform package. The lean gate requires it.
+  const nativePkg = `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${arch}`
+  const nativeDest = join(unpackedModules, nativePkg)
+  const nativeSrc = join(REPO_ROOT, 'node_modules', nativePkg)
+  if (!existsSync(nativeDest) && existsSync(nativeSrc)) {
+    mkdirSync(unpackedModules, { recursive: true })
+    cpSync(nativeSrc, nativeDest, { recursive: true, dereference: true })
+    console.log(`  • afterPack: copied ${nativePkg} into the unpacked runtime`)
+  }
   const targetSherpas = packagedArches.map((a) => `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${a}`)
   if (existsSync(unpackedModules)) {
     for (const entry of readdirSync(unpackedModules, { withFileTypes: true })) {
@@ -355,9 +376,12 @@ export default async function afterPack(context) {
   // verifier so afterPack checks the binary electron-builder actually produced.
   if (isWin) {
     runtimeCheckArgs.push(`--executable=${context.packager.appInfo.productFilename}.exe`)
-    // Lean candidates are explicitly unsigned. Compare all staged executable bytes, including the
-    // reviewed FFmpeg sidecar, through the package boundary instead of using the signed-release skip.
-    if (!leanProfile) runtimeCheckArgs.push('--post-sign')
+    // Unsigned lean candidates compare all staged executable bytes, including the reviewed FFmpeg
+    // sidecar, through the package boundary. Signed Windows builds (full or lean) have already run
+    // signtool on extraResources .exe files inside doPack before afterPack, so pass --post-sign.
+    if (!leanProfile || isWindowsSigningConfigured(process.env, context.packager?.config)) {
+      runtimeCheckArgs.push('--post-sign')
+    }
   }
   // Verify exactly the architectures this package is meant to carry — the same set the pruning above
   // enforced, so the guard and the pruning can never disagree about what "correct" means.

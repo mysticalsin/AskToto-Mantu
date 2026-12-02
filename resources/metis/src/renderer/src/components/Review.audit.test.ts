@@ -271,43 +271,18 @@ describe('the deferred CRM marker — a push that beat its own autosave (MQA-092
   })
 })
 
-describe('Review.tsx — ClickUp create-task destination (CLICKUP-PUSH.md)', () => {
-  // The ClickUp panel lives in its own hook and section (Q07 extraction), so the contract spans all three modules.
-  const src = ['./Review', './review/useClickupPush', './review/ReviewClickupSection']
-    .map((specifier) => readModuleSource(__dirname, specifier).text)
-    .join('\n')
+describe('Review does not push read-only Brain connections', () => {
+  const src = readModuleSource(__dirname, './Review').text
 
-  it('shows Push to ClickUp and Task in, never attach_task_file or a ClickUp project-ID paste', () => {
-    expect(src).toMatch(/Push to ClickUp/)
-    expect(src).toMatch(/Task in \$\{clickupDestName\}/)
-    expect(src).toMatch(/toolName: 'clickup_create_task'/)
-    expect(src).not.toMatch(/attach_task_file/)
-    const clickupBranch = src.slice(
-      src.indexOf("conn.kind === 'clickup' ? ("),
-      src.indexOf("conn.kind === 'clickup' ? (") + 900
-    )
-    expect(clickupBranch).toMatch(/Task in/)
-    expect(clickupBranch).not.toMatch(/project ID/)
-  })
-
-  it('names an already-connected dest on Push click, never a mount effect', () => {
-    expect(src).toMatch(/mcpClickupDiscoverDestination/)
-    expect(src).toMatch(/void ensureClickupDest\(\)/)
-    const effects = src.match(/useEffect\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\)/g) ?? []
-    expect(effects.length).toBeGreaterThan(0)
-    for (const block of effects) {
-      expect(block).not.toMatch(/mcpPush/)
-      expect(block).not.toMatch(/mcpClickupDiscoverDestination/)
-      expect(block).not.toMatch(/mcpClickupConnect/)
-    }
+  it('has no ClickUp panel and excludes read-only kinds from next steps', () => {
+    expect(src).not.toMatch(/useClickupPush|ReviewClickupSection|Push to ClickUp|mcpClickup/)
+    expect(src).toMatch(/isReadOnlyMcpKind/)
   })
 
   it('never auto-sends: no useEffect calls mcpPush', () => {
     const effects = src.match(/useEffect\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\)/g) ?? []
     expect(effects.length).toBeGreaterThan(0)
-    for (const block of effects) {
-      expect(block).not.toMatch(/mcpPush/)
-    }
+    for (const block of effects) expect(block).not.toMatch(/mcpPush/)
   })
 })
 
@@ -316,7 +291,6 @@ describe('Review.tsx — ClickUp create-task destination (CLICKUP-PUSH.md)', () 
 // addressed by specifier (readModuleSource), so a move fails the test instead of silently reading nothing.
 describe('Review.tsx — honest flags, protected edits, no duplicate pushes (Q07)', () => {
   const src = readModuleSource(__dirname, './Review').text
-  const clickupSrc = readModuleSource(__dirname, './review/useClickupPush').text
   const debriefSrc = readModuleSource(__dirname, './review/ReviewDebrief').text
   const sliceFrom = (text: string, needle: string, length: number): string => {
     const at = text.indexOf(needle)
@@ -360,7 +334,6 @@ describe('Review.tsx — honest flags, protected edits, no duplicate pushes (Q07
   it('a rejected mcpPush returns the card to a retryable error (D4-7)', () => {
     const bodies = [
       sliceFrom(src, 'const sendToCrm = async', 2600),
-      sliceFrom(clickupSrc, 'const send = async', 2600),
       sliceFrom(src, 'const runNextStepPushes = async', 3200)
     ]
     for (const body of bodies) {
@@ -369,10 +342,8 @@ describe('Review.tsx — honest flags, protected edits, no duplicate pushes (Q07
     }
   })
 
-  it('ClickUp and next-step pushes stamp a durable marker and seed from it (D4-6)', () => {
-    expect(clickupSrc).toMatch(/seedClickupPushed\(clickupPushedKey\)/)
-    expect(clickupSrc).toMatch(/recallSetPushMarker\([\s\S]{0,160}'clickup_pushed'/)
-    expect(clickupSrc).toMatch(/const pushed = clickupPushDone\(state\.phase, payload\)/)
+  it('next-step pushes stamp a durable marker and seed from it (D4-6)', () => {
+    expect(src).not.toMatch(/useClickupPush/)
     expect(src).toMatch(/seedNextStepsPushed\(nextStepsPushedKeys\)/)
     expect(src).toMatch(/recallSetPushMarker\([\s\S]{0,160}'next_steps_pushed'/)
   })

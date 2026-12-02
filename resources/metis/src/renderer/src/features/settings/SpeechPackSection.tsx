@@ -9,16 +9,20 @@ import type {
   SpeechPackProgress,
   SpeechPackSnapshot
 } from '@shared/speech-pack'
+import {
+  displayedPackState,
+  downloadsTurnedOffNote,
+  packDiskLine,
+  SPEECH_PACK_STATUS_TIMEOUT_MS,
+  SPEECH_PACK_STATUS_UNAVAILABLE
+} from './speech-pack-section-state'
 
-type ComponentId = SpeechPackComponentSnapshot['componentId']
-type PackState = SpeechPackComponentSnapshot['state']
 type PackProgress = SpeechPackProgress
 type PackSnapshot = SpeechPackSnapshot
 type Action = SpeechPackActionRequest['action']
 type PlanAction = SpeechPackPlanPreviewRequest['action']
 type SpeechPackPlan = Extract<SpeechPackPlanPreviewResult, { ok: true }>['plan']
 type ReviewedPlan = { value: SpeechPackPlan; manifestIdentity: string; engine: PackSnapshot['selectedEngine'] }
-type EngineReadiness = PackSnapshot['engineReadiness']
 export type SpeechPackBridge = {
   speechPackState: () => Promise<PackSnapshot>
   speechPackAction: (request: SpeechPackActionRequest) => Promise<SpeechPackActionResult>
@@ -30,50 +34,6 @@ export type SpeechPackBridge = {
 function sizeLabel(bytes: number): string {
   const gb = bytes / (1024 * 1024 * 1024)
   return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.ceil(bytes / (1024 * 1024))} MB`
-}
-
-function labelFor(state: PackState): string {
-  switch (state) {
-    case 'not-installed':
-      return 'Not downloaded'
-    case 'repair-needed':
-      return 'Needs repair'
-    case 'not-configured':
-      return 'Download unavailable'
-    case 'queued':
-      return 'Starting'
-    case 'downloading':
-      return 'Downloading'
-    case 'verifying':
-      return 'Checking files'
-    case 'self-testing':
-      return 'Testing on this device'
-    case 'ready':
-      return 'Ready'
-    case 'paused':
-      return 'Paused'
-    case 'error':
-      return 'Could not finish'
-  }
-}
-
-function readinessLabel(state: EngineReadiness['state']): string {
-  switch (state) {
-    case 'ready':
-      return 'Ready'
-    case 'model-needed':
-      return 'Model needed'
-    case 'runtime-needed':
-      return 'Runtime needed'
-    case 'not-configured':
-      return 'Runtime not configured'
-    case 'incompatible':
-      return 'Not compatible with this device'
-    case 'repair-needed':
-      return 'Needs repair'
-    case 'unavailable':
-      return 'Unavailable'
-  }
 }
 
 export function SpeechPackSection({
@@ -93,27 +53,51 @@ export function SpeechPackSection({
   useEffect(() => {
     const epoch = ++selectionEpoch.current
     let current = true
+    let settled = false
     setSnapshot(null)
     setProgress(null)
     setPlan(null)
     setMessage(null)
     setBusy(false)
+    let sawSnapshot = false
+    const slow = setTimeout(() => {
+      if (!current || epoch !== selectionEpoch.current || settled || sawSnapshot) return
+      setMessage(SPEECH_PACK_STATUS_UNAVAILABLE)
+    }, SPEECH_PACK_STATUS_TIMEOUT_MS)
     void bridge
       .speechPackState()
       .then((value) => {
-        if (current && epoch === selectionEpoch.current && value.selectedEngine === selectedEngine) {
-          setSnapshot(value)
-          setProgress(value.progress)
-        }
+        if (!current || epoch !== selectionEpoch.current || value.selectedEngine !== selectedEngine) return
+        settled = true
+        setSnapshot(value)
+        setProgress(value.progress)
+        setMessage(null)
       })
       .catch(() => {
-        if (current && epoch === selectionEpoch.current) setMessage('Speech-pack status is unavailable right now.')
+        if (!current || epoch !== selectionEpoch.current) return
+        settled = true
+        setMessage(SPEECH_PACK_STATUS_UNAVAILABLE)
       })
     const unsubscribe = bridge.onSpeechPackProgress((value) => {
-      if (current && epoch === selectionEpoch.current) setProgress(value)
+      if (!current || epoch !== selectionEpoch.current) return
+      setProgress(value)
+      // Byte ticks are frequent. Disk figures live on the snapshot, so reload on any other state.
+      if (value.state === 'downloading') return
+      void bridge
+        .speechPackState()
+        .then((fresh) => {
+          if (!current || epoch !== selectionEpoch.current || fresh.selectedEngine !== selectedEngine) return
+          sawSnapshot = true
+          setSnapshot(fresh)
+          setMessage((currentMessage) =>
+            currentMessage === SPEECH_PACK_STATUS_UNAVAILABLE ? null : currentMessage
+          )
+        })
+        .catch(() => undefined)
     })
     return () => {
       current = false
+      clearTimeout(slow)
       unsubscribe()
     }
   }, [bridge, selectedEngine])
@@ -139,11 +123,11 @@ export function SpeechPackSection({
     !!selectedReadiness &&
     ['ready', 'model-needed', 'runtime-needed', 'repair-needed'].includes(selectedReadiness.state) &&
     row?.state !== 'not-configured'
-  const displayedState = !selectedReadiness
-    ? 'Engine status unavailable'
-    : selectedReadiness.state !== 'ready' && !active
-      ? readinessLabel(selectedReadiness.state)
-      : labelFor(state)
+  const displayedState = displayedPackState(state, selectedReadiness?.state)
+  const diskLine = row ? packDiskLine(row) : null
+  const downloadsOff = currentSnapshot
+    ? downloadsTurnedOffNote(currentSnapshot.featureEnabled, canReviewPlan, active)
+    : null
   const run = async (action: Extract<Action, 'pause' | 'cancel'>): Promise<void> => {
     if (!row) return
     const epoch = selectionEpoch.current
@@ -267,7 +251,9 @@ export function SpeechPackSection({
     <section className="rounded-xl border border-[var(--cl-border)] bg-white/[0.02] p-3">
       <h3 className="text-[13px] font-medium text-[color:var(--cl-foreground)]">On-device speech model</h3>
       {!currentSnapshot ? (
-        <p className="mt-2 text-[11px]">Loading model status…</p>
+        <p role="status" className={message ? 'mt-2 text-[11px] text-amber-300' : 'mt-2 text-[11px]'}>
+          {message ?? 'Loading model status…'}
+        </p>
       ) : currentSnapshot.profileError ? (
         <p role="alert" className="mt-2 text-[11px] text-amber-300">
           Speech-pack settings need repair. Reinstall the official Métis package.
@@ -282,6 +268,16 @@ export function SpeechPackSection({
             </span>
             <span>{sizeLabel(row.downloadBytes)}</span>
           </div>
+          {diskLine ? (
+            <p role="status" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {diskLine}
+            </p>
+          ) : null}
+          {downloadsOff ? (
+            <p role="status" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              {downloadsOff}
+            </p>
+          ) : null}
           {selectedReadiness?.state === 'runtime-needed' && (
             <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
               The selected model is present, but its compatible local runtime is missing.
@@ -289,7 +285,7 @@ export function SpeechPackSection({
           )}
           {!selectedReadiness && (
             <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Engine availability could not be verified. Refresh status before using this model.
+              Engine availability could not be verified.
             </p>
           )}
           {selectedReadiness?.state === 'not-configured' && (
@@ -316,12 +312,12 @@ export function SpeechPackSection({
             />
           )}
           {row.integrity === 'prior-activation-and-size-checked' && state === 'ready' && (
-            <p className="text-[10px] text-[color:var(--cl-muted-foreground)]">
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
               Previously verified files are present. Full verification runs before use after a repair.
             </p>
           )}
           {row.integrity === 'freshly-hash-verified-and-self-tested' && state === 'ready' && (
-            <p className="text-[10px] text-[color:var(--cl-muted-foreground)]">Files and model test passed.</p>
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">Files and model test passed.</p>
           )}
           <div className="flex flex-wrap gap-2">
             {!active && state !== 'ready' && canReviewPlan && (
@@ -374,8 +370,8 @@ export function SpeechPackSection({
                 <ul className="my-1 list-disc pl-4 text-[color:var(--cl-muted-foreground)]">
                   {plan.value.missingComponents.map((item) => (
                     <li key={`${item.componentId}:${item.manifestIdentity}`}>
-                      {item.componentId} · {sizeLabel(item.downloadBytes)} download · {sizeLabel(item.storageBytes)}{' '}
-                      storage
+                      {item.componentId} · {sizeLabel(item.downloadBytes)} download ·{' '}
+                      {sizeLabel(item.storageBytes)} storage
                       {item.sourceHost ? ` · ${item.sourceHost}` : ''}
                       {item.license ? ` · ${item.license}` : ''}
                     </li>
@@ -404,11 +400,11 @@ export function SpeechPackSection({
           </div>
         </div>
       )}
-      {message && (
+      {currentSnapshot && message ? (
         <p role="status" className="mt-2 text-[11px] text-amber-300">
           {message}
         </p>
-      )}
+      ) : null}
     </section>
   )
 }

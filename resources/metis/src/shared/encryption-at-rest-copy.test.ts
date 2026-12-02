@@ -18,6 +18,16 @@ describe('encryption at rest copy', () => {
     expect(mac).toMatch(/not against (other )?software on this Mac/i)
   })
 
+  it('every variant stays under 50 words', () => {
+    for (const copy of [
+      encryptionAtRestCopy('mac'),
+      encryptionAtRestCopy('mac', true),
+      encryptionAtRestCopy('windows')
+    ]) {
+      expect(copy.split(/\s+/).length).toBeLessThan(50)
+    }
+  })
+
   it('Windows copy stays accurate for its own keystore', () => {
     const win = encryptionAtRestCopy('windows')
     expect(win).toMatch(/Windows credential store/)

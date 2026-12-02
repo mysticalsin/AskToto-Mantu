@@ -66,11 +66,82 @@ export function themTracksLookDead(tracks: { readyState: string; muted: boolean 
 }
 
 /**
+ * Resume reopens the microphone when its channel is gone, or no audio track is still live and unmuted.
+ * A live unmuted track stays warm across a plug that did not end it. A mute with no ended event still
+ * needs a new capture: the pause path does not re-acquire, so Resume is the only recovery.
+ */
+export function pausedMicNeedsRecovery(tracks: readonly { readyState: string; muted?: boolean }[] | null): boolean {
+  if (!tracks) return true
+  return !tracks.some((track) => track.readyState === 'live' && track.muted !== true)
+}
+
+/**
  * Acquire the microphone, honouring a chosen deviceId when one is set. If that specific device has gone
  * away (e.g. AirPods disconnected), fall back to the system default so a meeting never loses its mic over
  * a device that vanished. Empty deviceId means "follow the system default" from the start.
  */
 type MicCapture = ListenMicCapture
+
+/**
+ * Exact channelCount, echoCancellation and noiseSuppression are mandatory constraints. Windows
+ * stereo headsets and hands-free radios reject that request with OverconstrainedError, so the
+ * meeting never opens a microphone. Windows asks for mono and processing as a preference.
+ * macOS keeps the exact request: Core Audio honours it, and the contract test pins it.
+ */
+export function meetingMicTrackConstraints(windows: boolean): MediaTrackConstraints {
+  if (!windows) return { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+  return {
+    channelCount: { ideal: 1 },
+    echoCancellation: { ideal: true },
+    noiseSuppression: { ideal: true }
+  }
+}
+
+const TRANSIENT_MEETING_STARTUP_MSG = 'Meeting microphone admission ended during capture startup.'
+const STARTUP_DEVICE_SETTLE_MS = 120
+
+function isTransientMeetingStartupError(error: unknown): boolean {
+  return error instanceof Error && error.message === TRANSIENT_MEETING_STARTUP_MSG
+}
+
+function isMicPermissionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const name = 'name' in error && typeof error.name === 'string' ? error.name : ''
+  return name === 'NotAllowedError' || name === 'PermissionDeniedError'
+}
+
+async function waitSettle(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function acquireMeetingMicWithStartupRetry(
+  constraints: MediaStreamConstraints,
+  meetingStartedAt: number,
+  signal?: AbortSignal
+): Promise<Awaited<ReturnType<typeof acquireMeetingMic>>> {
+  try {
+    return await acquireMeetingMic(constraints, meetingStartedAt, signal)
+  } catch (err) {
+    // Accepting the OS microphone prompt or switching AirPods/Bluetooth from A2DP to HFP fires
+    // `devicechange` mid-getUserMedia, causing acquireMeetingMic to release the startup grant.
+    // Wait briefly for the device graph to settle and retry once before declaring mic unavailable.
+    if (signal?.aborted || !isTransientMeetingStartupError(err)) throw err
+    await waitSettle(STARTUP_DEVICE_SETTLE_MS, signal)
+    if (signal?.aborted) throw err
+    return await acquireMeetingMic(constraints, meetingStartedAt, signal)
+  }
+}
 
 export async function acquireMic(
   deviceId: string,
@@ -78,21 +149,47 @@ export async function acquireMic(
   signal?: AbortSignal
 ): Promise<MicCapture> {
   if (!meetingStartedAt) throw new Error('Meeting microphone admission requires an accepted meeting identity.')
-  const base: MediaTrackConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true }
+  const base = meetingMicTrackConstraints(isWindows)
   let admitted: Awaited<ReturnType<typeof acquireMeetingMic>>
   let usedFallback = false
-  if (!deviceId) {
-    admitted = await acquireMeetingMic({ audio: base }, meetingStartedAt, signal)
-  } else {
+  let lastErr: unknown = null
+  if (deviceId) {
     try {
-      admitted = await acquireMeetingMic(
+      admitted = await acquireMeetingMicWithStartupRetry(
         { audio: { ...base, deviceId: { exact: deviceId } } },
         meetingStartedAt,
         signal
       )
-    } catch {
-      admitted = await acquireMeetingMic({ audio: base }, meetingStartedAt, signal)
-      usedFallback = true
+    } catch (err) {
+      if (signal?.aborted) throw err
+      lastErr = err
+      try {
+        admitted = await acquireMeetingMicWithStartupRetry({ audio: base }, meetingStartedAt, signal)
+        usedFallback = true
+      } catch (fallbackErr) {
+        if (signal?.aborted) throw fallbackErr
+        lastErr = fallbackErr
+        // Final contingency: relaxed `{ audio: true }` for USB/Bluetooth/aggregate mics that reject
+        // channelCount/AEC/NS constraints, plus a single macOS OS-permission ask if NotAllowedError.
+        if (isMicPermissionError(lastErr) && typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+          await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
+          if (signal?.aborted) throw lastErr
+        }
+        admitted = await acquireMeetingMicWithStartupRetry({ audio: true }, meetingStartedAt, signal)
+        usedFallback = true
+      }
+    }
+  } else {
+    try {
+      admitted = await acquireMeetingMicWithStartupRetry({ audio: base }, meetingStartedAt, signal)
+    } catch (err) {
+      if (signal?.aborted) throw err
+      lastErr = err
+      if (isMicPermissionError(lastErr) && typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+        await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
+        if (signal?.aborted) throw lastErr
+      }
+      admitted = await acquireMeetingMicWithStartupRetry({ audio: true }, meetingStartedAt, signal)
     }
   }
   const { stream } = admitted
@@ -149,36 +246,141 @@ async function stripLoopbackProcessing(sys: MediaStream): Promise<void> {
   }
 }
 
+function loopbackRequest(withVideo: boolean): Promise<MediaStream> {
+  return navigator.mediaDevices.getDisplayMedia(
+    withVideo ? { video: { frameRate: 1 }, audio: LOOPBACK_AUDIO } : { audio: LOOPBACK_AUDIO }
+  )
+}
+
+/** A resolved stream can still carry no usable audio (an ended track, or only video). */
+function loopbackHasLiveAudio(stream: MediaStream): boolean {
+  return stream.getAudioTracks().some((track) => track.readyState !== 'ended')
+}
+
+function stopMediaStream(stream: MediaStream): void {
+  for (const track of stream.getTracks()) {
+    try {
+      track.stop()
+    } catch {
+      /* an ended track may throw; the video attempt still has to run */
+    }
+  }
+}
+
+/** How long one epoch may wait on getDisplayMedia before recovery is allowed to try again. */
+export const LOOPBACK_ACQUIRE_TIMEOUT_MS = 15_000
+
 /** The one way a loopback stream is acquired. Windows tries audio-only first so no genuine screen
  *  source is grabbed (and no OS/EDR screen-recording indicator fires) for what the user intended as
- *  system audio; macOS must bind to a 1fps ScreenCaptureKit video stream or the audio never starts. */
-export async function acquireLoopback(): Promise<MediaStream> {
+ *  system audio. A resolved audio-only stream with no live audio track is not success: its tracks
+ *  are stopped and the 1fps video-bound request runs once. A throw from the audio-only request takes
+ *  that same video path, and a second miss does not ask for the screen again. macOS must bind to a
+ *  1fps ScreenCaptureKit video stream or the audio never starts.
+ *  One acquire is in flight per listen epoch. A second caller joins that grant instead of starting
+ *  another getDisplayMedia, which would cancel the first session. A call with no epoch stays on its
+ *  own request so a self-test cannot take or stop the meeting stream. A grant that never settles is
+ *  abandoned after LOOPBACK_ACQUIRE_TIMEOUT_MS so device-change recovery cannot wait for the rest
+ *  of the meeting. The stream returned to Listen is not stopped; only an abandoned late stream is. */
+type LoopbackFlight = { promise: Promise<MediaStream>; callers: number; pending: boolean }
+
+const loopbackFlights = new Map<number, LoopbackFlight>()
+const loopbackCallers = new WeakMap<Promise<MediaStream>, number>()
+
+function loopbackStreamUsable(stream: MediaStream | null): boolean {
+  return stream !== null && stream.getAudioTracks().some((track) => track.readyState !== 'ended')
+}
+
+async function requestLoopbackStream(): Promise<MediaStream> {
   let sys: MediaStream
-  if (isWindows) {
-    try {
-      sys = await navigator.mediaDevices.getDisplayMedia({ audio: LOOPBACK_AUDIO })
-    } catch {
-      sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 1 }, audio: LOOPBACK_AUDIO })
-    }
+  if (!isWindows) {
+    sys = await loopbackRequest(true)
   } else {
-    sys = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 1 }, audio: LOOPBACK_AUDIO })
+    let usedVideo = false
+    try {
+      sys = await loopbackRequest(false)
+    } catch {
+      sys = await loopbackRequest(true)
+      usedVideo = true
+    }
+    if (!loopbackHasLiveAudio(sys) && !usedVideo) {
+      stopMediaStream(sys)
+      sys = await loopbackRequest(true)
+    }
   }
   await stripLoopbackProcessing(sys)
   return sys
+}
+
+function abandonLoopbackStream(stream: MediaStream): void {
+  try {
+    stopMediaStream(stream)
+  } catch {
+    /* callers already moved on; a late stream must not surface */
+  }
+}
+
+/** Return the flight promise itself so recovery can see how many callers joined it. */
+export function acquireLoopback(epoch?: number): Promise<MediaStream> {
+  if (epoch === undefined) return requestLoopbackStream()
+  const existing = loopbackFlights.get(epoch)
+  if (existing?.pending) {
+    existing.callers += 1
+    return existing.promise
+  }
+  let release!: (stream: MediaStream) => void
+  let fail!: (error: unknown) => void
+  const promise = new Promise<MediaStream>((resolve, reject) => {
+    release = resolve
+    fail = reject
+  })
+  const flight: LoopbackFlight = { promise, callers: 1, pending: true }
+  let settled = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const finish = (settle: () => void): void => {
+    if (settled) return
+    settled = true
+    if (timer) clearTimeout(timer)
+    loopbackCallers.set(promise, flight.callers)
+    flight.pending = false
+    if (loopbackFlights.get(epoch) === flight) loopbackFlights.delete(epoch)
+    settle()
+  }
+  timer = setTimeout(() => {
+    finish(() => fail(new Error('system audio capture timed out')))
+  }, LOOPBACK_ACQUIRE_TIMEOUT_MS)
+  loopbackFlights.set(epoch, flight)
+  void requestLoopbackStream().then(
+    (stream) => {
+      if (settled) {
+        abandonLoopbackStream(stream)
+        return
+      }
+      finish(() => release(stream))
+    },
+    (error: unknown) => {
+      if (!settled) finish(() => fail(error))
+    }
+  )
+  return promise
 }
 
 export interface ListenAudioRecoveryHost {
   currentEpoch(): number
   admissionOpen(epoch: number): boolean
   wantsSystemAudio(): boolean
+  /**
+   * Whether a device change may reconnect system audio. A mic-only far side stays quiet.
+   * Defaults to wantsSystemAudio.
+   */
+  wantsSystemReconnect?(): boolean
   /** True while the session is live and unpaused and its source includes the microphone (D2-3). */
   wantsMic(): boolean
   micDeviceId(): string
   meetingStartedAt(): number | undefined
   acquireMic(deviceId: string, meetingStartedAt: number, signal?: AbortSignal): Promise<ListenMicCapture>
   captureSignal?(): AbortSignal | undefined
-  acquireLoopback(): Promise<MediaStream>
-  armAudio(armed: boolean): Promise<void>
+  acquireLoopback(epoch?: number): Promise<MediaStream>
+  armAudio(armed: boolean): Promise<boolean>
   openChannel(speaker: ListenSpeaker, stream: MediaStream, epoch: number, mic?: ListenMicCapture): Promise<boolean>
   hasChannel(speaker: ListenSpeaker): boolean
   stopStream(stream: MediaStream): void
@@ -230,9 +432,13 @@ export interface ListenAudioRecovery {
 /** Total microphone acquisition attempts per loss (the first plus the backed-off retries). */
 export const MIC_RECOVERY_MAX_ATTEMPTS = 4
 
+/** A burst of device-change events collapses into one recovery this long after the last event. */
+export const DEVICE_CHANGE_DEBOUNCE_MS = 250
+
 /** Coordinates device recovery without owning capture policy or UI state. */
 export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): ListenAudioRecovery {
   let micRecovering = false
+  let micRecoveryQueued = false
   let systemRecovering = false
   let deviceChangeTimer: ReturnType<typeof setTimeout> | null = null
   let retryAttempts = 0
@@ -248,15 +454,27 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
   const attemptMic = async (): Promise<void> => {
     const current = host()
     const epoch = current.currentEpoch()
-    if (!current.admissionOpen(epoch) || micRecovering) return
+    if (!current.admissionOpen(epoch) || current.isPaused() || micRecovering) return
     micRecovering = true
     try {
       const meetingStartedAt = host().meetingStartedAt()
       if (!meetingStartedAt) return
+      // A dead channel still counts as present. Release it before acquire so a failed reopen can retry.
+      if (host().hasChannel('you')) {
+        const retired = await host().retireMicForRecovery(epoch)
+        const after = host()
+        if (!after.admissionOpen(epoch) || after.isPaused()) return
+        if (!retired && after.hasChannel('you')) return
+      }
       const mic = await host().acquireMic(host().micDeviceId(), meetingStartedAt, host().captureSignal?.())
-      if (!host().admissionOpen(epoch)) {
-        if (mic.release) await mic.release()
-        else host().stopStream(mic.stream)
+      if (!host().admissionOpen(epoch) || host().isPaused()) {
+        // The meeting already refused this capture. A release error must not look like a lost microphone.
+        try {
+          if (mic.release) await mic.release()
+          else host().stopStream(mic.stream)
+        } catch {
+          /* the follow-up below reopens only if Resume still needs a mic */
+        }
         return
       }
       const opened = await host().openChannel('you', mic.stream, epoch, mic)
@@ -267,7 +485,7 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
       micAttempts = 0
       host().micRecoverySucceeded()
     } catch {
-      if (!host().admissionOpen(epoch)) return
+      if (!host().admissionOpen(epoch) || host().isPaused()) return
       host().publishMicRecoveryFailure(epoch)
       host().micRecoveryFailed()
       micAttempts += 1
@@ -283,19 +501,41 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
         () => {
           micRetryTimer = null
           const latest = host()
-          if (!latest.admissionOpen(epoch) || !latest.wantsMic() || latest.hasChannel('you')) return
+          if (!latest.admissionOpen(epoch) || latest.isPaused() || !latest.wantsMic() || latest.hasChannel('you'))
+            return
           void attemptMic()
         },
         sysRetryDelayMs(micAttempts - 1)
       )
     } finally {
       micRecovering = false
+      // Resume can call recoverMic while this attempt is still releasing a mic it refused because of Pause.
+      // A return here would swallow the attempt's result, so the follow-up is only scheduled.
+      const runQueued = micRecoveryQueued
+      micRecoveryQueued = false
+      const latest = host()
+      if (
+        runQueued &&
+        latest.currentEpoch() === epoch &&
+        latest.admissionOpen(epoch) &&
+        !latest.isPaused() &&
+        latest.wantsMic() &&
+        !latest.hasChannel('you')
+      ) {
+        micAttempts = 0
+        clearMicRetry()
+        void attemptMic()
+      }
     }
   }
 
   // Every externally triggered recovery (track end, device change) starts a fresh retry budget.
   const recoverMic = async (): Promise<void> => {
-    if (micRecovering) return
+    if (micRecovering) {
+      micRecoveryQueued = true
+      return
+    }
+    micRecoveryQueued = false
     micAttempts = 0
     clearMicRetry()
     await attemptMic()
@@ -308,20 +548,38 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
     if (!admitted() || systemRecovering || host().hasChannel('them')) return
     systemRecovering = true
     try {
+      const inFlight = loopbackFlights.get(epoch)
+      if (inFlight?.pending) {
+        const first = await inFlight.promise.then(
+          (stream) => stream,
+          () => null
+        )
+        if (!admitted() || host().hasChannel('them')) return
+        // The owner of this grant opens a live stream. Another getDisplayMedia would cancel it.
+        if (loopbackStreamUsable(first)) return
+      }
       await host().armAudio(true)
-      let stream: MediaStream
+      let acquired: Promise<MediaStream> | null = null
+      let stream: MediaStream | null = null
       try {
         if (!admitted()) return
-        stream = await host().acquireLoopback()
+        acquired = host().acquireLoopback(epoch)
+        stream = await acquired
       } finally {
         await host().armAudio(false)
       }
+      if (!acquired || !stream) return
+      // A joined caller owns this stream. Do not open or stop it here.
+      if ((loopbackCallers.get(acquired) ?? 0) > 1) return
       const liveAudio = stream.getAudioTracks().filter((track) => track.readyState !== 'ended')
       if (!admitted() || !liveAudio.length) {
         host().stopStream(stream)
         return
       }
-      if (!(await host().openChannel('them', stream, epoch)) || !admitted()) return
+      if (!(await host().openChannel('them', stream, epoch)) || !admitted()) {
+        host().stopStream(stream)
+        return
+      }
       retryAttempts = 0
       retryNextAt = 0
       host().systemRecoverySucceeded()
@@ -342,7 +600,7 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
       const channel = latest.themChannel()
       const hasDeathEvidence = !latest.themHeard() || themTracksLookDead(channel?.stream.getAudioTracks() ?? [])
       const verdict = latest.themDeviceChangeAction(
-        latest.wantsSystemAudio(),
+        (latest.wantsSystemReconnect ?? latest.wantsSystemAudio)(),
         !!channel,
         latest.themWindowSeen(),
         hasDeathEvidence
@@ -362,28 +620,33 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
       deviceChangeTimer = setTimeout(() => {
         deviceChangeTimer = null
         const latest = host()
-        if (!latest.admissionOpen(originEpoch)) return
-        if (latest.hasChannel('you')) {
+        if (!latest.admissionOpen(originEpoch) || latest.isStopping()) return
+        // A plug while paused must not drop the warm mic or open a replacement that lights the indicator.
+        if (latest.hasChannel('you') && !latest.isPaused()) {
           void latest
             .retireMicForRecovery(originEpoch)
             .then((retired) => {
               const current = host()
-              if (retired && current.admissionOpen(originEpoch)) current.recoverMicNow()
+              if (retired && current.admissionOpen(originEpoch) && !current.isPaused()) current.recoverMicNow()
             })
             .catch(() => {})
-        } else if (latest.wantsMic() && !micRecovering) {
+        } else if (!latest.isPaused() && latest.wantsMic() && !micRecovering) {
           // The mic channel was lost (a failed or exhausted recovery) and a device just changed: a headset
           // came back or an input was plugged in. Give recovery a fresh budget (D2-3).
           latest.recoverMicNow()
         }
-        const action = latest.themDeviceChangeAction(latest.wantsSystemAudio(), latest.hasChannel('them'), null)
+        const action = latest.themDeviceChangeAction(
+          (latest.wantsSystemReconnect ?? latest.wantsSystemAudio)(),
+          latest.hasChannel('them'),
+          null
+        )
         if (action === 'watch') armThemProbation()
         else if (action === 'recover') {
           retryAttempts = 0
           retryNextAt = 0
           latest.recoverSystemNow()
         }
-      }, 800)
+      }, DEVICE_CHANGE_DEBOUNCE_MS)
     }
     target.addEventListener('devicechange', onDeviceChange)
     return () => {

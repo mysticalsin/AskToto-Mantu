@@ -11,7 +11,7 @@ const getGraphTokenOutcome = vi.hoisted(() =>
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => 'graph-token'), getGraphTokenOutcome }))
 vi.mock('./logger', () => ({ auditLog: vi.fn() }))
 
-import { calendarToday, calendarTodayForConnector, safeTimeZone } from './calendar'
+import { calendarToday, calendarTodayForConnector, calendarUpcomingForCoach, safeTimeZone } from './calendar'
 
 // MQA-026 — "today's agenda" must be the user's LOCAL day. Graph interprets calendarView's
 // startDateTime/endDateTime by the offset carried in the value and ignores Prefer: outlook.timezone for
@@ -120,6 +120,115 @@ describe('calendarTodayForConnector — observed account health signals', () => 
       ok: true,
       healthSignal: 'operation_succeeded'
     })
+  })
+})
+
+describe('calendarUpcomingForCoach', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  const NOW = Date.parse('2026-11-19T15:00:00Z')
+  const GRAPH_EVENT = {
+    subject: 'Acme weekly sync',
+    start: { dateTime: '2026-11-19T15:08:00.0000000' },
+    end: { dateTime: '2026-11-19T15:38:00.0000000' },
+    isAllDay: false,
+    sensitivity: 'confidential',
+    attendees: [
+      { emailAddress: { address: 'Dana@Mail.Acme.com', name: 'Dana Reyes' } },
+      { emailAddress: { address: 'someone@gmail.com' } },
+      { emailAddress: { address: 'lee@acme.com' } },
+      { emailAddress: { address: 'not-an-address' } }
+    ]
+  }
+
+  function stubFetch(body: unknown, ok = true) {
+    const fetchMock = vi.fn(async () => ({ ok, status: ok ? 200 : 500, json: async () => body }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('asks Graph for the sensitivity label, in UTC, over the next day', async () => {
+    const fetchMock = stubFetch({ value: [] })
+    await calendarUpcomingForCoach(NOW)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }]
+    const q = new URL(url).searchParams
+    expect(q.get('$select')).toContain('sensitivity')
+    expect(q.get('startDateTime')).toBe('2026-11-19T15:00:00.000Z')
+    expect(q.get('endDateTime')).toBe('2026-11-20T15:00:00.000Z')
+    expect(init.headers.Prefer).toBe('outlook.timezone="UTC"')
+  })
+
+  it('returns times in epoch milliseconds, the sensitivity, and only the organisation of each attendee', async () => {
+    stubFetch({ value: [GRAPH_EVENT] })
+    const events = await calendarUpcomingForCoach(NOW)
+    expect(events).toEqual([
+      {
+        subject: 'Acme weekly sync',
+        startMs: Date.parse('2026-11-19T15:08:00Z'),
+        endMs: Date.parse('2026-11-19T15:38:00Z'),
+        allDay: false,
+        sensitivity: 'confidential',
+        attendeeOrgs: ['acme']
+      }
+    ])
+    expect(JSON.stringify(events)).not.toMatch(/dana|reyes|@/i)
+  })
+
+  it('asks for the cancelled flag and the response, and skips cancelled and declined events', async () => {
+    const fetchMock = stubFetch({
+      value: [
+        { ...GRAPH_EVENT, subject: 'Cancelled', isCancelled: true },
+        { ...GRAPH_EVENT, subject: 'Declined', responseStatus: { response: 'declined' } },
+        { ...GRAPH_EVENT, subject: 'Accepted', responseStatus: { response: 'accepted' } },
+        { ...GRAPH_EVENT, subject: 'Organiser', isCancelled: false, responseStatus: { response: 'organizer' } },
+        { ...GRAPH_EVENT, subject: 'Tentative', responseStatus: { response: 'tentativelyAccepted' } },
+        { ...GRAPH_EVENT, subject: 'Unanswered' }
+      ]
+    })
+    const events = await calendarUpcomingForCoach(NOW)
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    const select = new URL(url).searchParams.get('$select') ?? ''
+    expect(select).toContain('isCancelled')
+    expect(select).toContain('responseStatus')
+    expect(events?.map((e) => e.subject)).toEqual(['Accepted', 'Organiser', 'Tentative', 'Unanswered'])
+  })
+
+  it('the agenda read asks for neither field and returns the same shape', async () => {
+    const fetchMock = stubFetch({ value: [{ ...GRAPH_EVENT, isCancelled: true }] })
+    const result = await calendarToday('UTC')
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    const select = new URL(url).searchParams.get('$select') ?? ''
+    expect(select).not.toContain('isCancelled')
+    expect(select).not.toContain('responseStatus')
+    expect(result.events).toHaveLength(1)
+    expect(result.events?.[0]).not.toHaveProperty('isCancelled')
+    expect(result.events?.[0]).not.toHaveProperty('responseStatus')
+  })
+
+  it('an event with no usable times is left out', async () => {
+    stubFetch({ value: [{ subject: 'Broken', start: {}, end: {} }, GRAPH_EVENT] })
+    expect((await calendarUpcomingForCoach(NOW))?.map((e) => e.subject)).toEqual(['Acme weekly sync'])
+  })
+
+  it('is null without a token or when Graph fails', async () => {
+    stubFetch({}, false)
+    expect(await calendarUpcomingForCoach(NOW)).toBeNull()
+    stubFetch({ value: [GRAPH_EVENT] })
+    const { getGraphToken } = await import('./auth')
+    vi.mocked(getGraphToken).mockResolvedValueOnce(null as never)
+    expect(await calendarUpcomingForCoach(NOW)).toBeNull()
+  })
+
+  it('the agenda still answers with the same event shape, without the sensitivity', async () => {
+    stubFetch({ value: [GRAPH_EVENT] })
+    const result = await calendarToday('UTC')
+    expect(result.ok).toBe(true)
+    expect(result.events?.[0]).not.toHaveProperty('sensitivity')
+    expect(result.events?.[0]?.attendees).toBe(4)
   })
 })
 

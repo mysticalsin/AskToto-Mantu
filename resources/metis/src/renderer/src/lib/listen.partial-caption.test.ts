@@ -146,7 +146,7 @@ const fullText = 'What is the roadmap for Europe?'
 const laterText = 'Please send the revised plan tomorrow.'
 const fixedNow = 1_700_000_000_000
 
-type EngineResponse = { text: string; name: string }
+type EngineResponse = { text: string; name?: string; echo?: boolean }
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void }
 
 let engineResponsePromises: Array<Promise<EngineResponse>> = []
@@ -288,6 +288,62 @@ describe.each(['parakeet', 'apple', 'whisper'] as const)('%s live caption behavi
     expect(api.lines.map((line) => line.text)).toEqual([fullText, laterText])
     expect(api.text()).toBe(`THEM (Alice): ${fullText}\nTHEM (Alice): ${laterText}`)
     expect(onQuestion).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe.each(['parakeet', 'apple'] as const)('%s echo final clears the partial caption', (engine) => {
+  it('drops the provisional caption and keeps no empty echo text', async () => {
+    const onQuestion = vi.fn()
+    engineResponsePromises = [
+      Promise.resolve({ text: 'operator words in the partial', name: 'Alice' }),
+      Promise.resolve({ text: '', echo: true })
+    ]
+    await startSession(engine, onQuestion)
+
+    await emitCaption(engine, 'operator words in the partial', true)
+    let api = render(onQuestion, engine)
+    expect(api.lines).toHaveLength(1)
+    expect(api.lines[0]).toMatchObject({
+      speaker: 'them',
+      text: 'operator words in the partial',
+      provisional: true
+    })
+
+    // Same-timestamp placeholder cleanup would delete this caption for the wrong reason.
+    vi.setSystemTime(fixedNow + 1000)
+    await emitCaption(engine, '', false)
+    api = render(onQuestion, engine)
+
+    expect(api.lines).toEqual([])
+    expect(api.text()).toBe('')
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+
+  it('keeps an earlier final line when echo removes only the later partial', async () => {
+    const onQuestion = vi.fn()
+    const kept = 'Please send the revised plan tomorrow.'
+    engineResponsePromises = [
+      Promise.resolve({ text: kept, name: 'Alice' }),
+      Promise.resolve({ text: 'operator words in the partial', name: 'Alice' }),
+      Promise.resolve({ text: '', echo: true })
+    ]
+    await startSession(engine, onQuestion)
+
+    await emitCaption(engine, kept, false)
+    vi.setSystemTime(fixedNow + 1000)
+    await emitCaption(engine, 'operator words in the partial', true)
+    let api = render(onQuestion, engine)
+    expect(api.lines.map((line) => line.text)).toEqual([kept, 'operator words in the partial'])
+    expect(api.lines[0]?.provisional).toBeUndefined()
+    expect(api.lines[1]?.provisional).toBe(true)
+
+    vi.setSystemTime(fixedNow + 2000)
+    await emitCaption(engine, '', false)
+    api = render(onQuestion, engine)
+
+    expect(api.lines.map((line) => line.text)).toEqual([kept])
+    expect(api.lines[0]?.provisional).toBeUndefined()
+    expect(api.text()).toBe(`THEM (Alice): ${kept}`)
   })
 })
 
@@ -480,5 +536,142 @@ describe('questions-only trigger boundaries (whisper)', () => {
       expect.objectContaining({ text: 'What is the price for this' }),
       expect.objectContaining({ kind: 'question' })
     )
+  })
+})
+
+describe('stale partial already behind its final', () => {
+  it('does not decode a partial when that speaker final is already queued', async () => {
+    let resolveStatus!: (value: { ready: boolean; addonError: null }) => void
+    const feeds: number[] = []
+    const toto = window.toto as {
+      parakeetStatus: () => Promise<{ ready: boolean; addonError: null }>
+      parakeetFeed: (audio: Float32Array) => Promise<{ text: string; name: string }>
+    }
+    toto.parakeetStatus = () => new Promise((resolve) => void (resolveStatus = resolve))
+    toto.parakeetFeed = async (audio: Float32Array) => {
+      feeds.push(audio.length)
+      return { text: `window-${audio.length}`, name: 'Alice' }
+    }
+    const api = render(vi.fn(), 'parakeet')
+    const started = api.start('system', 'fast', 'parakeet', 'English')
+    await started
+    await settlePromises()
+    const worklet = worklets.at(-1)
+    if (!worklet || !resolveStatus) throw new Error('capture did not wait for Parakeet')
+    const partial = new Float32Array([0.2, 0.1, 0.2, 0.1])
+    const finalAudio = new Float32Array([0.2, 0.1, 0.2, 0.1, 0.3, 0.2, 0.1, 0.4])
+    worklet.emit({ audio: partial, partial: true })
+    worklet.emit({ audio: finalAudio, partial: false })
+    await settlePromises()
+    expect(feeds).toEqual([])
+    resolveStatus({ ready: true, addonError: null })
+    await settlePromises()
+    expect(feeds).toEqual([finalAudio.length])
+  })
+})
+
+describe('window boundary on the live commit path', () => {
+  it('drops the repeated word and keeps the later window time', async () => {
+    engineResponsePromises = [
+      Promise.resolve({ text: 'Please confirm the budget is three', name: 'Alice' }),
+      Promise.resolve({ text: 'three point five million euros by friday', name: 'Alice' })
+    ]
+    const onQuestion = vi.fn()
+    await startSession('parakeet', onQuestion)
+    await emitCaption('parakeet', '', false)
+    await emitCaption('parakeet', '', false)
+    const api = render(onQuestion, 'parakeet')
+    expect(api.lines.map((line) => line.text)).toEqual([
+      'Please confirm the budget is three.',
+      'point five million euros by Friday.'
+    ])
+    expect(api.lines[1]?.t).toBeGreaterThanOrEqual(api.lines[0]?.t ?? 0)
+  })
+})
+
+describe('whisper echo final clears the partial caption', () => {
+  it('drops the them partial when the final only repeats you', async () => {
+    const you = 'Please send the revised plan tomorrow.'
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    const worker = workers.at(-1)
+    const worklet = worklets.at(-1)
+    if (!worker || !worklet) throw new Error('whisper capture was not opened')
+
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({ type: 'text', text: you, speaker: 'you', partial: false })
+    await settlePromises()
+
+    vi.setSystemTime(fixedNow + 1_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: true })
+    await settlePromises()
+    worker.emit({ type: 'text', text: 'please send the revised', speaker: 'them', partial: true })
+    await settlePromises()
+    let api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([you, 'please send the revised'])
+
+    vi.setSystemTime(fixedNow + 2_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({
+      type: 'text',
+      text: 'please send the revised plan tomorrow',
+      speaker: 'them',
+      partial: false
+    })
+    await settlePromises()
+    api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([you])
+    expect(api.lines[0]?.provisional).toBeUndefined()
+    expect(onQuestion).not.toHaveBeenCalled()
+  })
+
+  it('drops the them partial when a stitched final is only the you line', async () => {
+    const them = 'We should ship the fix today.'
+    const you = 'Please send the revised plan tomorrow.'
+    const onQuestion = vi.fn()
+    await startSession('whisper', onQuestion)
+    const worker = workers.at(-1)
+    const worklet = worklets.at(-1)
+    if (!worker || !worklet) throw new Error('whisper capture was not opened')
+
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({ type: 'text', text: them, speaker: 'them', partial: false })
+    await settlePromises()
+    vi.setSystemTime(fixedNow + 1_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({ type: 'text', text: you, speaker: 'you', partial: false })
+    await settlePromises()
+
+    vi.setSystemTime(fixedNow + 2_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: true })
+    await settlePromises()
+    worker.emit({
+      type: 'text',
+      text: 'ship the fix today please send the revised',
+      speaker: 'them',
+      partial: true
+    })
+    await settlePromises()
+    let api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([them, you, 'please send the revised'])
+
+    vi.setSystemTime(fixedNow + 3_000)
+    worklet.emit({ audio: new Float32Array([0.2, -0.1, 0.3]), partial: false })
+    await settlePromises()
+    worker.emit({
+      type: 'text',
+      text: 'ship the fix today please send the revised plan tomorrow',
+      speaker: 'them',
+      partial: false
+    })
+    await settlePromises()
+    api = render(onQuestion, 'whisper')
+    expect(api.lines.map((line) => line.text)).toEqual([them, you])
+    expect(api.lines.some((line) => line.provisional)).toBe(false)
+    expect(onQuestion).not.toHaveBeenCalled()
   })
 })

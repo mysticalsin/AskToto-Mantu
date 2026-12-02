@@ -650,4 +650,17 @@ describe('meeting microphone admission lifecycle', () => {
     controller.abort()
     expect(env.releaseMeetingMicCapture).toHaveBeenCalledOnce()
   })
+
+  it('a main-owned slot the renderer never opened ends the meter wait only when that slot is released', async () => {
+    const env = setup()
+    vi.mocked(window.toto.startInputSession).mockResolvedValueOnce({ ok: false, reason: 'busy' })
+    const { acquireInteractiveMic, onInteractiveLeaseEnded } = await import('./input-mic-admission')
+    await acquireInteractiveMic({ audio: true }, 'conversation').catch(() => undefined)
+    const ended: Array<string | undefined> = []
+    onInteractiveLeaseEnded((reason) => ended.push(reason))
+    env.revokeInput({ sessionId: 'b'.repeat(48), revision: 1, reason: 'arbitration-preempted' })
+    expect(ended).toEqual(['arbitration-preempted'])
+    env.revokeInput({ sessionId: 'c'.repeat(48), revision: 1, reason: 'screen-locked' })
+    expect(ended).toEqual(['arbitration-preempted'])
+  })
 })

@@ -1,44 +1,62 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
-import { DustSignInFlow, type DustSignInState } from './dust-sign-in-flow'
+import { DustSignInFlow, type DustSignInState, type DustWorkspace } from './dust-sign-in-flow'
 
-/** React binding of DustSignInFlow over window.toto (main keeps the device code and tokens). */
+/** React binding of the one Dust sign-in flow. Main keeps the device code and the tokens. */
 export function useDustSignIn(opts: {
-  settings: PublicSettings | null | undefined
-  /** Settings patch from useSettings. */
-  patch: (p: Partial<PublicSettings>) => Promise<unknown> | void
-  /** Re-reads settings from main. */
+  settings: PublicSettings
+  patch: (next: Partial<PublicSettings>) => Promise<unknown> | void
   refresh: () => Promise<unknown> | void
-}): { state: DustSignInState; flow: DustSignInFlow } {
-  // The flow lives for the whole mount; it reads the latest settings and callbacks through this ref.
+}): {
+  state: DustSignInState
+  start: () => Promise<void>
+  cancel: () => void
+  choose: (workspace: DustWorkspace) => Promise<void>
+} {
+  const [state, setState] = useState<DustSignInState>({ phase: 'idle' })
+  const setStateRef = useRef(setState)
+  setStateRef.current = setState
   const latest = useRef(opts)
   latest.current = opts
-  const flow = useMemo(
-    () =>
-      new DustSignInFlow({
-        begin: () => window.toto.dustLoginBegin(),
-        poll: () => window.toto.dustLoginPoll() as Promise<{ status: string; error?: string }>,
-        pick: (id) => window.toto.dustLoginPickWorkspace(id),
-        installCli: () => window.toto.dustInstallCli(),
-        useDust: async () => {
-          const { settings, patch, refresh } = latest.current
-          const locked = settings?.managedKeys?.includes('provider') ?? false
-          if (!locked && settings?.provider !== 'dust') await patch({ provider: 'dust' })
-          else await refresh()
-        },
-        preferredWorkspaceId: () => latest.current.settings?.dustWorkspaceId ?? '',
-        now: () => Date.now(),
-        wait: (ms) => new Promise((r) => setTimeout(r, ms))
-      }),
-    []
-  )
-  const [state, setState] = useState<DustSignInState>(flow.current)
+  const flowRef = useRef<DustSignInFlow | null>(null)
+  if (flowRef.current === null) {
+    const created = new DustSignInFlow({
+      begin: () => window.toto.dustLoginBegin(),
+      poll: () => window.toto.dustLoginPoll(),
+      pick: (id) => window.toto.dustLoginPickWorkspace(id),
+      useDust: async () => {
+        const current = latest.current
+        const list = current.settings.allowedProviders
+        if (list && !list.includes('dust')) {
+          await current.refresh()
+          return
+        }
+        const locked = current.settings.managedKeys?.includes('provider') ?? false
+        if (!locked && current.settings.provider !== 'dust') await current.patch({ provider: 'dust' })
+        await current.refresh()
+      },
+      preferredWorkspaceId: () => latest.current.settings.dustWorkspaceId ?? '',
+      now: () => Date.now(),
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    })
+    created.subscribe((next) => setStateRef.current(next))
+    flowRef.current = created
+  }
   useEffect(() => {
-    const off = flow.subscribe(setState)
+    const active = flowRef.current
     return () => {
-      off()
-      flow.cancel()
+      active?.cancel()
+      void window.toto.dustLoginCancel()
     }
-  }, [flow])
-  return { state, flow }
+  }, [])
+  const flow = flowRef.current as DustSignInFlow
+  return {
+    state,
+    start: () => flow.start(),
+    cancel: () => {
+      flow.cancel()
+      void window.toto.dustLoginCancel()
+    },
+    choose: (workspace) => flow.choose(workspace)
+  }
 }

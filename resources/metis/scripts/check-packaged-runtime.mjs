@@ -444,7 +444,7 @@ for (const [root, files] of runtimeByRoot) {
   requireExactInventory(join(resourcesRoot, root), inventoryFromFiles(files), `${root} runtime`)
 }
 
-// Compact Qwen is a self-contained offline default. Exact inventory rejects extra models/caches;
+// Compact local model is a self-contained offline default. Exact inventory rejects extra models/caches;
 // immutable weights and license must match their pinned sizes and hashes even after native signing.
 await verifyLocalModelPayload(join(resourcesRoot, 'local-llm'))
 
@@ -670,5 +670,5 @@ console.log(
 
 console.log(
   `[check:packaged-runtime] OK ${target} (${postSign ? 'post-sign' : 'pre-sign'}) — exact reviewed ` +
-    'Qwen, ASR/ORT, llama-server, FFmpeg, Sherpa, and executable architecture'
+    'Local model, ASR/ORT, llama-server, FFmpeg, Sherpa, and executable architecture'
 )

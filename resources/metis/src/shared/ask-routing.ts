@@ -9,7 +9,11 @@
  * 6. Seats never store raw LLM keys. Heartbeat fundedProviders are IDs only.
  */
 
-export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli'] as const
+/**
+ * The CLIs Ask can run, in pick order: Claude Code, Codex, Gemini CLI. (Cursor agent has no reliable stdin one-shot,
+ * so it is detect-only.)
+ */
+export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli', 'gemini-cli'] as const
 export type CliProviderId = (typeof CLI_PROVIDER_IDS)[number]
 
 /** Provider IDs Operator may host. IDs only — never a raw key, CLI token, Dust, or local. */
@@ -18,7 +22,6 @@ export const OPERATOR_HOSTED_PROVIDER_IDS = [
   'openai',
   'nvidia',
   'deepseek',
-  'qwen',
   'minimax',
   'kimi',
   'openrouter',
@@ -66,7 +69,7 @@ export type AskRoute = {
 }
 
 export function isCliProviderId(id: string): id is CliProviderId {
-  return id === 'claude-cli' || id === 'codex-cli'
+  return (CLI_PROVIDER_IDS as readonly string[]).includes(id)
 }
 
 export function isDustChatForbidden(provider: string, pinnedDust: boolean): boolean {

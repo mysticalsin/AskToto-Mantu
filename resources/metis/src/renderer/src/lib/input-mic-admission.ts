@@ -29,7 +29,12 @@ function noteLeaseEnded(reason?: InputSessionStopReason): void {
 
 function receiveRevocation(event: InputSessionRevoked): void {
   const record = sessions.get(event.sessionId)
-  if (!record || record.lease.revision !== event.revision) return
+  if (!record || record.lease.revision !== event.revision) {
+    // A standalone hold's slot is not one of this renderer's sessions. Its release is the signal the meter
+    // waits on after a busy refusal. Any other unknown revocation (a lock, a hide, a sign-out) stays final.
+    if (!record && event.reason === 'arbitration-preempted') noteLeaseEnded(event.reason)
+    return
+  }
   record.revoked = true
   record.reason = event.reason
   for (const cleanup of [...record.cleanups]) {
@@ -168,8 +173,8 @@ export async function acquireInteractiveMic(
       record.cleanups.clear()
       sessions.delete(record.lease.sessionId)
       if (!record.revoked) {
-        noteLeaseEnded()
         await window.toto.stopInputSession({ sessionId: record.lease.sessionId }, record.context).catch(() => undefined)
+        noteLeaseEnded()
       }
     }
   }

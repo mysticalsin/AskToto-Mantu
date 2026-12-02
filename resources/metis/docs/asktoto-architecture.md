@@ -33,9 +33,9 @@ Outside the monolith are the few things that run elsewhere, each with its own co
 |---|---|---|
 | Operator | `operator/` | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access ([runbook](operator/RUNBOOKS.md)) |
 | Cloudflare proxy | `cloudflare-proxy/` | Worker that keeps provider account tokens out of the app ([CLOUDFLARE.md](CLOUDFLARE.md)) |
-| License service | `license-server/` | Activation service; enforcement is compiled off in the app ([plan](license-platform-plan.md)) |
+| Operator licences | `operator/` | Seat licences stay. Self-hosted service removed |
 | Mantu Intelligence | `intelligence/` | Separate Vite/React bundle the main process opens in its own window |
-| Native macOS | `native-app/`, `native/` | Swift MetisKit and helper; the native app ships separately ([PLATFORM-MAP.md](PLATFORM-MAP.md)) |
+| Native macOS helper | `native/` | Helper shipped inside the Electron app ([PLATFORM-MAP.md](PLATFORM-MAP.md)) |
 | Server intelligence plane | `services/` | Local compose profile only; nothing is deployed until the owner approves a host |
 
 Operational procedures for all of the above are in [`docs/runbooks/`](runbooks/qa.md); the docs map is [`docs/README.md`](README.md).
@@ -406,7 +406,7 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 **Speaker tracking.** Source-based assignment (mic track = `'you'`, system loopback = `'them'`) is cheap and robust for 2-party calls. It breaks only when the remote side has multiple distinct speakers in a group call. When that matters, extend `commitLine()` with a lightweight on-device diarizer: buffer ~25 s of `speaker='them'` audio, run `onnx-community/pyannote-segmentation-3.0` (WASM, ~18 MB) to segment it, then reassign sub-lines as `'them:alice'` / `'them:bob'`. Do not add this now — it adds 200-400 ms of batch latency and the corpus need is not yet established.
 
-**OCR vs cloud vision.** Métis currently sends the JPEG screenshot directly to the LLM (`provider.vision=true`). This is the correct default — cloud vision understands layouts, charts, code, and diagrams that text-extraction cannot. Local OCR (Tesseract.js WASM, ~2 MB) is only worth adding as a **text pre-extraction shortcut** for dense-text screenshots (terminals, spreadsheets): extract the text on-device in ~150 ms, pass it as context instead of the image, cutting the upload payload by ~70% and saving ~200 ms TTFT on slow connections. Gate it behind `settings.localOcr` (default off). Never use local OCR as a replacement for cloud vision on mixed-content screens.
+**Screen asks.** The JPEG never leaves the machine. The model receives the OCR text, or the canned empty-screen line.
 
 **Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'deep'` and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'` — this is the manual refine path, requiring no second model call in the happy case.
 
@@ -1277,14 +1277,24 @@ settings.changed | graph.purged | calendar.read | app.crash | meeting.detect.deg
 | Decrypted temp files unlinked on quit | `app.on('will-quit')` hook in `transcripts.ts → decryptToTemp()` |
 | No OS/security bypass (no `shell.openExternal` to untrusted URLs, no `nodeIntegration: true`) | `BrowserWindow` created with `nodeIntegration: false`, `contextIsolation: true`; only `contextBridge` methods exposed |
 
-### I.12 License gate & phone-home activation (auth, beyond SSO)
+### I.12 License gate (auth, beyond SSO)
 
-B.1 covers Azure AD SSO — but that is not the whole auth story. Métis also has a second, independent gate: a **seat-capped, phone-home license check** against a self-hosted `license-server/` (a standalone Node service at the repo root, with its own README/Dockerfile/tests and design doc, `docs/license-platform-plan.md`).
+B.1 covers Azure AD SSO. Device licensing is a separate client that stays for the
+frozen onboarding scene. The self-hosted license service, the Settings license
+section, and the 12-hour phone-home timer are removed. Operator seat licences stay.
+See `docs/license-platform-plan.md`.
 
-- **Compiled off, not merely defaulted off (MQA-068).** `settings.licenseGateEnabled` defaults `false` (`shared/ipc.ts`), but turning it on — in Settings or via a machine-wide managed-config — changes nothing in a shipped build. Two renderer constants sit above it: `App.tsx`'s `LICENSE_ENFORCEMENT` (the `<LicenseGate>` branch is unreachable and `license:gate` is never even called) and `Settings.tsx`'s `LICENSE_UI_ENABLED` (the only activation form in the app never renders). Since `licenseValid` can only be set by an activation, main's 12h revocation heartbeat — gated on `licenseGateEnabled && licenseValid` — can never run either. The whole subsystem is inert on every shipped build.
-- **If both constants were flipped**, `App.tsx` would render three stacked gates in priority order: **License → SSO → Onboarding**. `<LicenseGate>` outranks the Azure AD `<SignInWall>` deliberately — a revoked or unlicensed device should learn that before it burns an SSO round trip or gets as far as onboarding. They move together, in one change, or not at all: flipping `LICENSE_ENFORCEMENT` alone ships a blocking gate with no way to activate past it.
-- **Mechanics.** `main/license.ts`'s `checkLicenseGrace()` is the boot-time verdict function, called via a `license:gate` IPC handler. It implements a soft grace window (7 days — no network call at all while `licenseValid` and inside it) and a hard cap (30 days — even fully offline, a validated license keeps working this long before the app blocks). A 12-hour background interval re-validates via `heartbeat()` whenever the gate is on and the license is currently valid. Each install gets a stable, hostname-independent machine ID (`getMachineId()`, a random UUID persisted to `userData/machine-id.txt`) so a renamed machine or a different OS login doesn't silently burn a new seat.
-- **Server side** (out of scope for this doc; see `docs/license-platform-plan.md`): seat-capped per-company licenses, an admin dashboard, webhooks, audit log, CSV export, and deploy infra (`fly.toml`, `docker-compose.prod.yml`, `Caddyfile`). None of that is required reading to understand the client-side gate above — the client only ever speaks the server's fixed JSON contract.
+- **Compiled off (MQA-068).** `LICENSE_ENFORCEMENT` in `App.tsx` is false.
+  `settings.licenseGateEnabled` does not turn the gate on, in Settings or in a
+  machine-wide managed-config. The `<LicenseGate>` branch is unreachable and the
+  boot path does not call `license:gate`. Nothing starts a revocation timer.
+- **What stays.** `src/main/license.ts` still speaks the fixed JSON contract the
+  frozen onboarding scene calls (`licenseActivate`, `license:config`).
+  `checkLicenseGrace()` remains the verdict function for a future gate. Each
+  install still has a stable machine id (`getMachineId()`, a random UUID in
+  `userData/machine-id.txt`). Turning `LICENSE_ENFORCEMENT` on without restoring
+  an activation form would block the app with no way through. Do not flip that
+  constant alone.
 
 ---
 
@@ -1320,7 +1330,14 @@ Stay current on Electron (now 39 — Chromium 142, Node 22; minimum macOS 12). K
 
 **Verdict: TypeScript in the Electron main process. No additional server language.**
 
-Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, including `cloudflare` against the operator Worker URL held in `settings.cloudflareBaseUrl`, plus `dust` over REST, plus `local` over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local subprocess spawns via `main/cli.ts` — distinct from the small strategy shim at `main/llm/cli.ts`), OS keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess spawning, brain extraction (C.5), and license-gate phone-home checks (I.12). All of this works today in TypeScript with zero server infrastructure.
+Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured
+provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, including `cloudflare`
+against the operator Worker URL held in `settings.cloudflareBaseUrl`, plus `dust` over REST, plus `local`
+over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local
+subprocess spawns via `main/cli.ts`, distinct from the small strategy shim at `main/llm/cli.ts`), OS
+keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess
+spawning, brain extraction (C.5), and the compiled-off license client (I.12). All of this works today in
+TypeScript with zero server infrastructure.
 
 The only plausible reason to add a server is multi-device transcript sync (e.g., a user wants to access their meeting history from a second machine). That is a future feature, not a v1 blocker. If it lands, the right choice is a minimal Node/TypeScript HTTPS endpoint (sharing the existing `shared/` types and `ipc.ts` schemas) — not a Python or Go service. The team already knows the type system and can reuse `zod` schemas, `TranscriptLine`, and `MeetingSummary` interfaces without translation layers.
 
@@ -1342,7 +1359,7 @@ OpenAI Realtime API is a WebSocket audio-in / audio-out channel designed to repl
 2. Replace the source-based speaker tracking (`mic = 'you'`, `system = 'them'`) with a cloud diarization model — a regression in cost, latency, and privacy simultaneously.
 3. Add a stateful WebSocket connection that must survive OS sleep/wake cycles, hotspot changes, and VPN interruptions.
 
-If a voice-output TTS path is ever added (reading answers aloud), revisit a WebSocket TTS stream at that point. Not now.
+Answers stay on screen. There is no voice-output path and no speech-synthesis stream.
 
 ---
 
@@ -1689,7 +1706,7 @@ src/
 │   ├── personas.ts               ← (existing) buildSystem()
 │   ├── metrics.ts                ← (existing) AuditRecord, aggregateMetrics
 │   ├── recall.ts                 ← (existing) listMeetings / searchMeetings / recallRead
-│   ├── dustcli.ts                ← (existing) importDustCliSession / refreshDustCliSession
+│   ├── dust-oauth.ts             ← (existing) native Dust sign-in and OAuth refresh
 │   ├── store.ts                  ← (existing) getSettings / saveSettings
 │   ├── transcripts.ts            ← (existing) saveMeeting / decodeSaved
 │   ├── graphify.ts               ← (existing) graph query
@@ -2188,65 +2205,24 @@ Timing anchored to 0 ms = hotkey pressed.
 
 ---
 
-## L8. Dust CLI Integration Flow
+## L8. Dust (two paths)
 
-Based on `main/dustcli.ts` + `main/llm/dust.ts`.
+Dust is reached two ways. Both stay. Nothing else copies a Dust token into the app or shells out to `dust chat`.
 
-```typescript
-// ONE-TIME CONNECT (Settings → AI → Dust · your agents card)
-// Calls existing IPC channel IPC.dustImportCli → main/dustcli.ts:importDustCliSession()
+| Path | What the user does | Where it lives |
+|---|---|---|
+| API sign-in | Settings → AI → Set up Dust (browser sign-in and a workspace pick), or pastes an API key | `main/dust-oauth.ts`, `main/llm/dust-client.ts` (`createDustApi`), `renderer/features/settings/DustSetup.tsx` |
+| Connect CLI | Settings → CLI Integration → Connect CLI | `main/ipc/ai-clis-ipc.ts` calls `dustCliSignedIn` in `main/dust-secret-store.ts`. The result is a boolean. The token never leaves that module. |
 
-async function connectDust(): Promise<void> {
-  // Step 1: try to read existing Dust CLI session from macOS keychain
-  //   security find-generic-password -s dust-cli -a access_token -w
-  //   security find-generic-password -s dust-cli -a workspace_sid -w
-  //   security find-generic-password -s dust-cli -a region -w
-  const session = await importDustCliSession()
+Set up Dust calls `dustLoginBegin`, `dustLoginPoll`, and `dustLoginPickWorkspace`. It does not install a CLI. On success the access token is stored with `setApiKey('dust', …)` and `dustSessionOrigin` is `'oauth'`. A pasted key uses the same `createDustApi` client. Retiring OAuth, or pasting a key, sets `dustSessionOrigin` to `'cli'`, which means the token is not re-minted.
 
-  if (!session.ok) {
-    // First-time setup: open asktoto-dust-setup.command in Terminal
-    //   → npm i -g @dust-tt/dust-cli && dust login  (browser OAuth)
-    await setupDustCli()
-    return   // user clicks Connect again after Terminal completes
-  }
+The 45-minute keep-warm (`refreshAndPersistDust` in `main/index.ts`) and the brain ingest refresh call `refreshDustOAuthSession` only when `dustSessionOrigin === 'oauth'`. A 401 on an OAuth session does the same. A pasted key returns the original error.
 
-  // Step 2: persist to Métis's own keychain slot via safeStorage
-  //   settings.dustApiKey = session.token  (encrypted at rest)
-  //   settings.dustWorkspaceId = session.workspaceId
-  //   settings.dustBaseUrl = session.baseUrl  (EU or global)
-  await window.toto.setApiKey('dust', session.token!)
-  await window.toto.saveSettings({ dustWorkspaceId: session.workspaceId, dustBaseUrl: session.baseUrl })
+Connect CLI detects a signed-in local `dust` binary. It does not copy that token into the app key store, and it does not run `dust status` (that command rotates a single-use refresh token). When `ASKTOTO_LOCAL_KEYSTORE=1` the check returns signed out and does not touch the OS store.
 
-  // Step 3: list available agents for the Settings dropdown
-  //   IPC: IPC.dustListAgents → main/llm/dust.ts calls GET /api/v1/w/{wid}/assistant/agent_configurations
-  const agents = await window.toto.dustListAgents()
-  //   → rendered as a searchable list in Settings; user picks one → stored as settings.providerModels.dust
-}
+Spotlight Ref asks the locked agent on the same `createDustApi` client as every other Dust agent. There is no separate chat process. If that agent is not in the workspace, the user sees "The past deals agent is not in this workspace."
 
-// TOKEN REFRESH (transparent, on 401 from streamDust)
-// main/llm/dust.ts StreamOptions.refreshDustAuth is wired to:
-async function refreshDustAuth() {
-  // Run `dust status` (CI=1, timeout 25s) so the CLI rotates the OAuth token in the keychain
-  const fresh = await refreshDustCliSession()
-  if (!fresh.ok) return null
-  // Re-persist the new token; the in-flight request retries once automatically
-  await safeStorage.encryptString(fresh.token!)
-  return { apiKey: fresh.token!, workspaceId: fresh.workspaceId, baseURL: fresh.baseUrl }
-}
-
-// AGENT CALL (per-turn, from the normal ask handler when provider === 'dust')
-// main/llm/dust.ts:streamDust()
-//   POST /api/v1/w/{wid}/assistant/conversations
-//   body: { message: { content: userText }, agentConfigurationId: settings.providerModels.dust }
-//   → SSE: event:user_message_new_event / event:agent_message_new_event / event:agent_generation_success_event
-//   → onDelta(chunk.text) → stream:delta IPC → renderer
-//   On 401: call refreshDustAuth() → retry once → else onError('Dust session expired — reconnect')
-
-// DISCONNECT (Settings → AI → Dust card → Disconnect)
-//   → clearApiKey('dust')
-//   → saveSettings({ dustWorkspaceId: '', dustBaseUrl: '' })
-//   → UI resets to "Connect from Dust CLI" button; no keychain items deleted (user's CLI session untouched)
-```
+Disconnect clears the app key (`clearApiKey('dust')`) and retires the OAuth session. The local `dust` binary's own sign-in is left alone.
 
 ---
 

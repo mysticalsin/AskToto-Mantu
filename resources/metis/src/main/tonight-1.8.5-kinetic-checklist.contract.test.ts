@@ -6,7 +6,17 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { AI_CLI_TOOLS, isUsableAiCli } from '@shared/ai-clis'
 import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const root = join(__dirname, '../..')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
@@ -18,7 +28,7 @@ const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')) a
   packages: Record<string, { version: string }>
 }
 const experience = readFileSync(join(root, 'src/renderer/src/components/OnboardingExperience.tsx'), 'utf8')
-const app = readFileSync(join(root, 'src/renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 const index = readFileSync(join(root, 'src/main/index.ts'), 'utf8')
 // Settings is being split (M2-0071): connected-state and AI provider proofs live in moved settings sections.
 const settings = [
@@ -29,8 +39,6 @@ const settings = [
 ]
   .map((file) => readFileSync(join(root, 'src/renderer/src', file), 'utf8'))
   .join('\n')
-  // The CLI card's connect flows moved to cli-card-flow (canShowConnected lives there now).
-  .concat('\n', readModuleSource(__dirname, '../renderer/src/features/settings/cli-card-flow').text)
 const intel = readFileSync(join(root, 'src/main/intelligence.ts'), 'utf8')
 const intelButton = readFileSync(join(root, 'intelligence/src/components/IntelligenceUpdateButton.tsx'), 'utf8')
 const orb = readFileSync(join(root, 'src/shared/overlay-orb.ts'), 'utf8')
@@ -45,11 +53,14 @@ describe('KineticGrid release checklist', () => {
   it('1 KineticGrid after lady, no Skip, Ready-only done, no rotating stripe wash', () => {
     expect(existsSync(join(root, 'src/renderer/src/components/onboarding/KineticGrid.tsx'))).toBe(true)
     expect(kinetic).toMatch(/shouldMountKineticGrid/)
-    expect(kinetic).toMatch(/'problem'/)
+    // 18fc957ef derives the bed from every scene after hero. 'problem' stays in the scene list.
+    expect(kinetic).toMatch(/ONBOARDING_SCENES\.filter\(/)
+    expect(kinetic).toMatch(/scene !== 'hero'/)
+    expect(kinetic).toMatch(/\(KINETIC_GRID_SCENES as readonly string\[\]\)\.includes\(scene\)/)
+    expect(flow).toMatch(/export const ONBOARDING_SCENES = \[[\s\S]*?'problem'/)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
     expect(experience).not.toMatch(/Skip the tour/)
     // ASR recovery is available from Settings, so a Ready screen with consent must not freeze onboarding.
     expect(flow).toMatch(/input\.scene === 'ready' && input\.consent/)
@@ -100,7 +111,7 @@ describe('KineticGrid release checklist', () => {
   it('5 Circle is Jakub default; Jarvis is option 2 with intense 800 pill cloud', () => {
     expect(orb).toMatch(/DEFAULT_OVERLAY_ORB_STYLE: OverlayOrbStyle = 'jakub'/)
     expect(orb).toMatch(/title: 'Circle'/)
-    expect(orb).toMatch(/title: 'Jarvis'/)
+    expect(orb).toMatch(/title: 'Sparkle'/)
     expect(jarvis).toMatch(/JARVIS_PILL_PARTICLE_COUNT = 800/)
     expect(jarvis).toMatch(/createJarvisPointSprite/)
     expect(jarvis).not.toMatch(/JARVIS_PILL_PARTICLE_COUNT = 2000/)
@@ -122,7 +133,8 @@ describe('KineticGrid release checklist', () => {
 
   it('8 Cloudflare tile opens Operator OAuth', () => {
     expect(settings).toMatch(/connectCloudflare/)
-    expect(settings).toMatch(/window\.toto\.cloudflareConnect/)
+    // 5bc3c5093f moved window.toto.cloudflareConnect into useCloudflareConnect.
+    expect(settings).toMatch(/useCloudflareConnect/)
     expect(settings).toMatch(/data-cf-aig-connect/)
     expect(settings).toMatch(/Log in to Cloudflare/)
     expect(settings).toMatch(/Nothing to paste/)
@@ -142,7 +154,26 @@ describe('KineticGrid release checklist', () => {
     expect(index).toMatch(/ProviderIdSchema\.safeParse/)
     expect(index).toMatch(/classifyQuestionType/)
     expect(index).toMatch(/new BoundedSet/)
-    expect(settings).toMatch(/canShowConnected\(\{ binaryPresent, testOk \}\)/)
+    // e68cd8a28 replaced canShowConnected({ binaryPresent, testOk }) with a signed-in CLI.
+    expect(settings).not.toMatch(/canShowConnected/)
+    const tool = AI_CLI_TOOLS.find((item) => item.key === 'claude-cli')
+    expect(tool?.askProvider).toBeTruthy()
+    const cli = {
+      key: 'claude-cli' as const,
+      label: tool?.label ?? '',
+      installed: true,
+      signedIn: true as boolean | null,
+      askProvider: tool?.askProvider ?? null,
+      installHow: tool?.installHow ?? ''
+    }
+    expect(isUsableAiCli(cli)).toBe(true)
+    expect(isUsableAiCli({ ...cli, signedIn: false })).toBe(false)
+    expect(isUsableAiCli({ ...cli, signedIn: null })).toBe(false)
+    expect(isUsableAiCli({ ...cli, installed: false })).toBe(false)
+    expect(isUsableAiCli({ ...cli, askProvider: null })).toBe(false)
+    expect(isUsableAiCli(cli, [cli.askProvider ?? ''])).toBe(true)
+    expect(isUsableAiCli(cli, [])).toBe(false)
+    expect(isUsableAiCli(cli, ['codex-cli'])).toBe(false)
     expect(settings).toMatch(/listProved = !!agents && agents\.length > 0 && !err/)
   })
 })

@@ -247,6 +247,7 @@ export async function finalizeImportJob(
       },
       writeAllowed
     )
+    if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
     job.file = file
     job.state = 'saving'
@@ -306,7 +307,10 @@ export async function finalizeImportJob(
     if (await host.stopIfPolicyHeld(job, attempt)) return
     await host.removeCheckpoint(job.jobId)
   } catch (error) {
-    if (error instanceof StaleImportJobWriteError) return
+    if (error instanceof StaleImportJobWriteError) {
+      if (job.file) await host.abandonIfCancelled(job, job.file)
+      return
+    }
     if (job.state === 'policy-held' || error instanceof ImportRetentionBlockedError) {
       if (job.state !== 'policy-held') await host.holdForPolicy(job)
     } else if (job.state !== 'cancelled') await host.fail(job, message(error))

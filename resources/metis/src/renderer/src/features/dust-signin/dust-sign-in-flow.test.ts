@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { BaseSettingsSchema, DEFAULT_SETTINGS } from '@shared/ipc'
 import { autoPickDustWorkspace, DustSignInFlow, friendlyDustSignInError, type DustSignInDeps, type DustSignInState } from './dust-sign-in-flow'
 
 // Feature 003 (owner 2026-11-19): Métis asks for Dust sign-in at first run and when needed, with one button.
@@ -27,7 +28,6 @@ function harness(over: Partial<DustSignInDeps> = {}) {
     begin: vi.fn(async () => ({ ok: true, userCode: 'ABCD-EFGH', verificationUri: 'https://signin.example/device', intervalSec: 5, expiresInSec: 300 })),
     poll: vi.fn(async () => ({ status: 'ok', workspaces: [MANTU] })),
     pick: vi.fn(async () => ({ ok: true })),
-    installCli: vi.fn(async () => ({ ok: true })),
     useDust: vi.fn(async () => {}),
     preferredWorkspaceId: () => '',
     now: () => t,
@@ -79,11 +79,12 @@ describe('DustSignInFlow (FR-002..005)', () => {
     expect(h.flow.current).toEqual({ phase: 'done', workspaceName: 'Sandbox' })
   })
 
-  it('a failed CLI install never fails sign-in (FR-004)', async () => {
-    const h = harness({ installCli: vi.fn(async () => Promise.reject(new Error('npm unreachable'))) })
+  it('sign-in does not install a CLI', async () => {
+    const h = harness()
     await h.flow.start()
-    expect(h.deps.installCli).toHaveBeenCalledTimes(1)
     expect(h.flow.current.phase).toBe('done')
+    expect(h.deps).not.toHaveProperty('installCli')
+    expect(h.deps.begin).toHaveBeenCalledTimes(1)
   })
 
   it('an expired code ends in a plain Try again message', async () => {
@@ -129,5 +130,13 @@ describe('friendlyDustSignInError', () => {
     expect(friendlyDustSignInError(undefined)).toBe("Dust sign-in didn't finish. Try again.")
     expect(friendlyDustSignInError('Sign in with your Mantu account first.')).toBe('Sign in with your Mantu account first.')
     expect(friendlyDustSignInError('Missing workspace id')).toBe('Missing workspace id.')
+  })
+})
+
+// Owner rule: the user's own CLI first, then the company AI; Dust is used only when the user picks it in Settings > AI.
+describe('Dust is an option, never the default', () => {
+  it('a new profile does not start on Dust, and the schema default agrees', () => {
+    expect(DEFAULT_SETTINGS.provider).not.toBe('dust')
+    expect(BaseSettingsSchema.shape.provider.parse(undefined)).not.toBe('dust')
   })
 })

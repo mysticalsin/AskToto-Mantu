@@ -2,7 +2,9 @@
 
 No deployment is approved by this document. Verify this source version's actual managed configuration paths, implemented policy keys, installer/native-helper payloads, permissions and update channel. Keep credentials and tenant details private.
 
-MQA-068: `LICENSE_ENFORCEMENT = false` and `LICENSE_UI_ENABLED = false`; the device license gate is compiled off. A setting or separately deployed service does not activate these compiled-out paths. Do not advertise activation, seats or revocation as installed-app controls.
+MQA-068: `LICENSE_ENFORCEMENT` is false. The Settings license section is removed.
+The device license gate is compiled off. A setting does not activate it.
+Do not advertise activation, seats or revocation as installed-app controls.
 
 ## Local-model source inputs
 

@@ -4,10 +4,15 @@ import { registerWindowControlsIpc } from './window-controls-ipc'
 
 // Owner 2026-11-19: first run needs a way out (Minimize, Quit). Minimize is sender-checked and only minimizes.
 describe('registerWindowControlsIpc', () => {
-  function setup(win: { isDestroyed: () => boolean; isMinimizable: () => boolean; minimize: () => void } | null, gate = () => {}) {
+  function setup(
+    win: { isDestroyed: () => boolean; isMinimizable: () => boolean; minimize: () => void } | null,
+    gate = () => {}
+  ) {
     let handler: ((e: unknown) => void) | undefined
     registerWindowControlsIpc({
-      ipcMain: { handle: vi.fn((ch: string, fn: typeof handler) => ch === IPC.windowMinimizeOs && (handler = fn)) } as never,
+      ipcMain: {
+        handle: vi.fn((ch: string, fn: typeof handler) => ch === IPC.windowMinimizeOs && (handler = fn))
+      } as never,
       assertMainWindow: gate as never,
       getWindow: () => win
     })

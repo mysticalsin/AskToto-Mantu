@@ -390,14 +390,13 @@ describe('DustSetup', () => {
     expect(card.view().text).toContain("Métis couldn't disconnect Dust")
   })
 
-  it('a failed CLI install never stops the sign-in (feature 003 FR-004: only Spotlight Ref needs the CLI)', async () => {
-    toto.dustInstallCli.mockResolvedValue({ ok: false, error: 'Install blocked by policy' })
+  it('sign-in does not install a CLI and still shows the code', async () => {
     const { card } = setup()
     card.button(/Set up Dust automatically/).props.onClick()
     await flush()
+    expect(toto.dustInstallCli).not.toHaveBeenCalled()
     expect(toto.dustLoginBegin).toHaveBeenCalledTimes(1)
     expect(card.view().text).toContain('ABCD-1234')
-    expect(card.view().text).not.toContain('Install blocked by policy')
   })
 
   it('shows the device code while waiting and Cancel returns to the start', async () => {

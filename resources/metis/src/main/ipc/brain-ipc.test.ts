@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type Settings } from '@shared/ipc'
+import { BRAIN_STRUCTURE_IPC } from '@shared/brain-structure'
 
 const settings = { asrCorrections: [] } as unknown as Settings
 
@@ -17,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   runIntelligenceIndex: vi.fn(async () => ({ ran: true, queued: 1, recapped: 0 })),
   readBrainDashboard: vi.fn(async () => ({ dashboard: true })),
   loadBrainEntityDisplayNames: vi.fn(async () => ({ names: ['Ada'] })),
-  openIntelligenceWindow: vi.fn(() => ({ ok: true })),
+  openIntelligenceWindow: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
   requestBackfill: vi.fn(async () => ({ queued: 0, deferred: 0 })),
   computeAttention: vi.fn(async () => [] as unknown[]),
   listPreservedBrainIndexes: vi.fn(() => []),
@@ -26,7 +27,8 @@ const mocks = vi.hoisted(() => ({
   clearJournalCorruptionLock: vi.fn(() => true),
   readFieldProvenance: vi.fn(() => undefined as { state: string; value: unknown } | undefined),
   updateEntityField: vi.fn(async () => ({ ok: true }) as { ok: boolean; error?: string }),
-  publishEntity: vi.fn(async () => {})
+  publishEntity: vi.fn(async () => {}),
+  dismissEntityField: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: boolean; error?: string })
 }))
 
 vi.mock('./call-type-ipc', () => ({ registerCallTypeIpc: vi.fn() }))
@@ -65,6 +67,7 @@ vi.mock('../brain/corrections', () => ({
   readAliasMap: mocks.readAliasMap,
   resolveEntitySlug: mocks.resolveEntitySlug
 }))
+vi.mock('../brain/field-dismiss', () => ({ dismissEntityField: mocks.dismissEntityField }))
 vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn() }))
 vi.mock('../brain/attention', () => ({ computeAttention: mocks.computeAttention }))
 vi.mock('../intelligence', () => ({ openIntelligenceWindow: mocks.openIntelligenceWindow }))
@@ -95,6 +98,14 @@ vi.mock('../brain/intelligence-index', () => ({
   intelligenceIndexStatusAsync: vi.fn(),
   SIGN_IN_INDEX_COPY: 'Sign in to index.'
 }))
+vi.mock('../brain/brain-root', () => ({ brainDir: vi.fn(() => '/tmp/mock-brain') }))
+vi.mock('../brain/okf-daily-organizer', () => ({
+  readOkfState: vi.fn(() => ({ lastRunDate: null, lastRunAt: null, lastSummary: null }))
+}))
+vi.mock('../brain/okf-daily-scheduler', () => ({
+  startOkfDailyScheduler: vi.fn(() => () => {}),
+  triggerOkfOrganize: vi.fn(async () => ({ ok: true, ran: true, receipt: null }))
+}))
 
 import { registerBrainIpc } from './brain-ipc'
 import { loadMeetingExtraction } from '../brain/store'
@@ -106,6 +117,8 @@ const READER_CHANNELS = [
   IPC.brainStatus,
   IPC.brainBackfill,
   IPC.brainIntelligencePass,
+  'brain:okfForceOrganize',
+  'brain:okfStatus',
   IPC.brainRead,
   IPC.brainFieldDecision
 ]
@@ -126,7 +139,8 @@ const MAIN_WINDOW_CHANNELS = [
   IPC.brainCommitmentReject,
   IPC.brainMeetingExtraction,
   IPC.brainAttention,
-  IPC.brainCommitmentSettle
+  IPC.brainCommitmentSettle,
+  BRAIN_STRUCTURE_IPC
 ]
 
 function setup(
@@ -448,6 +462,91 @@ describe('brain IPC behaviour kept from the entry point', () => {
     expect(mocks.auditLog).not.toHaveBeenCalledWith('brain.entity.field_decision', expect.anything())
   })
 
+  describe('dismiss a suggested field value (FRI-02)', () => {
+    const dismiss = { entityKind: 'deal', entityId: 'acme', field: 'stage', decision: 'dismiss' }
+
+    it('dismisses the reviewed value, bumps the brain, publishes, and audits without the value', async () => {
+      mocks.readFieldProvenance.mockReturnValue({ state: 'extracted', value: 'proposal' })
+      const { handler } = setup()
+      expect(await handler(IPC.brainFieldDecision)(event, { ...dismiss, expectedValue: 'proposal' })).toEqual({
+        ok: true
+      })
+      expect(mocks.dismissEntityField).toHaveBeenCalledWith(
+        settings,
+        { kind: 'deal', id: 'acme', field: 'stage' },
+        'proposal'
+      )
+      expect(mocks.markBrainChanged).toHaveBeenCalledTimes(1)
+      expect(mocks.publishEntity).toHaveBeenCalledWith(settings, 'deal', 'acme')
+      expect(mocks.auditLog).toHaveBeenCalledWith('brain.entity.field_decision', {
+        kind: 'deal',
+        field: 'stage',
+        decision: 'dismiss'
+      })
+      expect(JSON.stringify(mocks.auditLog.mock.calls)).not.toContain('proposal')
+    })
+
+    it('dismiss with no reviewed value dismisses the value it just read', async () => {
+      mocks.readFieldProvenance.mockReturnValue({ state: 'extracted', value: 'proposal' })
+      const { handler } = setup()
+      await handler(IPC.brainFieldDecision)(event, dismiss)
+      expect(mocks.dismissEntityField).toHaveBeenCalledWith(
+        settings,
+        { kind: 'deal', id: 'acme', field: 'stage' },
+        'proposal'
+      )
+    })
+
+    it('a refused dismissal writes nothing else and is not audited', async () => {
+      mocks.readFieldProvenance.mockReturnValue({ state: 'extracted', value: 'proposal' })
+      mocks.dismissEntityField.mockResolvedValueOnce({ ok: false, error: 'This value changed. Review it again.' })
+      const { handler } = setup()
+      expect(await handler(IPC.brainFieldDecision)(event, { ...dismiss, expectedValue: 'old' })).toEqual({
+        ok: false,
+        error: 'This value changed. Review it again.'
+      })
+      expect(mocks.markBrainChanged).not.toHaveBeenCalled()
+      expect(mocks.publishEntity).not.toHaveBeenCalled()
+      expect(mocks.auditLog).not.toHaveBeenCalled()
+    })
+
+    it('says so when the field has no suggestion', async () => {
+      mocks.readFieldProvenance.mockReturnValue(undefined)
+      const { handler } = setup()
+      const r = (await handler(IPC.brainFieldDecision)(event, dismiss)) as { ok: boolean; error?: string }
+      expect(r.ok).toBe(false)
+      expect(r.error).toMatch(/no pending suggestion/)
+      expect(mocks.dismissEntityField).not.toHaveBeenCalled()
+    })
+
+    it('refuses Accept on a dismissed suggestion', async () => {
+      mocks.readFieldProvenance.mockReturnValue({
+        state: 'extracted',
+        value: 'proposal',
+        suppressed: true,
+        dismissed: ['fp1:0123456789abcdef01234567']
+      } as never)
+      const { handler } = setup()
+      const r = (await handler(IPC.brainFieldDecision)(event, { ...dismiss, decision: 'accept' })) as { ok: boolean }
+      expect(r.ok).toBe(false)
+      expect(mocks.updateEntityField).not.toHaveBeenCalled()
+    })
+
+    it('a rejected sender or a signed-out user never reaches the dismissal', async () => {
+      mocks.readFieldProvenance.mockReturnValue({ state: 'extracted', value: 'proposal' })
+      const denied = setup()
+      denied.assertBrainReader.mockImplementation(() => {
+        throw new Error('IPC denied: not main frame')
+      })
+      await expect(
+        Promise.resolve().then(() => denied.handler(IPC.brainFieldDecision)(event, dismiss))
+      ).rejects.toThrow('IPC denied: not main frame')
+      const signedOut = setup({ requireAuth: () => false })
+      expect(await signedOut.handler(IPC.brainFieldDecision)(event, dismiss)).toMatchObject({ ok: false })
+      expect(mocks.dismissEntityField).not.toHaveBeenCalled()
+    })
+  })
+
   it('accept with no reviewed value pins the value it just read, still guarded inside the lock', async () => {
     mocks.readFieldProvenance.mockReturnValue({ state: 'extracted', value: 'proposal' })
     const { handler } = setup()
@@ -477,6 +576,14 @@ describe('brain IPC behaviour kept from the entry point', () => {
     const { handler } = setup()
     await handler(IPC.brainOpenDashboard)(event)
     expect(mocks.openIntelligenceWindow).toHaveBeenCalledWith(undefined)
+  })
+
+  it('does not trigger background backfill when opening the dashboard fails', async () => {
+    mocks.openIntelligenceWindow.mockReturnValueOnce({ ok: false, error: 'Mantu Intelligence is missing' })
+    const { handler } = setup()
+    const result = await handler(IPC.brainOpenDashboard)(event)
+    expect(result).toEqual({ ok: false, error: 'Mantu Intelligence is missing' })
+    expect(mocks.requestBackfill).not.toHaveBeenCalled()
   })
 })
 

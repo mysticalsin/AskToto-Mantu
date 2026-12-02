@@ -1,16 +1,21 @@
+import { cleanupDecryptedTemps } from '../transcripts'
+import { settleQuitFlushForHardExit } from './app-quit-lifecycle'
+import { subscribeWillQuit, type QuitListenerTarget } from './quit-listeners'
+
 /**
  * Every deliberate way this process ends, each routed through one stopAll() (infra/process/stop-all.ts).
  *
  * app.quit() reaches will-quit, where the listener installed here stops every owned child. app.exit() skips
- * before-quit and will-quit, so the two paths that call it, the emergency hard exit and the relaunch after a
- * fatal error, run stopAll() themselves, immediately before app.exit(). This module holds the only
- * app.exit() calls in src/main. Nothing here waits for a child: SIGKILL needs no confirmation, and a quitting
- * process must never hang on one.
+ * before-quit and will-quit, so the emergency hard exit and the fatal relaunch run stopAll() themselves,
+ * immediately before app.exit(). hardExit also cancels an in-flight quit-flush. Temps, the updater, and auth
+ * run once before exit: the caller's cleanupQuitResources when index supplies it, otherwise the tracked-temp
+ * sweep. This module holds the only app.exit() calls in src/main. Nothing here waits for a child.
  */
 
 /** The part of Electron's `app` the exit paths drive. */
 export interface ExitApp {
   on(event: 'will-quit', listener: () => void): unknown
+  removeListener?(event: 'will-quit', listener: () => void): unknown
   quit(): void
   exit(exitCode: number): void
   relaunch(): void
@@ -21,6 +26,8 @@ export interface ExitPathDeps {
   stopAll: () => void
   /** Mark this exit as deliberate, so the next boot does not count it as an early death. */
   closeBootWatch: () => void
+  /** Temps, updater, and auth. will-quit runs the same work; app.exit() does not emit it. */
+  cleanupQuitResources?: () => void
   warn: (...args: unknown[]) => void
 }
 
@@ -33,18 +40,64 @@ export interface ExitPaths {
   exitAndRelaunch: () => void
 }
 
-/** before-quit gives a live meeting 2 s to flush, so the emergency quit stays polite for longer than that. Past
- *  it, politeness is the bug: a wedged renderer never answers the flush and can keep the quit from completing. */
-const EMERGENCY_FORCE_QUIT_GRACE_MS = 4000
+/** before-quit gives a live meeting time to flush. Past this grace, politeness is the bug: a wedged renderer
+ *  never answers and can keep the quit from completing. The 12s flush ceiling stays; hardExit cancels it. */
+export const EMERGENCY_FORCE_QUIT_GRACE_MS = 4000
+
+/** Run each quit cleanup on its own. One throw cannot skip the remaining steps or the exit that follows. */
+export function runQuitCleanups(
+  steps: readonly (() => void)[],
+  warn: (message: string, error: unknown) => void
+): void {
+  for (const step of steps) {
+    try {
+      step()
+    } catch (error) {
+      warn('[quit] resource cleanup failed', error)
+    }
+  }
+}
+
+const exitUnsubscribers = new WeakMap<object, () => void>()
 
 /**
  * Register the will-quit teardown and build the two app.exit() paths. index.ts calls this once, at module top
- * level, so this will-quit listener is the first: a throwing listener registered later cannot skip it.
+ * level, so this will-quit subscriber is the first: a throwing listener registered later cannot skip it.
+ * A second install on the same app replaces that subscriber instead of stacking another.
  */
-export function installExitPaths(app: ExitApp, { stopAll, closeBootWatch, warn }: ExitPathDeps): ExitPaths {
-  app.on('will-quit', () => stopAll())
+export function installExitPaths(
+  app: ExitApp,
+  { stopAll, closeBootWatch, cleanupQuitResources, warn }: ExitPathDeps
+): ExitPaths {
+  exitUnsubscribers.get(app)?.()
+  // ExitApp only types will-quit. The hub's target also names before-quit; Electron's app has both.
+  const unsubscribe = subscribeWillQuit(app as unknown as QuitListenerTarget, () => stopAll())
+  exitUnsubscribers.set(app, unsubscribe)
+
+  const releaseResources = (): void => {
+    try {
+      settleQuitFlushForHardExit()
+    } catch (error) {
+      warn('[force-quit] cancelling the quit flush failed', error)
+    }
+    if (cleanupQuitResources) {
+      try {
+        cleanupQuitResources()
+      } catch (error) {
+        warn('[force-quit] quit resource cleanup failed', error)
+      }
+      return
+    }
+    try {
+      cleanupDecryptedTemps()
+    } catch (error) {
+      warn('[force-quit] sweeping decrypted temps failed', error)
+    }
+  }
 
   const hardExit = (): void => {
+    // app.exit skips will-quit. Drop the flush continuation, then temps, updater, and auth, once.
+    releaseResources()
     stopAll()
     try {
       closeBootWatch()
@@ -73,6 +126,8 @@ export function installExitPaths(app: ExitApp, { stopAll, closeBootWatch, warn }
       watchdog.unref()
     },
     exitAndRelaunch: () => {
+      // Same resource cleanup as forceQuit. Do not close the boot watch: a fatal is not a deliberate exit.
+      releaseResources()
       stopAll()
       app.relaunch()
       app.exit(0)

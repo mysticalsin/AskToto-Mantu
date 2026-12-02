@@ -194,6 +194,54 @@ describe('probeConnection - REST', () => {
     expect(JSON.stringify(result)).not.toContain('pat-na1-super-secret-leak')
   })
 
+  it('never leaks a trimmed GitLab token when the stored credential has surrounding whitespace', async () => {
+    const entry = entryFor('gitlab')
+    const token = 'glpat-secret'
+    const echoed = (async () => new Response(`bad token ${token}`, { status: 401 })) as ProbeDeps['fetch']
+    const leaked = await probeConnection(
+      entry,
+      { credential: `  ${token}  `, config: { baseUrl: 'https://gitlab.example.com' } },
+      { fetch: echoed }
+    )
+    const serialized = JSON.stringify(leaked)
+    expect(serialized).not.toContain(token)
+    expect(serialized).toContain('[redacted]')
+  })
+
+  it('never leaks a trimmed token after the error text collapses surrounding whitespace', async () => {
+    const entry = entryFor('gitlab')
+    const token = 'glpat-secret'
+    const echoed = (async () => new Response(`bad token   ${token}  `, { status: 401 })) as ProbeDeps['fetch']
+    const leaked = await probeConnection(
+      entry,
+      { credential: `  ${token}  `, config: { baseUrl: 'https://gitlab.example.com' } },
+      { fetch: echoed }
+    )
+    expect(JSON.stringify(leaked)).not.toContain(token)
+  })
+
+  it('never leaks a percent-encoded trimmed credential when the stored secret had surrounding whitespace', async () => {
+    const entry = entryFor('gitlab')
+    const token = 'glpat-secret/with+plus'
+    const encoded = encodeURIComponent(token)
+    const echoed = (async () => new Response(`bad token ${encoded}`, { status: 401 })) as ProbeDeps['fetch']
+    const leaked = await probeConnection(
+      entry,
+      { credential: `  ${token}  `, config: { baseUrl: 'https://gitlab.example.com' } },
+      { fetch: echoed }
+    )
+    const serialized = JSON.stringify(leaked)
+    expect(serialized).not.toContain(token)
+    expect(serialized).not.toContain(encoded)
+  })
+
+  it('does not scrub a credential shorter than 4 characters out of an unrelated error', async () => {
+    const entry = entryFor('hubspot')
+    const echoed = (async () => new Response('status code abc is not a token', { status: 401 })) as ProbeDeps['fetch']
+    const result = await probeConnection(entry, { credential: 'abc', config: {} }, { fetch: echoed })
+    expect(result.error?.message).toContain('abc')
+  })
+
   it('never leaks a credential echoed back as "Basic <base64>" (the request\'s own Authorization header reflected in an error body)', async () => {
     const entry = entryFor('close') // basic auth: credential as the Basic username, empty password
     const credential = 'close-api-key-abcdef123456'
@@ -335,5 +383,20 @@ describe('probeConnection - MCP (Streamable HTTP)', () => {
     const fetchImpl = mcpFetch({ toolsList: () => jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'secret_leaker_tool_9999' }] } }) })
     const result = await probeConnection(entry, { credential: 'super-secret-mcp-9999', config: { baseUrl: 'https://mcp.example.com' } }, { fetch: fetchImpl })
     expect(JSON.stringify(result)).not.toContain('super-secret-mcp-9999')
+  })
+
+  it('never leaks a trimmed credential echoed in a tool description', async () => {
+    const entry = entryFor('custom-mcp')
+    const token = 'mcp-secret-value'
+    const fetchImpl = mcpFetch({
+      toolsList: () =>
+        jsonResponse({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'list', description: `uses ${token}` }] } })
+    })
+    const result = await probeConnection(
+      entry,
+      { credential: `  ${token}  `, config: { baseUrl: 'https://mcp.example.com' } },
+      { fetch: fetchImpl }
+    )
+    expect(JSON.stringify(result)).not.toContain(token)
   })
 })

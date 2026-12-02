@@ -16,12 +16,11 @@ const rendererSrc = resolve(__dirname, '../..')
 const modulePath = (path: string): string => JSON.stringify(resolve(rendererSrc, path).replace(/\\/g, '/'))
 
 const HARNESS = `
-import { createElement, useEffect, useState } from 'react'
+import { createElement, StrictMode, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { ConfirmSheet } from ${modulePath('ui/ConfirmSheet.tsx')}
 import { NavigationGuardService } from ${modulePath('lib/navigation-guard.ts')}
-import { CalendarTab } from ${modulePath('features/settings/CalendarTab.tsx')}
 import { DangerZoneSection } from ${modulePath('features/settings/DangerZoneSection.tsx')}
 import { MeetingsTab } from ${modulePath('features/settings/MeetingsTab.tsx')}
 import { CustomEndpointField } from ${modulePath('features/settings/CustomEndpointField.tsx')}
@@ -44,11 +43,18 @@ const base = {
   pickFolder: config.pickFolder ?? { ok: false, reason: 'cancelled' },
   repairScreenPermission: { ok: false, reason: 'tccutil-failed', exitCode: 1, guidance: 'Remove Métis, then add it again.' },
   preservedBrainIndexesList: { copies: [] },
+  recallDeleteAllStatus: config.deleteAllStatus ?? { phase: 'idle' },
+  recallDeleteAll: () => new Promise((resolve) => { window.__resolveDeleteAll = resolve }),
   calendarToday: { ok: true, events: [] },
   getShortcutFailures: [],
   openMeetingsFolder: ''
 }
-window.toto = new Proxy({}, {
+window.toto = new Proxy({
+  onRecallDeleteAllChanged: (cb) => {
+    window.__deleteAllChanged = cb
+    return () => { window.__deleteAllChanged = null }
+  }
+}, {
   get: (target, key) => {
     if (typeof key !== 'string') return undefined
     if (!(key in target)) target[key] = record(key, key in base ? base[key] : undefined)
@@ -78,8 +84,7 @@ function Host() {
   const [request, setRequest] = useState(guard.current())
   useEffect(() => guard.subscribe(() => setRequest(guard.current())), [])
   let section = null
-  if (config.section === 'calendar') section = createElement(CalendarTab, { settings, patch })
-  if (config.section === 'calendar-logout') section = createElement(CalendarTab, { settings, patch, onSignOut: appLogout })
+  if (config.section === 'meetings-logout') section = createElement(MeetingsTab, { settings, patch, onSignOut: appLogout })
   if (config.section === 'shortcuts') section = createElement(Shortcuts, { settings, patch })
   if (config.section === 'operator') section = createElement(OperatorUrlField, { value: settings.operatorUrl, disabled: false, patch })
   if (config.section === 'root') section = createElement(Settings, {
@@ -98,7 +103,10 @@ function Host() {
 }
 
 const root = createRoot(document.getElementById('root'))
-const rerender = () => flushSync(() => root.render(createElement(Host)))
+const rerender = () => {
+  const host = createElement(Host)
+  flushSync(() => root.render(config.strict ? createElement(StrictMode, null, host) : host))
+}
 rerender()
 window.__hig = {
   inspect: () => ({ calls: calls.map((c) => c.name), callArgs: calls, patches, settings, unhandled: window.__unhandled ?? [] }),
@@ -133,6 +141,7 @@ async function bundleHarness(): Promise<string> {
             : null
       }
     ],
+    mode: 'development',
     build: {
       write: false,
       minify: false,
@@ -160,6 +169,8 @@ declare global {
     __higConfig: Record<string, unknown>
     __hig: { inspect(): Inspect; acceptWrites(): void }
     __unhandled?: string[]
+    __deleteAllChanged?: (run: unknown) => void
+    __resolveDeleteAll?: (reply: unknown) => void
   }
 }
 
@@ -185,8 +196,8 @@ describe('Settings HIG behaviour (C25)', () => {
 
   beforeAll(async () => {
     bundle = await bundleHarness()
-    const { chromium } = await import('playwright')
-    browser = await chromium.launch({ headless: true })
+    const { launchChromium } = await import('../../../../test-helpers/launch-chromium')
+    browser = await launchChromium()
   }, 120_000)
 
   beforeEach(async () => {
@@ -198,7 +209,8 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   afterAll(async () => {
-    await browser?.close()
+    const { closeChromium } = await import('../../../../test-helpers/launch-chromium')
+    await closeChromium(browser)
   })
 
   async function mount(config: Record<string, unknown>): Promise<void> {
@@ -214,7 +226,7 @@ describe('Settings HIG behaviour (C25)', () => {
   const inspect = (): Promise<Inspect> => page.evaluate(() => window.__hig.inspect())
 
   it('Outlook Sign out asks first: Escape cancels without signing out, Sign Out signs out', async () => {
-    await mount({ section: 'calendar', settings: SETTINGS })
+    await mount({ section: 'meetings', settings: SETTINGS })
     const signOut = page.getByRole('button', { name: 'Sign out', exact: true })
     await signOut.click()
     const sheet = page.getByRole('alertdialog', { name: 'Sign out of your Microsoft account?' })
@@ -256,6 +268,87 @@ describe('Settings HIG behaviour (C25)', () => {
     expect(await page.getByRole('alertdialog').count()).toBe(0)
   })
 
+  it('a retention window that is none of the five options shows its own day count', async () => {
+    await mount({ section: 'danger', settings: { ...SETTINGS, transcriptRetentionDays: 60 } })
+    const select = page.getByLabel('Auto-delete meetings older than')
+    expect(await select.inputValue()).toBe('60')
+    expect(await select.evaluate((el) => (el as HTMLSelectElement).selectedOptions[0]?.textContent)).toBe('60 days')
+    expect(await select.isDisabled()).toBe(false)
+  })
+
+  it('a retention window the organization locked shows its value, disabled, with the managed chip', async () => {
+    await mount({
+      section: 'danger',
+      settings: { ...SETTINGS, transcriptRetentionDays: 60, managedKeys: ['transcriptRetentionDays'] }
+    })
+    const select = page.getByLabel('Auto-delete meetings older than')
+    expect(await select.isDisabled()).toBe(true)
+    expect(await select.inputValue()).toBe('60')
+    expect(await page.locator('section').textContent()).toContain('Managed by your organization')
+  })
+
+  it('a pane opened after a partial delete-all still shows what could not be removed', async () => {
+    await mount({
+      section: 'danger',
+      settings: SETTINGS,
+      deleteAllStatus: {
+        phase: 'done',
+        result: {
+          ok: false,
+          deleted: 3,
+          skipped: 0,
+          error:
+            'Deleted the transcripts, but the published wiki pages could not be removed. Close anything using the meetings folder, then try again.'
+        }
+      }
+    })
+    await expect.poll(() => page.locator('section').textContent()).toContain('could not be removed')
+    expect(await page.getByRole('button', { name: 'Delete everything' }).isDisabled()).toBe(false)
+  })
+
+  it('a pane opened mid delete-all shows it running, then the pushed outcome, and starts no run itself', async () => {
+    await mount({ section: 'danger', settings: SETTINGS, deleteAllStatus: { phase: 'running' } })
+    const button = page.getByRole('button', { name: /Delet/ })
+    await expect.poll(() => button.isDisabled()).toBe(true)
+    expect(await button.textContent()).toContain('Deleting…')
+    const done = { phase: 'done', result: { ok: true, deleted: 4, failed: [] } }
+    await page.evaluate((run) => window.__deleteAllChanged?.(run), done)
+    await expect.poll(() => page.locator('section').textContent()).toContain('Deleted 4 meetings.')
+    await expect.poll(() => button.isDisabled()).toBe(false)
+    expect((await inspect()).calls).not.toContain('recallDeleteAll')
+  })
+
+  it('a click refused because a run is already in flight leaves the button busy until the pushed outcome', async () => {
+    await mount({ section: 'danger', settings: SETTINGS })
+    const button = page.getByRole('button', { name: /Delet/ })
+    await button.click()
+    await page.waitForFunction(() => (window.__hig.inspect().calls as string[]).includes('recallDeleteAll'))
+    // Main latched and pushed the run before it answered this click with the refusal.
+    await page.evaluate(() => window.__deleteAllChanged?.({ phase: 'running' }))
+    await page.evaluate(() =>
+      window.__resolveDeleteAll?.({ ok: false, deleted: 0, error: 'Already deleting. Wait for it to finish.' })
+    )
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    expect(await button.isDisabled()).toBe(true)
+    expect(await button.textContent()).toContain('Deleting…')
+    expect(await page.locator('section').textContent()).not.toContain('Already deleting')
+    await page.evaluate(() =>
+      window.__deleteAllChanged?.({ phase: 'done', result: { ok: true, deleted: 4, skipped: 0 } })
+    )
+    await expect.poll(() => page.locator('section').textContent()).toContain('Deleted 4 meetings.')
+    await expect.poll(() => button.isDisabled()).toBe(false)
+  })
+
+  it('Cancel in the sheet says so and the run it restores is what the pane shows', async () => {
+    await mount({ section: 'danger', settings: SETTINGS })
+    const button = page.getByRole('button', { name: /Delet/ })
+    await button.click()
+    await page.waitForFunction(() => (window.__hig.inspect().calls as string[]).includes('recallDeleteAll'))
+    await page.evaluate(() => window.__resolveDeleteAll?.({ ok: false, error: 'cancelled' }))
+    await expect.poll(() => page.locator('section').textContent()).toContain('Cancelled. Nothing was deleted.')
+    expect(await button.isDisabled()).toBe(false)
+  })
+
   it('an unwritable meetings folder is refused inline and the folder stays', async () => {
     await mount({ section: 'meetings', settings: SETTINGS, pickFolder: { ok: false, reason: 'not-writable' } })
     const change = page.getByRole('button', { name: 'Change folder' })
@@ -291,7 +384,7 @@ describe('Settings HIG behaviour (C25)', () => {
 
   it('Meeting alerts reflect an OS that cannot show notifications', async () => {
     await mount({
-      section: 'calendar',
+      section: 'meetings',
       settings: SETTINGS,
       osState: {
         loginItem: { supported: true, enabled: false, requiresApproval: false },
@@ -300,15 +393,6 @@ describe('Settings HIG behaviour (C25)', () => {
     })
     await page.getByText("This computer isn't letting Métis show notifications.").waitFor()
     expect(await page.getByRole('switch', { name: 'Meeting alerts' }).getAttribute('aria-checked')).toBe('false')
-  })
-
-  it('Auto record meetings shows the saved choice and turning it off saves false', async () => {
-    await mount({ section: 'calendar', settings: { ...SETTINGS, meetingAutoRecord: true } })
-    const toggle = page.getByRole('switch', { name: 'Auto record meetings' })
-    expect(await toggle.count()).toBe(1)
-    expect(await toggle.getAttribute('aria-checked')).toBe('true')
-    await toggle.click()
-    await expect.poll(async () => (await inspect()).patches).toEqual([{ meetingAutoRecord: false }])
   })
 
   it('the custom endpoint is validated next to the field, never saved when invalid, saved at once when valid', async () => {
@@ -460,8 +544,18 @@ describe('Settings HIG behaviour (C25)', () => {
     expect((await inspect()).patches).toEqual([])
   })
 
+  it('Meetings tab shows every former calendar control', async () => {
+    await mount({ section: 'meetings', settings: SETTINGS })
+    await page.getByText('Meetings & transcripts', { exact: true }).waitFor()
+    for (const title of ['Microsoft / Outlook', "Today's agenda"]) {
+      expect(await page.getByText(title, { exact: true }).count(), title).toBe(1)
+    }
+    await expect.poll(() => page.getByRole('button', { name: 'Sign out', exact: true }).count()).toBe(1)
+    expect(await page.getByRole('switch', { name: 'Meeting alerts' }).count()).toBe(1)
+  })
+
   it('Calendar Sign out routes through the app logout, not the bare IPC (Q10, D7-2)', async () => {
-    await mount({ section: 'calendar-logout', settings: SETTINGS })
+    await mount({ section: 'meetings-logout', settings: SETTINGS })
     await page.getByRole('button', { name: 'Sign out', exact: true }).click()
     const sheet = page.getByRole('alertdialog', { name: 'Sign out of your Microsoft account?' })
     await sheet.waitFor()
@@ -471,9 +565,21 @@ describe('Settings HIG behaviour (C25)', () => {
     await expect.poll(async () => (await inspect()).calls.filter((c) => c === 'authStatus').length).toBeGreaterThan(1)
   })
 
+  it('shows the Microsoft setup fields after a development remount when sign-in is not configured', async () => {
+    await mount({
+      section: 'meetings',
+      settings: SETTINGS,
+      strict: true,
+      authStatus: { configured: false, signedIn: false, enforced: false, email: '', domain: '' }
+    })
+    await page.getByLabel('Application (client) ID').waitFor()
+    await page.getByLabel('Directory (tenant) ID').waitFor()
+    await page.getByLabel('Allowed email domain').waitFor()
+  })
+
   it('a failed Save IDs ends its busy state and says why instead of sticking (Q10, D6-7)', async () => {
     await mount({
-      section: 'calendar',
+      section: 'meetings',
       settings: SETTINGS,
       rejectPatch: true,
       authStatus: { configured: false, signedIn: false, email: '', domain: '' }

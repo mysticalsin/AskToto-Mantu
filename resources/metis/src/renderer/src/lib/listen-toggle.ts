@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { ADMISSION_DENIED_MSG } from './listen-notes'
+import { LISTEN_RIGHTS_MSG, type ListenPreflightResult } from './listen-preflight'
 
 /**
  * Q14: what a Start/Stop control does, and what the user sees when a Start does nothing.
@@ -8,7 +9,7 @@ import { ADMISSION_DENIED_MSG } from './listen-notes'
  * until the sealed audio drains (bounded by the engine's no-progress timer). A Start click in that window used to
  * re-enter the Stop path, which is idempotent by latch: a swallowed click with no message. It now says why.
  */
-export const STOP_STILL_FINISHING_MSG = 'Still finishing your last meeting. Try again in a moment.'
+export const STOP_STILL_FINISHING_MSG = 'Saving your meeting...'
 
 /** A Start that has produced no meeting and no visible reason after this long is reported, not left silent. */
 export const START_WATCHDOG_MS = 2_500
@@ -65,6 +66,8 @@ export interface ListenToggleActions {
   endReview: () => void
   notify: (message: string) => void
   watchdog: StartWatchdog
+  /** Optional rights check before a start: 'fix' says meeting audio needs turning on instead of starting mic-only. */
+  preflight?: () => Promise<ListenPreflightResult>
 }
 
 /** The one Start/Stop decision behind every control (bar, control bar, sidecar, hotkey). */
@@ -85,7 +88,9 @@ export function runListenToggle(
   // A click on Start supersedes any earlier check; the new one arms only once the start actually runs, so an
   // open confirmation sheet (a visible reason in itself) is never mistaken for a swallowed click.
   actions.watchdog.disarm()
-  actions.startListen(() => actions.watchdog.arm())
+  const start = (): void => actions.startListen(() => actions.watchdog.arm())
+  if (!actions.preflight) return start()
+  void actions.preflight().then((result) => (result === 'fix' ? actions.notify(LISTEN_RIGHTS_MSG) : start()))
 }
 
 /** Stable watchdog bound to the latest render's view of "is it listening, and is a reason on screen". */

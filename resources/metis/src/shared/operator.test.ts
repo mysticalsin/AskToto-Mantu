@@ -3,6 +3,7 @@ import {
   cacheBadge,
   cloudflareConnectHref,
   DEFAULT_OPERATOR_URL,
+  operatorAddressCleared,
   resolveOperatorBaseUrl,
   estimateCacheCost,
   formatUsdEstimate,
@@ -105,8 +106,7 @@ describe('estimateCacheCost', () => {
 })
 
 describe('cloudflareConnectHref', () => {
-  it('has no connect path when no Operator is configured (none ships, feature 002)', () => {
-    expect(DEFAULT_OPERATOR_URL).toBe('')
+  it('does not build a connect path when no Operator URL is configured', () => {
     expect(cloudflareConnectHref({}, {})).toBeNull()
   })
 
@@ -119,14 +119,20 @@ describe('cloudflareConnectHref', () => {
   it('refuses http', () => {
     expect(cloudflareConnectHref({ operatorUrl: 'http://localhost:8787' }, {})).toBeNull()
   })
+
+  it('treats a whitespace Settings URL as empty and uses the env https address', () => {
+    expect(
+      cloudflareConnectHref({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'https://env.example.test/' })
+    ).toBe('https://env.example.test/cloudflare/connect')
+  })
 })
 
 describe('resolveOperatorBaseUrl', () => {
-  it('resolves to no Operator when Settings and env are empty or whitespace (none ships)', () => {
-    expect(resolveOperatorBaseUrl({}, {})).toBe('')
-    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe('')
-    expect(resolveOperatorBaseUrl({ operatorUrl: '   ' }, {})).toBe('')
-    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe('')
+  it('falls back to DEFAULT when Settings and env are empty or whitespace', () => {
+    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({ operatorUrl: '   ' }, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe(DEFAULT_OPERATOR_URL)
   })
 
   it('prefers Settings, then METIS_OPERATOR_URL, and strips a trailing slash', () => {
@@ -145,10 +151,11 @@ describe('resolveOperatorBaseUrl', () => {
 })
 
 describe('operatorUrlConfigured', () => {
-  it('is configured only when Settings or env names an https Operator (none ships)', () => {
-    expect(operatorUrlConfigured({}, {})).toBe(false)
-    expect(operatorUrlConfigured({ operatorUrl: '' }, {})).toBe(false)
-    expect(operatorUrlConfigured({ operatorUrl: '   ' }, {})).toBe(false)
+  it('is configured only when Settings or env supply an https address', () => {
+    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(operatorUrlConfigured({})).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '' })).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '   ' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'http://localhost' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'https://metis-operator.example.workers.dev' })).toBe(true)
     expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: 'https://op.example.workers.dev' })).toBe(true)
@@ -557,5 +564,36 @@ describe('transport split (O08)', () => {
   it('an unconfigured install is not managed', () => {
     expect(operatorManagedSeat({ operatorUrl: URL_OK }, null, none)).toBe(false)
     expect(operatorManagedSeat({}, null, none)).toBe(false)
+  })
+})
+
+// No Operator host is compiled in. An unset address and an explicitly empty METIS_OPERATOR_URL both mean none.
+describe('explicitly empty Operator address', () => {
+  it('resolves nothing when nothing is configured', () => {
+    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe(DEFAULT_OPERATOR_URL)
+    expect(operatorUrlConfigured({}, {})).toBe(false)
+  })
+
+  it('resolves to no Operator when the address is explicitly cleared to empty', () => {
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
+    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '' })).toBe(false)
+    expect(cloudflareConnectHref({}, { METIS_OPERATOR_URL: '' })).toBeNull()
+  })
+
+  it('treats an omitted METIS_OPERATOR_URL as unset, and an empty string as an explicit clear', () => {
+    expect(operatorAddressCleared({}, {})).toBe(false)
+    expect(operatorAddressCleared({ operatorUrl: '' }, {})).toBe(false)
+    expect(operatorAddressCleared({}, { METIS_OPERATOR_URL: '   ' })).toBe(false)
+    expect(operatorAddressCleared({}, { METIS_OPERATOR_URL: '' })).toBe(true)
+    expect(operatorAddressCleared({ operatorUrl: '  ' }, { METIS_OPERATOR_URL: '' })).toBe(true)
+    expect(operatorAddressCleared({ operatorUrl: 'https://op.example.test' }, { METIS_OPERATOR_URL: '' })).toBe(false)
+  })
+
+  it('still lets an explicit Settings address win over a cleared environment value', () => {
+    expect(resolveOperatorBaseUrl({ operatorUrl: 'https://op.example.test' }, { METIS_OPERATOR_URL: '' })).toBe(
+      'https://op.example.test'
+    )
   })
 })

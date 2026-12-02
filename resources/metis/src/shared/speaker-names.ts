@@ -7,11 +7,25 @@
  * the channel enum (you / them / unknown).
  */
 import type { TranscriptLine } from './ipc'
+import { isReservedSpeakerName } from './speaker-corrections'
 
-/** Session cluster labels look like "Speaker 1", "Speaker 12". Enrolled names do not. */
+export {
+  UNKNOWN_SPEAKER_NAME,
+  applySpeakerCorrection,
+  isReservedSpeakerName,
+  type AppliedSpeakerCorrectionState,
+  type SpeakerActionItem,
+  type SpeakerCorrectionAuditEntry,
+  type SpeakerCorrectionError,
+  type SpeakerCorrectionOp,
+  type SpeakerCorrectionResult,
+  type SpeakerCorrectionState
+} from './speaker-corrections'
+
+/** Session labels look like "Speaker 1" or "Speaker A". Enrolled names do not. */
 export function isSessionSpeakerLabel(name: string | undefined | null): boolean {
   if (!name) return false
-  return /^Speaker \d+$/i.test(name.trim())
+  return /^Speaker (?:\d+|[A-Z])$/i.test(name.trim())
 }
 
 /**
@@ -32,7 +46,7 @@ export function remapTranscriptSpeakerNames<T extends Pick<TranscriptLine, 'name
     const from = line.name?.trim()
     if (!from) return line
     const to = map.get(from)
-    if (!to || to === from) return line
+    if (!to || to === from || isReservedSpeakerName(to)) return line
     changed = true
     return { ...line, name: to }
   })
@@ -64,12 +78,22 @@ export function unknownSpeakerLabel(ordinal: number): string {
 
 export function isUnknownSpeakerLabel(name: string | undefined | null): boolean {
   if (!name) return false
-  return new RegExp(`^${UNKNOWN_SPEAKER_PREFIX} \\d+$`, 'i').test(name.trim())
+  return new RegExp(`^${UNKNOWN_SPEAKER_PREFIX}(?: \\d+)?$`, 'i').test(name.trim())
 }
 
 export function isOverlapSpeakerLabel(name: string | undefined | null): boolean {
   if (!name) return false
   return name.trim().toLowerCase() === OVERLAP_SPEAKER_LABEL.toLowerCase()
+}
+
+/** Shown while the embedding model is still loading. A later label may replace it. */
+export const SPEAKER_SEPARATION_WARMING = 'Speaker separation is warming up'
+/** Shown when speaker identification is on and this window produced no voice label. */
+export const SPEAKER_SEPARATION_UNAVAILABLE = 'Speaker separation unavailable'
+
+export function isSpeakerSeparationNotice(name: string | undefined | null): boolean {
+  const text = name?.trim()
+  return text === SPEAKER_SEPARATION_WARMING || text === SPEAKER_SEPARATION_UNAVAILABLE
 }
 
 /**
@@ -78,7 +102,27 @@ export function isOverlapSpeakerLabel(name: string | undefined | null): boolean 
  */
 export function canUpgradeSpeakerLabel(name: string | undefined | null): boolean {
   if (!name?.trim()) return true
+  if (isSpeakerSeparationNotice(name)) return true
   return isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name)
+}
+
+function labelText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** Visible name for one system-audio window. Roster display wins over the cluster key. */
+export function systemSpeakerFeed(
+  label: { name?: string; displayName?: string } | null,
+  timedOut: boolean
+): { kind: 'name'; name: string } | { kind: 'notice'; name: string; separation: 'warming' | 'unavailable' } {
+  const roster = labelText(label?.displayName)
+  const cluster = labelText(label?.name)
+  const rosterName = roster && !isSpeakerSeparationNotice(roster) ? roster : ''
+  const clusterName = cluster && !isSpeakerSeparationNotice(cluster) ? cluster : ''
+  const visible = rosterName || clusterName
+  if (visible) return { kind: 'name', name: visible }
+  if (timedOut) return { kind: 'notice', name: SPEAKER_SEPARATION_WARMING, separation: 'warming' }
+  return { kind: 'notice', name: SPEAKER_SEPARATION_UNAVAILABLE, separation: 'unavailable' }
 }
 
 /**
@@ -99,8 +143,7 @@ export function micSpeakerLabel(
 /**
  * Map a cloud diarization cluster id to a session label ("Speaker N").
  * Provider ids are opaque clusters, not people — never invent a confirmed name here.
- * Numeric ids are shown 1-based (Deepgram 0 → Speaker 1; Soniox 1 → Speaker 2) so 0- and
- * 1-based providers never collide when both appear in one meeting timeline.
+ * Numeric ids are shown 1-based (a provider cluster of 0 is Speaker 1).
  */
 export function sessionLabelFromCloudCluster(cluster: string | null | undefined): string {
   const raw = (cluster ?? '').trim()
@@ -148,9 +191,7 @@ export function transcriptDisplayName(
  * Apply confirmed participant names onto lines. Unmapped clusters become Unknown speaker N
  * (stable by cluster ordinal) rather than inventing a person. Overlap lines stay overlapping.
  */
-export function applyConfirmedSpeakerNames<
-  T extends { name?: string; speaker: string; overlap?: boolean }
->(
+export function applyConfirmedSpeakerNames<T extends { name?: string; speaker: string; overlap?: boolean }>(
   lines: readonly T[],
   confirmed: ReadonlyMap<string, string> | Record<string, string>
 ): T[] {
@@ -165,7 +206,8 @@ export function applyConfirmedSpeakerNames<
     const from = line.name?.trim()
     if (from && map.has(from)) {
       const to = map.get(from)!
-      return to === from ? line : { ...line, name: to }
+      if (!to || to === from || isReservedSpeakerName(to)) return line
+      return { ...line, name: to }
     }
     if (from && !isSessionSpeakerLabel(from) && !isUnknownSpeakerLabel(from)) {
       return line // already a confirmed/enrolled-looking name

@@ -3,7 +3,7 @@
  *
  * An assistant is a role the person owns: a name, a built-in mode as its base, and bounded instructions. User assistants
  * live encrypted in main under the active memory partition (the verified tenant plus the verified user) and can be read
- * by nobody else. The nine built-in modes (and the person's custom modes) are exposed as read-only system assistants, so
+ * by nobody else. The built-in modes (and the person's custom modes) are exposed as read-only system assistants, so
  * every existing meeting maps to one without its file or its id being touched.
  *
  * Channels live here, not in ipc.ts, so this feature adds no lines to that ratcheted file. Every channel is renderer to
@@ -41,7 +41,15 @@ export const AssistantIdSchema = z.string().regex(/^(a_[0-9a-f]{32}|sys-[A-Za-z0
 export const ProposalIdSchema = z.string().regex(/^[0-9a-f]{32}$/)
 export const PreviewHashSchema = z.string().regex(/^[0-9a-f]{64}$/)
 
-export const AssistantBaseSchema = z.enum(CONVERSATION_MODES)
+/** Retired built-ins still parse. Onboarding seeds use them, and that file stays frozen. Storage folds them. */
+export const ASSISTANT_BASES = [
+  ...CONVERSATION_MODES,
+  'recruiting',
+  'negotiation',
+  'presentation',
+  'support'
+] as const
+export const AssistantBaseSchema = z.enum(ASSISTANT_BASES)
 
 export const AssistantDraftSchema = z
   .object({

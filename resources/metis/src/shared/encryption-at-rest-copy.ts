@@ -11,15 +11,13 @@
 export type CopyPlatform = 'mac' | 'windows'
 
 export function encryptionAtRestCopy(platform: CopyPlatform, keyInKeychain = false): string {
-  const tail =
-    "Métis's own History, search, and follow-up drafting still work normally; only a separate tool reading the raw files directly (outside Métis) would be blocked."
   if (platform === 'windows') {
-    return `Locks saved transcripts/notes with the Windows credential store so they're unreadable on disk. On by default. ${tail}`
+    return "Encrypts your saved transcripts and notes with the Windows credential store, so copies of your files can't be read."
   }
   if (keyInKeychain) {
-    return `Encrypts saved transcripts/notes so a copy of your meeting files is unreadable on its own. On by default. On this Mac the key is kept in your login Keychain, not in Métis's app folder, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it. ${tail}`
+    return "Encrypts your saved transcripts and notes. The key is in your login Keychain, so copies of the Métis folder (backups, sync) can't be decrypted. Other apps running as you could still ask the Keychain for it."
   }
-  return `Encrypts saved transcripts/notes so a copy of your meeting files is unreadable on its own. On by default. On this Mac the key is stored next to the data in Métis's app folder and can be read by any app or process running as you, so this protects against copies of your meeting files, not against other software on this Mac. ${tail}`
+  return 'Encrypts your saved transcripts and notes. The key is stored next to them on this Mac, and any app running as you can read it, so this protects against copies of your meeting files, not against other software on this Mac.'
 }
 
 export function apiKeyStorageCopy(platform: CopyPlatform, hasEncryption: boolean, keyInKeychain = false): string {

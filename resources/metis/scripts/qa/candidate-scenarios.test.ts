@@ -76,10 +76,10 @@ const freshReport = () => ({
     'pre-setup-boundary',
     'opaque-full-display',
     'native-display-bounds',
-    'right-edge-visible',
-    'right-edge-persisted',
-    'bar-absent',
-    'placement-to-appearance',
+    'chrome-options-visible',
+    'top-placement-fixed',
+    'bar-present',
+    'chrome-screen-settled',
     'teardown-acknowledged'
   ].map((id) => ({ id, status: 'PASS' })),
   failure: 'none',
@@ -253,7 +253,7 @@ describe('fresh onboarding fixed-schema support evidence', () => {
       teardown: outcome === 'FAIL' ? 'ACKNOWLEDGED' : 'NOT_ATTEMPTED',
       assertions: freshReport().assertions.map((row) => ({
         ...row,
-        status: outcome === 'PRECONDITION' ? 'NOT_RUN' : row.id === 'right-edge-persisted' ? 'FAIL' : 'PASS'
+        status: outcome === 'PRECONDITION' ? 'NOT_RUN' : row.id === 'top-placement-fixed' ? 'FAIL' : 'PASS'
       }))
     }
     const input = { ...laneInput(report), exitCode: outcome === 'FAIL' ? 1 : 2 }

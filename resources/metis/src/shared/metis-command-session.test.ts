@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { idleMetisCommandSession, reduceMetisCommandSession } from './metis-command-session'
-import { METIS_PILL_HI, METIS_PILL_LISTENING } from './metis-wake'
+import {
+  idleMetisCommandSession,
+  METIS_PILL_HI,
+  METIS_PILL_LISTENING,
+  reduceMetisCommandSession
+} from './metis-command-session'
 
 describe('command proposal session', () => {
   it('meeting audio cannot activate, propose, or execute', () => {
@@ -65,10 +69,16 @@ describe('command proposal session', () => {
     expect(state.proposal).toBeUndefined()
   })
 
-  it('keeps wake and listening pill behavior without action authority', () => {
-    let state = reduceMetisCommandSession(idleMetisCommandSession(), {
+  it('a name by itself stays idle, and a command shows the listening pill', () => {
+    const named = reduceMetisCommandSession(idleMetisCommandSession(), {
       type: 'transcript',
       text: 'Métis',
+      channel: 'command'
+    })
+    expect(named).toEqual(idleMetisCommandSession())
+    let state = reduceMetisCommandSession(idleMetisCommandSession(), {
+      type: 'transcript',
+      text: 'open notes',
       channel: 'command'
     })
     expect(state).toMatchObject({ active: true, pillCopy: METIS_PILL_HI, chime: 'single' })
@@ -90,7 +100,7 @@ describe('command proposal session', () => {
   it('chimes once when an active session ends; a repeated stop, cancel or end phrase stays silent', () => {
     const active = reduceMetisCommandSession(idleMetisCommandSession(), {
       type: 'transcript',
-      text: 'Métis',
+      text: 'open notes',
       channel: 'command'
     })
     expect(active.active).toBe(true)

@@ -17,6 +17,7 @@ import { renderRealtime } from '../src/render/pages/realtime'
 import { renderSessions } from '../src/render/pages/sessions'
 import { renderSettings } from '../src/render/pages/settings'
 import { api } from './api'
+import { initFeedback } from './pages/feedback'
 import { initRouter } from './router'
 import { initTheme } from './theme'
 import { initGeoCountryFilter, paintShoeyMap } from './map'
@@ -157,6 +158,7 @@ export function currentPage(): string {
   if (esc('&') !== '&amp;') throw new Error('Métis Operator SPA: shared render path esc() mismatch')
 
   initRouter()
+  initFeedback()
   initVolumeTabs()
   initVolumeSearch()
   initEventsFilters()

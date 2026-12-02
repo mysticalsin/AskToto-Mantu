@@ -53,6 +53,10 @@ export interface DealDecisionView {
  *  "nothing to review", never as an implicit 'extracted'. */
 export type FieldState = Partial<Record<string, 'extracted' | 'verified' | 'edited' | 'pinned'>>
 
+/** The raw value of each field that is still a pending suggestion, keyed like FieldState. Sent back with a dismissal so
+ *  the host refuses it when the value has changed since the reviewer saw it. */
+export type FieldValue = Partial<Record<string, unknown>>
+
 /** Layer 1 — a single atomic, cited claim extracted from one deal's sources. */
 export interface Claim {
   claim_id: string
@@ -184,6 +188,7 @@ export interface Deal {
   decision?: DealDecisionView
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
+  field_value?: FieldValue
 }
 
 /** account_graph node/edge shape for the relationship-graph view. */
@@ -281,6 +286,7 @@ export interface Account {
   meetings: MeetingRef[]
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
+  field_value?: FieldValue
 }
 
 export interface StanceTrailEntry {
@@ -301,6 +307,7 @@ export interface Person {
   meetings: MeetingRef[]
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
+  field_value?: FieldValue
 }
 
 /** One row of the meetings feed — every ingested meeting, newest first. */

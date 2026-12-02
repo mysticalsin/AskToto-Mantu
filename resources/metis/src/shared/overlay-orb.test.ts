@@ -29,6 +29,16 @@ import {
   overlayHugWidthFloor,
   WINDOW_RESIZE_HUG_FLOOR_PX
 } from './overlay-chrome'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 describe('orb selection persist + Bar-only law', () => {
   it('default Circle rest is jakub thinking-orb; garbage parses to jakub', () => {
@@ -78,9 +88,9 @@ describe('orb selection persist + Bar-only law', () => {
     expect(all).not.toMatch(/Vibe Island/)
     expect(OVERLAY_ORB_COPY.bar.desc).toMatch(/Ask bar stays on screen/)
     expect(OVERLAY_ORB_COPY.jakub.title).toBe('Circle')
-    expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Jarvis')
-    expect(OVERLAY_ORB_COPY.jakub.desc).toMatch(/thinking orb/)
-    expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/Particle sphere/)
+    expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Sparkle')
+    expect(OVERLAY_ORB_COPY.jakub.desc).toMatch(/glowing circle/)
+    expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/moving dots/)
     expect(all).not.toMatch(/Obsidian/)
     expect(all).not.toMatch(/Jarvis \/ Obsidian/)
   })
@@ -164,7 +174,7 @@ describe('orb selection persist + Bar-only law', () => {
       })
     ).toBe('stay')
 
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const orb = readFileSync(join(__dirname, '../renderer/src/components/ObsidianOrb.tsx'), 'utf8')
     const pill = readFileSync(join(__dirname, '../renderer/src/components/ControlPill.tsx'), 'utf8')
     const settings = readFileSync(join(__dirname, '../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')

@@ -34,6 +34,13 @@ export const INTELLIGENCE_PASS_EMPTY =
 export const INTELLIGENCE_UPDATE_UNCONFIRMED =
   'Could not confirm the Intelligence update. Check its status before trying again.'
 
+export const SIGN_IN_INDEX_COPY = 'Sign in with your Mantu account first.'
+
+export function isSignInError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return message.includes('Not signed in')
+}
+
 export const INTELLIGENCE_STATUS_UNAVAILABLE =
   'The Intelligence update may still be running. Could not refresh its status; reopen Intelligence to check.'
 
@@ -57,9 +64,10 @@ export async function startIntelligenceUpdateFromClick(host: {
   let result: IntelligencePassResult
   try {
     result = await host.runPass()
-  } catch {
-    host.setError(INTELLIGENCE_UPDATE_UNCONFIRMED)
-    return { queued: 0, error: INTELLIGENCE_UPDATE_UNCONFIRMED }
+  } catch (err) {
+    const message = isSignInError(err) ? SIGN_IN_INDEX_COPY : INTELLIGENCE_UPDATE_UNCONFIRMED
+    host.setError(message)
+    return { queued: 0, error: message }
   }
   if (result.error) {
     host.setError(result.error)

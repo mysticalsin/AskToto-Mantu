@@ -1099,10 +1099,7 @@ export class SpeechSessionDurableObject {
     for (const socket of this.sockets(attachment.streamId)) closeSocket(socket)
   }
 
-  /**
-   * Confirms a stream closed. A confirmation D1 refuses is queued in storage and retried by the alarm: no other
-   * path ever sets close_confirmed_at, and an unconfirmed attempted stream holds a tenant concurrency slot.
-   */
+  /** Confirms a stream closed. A confirmation D1 refuses is queued in storage and retried by the alarm: no other path ever sets close_confirmed_at, and an unconfirmed attempted stream holds a tenant concurrency slot. */
   private async persistClose(
     streamId: string,
     closedAt: number,
@@ -1124,7 +1121,7 @@ export class SpeechSessionDurableObject {
     return false
   }
 
-  /** Retries due pending close confirmations; returns when the next one is due (Infinity when none remain). */
+  /** Retries due pending closes and returns the next due time (Infinity when none remain), including a close queued while this pass awaited D1. alarmBy will not schedule that close later. */
   private async retryPendingCloses(): Promise<number> {
     let pending: Map<string, PendingClose> | undefined
     try {
@@ -1169,6 +1166,9 @@ export class SpeechSessionDurableObject {
         nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
       }
     }
+    const latest = await this.state.storage.list?.<PendingClose>({ prefix: PENDING_CLOSE_PREFIX })?.catch(() => null)
+    if (latest) for (const item of latest.values()) nextAt = Math.min(nextAt, item.nextAttemptAt)
+    else nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
     return nextAt
   }
 

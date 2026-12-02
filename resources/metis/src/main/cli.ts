@@ -29,7 +29,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { join, isAbsolute, posix } from 'node:path'
+import { join, posix } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { app, shell } from 'electron'
@@ -40,13 +40,25 @@ import type { ProviderId } from '@shared/providers'
 import { PROVIDERS } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
+import type { CliConfig } from './cli-config'
+import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
+import { childEnv, providerLoginEnv, withCliSearchPath } from './child-env'
+import { resolveComSpec, resolveLoginShell, system32Path } from './windows-system-root'
 import { classifyExhaustion } from './llm/exhaustion'
-import { CODEX_STREAM, LEAN_CLAUDE_ARGS, codexModelArgs, isProtocolLine, withCodexModelFallback } from './cli-lean'
+import { noteCliProbe } from './llm/cli-limit-park'
+import {
+  CODEX_STREAM,
+  LEAN_CLAUDE_ARGS,
+  cliWarmHooks,
+  codexModelArgs,
+  isProtocolLine,
+  withCodexModelFallback
+} from './cli-lean'
 
 const execFileAsync = promisify(execFile)
 
 // ─── Idle watchdog (mirrors llm.ts) ────────────────────────────────────────────
-const STREAM_IDLE_MS = 120_000
+export const STREAM_IDLE_MS = 120_000
 // exported for unit tests (cli.test.ts) — security/reliability-critical, must stay covered
 export function idleWatchdog(
   onIdle: () => void,
@@ -67,41 +79,27 @@ export function idleWatchdog(
   }
 }
 
-// ─── Known Windows system-binary fallbacks, pinned absolute ────────────────────────────────────
-// Windows CreateProcess resolves a bare filename by searching the launching app's own directory, then
-// the CURRENT WORKING DIRECTORY, before it ever consults PATH — so a bare 'cmd.exe'/'where' could be
-// shadowed by a binary planted in an attacker-writable cwd. Pin these known system binaries to their
-// absolute %SystemRoot%\System32 path so that search order can never resolve an impostor.
-function system32(name: string): string {
-  // Explicit backslashes, not join(): these paths are only ever consumed by Windows CreateProcess, and
-  // host-native join() would emit '/' separators when the win32 branch runs under a platform-pinned test.
-  return `${process.env.SystemRoot || 'C:\\Windows'}\\System32\\${name}`
-}
+// Windows CreateProcess searches the launching directory and the current directory before PATH.
+// taskkill.exe and where.exe therefore go through system32Path(), whose root is the loader-reported
+// Windows directory, or a corroborated <drive>:\Windows, else C:\Windows. The tool name is a relative
+// segment list: a drive, a .. segment, or a trailing space is refused. Backslashes are written out so
+// a win32 test on another OS does not turn them into slashes.
+// cmd.exe is resolveComSpec(). ComSpec is kept only when it is exactly that validated System32 cmd.exe.
+// Any other absolute path, including one that only normalizes onto cmd.exe, is discarded. The pin is
+// what CreateProcess receives.
+// The login shell is resolveLoginShell(). SHELL is kept only when it is an absolute path listed in
+// /etc/shells, that list and every parent directory are not group- or world-writable, and the shell
+// file is not group- or world-writable either. Otherwise the shell is /bin/zsh. The list is read once.
+// Child processes still receive childEnv(), which sets SystemRoot from the same validator. Spawn sites
+// pass an argv array and shell: false.
 
-/** cmd.exe target for cmdShimSpawn/installCli: prefer a valid absolute ComSpec (the user's real shell)
- *  when one is set, else pin to the known System32 binary rather than trust a bare 'cmd.exe' name. */
-function comSpecExe(): string {
-  const cs = process.env.ComSpec
-  return cs && isAbsolute(cs) ? cs : system32('cmd.exe')
-}
-
-/** On the Windows `.cmd`-shim path the spawned process is cmd.exe, which in turn launches the real
- *  node/claude (or node/codex) process as a grandchild. Aborting/killing only the immediate child
- *  (cmd.exe) does not cascade to that grandchild — it keeps running to completion, orphaned. `taskkill
- *  /T` recurses the whole process tree rooted at pid; `/F` force-terminates. Best-effort: the process
- *  may have already exited by the time this fires, so failures are swallowed. No-op on non-Windows,
- *  where the plain child.kill() the caller already does is sufficient (no shim indirection).
- *
- *  Exported because dustcli.ts needs exactly this behaviour for the same reason (MQA-019: a timed-out
- *  `dust status` orphaned its grandchild, which then rotated the single-use OAuth refresh token and
- *  invalidated the session). It briefly existed as a copy there; two copies of a process-kill helper
- *  drift, and the one that drifts is the one that stops killing the grandchild.
- */
+/** Kill a Windows `.cmd`-shim process tree (`taskkill /T /F`, best-effort, hidden window) so grandchild node/CLI
+ *  processes are never orphaned (MQA-019). Exported so every Windows CLI spawn shares one tree-kill.
+ *  No-op off Windows where plain `child.kill()` suffices. */
 export function killWindowsProcessTree(pid: number | undefined): void {
   if (!pid || process.platform !== 'win32') return
-  execFile(system32('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], () => {
-    /* best-effort — nothing to do if the tree is already gone */
-  })
+  const opts = { env: childEnv(), windowsHide: true }
+  execFile(system32Path('taskkill.exe'), ['/pid', String(pid), '/T', '/F'], opts, () => undefined)
 }
 
 // ─── Binary resolution: login shell (mac/Linux) or `where` + npm global probe (Windows) ────────
@@ -244,7 +242,10 @@ export async function resolveBin(bin: string): Promise<string | null> {
       // windowsHide: `where` is a console-subsystem binary — without this a child console window
       // flashes on screen even though nothing is printed to it. Absolute System32 path (not bare
       // 'where') so a planted where.exe earlier on PATH/cwd can't hijack the lookup.
-      const { stdout } = await execFileAsync(system32('where.exe'), [bin], { windowsHide: true })
+      const { stdout } = await execFileAsync(system32Path('where.exe'), [bin], {
+        windowsHide: true,
+        env: childEnv()
+      })
       const resolved = parseWhereOutput(stdout)
       if (resolved) return cacheResolved(bin, resolved)
     } catch {
@@ -258,10 +259,11 @@ export async function resolveBin(bin: string): Promise<string | null> {
     return managedBinFallback(bin)
   }
 
-  const shell = process.env.SHELL || '/bin/zsh'
+  const shell = await resolveLoginShell()
   try {
     const { stdout } = await execFileAsync(shell, ['-lc', RESOLVE_BIN_SCRIPT], {
-      env: { ...process.env, [RESOLVE_BIN_VAR]: bin }
+      env: withCliSearchPath(childEnv({ [RESOLVE_BIN_VAR]: bin })),
+      timeout: 8_000
     })
     const resolved = stdout.trim() || null
     // Only cache positive hits; null (not-found) must not be cached so that a subsequent
@@ -282,7 +284,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
  *  cached, so an install completing mid-session is picked up on the next ask; a system install appearing
  *  later still wins (probed first). */
 function managedBinFallback(bin: string): string | null {
-  const id = bin === 'claude' ? 'claude' : bin === 'codex' ? 'codex' : bin === 'dust' ? 'dust' : null
+  const id = bin === 'claude' ? 'claude' : bin === 'codex' ? 'codex' : null
   if (!id) return null
   try {
     const found = managedCliEntry(id)
@@ -295,13 +297,11 @@ function managedBinFallback(bin: string): string | null {
   }
 }
 
-/** Env for spawning a CLI. For claude-cli, strip Claude-Code session + proxy vars so the spawned
- *  `claude` runs as a clean standalone invocation against the user's own keychain login (avoids a
- *  hang when Métis is itself launched from a Claude Code session, and ignores a proxy base URL).
- *  Also strips ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN so the spawned `claude -p` uses the
- *  interactive CLI login (honours the "no key required" contract) and not silent API-key billing. */
+/** Allowlisted env for a CLI child. Claude drops session and API-key vars, then disables
+ *  non-essential traffic, so `claude -p` uses the user's login. Codex drops the OpenAI key
+ *  and base URL. Other CLIs drop vendor credentials. Login dirs are named per provider. */
 export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env }
+  const env: NodeJS.ProcessEnv = childEnv(providerLoginEnv(provider))
   if (provider === 'claude-cli') {
     for (const k of Object.keys(env)) {
       if (/^CLAUDE_CODE/i.test(k) || k === 'CLAUDECODE' || k === 'CLAUDE_AGENT_SDK_VERSION' || k === 'CLAUDE_TMPDIR') {
@@ -313,8 +313,9 @@ export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1' // no update/telemetry round trips during an answer
   } else if (provider === 'codex-cli') {
     delete env.OPENAI_BASE_URL
-  }
-  return env
+    delete env.OPENAI_API_KEY
+  } else scrubExtraCliEnv(env, provider)
+  return withCliSearchPath(env)
 }
 
 // ─── Windows .cmd shim spawn ─────────────────────────────────────────────────────
@@ -409,7 +410,7 @@ export function cmdShimSpawn(
   // not glob, and the child's CRT strips the quotes, so `"*"` still reaches the child as `*`. cmd /s
   // still peels exactly the one outer pair; these inner pairs are untouched.
   const inner = [`"${bin}"`, ...args.map((a) => `"${a}"`)].join(' ')
-  return { command: comSpecExe(), args: ['/d', '/s', '/c', `"${inner}"`], windowsVerbatimArguments: true }
+  return { command: resolveComSpec(), args: ['/d', '/s', '/c', `"${inner}"`], windowsVerbatimArguments: true }
 }
 
 /** True when `bin` is a managed-CLI entry script installed by cli-installer.ts (one-click onboarding)
@@ -422,7 +423,7 @@ export function isManagedCliEntry(bin: string): boolean {
  *  Windows .exe binaries; routed through cmd.exe for Windows .cmd shims (see cmdShimSpawn above);
  *  managed-CLI entry scripts (in-app one-click install) run under the vendored managed Node, so the
  *  user never installs Node and the RunAsNode fuse stays off; a missing managed Node throws (no
- *  Electron-as-node fallback). The env additions are merged over cliEnv() by the spawn sites. */
+ *  Electron-as-node fallback). Spawn sites pass cliEnv() alone; this env adds no parent variables. */
 export function resolveSpawnTarget(
   bin: string,
   args: string[]
@@ -432,30 +433,6 @@ export function resolveSpawnTarget(
 }
 
 // ─── Per-provider CLI config ─────────────────────────────────────────────────────
-
-interface CliConfig {
-  bin: string
-  // Builds the argv list. Prompt and system content are delivered via stdin, never as argv
-  // args — prevents transcript/system text from appearing in `ps -ww` / /proc/<pid>/cmdline.
-  buildArgs(opts: { model: string }): string[]
-  parseLine(line: string): string | null
-  /** True when `line` is the stream's own verified terminal marker. Optional — only implemented where
-   *  the terminal-line schema is confirmed (claude-cli's `type:'result'`); left unset for providers
-   *  whose terminal marker is unverified. When it matches, runCliStream settles + aborts immediately
-   *  instead of waiting for process exit — claude-cli's own global hooks can keep the child alive well
-   *  past the result line, which would otherwise trip the idle watchdog into a false timeout. */
-  isResultLine?(line: string): boolean
-  /** The CLI's own error text when `line` is a terminal marker reporting a FAILED run, else null.
-   *  Optional, and only meaningful next to isResultLine: a failure-shaped terminal line ships zero text
-   *  deltas, so settling it as success hands the renderer a blank answer AND strands the ask — the
-   *  caller's provider waterfall only ever advances from onError. */
-  errorResultLine?(line: string): string | null
-  /** Set where a delta is the finished answer: a stall after it still completes the ask, unless this returns
-   *  true for a line that arrived after the last delta (more work started), which fails over instead. */
-  startsNewWork?(line: string): boolean
-  /** Both CLIs run in a throwaway empty temp cwd: never the user's project, and no project instructions load. */
-  useTmpCwd: boolean
-}
 
 /** claude-cli flags a failed run on the very same terminal `type:'result'` line it uses for a good one:
  *  `is_error:true` with an `error_*` subtype (error_during_execution, error_max_turns, …). A subscription
@@ -472,7 +449,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
       // '-p' with no positional arg puts claude in print/non-interactive mode reading from stdin.
       // system + prompt are written to child.stdin after spawn — never exposed in argv.
       // '--model' is unconditional: an empty model must never silently inherit the user's own CLI
-      // default (which can be a premium model) — floor to the cheapest current model instead.
+      // default (which can be a premium model) — floor to Sonnet instead.
       return [
         '-p',
         '--output-format',
@@ -555,7 +532,8 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
     },
     ...CODEX_STREAM,
     useTmpCwd: true
-  }
+  },
+  ...EXTRA_CLI_CONFIGS
 }
 
 // ─── runCliStream ────────────────────────────────────────────────────────────────
@@ -675,7 +653,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       // running. Making the explicit listener the single teardown path means nothing races taskkill
       // to kill cmd.exe. Every other target keeps the built-in behaviour.
       signal: spawnTarget.windowsVerbatimArguments ? undefined : controller.signal,
-      env: { ...cliEnv(opts.providerId), ...spawnTarget.env },
+      env: cliEnv(opts.providerId),
       // SECURITY: never use shell:true — args are passed as an array. On Windows, cmd.exe may be the
       // spawn target for a .cmd shim (see resolveSpawnTarget) but it is never invoked as a shell here.
       shell: false,
@@ -727,24 +705,30 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
     const rl = createInterface({ input: child.stdout!, crlfDelay: Infinity })
     rl.on('line', (line) => {
       if (!line.trim()) return
-      // The budget is IDLE time, not a ceiling on the run: every protocol line proves the child is
-      // alive. codex-cli's parseLine returns text only for the FINISHED answer, so pinging from the
-      // delta branch alone killed runs still reasoning (MQA-040). Free-text chatter does NOT ping,
-      // so a genuinely hung CLI still times out.
-      if (running && isProtocolLine(line)) wd.ping()
+      // The budget above is IDLE time, not a ceiling on the run: every protocol line proves the child
+      // is alive and working. codex-cli's parseLine returns text only for the FINISHED answer
+      // (item.completed/agent_message), so pinging from the delta branch alone left the timer
+      // unpingable for the whole `codex exec` run — a live suggest (15s) or a base ask (45s) was
+      // killed while the model was still reasoning, discarding an answer already in flight (MQA-040).
+      // Free-text chatter deliberately does NOT ping, so a genuinely hung CLI still times out.
+      if (running && (isProtocolLine(line) || cfg.pingOnText)) wd.ping()
       try {
         const text = cfg.parseLine(line)
         delivered = text !== null ? delivered || text !== '' : delivered && !cfg.startsNewWork?.(line)
-        if (text !== null && running) opts.handlers.onDelta(text)
+        if (text !== null && running) {
+          opts.handlers.onDelta(text)
+        }
       } catch {
         // Non-JSON lines (e.g. status messages) are silently ignored
       }
-      // Settle on the stream's own terminal marker rather than waiting for process exit: lingering
-      // hooks or config keep the child alive well after this line ships, which would trip the idle
-      // watchdog into a false timeout. Abort reuses the signal-linked kill plumbing to tear it down.
+      // Settle on the stream's own terminal marker rather than waiting for process exit: claude-cli's
+      // own global hooks can keep the child alive well after this line ships, which would otherwise
+      // trip the idle watchdog into a false 'stream timed out' error. Abort reuses the existing
+      // signal-linked kill plumbing (incl. killWindowsProcessTree) to tear the child down now.
       if (running) {
-        // A terminal line can just as well report a FAILED run, with no text deltas: settling it as
-        // success would stop the waterfall dead, since the caller only fails over from onError.
+        // A terminal line can just as well report a FAILED run. It carries no text deltas, so settling
+        // it as success would paint the idle "Ask a question…" placeholder over a dead provider and
+        // stop the waterfall dead — the caller only fails over to the next provider from onError.
         const cliError = cfg.errorResultLine?.(line)
         if (cliError) {
           fail(`${label}: ${cliError}`)
@@ -822,7 +806,7 @@ export async function detectCli(provider: ProviderId): Promise<CliActionResult> 
     const { stdout } = await execFileAsync(spawnTarget.command, spawnTarget.args, {
       windowsHide: true,
       windowsVerbatimArguments: spawnTarget.windowsVerbatimArguments,
-      env: { ...process.env, ...spawnTarget.env }
+      env: cliEnv(provider)
     })
     return { ok: true, version: stdout.trim().slice(0, 40) }
   } catch {
@@ -840,23 +824,15 @@ const SESSION_PROBE_TIMEOUT_MS = 8_000
 /**
  * MQA-062: is a CLI provider we recorded as connected actually able to serve an ask RIGHT NOW?
  *
- * `cliConnected` was write-once until the ask path learned to retire it on a credential rejection — which
- * means the app still asserts a dead CLI is ready until the user asks something and gets an error. Dust
- * solves the identical problem by re-verifying the real session when Settings opens (see
- * renderer/lib/dust-live-check.ts: "Persisted state can lie"); this is the CLI equivalent.
+ * `cliConnected` was write-once, so the app asserted a dead CLI was ready until an ask failed. The real
+ * session is re-verified when Settings opens.
  *
- * Deliberately NOT `testCli`. That runs a real one-turn completion: a 45 s timeout, a spawned child, and a
- * turn billed against the user's own CLI subscription — unacceptable to fire whenever a settings panel
- * opens. Both CLIs instead ship a documented, zero-token status command that reads their stored
- * credential and prints (`claude auth status`, which emits JSON carrying `loggedIn`; `codex login
- * status`, which prints a line and exits non-zero when there is no session), which is what this uses.
- * Both were exercised live against the installed CLIs before this was written — `claude auth status`
- * takes no `--output-format` flag, it is already JSON.
+ * Deliberately NOT `testCli` (a billed one-turn completion). Each CLI instead has a zero-token status command that
+ * reads its stored credential (`claude auth status` emits JSON with `loggedIn`; `codex login status` prints a line
+ * and exits non-zero with no session); Gemini CLI has none, so its login file is only checked to exist.
  *
- * Five-valued ON PURPOSE. 'unknown' is the safe default for an unreadable probe — a false "signed out"
- * would retire a live connection. 'missing' is distinct from 'signed-out' so Settings can say
- * "not installed" instead of "log in". 'weekly-limit' is signed-in-but-capped: Claude's weekly cap
- * (and the same wording from Codex) must never look like "not connected".
+ * Five-valued ON PURPOSE. 'unknown' (an unreadable probe) must not retire a live connection; 'missing' is distinct
+ * from 'signed-out' so Settings can say "not installed"; 'weekly-limit' is signed-in-but-capped, never "not connected".
  *
  * Only an explicit 'signed-out' or 'missing' retires the flag. A weekly cap stays connected.
  */
@@ -917,17 +893,15 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
 
   // The binary itself is gone (uninstalled, npm prefix changed, PATH edited) — the one variant of this
   // finding that involves no auth at all, and the only one nothing else catches: the ask path's
-  // retireCli is gated on isAuthFailure, and "not installed" is not an auth failure.
-  //
-  // Looked up TWICE before believing it, because resolveBin cannot distinguish "confirmed absent" from
+  // retireCli is gated on isAuthFailure, and "not installed" is not an auth failure. Looked up TWICE before believing it, because resolveBin cannot distinguish "confirmed absent" from
   // "the lookup itself failed" — on mac/Linux it shells out to the login shell, which can fail
   // transiently, and it deliberately caches only positive hits so a second call is a real second lookup.
   // A genuinely uninstalled CLI answers null both times; a hiccup answers once.
   let absBin = await resolveBin(cfg.bin)
   if (!absBin) absBin = await resolveBin(cfg.bin)
   if (!absBin) return 'missing'
-
-  const args = provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status']
+  if (cfg.loginPresent) return (await cfg.loginPresent()) ? 'live' : 'signed-out'
+  const args = cfg.statusArgs ?? (provider === 'claude-cli' ? ['auth', 'status'] : ['login', 'status'])
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {
     spawnTarget = resolveSpawnTarget(absBin, args)
@@ -946,7 +920,7 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
       timeout: SESSION_PROBE_TIMEOUT_MS,
       // Same env scrubbing a real ask uses: an ANTHROPIC_API_KEY in the environment must not make a
       // logged-OUT CLI report itself as authenticated (cliEnv strips exactly those vars).
-      env: { ...cliEnv(provider), ...spawnTarget.env }
+      env: cliEnv(provider)
     })
     stdout = String(r.stdout ?? '')
     stderr = String(r.stderr ?? '')
@@ -957,9 +931,10 @@ export async function checkCliSession(provider: ProviderId): Promise<CliSessionV
     stderr = String(err.stderr ?? '')
     failed = true
   }
-
   const kind = provider === 'claude-cli' ? 'claude-cli' : 'codex-cli'
-  return classifyCliStatusOutput(kind, stdout, stderr, { timedOut, failed })
+  const verdict = classifyCliStatusOutput(kind, stdout, stderr, { timedOut, failed })
+  noteCliProbe(provider, verdict, `${stdout}\n${stderr}`) // a capped login is recorded (or lifted) where every surface reads it
+  return verdict
 }
 
 /**
@@ -1074,7 +1049,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
 
     const child = spawn(spawnTarget.command, spawnTarget.args, {
       cwd: testCwd,
-      env: { ...cliEnv(provider), ...spawnTarget.env },
+      env: cliEnv(provider),
       // SECURITY: never use shell:true. cmd.exe may be the spawn target for a Windows .cmd shim (see
       // resolveSpawnTarget) but it is never invoked as a shell here.
       shell: false,
@@ -1423,20 +1398,20 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
     return { ok: false, error: 'No installer for this provider.' }
   }
 
+  const loginShell = await resolveLoginShell()
   return new Promise<CliInstallResult>((resolve) => {
-    const loginShell = process.env.SHELL || '/bin/zsh'
     // pkg is a compile-time constant — no user input is interpolated here.
     const child =
       process.platform === 'win32'
-        ? spawn(comSpecExe(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
-            env: process.env,
+        ? spawn(resolveComSpec(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
+            env: childEnv(),
             shell: false,
             // Avoid a flashing console window for the cmd.exe install step.
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe']
           })
         : spawn(loginShell, ['-lc', `npm i -g ${pkg}`], {
-            env: process.env,
+            env: childEnv(),
             shell: false,
             stdio: ['ignore', 'pipe', 'pipe']
           })
@@ -1664,12 +1639,11 @@ export async function loginCli(provider: ProviderId): Promise<{ ok: boolean; err
 // ─── prewarmCli ────────────────────────────────────────────────────────────────
 
 /**
- * Pre-resolve the 'claude' and 'codex' binaries (in parallel) to warm the binCache, so the first CLI ask
- * doesn't pay the ~100-200ms login-shell lookup mid-stream. Fire-and-forget; errors are cached as null and
- * handled gracefully downstream. Cheap to call repeatedly — a cache hit is instant. Mirrors prewarmCapture().
+ * Pre-resolve 'claude' and 'codex' (in parallel) so the first CLI ask skips the login-shell lookup, then let the warm
+ * claude session start (cli-warm.ts; its gate decides). Fire-and-forget, best-effort, cheap to repeat.
  */
 export function prewarmCli(): void {
-  void Promise.all([resolveBin('claude'), resolveBin('codex')]).catch(() => {
-    /* best-effort warm */
-  })
+  void Promise.all([resolveBin('claude'), resolveBin('codex')])
+    .then(() => cliWarmHooks.onPrewarm?.())
+    .catch(() => undefined) // best-effort warm
 }

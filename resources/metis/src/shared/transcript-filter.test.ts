@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { collapseRepeatedPhrase, isNonSpeechLine, repeatKey } from './transcript-filter'
+import {
+  collapseRepeatedPhrase,
+  dropRepeatedBoundary,
+  dropTrailingEcho,
+  isNonSpeechLine,
+  isPhantomWindow,
+  repeatKey,
+  restoreEchoMark
+} from './transcript-filter'
 
 describe('isNonSpeechLine', () => {
   it('drops bracketed sound-event captions', () => {
@@ -87,5 +95,69 @@ describe('repeatKey', () => {
 
   it('keeps genuinely different lines apart', () => {
     expect(repeatKey('vamos ver o contrato')).not.toBe(repeatKey('vamos ver o seguro'))
+  })
+})
+
+describe('window boundary cleanup', () => {
+  it('drops a tail-pad window and keeps a real one-word answer', () => {
+    expect(isPhantomWindow('Hm.')).toBe(true)
+    expect(isPhantomWindow('Having.')).toBe(true)
+    expect(isPhantomWindow('S.')).toBe(true)
+    expect(isPhantomWindow('Oui.')).toBe(false)
+    expect(isPhantomWindow('I')).toBe(false)
+    expect(isPhantomWindow('A.')).toBe(false)
+    expect(isPhantomWindow('')).toBe(false)
+    expect(isPhantomWindow('the meeting continues')).toBe(false)
+  })
+
+  it('removes a repeated content word at the join and keeps a short function word', () => {
+    expect(dropRepeatedBoundary('ce qui doit finir.', 'finir en premier')).toBe('en premier')
+    expect(dropRepeatedBoundary('close the.', 'The next meeting')).toBe('The next meeting')
+    expect(dropRepeatedBoundary('no,', 'no')).toBe('no')
+    expect(dropRepeatedBoundary('', 'en premier')).toBe('en premier')
+    expect(dropRepeatedBoundary('à la fin.', 'Fin.')).toBe('')
+    expect(dropRepeatedBoundary('heard the word', 'word')).toBe('word')
+    expect(dropRepeatedBoundary('alpha beta gamma', 'beta gamma delta')).toBe('beta gamma delta')
+    expect(dropTrailingEcho('questions à la fin Fin.')).toBe('questions à la fin.')
+    expect(dropTrailingEcho('no, no')).toBe('no, no')
+    expect(dropTrailingEcho('a very very good point')).toBe('a very very good point')
+    expect(dropTrailingEcho('')).toBe('')
+  })
+
+  it('keeps real words at the join and restores the echo mark', () => {
+    expect(dropRepeatedBoundary('Send the proposal.', 'Proposal goes to legal today.')).toBe(
+      'Proposal goes to legal today.'
+    )
+    expect(dropRepeatedBoundary('close the meeting.', 'Meeting notes follow now.')).toBe(
+      'Meeting notes follow now.'
+    )
+    expect(dropRepeatedBoundary('I will send the report', 'the report to legal tomorrow')).toBe(
+      'the report to legal tomorrow'
+    )
+    expect(dropRepeatedBoundary('ce qui doit finir.', 'finir en premier')).toBe('en premier')
+    expect(dropRepeatedBoundary('close the.', 'the next meeting')).toBe('the next meeting')
+    expect(dropRepeatedBoundary('à la fin.', 'Fin.')).toBe('')
+    expect(dropRepeatedBoundary('heard the word', 'word')).toBe('word')
+    expect(restoreEchoMark('questions à la fin.', 'Fin.')).toBe('questions à la fin.')
+    expect(restoreEchoMark('questions à la fin!', 'Fin.')).toBe('questions à la fin!')
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin.')).toBe(
+      'Nous déciderons. questions à la fin.'
+    )
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin!')).toBe(
+      'Nous déciderons. questions à la fin!'
+    )
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin?')).toBe(
+      'Nous déciderons. questions à la fin?'
+    )
+    expect(dropTrailingEcho('Nous déciderons. questions à la fin Fin.\r\n')).toBe(
+      'Nous déciderons. questions à la fin.'
+    )
+    expect(dropTrailingEcho('Nous déciderons. une équipe Équipe.')).toBe(
+      'Nous déciderons. une équipe.'
+    )
+    expect(dropTrailingEcho('fin Fin…')).toBe('fin.')
+    expect(dropRepeatedBoundary('à la fin!', 'Fin')).toBe('')
+    expect(dropRepeatedBoundary('   ', 'en premier')).toBe('en premier')
+    expect(dropTrailingEcho('...')).toBe('...')
   })
 })

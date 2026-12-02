@@ -1,0 +1,212 @@
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { DeviceHardwareSpecs, WhisperDeviceTierId, WhisperDeviceTierSpec } from '@shared/whisper-device-tier'
+import { createWhisperDeviceProvisioner, type WhisperProvisionerDeps } from './whisper-device-provisioner'
+
+const GIB = 1024 ** 3
+
+function sha256(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex')
+}
+
+function makeFakeTier(
+  id: WhisperDeviceTierId,
+  label: string,
+  payloadSeed: string
+): {
+  spec: WhisperDeviceTierSpec
+  blobs: Record<string, Buffer>
+} {
+  const enc = Buffer.from(`${payloadSeed}-encoder-weights-payload`)
+  const dec = Buffer.from(`${payloadSeed}-decoder-weights-payload`)
+  const tok = Buffer.from(`${payloadSeed}-tokens-list`)
+  const prefix = id.replace('whisper-', '')
+  const encoderFile = `${prefix}-encoder.int8.onnx`
+  const decoderFile = `${prefix}-decoder.int8.onnx`
+  const tokensFile = `${prefix}-tokens.txt`
+  const spec: WhisperDeviceTierSpec = {
+    id,
+    label,
+    repo: `csukuangfj/sherpa-onnx-${id}`,
+    revision: '0123456789abcdef0123456789abcdef01234567',
+    encoderFile,
+    decoderFile,
+    tokensFile,
+    files: [
+      { filename: encoderFile, bytes: enc.byteLength, sha256: sha256(enc) },
+      { filename: decoderFile, bytes: dec.byteLength, sha256: sha256(dec) },
+      { filename: tokensFile, bytes: tok.byteLength, sha256: sha256(tok) }
+    ],
+    totalBytes: enc.byteLength + dec.byteLength + tok.byteLength
+  }
+  return { spec, blobs: { [encoderFile]: enc, [decoderFile]: dec, [tokensFile]: tok } }
+}
+
+function streamResponse(buf: Buffer, contentLength?: number): Response {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const mid = Math.max(1, Math.floor(buf.byteLength / 2))
+      controller.enqueue(new Uint8Array(buf.subarray(0, mid)))
+      controller.enqueue(new Uint8Array(buf.subarray(mid)))
+      controller.close()
+    }
+  })
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-length': String(contentLength ?? buf.byteLength) }
+  })
+}
+
+const tempDirs: string[] = []
+afterEach(() => {
+  while (tempDirs.length) {
+    const dir = tempDirs.pop()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+function setupHarness(overrides: Partial<WhisperProvisionerDeps> = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'metis-whisper-tier-test-'))
+  tempDirs.push(root)
+  const base = makeFakeTier('whisper-base', 'Whisper Base', 'base')
+  const small = makeFakeTier('whisper-small', 'Whisper Small', 'small')
+  const turbo = makeFakeTier('whisper-turbo', 'Whisper Large v3 Turbo', 'turbo')
+  const allBlobs: Record<string, Buffer> = { ...base.blobs, ...small.blobs, ...turbo.blobs }
+  let specs: DeviceHardwareSpecs = {
+    totalMemoryBytes: 32 * GIB,
+    availableMemoryBytes: 14 * GIB,
+    cpuCores: 10,
+    arch: 'arm64',
+    platform: 'darwin',
+    freeDiskBytes: 60 * GIB
+  }
+  const audits: Array<{ event: string; data: Record<string, unknown> }> = []
+  const fetchImpl = vi.fn(async (url: string) => {
+    const filename = url.split('/').pop() ?? ''
+    const blob = allBlobs[filename]
+    if (!blob) return new Response(null, { status: 404 })
+    return streamResponse(blob)
+  })
+  const releaseHost = vi.fn(async () => undefined)
+  const provisioner = createWhisperDeviceProvisioner({
+    rootDir: () => root,
+    tiers: {
+      'whisper-base': base.spec,
+      'whisper-small': small.spec,
+      'whisper-turbo': turbo.spec
+    },
+    readSpecs: async () => specs,
+    runtimeAvailable: async () => true,
+    isCloudOnly: () => false,
+    egressAllowed: () => true,
+    selectedEngine: () => 'whisper',
+    fetchImpl,
+    releaseHost,
+    audit: (event, data) => audits.push({ event, data }),
+    log: { info: vi.fn(), warn: vi.fn() },
+    ...overrides
+  })
+  return {
+    root,
+    provisioner,
+    audits,
+    fetchImpl,
+    releaseHost,
+    setSpecs: (next: Partial<DeviceHardwareSpecs>) => {
+      specs = { ...specs, ...next }
+    },
+    tiers: { base, small, turbo }
+  }
+}
+
+describe('whisper-device-provisioner', () => {
+  it('downloads, SHA-256 verifies, and audits the recommended tier for a 32 GB 10-core device', async () => {
+    const h = setupHarness()
+    const progressEvents: number[] = []
+    const installed = await h.provisioner.installRecommendedWhisperTier({
+      explicit: true,
+      onProgress: (p) => progressEvents.push(p.progress)
+    })
+    expect(installed?.tier.id).toBe('whisper-turbo')
+    expect(existsSync(installed!.files.encoder)).toBe(true)
+    expect(existsSync(installed!.files.decoder)).toBe(true)
+    expect(existsSync(installed!.files.tokens)).toBe(true)
+    expect(readFileSync(installed!.files.encoder)).toEqual(h.tiers.turbo.blobs['turbo-encoder.int8.onnx'])
+    expect(progressEvents.at(-1)).toBe(1)
+    expect(h.audits.map((a) => a.event)).toEqual(['asr.whisper_tier.install_started', 'asr.whisper_tier.ready'])
+
+    const state = await h.provisioner.getWhisperDeviceTierState()
+    expect(state.status).toBe('ready')
+    expect(state.ready).toBe(true)
+    expect(state.recommendedTierId).toBe('whisper-turbo')
+    expect(state.activeTierId).toBe('whisper-turbo')
+  })
+
+  it('refuses to download before touching the network when free disk headroom is insufficient', async () => {
+    const h = setupHarness()
+    h.setSpecs({ freeDiskBytes: 200 * 1024 * 1024 })
+    await expect(h.provisioner.installRecommendedWhisperTier({ explicit: true })).rejects.toThrow(
+      /Not enough free disk space/
+    )
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('rejects a tampered/corrupted payload on SHA-256 mismatch and leaves no final file behind', async () => {
+    const h = setupHarness({
+      fetchImpl: vi.fn(async (url: string) => {
+        const filename = url.split('/').pop() ?? ''
+        const real = h.tiers.turbo.blobs[filename]
+        const bad = Buffer.from(real)
+        bad[0] = bad[0] ^ 0xff
+        return streamResponse(bad, real.byteLength)
+      })
+    })
+    await expect(h.provisioner.installRecommendedWhisperTier({ explicit: true })).rejects.toThrow(/did not verify/)
+    expect(await h.provisioner.bestInstalledWhisperTier()).toBeNull()
+  })
+
+  it('falls back to whisper-small at runtime when available RAM drops below 3 GB and small is installed', async () => {
+    const h = setupHarness()
+    await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    h.setSpecs({ totalMemoryBytes: 12 * GIB, availableMemoryBytes: 3.5 * GIB })
+    await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+
+    // High RAM prefers turbo.
+    h.setSpecs({ totalMemoryBytes: 32 * GIB, availableMemoryBytes: 8 * GIB })
+    expect((await h.provisioner.bestInstalledWhisperTier())?.tier.id).toBe('whisper-turbo')
+
+    // Low available RAM (< 3 GB) safely falls back to whisper-small.
+    h.setSpecs({ totalMemoryBytes: 32 * GIB, availableMemoryBytes: 2 * GIB })
+    expect((await h.provisioner.bestInstalledWhisperTier())?.tier.id).toBe('whisper-small')
+  })
+
+  it('respects cloud-only policy, egress block, and user removal', async () => {
+    const cloudOnly = setupHarness({ isCloudOnly: () => true })
+    expect(await cloudOnly.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+    expect(cloudOnly.fetchImpl).not.toHaveBeenCalled()
+    expect((await cloudOnly.provisioner.getWhisperDeviceTierState()).status).toBe('unavailable')
+
+    const egressBlocked = setupHarness({ egressAllowed: () => false })
+    expect(await egressBlocked.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+    expect(egressBlocked.fetchImpl).not.toHaveBeenCalled()
+
+    const h = setupHarness()
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice()
+    expect(h.fetchImpl).toHaveBeenCalledTimes(3)
+    await h.provisioner.removeWhisperDeviceModels()
+    expect(h.releaseHost).toHaveBeenCalledTimes(1)
+    expect(await h.provisioner.bestInstalledWhisperTier()).toBeNull()
+    expect(h.audits.at(-1)?.event).toBe('asr.whisper_tier.removed')
+
+    // Auto-install respects user removal until resetUserRemoved or explicit install.
+    h.fetchImpl.mockClear()
+    expect(await h.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
+    expect(h.fetchImpl).toHaveBeenCalledTimes(3)
+  })
+})

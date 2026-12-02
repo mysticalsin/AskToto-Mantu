@@ -1,20 +1,44 @@
 /**
  * audit-log-chain.test.ts — MQA-232: the audit trail is tamper-EVIDENT, not just append-only.
  *
- * Behavioral where it can be: logger.ts routes non-app processes (this vitest worker) to a tmpdir, so
- * auditLog() here writes real lines through the real transport, and the verifier (the SAME module the
- * operator runs — scripts/verify-audit-log.mjs is plain ESM, imported directly) proves the chain over
- * them. The tamper cases mutate the produced lines and must be DETECTED — that is the whole control.
+ * Behavioral where it can be: this file clears ASKTOTO_USERDATA before importing logger, so the non-app
+ * tmpdir route owns the trail. Cases that need a user-data folder use a private directory under
+ * os.tmpdir() and never append to a shared audit.log. auditLog() writes real lines, and the verifier
+ * (the SAME module the operator runs — scripts/verify-audit-log.mjs is plain ESM, imported directly)
+ * proves the chain over them. The tamper cases mutate the produced lines and must be DETECTED — that
+ * is the whole control.
  */
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync
+} from 'node:fs'
+import { join, sep } from 'node:path'
 import { describe, it, expect, afterAll, vi } from 'vitest'
 
 const logFixture = vi.hoisted(() => {
   const { mkdtempSync } = require('node:fs') as typeof import('node:fs')
   const { tmpdir } = require('node:os') as typeof import('node:os')
   const { join } = require('node:path') as typeof import('node:path')
-  return { root: mkdtempSync(join(tmpdir(), 'metis-audit-chain-')) }
+  // logger.ts reads ASKTOTO_USERDATA at import. Clear it so this suite owns its temp trail, then restore.
+  const savedUserData = process.env.ASKTOTO_USERDATA
+  delete process.env.ASKTOTO_USERDATA
+  const osTmp = tmpdir()
+  return {
+    root: mkdtempSync(join(osTmp, 'metis-audit-chain-')),
+    // Private stand-in, including when the process variable was unset. Never the shared isolate trail.
+    userData: mkdtempSync(join(osTmp, 'metis-audit-userdata-')),
+    osTmp,
+    savedUserData
+  }
 })
 
 // The real transport still writes real bytes, but other test workers cannot delete or append to this
@@ -24,7 +48,7 @@ vi.mock('node:os', async (importOriginal) => ({
   tmpdir: () => logFixture.root
 }))
 
-import { auditLog, auditLogPath, auditChainTip, AUDIT_ARCHIVE_GENERATIONS } from './logger'
+import { auditLog, auditLogPath, auditChainTip, setAuditActor, AUDIT_ARCHIVE_GENERATIONS } from './logger'
 // eslint-disable-next-line no-restricted-imports -- the verifier is deliberately the operator's own script
 import { verifyAuditLines } from '../../scripts/verify-audit-log.mjs'
 
@@ -34,11 +58,57 @@ const readLines = (): string[] =>
     .map((l) => l.replace(/\r$/, ''))
     .filter((l) => l.length > 0) : []
 
-afterAll(() => rmSync(logFixture.root, { recursive: true, force: true }))
+// Drop only the suffix this test appended to its private user-data file.
+const dropForeignSuffix = (path: string, line: string): void => {
+  if (!existsSync(path)) return
+  const suffix = Buffer.from(`${line}\n`, 'utf8')
+  const fh = openSync(path, 'r+')
+  try {
+    const size = fstatSync(fh).size
+    if (size < suffix.length) return
+    const tail = Buffer.alloc(suffix.length)
+    readSync(fh, tail, 0, suffix.length, size - suffix.length)
+    if (tail.equals(suffix) && fstatSync(fh).size === size) ftruncateSync(fh, size - suffix.length)
+  } finally {
+    closeSync(fh)
+  }
+}
+
+const assertPrivateUserData = (root: string): void => {
+  expect(root.trim()).toBeTruthy()
+  expect(root.startsWith(logFixture.osTmp)).toBe(true)
+  const saved = logFixture.savedUserData?.trim()
+  expect(root).not.toBe(saved)
+  if (saved) {
+    const prefix = saved.endsWith(sep) ? saved : `${saved}${sep}`
+    expect(root.startsWith(prefix)).toBe(false)
+  }
+  expect(root.includes(`${sep}Library${sep}Application Support`)).toBe(false)
+  expect(root.includes(`${sep}Library${sep}CloudStorage`)).toBe(false)
+  expect(root.includes(`${sep}Library${sep}Keychains`)).toBe(false)
+  expect(root.includes(`${sep}Documents${sep}brain`)).toBe(false)
+  expect(/[/\\]AppData[/\\]Roaming([/\\]|$)/.test(root)).toBe(false)
+}
+
+afterAll(() => {
+  if (logFixture.savedUserData === undefined) delete process.env.ASKTOTO_USERDATA
+  else process.env.ASKTOTO_USERDATA = logFixture.savedUserData
+  rmSync(logFixture.userData, { recursive: true, force: true })
+  rmSync(logFixture.root, { recursive: true, force: true })
+})
 
 describe('MQA-232 — every audit record chains to the one before it', () => {
   it('MQA-331 owns a unique audit fixture instead of deleting another worker\'s scratch trail', () => {
     expect(auditLogPath()).toBe(join(logFixture.root, 'asktoto-nonapp-logs', 'audit.log'))
+  })
+
+  it('keeps the suite temp trail when ASKTOTO_USERDATA is set on the process', () => {
+    assertPrivateUserData(logFixture.userData)
+    process.env.ASKTOTO_USERDATA = logFixture.userData
+    const suitePath = join(logFixture.root, 'asktoto-nonapp-logs', 'audit.log')
+    expect(process.env.ASKTOTO_USERDATA).toBe(logFixture.userData)
+    expect(auditLogPath()).toBe(suitePath)
+    expect(auditLogPath()).not.toBe(join(logFixture.userData, 'logs', 'audit.log'))
   })
 
   it('writes seq/prev on every record and the verifier proves the chain', async () => {
@@ -105,6 +175,265 @@ describe('MQA-232 — every audit record chains to the one before it', () => {
     expect(r.ok).toBe(true)
     expect(r.legacy).toBe(2)
     expect(r.chained).toBe(1)
+  })
+
+  it('keeps the chain when a detail tries to replace seq or prev', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    auditLog('settings.changed', { probe: 'chain-guard', seq: 1, prev: 'GENESIS' })
+    const lines = readLines()
+    const added = lines[lines.length - 1]
+    const rec = JSON.parse(added) as { seq: number; prev: string; probe?: string }
+    expect(rec.probe).toBe('chain-guard')
+    expect(rec.seq).toBe(priorSeq + 1)
+    expect(rec.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+    const verdict = verifyAuditLines(lines)
+    expect(verdict.breaks).toEqual([])
+    expect(verdict.ok).toBe(true)
+  })
+
+  it('keeps the envelope seq when a detail repeats only seq', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    auditLog('settings.changed', { probe: 'seq-only', seq: 0, note: 'kept' })
+    const lines = readLines()
+    const added = lines[lines.length - 1]
+    const rec = JSON.parse(added) as { seq: number; prev: string; probe?: string; note?: string }
+    expect(rec.probe).toBe('seq-only')
+    expect(rec.note).toBe('kept')
+    expect(rec.seq).toBe(priorSeq + 1)
+    expect(rec.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+  })
+
+  it('keeps the envelope prev when a detail repeats only prev', () => {
+    auditLog('settings.changed', { probe: 'prev-anchor' })
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    auditLog('settings.changed', { probe: 'prev-only', prev: 'GENESIS', nested: { ok: true } })
+    const lines = readLines()
+    const added = lines[lines.length - 1]
+    const rec = JSON.parse(added) as {
+      seq: number
+      prev: string
+      probe?: string
+      nested?: { ok: boolean }
+    }
+    expect(rec.probe).toBe('prev-only')
+    expect(rec.nested).toEqual({ ok: true })
+    expect(rec.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+    expect(rec.seq).toBe(priorSeq + 1)
+  })
+
+  it('keeps neighbouring fields when seq and prev are the wrong types', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    auditLog('settings.changed', {
+      probe: 'typed-guard',
+      seq: '9',
+      prev: 0,
+      sequence: 'kept',
+      previous: 'kept',
+      prevBootId: 'kept'
+    })
+    const lines = readLines()
+    const added = lines[lines.length - 1]
+    const rec = JSON.parse(added) as {
+      seq: number
+      prev: string
+      probe?: string
+      sequence?: string
+      previous?: string
+      prevBootId?: string
+    }
+    expect(rec.probe).toBe('typed-guard')
+    expect(rec.sequence).toBe('kept')
+    expect(rec.previous).toBe('kept')
+    expect(rec.prevBootId).toBe('kept')
+    expect(rec.seq).toBe(priorSeq + 1)
+    expect(rec.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+  })
+
+  it('keeps the envelope when a detail passes null, empty, or omitted chain keys', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    auditLog('settings.changed', { probe: 'falsy-links', seq: null, prev: '', note: 'kept' })
+    auditLog('settings.changed', { probe: 'omitted-links', seq: undefined, prev: undefined, flag: true })
+    const lines = readLines()
+    const falsy = JSON.parse(lines[lines.length - 2]) as {
+      seq: number
+      prev: string
+      probe?: string
+      note?: string
+    }
+    const omitted = JSON.parse(lines[lines.length - 1]) as {
+      seq: number
+      prev: string
+      probe?: string
+      flag?: boolean
+    }
+    expect(falsy.probe).toBe('falsy-links')
+    expect(falsy.note).toBe('kept')
+    expect(falsy.seq).toBe(priorSeq + 1)
+    expect(falsy.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+    expect(omitted.probe).toBe('omitted-links')
+    expect(omitted.flag).toBe(true)
+    expect(omitted.seq).toBe(priorSeq + 2)
+    expect(omitted.prev).toBe(createHash('sha256').update(lines[lines.length - 2], 'utf8').digest('hex'))
+    const verdict = verifyAuditLines(lines)
+    expect(verdict.breaks).toEqual([])
+    expect(verdict.ok).toBe(true)
+  })
+
+  it('keeps ts, event and actor on the envelope when a detail repeats them', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    const poisonedTs = '1999-01-01T00:00:00.000Z'
+    setAuditActor(() => 'suite-actor')
+    try {
+      auditLog('settings.changed', {
+        probe: 'envelope-guard',
+        note: 'kept',
+        ts: poisonedTs,
+        event: 'app.crash',
+        actor: 'not-the-signer',
+        seq: 1,
+        prev: 'GENESIS',
+        actorId: 'kept',
+        eventId: 'kept',
+        timestamp: 'kept',
+        nested: { ts: poisonedTs, event: 'app.crash', actor: 'not-the-signer' }
+      })
+    } finally {
+      setAuditActor(() => undefined)
+    }
+    const lines = readLines()
+    const added = lines[lines.length - 1]
+    const rec = JSON.parse(added) as {
+      ts: string
+      seq: number
+      prev: string
+      event: string
+      actor?: string
+      probe?: string
+      note?: string
+      actorId?: string
+      eventId?: string
+      timestamp?: string
+      nested?: { ts: string; event: string; actor: string }
+    }
+    expect(rec.probe).toBe('envelope-guard')
+    expect(rec.note).toBe('kept')
+    expect(rec.actorId).toBe('kept')
+    expect(rec.eventId).toBe('kept')
+    expect(rec.timestamp).toBe('kept')
+    expect(rec.nested).toEqual({ ts: poisonedTs, event: 'app.crash', actor: 'not-the-signer' })
+    expect(rec.ts).not.toBe(poisonedTs)
+    expect(Number.isNaN(Date.parse(rec.ts))).toBe(false)
+    expect(Math.abs(Date.parse(rec.ts) - Date.now())).toBeLessThan(60_000)
+    expect(rec.event).toBe('settings.changed')
+    expect(rec.actor).toBe('suite-actor')
+    expect(rec.seq).toBe(priorSeq + 1)
+    expect(rec.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+    const verdict = verifyAuditLines(lines)
+    expect(verdict.breaks).toEqual([])
+    expect(verdict.ok).toBe(true)
+  })
+
+  it('keeps the envelope when a detail blanks ts, event or actor', () => {
+    const before = readLines()
+    const prior = before[before.length - 1]
+    const priorSeq = (JSON.parse(prior) as { seq: number }).seq
+    setAuditActor(() => 'suite-actor')
+    try {
+      auditLog('settings.changed', {
+        probe: 'blank-envelope',
+        note: 'kept',
+        ts: null,
+        event: '',
+        actor: undefined,
+        seq: null,
+        prev: ''
+      })
+    } finally {
+      setAuditActor(() => undefined)
+    }
+    auditLog('settings.changed', {
+      probe: 'empty-envelope',
+      ts: '',
+      event: '',
+      actor: '',
+      seq: 0,
+      prev: 'GENESIS'
+    })
+    const lines = readLines()
+    const blank = JSON.parse(lines[lines.length - 2]) as {
+      ts: string | null
+      seq: number
+      prev: string
+      event: string
+      actor?: string
+      probe?: string
+      note?: string
+    }
+    const empty = JSON.parse(lines[lines.length - 1]) as {
+      ts: string
+      seq: number
+      prev: string
+      event: string
+      actor?: string
+      probe?: string
+    }
+    expect(blank.probe).toBe('blank-envelope')
+    expect(blank.note).toBe('kept')
+    expect(blank.ts).not.toBeNull()
+    expect(blank.ts).not.toBe('')
+    expect(blank.event).toBe('settings.changed')
+    expect(blank.actor).toBe('suite-actor')
+    expect(blank.seq).toBe(priorSeq + 1)
+    expect(blank.prev).toBe(createHash('sha256').update(prior, 'utf8').digest('hex'))
+    expect(empty.probe).toBe('empty-envelope')
+    expect(empty.ts).not.toBe('')
+    expect(empty.event).toBe('settings.changed')
+    expect(empty.actor).toBeUndefined()
+    expect(empty.seq).toBe(priorSeq + 2)
+    expect(empty.prev).toBe(createHash('sha256').update(lines[lines.length - 2], 'utf8').digest('hex'))
+    const verdict = verifyAuditLines(lines)
+    expect(verdict.breaks).toEqual([])
+    expect(verdict.ok).toBe(true)
+  })
+
+  it('a foreign line in the isolated user-data audit log does not break this suite chain', () => {
+    const foreignRoot = logFixture.userData
+    assertPrivateUserData(foreignRoot)
+    process.env.ASKTOTO_USERDATA = foreignRoot
+    const foreignPath = join(foreignRoot, 'logs', 'audit.log')
+    expect(foreignPath).not.toBe(auditLogPath())
+    const foreignLine = JSON.stringify({ ts: 'x', event: 'settings.changed', probe: 'foreign-userdata-line' })
+    mkdirSync(join(foreignRoot, 'logs'), { recursive: true })
+    appendFileSync(foreignPath, `${foreignLine}\n`)
+    try {
+      auditLog('settings.changed', { probe: 'suite-owns-chain' })
+      const lines = readLines()
+      expect(readFileSync(foreignPath, 'utf8')).toContain('foreign-userdata-line')
+      expect(auditLogPath()).not.toBe(foreignPath)
+      expect(lines.some((line) => line.includes('foreign-userdata-line'))).toBe(false)
+      expect(lines.some((line) => line.includes('suite-owns-chain'))).toBe(true)
+      const verdict = verifyAuditLines(lines)
+      expect(verdict.breaks).toEqual([])
+      expect(verdict.ok).toBe(true)
+    } finally {
+      try {
+        dropForeignSuffix(foreignPath, foreignLine)
+      } catch {
+        /* the assertion already ran */
+      }
+    }
   })
 
   it('retention is generational and bounded, not a single overwritten .old file', () => {

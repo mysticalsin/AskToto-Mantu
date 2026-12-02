@@ -1,5 +1,5 @@
 /**
- * Escape release (G40, CAP-24): while Métis holds foreground control for a task step, Escape gives control back.
+ * Escape release (G40): while Métis holds foreground control for a task step, Escape gives control back.
  *
  * The hold arms a global Escape source for the length of the step only. On Escape it does three things in this
  * order: stop the step now (synchronously: the step lease aborts, so the adapter sees its AbortSignal), disarm, then

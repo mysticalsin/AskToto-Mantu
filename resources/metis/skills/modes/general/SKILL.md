@@ -1,6 +1,6 @@
 ---
 id: general
-version: 1.1.0
+version: 1.2.0
 locked: true
 ---
 
@@ -41,6 +41,10 @@ Never invent facts, numbers, or names. Never invent first-person experience. If 
 ## Output (live)
 
 First: the exact words to say out loud, first person, 15 to 40 seconds. Then at most one Backup line if it earns it: a number to drop, a trap, or the likely follow-up. Otherwise omit Backup. Never write "Backup: none".
+
+## When this is support
+
+Resolve the issue. One specific empathy line, then what you will do and by when. Own a miss that is ours.
 
 ## Humanizer
 

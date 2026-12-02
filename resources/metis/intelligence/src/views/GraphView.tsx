@@ -3,16 +3,16 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DataSet } from 'vis-data'
 import { Network } from 'vis-network/standalone'
 import type { DashboardData, GraphEdge, GraphNode, Reason, ScopeSummary, WinLikelihoodBand } from '../types/data'
+import { EmptyState } from '../components/EmptyState'
 import { bandColor, bandLabel, fmtScopeTotal } from '../lib/format'
 import { findBridges } from '../lib/bridges'
+import { graphWithoutEmptyMeetings } from '../lib/meetingContent'
 import { slug } from '../lib/slug'
 
 interface Props {
   data: DashboardData
 }
 
-// Same categorical palette graphify's own reference output uses (~/Library/Application
-// Support/asktoto/graph/graph.html) — keeps this view visually consistent with that template.
 const COMMUNITY_PALETTE = [
   '#4E79A7', '#F28E2B', '#59A14F', '#E15759', '#76B7B2',
   '#EDC948', '#B07AA1', '#FF9DA7', '#9C755F', '#BAB0AC',
@@ -27,38 +27,26 @@ const TYPE_SIZE: Record<GraphNode['type'], number> = {
   person: 16,
   strategic_group: 30,
   sector: 30,
-  // Smallest on purpose: a note is evidence for a relationship, not a party to it — it must not
-  // outshout the entities it connects.
   meeting: 10,
 }
 
-
-// Same palette as DealView's StanceTag, remapped onto the vocabulary the brain actually writes for a
-// person's stance_trail (positive/objection/neutral — see brain.ts's PersonEntitySchema), which differs
-// from the claim-level Stance union DealView reads (positive-signal/neutral-observation/objection).
 const STANCE_KIND_STYLE: Record<string, string> = {
   positive: 'bg-emerald-500/15 text-emerald-300',
   objection: 'bg-rose-500/15 text-rose-300',
   neutral: 'bg-white/10 text-white/60',
 }
 
-// Same palette as DealView's commitment-status chip.
 const COMMITMENT_STATUS_STYLE: Record<string, string> = {
   open: 'bg-amber-500/15 text-amber-300',
   kept: 'bg-emerald-500/15 text-emerald-300',
   broken: 'bg-rose-500/15 text-rose-300',
 }
 
-// Going-Cold rendering: relationships fade as they age (the decay IS the information). Fresh
-// nodes render at full strength; cooling ones dim; cold ones are ghosts you can't unsee.
 const FRESHNESS_OPACITY: Record<string, number> = { fresh: 1, cooling: 0.72, cold: 0.42 }
 function nodeOpacity(n: GraphNode): number {
   return n.freshness ? FRESHNESS_OPACITY[n.freshness] : 1
 }
 
-// Shared by the mount-only Network setup and the incremental reconcile effect below, so a poll
-// tick that only adds/removes a few nodes can update the existing DataSet in place instead of
-// tearing down and rebuilding the whole vis-network canvas.
 function buildNodeItem(n: GraphNode) {
   const fill = communityColor(n.community_id)
   const ring = n.type === 'deal' && n.win_likelihood_band ? bandColor[n.win_likelihood_band] : fill
@@ -132,26 +120,28 @@ function mergeSummaries(summaries: ScopeSummary[]): ScopeSummary {
 
 export function GraphView({ data }: Props) {
   const {
-    account_graph: graph,
+    account_graph: rawGraph,
     account_summaries: accountSummaries,
     sector_summaries: sectorSummaries,
     coaching_insights: insights,
     accounts,
     people,
   } = data
+  const graph = useMemo(
+    () => graphWithoutEmptyMeetings(rawGraph, data.meetings_feed),
+    [rawGraph, data.meetings_feed]
+  )
+  const showGraph = graph.nodes.length > 0
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const containerRef = useRef<HTMLDivElement>(null)
   const networkRef = useRef<Network | null>(null)
   const nodesDsRef = useRef<DataSet<any> | null>(null)
   const edgesDsRef = useRef<DataSet<any> | null>(null)
-  // Always-current view of graph.nodes for the click handler below, which is registered once in the
-  // mount-only effect and must not read a stale closure over graph.nodes from whenever it was set up.
+  // The click handler is registered once. It must read the latest nodes, not the mount closure.
   const liveNodesRef = useRef(graph.nodes)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  // Which `?focus=` value (see the deep-link effect below) has already been applied, so a later poll
-  // tick that merely refreshes graph.nodes doesn't re-run focusNode and yank the camera/selection away
-  // from whatever the rep has since clicked on.
+  // A poll that refreshes nodes must not re-apply ?focus= and yank the camera off the user's selection.
   const appliedFocusRef = useRef<string | null>(null)
 
   const [search, setSearch] = useState('')
@@ -186,18 +176,11 @@ export function GraphView({ data }: Props) {
     return Array.from(m.entries()).sort((a, b) => a[0] - b[0])
   }, [graph.nodes])
 
-  // Structural relationship risk (single-threaded deals, unmapped accounts) — computed for every node
-  // by brainAdapter.ts/goingCold.ts already, but previously only surfaced one node at a time inside the
-  // click-triggered Node info panel. Aggregated here so the sidebar names every at-risk node up front.
   const relationshipRisk = useMemo(
     () => graph.nodes.filter((n) => n.single_threaded || n.unmapped),
     [graph.nodes],
   )
 
-  // Connectors — nodes whose neighbours span more than one detected community (see lib/bridges.ts).
-  // Computed over the VISIBLE set, not the raw graph, so hiding an account/sector/community from the
-  // canvas also removes the connections that ran through it: a panel claiming a bridge the user just
-  // filtered out of view would be pointing at nothing.
   const bridges = useMemo(() => {
     const visible = graph.nodes.filter(nodeVisible)
     return findBridges(visible, graph.edges)
@@ -305,10 +288,9 @@ export function GraphView({ data }: Props) {
       nodesDsRef.current = null
       edgesDsRef.current = null
     }
-    // Deliberately empty — this effect must run exactly once, on mount. Reconciliation on content
-    // change happens in the next effect via DataSet update()/remove(), not by re-running this one.
+    // Recreate only when the canvas mounts. Poll updates reconcile in the next effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [showGraph])
 
   // Reconciles the existing DataSets in place whenever the graph's real content changes (keyed on
   // graphSignature, not `graph` object identity, so a poll tick producing an equivalent graph in a
@@ -392,11 +374,15 @@ export function GraphView({ data }: Props) {
     const network = networkRef.current
     if (!network) return
     const n = graph.nodes.find((x) => x.id === id) ?? null
-    // If a filter currently hides this node, reveal it — otherwise the camera pans to a node that
-    // never renders and the click looks like it silently did nothing.
-    if (n && !nodeVisible(n)) nodesDsRef.current?.update({ id, hidden: false })
-    network.focus(id, { scale: 1.4, animation: true })
-    network.selectNodes([id])
+    // Guard against nodes filtered out of the rendered DataSet (e.g. a going-cold row whose
+    // underlying meeting/entity is not in the live canvas): vis-network throws on missing ids.
+    if (nodesDsRef.current?.get(id)) {
+      // If a filter currently hides this node, reveal it — otherwise the camera pans to a node that
+      // never renders and the click looks like it silently did nothing.
+      if (n && !nodeVisible(n)) nodesDsRef.current.update({ id, hidden: false })
+      network.focus(id, { scale: 1.4, animation: true })
+      network.selectNodes([id])
+    }
     setSelected(n)
     setSearch('')
     setSearchOpen(false)
@@ -416,7 +402,7 @@ export function GraphView({ data }: Props) {
   }
 
   const neighbors = useMemo(() => {
-    if (!selected || !networkRef.current) return []
+    if (!selected || !networkRef.current || !nodesDsRef.current?.get(selected.id)) return []
     const ids = networkRef.current.getConnectedNodes(selected.id) as string[]
     return ids.map((id) => graph.nodes.find((n) => n.id === id)).filter((n): n is GraphNode => Boolean(n))
   }, [selected, graph.nodes])
@@ -448,6 +434,17 @@ export function GraphView({ data }: Props) {
 
   const isThin = accountGroups.length <= 1 && sectorGroups.length <= 1
 
+  if (!showGraph) {
+    return (
+      <EmptyState
+        title="Relationships"
+        standfirst=""
+        headline="No relationship from a meeting with a transcript or a note."
+        body=""
+      />
+    )
+  }
+
   return (
     <div className="flex h-[calc(100vh-57px)]">
       <div ref={containerRef} className="flex-1 bg-[var(--color-mantu-bg)]" />
@@ -455,7 +452,12 @@ export function GraphView({ data }: Props) {
       {/* overflow-y-auto (not -hidden) + every direct child `shrink-0`: the sidebar scrolls as one
           column so no section can be flex-compressed into its neighbour (the old overlap) or clipped
           off the bottom, at any window height. */}
-      <aside className="flex w-96 flex-shrink-0 flex-col overflow-y-auto border-l border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]">
+      <aside
+        className={
+          'flex h-full min-h-0 w-96 flex-shrink-0 flex-col overflow-y-auto border-l ' +
+          'border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]'
+        }
+      >
         {/* Search */}
         <div className="relative shrink-0 border-b border-[var(--color-mantu-border)] p-3">
           <input
@@ -472,6 +474,7 @@ export function GraphView({ data }: Props) {
               }
             }}
             placeholder="Search nodes…"
+            aria-label="Search nodes"
             className="w-full rounded-md border border-[var(--color-mantu-border)] bg-black/30 px-3 py-1.5 text-sm text-white/90 outline-none focus:border-mantu"
           />
           {searchOpen && searchMatches.length > 0 && (
@@ -490,10 +493,12 @@ export function GraphView({ data }: Props) {
           )}
         </div>
 
-        {/* Info panel — shrink-0 so a tall node's fields can't be flex-compressed below content
-            height (min-h would otherwise defeat min-height:auto), which spilled the neighbors list
-            over the "Going cold" panel below. */}
-        <div className="min-h-[160px] shrink-0 border-b border-[var(--color-mantu-border)] p-4">
+        <div
+          className={
+            'inspector-pane min-h-0 max-h-64 shrink-0 overflow-y-auto border-b ' +
+            'border-[var(--color-mantu-border)] p-4'
+          }
+        >
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Node info</h3>
           {selected ? (
             <div className="space-y-1 text-xs text-white/70">

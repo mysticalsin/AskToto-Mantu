@@ -51,12 +51,20 @@ export function AccountsView({ data }: Props) {
     // WRONG account instead, with no signal that anything was off.
     if (acctParam && data.accounts.length > 0) {
       return (
-        <EmptyState
-          title="Accounts"
-          standfirst="Every mapped account — relationships, deals, and why you win or lose."
-          headline={`No account named "${acctParam}"`}
-          body="It may have been renamed or merged into another account. Pick one from the list below."
-        />
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <h1 className="text-2xl font-semibold text-white/95">Accounts</h1>
+          <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-sm text-white/60">
+            No account named &ldquo;{acctParam}&rdquo;. It may have been renamed or merged.{' '}
+            <button
+              type="button"
+              onClick={() => selectAccount(data.accounts[0].slug)}
+              className="text-mantu-light hover:underline"
+            >
+              Go to {data.accounts[0].name}
+            </button>
+            .
+          </div>
+        </div>
       )
     }
     return (
@@ -135,7 +143,12 @@ export function AccountsView({ data }: Props) {
                   value={account.sector}
                   extra={
                     account.field_state?.sector === 'extracted' && (
-                      <AcceptSuggestion entityKind="account" entityId={account.slug} field="sector" />
+                      <AcceptSuggestion
+                        entityKind="account"
+                        entityId={account.slug}
+                        field="sector"
+                        expectedValue={account.field_value?.sector}
+                      />
                     )
                   }
                 />
@@ -188,9 +201,9 @@ export function AccountsView({ data }: Props) {
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">Deals</h3>
               <div className="space-y-2">
-                {dealsHere.map((d) => (
+                {dealsHere.map((d, i) => (
                   <Link
-                    key={d.bid_id}
+                    key={d.bid_id || `${d.display_name}-${i}`}
                     to={`/deals?bid=${d.bid_id}`}
                     className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                   >

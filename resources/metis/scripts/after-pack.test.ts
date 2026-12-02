@@ -115,6 +115,50 @@ describe('afterPack Windows runtime verification', () => {
     expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
   })
 
+  it('passes --post-sign on signed Windows lean builds so signtool-rewritten extraResources .exe files verify', async () => {
+    const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-lean-signed-'))
+    temporaryDirectories.push(appOutDir)
+    const resources = join(appOutDir, 'resources')
+    mkdirSync(join(resources, 'ffmpeg', 'win32-x64'), { recursive: true })
+    writeFileSync(join(resources, 'ffmpeg', 'win32-x64', 'ffmpeg.exe'), 'test')
+    vi.stubEnv('METIS_PACKAGE_PROFILE', 'lean')
+    vi.stubEnv('WIN_CSC_LINK', 'fixture-cert.pfx')
+    const archive = Buffer.from(
+      'UEsDBBQAAAAIAAAAIVD0kwwKIQAAAB8AAAAaAAAAcmVzb3VyY2VzL2RlZmF1bHRfYXBwLmFzYXLLL89LTVFwzUlNLinKz1NIS0wuyS+qVChJzS3ISSxJBQBQSwECFAMUAAAACAAAACFQ9JMMCiEAAAAfAAAAGgAAAAAAAAAAAAAAgAEAAAAAcmVzb3VyY2VzL2RlZmF1bHRfYXBwLmFzYXJQSwUGAAAAAAEAAQBIAAAAWQAAAAAA',
+      'base64'
+    )
+    const archivePath = join(appOutDir, 'verified-electron.zip')
+    writeFileSync(archivePath, archive)
+    writeFileSync(join(resources, 'default_app.asar'), 'owned Electron factory template')
+    vi.spyOn(electronArchiveTools, 'downloadElectronArtifactZip').mockResolvedValue(realpathSync(archivePath))
+    childProcess.execFileSync.mockImplementation((executable, args) => {
+      expect(executable).toBe(process.execPath)
+      expect(args).toEqual([
+        expect.stringMatching(/check-lean-package\.mjs$/),
+        'win',
+        resources,
+        '--executable=Metis.exe',
+        '--post-sign',
+        '--arch=x64'
+      ])
+    })
+    await afterPack({
+      arch: 1,
+      electronPlatformName: 'win32',
+      appOutDir,
+      packager: {
+        appInfo: { productFilename: 'Metis' },
+        config: {
+          electronVersion: '43.8.3',
+          electronDownload: {
+            checksums: { 'electron-v43.8.3-win32-x64.zip': createHash('sha256').update(archive).digest('hex') }
+          }
+        }
+      }
+    })
+    expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
+  })
+
   it('removes a staged app directory when runtime verification fails', async () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-failure-'))
     temporaryDirectories.push(appOutDir)
@@ -306,5 +350,14 @@ describe('afterPack macOS signature', () => {
     }
     await afterPack({ arch: 3, electronPlatformName: 'darwin', appOutDir, packager })
     expect(packager.addElectronFuses).not.toHaveBeenCalled()
+  })
+})
+
+describe('afterPack restores the sherpa package electron-builder 26 omits', () => {
+  it('copies that native package into the unpacked runtime before signing, and only when it is missing', () => {
+    const source = readFileSync(join(__dirname, 'after-pack.mjs'), 'utf8')
+    expect(source).toContain("const nativePkg = `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${arch}`")
+    expect(source).toContain('if (!existsSync(nativeDest) && existsSync(nativeSrc))')
+    expect(source).toContain('cpSync(nativeSrc, nativeDest, { recursive: true, dereference: true })')
   })
 })

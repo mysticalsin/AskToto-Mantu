@@ -1,17 +1,7 @@
 import { shell } from 'electron'
-import { DustAPI, type LoggerInterface } from '@dust-tt/client'
-import { mainLog, auditLog } from './logger'
+import { auditLog } from './logger'
 import { setApiKey, setDustRefreshToken, getDustRefreshToken, clearDustRefreshToken, setSettings } from './store'
-
-// DustAPI's LoggerInterface is pino-shaped ((args, message) => void) — electron-log's mainLog takes
-// (message, ...args) instead, so it can't be passed directly. 'trace' has no electron-log equivalent;
-// mapped to 'silly', its closest verbosity level.
-const dustApiLogger: LoggerInterface = {
-  error: (args, message) => mainLog.warn(message, args),
-  warn: (args, message) => mainLog.warn(message, args),
-  info: (args, message) => mainLog.info(message, args),
-  trace: (args, message) => mainLog.silly(message, args)
-}
+import { createDustApi, scrubDustLogText } from './llm/dust-client'
 
 /**
  * Native Dust sign-in — no `@dust-tt/dust-cli`, no system Node.js, no terminal window.
@@ -27,15 +17,12 @@ const dustApiLogger: LoggerInterface = {
  *   - The workspace region is a claim (`https://dust.tt/region`) INSIDE the access token JWT, decoded
  *     client-side (dust-cli does this with `jwt-decode`; we do the equivalent 3-line base64url decode —
  *     no signature verification needed, the token just arrived directly from WorkOS over TLS).
- *   - Workspace listing is `new DustAPI({url}, {apiKey: accessToken, workspaceId: 'me'}).me()` →
+ *   - Workspace listing is DustAPI.me() with workspaceId 'me' →
  *     `{ workspaces: [{ sId, name, role }] }` — `'me'` is the CLI's own sentinel for "no workspace chosen
  *     yet", not a placeholder we invented.
  *
- * Tokens land in Métis's OWN encrypted store (`setApiKey('dust', ...)` + `setDustRefreshToken`), never in
- * the `dust-cli` keytar namespace — `dustcli.ts`'s `importDustCliSession`/`refreshDustCliSession` stay as
- * a separate, READ-ONLY migration path for users who already ran `dust login` themselves. Writing both
- * namespaces from two processes would recreate the exact single-use-rotating-refresh-token race that
- * `dustcli.ts`'s own `refreshInflight` guard exists to prevent.
+ * Tokens land in Métis's OWN encrypted store (`setApiKey('dust', ...)` + `setDustRefreshToken`). This
+ * flow never writes the Dust CLI keychain. A pasted key is not an OAuth session and is not refreshed here.
  */
 
 const WORKOS_DOMAIN = 'api.workos.com'
@@ -232,6 +219,11 @@ export interface DustWorkspaceOption {
   role?: string
 }
 
+function workspaceListError(raw: string | undefined, accessToken: string): string {
+  const scrubbed = scrubDustLogText(raw ?? '', accessToken).trim()
+  return scrubbed || 'Could not fetch your Dust workspaces.'
+}
+
 /** List the signed-in user's workspaces via the pre-workspace-selection `.me()` call ('me' is dust-cli's
  *  own sentinel workspaceId for this exact step, not a value we invented). */
 export async function listDustWorkspacesForToken(
@@ -240,26 +232,26 @@ export async function listDustWorkspacesForToken(
 ): Promise<{ ok: true; workspaces: DustWorkspaceOption[] } | { ok: false; error: string }> {
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const api: any = new DustAPI(
-      { url: regionToBaseUrl(region) },
-      { apiKey: accessToken, workspaceId: 'me' },
-      dustApiLogger
-    )
+    const api: any = createDustApi({
+      baseURL: regionToBaseUrl(region),
+      workspaceId: 'me',
+      apiKey: accessToken
+    })
     const me = await api.me()
-    if (me?.isErr?.()) return { ok: false, error: me.error?.message || 'Could not fetch your Dust workspaces.' }
+    if (me?.isErr?.()) return { ok: false, error: workspaceListError(me.error?.message, accessToken) }
     const workspaces = (me?.value?.workspaces ?? []) as Array<{ sId: string; name: string; role?: string }>
     if (workspaces.length === 0) {
       return { ok: false, error: "You don't have any Dust workspaces. Visit https://dust.tt to create one." }
     }
     return { ok: true, workspaces: workspaces.map((w) => ({ sId: w.sId, name: w.name, role: w.role })) }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    const raw = e instanceof Error ? e.message : String(e)
+    return { ok: false, error: workspaceListError(raw, accessToken) }
   }
 }
 
-// Single-flight + short result cache — same discipline as dustcli.ts's refreshDustCliSession, and for the
-// same reason: WorkOS refresh tokens are single-use and rotate on every call, so two concurrent refreshes
-// (e.g. a startup check racing a 401-triggered one) would burn one token and invalidate the session.
+// Single-flight + short result cache. WorkOS refresh tokens are single-use and rotate on every call, so two
+// concurrent refreshes (a startup check racing a 401) would burn one token and invalidate the session.
 export interface DustOAuthRefreshResult {
   ok: boolean
   token?: string
@@ -300,8 +292,8 @@ export function completeDustOAuthLogin(opts: {
  * Dust AND when they paste a Dust key by hand (D9-1). refreshAndPersistDust only re-mints while
  * dustSessionOrigin === 'oauth', so leaving the origin there lets a later 401 silently overwrite a pasted key
  * with a token minted from the account the user just replaced or removed. Whichever way the user connects
- * next sets the origin itself (OAuth at completeDustOAuthLogin, CLI at dustImportCli), so 'cli' is inert
- * until then. Returns false when the refresh-token file could not be deleted, so the caller can say so
+ * next sets the origin itself (OAuth at completeDustOAuthLogin). A pasted key stays on 'cli' until then.
+ * Returns false when the refresh-token file could not be deleted, so the caller can say so
  * instead of claiming a clean removal while the secret survives.
  */
 export function retireDustOAuthSession(): boolean {

@@ -86,7 +86,7 @@ describe('profile pin: 32 GB M-series with 0.45 GB "free" gets the Metal profile
   it('the available-memory reading offloads every layer to the GPU (-ngl 99) on the llama-server argv', () => {
     const metal = spawnProfileFor(FOUR_B, 32, available)
     expect(metal.gpuLayers).toBe(99)
-    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', vision: false, ...metal })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...metal })
     expect(Number(args[args.indexOf('-ngl') + 1])).toBeGreaterThan(0)
     expect(args[args.indexOf('-c') + 1]).toBe(String(metal.ctxSize))
   })

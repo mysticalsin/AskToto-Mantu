@@ -4,10 +4,20 @@ import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
 import { readModuleSource } from '../test-helpers/module-source'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 const main = readFileSync(join(__dirname, 'index.ts'), 'utf8')
+const asrFeed = readModuleSource(__dirname, './ipc/asr-feed-ipc').text
 const preload = readFileSync(join(__dirname, '../preload/index.ts'), 'utf8')
 const ipc = readFileSync(join(__dirname, '../shared/ipc.ts'), 'utf8')
-const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 
 function between(source: string, start: string, end: string): string {
   const from = sourceIndexOf(source, start)
@@ -115,19 +125,19 @@ describe('Cap2 command authority boundary', () => {
     expect(revokeOnCurrentClose).toBeGreaterThan(retiredGuard)
   })
 
-  it('keeps the Metis command hotkey separate from meeting Listen', () => {
-    expect(ipc).toContain("'metis-command'")
-    expect(main).toContain("'metis-command': () => sendHotkey('metis-command')")
-    expect(app).toContain("a === 'metis-command'")
+  it('keeps meeting Listen separate from Ask, which now owns the retired command chord', () => {
+    expect(main).toContain('bindAskAlias(')
+    expect(main).not.toContain("sendHotkey('metis-command')")
+    expect(app).not.toContain("a === 'metis-command'")
     expect(app).toMatch(/else if \(a === 'toggle-listen'\) toggleListen\(\)/)
-    expect(app).toMatch(
-      /else if \(a === 'metis-command'\) \{\s*(?:setCommandMicPanelOpen\(true\)\s*)?rightEdgeDismissalLockRef\.current = reduceRightEdgeDismissalLock\(rightEdgeDismissalLockRef\.current,\s*\{\s*type:\s*'metis-command'\s*\}\)\s*setRightEdgeDockDismissed\(false\)\s*dispatchAutoHide\(\{\s*type:\s*'reveal-now'\s*\}\)\s*setCollapsed\(false\)\s*\}/
-    )
+    expect(app).toMatch(/if \(a === 'ask'\) \{/)
+    expect(ipc).not.toMatch(/^\s*\|\s*'metis-command'/m)
   })
 
   it('keeps cloud STT transcript-only because renderer PCM has no hardware provenance', () => {
     const callbacks = between(main, 'onFinal: (line) => {', 'onError: (message, info) => {')
-    expect(callbacks).toMatch(/if \(!isCurrentCloudSttOwner\(owner, e\.sender\)\) return/)
+    expect(callbacks).toMatch(/if \(!isCurrent\(\)\) return/)
+    expect(main).toMatch(/isCurrent: \(owner\) => isCurrentCloudSttOwner\(owner, e\.sender\)/)
     expect(callbacks).toMatch(/e\.sender\.send\(IPC\.cloudSttFinal, line\)/)
     expect(callbacks).toMatch(/e\.sender\.send\(IPC\.cloudSttInterim, \{ channel, text \}\)/)
     expect(callbacks).not.toContain('ingestMetisCommandFromAsr')
@@ -135,10 +145,10 @@ describe('Cap2 command authority boundary', () => {
   })
 
   it('keeps native ASR transcript-only so delayed local decodes cannot command-execute', () => {
-    const para = between(main, 'ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
+    const para = between(asrFeed, 'ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
     expect(para).toMatch(/p\.speaker === 'you'/)
     expect(para).not.toContain('ingestMetisCommandFromAsr')
-    const apple = between(main, 'ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.cloudSttStart')
+    const apple = between(asrFeed, 'ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.speakerEmbed')
     expect(apple).toMatch(/p\.speaker === 'you'/)
     expect(apple).not.toContain('ingestMetisCommandFromAsr')
   })

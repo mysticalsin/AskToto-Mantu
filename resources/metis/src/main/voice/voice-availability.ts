@@ -1,5 +1,5 @@
 /**
- * Whether command speech (a voice turn, and the Cmd+Shift+M panel) may run, decoupled from the meeting engine.
+ * Whether command speech for a voice turn may run, decoupled from the meeting engine.
  *
  * Today `commandMicAvailability` refuses unless `asrEngine === 'parakeet'`, so choosing Apple Speech for meetings
  * would silently kill voice actions. Voice actions always recognize with the bundled Parakeet, whatever engine a

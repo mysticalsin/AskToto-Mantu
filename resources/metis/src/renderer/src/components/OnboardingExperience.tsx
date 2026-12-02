@@ -1,76 +1,75 @@
 /**
- * Métis onboarding as an EXPERIENCE: the exclusive narrative tour from hero to Ready. Its deliberate
- * constraints (real checks, the guarded Act 2 demo, Ready as the only finish, the skip control after the
- * permissions step) are recorded in docs/design/ONBOARDING-FLOW.md ("Component notes").
+ * Métis onboarding as an EXPERIENCE: the exclusive narrative tour from hero to Ready.
+ * Real checks, the guarded demo, and Ready as the only finish. See docs/design/ONBOARDING-FLOW.md.
  */
 import { useCallback, useEffect, useRef, useState, Suspense, useLayoutEffect } from 'react'
 import {
   Check,
   Cloud,
   KeyRound,
-  MessageSquare,
-  TrendingUp,
-  UserSearch,
-  CalendarDays,
-  Handshake,
-  Headphones,
-  Phone,
-  Presentation,
-  Users,
   Volume2,
   VolumeX
 } from 'lucide-react'
-import type { AsrAssetsStatus, ConversationMode, ProfileRecoveryResult, PublicSettings } from '@shared/ipc'
+import type {
+  AsrAssetsStatus,
+  AuthStatus,
+  ConversationMode,
+  ProfileRecoveryResult,
+  PublicSettings,
+  SignInResult
+} from '@shared/ipc'
 import type { CloudSpeechCapability } from '@shared/cloud-speech'
-import { ScreenSetupActions, resumeSetupAtLoad, screenRowStatus, useScreenSetup } from './OnboardingScreenSetup'
+import { clearOnboardingResumeSetup, resumeSetupAtLoad, useResumeSetupMarker } from './OnboardingScreenSetup'
+import { OnboardingCaptureRight, type SetupRowReport } from './OnboardingCaptureRight'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
+import { answerSourceSentence } from '@shared/cli-autoselect'
+import { AccessSetupActions, AsrRowActions, freshCliSettings, openAccessPane } from './OnboardingAccessSetup'
 import type { OverlayLayout } from '@shared/overlay-chrome'
-import type { OverlayPlacement } from '@shared/overlay-placement'
-import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { PERMISSIONS_POLL_MS } from '../state'
 import { InlineOrb } from './AgentStatus'
-import { MetisMark } from './MetisMark'
+import { OnboardingOperatorName, OnboardingReadyMark } from './OnboardingOperatorName'
 import { ActLicense } from './OnboardingLicenseScene'
+import { OnboardingCoachScene } from './OnboardingCoachScene'
 import { OnboardingInterviewScene, useInterviewAvailability } from './OnboardingInterviewScene'
-import { OnboardingSkip } from './OnboardingSkip'
-import { createOnboardingSkip, type OnboardingSkipOutcome } from '../lib/onboarding-skip'
 export { licenseErrorMessage } from './OnboardingLicenseScene'
 import { HeroWelcome, OnboardingHeroVideo, prefersReducedMotion } from './OnboardingWelcomeScene'
 import { OnboardingSignInScene } from './OnboardingSignInScene'
-import { OnboardingWindowControls } from './OnboardingWindowControls'
+import { AiConnectCard } from './AiConnectCard'
+import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
+import { SETUP_ROW_CLASS, SetupFooter, SetupFrame, SetupRows, SetupStatusLine } from './OnboardingSetupFrame'
 import { prefetchOnboardingDemoChunks } from '../lib/onboarding-demo-prefetch'
-// Keep the scripted demo ready when the user reaches Reveal; its heavy Answer/Copilot
-// children remain lazy inside the demo scene.
 import { OnboardingDemoScene } from './OnboardingDemoScene'
+import { OnboardingCoachShowcase } from './onboarding/OnboardingCoachShowcase'
 import { OnboardingAppearance } from './OnboardingAppearance'
+import { OnboardingPersonaCard } from './OnboardingPersonaCard'
+import { OnboardingWindowControls } from './OnboardingWindowControls'
 import { KineticGrid } from './onboarding/KineticGrid'
 import { shouldMountKineticGrid } from '../lib/onboarding-kinetic-grid'
 import { isWindows } from '../lib/keys'
 import { onAppActive } from '../lib/permission-ask'
 import { ONBOARDING_PERSONAS, type OnboardingPersonaId } from '../lib/persona-vibe'
 import {
-  canMarkOnboardingDone,
-  canSkipOnboarding,
+  canContinueFromPersonalize, canMarkOnboardingDone,
+  operatorNameIsTyped,
   sceneAfterAppearance,
+  sceneAfterCoach,
   sceneAfterInterview,
   sceneAfterLicense,
   sceneAfterPersonalize,
   sceneAfterReveal,
   sceneAfterSetup,
-  sceneAfterHero,
-  sceneAfterSignIn,
+  sceneBeforeReveal,
+  screenAfterLadyNext,
+  showsOperatorNameField,
   type OnboardingScene
 } from '../lib/onboarding-flow'
 import {
   appearanceSettingsPatch,
-  resolveOnboardingPlacementSync,
   saveOnboardingAppearanceChoice,
   seedOnboardingAppearance,
-  seedOnboardingMode,
-  seedOnboardingPlacement
+  seedOnboardingMode
 } from '../lib/onboarding-appearance'
-import { persistOverlayPlacement } from '../lib/overlay-placement-save'
 import { onboardingReadinessCopy } from '../lib/onboarding-readiness-copy'
 import {
   createOnboardingCompletionFlow,
@@ -103,10 +102,10 @@ import { playOnboardingVideo } from '../lib/onboarding-hero-video'
 export { speechPackAllowsEnsure, speechPackSetupRowVisible } from '../lib/local-speech-pack-policy'
 import { speechPackAllowsEnsure } from '../lib/local-speech-pack-policy'
 import { packageModeFromStateSnapshot } from '../lib/package-profile-readiness'
-import { allowsAutomaticAsrSetup, leanCloudRow, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
+import { allowsAutomaticAsrSetup, leanSpeechRow, setupSpeechNote, type OnboardingPackageMode } from '../lib/product-speech-onboarding'
+import { useOnDeviceSpeech } from '../lib/use-on-device-speech'
 import { MiniToggle } from './OnboardingMiniToggle'
 import { useSceneHeadingFocus } from '../lib/use-scene-heading-focus'
-import { OperatorReportingCaption } from '../features/settings/OperatorReportingSection'
 import { useCloudSpeechCapability } from '../lib/use-cloud-speech-capability'
 import {
   IDLE_ASR_STATUS,
@@ -114,14 +113,14 @@ import {
   ASR_SETUP_RETRY_TIMEOUT_MS,
   asrAssetsRowStatus,
   asrEnsureFailureStatus,
-  asrRowNeedsRepair,
+  accessRowStatus,
   asrRowNeedsRetry,
   asrStatusIsReady,
   asrStatusWhileStillDownloading,
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
-  setupRowLoadingPercent,
+  setupRowLoadingPercent, settleAiRowStatus, beginAiProbeBudget, endAiProbeBudget, raceWithBudget,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
@@ -139,6 +138,7 @@ export {
   firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
+  setupNotReadyNote,
   setupRowLoadingPercent,
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
@@ -147,21 +147,7 @@ export {
   type SetupScanSummary
 } from '../lib/onboarding-setup-rows'
 
-const PERSONA_ICONS: Record<OnboardingPersonaId, typeof MessageSquare> = {
-  general: MessageSquare,
-  meeting: CalendarDays,
-  sales: TrendingUp,
-  recruiting: UserSearch,
-  interview: Users,
-  negotiation: Handshake,
-  presentation: Presentation,
-  support: Headphones,
-  'cold-call': Phone
-}
-
 export interface OnboardingExperienceProps {
-  /** Re-reads settings from main (feature 003: the Sign in step shows Dust as connected right away). */
-  refreshSettings?: () => Promise<unknown> | void
   /** Act 6 (Ready, MQA-283): durable completion then one-way window replacement. The destination is
    *  carried through the trusted main-process launch path so the optional AI action opens Settings in
    *  the replacement window, not a BrowserWindow about to be destroyed. */
@@ -175,16 +161,22 @@ export interface OnboardingExperienceProps {
   /** Ready's OPTIONAL "Add your own AI provider" link (never a gate) — opens Settings' AI tab. Omitted
    *  in contexts with no Settings surface to open (the link itself does not render without it). */
   onOpenAiSettings?: () => void
-  /** Act 3's AI-readiness row (providerReady/provider) and screen-context opt-out toggle (screenAsk)
-   *  read straight from the live settings snapshot — the same one OnboardingV2 already threads to the
-   *  legacy provider step. Optional so a caller that only wants the narrative shell (or an older test)
-   *  keeps compiling; both rows fall back to an honest "still checking" / no-toggle state without it. */
+  /** Live settings for the setup rows. Optional: without it those rows stay "still checking". */
   settings?: PublicSettings
   /** Required to flip `screenAsk` from the opt-out toggle. Same function OnboardingV2 already calls to
    *  persist `mode`/`recordingConsent` out of this component. */
   patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   /** Finish controls wait for the first authorization verdict, so required SSO never has a silent save failure. */
   authReady?: boolean
+  /**
+   * True when Microsoft sign-in is still required. The lady stays on screen; Next is what
+   * reaches Sign-to-Metis. There is no Skip on that wall.
+   */
+  signInRequired?: boolean
+  authStatus?: AuthStatus | null
+  onSignIn?: () => Promise<SignInResult>
+  /** Same Calendar route the post-tour wall uses when Entra IDs are missing. */
+  onOpenSettings?: () => void
   /** Creates a fresh local profile only after the native confirmation archives the existing encrypted one. */
   recoverEncryptedProfile?: () => Promise<ProfileRecoveryResult>
 }
@@ -197,17 +189,13 @@ const PROBLEM_STORY: string[] = [
   '…and the moment passes.'
 ]
 
-// 'license' is deliberately NOT in GUIDED_SCENES. It only appears after personalize when
-// settings.licenseGateEnabled is true. Dots track the guided acts Example walks:
-// problem → reveal → appearance → setup → personalize. See onboarding-flow.ts.
+// License is not a guided dot. It appears only when the gate is on. See onboarding-flow.ts.
 type Scene = OnboardingScene
 
 // Hero and Ready are the bookends. Dots track the guided acts in between.
-const GUIDED_SCENES: Scene[] = ['signin', 'setup', 'appearance'] // feature 003: the three steps between Welcome and Done
+const GUIDED_SCENES: Scene[] = ['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview']
 
-// Lives in its own reserved-height row above the scene content (see the render below) rather than an
-// absolute overlay — an overlay collided with scene headings that sit close to the top on taller scenes
-// (e.g. "Your setup"'s 6 rows push the h2 up into where an absolutely-positioned dot row would sit).
+// Reserved-height row, not an overlay: an overlay collided with headings on taller scenes.
 function ActProgress({ scene }: { scene: Scene }): JSX.Element | null {
   const idx = GUIDED_SCENES.indexOf(scene)
   if (idx < 0) return null
@@ -229,8 +217,7 @@ function ActProgress({ scene }: { scene: Scene }): JSX.Element | null {
     </div>
   )
 }
-
-function TellTheRoomCard({
+export function TellTheRoomCard({
   consent,
   onConsent
 }: {
@@ -238,7 +225,7 @@ function TellTheRoomCard({
   onConsent: (next: boolean) => void
 }): JSX.Element {
   return (
-    <div className="onboard-glass onboard-tell-card">
+    <div className="onboard-tell-card">
       <h3>{TELL_THE_ROOM_TITLE}</h3>
       <p>{TELL_THE_ROOM_LEAD}</p>
       <p className="onboard-tell-quote">{TELL_THE_ROOM_QUOTE}</p>
@@ -255,20 +242,17 @@ function TellTheRoomCard({
     </div>
   )
 }
-
-/** Act 3's AI row (MQA-279): "Ready" only ever means what `providerReady` means everywhere else in the
- *  app — main/index.ts's `publicSettings()` computes it as the SAME gate askStart's attempt()/failover
- *  chain enforce before a real ask is allowed through, so this can never show competence the product
- *  cannot back up. Cloudflare may be supplied by a verified managed licence or a user's own endpoint;
- *  readiness alone does not establish which credential path was used. No shared key is embedded in
- *  generic releases. A non-Cloudflare provider also reads as ready only when main confirms it.
- *  Never gates onboarding's Continue — adding a personal key stays optional, exactly as it is once
- *  onboarding finishes (Settings → AI). */
-export function aiRowStatus(settings: Pick<PublicSettings, 'providerReady' | 'provider'> | null | undefined): {
+/** AI row "Ready" mirrors providerReady and never gates Continue. */
+export function aiRowStatus(
+  settings: (Pick<PublicSettings, 'providerReady' | 'provider'> & Partial<Pick<PublicSettings, 'cliConnected' | 'lastClickedCli'>>) | null | undefined
+): {
   state: SetupRowState
   detail: string
 } {
   if (!settings) return { state: 'checking', detail: '' }
+  // The user's own signed-in CLI is the Ask source whenever one is connected (see shared/cli-autoselect.ts).
+  const own = answerSourceSentence(settings)
+  if (own) return { state: 'ready', detail: `Ready: ${own.charAt(0).toLowerCase()}${own.slice(1)}` }
   if (settings.providerReady) {
     return settings.provider === 'cloudflare'
       ? { state: 'ready', detail: 'Ready: Cloudflare AI connected' }
@@ -276,7 +260,6 @@ export function aiRowStatus(settings: Pick<PublicSettings, 'providerReady' | 'pr
   }
   return { state: 'action', detail: 'not configured yet' }
 }
-
 export function setupAsrBlocksContinue(
   rows: SetupRow[],
   asrStatus?: AsrAssetsStatus | null,
@@ -294,18 +277,8 @@ export function setupAsrBlocksContinue(
   return true
 }
 
-/** Fixed spark positions for the Ready ceremony (see ONBOARDING-FLOW.md "Component notes"). */
-const READY_SPARKS: ReadonlyArray<{ x: number; y: number; delay: number }> = [
-  { x: 34, y: -10, delay: 60 },
-  { x: -30, y: -22, delay: 140 },
-  { x: 22, y: 30, delay: 100 },
-  { x: -34, y: 14, delay: 200 },
-  { x: 4, y: -38, delay: 40 },
-  { x: -8, y: 36, delay: 160 }
-]
-
 /** Act 6, Ready (MQA-283): the terminal act. `onOpenAiSettings` is optional, never a gate. */
-function ActReady({
+export function ActReady({
   mode,
   onFinish,
   onOpenAiSettings,
@@ -316,7 +289,8 @@ function ActReady({
   showAsrRetry,
   onRetryAsr,
   recoverEncryptedProfile,
-  authReady = true
+  authReady = true,
+  operatorName
 }: {
   mode: ConversationMode
   onFinish: (destination: 'answer' | 'settings') => Promise<boolean>
@@ -329,8 +303,10 @@ function ActReady({
   onRetryAsr: () => void
   recoverEncryptedProfile?: () => Promise<ProfileRecoveryResult>
   authReady?: boolean
+  operatorName: string
 }): JSX.Element {
   const [completion, setCompletion] = useState<OnboardingCompletionState>({ busy: false, error: null })
+  const [relaunchError, setRelaunchError] = useState<string | null>(null)
   const [completionStalled, setCompletionStalled] = useState(false)
   const [recoveryAvailable, setRecoveryAvailable] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
@@ -340,7 +316,7 @@ function ActReady({
   const persona = ONBOARDING_PERSONAS.find((p) => p.id === (mode as OnboardingPersonaId))
   // P0 nuclear: ASR must never pin Get started forever — files can finish in Settings.
   // Auth boot can still mute briefly; Ready screen shows Checking copy + Retry.
-  const blocked = completion.busy || recoveryBusy || !authReady
+  const blocked = completion.busy || recoveryBusy || !authReady || !operatorNameIsTyped(operatorName)
   const readinessCopy = onboardingReadinessCopy(asrReady, aiReady)
 
   useEffect(() => {
@@ -389,27 +365,15 @@ function ActReady({
 
   return (
     <div key="ready" className="scene-enter onboard-ready-screen flex flex-col items-center">
-      <div className="ready-mark-wrap" aria-hidden="true">
-        {READY_SPARKS.map((s, i) => (
-          <span
-            key={i}
-            className="ready-spark"
-            style={{ left: `calc(50% + ${s.x}px)`, top: `calc(50% + ${s.y}px)`, animationDelay: `${s.delay}ms` }}
-          />
-        ))}
-        <MetisMark size={96} />
-      </div>
+      <OnboardingReadyMark />
       <div className="flex flex-col items-center gap-2">
-        <h2 className="m-0 text-[24px] font-semibold text-[color:var(--color-ink)]">{readinessCopy.title}</h2>
+        <h2 className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">{readinessCopy.title}</h2>
         {persona && (
           <p className="fade-up m-0 text-[11px] font-medium uppercase tracking-[0.08em] text-[color:var(--color-accent-2)]">
             {persona.label} mode
           </p>
         )}
-        {/* The honest empty-state — Métis's equivalent of the teardown's "restart your sessions" last
-            line. Never softened into "you're good to go": nothing is captured until Listen is pressed
-            AND the room has been told, which is exactly what the recording-consent checkbox back in
-            personalize already committed the user to. */}
+        {/* Nothing is captured until Listen, after the room was told. */}
         <p className="m-0 max-w-[380px] text-[13px] leading-snug text-[color:var(--color-ink-2)]">
           {TELL_THE_ROOM_READY}
         </p>
@@ -445,6 +409,9 @@ function ActReady({
           Checking your organization access before setup can finish…
         </p>
       )}
+      {!operatorNameIsTyped(operatorName) && (
+        <p className="onboard-ready-name m-0 text-[11px] text-[color:var(--color-ink-3)]">Add your name to continue.</p>
+      )}
       <button
         type="button"
         onClick={() => attemptFinish('answer')}
@@ -463,9 +430,9 @@ function ActReady({
           {readinessCopy.aiAction}
         </button>
       )}
-      {completion.error && (
+      {(completion.error || relaunchError) && (
         <p role="alert" className="m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-danger)]">
-          {completion.error}
+          {completion.error || relaunchError}
         </p>
       )}
       {completionStalled && (
@@ -479,7 +446,10 @@ function ActReady({
           </p>
           <button
             type="button"
-            onClick={() => void window.toto.relaunch().catch(() => {})}
+            onClick={() => void window.toto.relaunch().catch((error: unknown) => {
+              const detail = error instanceof Error ? error.message : ''
+              setRelaunchError(detail || 'Restart did not start.')
+            })}
             className="no-drag focus-ring rounded-lg bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-medium text-white hover:brightness-110"
           >
             Restart Métis
@@ -578,7 +548,10 @@ export function OnboardingExperience({
   patch,
   recoverEncryptedProfile,
   authReady,
-  refreshSettings
+  signInRequired = false,
+  authStatus,
+  onSignIn,
+  onOpenSettings
 }: OnboardingExperienceProps): JSX.Element {
   const settingsRef = useRef(settings)
   const manualMicRequestRef = useRef<AbortController | null>(null)
@@ -654,9 +627,14 @@ export function OnboardingExperience({
   }, [])
   const [scene, setScene] = useState<Scene>(() => (resumeSetupAtLoad() ? 'setup' : 'hero'))
   const [rows, setRows] = useState<SetupRow[]>([])
-  // M2-0429: the latest permission snapshot and the real loopback self-test behind the screen row.
-  const screenSetup = useScreenSetup(scene === 'setup')
+  useResumeSetupMarker(scene === 'setup') // a relaunch from here (a fresh grant needs one) resumes this scene
+  const onScreenStatus = useCallback(
+    (s: SetupRowReport) =>
+      setRows((rs) => rs.map((r) => (r.key === 'screen' ? { ...r, state: s.state, detail: s.detail } : r))),
+    []
+  )
   const [mode, setMode] = useState<ConversationMode>(() => seedOnboardingMode(settings))
+  const [operatorName, setOperatorName] = useState(() => settings?.profile.name ?? '')
   // Replay keeps the saved persona: only a card the user actually picks is written back at Ready.
   const modeTouchedRef = useRef(false)
   const pickMode = (id: ConversationMode): void => {
@@ -664,22 +642,11 @@ export function OnboardingExperience({
     setMode(id)
   }
   const [appearance, setAppearance] = useState<OverlayLayout>(() => seedOnboardingAppearance(settings))
-  const [placement, setPlacement] = useState<OverlayPlacement>(() => seedOnboardingPlacement(settings))
   const [appearanceSave, setAppearanceSave] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
     error: null
   })
-  const placementUserSelectedRef = useRef(false)
   const placementManaged = Boolean(settings?.managedKeys?.includes('overlayPlacement'))
-  useEffect(() => {
-    const next = resolveOnboardingPlacementSync({
-      current: placement,
-      incoming: settings?.overlayPlacement,
-      userSelected: placementUserSelectedRef.current,
-      managed: placementManaged
-    })
-    if (next) setPlacement(next)
-  }, [placement, placementManaged, settings?.overlayPlacement])
   const pickAppearance = async (id: OverlayLayout): Promise<void> => {
     if (appearanceSave.busy || appearanceLocked) return
     if (!patch) {
@@ -687,10 +654,14 @@ export function OnboardingExperience({
       return
     }
     setAppearanceSave({ busy: true, error: null })
+    const patchBody = appearanceSettingsPatch(id)
+    const savedPatch = placementManaged
+      ? { overlayLayout: patchBody.overlayLayout, autoHideOverlay: patchBody.autoHideOverlay }
+      : patchBody
     try {
       const saved = await saveOnboardingAppearanceChoice(
-        () => patch(appearanceSettingsPatch(id)),
-        (next) => next.overlayLayout === id
+        () => patch(savedPatch),
+        (next) => next.overlayLayout === id && (placementManaged || next.overlayPlacement === 'top-center')
       )
       if (!saved) throw new Error('appearance was not saved')
       setAppearance(id)
@@ -700,34 +671,15 @@ export function OnboardingExperience({
     }
     setAppearanceSave({ busy: false, error: null })
   }
-  const pickPlacement = async (id: OverlayPlacement): Promise<void> => {
-    if (appearanceSave.busy || placementLocked) return
-    const previousPlacement = placement
-    const previousAppearance = appearance
-    const nextAppearance = resolveOverlayPresentation({ layout: appearance, placement: id }).layout
-    const previousPlacementWasUserSelected = placementUserSelectedRef.current
-    placementUserSelectedRef.current = true
-    setPlacement(id)
-    setAppearance(nextAppearance)
-    if (!patch) {
-      return
-    }
-    setAppearanceSave({ busy: true, error: null })
-    try {
-      const saved = await persistOverlayPlacement(id, appearance, patch)
-      if (!saved) throw new Error('placement was not saved')
-    } catch {
-      placementUserSelectedRef.current = previousPlacementWasUserSelected
-      setPlacement(previousPlacement)
-      setAppearance(previousAppearance)
-      setAppearanceSave({ busy: false, error: "Métis couldn't save this position. Try again." })
-      return
-    }
-    setAppearanceSave({ busy: false, error: null })
-  }
   const appearanceLocked = Boolean(settings?.managedKeys?.includes('overlayLayout'))
   const screenAskManaged = Boolean(settings?.managedKeys?.includes('screenAsk'))
-  const placementLocked = placementManaged
+  // Métis always rests at the top during this tour. A replay that still has another placement
+  // is pinned back without offering a where-to-sit choice.
+  useEffect(() => {
+    if (scene !== 'appearance' || !patch || placementManaged) return
+    if (settings?.overlayPlacement == null || settings.overlayPlacement === 'top-center') return
+    void patch({ overlayPlacement: 'top-center' }).catch(() => undefined)
+  }, [patch, placementManaged, scene, settings?.overlayPlacement])
   // Recording-consent gate (CMO-QA #1). Finish is blocked until this checkbox is checked on Ready.
   const [consent, setConsent] = useState(false)
   // G56 role interview: offered after personalize only when main can open the owner's sealed interview doc.
@@ -754,19 +706,18 @@ export function OnboardingExperience({
     ]),
     () => setSetupAccessFailOpen(true)
   )
-  const cloudCapability = cloudSpeech.capability
-  const cloudCheckFailed = cloudSpeech.checkFailed
+  const { capability: cloudCapability, checkFailed: cloudCheckFailed } = cloudSpeech
 
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const cloudRow = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
+  const cloudRow = leanRow()
   const asrReady =
     productPackageMode === 'lean'
       ? cloudRow.state === 'ready'
-      : productPackageMode === 'legacy'
-        ? !speechPackAllowsEnsure(speechPackPolicy) || asrStatusIsReady(asrStatus)
-        : false
+      : productPackageMode === 'legacy' && (!speechPackAllowsEnsure(speechPackPolicy) || asrStatusIsReady(asrStatus))
   const asrRowBase =
     productPackageMode === 'lean'
       ? { state: cloudRow.state, detail: cloudRow.detail }
@@ -786,8 +737,12 @@ export function OnboardingExperience({
     const timeout = setTimeout(() => {
       if (current) setSetupAccessFailOpen(true)
     }, ASR_SETUP_FAIL_OPEN_MS)
-    void window.toto
-      .speechPackState()
+    // A missing or throwing speechPackState must fail open. A bare call unmounts the tour.
+    void Promise.resolve().then(() => {
+      const read = window.toto?.speechPackState
+      if (typeof read !== 'function') throw new Error('speech pack bridge missing')
+      return read()
+    })
       .then(async (snapshot) => {
         if (!current) return
         const packageMode = packageModeFromStateSnapshot(snapshot)
@@ -848,12 +803,6 @@ export function OnboardingExperience({
       unsub?.()
     }
   }, [autoAsrSetup])
-  const [restarting, setRestarting] = useState(false)
-  useEffect(() => {
-    if (scene !== 'setup') return
-    const s = screenRowStatus(screenSetup.perms, screenSetup.check, isWindows)
-    setRows((rs) => rs.map((r) => (r.key === 'screen' ? { ...r, state: s.state, detail: s.detail } : r)))
-  }, [scene, screenSetup.perms, screenSetup.check])
   const tourSlotRef = useSceneHeadingFocus<HTMLDivElement>(scene)
   // P0: any post-hero scene must keep portal mask open (Example: after Next → black).
   useEffect(() => {
@@ -871,7 +820,7 @@ export function OnboardingExperience({
     if (scene !== 'setup') return
     let live = true
     const base = setupRowsForSpeechPackPolicy(productPackageMode === 'lean' ? 'offered' : speechPackPolicy).map(
-      (row) => (row.key === 'asr' && productPackageMode === 'lean' ? { ...row, label: 'Cloud speech' } : row)
+      (row) => (row.key === 'asr' && productPackageMode === 'lean' ? { ...row, label: leanRow().label } : row)
     )
     setRows(base)
     const set = (key: string, state: SetupRowState, detail?: string, progress?: number): void => {
@@ -907,8 +856,8 @@ export function OnboardingExperience({
         const detail = speechPackManaged ? `${asr.detail} Managed by your organization.` : asr.detail
         set('asr', asr.state, detail, asr.progress)
       } else if (productPackageMode === 'lean') {
-        const status = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
-        set('asr', status.state, status.detail)
+        const status = leanRow()
+        set('asr', status.state, status.detail, status.progress)
       } else if (productPackageMode === 'invalid') {
         set('asr', 'action', 'The installed package profile could not be verified.')
       } else if (productPackageMode === 'pending') {
@@ -923,35 +872,34 @@ export function OnboardingExperience({
       ])
       const mic = micRowStatus(perms?.microphone)
       set('mic', mic.state, mic.detail)
+      const access = accessRowStatus(perms)
+      set('access', access.state, access.detail)
       await delay(350)
-      // Windows has no per-app Screen Recording permission: the row is available unless a capture probe was
-      // refused (then it offers Open Settings). On macOS it follows the diagnosis and the loopback self-test.
-      if (live) screenSetup.setPerms(perms)
-      const screenRow = screenRowStatus(perms, screenSetup.checkRef.current, isWindows)
-      set('screen', screenRow.state, screenRow.detail)
+      // The "Meeting audio & screen" row is owned by OnboardingCaptureRight (the Settings flow); it reports here.
       // C26 (Apple HIG): landing here only READS status. Each row says why, then its own Continue raises the
       // system prompt (MicSetupActions, ScreenSetupActions); nothing asks or opens the mic on entry.
-      // AI readiness has no OS prompt to fire and no permission to live-poll — `providerReady` is
-      // already a settled fact by the time this scene mounts (main seeds the embedded Cloudflare
-      // credential, if any, before the first window even shows), so one staged resolution is enough.
       await delay(350)
-      const ai = aiRowStatus(settings)
+      // Arm the 8s CLI budget after the stagger so a slow sweep still gets the full wait.
+      const aiProbeBudgetMs = beginAiProbeBudget()
+      const fresh = await raceWithBudget(freshCliSettings(), aiProbeBudgetMs)
+      const ai = await settleAiRowStatus(() => fresh ?? settingsRef.current, aiRowStatus)
       set('ai', ai.state, ai.detail)
     })()
     return () => {
       live = false
+      endAiProbeBudget()
     }
   }, [scene, autoAsrSetup, productPackageMode, cloudCapability, cloudCheckFailed, speechPackManaged, speechPackPolicy])
 
   useEffect(() => {
     if (scene !== 'setup' || productPackageMode !== 'lean') return
-    const status = leanCloudRow(cloudCapability, cloudCheckFailed, speechPackPolicy)
+    const status = leanRow()
     setRows((current) =>
       current.map((row) =>
-        row.key === 'asr' ? { ...row, label: 'Cloud speech', state: status.state, detail: status.detail } : row
+        row.key === 'asr' ? { ...row, label: status.label, state: status.state, detail: status.detail, progress: status.progress, retry: status.retry } : row
       )
     )
-  }, [scene, productPackageMode, cloudCapability, cloudCheckFailed, speechPackPolicy])
+  }, [scene, productPackageMode, cloudCapability, cloudCheckFailed, speechPackPolicy, settings?.brokerSpeech?.transport, onDeviceBackup])
 
   // --- Live-poll while the scene stays mounted, so a grant flipped in System Settings (possibly in a
   // split view right next to this window) is reflected without the user coming back to click anything.
@@ -965,8 +913,6 @@ export function OnboardingExperience({
       if (asrStatusNow) setAsrStatus(asrStatusNow)
       const current = settingsRef.current
       const asr = asrStatusNow ? asrAssetsRowStatus(asrStatusNow, current?.asrEngine) : null
-      // The screen row re-derives from this snapshot; a fresh grant mid-scene reads needs-relaunch (macOS).
-      if (perms) screenSetup.setPerms(perms)
       setRows((rs) =>
         rs.map((r) => {
           if (r.key === 'asr' && asr) {
@@ -982,6 +928,7 @@ export function OnboardingExperience({
             const mic = micRowStatus(perms.microphone)
             return { ...r, state: mic.state, detail: mic.detail }
           }
+          if (r.key === 'access') return { ...r, ...accessRowStatus(perms) }
           return r
         })
       )
@@ -1023,44 +970,26 @@ export function OnboardingExperience({
     setRows((rs) => rs.map((r) => (r.key === 'mic' ? { ...r, state: mic.state, detail: mic.detail } : r)))
   }
 
-  const restartApp = (): void => {
-    setRestarting(true)
-    void window.toto.relaunch().catch(() => setRestarting(false))
-  }
+  const setAccess = (perms: Parameters<typeof accessRowStatus>[0]): void =>
+    setRows((rs) => rs.map((r) => (r.key === 'access' ? { ...r, ...accessRowStatus(perms) } : r)))
 
-  // Act 6 (Ready, MQA-283): this is now the narrative's actual finish — invoked from the Ready scene's
-  // CTA, not personalize's Start (which now only advances to license/appearance, see sceneAfterPersonalize).
-  // Returns a promise so ActReady can keep the durable save and window replacement in one retry-safe flow.
+  // Ready is the finish. The promise lets ActReady retry the durable save and the window swap together.
   const silenceOnboarding = (): void => {
     lockOnboardingAudio()
     haltAllOnboardingAudio()
     music.stop()
     disposePortalAudio()
   }
-  // D-27/G56 skip: the same audio teardown and durable save as finish, after its own cleanup.
-  const skipRef = useRef<ReturnType<typeof createOnboardingSkip> | null>(null)
-  if (!skipRef.current) skipRef.current = createOnboardingSkip()
-  const skip = async (): Promise<OnboardingSkipOutcome> => {
-    if (doneRef.current) return 'busy'
-    doneRef.current = true
-    const outcome = await skipRef.current!.run({
-      scene,
-      consent,
-      abortMic: () => manualMicRequestRef.current?.abort(),
-      discardInterview: () => window.toto.onboardingInterview.discard(),
-      silenceAudio: silenceOnboarding,
-      complete: async () => {
-        await onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination: 'answer' })
-      }
-    })
-    if (outcome !== 'skipped') doneRef.current = false
-    return outcome
+  const rememberOperatorName = async (): Promise<void> => {
+    const name = operatorName.trim()
+    if (!patch || !settings?.profile || settings.profile.name.trim() === name) return
+    await patch({ profile: { ...settings.profile, name } })
   }
-
   const finish = async (destination: 'answer' | 'settings'): Promise<boolean> => {
-    if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent })) return false
+    if (doneRef.current || !canMarkOnboardingDone({ scene, asrReady, consent, operatorName })) return false
     doneRef.current = true
     try {
+      await rememberOperatorName()
       lockOnboardingAudio()
       haltAllOnboardingAudio()
       music.stop()
@@ -1069,6 +998,7 @@ export function OnboardingExperience({
       playBarLand(music.muted)
       requestBarLand()
       await onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })
+      try { clearOnboardingResumeSetup(window.localStorage) } catch { /* storage unavailable */ }
       return true
     } catch (error) {
       doneRef.current = false
@@ -1081,28 +1011,38 @@ export function OnboardingExperience({
   }
 
   const { scanDone, allReady } = summarizeSetupRows(rows)
-  // 'blocked' counts here for the same reason 'action' does — it was one of those states before it got
-  // its own name, and Continue must not go primary while the mic is still denied. The AI row is
-  // deliberately excluded: transcription works without AI. A managed licence or personal provider
-  // can be connected after setup, so AI never blocks Continue the way transcription assets do.
-  const needsPerms = rows.some(
-    (r) =>
-      (r.key === 'mic' || r.key === 'screen') &&
-      (r.state === 'action' || r.state === 'blocked' || r.state === 'restart')
-  )
   const asrBlocksContinue = setupAsrBlocksContinue(rows, asrStatus, setupAccessFailOpen)
+  const speechNote = setupSpeechNote(productPackageMode, onDeviceBackup, asrBlocksContinue && scanDone)
+
+  // Lady stays first. Next still records the problem scene; while sign-in is required that
+  // click shows Sign-to-Metis instead, with no Skip and no way through without Microsoft.
+  if (
+    screenAfterLadyNext(signInRequired) === 'sign-in' &&
+    scene !== 'hero' &&
+    authStatus &&
+    onSignIn
+  ) {
+    return (
+      <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
+        <OnboardingWindowControls />
+        <OnboardingSignInScene authStatus={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
+      </div>
+    )
+  }
 
   return (
     <>
-      {/* FITO-185-P: keep lady bed through problem/reveal — unmounting on Next killed atmosphere. */}
-      {(scene === 'hero' || scene === 'problem' || scene === 'reveal') && (
-        <OnboardingHeroVideo videoRef={heroVideoRef} />
-      )}
+      {scene === 'hero' && <OnboardingHeroVideo videoRef={heroVideoRef} />}
       <div
-        className="onboard-root relative z-10 flex h-full w-full select-none flex-col items-center overflow-hidden px-10 text-center"
+        className={
+          'onboard-root relative z-10 flex h-full w-full select-none flex-col items-center ' +
+          'overflow-hidden px-10 text-center' +
+          (scene === 'coach' ? ' onboard-root--coach' : '')
+        }
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
+        <OnboardingWindowControls />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
@@ -1112,21 +1052,21 @@ export function OnboardingExperience({
         >
           {music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
         </button>
-        <OnboardingWindowControls />
-        {canSkipOnboarding({ scene, consent }) && <OnboardingSkip onConfirm={skip} />}
-        <div className="onboard-tour-chrome flex h-9 shrink-0 items-center justify-center pt-3">
+        <div className="onboard-tour-chrome onboard-scene-layer flex h-9 shrink-0 items-center justify-center pt-3">
           <ActProgress scene={scene} />
         </div>
-        <div ref={tourSlotRef} className="onboard-tour-slot flex min-h-0 w-full flex-1 flex-col items-center gap-6">
+        <div
+          ref={tourSlotRef}
+          className="onboard-tour-slot onboard-scene-layer flex min-h-0 w-full flex-1 flex-col items-center gap-6"
+        >
+          {showsOperatorNameField(scene) && scene !== 'personalize' && (
+            <OnboardingOperatorName name={operatorName} onName={setOperatorName} />
+          )}
           {scene === 'hero' && (
             <HeroWelcome
-              onShowMe={() => {
-                setScene('problem') // feature 003: the story and demo are optional and rejoin at Sign in
-                playHero()
-              }}
               onBegin={() => {
-                // P0: paint the next scene FIRST — never wait on music/video/portal (after Next → black/Loading).
-                setScene(sceneAfterHero())
+                // P0: paint problem FIRST — never wait on music/video/portal (Example: after Next → black/Loading).
+                setScene('problem')
                 try {
                   music.start()
                 } catch {
@@ -1157,7 +1097,7 @@ export function OnboardingExperience({
                 {PROBLEM_STORY.map((line) => (
                   <p
                     key={line}
-                    className="m-0 text-[22px] font-medium leading-snug text-[color:var(--color-ink)]"
+                    className="m-0 text-[18px] font-medium leading-snug text-[color:var(--color-ink)]"
                     style={{ opacity: 1 }}
                   >
                     {line}
@@ -1181,7 +1121,7 @@ export function OnboardingExperience({
             <Suspense
               fallback={
                 <div className="flex flex-col items-center gap-6">
-                  <p className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">See Métis in action</p>
+                  <p className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">See Métis in action</p>
                   <button
                     type="button"
                     className="onboard-cta no-drag focus-ring"
@@ -1195,6 +1135,7 @@ export function OnboardingExperience({
               <OnboardingDemoScene
                 mode={mode}
                 onSetMode={pickMode}
+                onBack={() => setScene(sceneBeforeReveal())}
                 onContinue={() => {
                   playHero()
                   setScene(sceneAfterReveal())
@@ -1204,24 +1145,29 @@ export function OnboardingExperience({
             </Suspense>
           )}
 
-          {scene === 'signin' && settings && patch && (
-            <OnboardingSignInScene settings={settings} patch={patch} refresh={refreshSettings ?? (() => patch({}))} onContinue={() => setScene(sceneAfterSignIn())} />
+          {scene === 'coach' && (
+            <OnboardingCoachScene
+              patch={patch}
+              onContinue={() => {
+                playHero()
+                setScene(sceneAfterCoach())
+              }}
+            />
           )}
+          {scene === 'coach' && <OnboardingCoachShowcase />}
 
           {scene === 'setup' && (
-            <div key="setup" className="scene-enter flex flex-col items-center gap-6">
-              <h2 className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">Your setup</h2>
-              <div className="flex w-full max-w-[440px] flex-col gap-2">
+            <SetupFrame key="setup">
+              <SetupRows>
                 {rows.map((r, i) => (
                   <div
                     key={r.key}
-                    className="glass-strong fade-up flex items-start gap-3 rounded-[12px] px-3.5 py-2.5 text-left"
+                    className={SETUP_ROW_CLASS}
                     style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'backwards' }}
                   >
                     <r.icon size={16} className="mt-0.5 shrink-0 text-[color:var(--color-ink-2)]" />
                     <div className="min-w-0 flex-1">
-                      <p className="m-0 truncate text-[13px] text-[color:var(--color-ink)]">{r.label}</p>
-                      {r.detail && <p className="m-0 text-[11px] text-[color:var(--color-ink-3)]">{r.detail}</p>}
+                      <SetupStatusLine label={r.label} detail={r.detail} />
                       {r.key === 'asr' && r.progress != null && (
                         <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
                           <div
@@ -1232,69 +1178,22 @@ export function OnboardingExperience({
                       )}
                       {/* Why-before-prompt: shown before the button that triggers the OS dialog / deep link, not
                       after — so the user knows what they're being asked for before they're asked. */}
-                      {r.key === 'asr' && productPackageMode === 'legacy' && asrRowNeedsRetry(r) && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                            Transcription files download when you first set up Métis. Check your connection.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void retryAsr()}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Try again
-                          </button>
-                        </div>
-                      )}
-                      {r.key === 'asr' && productPackageMode === 'lean' && cloudCheckFailed && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => cloudSpeech.refresh(true)}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Try Again
-                          </button>
-                        </div>
-                      )}
-                      {r.key === 'asr' && productPackageMode === 'legacy' && asrRowNeedsRepair(r) && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                            Reinstall Métis with the official installer, then reopen it.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void window.toto.quit()}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25"
-                          >
-                            Quit Métis
-                          </button>
-                        </div>
-                      )}
+                      <AsrRowActions
+                        row={r}
+                        productPackageMode={productPackageMode}
+                        cloudCheckFailed={cloudCheckFailed}
+                        onRetry={() => void retryAsr()}
+                        onCloudRefresh={() => cloudSpeech.refresh(true)}
+                      />
                       {r.key === 'mic' && <MicSetupActions state={r.state} onContinue={() => void requestMic()} />}
-                      {r.key === 'screen' && (r.state === 'action' || r.state === 'blocked') && (
-                        <ScreenSetupActions
-                          perms={screenSetup.perms}
-                          check={screenSetup.check}
-                          onRequest={() => void screenSetup.request()}
-                          onRecheck={screenSetup.recheck}
+                      {r.key === 'access' && (
+                        <AccessSetupActions
+                          state={r.state}
+                          onOpen={() => void openAccessPane().then((p) => setAccess(p))}
+                          onRecheck={() => void window.toto.getPermissions().then(setAccess, () => {})}
                         />
                       )}
-                      {r.key === 'screen' && r.state === 'restart' && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] leading-snug text-[color:var(--color-accent-2)]">
-                            Granted. macOS turns it on when Métis relaunches.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={restartApp}
-                            disabled={restarting}
-                            className="no-drag focus-ring rounded-full bg-[var(--color-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-60"
-                          >
-                            {restarting ? 'Relaunching…' : 'Relaunch'}
-                          </button>
-                        </div>
-                      )}
+                      {r.key === 'screen' && <OnboardingCaptureRight onStatus={onScreenStatus} />}
                       {/* Opt-out toggle framed as competence (Act 3 brief): screenAsk is a REAL, on-by-default
                       setting (ipc.ts) — never invented for this scene — so it's shown as "already on,
                       your call" rather than a setup step. Independent of the permission grant above: the
@@ -1319,16 +1218,15 @@ export function OnboardingExperience({
                           )}
                         </>
                       )}
-                      {r.key === 'ai' && r.state === 'action' && (
-                        <p className="mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                          Transcription works without an AI connection. Activate Métis Identity in Settings → Identity
-                          for automatic summaries and answers, or connect your own AI provider in Settings → AI.
-                        </p>
-                      )}
-                      {r.key === 'ai' && r.state === 'ready' && (
-                        <p className="mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                          Add your own provider key anytime in Settings (optional, never required).
-                        </p>
+                      {r.key === 'ai' && settings && patch && (
+                        <div className="mt-1.5">
+                          <AiConnectCard settings={settings} patch={patch} variant="onboarding" />
+                          {r.state === 'action' && (
+                            <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                              Activate Métis Identity in Settings → Identity for automatic summaries and answers.
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                     {(r.state === 'checking' || r.state === 'loading') && (
@@ -1356,79 +1254,47 @@ export function OnboardingExperience({
                     )}
                   </div>
                 ))}
-              </div>
-              {allReady && (
-                <p className="fade-up m-0 text-[14px] font-medium text-[color:var(--color-ink)]">
-                  Everything’s ready. Nothing to configure.
-                </p>
-              )}
-              {/* Honest caveats, true once scanning settles regardless of allReady; the second is the owner's reporting
-              disclosure (informational, no checkbox: reporting has no user opt-out). */}
+              </SetupRows>
+              {speechNote && <p className="onboard-setup-speech fade-up">{speechNote}</p>}
               {scanDone && (
-                <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                <p className="fade-up m-0 text-center text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                  {allReady ? 'Everything’s ready. ' : ''}
                   Métis only starts listening when you press Listen and tell the room. Nothing is captured before that.
+                  <OperatorReportingCaption settings={settings} visible={scanDone} inline />
                 </p>
               )}
-              <OperatorReportingCaption settings={settings} visible={scanDone} />
-              {asrBlocksContinue && scanDone && (
-                <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                  Transcription files are still finishing in the background. You can Continue now and finish them in
-                  Settings.
-                </p>
-              )}
-              <div className="flex flex-col items-center gap-4">
-                <TellTheRoomCard consent={consent} onConsent={setConsent} />
+              <SetupFooter>
                 <button
                   type="button"
-                  // Feature 003: setup carries the "Tell the room" consent and advances to where Métis sits.
+                  // Act 6 re-point (MQA-283): setup always advances to personalize now — license (when
+                  // enabled) has moved to sit between personalize and ready. See onboarding-flow.ts.
                   onClick={() => {
-                    // P0 nuclear: never block Continue on ASR/access — rows stay informational; consent is required.
+                    // P0 nuclear: never block Continue on ASR/access — rows stay informational.
                     playHero()
                     setScene(sceneAfterSetup())
                   }}
-                  disabled={!consent}
-                  className={'onboard-cta no-drag focus-ring' + (consent ? '' : ' onboard-cta--muted')}
+                  className="onboard-cta no-drag focus-ring"
                 >
-                  {setupContinueLabel(needsPerms)}
+                  {setupContinueLabel()}
                 </button>
-              </div>
-            </div>
+              </SetupFooter>
+            </SetupFrame>
           )}
 
           {scene === 'personalize' && (
             <div key="personalize" className="scene-enter onboard-act4 flex flex-col items-center">
+              <OnboardingOperatorName name={operatorName} onName={setOperatorName} showDefinition />
               <div className="onboard-act4-heading flex flex-col items-center gap-2">
                 <p className="onboard-act4-kicker">Last one</p>
                 <h2 className="onboard-act4-title">How should Métis show up?</h2>
-                <p className="onboard-act4-lead">
-                  One pick shapes how it listens and what it says next. Change it anytime in Settings.
-                </p>
               </div>
               <div className="onboard-persona-row">
                 {/* Act 4 persona cards: see ONBOARDING-FLOW.md "Component notes". */}
-                {ONBOARDING_PERSONAS.map((p) => {
-                  const Icon = PERSONA_ICONS[p.id]
-                  const selected = mode === p.id
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => pickMode(p.id)}
-                      className={'onboard-persona no-drag focus-ring' + (selected ? ' is-selected' : '')}
-                    >
-                      {selected && <span key={mode} aria-hidden="true" className="persona-select-ring" />}
-                      <div className="flex items-center gap-1.5">
-                        <Icon size={13} className="text-[color:var(--color-ink)]" />
-                        <p className="onboard-persona-label">{p.label}</p>
-                      </div>
-                      <p className="onboard-persona-vibe">{p.vibe}</p>
-                      <p className="onboard-persona-changes">{p.changes}</p>
-                    </button>
-                  )
-                })}
+                {ONBOARDING_PERSONAS.map((p) => (
+                  <OnboardingPersonaCard key={p.id} persona={p} selected={mode === p.id} onPick={() => pickMode(p.id)} />
+                ))}
               </div>
-              <div className="flex flex-col items-center gap-4">
+              <div className="onboard-tell-stack flex flex-col items-center gap-4">
                 <TellTheRoomCard consent={consent} onConsent={setConsent} />
                 <button
                   type="button"
@@ -1437,8 +1303,8 @@ export function OnboardingExperience({
                     playHero()
                     setScene(sceneAfterPersonalize(settings?.licenseGateEnabled, interview.available))
                   }}
-                  disabled={!consent}
-                  className={'onboard-cta no-drag focus-ring' + (consent ? '' : ' onboard-cta--muted')}
+                  disabled={!canContinueFromPersonalize({ consent, operatorName })}
+                  className={'onboard-cta no-drag focus-ring' + (canContinueFromPersonalize({ consent, operatorName }) ? '' : ' onboard-cta--muted')}
                 >
                   Continue
                 </button>
@@ -1446,10 +1312,6 @@ export function OnboardingExperience({
             </div>
           )}
 
-          {/* Act 5 (MQA-281/282), re-pointed after personalize by Act 6 (MQA-283) — skipped ENTIRELY when
-          settings.licenseGateEnabled is false (the default): personalize's Continue button above only
-          ever routes here when that setting is already true, so a normal user (licensing off) never
-          sees this scene render, not even for a frame. */}
           {scene === 'interview' && interview.view && (
             <OnboardingInterviewScene
               initial={interview.view}
@@ -1461,6 +1323,7 @@ export function OnboardingExperience({
             />
           )}
 
+          {/* License is skipped when the gate is off, so a normal user never sees it. */}
           {scene === 'license' && (
             <ActLicense
               settings={settings}
@@ -1474,20 +1337,17 @@ export function OnboardingExperience({
           {scene === 'appearance' && (
             <div
               key="appearance"
-              className="onboard-appearance-scroll flex min-h-0 w-full flex-col items-center overflow-y-auto px-1 py-4"
+              className="scene-enter onboard-appearance-scroll flex min-h-0 w-full flex-col items-center overflow-y-auto px-1 py-4"
             >
               <OnboardingAppearance
                 value={appearance}
                 locked={appearanceLocked}
-                placement={placement}
-                placementLocked={placementLocked}
                 saving={appearanceSave.busy}
                 error={appearanceSave.error}
                 onChange={(id) => void pickAppearance(id)}
-                onPlacementChange={(id) => void pickPlacement(id)}
                 onContinue={() => {
                   playHero()
-                  setScene(sceneAfterAppearance(settings?.licenseGateEnabled))
+                  setScene(sceneAfterAppearance())
                 }}
               />
             </div>
@@ -1506,6 +1366,7 @@ export function OnboardingExperience({
               onRetryAsr={() => void retryAsr()}
               recoverEncryptedProfile={recoverEncryptedProfile}
               authReady={authReady}
+              operatorName={operatorName}
             />
           )}
           {scene === 'ready' && assistantsCreated > 0 && (
@@ -1524,7 +1385,10 @@ export function OnboardingV2({
   onOpenAiSettings,
   onDone,
   authReady,
-  refreshSettings
+  signInRequired,
+  authStatus,
+  onSignIn,
+  onOpenSettings
 }: {
   settings: PublicSettings
   saveKey?: (provider: ProviderId, k: string) => Promise<void>
@@ -1533,16 +1397,22 @@ export function OnboardingV2({
   onOpenAiSettings?: () => void
   onDone: () => void
   authReady: boolean
-  refreshSettings?: () => Promise<unknown> | void
+  signInRequired?: boolean
+  authStatus?: AuthStatus | null
+  onSignIn?: () => Promise<SignInResult>
+  onOpenSettings?: () => void
 }): JSX.Element {
   return (
     <OnboardingExperience
-      refreshSettings={refreshSettings}
       settings={settings}
       patch={patch}
       recoverEncryptedProfile={recoverEncryptedProfile}
       onOpenAiSettings={onOpenAiSettings}
       authReady={authReady}
+      signInRequired={signInRequired}
+      authStatus={authStatus}
+      onSignIn={onSignIn}
+      onOpenSettings={onOpenSettings}
       onDone={async ({ mode, recordingConsent, destination }) => {
         lockOnboardingAudio()
         haltAllOnboardingAudio()

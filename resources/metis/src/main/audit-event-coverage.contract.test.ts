@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -60,29 +60,93 @@ const KNOWN_EXCEPTIONS = new Set<string>([
   // No transcript-import feature exists in src/main at all (grepped for any import-adjacent transcript
   // code) — this event predates or outlived a feature that is no longer in the tree.
   // index.ts's own comments say meeting-detect was removed from the app; this event is its last trace.
-  'meeting.detect.degraded'
+  'meeting.detect.degraded',
+  // Home window removed by history-merge 4f12dccda. Grep of this tree: the only 'home.window'
+  // hit is the union above. The window module is gone, and history-merge keeps it gone.
+  // The old call site (owner-session wiring) went with the window. No dynamic call remains.
+  'home.window',
+  // Plane and ClickUp OAuth modules were removed. The names stay so old audit lines still parse.
+  'clickup.oauth.state_mismatch',
+  'clickup.oauth.denied',
+  'clickup.oauth.failed',
+  'plane.oauth.state_mismatch',
+  'plane.oauth.denied',
+  'plane.oauth.failed'
 ])
 
-/** Tracked, non-test TypeScript source under src/main — the surface this scan checks for call sites. */
+function isMainSource(file: string): boolean {
+  return file.endsWith('.ts') && !file.endsWith('.test.ts')
+}
+
+/**
+ * Tracked files when this directory is the git checkout, so untracked scratch cannot hide or invent a
+ * call site. A factory export lives under a gitignored path, so ls-files is empty there. An empty list
+ * would report every event as unfired, so that case walks src/main on disk with the same filter.
+ * The assertions do not change.
+ */
+function trackedMainSources(): string[] {
+  try {
+    const git = execSync('git ls-files -- src/main', {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    return git.split('\n').filter(isMainSource)
+  } catch {
+    return []
+  }
+}
+
+function walkedMainSources(): string[] {
+  const out: string[] = []
+  const walk = (dir: string, rel: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue
+      const childRel = `${rel}/${entry.name}`
+      if (entry.isDirectory()) {
+        walk(join(dir, entry.name), childRel)
+        continue
+      }
+      if (isMainSource(childRel)) out.push(childRel)
+    }
+  }
+  walk(join(root, 'src', 'main'), 'src/main')
+  return out
+}
+
+/** Tracked sources, or the on-disk tree when git cannot see this export. */
 function mainSourceFiles(): string[] {
-  const git = execSync('git ls-files -- src/main', { cwd: root, encoding: 'utf8' })
-  return git.split('\n').filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+  const tracked = trackedMainSources()
+  return tracked.length > 0 ? tracked : walkedMainSources()
 }
 
 const combinedSource = mainSourceFiles()
   .map((f) => readFileSync(join(root, f), 'utf8'))
   .join('\n')
 
+const FIRED_EVENTS = new Set<string>()
+for (const match of combinedSource.matchAll(/[Aa]udit[A-Za-z]*\??\.?\(\s*['"]([a-zA-Z0-9._-]+)['"]/g)) {
+  FIRED_EVENTS.add(match[1])
+}
+
 /** True when `event` is passed as a literal first argument to some `*audit*(` callee, any casing. */
 function hasCallSite(event: string): boolean {
-  const escaped = event.replace(/\./g, '\\.')
-  const pattern = new RegExp(`[A-Za-z]*[Aa]udit[A-Za-z]*\\??\\.?\\(\\s*['"]${escaped}['"]`)
-  return pattern.test(combinedSource)
+  return FIRED_EVENTS.has(event)
 }
 
 describe('AuditEvent coverage — every declared event has a real call site', () => {
   it('parsed at least the events this test was written against (regression guard on the parser itself)', () => {
     expect(DECLARED_EVENTS.length).toBeGreaterThanOrEqual(73)
+  })
+
+  it('reads main source even when git ls-files is empty (factory export)', () => {
+    expect(mainSourceFiles().length).toBeGreaterThan(50)
+  })
+
+  it('home.window stays declared and unfired after the Home window was removed', () => {
+    expect(DECLARED_EVENTS).toContain('home.window')
+    expect(KNOWN_EXCEPTIONS.has('home.window')).toBe(true)
+    expect(hasCallSite('home.window')).toBe(false)
   })
 
   // qa-capture-source.test.ts proves the event fires with { active: true } once the app is ready.

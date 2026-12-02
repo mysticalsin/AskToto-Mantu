@@ -22,6 +22,8 @@ import {
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const demo = readFileSync(join(__dirname, '../components/OnboardingDemoScene.tsx'), 'utf8')
+const footer = readModuleSource(__dirname, '../components/OnboardingDemoFooter').text
+const footerLib = readModuleSource(__dirname, './onboarding-demo-footer').text
 const engine = readFileSync(join(__dirname, './onboarding-starfield-engine.ts'), 'utf8')
 const css = readAppCss()
 
@@ -89,20 +91,20 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
     expect(problem).toMatch(/scene-enter/)
     expect(problem.search(/>\s*Continue\s*</)).toBeGreaterThan(problem.lastIndexOf('scene-enter'))
 
-    const nextBlock = demo.slice(
-      demo.indexOf('>Next<') > 0 ? demo.indexOf('>Next<') - 400 : demo.search(/>\s*Next\s*</) - 400
-    )
+    const footerAt = demo.indexOf('<OnboardingDemoFooter')
     expect(demo).toMatch(/scene-enter/)
-    expect(demo.search(/>\s*Next\s*</)).toBeGreaterThan(demo.lastIndexOf('scene-enter', demo.search(/>\s*Next\s*</)))
-    expect(demo).toMatch(/>\s*Set me up\s*</)
+    expect(footerAt).toBeGreaterThan(demo.lastIndexOf('scene-enter'))
+    expect(footer).not.toMatch(/scene-enter/)
+    expect(footerLib).toContain("'Replay the step'")
+    expect(footerLib).toContain("'Next'")
+    expect(demo).not.toMatch(/>\s*Set me up\s*</)
     expect(demo).toMatch(/demoNextLeavesTour\(beat\)/)
-    expect(nextBlock).not.toMatch(/\{hasNext && \(/)
+    expect(demo).not.toMatch(/\{hasNext && \(/)
   })
 
-  it('portal video keep-alive on hero|problem|reveal; starfield purple/black after Next', () => {
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
+  it('hero video is hero-only; KineticGrid and the starfield bed stay after Next', () => {
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
     expect(engine).toMatch(/canvas\.style\.opacity = '0'/)
     expect(engine).toMatch(/setClearColor\(0x05010a/)
     expect(css).toMatch(/\.onboard-starfield canvas \{[\s\S]*?opacity:\s*0/)
@@ -111,17 +113,16 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
   })
 })
 
-describe('G56 interview and skip quality bar', () => {
+describe('G56 interview quality bar', () => {
   const sources = [
     '../components/OnboardingInterviewScene',
-    '../components/OnboardingSkip',
     '../../../shared/onboarding-interview'
   ]
   const texts = sources.map((specifier) => readModuleSource(__dirname, specifier).text)
 
-  it('collapses interview and skip motion under prefers-reduced-motion', () => {
+  it('collapses interview motion under prefers-reduced-motion', () => {
     expect(css).toMatch(
-      /@media \(prefers-reduced-motion: reduce\) \{\s*\.onboard-interview \*,\s*\.onboard-skip-backdrop,\s*\.onboard-skip-sheet \{\s*animation: none;\s*transition: none;/
+      /@media \(prefers-reduced-motion: reduce\) \{\s*\.onboard-interview \* \{\s*animation: none;\s*transition: none;/
     )
   })
 
@@ -134,5 +135,13 @@ describe('G56 interview and skip quality bar', () => {
 
   it('has no em dash in the new copy', () => {
     for (const text of texts) expect(text).not.toContain('—')
+  })
+
+  it('creates the default assistants without a team slide', () => {
+    const scene = texts[0]
+    expect(scene).toContain('createDefaultAssistants')
+    expect(scene).toContain('startedRef.current = false')
+    expect(scene).not.toContain('Not now')
+    expect(scene).not.toMatch(/Here[’']s your team/)
   })
 })

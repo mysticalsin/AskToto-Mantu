@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { RecoveredDraftCountGate, recoveredDraftOwnerKey } from './recovered-draft-count'
+import { RecoveredDraftCountGate, recoveredDraftOwnerKey, rendererOwnerKey } from './recovered-draft-count'
 
 describe('renderer recovered draft count gate', () => {
   it('derives a distinct owner for each sign-in state and profile', () => {
@@ -50,5 +50,13 @@ describe('renderer recovered draft count gate', () => {
     gate.accept({ count: 1, revision: 6 })
     expect(gate.bindOwner(recoveredDraftOwnerKey(false, 'Home'))).toBe(true)
     expect(gate.accept({ count: 2, revision: 1 })).toBe(true)
+  })
+
+  it('keeps two accounts on one profile distinct, and waits until auth and settings have both loaded', () => {
+    const work = { profile: { name: 'Work' } }
+    expect(recoveredDraftOwnerKey(true, 'Work', 'acct-a')).not.toBe(recoveredDraftOwnerKey(true, 'Work', 'acct-b'))
+    expect(rendererOwnerKey(null, work)).toBeNull()
+    expect(rendererOwnerKey({ signedIn: true, email: 'acct-a' }, null)).toBeNull()
+    expect(rendererOwnerKey({ signedIn: true, email: 'acct-a' }, work)).toBe('signed-in:Work:acct-a')
   })
 })

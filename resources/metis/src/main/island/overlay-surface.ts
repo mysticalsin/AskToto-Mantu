@@ -1,10 +1,11 @@
-import { OVERLAY_REST_BACKGROUND } from '@shared/settings-bounds'
+import { OVERLAY_REST_BACKGROUND, settingsOpenedHeight, settingsSurfaceMinSize } from '@shared/settings-bounds'
 import { clampHeight, type Rect } from './geometry'
 
 /** The native calls the overlay surface makes; an Electron BrowserWindow satisfies it. */
 export interface OverlaySurfaceWindow {
   getBounds(): Rect
   setBounds(bounds: Rect, animate?: boolean): void
+  setMinimumSize(width: number, height: number): void
   isVisible(): boolean
   showInactive(): void
   getOpacity(): number
@@ -77,12 +78,34 @@ export function revealOverlaySurface(w: OverlaySurfaceWindow, next: Rect, applyC
  *  height. Opening Settings and every later content resize use it, so the two agree: on a display shorter
  *  than 800 px (a 1024×768 Windows screen) Settings opened at 800 and the renderer's first resize then cut it
  *  to the work-area height at opacity 1. */
-export function fitSettingsSurface(open: Rect, workAreaHeight: number, minHeight: number, contentHeight = open.height): Rect {
-  return { ...open, height: clampHeight(contentHeight, workAreaHeight, minHeight) }
+export function fitSettingsSurface(
+  open: Rect,
+  workAreaHeight: number,
+  minHeight: number,
+  contentHeight = open.height
+): Rect {
+  const fitted = clampHeight(contentHeight, workAreaHeight, minHeight)
+  if (!Number.isFinite(fitted) || !Number.isFinite(workAreaHeight) || workAreaHeight <= 0) {
+    return { ...open, height: fitted }
+  }
+  // clampHeight's 44px floor can exceed a tiny work area. The window must still fit.
+  return { ...open, height: Math.min(fitted, workAreaHeight) }
 }
 
 /** Settings resizes before its chrome (opacity 1): applied first, the old bar or park bounds showed for a frame. */
-export function openOverlaySettingsSurface(w: OverlaySurfaceWindow, rect: Rect, applyChrome: () => void): void {
-  w.setBounds(rect, false)
+export function openOverlaySettingsSurface(
+  w: OverlaySurfaceWindow,
+  rect: Rect,
+  applyChrome: () => void,
+  workAreaHeight = rect.height
+): void {
+  const min = settingsSurfaceMinSize(rect.height, workAreaHeight)
+  try {
+    w.setMinimumSize(min.width, min.height)
+  } catch {
+    /* headless */
+  }
+  const height = settingsOpenedHeight(rect.height, min.height, workAreaHeight)
+  w.setBounds(height === rect.height ? rect : { ...rect, height }, false)
   applyChrome()
 }

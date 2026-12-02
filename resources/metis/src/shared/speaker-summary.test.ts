@@ -22,7 +22,9 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('does not invent an identified headcount for unnamed mixed imports', () => {
-    expect(reviewSpeakerLabel([line('unknown'), line('unknown'), line('unknown', '   ')])).toBe('Speakers not yet identified')
+    expect(reviewSpeakerLabel([line('unknown'), line('unknown'), line('unknown', '   ')])).toBe(
+      'Speakers not yet identified'
+    )
   })
 
   it('keeps an unnamed You separate from identified remote speakers', () => {
@@ -47,13 +49,44 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('does not add an unknown mixed channel to identified mic and remote names', () => {
-    expect(reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Alice'), line('unknown')])).toBe('At least 2 speakers')
+    expect(reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Alice'), line('unknown')])).toBe(
+      'At least 2 speakers'
+    )
   })
 
   it('keeps mixed named-import and unnamed-channel evidence conservative', () => {
     expect(reviewSpeakerLabel([line('unknown', 'Alice'), line('them')])).toBe('At least 1 speaker')
     expect(reviewSpeakerLabel([line('unknown', 'Alice'), line('you')])).toBe('At least 1 speaker')
     expect(reviewSpeakerLabel([line('unknown', 'Alice'), line('you'), line('them')])).toBe('At least 2 speakers')
+  })
+
+  it('says separation is unavailable instead of counting that notice as a person', () => {
+    expect(
+      reviewSpeakerLabel([
+        line('you', 'Tony'),
+        line('them', 'Speaker separation unavailable'),
+        line('them', 'Speaker separation unavailable')
+      ])
+    ).toBe('Speaker separation unavailable')
+    expect(
+      reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Speaker separation is warming up')])
+    ).toBe('Speaker separation is warming up')
+    expect(
+      reviewSpeakerLabel([
+        line('them', 'Speaker separation is warming up'),
+        line('them', 'Speaker separation unavailable')
+      ])
+    ).toBe('Speaker separation unavailable')
+    expect(reviewSpeakerLabel([line('you'), line('them', 'Speaker separation unavailable')])).toBe(
+      'Speaker separation unavailable'
+    )
+    expect(
+      reviewSpeakerLabel([
+        line('you', 'Tony'),
+        line('them', 'Speaker 2'),
+        line('them', 'Speaker separation unavailable')
+      ])
+    ).toBe('At least 2 speakers')
   })
 
   it('reports one speaker for only the established mic channel', () => {

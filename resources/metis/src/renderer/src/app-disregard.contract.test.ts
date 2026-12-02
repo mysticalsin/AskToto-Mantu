@@ -47,7 +47,9 @@ describe("MQA-030 — a keyless profile's auto-saved transcript is reachable by 
     // canSummarize covers providerReady OR local summary/fallback readiness — keyless still hits this
     // branch when none of those are true.
     const keylessBranch = blockBetween('if (!canSummarize) {', 'setRecapSkipped(false)')
-    expect(keylessBranch).toMatch(/saveLiveMeetingNowRef\.current\?\.\(listen\.lines, meetingStartRef\.current, ''\)/)
+    expect(keylessBranch).toMatch(
+      /saveLiveMeetingNowRef\.current\?\.\(listen\.getLines\(\), meetingStartRef\.current, ''\)/
+    )
     // The old bug: saveMeetingNow(Ref) here reports nothing back to the live session, so Disregard
     // has no path to delete.
     expect(code(keylessBranch)).not.toMatch(/saveMeetingNowRef\.current/)
@@ -76,7 +78,7 @@ describe("MQA-030 — a keyless profile's auto-saved transcript is reachable by 
   })
 
   it('discardMeeting confirms deletion of the exact saved file before retiring its draft', () => {
-    const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const clearAnswer = useCallback(')
+    const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const toggleTranscript = useCallback(')
     expect(discardBlock).toMatch(/savingPromiseRef\.current \? await savingPromiseRef\.current : null/)
     expect(discardBlock).toMatch(/const path = inFlightPath \?\? savedPath/)
     expect(discardBlock).toMatch(
@@ -85,5 +87,39 @@ describe("MQA-030 — a keyless profile's auto-saved transcript is reachable by 
     expect(discardBlock).toMatch(/const discarded = await window\.toto\.discardDraftTranscript\(started\)/)
     // The executable outcome, retry receipts and owner-change behavior are covered by
     // app-recap-lifecycle.test.ts against this callback body.
+  })
+})
+
+describe('INV-28 Stop and the other transcript saves write the durable document', () => {
+  it('INV-28 save sites pass listen.getLines(), not the capped listen.lines array', () => {
+    const recap = blockBetween('const maybeFireRecap = useCallback(() => {', 'const preferLocalSummary =')
+    const saves = recap.match(/saveLiveMeetingNowRef\.current\?\.\(listen\.[^,]*,/g) ?? []
+    expect(saves).toHaveLength(3)
+    expect(saves.every((call) => call.includes('listen.getLines(),'))).toBe(true)
+    expect(saves.some((call) => call.includes('listen.lines'))).toBe(false)
+
+    const manual = blockBetween('const manualSave = useCallback(async (): Promise<void> => {', 'const answerStreaming')
+    expect(manual).toContain('const lines = [...listen.getLines()]')
+    expect(manual).not.toContain('[...listen.lines]')
+
+    const autosave = blockBetween('const autosaveLinesRef = useRef(', 'return startDraftAutosave(')
+    expect(autosave).toContain('useRef(listen.getLines())')
+    expect(autosave).toContain('autosaveLinesRef.current = listen.getLines()')
+    expect(autosave).not.toContain('listen.lines')
+
+    const exitSave = blockBetween(
+      'const persistLiveMeetingOnExit = useCallback(',
+      'const persistAndRetireLiveMeeting = useCallback('
+    )
+    expect(exitSave).toContain('retiring ? retiring.readLines() : [...listen.getLines()]')
+    expect(exitSave).not.toContain('[...listen.lines]')
+
+    // The review-effect create is the same write when Stop has not claimed the meeting yet.
+    const reviewCreate = blockBetween(
+      'A definitive failure releases the claim so this save can run.',
+      'const doSave = async ()'
+    )
+    expect(reviewCreate).toContain('const lines = [...listen.getLines()]')
+    expect(reviewCreate).not.toContain('[...listen.lines]')
   })
 })
