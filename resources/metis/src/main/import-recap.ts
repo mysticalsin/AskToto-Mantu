@@ -270,14 +270,21 @@ export async function runTranscriptCompletion(
         : preManagedModel
     try {
       const completed = await new Promise<string>((resolveText, rejectText) => {
+        const MAX_COMPLETION_CHARS = 262_144
         let text = ''
+        let settled = false
         let handle: StreamHandle | null = null
+        const finish = (fn: () => void): void => {
+          if (settled) return
+          settled = true
+          request.signal?.removeEventListener('abort', onAbort)
+          fn()
+        }
         const onAbort = (): void => {
           handle?.abort()
-          rejectText(new Error(`${label} was cancelled.`))
+          finish(() => rejectText(new Error(`${label} was cancelled.`)))
         }
         request.signal?.addEventListener('abort', onAbort, { once: true })
-        const settle = (): void => request.signal?.removeEventListener('abort', onAbort)
         handle =
           deps.createStream({
             providerId: provider,
@@ -304,42 +311,49 @@ export async function runTranscriptCompletion(
             req,
             handlers: {
               onDelta: (delta) => {
+                if (settled) return
                 text += delta
+                if (text.length > MAX_COMPLETION_CHARS) {
+                  handle?.abort()
+                  finish(() => rejectText(new Error(`${label} provider exceeded maximum response size.`)))
+                }
               },
               onDone: (_usage, completion) => {
-                settle()
-                const localProblem = local ? request.validateLocal?.(text, completion) : null
-                if (localProblem) {
-                  rejectText(new Error(localProblem))
-                  return
-                }
-                if (completion?.status === 'incomplete') {
-                  rejectText(
-                    new Error(
-                      `${label} provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
+                finish(() => {
+                  const localProblem = local ? request.validateLocal?.(text, completion) : null
+                  if (localProblem) {
+                    rejectText(new Error(localProblem))
+                    return
+                  }
+                  if (completion?.status === 'incomplete') {
+                    rejectText(
+                      new Error(
+                        `${label} provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
+                      )
                     )
-                  )
-                  return
-                }
-                resolveText(text)
+                    return
+                  }
+                  resolveText(text)
+                })
               },
               onError: (error) => {
-                settle()
-                if (!local) {
-                  const ex = classifyExhaustion(error)
-                  if (ex?.kind === 'rate-limit') {
-                    recordRateLimited(provider, ex.retryAfterMs)
-                  } else if (ex) {
-                    recordExhausted(provider, ex.kind, {
-                      resetAt: ex.resetAt,
-                      retryAfterMs: ex.retryAfterMs,
-                      message: error
-                    })
-                  } else if (isAuthFailure(error)) {
-                    recordAuthFailure(provider, error)
+                finish(() => {
+                  if (!local) {
+                    const ex = classifyExhaustion(error)
+                    if (ex?.kind === 'rate-limit') {
+                      recordRateLimited(provider, ex.retryAfterMs)
+                    } else if (ex) {
+                      recordExhausted(provider, ex.kind, {
+                        resetAt: ex.resetAt,
+                        retryAfterMs: ex.retryAfterMs,
+                        message: error
+                      })
+                    } else if (isAuthFailure(error)) {
+                      recordAuthFailure(provider, error)
+                    }
                   }
-                }
-                rejectText(new Error(`${label} provider failed before completion (${error}). Please retry.`))
+                  rejectText(new Error(`${label} provider failed before completion (${error}). Please retry.`))
+                })
               }
             }
           }) ?? null

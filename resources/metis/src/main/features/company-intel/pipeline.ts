@@ -217,39 +217,57 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     })
   }
 
+  let forgetGen = 0
+  const activeBatchControllers = new Set<AbortController>()
+
   async function build(
     company: CompanyRef,
     active: IntelAdapter[]
   ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
-    // Soft-settle optimization: when timeoutMs is at production scale (>= 3s) and at least one Tier-A adapter
-    // (job boards, newsroom, SEC) has already returned real items, allow stragglers (e.g. slow GDELT) up to
-    // 2,200 ms total before aborting them so pre-call intel lands 2-3x faster without dropping Tier-A quality.
-    const batchAc = new AbortController()
+    // Soft-settle optimization: when timeoutMs is at production scale (>= 3s), Tier-A adapters
+    // (job boards, newsroom, SEC) NEVER abort each other. Once all Tier-A adapters finish with at least
+    // one real item, abort only slow Tier-B stragglers (e.g. GDELT) after the 2,200 ms soft window.
+    const forgetAc = new AbortController()
+    const tierBAc = new AbortController()
+    activeBatchControllers.add(forgetAc)
+    activeBatchControllers.add(tierBAc)
+    const onForget = (): void => tierBAc.abort()
+    forgetAc.signal.addEventListener('abort', onForget, { once: true })
     const softBudgetMs = timeoutMs >= 3_000 ? 2_200 : null
+    const tierACount = active.filter((a) => a.def.tier === 'A').length
+    let tierADone = 0
     let tierAReady = false
     let softElapsed = false
     let softTimer: ReturnType<typeof setTimeout> | undefined
-    if (softBudgetMs !== null) {
+    const maybeAbortTierB = (): void => {
+      if (softElapsed && tierAReady && tierADone >= tierACount) tierBAc.abort()
+    }
+    if (softBudgetMs !== null && tierACount > 0) {
       softTimer = setTimeout(() => {
         softElapsed = true
-        if (tierAReady) batchAc.abort()
+        maybeAbortTierB()
       }, softBudgetMs)
     }
     let runs: Array<{ a: IntelAdapter; items: IntelItem[]; failed: boolean; timedOut: boolean }>
     try {
       runs = await Promise.all(
         active.map(async (a) => {
-          const res = await runAdapter(a, company, batchAc.signal)
-          if (a.def.tier === 'A' && res.items.length > 0) {
-            tierAReady = true
-            if (softElapsed) batchAc.abort()
+          const signal = a.def.tier === 'A' ? forgetAc.signal : tierBAc.signal
+          const res = await runAdapter(a, company, signal)
+          if (a.def.tier === 'A') {
+            tierADone += 1
+            if (res.items.length > 0) tierAReady = true
+            maybeAbortTierB()
           }
           return { a, ...res }
         })
       )
     } finally {
       if (softTimer) clearTimeout(softTimer)
-      batchAc.abort()
+      forgetAc.signal.removeEventListener('abort', onForget)
+      activeBatchControllers.delete(forgetAc)
+      activeBatchControllers.delete(tierBAc)
+      tierBAc.abort()
     }
     const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
     const timedOut = runs.some((r) => r.timedOut)
@@ -316,10 +334,13 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
         return hit.brief
       const running = inFlight.get(`${key}|${sources}`)
       if (running) return running
+      const gen = forgetGen
       const job = build(company, active)
         .then(({ brief, failed, timedOut }) => {
-          if (cache.size >= 50) cache.clear()
-          cache.set(key, { at: deps.now(), sources, brief, failed, timedOut })
+          if (gen === forgetGen) {
+            if (cache.size >= 50) cache.clear()
+            cache.set(key, { at: deps.now(), sources, brief, failed, timedOut })
+          }
           return brief
         })
         .catch(() => null)
@@ -346,7 +367,10 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     },
 
     forget(): void {
+      forgetGen += 1
       cache.clear()
+      for (const ac of activeBatchControllers) ac.abort()
+      activeBatchControllers.clear()
     }
   }
 }

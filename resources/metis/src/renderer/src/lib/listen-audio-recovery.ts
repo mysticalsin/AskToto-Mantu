@@ -97,6 +97,52 @@ export function meetingMicTrackConstraints(windows: boolean): MediaTrackConstrai
   }
 }
 
+const TRANSIENT_MEETING_STARTUP_MSG = 'Meeting microphone admission ended during capture startup.'
+const STARTUP_DEVICE_SETTLE_MS = 120
+
+function isTransientMeetingStartupError(error: unknown): boolean {
+  return error instanceof Error && error.message === TRANSIENT_MEETING_STARTUP_MSG
+}
+
+function isMicPermissionError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const name = 'name' in error && typeof error.name === 'string' ? error.name : ''
+  return name === 'NotAllowedError' || name === 'PermissionDeniedError'
+}
+
+async function waitSettle(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function acquireMeetingMicWithStartupRetry(
+  constraints: MediaStreamConstraints,
+  meetingStartedAt: number,
+  signal?: AbortSignal
+): Promise<Awaited<ReturnType<typeof acquireMeetingMic>>> {
+  try {
+    return await acquireMeetingMic(constraints, meetingStartedAt, signal)
+  } catch (err) {
+    // Accepting the OS microphone prompt or switching AirPods/Bluetooth from A2DP to HFP fires
+    // `devicechange` mid-getUserMedia, causing acquireMeetingMic to release the startup grant.
+    // Wait briefly for the device graph to settle and retry once before declaring mic unavailable.
+    if (signal?.aborted || !isTransientMeetingStartupError(err)) throw err
+    await waitSettle(STARTUP_DEVICE_SETTLE_MS, signal)
+    if (signal?.aborted) throw err
+    return await acquireMeetingMic(constraints, meetingStartedAt, signal)
+  }
+}
+
 export async function acquireMic(
   deviceId: string,
   meetingStartedAt?: number,
@@ -106,18 +152,44 @@ export async function acquireMic(
   const base = meetingMicTrackConstraints(isWindows)
   let admitted: Awaited<ReturnType<typeof acquireMeetingMic>>
   let usedFallback = false
-  if (!deviceId) {
-    admitted = await acquireMeetingMic({ audio: base }, meetingStartedAt, signal)
-  } else {
+  let lastErr: unknown = null
+  if (deviceId) {
     try {
-      admitted = await acquireMeetingMic(
+      admitted = await acquireMeetingMicWithStartupRetry(
         { audio: { ...base, deviceId: { exact: deviceId } } },
         meetingStartedAt,
         signal
       )
-    } catch {
-      admitted = await acquireMeetingMic({ audio: base }, meetingStartedAt, signal)
-      usedFallback = true
+    } catch (err) {
+      if (signal?.aborted) throw err
+      lastErr = err
+      try {
+        admitted = await acquireMeetingMicWithStartupRetry({ audio: base }, meetingStartedAt, signal)
+        usedFallback = true
+      } catch (fallbackErr) {
+        if (signal?.aborted) throw fallbackErr
+        lastErr = fallbackErr
+        // Final contingency: relaxed `{ audio: true }` for USB/Bluetooth/aggregate mics that reject
+        // channelCount/AEC/NS constraints, plus a single macOS OS-permission ask if NotAllowedError.
+        if (isMicPermissionError(lastErr) && typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+          await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
+          if (signal?.aborted) throw lastErr
+        }
+        admitted = await acquireMeetingMicWithStartupRetry({ audio: true }, meetingStartedAt, signal)
+        usedFallback = true
+      }
+    }
+  } else {
+    try {
+      admitted = await acquireMeetingMicWithStartupRetry({ audio: base }, meetingStartedAt, signal)
+    } catch (err) {
+      if (signal?.aborted) throw err
+      lastErr = err
+      if (isMicPermissionError(lastErr) && typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+        await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
+        if (signal?.aborted) throw lastErr
+      }
+      admitted = await acquireMeetingMicWithStartupRetry({ audio: true }, meetingStartedAt, signal)
     }
   }
   const { stream } = admitted
@@ -504,7 +576,10 @@ export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): 
         host().stopStream(stream)
         return
       }
-      if (!(await host().openChannel('them', stream, epoch)) || !admitted()) return
+      if (!(await host().openChannel('them', stream, epoch)) || !admitted()) {
+        host().stopStream(stream)
+        return
+      }
       retryAttempts = 0
       retryNextAt = 0
       host().systemRecoverySucceeded()

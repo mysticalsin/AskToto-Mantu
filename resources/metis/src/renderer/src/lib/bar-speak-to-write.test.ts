@@ -418,4 +418,146 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     expect(controller.getState()).toBe('idle')
     expect(states).not.toContain('listening')
   })
+
+  it('acquires an interactive mic admission lease, releases it on stop, and tears down cleanly on revoke', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const release = vi.fn(async () => undefined)
+    let revokeCb: (() => void) | null = null
+    const acquireMic = vi.fn(async () => ({
+      stream: env.stream,
+      admission: {
+        revoked: false,
+        release,
+        onRevoke: (cb: () => void) => {
+          revokeCb = cb
+          return () => {
+            revokeCb = null
+          }
+        }
+      }
+    }))
+    const controller = createBarSpeakToWriteController({
+      acquireMic,
+      createAudioContext: () => env.ctx,
+      parakeetFeed: vi.fn(async () => 'lease verified'),
+      onStateChange: () => undefined,
+      onTranscript: vi.fn()
+    })
+
+    await controller.start()
+    expect(acquireMic).toHaveBeenCalledTimes(1)
+    expect(controller.getState()).toBe('listening')
+    env.pushChunk(new Float32Array(1600).fill(0.2))
+    await controller.stop()
+    expect(release).toHaveBeenCalledTimes(1)
+
+    // Start again and simulate OS/main revocation -> must release & return to idle.
+    await controller.start()
+    expect(controller.getState()).toBe('listening')
+    revokeCb?.()
+    expect(controller.getState()).toBe('idle')
+    expect(release).toHaveBeenCalledTimes(2)
+  })
+
+  it('self-heals when initial mic acquisition fails by requesting OS microphone permission once and retrying', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const release = vi.fn(async () => undefined)
+    let calls = 0
+    const acquireMic = vi.fn(async () => {
+      calls += 1
+      if (calls <= 2) throw new Error('NotAllowedError')
+      return { stream: env.stream, admission: { revoked: false, release, onRevoke: () => () => {} } }
+    })
+    const requestMicPermission = vi.fn(async () => ({ microphone: 'granted' }))
+    const controller = createBarSpeakToWriteController({
+      acquireMic,
+      requestMicPermission,
+      createAudioContext: () => env.ctx,
+      onStateChange: () => undefined,
+      onTranscript: vi.fn()
+    })
+
+    await controller.start()
+    expect(requestMicPermission).toHaveBeenCalledTimes(1)
+    expect(acquireMic).toHaveBeenCalledTimes(3)
+    expect(controller.getState()).toBe('listening')
+    controller.dispose()
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers cleanly when lease is revoked during AudioContext resume and does not wedge starting state', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const release = vi.fn(async () => undefined)
+    let firstAttempt = true
+    const admissionObj = { revoked: false, release, onRevoke: () => () => {} }
+    const acquireMic = vi.fn(async () => {
+      if (firstAttempt) {
+        firstAttempt = false
+        return { stream: env.stream, admission: admissionObj }
+      }
+      return { stream: env.stream, admission: { revoked: false, release, onRevoke: () => () => {} } }
+    })
+    const ctxWithRevokeDuringResume = {
+      ...env.ctx,
+      state: 'suspended' as const,
+      resume: vi.fn(async () => {
+        admissionObj.revoked = true
+      })
+    }
+    const controller = createBarSpeakToWriteController({
+      acquireMic,
+      createAudioContext: () => ctxWithRevokeDuringResume,
+      onStateChange: () => undefined,
+      onTranscript: vi.fn()
+    })
+
+    // First start sees revocation during resume -> must close ctx, clear starting, NOT wedge button.
+    await controller.start()
+    expect(controller.getState()).toBe('idle')
+    expect(env.ctx.close).toHaveBeenCalledTimes(1)
+
+    // Second start must proceed cleanly instead of hitting wedged `starting = true`.
+    ctxWithRevokeDuringResume.resume.mockImplementationOnce(async () => undefined)
+    await controller.start()
+    expect(controller.getState()).toBe('listening')
+    controller.dispose()
+  })
+
+  it('surfaces clear non-permission message on meeting_reserved/busy and closes AudioContext on setup throw', async () => {
+    const errors: Array<string | null> = []
+    const requestMicPermission = vi.fn(async () => ({ microphone: 'granted' }))
+    const busyController = createBarSpeakToWriteController({
+      acquireMic: vi.fn(async () => {
+        throw new Error('Microphone admission denied: meeting_reserved')
+      }),
+      requestMicPermission,
+      onStateChange: (_s, err) => errors.push(err),
+      onTranscript: vi.fn()
+    })
+
+    await busyController.start()
+    expect(requestMicPermission).not.toHaveBeenCalled()
+    expect(errors.at(-1)).toBe('Microphone is in use by your live meeting.')
+    busyController.dispose()
+
+    const env = createFakeAudioEnv(16_000)
+    const failingCtx = {
+      ...env.ctx,
+      createScriptProcessor: vi.fn(() => {
+        throw new Error('audio graph failed')
+      })
+    }
+    const leakController = createBarSpeakToWriteController({
+      acquireMic: vi.fn(async () => ({
+        stream: env.stream,
+        admission: { revoked: false, release: vi.fn(async () => undefined), onRevoke: () => () => {} }
+      })),
+      createAudioContext: () => failingCtx,
+      onStateChange: () => undefined,
+      onTranscript: vi.fn()
+    })
+    await leakController.start()
+    expect(env.ctx.close).toHaveBeenCalledTimes(1)
+    leakController.dispose()
+  })
 })

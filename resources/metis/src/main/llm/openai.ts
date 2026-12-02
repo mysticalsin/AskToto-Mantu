@@ -24,7 +24,7 @@ function getOpenAIClient(apiKey: string, baseURL?: string): OpenAI {
     openaiClientCache.set(cacheKey, cached)
     return cached
   }
-  const client = new OpenAI({ apiKey, baseURL: baseURL || undefined })
+  const client = new OpenAI({ apiKey, baseURL: baseURL || undefined, maxRetries: 0 })
   if (openaiClientCache.size >= MAX_CACHED_CLIENTS) {
     const oldest = openaiClientCache.keys().next().value
     if (oldest !== undefined) openaiClientCache.delete(oldest)
@@ -198,7 +198,6 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         if (opts.promptCacheKey) params.prompt_cache_key = opts.promptCacheKey
         params.prompt_cache_options = { mode: 'explicit', ttl: '30m' }
       }
-      if (opts.promptCacheKey) params.prompt_cache_key = opts.promptCacheKey
       // Ask the provider to include token usage in the final stream chunk (else onDone reports blank).
       // Omitted on retry when the provider rejected it (isStreamOptionsRejection).
       if (includeUsage) params.stream_options = { include_usage: true }
