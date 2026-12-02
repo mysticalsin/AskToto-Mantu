@@ -625,10 +625,18 @@ describe('source specifics', () => {
       on: ['job-boards'],
       routes: [{ match: 'boards-api.greenhouse.io/v1/boards/acme/jobs', body: GH }]
     })
-    const brief = await t.pipeline.lookup(ACME)
+    const brief = await t.pipeline.lookup({ ...ACME, name: 'Acme Labs', domain: 'acme.com' })
     expect(brief?.bullets[0]).toMatchObject({ sourceId: 'job-boards', sourceName: 'Greenhouse' })
     expect(brief?.bullets[0]?.text).toContain('Hiring 3 open roles')
     expect(brief?.bullets.some((b) => b.text.includes('VP of AI Platform'))).toBe(true)
+
+    // Primary slug match stops immediately without fanning out to secondary slugs (3 requests vs 9).
+    const fast = make({
+      on: ['job-boards'],
+      routes: [{ match: 'boards-api.greenhouse.io/v1/boards/acmelabs/jobs', body: GH }]
+    })
+    await fast.pipeline.lookup({ ...ACME, name: 'Acme Labs', domain: 'acme.com' })
+    expect(fast.calls).toHaveLength(3)
   })
 
   it('prioritizes funding and investment news from reputable publishers ahead of routine headlines', async () => {

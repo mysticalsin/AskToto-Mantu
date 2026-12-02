@@ -168,7 +168,8 @@ const REQUEST_MS = 2_500
 async function probe(
   ctx: AdapterContext,
   url: string,
-  ms = REQUEST_MS
+  ms = REQUEST_MS,
+  maxBytes?: number
 ): Promise<{ status: number; text: string } | null> {
   const ac = new AbortController()
   const onAbort = (): void => ac.abort()
@@ -181,7 +182,10 @@ async function probe(
     }, ms)
   })
   try {
-    return await Promise.race([ctx.http(url, { signal: ac.signal }), late])
+    return await Promise.race([
+      ctx.http(url, { signal: ac.signal, ...(maxBytes !== undefined ? { maxBytes } : {}) }),
+      late
+    ])
   } finally {
     if (timer) clearTimeout(timer)
     ctx.signal.removeEventListener('abort', onAbort)
@@ -500,42 +504,55 @@ function summarizeJobs(
   return items
 }
 
+/** Enterprise Greenhouse/Lever/Ashby boards with 600+ roles can exceed 512 KB; keep a strict 1.5 MB ceiling. */
+const JOB_BOARD_MAX_BYTES = 1_500_000
+
 const jobBoards: IntelAdapter = {
   def: SOURCE('job-boards'),
   hosts: () => ['boards-api.greenhouse.io', 'api.lever.co', 'api.ashbyhq.com'],
   async run(company, ctx) {
     const slugs = boardSlugs(company)
     if (slugs.length === 0) return []
-    const probes = slugs.flatMap((slug) => [
-      {
-        board: 'Greenhouse',
-        boardUrl: `https://boards.greenhouse.io/${slug}`,
-        url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`,
-        parse: parseGreenhouseJobs
-      },
-      {
-        board: 'Lever',
-        boardUrl: `https://jobs.lever.co/${slug}`,
-        url: `https://api.lever.co/v0/postings/${slug}?mode=json`,
-        parse: parseLeverPostings
-      },
-      {
-        board: 'Ashby',
-        boardUrl: `https://jobs.ashbyhq.com/${slug}`,
-        url: `https://api.ashbyhq.com/posting-api/job-board/${slug}`,
-        parse: parseAshbyJobs
-      }
-    ])
-    const results = await Promise.all(
-      probes.map(async (p) => {
-        const res = await probe(ctx, p.url, REQUEST_MS)
-        if (!res || res.status !== 200) return null
-        const parsed = p.parse(parseJson(res.text))
-        if (parsed.total === 0 || parsed.jobs.length === 0) return null
-        return { board: p.board, boardUrl: p.boardUrl, ...parsed }
-      })
-    )
-    const best = results.filter((r): r is NonNullable<typeof r> => r !== null).sort((a, b) => b.total - a.total)[0]
+    const probeSlug = async (slug: string) => {
+      const boards = [
+        {
+          board: 'Greenhouse',
+          boardUrl: `https://boards.greenhouse.io/${slug}`,
+          url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs`,
+          parse: parseGreenhouseJobs
+        },
+        {
+          board: 'Lever',
+          boardUrl: `https://jobs.lever.co/${slug}`,
+          url: `https://api.lever.co/v0/postings/${slug}?mode=json`,
+          parse: parseLeverPostings
+        },
+        {
+          board: 'Ashby',
+          boardUrl: `https://jobs.ashbyhq.com/${slug}`,
+          url: `https://api.ashbyhq.com/posting-api/job-board/${slug}`,
+          parse: parseAshbyJobs
+        }
+      ]
+      const results = await Promise.all(
+        boards.map(async (p) => {
+          const res = await probe(ctx, p.url, REQUEST_MS, JOB_BOARD_MAX_BYTES)
+          if (!res || res.status !== 200) return null
+          const parsed = p.parse(parseJson(res.text))
+          if (parsed.total === 0 || parsed.jobs.length === 0) return null
+          return { board: p.board, boardUrl: p.boardUrl, ...parsed }
+        })
+      )
+      return results.filter((r): r is NonNullable<typeof r> => r !== null).sort((a, b) => b.total - a.total)[0] ?? null
+    }
+    // Probe the primary slug first (3 requests) and only try secondary slugs when none matched, cutting ~67% of calls.
+    const primary = await probeSlug(slugs[0] as string)
+    if (primary) return summarizeJobs(this.def, primary.board, primary.boardUrl, primary.total, primary.jobs, ctx.today)
+    if (slugs.length === 1) return []
+    const fallbackResults = await Promise.all(slugs.slice(1).map((slug) => probeSlug(slug)))
+    const best = fallbackResults
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+      .sort((a, b) => b.total - a.total)[0]
     if (!best) return []
     return summarizeJobs(this.def, best.board, best.boardUrl, best.total, best.jobs, ctx.today)
   }
