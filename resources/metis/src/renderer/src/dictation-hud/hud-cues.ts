@@ -7,8 +7,51 @@
  * microphone or the audio graph of the capture.
  */
 import type { HudViewState } from '@shared/dictation-hud'
+import voiceToTextAssetUrl from '../assets/voice-to-text.mp3?inline'
 
 export type HudCue = 'start' | 'stop' | 'error'
+
+const VOICE_HUD_GAIN = 0.55
+const decodedByCtx = new WeakMap<object, Promise<AudioBuffer | null>>()
+
+function decodeInlineAudio(url: string): ArrayBuffer | null {
+  const m = /^data:[^;,]+;base64,([A-Za-z0-9+/=]+)$/.exec(url)
+  if (!m || typeof atob !== 'function') return null
+  const bin = atob(m[1])
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return bytes.buffer
+}
+
+function playVoiceAsset(ctx: CueContext, cue: 'start' | 'stop'): boolean {
+  const full = ctx as Partial<AudioContext>
+  if (!voiceToTextAssetUrl || typeof full.decodeAudioData !== 'function' || typeof full.createBufferSource !== 'function') {
+    return false
+  }
+  let pending = decodedByCtx.get(ctx)
+  if (!pending) {
+    const bytes = decodeInlineAudio(voiceToTextAssetUrl)
+    if (!bytes) return false
+    pending = full.decodeAudioData(bytes.slice(0)).catch(() => null)
+    decodedByCtx.set(ctx, pending)
+  }
+  void pending.then((buffer) => {
+    if (!buffer) return
+    try {
+      const src = full.createBufferSource!()
+      src.buffer = buffer
+      // Slightly gentler pitch on stop so start vs stop remains easy to tell apart while keeping the murmur sound.
+      if (cue === 'stop') src.playbackRate.value = 0.92
+      const gain = ctx.createGain()
+      gain.gain.value = VOICE_HUD_GAIN
+      src.connect(gain).connect(ctx.destination)
+      src.start(ctx.currentTime)
+    } catch {
+      /* audio unavailable: stay silent */
+    }
+  })
+  return true
+}
 
 /** Gain of the loudest moment of any cue. */
 export const CUE_PEAK = 0.05
@@ -57,6 +100,7 @@ export type CueContext = Pick<AudioContext, 'currentTime' | 'state' | 'resume' |
 export function playCue(ctx: CueContext, cue: HudCue): void {
   try {
     if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
+    if ((cue === 'start' || cue === 'stop') && playVoiceAsset(ctx, cue)) return
     const t0 = ctx.currentTime
     for (const note of NOTES[cue]) {
       const osc = ctx.createOscillator()

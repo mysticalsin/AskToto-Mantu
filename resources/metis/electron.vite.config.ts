@@ -172,16 +172,23 @@ const fullConfig: UserConfig = {
         output: {
           banner: `/*! metis-package-profile:${PACKAGE_PROFILE} */`,
           manualChunks(id: string) {
-            if (!id.includes('node_modules')) return
+            // Never assign CSS files to JS vendor chunks (avoids dragging streamdown JS into index.html via styles.css).
+            if (!id.includes('node_modules') || /\.css(?:$|\?)/.test(id)) return
             if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
+            if (/[\\/]node_modules[\\/](@radix-ui|clsx|tailwind-merge|class-variance-authority)[\\/]/.test(id)) {
+              return 'vendor-ui'
+            }
             if (/[\\/]node_modules[\\/](lucide-react|simple-icons)[\\/]/.test(id)) return 'vendor-icons'
             if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return 'vendor-zod'
             if (/[\\/]node_modules[\\/](motion|framer-motion|motion-dom|motion-utils)[\\/]/.test(id)) {
               return 'vendor-motion'
             }
-            if (/[\\/]node_modules[\\/](three|thinking-orbs)[\\/]/.test(id)) return 'vendor-three'
+            // Keep Three.js (~400 KB, lazy-loaded only by starfield/jarvis-orb) strictly separate from tiny thinking-orbs
+            // (~15 KB, used on the Bar) so cold boot never parses Three.js.
+            if (/[\\/]node_modules[\\/]three[\\/]/.test(id)) return 'vendor-three'
+            if (/[\\/]node_modules[\\/]thinking-orbs[\\/]/.test(id)) return 'vendor-orbs'
             if (
-              /[\\/]node_modules[\\/](streamdown|remark-|rehype-|unified|micromark|mdast-|hast-)/.test(id)
+              /[\\/]node_modules[\\/](remark-|rehype-|unified|micromark|mdast-|hast-)/.test(id)
             ) {
               return 'vendor-markdown'
             }

@@ -9,15 +9,15 @@ import type { VoiceChordToken } from '@shared/voice/chord-tokens'
 import { canonicalChord } from '@shared/voice/chord-recorder'
 
 export const DICTATION_COPY = {
-  title: 'Speak to write (Dictation)',
+  title: 'Speak to Text (Dictation)',
   desc: 'Press the Mic button in the Métis bar or hold your shortcut in any app, speak, and Métis writes your words using your selected speech engine.',
-  toggleLabel: 'Use Speak to write (Dictation)',
+  toggleLabel: 'Use Speak to Text (Dictation)',
   toggleDesc:
     'Press the Mic button in the Métis bar or hold your shortcut anywhere, speak, and Métis writes for you using your selected speech engine.',
   preview: 'Off until you turn it on.',
   managed: "Your organization sets this. You can't change it here.",
   cloudOnly: 'Your organization requires cloud speech. Dictation uses on-device speech.',
-  chordLabel: 'Speak to write shortcut',
+  chordLabel: 'Speak to Text shortcut',
   chordHint: 'Hold the shortcut, speak, then let go.',
   clash: 'This is the same shortcut as Speech to text, so dictation is off. Choose a different one.',
   languageLabel: 'Language',

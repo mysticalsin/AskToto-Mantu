@@ -60,6 +60,8 @@ export interface WhisperDeviceTierState {
   progress: number
   ramGB: number
   cpuCores: number
+  platform?: string
+  arch?: string
   userRemoved: boolean
   error?: string
   /** Hardware-gated Mistral Voxtral Mini 3B Audio-LLM state (eligible on >= 16 GB RAM / >= 6 cores). */

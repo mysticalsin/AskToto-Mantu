@@ -7,27 +7,11 @@ import { InlineOrb } from '../../components/AgentStatus'
 import { ctl } from '../../ui/ctl'
 import { LazyInput } from '../../ui/LazyText'
 import { ManagedChip, managedChipCls } from '../../ui/ManagedChip'
+import { ProviderLogoOrb } from '../../ui/ProviderLogo'
 import { Section } from '../../ui/Section'
 import { apiKeyAreaCopy, apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
 import { CustomEndpointField } from './CustomEndpointField'
 import { pickReadyProvider } from './provider-readiness'
-
-const MARK: Partial<Record<ProviderId, string>> = {
-  anthropic: 'var(--color-provider-anthropic)',
-  openai: 'var(--color-provider-openai)',
-  nvidia: 'var(--color-provider-nvidia)',
-  deepseek: 'var(--color-provider-deepseek)',
-  minimax: 'var(--color-provider-minimax)',
-  kimi: 'var(--color-provider-kimi)',
-  openrouter: 'var(--color-provider-openrouter)',
-  groq: 'var(--color-provider-groq)',
-  mistral: 'var(--color-provider-mistral)',
-  grok: 'var(--color-provider-grok)',
-  dust: 'var(--color-provider-dust)',
-  gemini: 'var(--color-provider-gemini)',
-  cloudflare: 'var(--color-provider-cloudflare)',
-  custom: 'var(--color-provider-custom)'
-}
 
 type Phase =
   | { kind: 'idle' }
@@ -50,19 +34,7 @@ function activationPatch(provider: ProviderId, customBaseUrl: string): Partial<P
 }
 
 function ProviderMark({ id }: { id: ProviderId }): JSX.Element {
-  const letter = PROVIDERS[id].label.replace(/[^A-Za-z]/g, '').slice(0, 1) || '?'
-  return (
-    <span
-      aria-hidden="true"
-      className={
-        'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ' +
-        'text-[11px] font-semibold text-white'
-      }
-      style={{ background: MARK[id] ?? 'var(--cl-primary)' }}
-    >
-      {letter}
-    </span>
-  )
+  return <ProviderLogoOrb id={id} size={20} />
 }
 
 function shownTail(tail: string | undefined): string {

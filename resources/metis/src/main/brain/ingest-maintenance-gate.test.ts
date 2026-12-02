@@ -300,4 +300,16 @@ describe('M2-0033 maintenance gate for background ingest', () => {
     expect(createStreamMock.mock.calls.length - providerCallsBeforeRepair).toBe(0)
     expect(createStreamMock).not.toHaveBeenCalled()
   })
+
+  it('EX-2: a user Retry during the quiet period promotes an in-flight boot source-refresh rebuild to user work', async () => {
+    uptime = 0
+    startGate('clean')
+    writeMeeting('refresh-user.md')
+    await writeIndex(getSettings(), { ...readIndex(getSettings()), sourceRefreshRequested: true, replayPending: false })
+    await resumeBackfillIfPending()
+    expect(createStreamMock).not.toHaveBeenCalled()
+    await requestBackfillRun({ force: true, ...userTrigger })
+    await vi.waitFor(() => expect(createStreamMock).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    await releaseHeldWork()
+  })
 })

@@ -3,7 +3,7 @@
 // Runs in `prebuild`, before every packaging chain; electron-builder ships the output as extraResources `tray/`.
 // Usage: node scripts/make-tray-icons.mjs [outDir]   (default build/tray, git-ignored)
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync, inflateSync } from 'node:zlib'
@@ -144,8 +144,14 @@ function chunk(type, data) {
   return Buffer.concat([head, data, crc])
 }
 
-/** Writes tray.png and tray@2x.png into outDir and returns their paths. Skips re-encoding when icon hash matches. */
+/**
+ * Writes tray.png and tray@2x.png into outDir and returns their paths. Skips re-encoding when icon hash matches.
+ * @param {string} sourcePath
+ * @param {string} outDir
+ * @returns {string[]}
+ */
 export function makeTrayIcons(sourcePath, outDir) {
+  /** @type {Array<[string, number]>} */
   const files = [
     [join(outDir, 'tray.png'), TRAY_SIZE],
     [join(outDir, 'tray@2x.png'), TRAY_SIZE * 2]
@@ -171,7 +177,21 @@ export function makeTrayIcons(sourcePath, outDir) {
   return files.map(([file]) => file)
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+function isSameScriptPath(argvPath, moduleUrl) {
+  if (!argvPath) return false
+  const norm = (p) => {
+    let resolved = resolve(p)
+    try {
+      resolved = realpathSync(resolved)
+    } catch {
+      /* ignore */
+    }
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  return norm(argvPath) === norm(fileURLToPath(moduleUrl))
+}
+
+const isMain = isSameScriptPath(process.argv[1], import.meta.url)
 if (isMain) {
   const outDir = resolve(process.argv[2] ?? join(REPO_ROOT, 'build', 'tray'))
   for (const file of makeTrayIcons(join(REPO_ROOT, 'build', 'icon.png'), outDir)) console.log(`[make-tray-icons] wrote ${file}`)

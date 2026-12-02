@@ -310,7 +310,7 @@ export function AudioTab({
       )}
       <Section
         title="Speech engine"
-        desc="Choose the speech engine used for Speak to write and live meeting transcription."
+        desc="Choose the speech engine used for Speak to Text and live meeting transcription."
         icon={AudioLines}
       >
         {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (

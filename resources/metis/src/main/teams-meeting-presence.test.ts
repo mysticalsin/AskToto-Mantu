@@ -177,8 +177,8 @@ describe('teams-meeting-presence (join & crash-safe leave)', () => {
     writeFileSync(file, JSON.stringify(seeded), 'utf8')
 
     // Case 1: leave returns 500 -> file kept, new join skipped.
-    const failFetch = vi.fn(async () => jsonResp({}, 500))
-    const ctrl1 = createTeamsMeetingPresence(makeDeps({ fetch: failFetch as unknown as typeof fetch }))
+    const failFetch = vi.fn<typeof fetch>(async () => jsonResp({}, 500))
+    const ctrl1 = createTeamsMeetingPresence(makeDeps({ fetch: failFetch }))
     const blocked = await ctrl1.onStart(ENABLED_SETTINGS, async () => ({
       threadId: THREAD_B,
       joinWebUrl: JOIN_URL_B

@@ -402,7 +402,7 @@ export function Shortcuts({
         <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]" data-dictation-shortcut-row>
           <span className="flex min-w-[140px] items-center gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
             <Mic size={14} className="shrink-0" />
-            Speak to write (Dictation)
+            Speak to Text (Dictation)
           </span>
           <div className="flex flex-1 items-center gap-2">
             <ChordChips tokens={dictationChord} platform={isWindows ? 'win32' : 'darwin'} />

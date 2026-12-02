@@ -58,4 +58,12 @@ describe('company intel ipc', () => {
     const b = setup({ requireAuth: () => false })
     expect(await b.call(COMPANY_INTEL_IPC.sources)).toEqual({ sources: [] })
   })
+  it('allows Settings company test via testAllowed while keeping live brief and cues off when liveCoach is off', async () => {
+    const previewOnly = setup({ coachingAllowed: () => false, testAllowed: () => true })
+    expect(await previewOnly.call(COMPANY_INTEL_IPC.test, { company: 'Acme' })).toEqual({ kind: 'ready', brief: BRIEF })
+    expect(await previewOnly.call(COMPANY_INTEL_IPC.brief)).toEqual({ brief: null })
+    expect(await previewOnly.call(COMPANY_INTEL_IPC.cues, { meetingStartedAt: 1000, mentions: [] })).toEqual({ brief: null })
+    const orgOff = setup({ coachingAllowed: () => false, testAllowed: () => false })
+    expect(await orgOff.call(COMPANY_INTEL_IPC.test, { company: 'Acme' })).toEqual({ kind: 'off', brief: null })
+  })
 })

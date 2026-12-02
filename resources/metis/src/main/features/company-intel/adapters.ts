@@ -5,7 +5,7 @@
  */
 import { DEFAULT_PUBLISHERS, INTEL_SOURCES, type CompanyRef, type IntelItem, type IntelSourceDef, type Publisher } from '@shared/live-coach/company-intel'
 import type { IntelHttp } from './http'
-import { findFeedLinks, parseEdgarSubmissions, parseGdelt, parseRss, parseWikipediaSummary } from './parse'
+import { findFeedLinks, parseEdgarSubmissions, parseGdelt, parseHtmlProfile, parseRss, parseWikipediaSummary } from './parse'
 import { registrableDomain } from './resolve'
 
 export interface AdapterContext {
@@ -127,6 +127,7 @@ const publisherFeeds: IntelAdapter = {
 
 const NEWSROOM_PATHS = ['/newsroom', '/press', '/news'] as const
 const NEWSROOM_HOSTS = ['news', 'newsroom', 'press'] as const
+const DIRECT_FEED_PATHS = ['/newsroom/rss-feed.rss', '/blog/feed.rss', '/feed/'] as const
 /** One request's own limit. A host that never answers costs this much, not the whole source's time. */
 const REQUEST_MS = 2_500
 
@@ -184,7 +185,39 @@ const newsroom: IntelAdapter = {
           .map((e) => item(this.def, 'press', `${stemOf(company.name)} newsroom`, { title: e.title, snippet: e.summary, url: e.link, date: e.date as string }))
       })
     )
-    return lists.find((l) => l.length > 0) ?? []
+    const fromDiscovered = lists.find((l) => l.length > 0)
+    if (fromDiscovered) return fromDiscovered
+    // Some major newsrooms (e.g. apple.com, stripe.com) block HTML or omit <link rel="alternate"> while serving a standard RSS path.
+    if (feeds.length === 0) {
+      const directFeeds = DIRECT_FEED_PATHS.map((p) => `https://${domain}${p}`)
+      const directLists = await Promise.all(
+        directFeeds.map(async (feed) => {
+          const res = await probe(ctx, feed, 1_500)
+          if (!res || res.status !== 200) return []
+          return parseRss(res.text)
+            .filter((e) => e.date && hostIn(e.link, own))
+            .map((e) => item(this.def, 'press', `${stemOf(company.name)} newsroom`, { title: e.title, snippet: e.summary, url: e.link, date: e.date as string }))
+        })
+      )
+      const fromDirect = directLists.find((l) => l.length > 0)
+      if (fromDirect) return fromDirect
+    }
+    // Fall back to the company's own already-fetched homepage/newsroom metadata when no RSS feed is published.
+    for (let i = 0; i < answers.length; i++) {
+      const page = answers[i]
+      if (!page || page.status !== 200) continue
+      const profile = parseHtmlProfile(page.text)
+      if (!profile) continue
+      return [
+        item(this.def, 'profile', `${stemOf(company.name)} website`, {
+          title: profile.title,
+          snippet: profile.description,
+          url: pages[i] as string,
+          date: ctx.today
+        })
+      ]
+    }
+    return []
   }
 }
 
@@ -252,13 +285,41 @@ const wikipedia: IntelAdapter = {
   def: SOURCE('wikipedia'),
   hosts: () => ['en.wikipedia.org'],
   async run(company, ctx) {
-    const title = encodeURIComponent(stemOf(company.name).replace(/ /g, '_'))
-    const res = await ctx.http(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}?redirect=true`, { signal: ctx.signal })
-    if (!res || res.status !== 200) return []
-    const s = parseWikipediaSummary(parseJson(res.text))
-    // A person, a place or a thing with the same name is not the company.
-    if (!s || !COMPANY_WORDS.test(`${s.description} ${s.extract.slice(0, 200)}`)) return []
-    return [item(this.def, 'profile', 'Wikipedia', { title: s.description ? `${s.title}: ${s.description}` : s.title, snippet: s.extract, url: s.link, date: ctx.today })]
+    const stem = stemOf(company.name)
+    const fetchSummary = async (pageTitle: string): Promise<{ item: IntelItem | null; canSearch: boolean }> => {
+      const encoded = encodeURIComponent(pageTitle.replace(/ /g, '_'))
+      const res = await ctx.http(`https://en.wikipedia.org/api/rest_v1/page/summary/${encoded}?redirect=true`, { signal: ctx.signal })
+      if (!res) return { item: null, canSearch: false }
+      if (res.status === 404) return { item: null, canSearch: true }
+      if (res.status !== 200) return { item: null, canSearch: false }
+      const json = parseJson(res.text) as Record<string, unknown> | null
+      const pageType = typeof json?.type === 'string' ? json.type : ''
+      const s = parseWikipediaSummary(json)
+      // A person, a place or a thing with the same name is not the company.
+      if (!s || !COMPANY_WORDS.test(`${s.description} ${s.extract.slice(0, 200)}`)) {
+        return { item: null, canSearch: pageType === 'standard' || pageType === 'disambiguation' }
+      }
+      return {
+        item: item(this.def, 'profile', 'Wikipedia', { title: s.description ? `${s.title}: ${s.description}` : s.title, snippet: s.extract, url: s.link, date: ctx.today }),
+        canSearch: false
+      }
+    }
+    const direct = await fetchSummary(stem)
+    if (direct.item) return [direct.item]
+    if (!direct.canSearch) return []
+    // Exact title was 404, a disambiguation page, or a non-company ("Apple" -> fruit, "Stripe" -> disambiguation).
+    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(`${stem} company`)}&srlimit=3&format=json`
+    const searchRes = await ctx.http(searchUrl, { signal: ctx.signal })
+    if (!searchRes || searchRes.status !== 200) return []
+    const hits = (parseJson(searchRes.text) as { query?: { search?: unknown } } | null)?.query?.search
+    if (!Array.isArray(hits)) return []
+    for (const hit of hits.slice(0, 3)) {
+      const candidate = typeof (hit as { title?: unknown } | null)?.title === 'string' ? (hit as { title: string }).title : ''
+      if (!candidate || candidate.toLowerCase() === stem.toLowerCase() || !mentions(candidate, company)) continue
+      const found = await fetchSummary(candidate)
+      if (found.item) return [found.item]
+    }
+    return []
   }
 }
 

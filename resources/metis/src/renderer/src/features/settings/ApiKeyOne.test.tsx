@@ -399,7 +399,6 @@ describe('ApiKeyOne', () => {
       'gemini',
       'minimax',
       'deepseek',
-      'qwen',
       'mistral',
       'dust',
       'cloudflare',

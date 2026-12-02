@@ -500,17 +500,17 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           <button
             type="button"
             data-bar-speak-to-write={props.speakingToWrite ?? 'idle'}
-            aria-label={props.speakingToWrite === 'listening' ? 'Stop speaking and write' : 'Speak to write'}
+            aria-label={props.speakingToWrite === 'listening' ? 'Stop Speak to Text' : 'Speak to Text'}
             aria-pressed={props.speakingToWrite === 'listening'}
             disabled={props.speakingToWrite === 'transcribing'}
             title={
               props.speakingToWrite === 'listening'
-                ? 'Listening... click to write what you said'
+                ? 'Listening... click to stop Speak to Text'
                 : props.speakingToWrite === 'transcribing'
                   ? 'Writing what you said...'
                   : props.speakingToWrite === 'error'
                     ? props.speakToWriteMessage || 'Could not transcribe speech. Click to try again.'
-                    : 'Speak to write: press, speak, and Métis writes for you'
+                    : 'Speak to Text: press, speak, and Métis writes for you'
             }
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => props.onToggleSpeakToWrite?.()}

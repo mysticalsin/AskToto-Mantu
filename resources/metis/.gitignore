@@ -171,3 +171,4 @@ native/ocr-core/target/
 # Private planning and working records (not application source)
 .codex-plans/
 .codex-plan-*.md
+build/.layer-cache/

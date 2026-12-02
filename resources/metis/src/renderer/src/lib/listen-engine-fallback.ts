@@ -45,7 +45,11 @@ const defaultPreflightDeps: StartPreflightDeps = {
       return false
     }
   },
-  parakeetReady: async () => (await window.toto.parakeetStatus()).ready
+  parakeetReady: async () => {
+    const win = (globalThis as unknown as { window?: { toto?: { parakeetStatus?: () => Promise<{ ready: boolean }> } } })
+      .window
+    return (await win?.toto?.parakeetStatus?.())?.ready ?? false
+  }
 }
 
 /**

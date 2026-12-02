@@ -9,7 +9,7 @@
  * When the bundle exists and the input hash matches, skips the Vite rebuild cleanly.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,6 +42,24 @@ export function intelligenceBundlePresent(path = INTELLIGENCE_BUNDLE_INDEX) {
   }
 }
 
+const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i
+const DOC_FILE_RE = /\.md$/i
+
+function canonicalPackageJsonBytes(file) {
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'))
+    return Buffer.from(
+      JSON.stringify({
+        version: parsed.version ?? '',
+        dependencies: parsed.dependencies ?? {},
+        devDependencies: parsed.devDependencies ?? {}
+      })
+    )
+  } catch {
+    return readFileSync(file)
+  }
+}
+
 function walkSortedFiles(dir, out) {
   let entries
   try {
@@ -53,8 +71,12 @@ function walkSortedFiles(dir, out) {
   for (const entry of entries) {
     if (entry.name === 'node_modules' || entry.name === 'dist' || entry.name.startsWith('.')) continue
     const full = join(dir, entry.name)
-    if (entry.isDirectory()) walkSortedFiles(full, out)
-    else if (entry.isFile()) out.push(full)
+    if (entry.isDirectory()) {
+      if (entry.name === '__fixtures__' || entry.name === '__mocks__') continue
+      walkSortedFiles(full, out)
+    } else if (entry.isFile() && !TEST_FILE_RE.test(entry.name) && !DOC_FILE_RE.test(entry.name)) {
+      out.push(full)
+    }
   }
 }
 
@@ -66,11 +88,13 @@ export function computeIntelligenceInputHash(intelligenceRoot = join(ROOT, 'inte
     if (existsSync(full) && statSync(full).isFile()) files.push(full)
   }
   for (const dir of INPUT_DIRS) walkSortedFiles(join(intelligenceRoot, dir), files)
-  files.sort()
-  for (const file of files) {
-    hash.update(relative(intelligenceRoot, file).replace(/\\/g, '/'))
+  const sorted = files
+    .map((file) => ({ file, relPath: relative(intelligenceRoot, file).replace(/\\/g, '/') }))
+    .sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0))
+  for (const { file, relPath } of sorted) {
+    hash.update(relPath)
     hash.update('\0')
-    hash.update(readFileSync(file))
+    hash.update(relPath === 'package.json' ? canonicalPackageJsonBytes(file) : readFileSync(file))
     hash.update('\0')
   }
   return hash.digest('hex')
@@ -91,7 +115,37 @@ export function intelligenceBundleUpToDate(
   }
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+function isSameScriptPath(argvPath, moduleUrl) {
+  if (!argvPath) return false
+  const norm = (p) => {
+    let resolved = resolve(p)
+    try {
+      resolved = realpathSync(resolved)
+    } catch {
+      /* ignore missing/virtual path */
+    }
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  return norm(argvPath) === norm(fileURLToPath(moduleUrl))
+}
+
+function runNpmScript(scriptName, cwd) {
+  const npmExecPath = process.env.npm_execpath
+  if (npmExecPath && existsSync(npmExecPath) && /\.[cm]?js$/i.test(npmExecPath)) {
+    return spawnSync(process.execPath, [npmExecPath, 'run', scriptName], {
+      cwd,
+      stdio: 'inherit',
+      shell: false
+    })
+  }
+  return spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', scriptName], {
+    cwd,
+    stdio: 'inherit',
+    shell: process.platform === 'win32'
+  })
+}
+
+const isMain = isSameScriptPath(process.argv[1], import.meta.url)
 if (isMain) {
   const force = process.env.METIS_FORCE_INTELLIGENCE_BUILD === '1'
   const intelligenceRoot = join(ROOT, 'intelligence')
@@ -109,17 +163,11 @@ if (isMain) {
   const savedDepsHash = existsSync(depsHashFile) ? readFileSync(depsHashFile, 'utf8').trim() : ''
   const depsReady = Boolean(lockHash && existsSync(nmDir) && savedDepsHash === lockHash)
 
-  const result = depsReady
-    ? spawnSync('npm', ['run', 'build'], {
-        cwd: intelligenceRoot,
-        stdio: 'inherit',
-        shell: process.platform === 'win32'
-      })
-    : spawnSync('npm', ['run', 'build:intelligence'], {
-        cwd: ROOT,
-        stdio: 'inherit',
-        shell: process.platform === 'win32'
-      })
+  const result = depsReady ? runNpmScript('build', intelligenceRoot) : runNpmScript('build:intelligence', ROOT)
+  if (result.error) {
+    console.error(`[ensure-intelligence-bundle] failed to run npm: ${result.error.message}`)
+    process.exit(1)
+  }
   if (result.status !== 0) process.exit(result.status ?? 1)
   if (lockHash) {
     try {

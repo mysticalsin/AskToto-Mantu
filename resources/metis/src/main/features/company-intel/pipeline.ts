@@ -124,9 +124,9 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
   const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean }>()
   const inFlight = new Map<string, Promise<IntelBrief | null>>()
 
-  const enabled = (): IntelAdapter[] => {
+  const enabled = (preview = false): IntelAdapter[] => {
     const s = deps.settings()
-    return s.liveCoach ? adapters.filter((a) => !a.def.slot && s.companyIntelSources[a.def.id] === true) : []
+    return preview || s.liveCoach ? adapters.filter((a) => !a.def.slot && s.companyIntelSources[a.def.id] === true) : []
   }
   const setKey = (list: readonly IntelAdapter[]): string => list.map((a) => a.def.id).sort().join(',')
 
@@ -225,8 +225,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     },
 
     /** The brief for a company from the sources that are on. Null when none is on, the company is unsure, or nothing came. */
-    async lookup(company: CompanyRef): Promise<IntelBrief | null> {
-      const active = enabled()
+    async lookup(company: CompanyRef, opts?: { preview?: boolean }): Promise<IntelBrief | null> {
+      const active = enabled(opts?.preview === true)
       if (active.length === 0 || !usable(company)) return null
       const key = keyOf(company)
       const sources = setKey(active)
@@ -257,8 +257,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     },
 
     /** True when the SEC source is on but has no admin-set contact, so it stays quiet. */
-    needsContact(): boolean {
-      return enabled().some((a) => a.def.id === 'sec-edgar') && !validContact(deps.contact?.() ?? '')
+    needsContact(opts?: { preview?: boolean }): boolean {
+      return enabled(opts?.preview === true).some((a) => a.def.id === 'sec-edgar') && !validContact(deps.contact?.() ?? '')
     },
 
     forget(): void {
