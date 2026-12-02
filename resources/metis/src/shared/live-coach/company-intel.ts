@@ -52,15 +52,88 @@ export interface IntelSourceDef {
 
 /** Every source the person can switch on, in the order they are listed. */
 export const INTEL_SOURCES: readonly IntelSourceDef[] = [
-  { id: 'company-newsroom', label: 'Company newsroom', tier: 'A', slot: false, needsKey: false, blurb: "The company's own press page and feed, read from its website." },
-  { id: 'sec-edgar', label: 'SEC filings (EDGAR)', tier: 'A', slot: false, needsKey: false, blurb: 'Recent filings of US-listed companies, from the SEC. The SEC asks for a contact address, which your company sets; until then this source stays quiet.' },
-  { id: 'companies-house', label: 'UK Companies House', tier: 'A', slot: true, needsKey: true, blurb: 'Your company can connect this.' },
-  { id: 'exchange-announcements', label: 'Stock exchange announcements', tier: 'A', slot: true, needsKey: false, blurb: 'Your company can connect this.' },
-  { id: 'gdelt-news', label: 'News mentions (GDELT)', tier: 'B', slot: false, needsKey: false, blurb: 'Headlines from the reputable publishers below. Links only, nothing behind a paywall is read.' },
-  { id: 'publisher-feeds', label: 'Publisher feeds', tier: 'B', slot: false, needsKey: false, blurb: 'Headlines from the public feeds of the reputable publishers below.' },
-  { id: 'wikipedia', label: 'Wikipedia profile', tier: 'C', slot: false, needsKey: false, blurb: 'A short profile: what the company is and does.' },
-  { id: 'crunchbase', label: 'Crunchbase', tier: 'B', slot: true, needsKey: true, blurb: 'Your company can connect this.' },
-  { id: 'pitchbook', label: 'PitchBook', tier: 'B', slot: true, needsKey: true, blurb: 'Your company can connect this.' }
+  {
+    id: 'company-newsroom',
+    label: 'Company newsroom',
+    tier: 'A',
+    slot: false,
+    needsKey: false,
+    blurb: "The company's own press page and feed, read from its website."
+  },
+  {
+    id: 'job-boards',
+    label: 'Job boards & hiring',
+    tier: 'A',
+    slot: false,
+    needsKey: false,
+    blurb: 'Public open roles and hiring priorities from Greenhouse, Lever and Ashby career boards.'
+  },
+  {
+    id: 'sec-edgar',
+    label: 'SEC filings (EDGAR)',
+    tier: 'A',
+    slot: false,
+    needsKey: false,
+    blurb:
+      'Recent filings of US-listed companies, from the SEC. The SEC asks for a contact address, which your company sets; until then this source stays quiet.'
+  },
+  {
+    id: 'companies-house',
+    label: 'UK Companies House',
+    tier: 'A',
+    slot: true,
+    needsKey: true,
+    blurb: 'Your company can connect this.'
+  },
+  {
+    id: 'exchange-announcements',
+    label: 'Stock exchange announcements',
+    tier: 'A',
+    slot: true,
+    needsKey: false,
+    blurb: 'Your company can connect this.'
+  },
+  {
+    id: 'gdelt-news',
+    label: 'News mentions (GDELT)',
+    tier: 'B',
+    slot: false,
+    needsKey: false,
+    blurb:
+      'News, funding, M&A and expansion headlines from reputable publishers and wires. Links only, nothing behind a paywall.'
+  },
+  {
+    id: 'publisher-feeds',
+    label: 'Publisher feeds',
+    tier: 'B',
+    slot: false,
+    needsKey: false,
+    blurb: 'Headlines from the public feeds of the reputable publishers below.'
+  },
+  {
+    id: 'wikipedia',
+    label: 'Wikipedia profile',
+    tier: 'C',
+    slot: false,
+    needsKey: false,
+    blurb: 'A short profile: what the company is and does.'
+  },
+  {
+    id: 'crunchbase',
+    label: 'Crunchbase',
+    tier: 'B',
+    slot: true,
+    needsKey: true,
+    blurb: 'Your company can connect this.'
+  },
+  {
+    id: 'pitchbook',
+    label: 'PitchBook',
+    tier: 'B',
+    slot: true,
+    needsKey: true,
+    blurb: 'Your company can connect this.'
+  }
 ]
 
 /** The publishers the news sources trust. A headline from any other site is dropped. `feed` is its public feed, if it has one. */
@@ -75,9 +148,16 @@ export const DEFAULT_PUBLISHERS: readonly Publisher[] = [
   { name: 'AP', domains: ['apnews.com'], feed: null },
   { name: 'Financial Times', domains: ['ft.com'], feed: 'https://www.ft.com/rss/home' },
   { name: 'Bloomberg', domains: ['bloomberg.com'], feed: 'https://feeds.bloomberg.com/markets/news.rss' },
-  { name: 'Wall Street Journal', domains: ['wsj.com'], feed: 'https://feeds.content.dowjones.io/public/rss/RSSMarketsMain' },
+  {
+    name: 'Wall Street Journal',
+    domains: ['wsj.com'],
+    feed: 'https://feeds.content.dowjones.io/public/rss/RSSMarketsMain'
+  },
   { name: 'Les Echos', domains: ['lesechos.fr'], feed: 'https://www.lesechos.fr/rss/rss_une.xml' },
-  { name: 'BBC', domains: ['bbc.com', 'bbc.co.uk'], feed: 'https://feeds.bbci.co.uk/news/business/rss.xml' }
+  { name: 'BBC', domains: ['bbc.com', 'bbc.co.uk'], feed: 'https://feeds.bbci.co.uk/news/business/rss.xml' },
+  { name: 'TechCrunch', domains: ['techcrunch.com'], feed: null },
+  { name: 'Business Wire', domains: ['businesswire.com'], feed: null },
+  { name: 'PR Newswire', domains: ['prnewswire.com'], feed: null }
 ]
 
 /** Who the coach thinks is on the other side. Only these four fields may ever leave the device. */
@@ -92,7 +172,7 @@ export const CompanyRefSchema = z
   .strict()
 export type CompanyRef = z.infer<typeof CompanyRefSchema>
 
-export type IntelKind = 'news' | 'press' | 'filing' | 'profile'
+export type IntelKind = 'news' | 'press' | 'filing' | 'hiring' | 'profile'
 
 /** One thing a source said, with where and when. A claim is never made without one of these behind it. */
 export interface IntelItem {
@@ -188,11 +268,15 @@ export function shortDate(iso: string): string {
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /** The citation printed with a bullet: `Reuters, 12 Nov`. */
-export const citationOf = (b: Pick<IntelBullet, 'sourceName' | 'date'>): string => `${b.sourceName}, ${shortDate(b.date)}`
+export const citationOf = (b: Pick<IntelBullet, 'sourceName' | 'date'>): string =>
+  `${b.sourceName}, ${shortDate(b.date)}`
 
 /** A bullet as a context cue: the fact, then who said it and when, then the tip. The fact is data, cut to one line. */
 export function intelCue(bullet: IntelBullet, nowMs: number): CoachCue {
-  const key = `intel:${bullet.sourceId}:${oneLine(bullet.text).toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}`
+  const key = `intel:${bullet.sourceId}:${oneLine(bullet.text)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)}`
   const why = `${citationOf(bullet)}${bullet.tip ? `: ${bullet.tip}` : ''}`
   return {
     id: key,
@@ -211,7 +295,8 @@ const MENTION = new RegExp(`\\b([A-Z][\\w&'-]+(?:\\s+[A-Z][\\w&'-]+){0,3})\\s+(?
 const MENTION_WHOLE = new RegExp(`^[A-Z][\\w&'-]+(?:\\s+[A-Z][\\w&'-]+){0,3}\\s+(?:${SUFFIX})$`)
 
 /** True for exactly what `extractCompanyMentions` returns: main re-checks a name from the page with this. */
-export const isCompanyMention = (name: string): boolean => name.length >= 2 && name.length <= 80 && MENTION_WHOLE.test(name)
+export const isCompanyMention = (name: string): boolean =>
+  name.length >= 2 && name.length <= 80 && MENTION_WHOLE.test(name)
 
 /**
  * Company names a transcript line mentions, by the legal ending they carry ("Acme Corp"). Names only: the line itself

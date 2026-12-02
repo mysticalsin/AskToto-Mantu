@@ -47,8 +47,10 @@ export interface ProductionBriefHost {
   harnessCalendar(): CalendarEventWithSensitivity[] | null
   /** The QA harness has a call going; main records none for it, so it is asked here. */
   harnessCallLive(): boolean
+  /** Called once, up to 30 minutes ahead, to pre-warm company intel and coach context before the call. */
+  onMeetingPrewarm?(meeting: Counterpart): void | Promise<void>
   /** Called once, at T-10, with the meeting that is about to start. Never for a private or confidential event. */
-  onMeetingDue?(meeting: Counterpart): void
+  onMeetingDue?(meeting: Counterpart): void | Promise<void>
 }
 
 /** The settings of the profile in force, only while they are readable. */
@@ -136,6 +138,7 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   let upcomingNow: Counterpart | null = null
   const stop = startCoachBriefSchedule({
     enabled: () => host.requireAuth() && host.coachingAllowed(),
+    runImmediate: true,
     async next(nowMs) {
       const upcoming = await counterpart.next(nowMs)
       upcomingNow = upcoming
@@ -147,11 +150,23 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       return upcoming
     },
     now: Date.now,
+    async onPrewarm(meetingKey) {
+      // Pre-warm company intel, coach context, and the sealed pre-call brief up to 30 minutes before the call
+      // so the coach never needs to search during the meeting.
+      if (upcomingNow && upcomingNow.meetingKey === meetingKey && !upcomingNow.restricted) {
+        try {
+          await host.onMeetingPrewarm?.(upcomingNow)
+        } catch {
+          // Company intel is optional: the brief never depends on it.
+        }
+      }
+      await service.refresh(meetingKey, { cacheOnly: true })
+    },
     async onDue(meetingKey) {
       // Build it now so the card opens at once; the payload carries only the key, never a fact.
       if (upcomingNow && upcomingNow.meetingKey === meetingKey && !upcomingNow.restricted) {
         try {
-          host.onMeetingDue?.(upcomingNow)
+          await host.onMeetingDue?.(upcomingNow)
         } catch {
           // Company intel is optional: the brief never depends on it.
         }

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { COACH_BRIEF_LEAD_MS, COACH_BRIEF_TICK_MS, startCoachBriefSchedule } from './coach-brief-schedule'
+import {
+  COACH_BRIEF_LEAD_MS,
+  COACH_BRIEF_TICK_MS,
+  COACH_PREP_LEAD_MS,
+  startCoachBriefSchedule
+} from './coach-brief-schedule'
 
 const START = 1_700_000_000_000
 
@@ -73,5 +78,36 @@ describe('pre-call brief schedule', () => {
     stop()
     stop()
     expect(cleared).toHaveBeenCalledTimes(1)
+  })
+
+  it('prewarms research once at T-30 ahead of the T-10 brief notification and supports immediate boot tick', async () => {
+    const clock = { now: START }
+    const holder: { tick: (() => void) | null } = { tick: null }
+    const onPrewarm = vi.fn()
+    const onDue = vi.fn()
+    const meetingStartMs = START + COACH_PREP_LEAD_MS - 60_000
+    startCoachBriefSchedule({
+      enabled: () => true,
+      next: async () => ({ meetingKey: String(meetingStartMs), startMs: meetingStartMs }),
+      onPrewarm,
+      onDue,
+      now: () => clock.now,
+      runImmediate: true,
+      setIntervalFn: ((handler: () => void) => {
+        holder.tick = handler
+        return { unref() {} } as unknown as ReturnType<typeof setInterval>
+      }) as never,
+      clearIntervalFn: vi.fn()
+    })
+    for (let n = 0; n < 5; n++) await Promise.resolve()
+    expect(onPrewarm).toHaveBeenCalledTimes(1)
+    expect(onDue).not.toHaveBeenCalled()
+
+    // Advance to T-10: prewarm does not re-fire, onDue fires once.
+    clock.now = meetingStartMs - COACH_BRIEF_LEAD_MS
+    holder.tick?.()
+    for (let n = 0; n < 5; n++) await Promise.resolve()
+    expect(onPrewarm).toHaveBeenCalledTimes(1)
+    expect(onDue).toHaveBeenCalledTimes(1)
   })
 })

@@ -92,7 +92,10 @@ export function screenItems(items: readonly IntelItem[]): IntelItem[] {
   return out
 }
 
-/** Inside its window, deduplicated (the more credible source wins), most credible first, newest first within a tier. */
+const HIGH_SIGNAL_NEWS =
+  /\b(fund(?:ed|ing)|raise[sd]?|series\s+[a-f]|invest(?:ment|ed|ing|or)|acquir(?:e[sd]?|ing)|acquisition|merger|ipo|earnings|revenue|layoff|hiring|expansion|partnership|launch(?:es|ed)?|contract)\b/i
+
+/** Inside its window, deduplicated (the more credible source wins), most credible first, high-signal investments/hiring/news boosted, newest first within a tier. */
 export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): IntelItem[] {
   const fresh = items.filter((i) => {
     if (i.kind === 'profile') return true
@@ -101,7 +104,10 @@ export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): Intel
     const window = i.kind === 'filing' ? INTEL_FILING_WINDOW_DAYS : INTEL_NEWS_WINDOW_DAYS
     return nowMs - at <= window * DAY_MS
   })
-  const order = (a: IntelItem, b: IntelItem): number => TIER_RANK[b.tier] - TIER_RANK[a.tier] || b.date.localeCompare(a.date)
+  const signalScore = (i: IntelItem): number =>
+    i.kind === 'hiring' || i.kind === 'filing' || HIGH_SIGNAL_NEWS.test(`${i.title} ${i.snippet}`) ? 1 : 0
+  const order = (a: IntelItem, b: IntelItem): number =>
+    TIER_RANK[b.tier] - TIER_RANK[a.tier] || signalScore(b) - signalScore(a) || b.date.localeCompare(a.date)
   const kept: IntelItem[] = []
   const links = new Set<string>()
   const titles = new Set<string>()
@@ -121,14 +127,21 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
   const adapters: IntelAdapter[] = buildAdapters()
   const timeoutMs = deps.timeoutMs ?? INTEL_FETCH_TIMEOUT_MS
   const summariseTimeoutMs = deps.summariseTimeoutMs ?? INTEL_SUMMARISE_TIMEOUT_MS
-  const cache = new Map<string, { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean }>()
+  const cache = new Map<
+    string,
+    { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean }
+  >()
   const inFlight = new Map<string, Promise<IntelBrief | null>>()
 
   const enabled = (preview = false): IntelAdapter[] => {
     const s = deps.settings()
     return preview || s.liveCoach ? adapters.filter((a) => !a.def.slot && s.companyIntelSources[a.def.id] === true) : []
   }
-  const setKey = (list: readonly IntelAdapter[]): string => list.map((a) => a.def.id).sort().join(',')
+  const setKey = (list: readonly IntelAdapter[]): string =>
+    list
+      .map((a) => a.def.id)
+      .sort()
+      .join(',')
 
   /** A company that may be looked up: well formed, a plain name, sure enough. Anything else is never sent. */
   function usable(company: CompanyRef): boolean {
@@ -140,7 +153,10 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     )
   }
 
-  async function runAdapter(a: IntelAdapter, company: CompanyRef): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }> {
+  async function runAdapter(
+    a: IntelAdapter,
+    company: CompanyRef
+  ): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }> {
     const s = deps.settings()
     const publishers = publishersFrom(s.companyIntelFeeds)
     const hosts = a.hosts(company, publishers)
@@ -157,10 +173,19 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       }, timeoutMs)
     })
     try {
-      const work = a.run(company, { http, signal: ac.signal, today: new Date(deps.now()).toISOString().slice(0, 10), nowMs: deps.now(), contact: deps.contact?.() ?? '', publishers }).then(
-        (items) => ({ items, failed: false, timedOut: false }),
-        () => ({ items: [] as IntelItem[], failed: true, timedOut: false })
-      )
+      const work = a
+        .run(company, {
+          http,
+          signal: ac.signal,
+          today: new Date(deps.now()).toISOString().slice(0, 10),
+          nowMs: deps.now(),
+          contact: deps.contact?.() ?? '',
+          publishers
+        })
+        .then(
+          (items) => ({ items, failed: false, timedOut: false }),
+          () => ({ items: [] as IntelItem[], failed: true, timedOut: false })
+        )
       return await Promise.race([work, late])
     } finally {
       if (timer) clearTimeout(timer)
@@ -187,7 +212,10 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     })
   }
 
-  async function build(company: CompanyRef, active: IntelAdapter[]): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
+  async function build(
+    company: CompanyRef,
+    active: IntelAdapter[]
+  ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
     const runs = await Promise.all(active.map(async (a) => ({ a, ...(await runAdapter(a, company)) })))
     const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
     const timedOut = runs.some((r) => r.timedOut)
@@ -197,7 +225,13 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     const top = ranked.slice(0, MODEL_ITEMS)
     let bullets = headlineBullets(top)
     if (deps.summarise) {
-      const shown: SummariseItem[] = top.map((i) => ({ sourceName: i.sourceName, title: i.title, snippet: i.snippet, date: i.date, url: i.url }))
+      const shown: SummariseItem[] = top.map((i) => ({
+        sourceName: i.sourceName,
+        title: i.title,
+        snippet: i.snippet,
+        date: i.date,
+        url: i.url
+      }))
       try {
         const reply = await summariseWithin(shown)
         const composed = bulletsFromReply(reply, top)
@@ -206,21 +240,34 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
         // The headlines stand: no model, no summary, or the model did not answer in time.
       }
     }
-    return { brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null, failed, timedOut }
+    return {
+      brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null,
+      failed,
+      timedOut
+    }
   }
 
   return {
     /** Every source with its tier and whether the person switched it on. */
     sources(): IntelSourceStatus[] {
       const s = deps.settings()
-      return INTEL_SOURCES.map((d) => ({ id: d.id, label: d.label, tier: d.tier, blurb: d.blurb, slot: d.slot, needsKey: d.needsKey, allowed: s.companyIntelSources[d.id] === true }))
+      return INTEL_SOURCES.map((d) => ({
+        id: d.id,
+        label: d.label,
+        tier: d.tier,
+        blurb: d.blurb,
+        slot: d.slot,
+        needsKey: d.needsKey,
+        allowed: s.companyIntelSources[d.id] === true
+      }))
     },
 
     /** What a fresh lookup already holds, with no call. Null when nothing is held, it is old, or the switches changed. */
     cached(company: CompanyRef): IntelBrief | null {
       const hit = cache.get(keyOf(company))
       const active = enabled()
-      if (!hit || active.length === 0 || hit.sources !== setKey(active) || deps.now() - hit.at >= INTEL_CACHE_MS) return null
+      if (!hit || active.length === 0 || hit.sources !== setKey(active) || deps.now() - hit.at >= INTEL_CACHE_MS)
+        return null
       return hit.brief
     },
 
@@ -231,7 +278,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       const key = keyOf(company)
       const sources = setKey(active)
       const hit = cache.get(key)
-      if (hit && hit.sources === sources && deps.now() - hit.at < (hit.brief ? INTEL_CACHE_MS : NEGATIVE_CACHE_MS)) return hit.brief
+      if (hit && hit.sources === sources && deps.now() - hit.at < (hit.brief ? INTEL_CACHE_MS : NEGATIVE_CACHE_MS))
+        return hit.brief
       const running = inFlight.get(`${key}|${sources}`)
       if (running) return running
       const job = build(company, active)
@@ -258,7 +306,9 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
 
     /** True when the SEC source is on but has no admin-set contact, so it stays quiet. */
     needsContact(opts?: { preview?: boolean }): boolean {
-      return enabled(opts?.preview === true).some((a) => a.def.id === 'sec-edgar') && !validContact(deps.contact?.() ?? '')
+      return (
+        enabled(opts?.preview === true).some((a) => a.def.id === 'sec-edgar') && !validContact(deps.contact?.() ?? '')
+      )
     },
 
     forget(): void {
