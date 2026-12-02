@@ -912,4 +912,49 @@ describe('MF-18 one in-flight loopback acquire per listen epoch', () => {
       expect(grant.track.stop).not.toHaveBeenCalled()
     })
   })
+
+  it('acquireMic retries once on transient startup devicechange and falls back to { audio: true } on OverconstrainedError', async () => {
+    vi.resetModules()
+    const liveTrack = {
+      readyState: 'live',
+      muted: false,
+      label: 'USB Audio',
+      stop: vi.fn(),
+      getSettings: () => ({ deviceId: 'usb-1' })
+    } as unknown as MediaStreamTrack
+    const fakeStream = {
+      getTracks: () => [liveTrack],
+      getAudioTracks: () => [liveTrack]
+    } as unknown as MediaStream
+
+    let calls = 0
+    const getUserMedia = vi.fn(async (constraints: MediaStreamConstraints) => {
+      calls += 1
+      if (calls === 1) throw new DOMException('Constraint not satisfied', 'OverconstrainedError')
+      expect(constraints).toEqual({ audio: true })
+      return fakeStream
+    })
+    vi.stubGlobal('navigator', {
+      platform: 'MacIntel',
+      mediaDevices: {
+        getUserMedia,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      }
+    })
+    vi.stubGlobal('window', {
+      toto: {
+        meetingMicAdmission: vi.fn(async (startedAt: number) => ({ captureId: 'cap-1', startedAt })),
+        confirmMeetingMicCapture: vi.fn(async () => true),
+        releaseMeetingMicCapture: vi.fn(async () => true),
+        onMeetingMicCaptureRevoked: vi.fn(() => vi.fn())
+      }
+    })
+
+    const fresh = await import('./listen-audio-recovery')
+    const captured = await fresh.acquireMic('', 123456)
+    expect(calls).toBe(2)
+    expect(captured.track).toBe(liveTrack)
+    await captured.release()
+  })
 })

@@ -14,6 +14,7 @@ import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './featur
 import { join } from 'node:path'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
+import { mapWithConcurrency } from './infra/concurrency'
 import type { FileClass } from './infra/storage/gateway'
 import { getSettings } from './store'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
@@ -75,7 +76,11 @@ export async function listMeetingFolderFiles(): Promise<{ file: string; mode: st
   if (names.length === 0) return []
   const gateway = storageAt(folder)
   const classes = await classifyAll(gateway, names)
-  return Promise.all(names.map(async (file) => ({ file, mode: await readStoredMode(folder, file, classes.get(file)) })))
+  const rows = await mapWithConcurrency(names, 16, async (file) => ({
+    file,
+    mode: await readStoredMode(folder, file, classes.get(file))
+  }))
+  return rows.map((row, i) => row ?? { file: names[i] as string, mode: '' })
 }
 
 function classifyStoredModeText(text: string): string {
@@ -91,11 +96,19 @@ function classifyStoredModeText(text: string): string {
 
 async function readStoredMode(folder: string, file: string, fileClass?: FileClass): Promise<string> {
   try {
+    // Never hydrate cloud-only OneDrive/iCloud placeholders or open non-regular files (FIFO/socket).
+    if (fileClass && (fileClass.status !== 'ok' || ('isRegular' in fileClass && !fileClass.isRegular))) return ''
     const path = join(folder, file)
-    if (fileClass && 'version' in fileClass && fileClass.status === 'ok') {
+    if (fileClass && 'version' in fileClass) {
       const hit = cachedRead(path)
-      if (hit && hit.mtimeMs === fileClass.version.mtimeMs && hit.size === fileClass.version.size) {
-        return hit.read?.text ? classifyStoredModeText(hit.read.text) : ''
+      // Ask documents cache stripped search text without frontmatter; only reuse cached text with intact frontmatter.
+      if (
+        hit &&
+        hit.mtimeMs === fileClass.version.mtimeMs &&
+        hit.size === fileClass.version.size &&
+        hit.read?.text.startsWith('---')
+      ) {
+        return classifyStoredModeText(hit.read.text)
       }
     }
     const raw = await storageAt(folder).read(file)
@@ -188,6 +201,7 @@ function lockedStub(file: string, label = 'Locked'): LockedMeetingSummary | null
 // share-lock, a transient error) is deliberately never cached (see UNREADABLE below).
 interface CacheEntry {
   mtimeMs: number
+  ctimeMs?: number
   size: number
   read: Read | null
 }
@@ -272,14 +286,14 @@ async function readMeeting(
     readCache.delete(path)
     return unavailableRow(file)
   }
-  const { mtimeMs, size } = fileClass.version
+  const { mtimeMs, ctimeMs, size } = fileClass.version
   const notLocal = (): Read | null => {
     readCache.delete(path)
     return notDownloadedRow(file)
   }
   if (fileClass.status !== 'ok') return notLocal()
   const hit = cachedRead(path)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.read
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) return hit.read
   const read = await readMeetingUncached(folder, file, signal)
   if (read === NOT_LOCAL) return notLocal()
   if (read === UNREADABLE) {
@@ -290,7 +304,7 @@ async function readMeeting(
     return unavailableRow(file)
   }
   const verdict = read === UNPROJECTABLE ? unprojectableRow(file) : read
-  cacheRead(path, { mtimeMs, size, read: verdict })
+  cacheRead(path, { mtimeMs, ctimeMs, size, read: verdict })
   return verdict
 }
 
@@ -304,9 +318,9 @@ export async function readMeetings(
   const gateway = storageAt(folder)
   const classes = await classifyAll({ ...gateway, classify: (paths) => gateway.classify(paths, { signal }) }, files)
   if (signal?.aborted) return []
-  const read = await Promise.all(files.map((f) => readMeeting(folder, f, classes.get(f), signal)))
+  const read = await mapWithConcurrency(files, 16, (f) => readMeeting(folder, f, classes.get(f), signal))
   // Reads cut short by a superseding search answer 'Unavailable'; those rows are not a listing.
-  return signal?.aborted ? [] : read
+  return signal?.aborted ? [] : read.map((r) => r ?? null)
 }
 
 /** The gateway says this file's bytes are not on this device (or would not arrive in time). */
@@ -386,7 +400,8 @@ async function readMeetingUncached(
       }
     }
   } catch {
-    return null
+    // Transient decode/allocation/truncation throw: never poison readCache with null so next listing retries.
+    return UNREADABLE
   }
 }
 

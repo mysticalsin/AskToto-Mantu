@@ -1,4 +1,5 @@
 import { basename, join, resolve } from 'node:path'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import type { Settings, AskStart } from '@shared/ipc'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
 import {
@@ -1691,7 +1692,7 @@ export async function enqueueIngest(
   if (tracked) {
     const sameFile =
       process.platform === 'win32'
-        ? resolve(tracked.file).toLowerCase() === resolve(file).toLowerCase()
+        ? withoutVerbatimPrefix(resolve(tracked.file)).toLowerCase() === withoutVerbatimPrefix(resolve(file)).toLowerCase()
         : resolve(tracked.file) === resolve(file)
     if (sameFile) {
       if (assertAdmission) (tracked.admissionChecks ??= []).push(assertAdmission)

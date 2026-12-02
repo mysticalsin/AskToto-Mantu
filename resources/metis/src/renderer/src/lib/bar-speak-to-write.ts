@@ -1,9 +1,14 @@
 /**
  * Press-speak-write controller for the overlay Bar input.
- * Captures mono microphone audio in the renderer, releases every MediaStreamTrack
- * and AudioContext the moment capture stops, downsamples to 16 kHz mono (max 30s),
- * and feeds the active speech engine via window.toto.
+ * Captures mono microphone audio in the renderer, releases every MediaStreamTrack,
+ * InputMicAdmission lease, and AudioContext the moment capture stops, downsamples to
+ * 16 kHz mono (max 30s), and feeds the active speech engine via window.toto.
  */
+import {
+  acquireInteractiveMic,
+  isTransientAdmissionFailure,
+  type InputMicAdmission
+} from './input-mic-admission'
 
 export type BarSpeakToWriteState = 'idle' | 'listening' | 'transcribing' | 'error'
 
@@ -52,11 +57,21 @@ export interface BarSpeakAudioContext {
   close: () => Promise<void> | void
 }
 
+export interface BarSpeakAcquiredMic {
+  stream: BarSpeakMediaStream
+  admission?: Pick<InputMicAdmission, 'release' | 'onRevoke' | 'revoked'>
+}
+
 export interface BarSpeakToWriteDeps {
   getAsrBackend?: () => string | undefined
   getLanguage?: () => string | undefined
   getMicDeviceId?: () => string | undefined
+  /** Test seam: raw stream override. Production uses `acquireMic` (input-session admission lease + getUserMedia). */
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<BarSpeakMediaStream>
+  /** Production seam: acquires a main-authorized interactive mic lease + MediaStream. */
+  acquireMic?: (constraints: MediaStreamConstraints, signal: AbortSignal) => Promise<BarSpeakAcquiredMic>
+  /** Optional OS permission prompt contingency before retrying mic acquisition. */
+  requestMicPermission?: () => Promise<{ microphone?: string } | null | undefined>
   createAudioContext?: () => BarSpeakAudioContext
   parakeetFeed?: (
     samples: Float32Array,
@@ -178,6 +193,23 @@ function defaultGetUserMedia(constraints: MediaStreamConstraints): Promise<BarSp
   return navigator.mediaDevices.getUserMedia(constraints)
 }
 
+function defaultAcquireMic(
+  constraints: MediaStreamConstraints,
+  signal: AbortSignal
+): Promise<BarSpeakAcquiredMic> {
+  if (typeof window !== 'undefined' && typeof window.toto?.startInputSession === 'function') {
+    return acquireInteractiveMic(constraints, 'conversation', 'deliberate-talk', signal)
+  }
+  return defaultGetUserMedia(constraints).then((stream) => ({ stream }))
+}
+
+function defaultRequestMicPermission(): Promise<{ microphone?: string } | null | undefined> {
+  if (typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+    return window.toto.requestPermissionsUpfront('microphone').catch(() => null)
+  }
+  return Promise.resolve(null)
+}
+
 function defaultCreateAudioContext(): BarSpeakAudioContext {
   const Ctor =
     (typeof window !== 'undefined' &&
@@ -199,6 +231,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let runId = 0
   let disposed = false
   let stream: BarSpeakMediaStream | null = null
+  let admission: Pick<InputMicAdmission, 'release' | 'onRevoke' | 'revoked'> | null = null
+  let unsubRevoke: (() => void) | null = null
+  let admissionAbort: AbortController | null = null
   let audioCtx: BarSpeakAudioContext | null = null
   let sourceNode: BarSpeakAudioNode | null = null
   let processorNode: BarSpeakScriptProcessorNode | null = null
@@ -273,6 +308,27 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     }
     stopMediaTracks(stream)
     stream = null
+    if (unsubRevoke) {
+      try {
+        unsubRevoke()
+      } catch {
+        /* ignore */
+      }
+      unsubRevoke = null
+    }
+    if (admissionAbort) {
+      admissionAbort.abort()
+      admissionAbort = null
+    }
+    if (admission) {
+      const toRelease = admission
+      admission = null
+      try {
+        void Promise.resolve(toRelease.release()).catch(() => undefined)
+      } catch {
+        /* ignore release errors */
+      }
+    }
     if (audioCtx) {
       const ctxToClose = audioCtx
       audioCtx = null
@@ -303,37 +359,95 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       ? { deviceId: { ideal: micDeviceId }, channelCount: 1 }
       : { channelCount: 1 }
 
-    let acquiredStream: BarSpeakMediaStream
+    const abortController = new AbortController()
+    admissionAbort = abortController
+    const acquire: (constraints: MediaStreamConstraints, signal: AbortSignal) => Promise<BarSpeakAcquiredMic> =
+      deps.acquireMic ??
+      (deps.getUserMedia
+        ? async (constraints) => ({ stream: await deps.getUserMedia!(constraints) })
+        : defaultAcquireMic)
+    const requestMicPermission = deps.requestMicPermission ?? defaultRequestMicPermission
+
+    let acquired: BarSpeakAcquiredMic
+    let lastAcquireErr: unknown = null
+    const isBusyOrReserved = (err: unknown): boolean =>
+      err instanceof Error &&
+      (err.message === 'Microphone admission denied: busy' ||
+        err.message === 'Microphone admission denied: meeting_reserved')
     try {
-      const getUserMedia = deps.getUserMedia ?? defaultGetUserMedia
       try {
-        acquiredStream = await getUserMedia({ audio: audioConstraint })
-      } catch {
-        // Disconnected/stale deviceId or strict channelCount: retry with default system microphone.
-        acquiredStream = await getUserMedia({ audio: true })
+        acquired = await acquire({ audio: audioConstraint }, abortController.signal)
+      } catch (firstErr) {
+        lastAcquireErr = firstErr
+        if (disposed || currentRun !== runId || abortController.signal.aborted || isBusyOrReserved(firstErr)) {
+          throw firstErr
+        }
+        // If OS permission accept or Bluetooth HFP switch fired devicechange during startup,
+        // wait briefly for Chromium's audio device list to settle before retrying.
+        if (isTransientAdmissionFailure(firstErr)) {
+          await new Promise<void>((r) => setTimeout(r, 120))
+          if (disposed || currentRun !== runId || abortController.signal.aborted) throw firstErr
+        }
+        try {
+          // Disconnected/stale deviceId, strict channelCount, or settled startup devicechange: retry with default mic.
+          acquired = await acquire({ audio: true }, abortController.signal)
+        } catch (secondErr) {
+          lastAcquireErr = secondErr
+          if (disposed || currentRun !== runId || abortController.signal.aborted || isBusyOrReserved(secondErr)) {
+            throw secondErr
+          }
+          // Self-healing OS permission contingency (macOS TCC not-determined or freshly re-signed app):
+          // prompt OS microphone access once, wait for device graph settle if transient, then retry cleanly.
+          const perms = await requestMicPermission().catch(() => null)
+          if (perms?.microphone === 'denied') throw secondErr
+          if (isTransientAdmissionFailure(secondErr)) {
+            await new Promise<void>((r) => setTimeout(r, 120))
+          }
+          if (disposed || currentRun !== runId || abortController.signal.aborted) throw secondErr
+          acquired = await acquire({ audio: true }, abortController.signal)
+        }
       }
-    } catch {
+    } catch (finalErr) {
+      const err = finalErr ?? lastAcquireErr
+      if (admissionAbort === abortController) admissionAbort = null
       if (currentRun === runId) starting = false
       if (disposed || currentRun !== runId) return
-      emitTemporaryError('Microphone unavailable. Check microphone permission.')
+      if (err instanceof Error && err.message === 'Microphone admission denied: meeting_reserved') {
+        emitTemporaryError('Microphone is in use by your live meeting.')
+      } else if (err instanceof Error && err.message === 'Microphone admission denied: busy') {
+        emitTemporaryError('Microphone is already in use.')
+      } else {
+        emitTemporaryError('Microphone unavailable. Check microphone permission.')
+      }
       return
     }
 
-    if (disposed || currentRun !== runId) {
+    const acquiredStream = acquired.stream
+    const acquiredAdmission = acquired.admission ?? null
+
+    if (disposed || currentRun !== runId || acquiredAdmission?.revoked) {
+      if (admissionAbort === abortController) admissionAbort = null
+      if (currentRun === runId) starting = false
       stopMediaTracks(acquiredStream)
+      if (acquiredAdmission) void Promise.resolve(acquiredAdmission.release()).catch(() => undefined)
       return
     }
 
+    let createdCtx: BarSpeakAudioContext | null = null
     try {
       const createAudioContext = deps.createAudioContext ?? defaultCreateAudioContext
       const ctx = createAudioContext()
+      createdCtx = ctx
       // Electron/Chromium may start AudioContext suspended after an async getUserMedia boundary;
       // resume explicitly so onaudioprocess always fires and never records 0 samples silently.
       if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
         await Promise.resolve(ctx.resume())
       }
-      if (disposed || currentRun !== runId) {
+      if (disposed || currentRun !== runId || acquiredAdmission?.revoked) {
+        if (admissionAbort === abortController) admissionAbort = null
+        if (currentRun === runId) starting = false
         stopMediaTracks(acquiredStream)
+        if (acquiredAdmission) void Promise.resolve(acquiredAdmission.release()).catch(() => undefined)
         try {
           void ctx.close()
         } catch {
@@ -347,6 +461,12 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       const maxRawSamples = Math.max(1, Math.ceil((rate * maxDurationMs) / 1000))
 
       stream = acquiredStream
+      admission = acquiredAdmission
+      if (acquiredAdmission && typeof acquiredAdmission.onRevoke === 'function') {
+        unsubRevoke = acquiredAdmission.onRevoke(() => {
+          if (!disposed && currentRun === runId) cancel()
+        })
+      }
       audioCtx = ctx
       sourceNode = src
       processorNode = proc
@@ -355,18 +475,26 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
 
       proc.onaudioprocess = (event): void => {
         if (disposed || currentRun !== runId || state !== 'listening') return
-        const channel = event.inputBuffer.getChannelData(0)
-        if (!channel || channel.length === 0) return
-        const remaining = maxRawSamples - capturedRawSamples
-        if (remaining <= 0) {
-          void stop()
-          return
-        }
-        const slice = channel.length > remaining ? channel.subarray(0, remaining) : channel
-        chunks.push(new Float32Array(slice))
-        capturedRawSamples += slice.length
-        if (capturedRawSamples >= maxRawSamples) {
-          void stop()
+        try {
+          const buf = event.inputBuffer
+          if (!buf || ('numberOfChannels' in buf && typeof buf.numberOfChannels === 'number' && buf.numberOfChannels < 1)) {
+            return
+          }
+          const channel = buf.getChannelData(0)
+          if (!channel || channel.length === 0) return
+          const remaining = maxRawSamples - capturedRawSamples
+          if (remaining <= 0) {
+            void stop()
+            return
+          }
+          const slice = channel.length > remaining ? channel.subarray(0, remaining) : channel
+          chunks.push(new Float32Array(slice))
+          capturedRawSamples += slice.length
+          if (capturedRawSamples >= maxRawSamples) {
+            void stop()
+          }
+        } catch {
+          /* Bluetooth hands-free 0-channel or detached AudioBuffer frame: skip without crashing */
         }
       }
 
@@ -391,8 +519,19 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
       }, maxDurationMs)
     } catch {
+      if (admissionAbort === abortController) admissionAbort = null
       if (currentRun === runId) starting = false
+      if (createdCtx && createdCtx !== audioCtx) {
+        try {
+          void createdCtx.close()
+        } catch {
+          /* ignore */
+        }
+      }
       stopMediaTracks(acquiredStream)
+      if (acquiredAdmission && acquiredAdmission !== admission) {
+        void Promise.resolve(acquiredAdmission.release()).catch(() => undefined)
+      }
       releaseCaptureResources()
       if (!disposed && currentRun === runId) {
         emitTemporaryError('Could not start microphone capture.')

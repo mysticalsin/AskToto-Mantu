@@ -329,20 +329,44 @@ function edgar(): IntelAdapter {
   /** One download at a time: a second lookup shares it, so a failed one never overwrites a good one. */
   let loading: Promise<TickerRow[]> | null = null
   const download = async (ctx: Parameters<IntelAdapter['run']>[1], userAgent: string): Promise<TickerRow[]> => {
-    const res = await ctx.http(TICKERS_URL, { signal: ctx.signal, maxBytes: TICKERS_MAX_BYTES, userAgent })
-    const json = res && res.status === 200 ? (parseJson(res.text) as Record<string, unknown> | null) : null
-    const rows =
-      json && typeof json === 'object'
-        ? Object.values(json).flatMap((r) => {
-            const x = r as { cik_str?: unknown; ticker?: unknown; title?: unknown } | null
-            return x && typeof x.cik_str === 'number' && typeof x.ticker === 'string' && typeof x.title === 'string'
-              ? [{ cik: x.cik_str, ticker: x.ticker, title: x.title }]
-              : []
-          })
-        : []
-    // Only a file with rows is kept: a timeout or an unusable answer leaves nothing, so the next lookup tries again.
-    if (rows.length > 0) index = { at: ctx.nowMs, rows }
-    return rows
+    // Independent abort controller so caller #1 cancelling never poisons the shared SEC ticker index for others.
+    const ownAc = new AbortController()
+    const timer = setTimeout(() => ownAc.abort(), 20_000)
+    try {
+      const res = await ctx.http(TICKERS_URL, { signal: ownAc.signal, maxBytes: TICKERS_MAX_BYTES, userAgent })
+      const json = res && res.status === 200 ? (parseJson(res.text) as Record<string, unknown> | null) : null
+      const rows =
+        json && typeof json === 'object'
+          ? Object.values(json).flatMap((r) => {
+              const x = r as { cik_str?: unknown; ticker?: unknown; title?: unknown } | null
+              return x && typeof x.cik_str === 'number' && typeof x.ticker === 'string' && typeof x.title === 'string'
+                ? [{ cik: x.cik_str, ticker: x.ticker, title: x.title }]
+                : []
+            })
+          : []
+      // Only a file with rows is kept: a timeout or an unusable answer leaves nothing, so the next lookup tries again.
+      if (rows.length > 0) index = { at: ctx.nowMs, rows }
+      return rows
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const waitRows = (p: Promise<TickerRow[]>, signal: AbortSignal): Promise<TickerRow[]> => {
+    if (signal.aborted) return Promise.resolve([])
+    return new Promise<TickerRow[]>((resolve) => {
+      const onAbort = (): void => resolve([])
+      signal.addEventListener('abort', onAbort, { once: true })
+      p.then(
+        (rows) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(rows)
+        },
+        () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve([])
+        }
+      )
+    })
   }
   return {
     def: SOURCE('sec-edgar'),
@@ -354,9 +378,12 @@ function edgar(): IntelAdapter {
       const rows =
         index && ctx.nowMs - index.at <= TICKER_INDEX_MS
           ? index.rows
-          : await (loading ??= download(ctx, userAgent).finally(() => {
-              loading = null
-            }))
+          : await waitRows(
+              (loading ??= download(ctx, userAgent).finally(() => {
+                loading = null
+              })),
+              ctx.signal
+            )
       const want = company.ticker?.toUpperCase()
       const key = squash(stemOf(company.name))
       const row =
@@ -365,6 +392,7 @@ function edgar(): IntelAdapter {
       if (!row) return []
       const res = await ctx.http(`https://data.sec.gov/submissions/CIK${String(row.cik).padStart(10, '0')}.json`, {
         signal: ctx.signal,
+        maxBytes: 4 * 1024 * 1024,
         userAgent
       })
       if (!res || res.status !== 200) return []

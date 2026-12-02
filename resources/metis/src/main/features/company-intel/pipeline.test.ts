@@ -355,6 +355,35 @@ describe('lookup: end to end with fakes', () => {
     on = false
     expect(pipeline.cached(ACME)).toBeNull()
   })
+
+  it('forget() aborts in-flight lookups and prevents stale cache resurrection', async () => {
+    let resolveFetch!: (v: Response) => void
+    const pending = new Promise<Response>((res) => {
+      resolveFetch = res
+    })
+    let aborted = false
+    const pipeline = createIntelPipeline({
+      settings: () => ({ liveCoach: true, companyIntelSources: { 'gdelt-news': true }, companyIntelFeeds: [] }),
+      fetchFn: (_url, init) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true
+        })
+        return pending
+      },
+      now: () => NOW
+    })
+    const lookupPromise = pipeline.lookup(ACME)
+    pipeline.forget()
+    expect(aborted).toBe(true)
+    resolveFetch(
+      new Response(GDELT([gdeltRow('Acme late result', 'reuters.com', '20261110')]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    await lookupPromise
+    expect(pipeline.cached(ACME)).toBeNull()
+  })
 })
 
 describe('summary by the model, checked', () => {
