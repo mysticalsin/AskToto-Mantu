@@ -96,6 +96,18 @@ function ensureDirs(settings: Settings): string {
 const jsonCache = new Map<string, { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }>()
 const JSON_CACHE_MAX = 2000 // safety valve — see recall.ts's identical guard
 
+function touchJsonCache(
+  key: string,
+  entry: { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }
+): void {
+  jsonCache.delete(key)
+  if (jsonCache.size >= JSON_CACHE_MAX) {
+    const oldest = jsonCache.keys().next().value
+    if (oldest !== undefined) jsonCache.delete(oldest)
+  }
+  jsonCache.set(key, entry)
+}
+
 /** Bumps on every writeJson. Receipt Mode's match-key cache must not rely on directory mtime alone:
  *  a same-ms rewrite (alias added to an existing entity) can leave mtime unchanged on a busy disk. */
 let _writeGen = 0
@@ -120,7 +132,10 @@ export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown)
     return null
   }
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.value as T
+  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) {
+    touchJsonCache(p, hit)
+    return hit.value as T
+  }
   let value: T | null
   try {
     value = parse(JSON.parse(readSavedFile(p)))
@@ -129,8 +144,7 @@ export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown)
     // index.json never goes through readJson; its read/replace rules live in loadIndex (M2-0003).
     value = null
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, size, value })
+  touchJsonCache(p, { mtimeMs, size, value })
   return value
 }
 
@@ -153,8 +167,10 @@ export async function loadJson<T>(
   if (!('version' in fileClass)) return { status: 'unavailable' }
   const { mtimeMs, ctimeMs, size } = fileClass.version
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size)
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+    touchJsonCache(p, hit)
     return { status: 'ok', value: hit.value as T | null }
+  }
   if (fileClass.status !== 'ok') return { status: 'unavailable' }
   const read = await gateway.read(path)
   if (read.status === 'missing') {
@@ -169,9 +185,60 @@ export async function loadJson<T>(
   } catch {
     value = null
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, ctimeMs, size, value })
+  touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
   return { status: 'ok', value }
+}
+
+/**
+ * Batched equivalent of `loadJson`: classifies all relative paths in ONE storage-gateway call, serves
+ * unchanged files straight from the stat-validated `jsonCache`, and reads only changed/uncached files
+ * with bounded concurrency. Cuts up to 500 per-file classify round-trips down to 1.
+ */
+export async function loadJsonBatch<T>(
+  settings: Settings,
+  rels: readonly string[],
+  parse: (v: unknown, rel: string) => T,
+  concurrency = 16
+): Promise<Array<T | null>> {
+  if (rels.length === 0) return []
+  const root = brainRelDir()
+  const baseDir = brainDir(settings, root)
+  const gateway = storageAt(resolveMeetingsFolder(settings))
+  const paths = rels.map((rel) => join(root, rel))
+  const classes = await classifyAll(gateway, paths)
+  const results = await mapWithConcurrency(rels, concurrency, async (rel, idx) => {
+    const path = paths[idx] as string
+    const p = join(baseDir, rel)
+    const fileClass = classes.get(path)
+    if (!fileClass || fileClass.status === 'missing') {
+      jsonCache.delete(p)
+      return null
+    }
+    if (!('version' in fileClass)) return null
+    const { mtimeMs, ctimeMs, size } = fileClass.version
+    const hit = jsonCache.get(p)
+    if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+      touchJsonCache(p, hit)
+      return hit.value as T | null
+    }
+    if (fileClass.status !== 'ok') return null
+    const read = await gateway.read(path)
+    if (read.status === 'missing') {
+      jsonCache.delete(p)
+      return null
+    }
+    if (read.status !== 'ok') return null
+    let value: T | null
+    try {
+      const decoded = decodeSavedResult(read.bytes)
+      value = decoded.ok ? parse(JSON.parse(decoded.text), rel) : null
+    } catch {
+      value = null
+    }
+    touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+    return value
+  })
+  return results.map((item) => item ?? null)
 }
 
 async function listBrainNames(settings: Settings, relDir: string): Promise<string[] | null> {
@@ -646,6 +713,15 @@ export const loadAccount = async (s: Settings, slug: string): Promise<AccountEnt
   )
   return loaded.status === 'ok' ? loaded.value : null
 }
+export const loadAccountsBatch = async (s: Settings, slugs: readonly string[]): Promise<AccountEntity[]> => {
+  if (slugs.length === 0) return []
+  const rels = slugs.map((slug) => join('entities', 'account', `${slug}.json`))
+  const slugByRel = new Map(rels.map((rel, i) => [rel, slugs[i] as string]))
+  const loaded = await loadJsonBatch(s, rels, (v, rel) =>
+    migrateAccount(AccountEntitySchema.parse(v), slugByRel.get(rel) ?? '')
+  )
+  return loaded.filter((a): a is AccountEntity => a !== null)
+}
 export const writeAccount = async (s: Settings, slug: string, v: AccountEntity): Promise<void> => {
   ensureV1Backup(s)
   await writeJson(s, join('entities', 'account', `${slug}.json`), v)
@@ -675,23 +751,33 @@ const ENTITY_NAMES_CAP = 500
  */
 export async function loadEntityDisplayNames(s: Settings): Promise<{ names: string[] }> {
   const [personSlugs, accountSlugs] = await Promise.all([loadEntitySlugs(s, 'person'), loadEntitySlugs(s, 'account')])
-  const loads = [
-    ...personSlugs.map((slug) => () => loadPerson(s, slug)),
-    ...accountSlugs.map((slug) => () => loadAccount(s, slug))
-  ]
-  // D8-6: 16 reads at a time, and no new read once 500 names are in hand (the list is capped at 500).
-  const seen = new Set<string>()
-  const loaded = await mapWithConcurrency(
-    loads,
-    16,
-    async (load) => {
-      const name = (await load())?.name
-      if (name) seen.add(name)
-      return name
+  const entries = [
+    ...personSlugs.map((slug) => ({ kind: 'person' as const, slug, rel: join('entities', 'person', `${slug}.json`) })),
+    ...accountSlugs.map((slug) => ({ kind: 'account' as const, slug, rel: join('entities', 'account', `${slug}.json`) }))
+  ].slice(0, ENTITY_NAMES_CAP * 2)
+  if (entries.length === 0) return { names: [] }
+  const byRel = new Map(entries.map((e) => [e.rel, e]))
+  // Single batched classifyAll + stat-validated jsonCache hit + bounded 16-way read concurrency.
+  const loaded = await loadJsonBatch(
+    s,
+    entries.map((e) => e.rel),
+    (v, rel) => {
+      const meta = byRel.get(rel)
+      if (!meta) return null
+      return meta.kind === 'person'
+        ? migratePerson(PersonEntitySchema.parse(v), meta.slug)
+        : migrateAccount(AccountEntitySchema.parse(v), meta.slug)
     },
-    () => seen.size >= ENTITY_NAMES_CAP
+    16
   )
-  return { names: Array.from(new Set(loaded.filter((n): n is string => !!n))).slice(0, ENTITY_NAMES_CAP) }
+  const names = new Set<string>()
+  for (const entity of loaded) {
+    if (entity?.name) {
+      names.add(entity.name)
+      if (names.size >= ENTITY_NAMES_CAP) break
+    }
+  }
+  return { names: Array.from(names) }
 }
 
 /**

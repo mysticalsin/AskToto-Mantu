@@ -20,6 +20,8 @@ export function createIntelSummarise(deps: CoachCallDeps): (items: SummariseItem
         system: INTEL_SYSTEM_PROMPT,
         transcript: intelUserPrompt(items),
         idleMs: DEADLINE_MS,
+        disableThinking: true,
+        maxOutputTokens: 700,
         policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
         candidates,
         label: 'Company intel',

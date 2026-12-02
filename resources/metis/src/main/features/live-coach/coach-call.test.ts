@@ -511,3 +511,18 @@ describe('coachModelReady', () => {
     expect(coachModelReady(refused)).toBe(false)
   })
 })
+
+describe('createCoachAnalyzeFn — latency-sensitive DeepSeek reasoning control', () => {
+  it('disables hidden thinking (reasoningEffort: none) for DeepSeek so live checks finish within the live deadline', async () => {
+    const { analyze, createStream } = build(REPLY, {
+      provider: 'deepseek',
+      providerModels: { ...DEFAULT_SETTINGS.providerModels, deepseek: 'deepseek-v4-flash' }
+    })
+    const result = await analyze(request, signal)
+    expect(result.kind).toBe('ok')
+    expect(createStream).toHaveBeenCalledTimes(1)
+    const call = createStream.mock.calls[0][0] as StreamOpts & { reasoningEffort?: string }
+    expect(call.providerId).toBe('deepseek')
+    expect(call.reasoningEffort).toBe('none')
+  })
+})

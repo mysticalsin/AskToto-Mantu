@@ -179,7 +179,11 @@ export function resolveCoachAccount(
 }
 
 function companyWords(name: string): string[] {
-  return name.trim().toLowerCase().split(/\s+/).filter((word) => word.length > 0)
+  return name
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((word) => word.length > 0)
 }
 
 /** True when every word of `lead` is the same leading run in `full`. */
@@ -236,7 +240,7 @@ const newsOf = (
     const source = clip(item?.source ?? '', 80)
     if (!text || !source || !allowed.has(item?.sourceId ?? '')) continue
     kept.push({ text, source, date: item.date?.trim() ? clip(item.date, 40) : null })
-    if (kept.length >= 3) break
+    if (kept.length >= 5) break
   }
   return { news: kept, newsGap: null }
 }

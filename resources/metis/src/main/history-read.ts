@@ -72,25 +72,37 @@ export async function listMeetingFileNames(): Promise<string[]> {
 export async function listMeetingFolderFiles(): Promise<{ file: string; mode: string }[]> {
   const folder = resolveMeetingsFolder(getSettings())
   const names = await meetingFiles(folder)
-  const rows: { file: string; mode: string }[] = []
-  for (const file of names) rows.push({ file, mode: await readStoredMode(folder, file) })
-  return rows
+  if (names.length === 0) return []
+  const gateway = storageAt(folder)
+  const classes = await classifyAll(gateway, names)
+  return Promise.all(names.map(async (file) => ({ file, mode: await readStoredMode(folder, file, classes.get(file)) })))
 }
 
-async function readStoredMode(folder: string, file: string): Promise<string> {
+function classifyStoredModeText(text: string): string {
+  const fields = frontmatter(text)
+  const classified = classifyMeetingMode({
+    mode: fields.mode,
+    title: fields.title,
+    label: fields.call_type
+  })
+  if (classified.source === 'none') return ''
+  return classified.mode.length <= 64 ? classified.mode : ''
+}
+
+async function readStoredMode(folder: string, file: string, fileClass?: FileClass): Promise<string> {
   try {
+    const path = join(folder, file)
+    if (fileClass && 'version' in fileClass && fileClass.status === 'ok') {
+      const hit = cachedRead(path)
+      if (hit && hit.mtimeMs === fileClass.version.mtimeMs && hit.size === fileClass.version.size) {
+        return hit.read?.text ? classifyStoredModeText(hit.read.text) : ''
+      }
+    }
     const raw = await storageAt(folder).read(file)
     if (raw.status !== 'ok') return ''
-    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, file))
+    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, path)
     if (!decoded.ok || !decoded.text) return ''
-    const fields = frontmatter(decoded.text)
-    const classified = classifyMeetingMode({
-      mode: fields.mode,
-      title: fields.title,
-      label: fields.call_type
-    })
-    if (classified.source === 'none') return ''
-    return classified.mode.length <= 64 ? classified.mode : ''
+    return classifyStoredModeText(decoded.text)
   } catch {
     return ''
   }
@@ -104,6 +116,21 @@ export type HistoryRow = MeetingSummary
 interface Read {
   sum: HistoryRow
   text: string
+  /** Lazily populated and cached alongside `text` so Recall search avoids repeated frontmatter stripping and lowercasing. */
+  searchBody?: string
+  searchBodyLower?: string
+  searchTitleLower?: string
+}
+
+/** Allocation-free substring occurrence count (avoids creating temporary arrays via `split(term)`). */
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0
+  let pos = 0
+  while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+    count += 1
+    pos += needle.length
+  }
+  return count
 }
 
 /** A MeetingSummary stub for a REAL encrypted meeting that failed to decrypt on this device (foreign
@@ -402,12 +429,14 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
     // Strip the frontmatter block before scoring/snippeting so boilerplate keys (type, source,
     // status, etc.) don't manufacture hits or snippets for terms that never appear in the actual
     // recap/transcript body (mirrors the delimiter the frontmatter() helper already uses).
-    const body = stripMeetingFrontmatter(text)
-    const lc = body.toLowerCase()
+    // Memoized on the cached Read object so repeated keystrokes skip stripping and lowercasing.
+    const body = (r.searchBody ??= stripMeetingFrontmatter(text))
+    const lc = (r.searchBodyLower ??= body.toLowerCase())
+    const titleLc = (r.searchTitleLower ??= sum.title.toLowerCase())
     let score = 0
     for (const t of terms) {
-      const inTitle = sum.title.toLowerCase().includes(t) ? 3 : 0
-      const count = lc.split(t).length - 1
+      const inTitle = titleLc.includes(t) ? 3 : 0
+      const count = countOccurrences(lc, t)
       score += inTitle + count
     }
     if (score === 0) continue

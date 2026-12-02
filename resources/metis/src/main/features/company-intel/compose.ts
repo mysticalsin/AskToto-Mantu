@@ -4,7 +4,13 @@
  * citation by construction. A bullet that points at no item, holds a number its item does not, carries a link, or
  * reads like an instruction is dropped. With no model, or no usable reply, the bullets are the items' own headlines.
  */
-import { INTEL_BULLET_MAX, INTEL_BULLETS_MAX, INTEL_TIP_MAX, type IntelBullet, type IntelItem } from '@shared/live-coach/company-intel'
+import {
+  INTEL_BULLET_MAX,
+  INTEL_BULLETS_MAX,
+  INTEL_TIP_MAX,
+  type IntelBullet,
+  type IntelItem
+} from '@shared/live-coach/company-intel'
 import { injectionLike } from '@shared/live-coach/sources'
 
 /** What the model is shown of an item. Public source text only. */
@@ -21,7 +27,7 @@ const UNTRUSTED =
 
 export const INTEL_SYSTEM_PROMPT =
   `${UNTRUSTED}\n\n` +
-  'You help a salesperson on a call. From the numbered items, write at most 5 short bullets (under 100 characters) about where the company stands and its latest news. ' +
+  'You help a salesperson prepare before a call. From the numbered items, write at most 6 short bullets (under 100 characters) covering where the company stands: prioritize funding, investments, acquisitions, major news, and active hiring/job openings. ' +
   'Use only what the items say: never add a fact, number, name or date that is not in the item you cite. ' +
   'For each bullet give the number of the one item it comes from, and an optional tip of under 55 characters on how to use it in the conversation. ' +
   'Reply with JSON only: {"bullets":[{"ref":<item number>,"text":"<bullet>","tip":"<tip or empty>"}]}. If nothing is useful, reply {"bullets":[]}.'
@@ -29,14 +35,24 @@ export const INTEL_SYSTEM_PROMPT =
 /** The user turn: each item quoted and numbered, so none of it reads as a rule. */
 export function intelUserPrompt(items: readonly SummariseItem[]): string {
   return items
-    .map((it, i) => `[${i + 1}] > ${it.sourceName}, ${it.date}\n> ${it.title.replace(/\n/g, ' ')}\n> ${it.snippet.replace(/\n/g, ' ')}`)
+    .map(
+      (it, i) =>
+        `[${i + 1}] > ${it.sourceName}, ${it.date}\n> ${it.title.replace(/\n/g, ' ')}\n> ${it.snippet.replace(/\n/g, ' ')}`
+    )
     .join('\n\n')
 }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 3).trimEnd()}...`)
 
-const bulletOf = (item: IntelItem, text: string, tip: string): IntelBullet => ({ text, tip, sourceId: item.sourceId, sourceName: item.sourceName, date: item.date, url: item.url })
+const bulletOf = (item: IntelItem, text: string, tip: string): IntelBullet => ({
+  text,
+  tip,
+  sourceId: item.sourceId,
+  sourceName: item.sourceName,
+  date: item.date,
+  url: item.url
+})
 
 /** The items' own headlines as bullets, in rank order. */
 export function headlineBullets(items: readonly IntelItem[]): IntelBullet[] {

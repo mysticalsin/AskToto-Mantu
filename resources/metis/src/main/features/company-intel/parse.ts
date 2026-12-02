@@ -30,7 +30,11 @@ function text(raw: string | undefined): string {
   if (!raw) return ''
   const unwrapped = raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
   // Tags are removed before and after decoding, so markup that arrives escaped is not kept either.
-  return decode(unwrapped.replace(/<[^>]*>/g, ' ')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').replace(/\s+([.,;:!?])/g, '$1').trim()
+  return decode(unwrapped.replace(/<[^>]*>/g, ' '))
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([.,;:!?])/g, '$1')
+    .trim()
 }
 
 function field(block: string, tag: string): string | undefined {
@@ -66,7 +70,12 @@ export function parseRss(xml: string): RawEntry[] {
     out.push({
       title,
       link,
-      date: isoDay(text(field(block, 'pubDate')) || text(field(block, 'updated')) || text(field(block, 'published')) || text(field(block, 'dc:date'))),
+      date: isoDay(
+        text(field(block, 'pubDate')) ||
+          text(field(block, 'updated')) ||
+          text(field(block, 'published')) ||
+          text(field(block, 'dc:date'))
+      ),
       summary: text(field(block, 'description') ?? field(block, 'summary') ?? field(block, 'content'))
     })
   }
@@ -107,7 +116,12 @@ export function parseGdelt(json: unknown): GdeltEntry[] {
     if (!e || typeof e.title !== 'string' || typeof e.url !== 'string' || typeof e.domain !== 'string') continue
     const m = typeof e.seendate === 'string' ? /^(\d{4})(\d{2})(\d{2})/.exec(e.seendate) : null
     if (!/^https?:\/\//i.test(e.url)) continue
-    out.push({ title: text(e.title), link: e.url, date: m ? `${m[1]}-${m[2]}-${m[3]}` : null, domain: e.domain.toLowerCase() })
+    out.push({
+      title: text(e.title),
+      link: e.url,
+      date: m ? `${m[1]}-${m[2]}-${m[3]}` : null,
+      domain: e.domain.toLowerCase()
+    })
   }
   return out
 }
@@ -134,7 +148,8 @@ export function parseEdgarSubmissions(json: unknown): Filing[] {
     const acc = col('accessionNumber')[i]
     const doc = col('primaryDocument')[i]
     const desc = col('primaryDocDescription')[i]
-    if (typeof form !== 'string' || typeof date !== 'string' || typeof acc !== 'string' || typeof doc !== 'string') continue
+    if (typeof form !== 'string' || typeof date !== 'string' || typeof acc !== 'string' || typeof doc !== 'string')
+      continue
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[\d-]{10,20}$/.test(acc) || !/^[\w.-]+$/.test(doc)) continue
     out.push({
       form,
@@ -151,7 +166,8 @@ export interface HtmlProfile {
   description: string
 }
 
-const ERROR_PAGE = /\b(access denied|just a moment|attention required|forbidden|page not found|not found|403|404|cloudflare|captcha|verify you are human|domain for sale|parked)\b/i
+const ERROR_PAGE =
+  /\b(access denied|just a moment|attention required|forbidden|page not found|not found|403|404|cloudflare|captcha|verify you are human|domain for sale|parked)\b/i
 
 /** Official title and meta description from a company's own HTML page when it publishes no RSS feed. */
 export function parseHtmlProfile(html: string): HtmlProfile | null {
@@ -188,6 +204,102 @@ export function parseWikipediaSummary(json: unknown): WikiSummary | null {
     title: text(j.title),
     description: typeof j.description === 'string' ? text(j.description) : '',
     extract: text(j.extract),
-    link: typeof page === 'string' && /^https:\/\/[a-z.]*wikipedia\.org\//.test(page) ? page : `https://en.wikipedia.org/wiki/${encodeURIComponent(j.title.replace(/ /g, '_'))}`
+    link:
+      typeof page === 'string' && /^https:\/\/[a-z.]*wikipedia\.org\//.test(page)
+        ? page
+        : `https://en.wikipedia.org/wiki/${encodeURIComponent(j.title.replace(/ /g, '_'))}`
   }
+}
+
+export interface JobPosting {
+  title: string
+  department: string
+  location: string
+  url: string
+  date: string | null
+}
+
+const MAX_JOBS = 120
+
+/** Public Greenhouse job board JSON (`boards-api.greenhouse.io/v1/boards/{slug}/jobs`). */
+export function parseGreenhouseJobs(json: unknown): { total: number; jobs: JobPosting[] } {
+  const list = (json as { jobs?: unknown } | null)?.jobs
+  if (!Array.isArray(list)) return { total: 0, jobs: [] }
+  const jobs: JobPosting[] = []
+  for (const raw of list.slice(0, MAX_JOBS)) {
+    const j = raw as Record<string, unknown> | null
+    if (!j || typeof j.title !== 'string' || typeof j.absolute_url !== 'string' || !/^https:\/\//i.test(j.absolute_url))
+      continue
+    const loc =
+      typeof (j.location as { name?: unknown } | null)?.name === 'string'
+        ? text((j.location as { name: string }).name)
+        : ''
+    const depts = Array.isArray(j.departments) ? j.departments : []
+    const deptName =
+      typeof (depts[0] as { name?: unknown } | null)?.name === 'string' ? text((depts[0] as { name: string }).name) : ''
+    jobs.push({
+      title: text(j.title),
+      department: deptName,
+      location: loc,
+      url: j.absolute_url.trim(),
+      date: isoDay(
+        typeof j.updated_at === 'string'
+          ? j.updated_at
+          : typeof j.first_published === 'string'
+            ? j.first_published
+            : null
+      )
+    })
+  }
+  return { total: list.length, jobs }
+}
+
+/** Public Lever postings JSON (`api.lever.co/v0/postings/{slug}?mode=json`). */
+export function parseLeverPostings(json: unknown): { total: number; jobs: JobPosting[] } {
+  if (!Array.isArray(json)) return { total: 0, jobs: [] }
+  const jobs: JobPosting[] = []
+  for (const raw of json.slice(0, MAX_JOBS)) {
+    const j = raw as Record<string, unknown> | null
+    if (!j || typeof j.text !== 'string' || typeof j.hostedUrl !== 'string' || !/^https:\/\//i.test(j.hostedUrl))
+      continue
+    const cats = (j.categories as Record<string, unknown> | null) ?? null
+    const dept =
+      typeof cats?.department === 'string'
+        ? text(cats.department)
+        : typeof cats?.team === 'string'
+          ? text(cats.team)
+          : ''
+    const loc = typeof cats?.location === 'string' ? text(cats.location) : ''
+    const createdMs = typeof j.createdAt === 'number' && Number.isFinite(j.createdAt) ? j.createdAt : null
+    jobs.push({
+      title: text(j.text),
+      department: dept,
+      location: loc,
+      url: j.hostedUrl.trim(),
+      date: createdMs !== null ? isoDay(new Date(createdMs).toISOString()) : null
+    })
+  }
+  return { total: json.length, jobs }
+}
+
+/** Public Ashby job board JSON (`api.ashbyhq.com/posting-api/job-board/{slug}`). */
+export function parseAshbyJobs(json: unknown): { total: number; jobs: JobPosting[] } {
+  const list = (json as { jobs?: unknown } | null)?.jobs
+  if (!Array.isArray(list)) return { total: 0, jobs: [] }
+  const jobs: JobPosting[] = []
+  for (const raw of list.slice(0, MAX_JOBS)) {
+    const j = raw as Record<string, unknown> | null
+    const url = typeof j?.jobUrl === 'string' ? j.jobUrl : typeof j?.applyUrl === 'string' ? j.applyUrl : ''
+    if (!j || typeof j.title !== 'string' || !/^https:\/\//i.test(url)) continue
+    const dept = typeof j.department === 'string' ? text(j.department) : typeof j.team === 'string' ? text(j.team) : ''
+    const loc = typeof j.location === 'string' ? text(j.location) : ''
+    jobs.push({
+      title: text(j.title),
+      department: dept,
+      location: loc,
+      url: url.trim(),
+      date: isoDay(typeof j.publishedAt === 'string' ? j.publishedAt : null)
+    })
+  }
+  return { total: list.length, jobs }
 }

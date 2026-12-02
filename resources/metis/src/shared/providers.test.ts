@@ -66,7 +66,7 @@ describe('migrateRetiredModelId — provider-retired ids heal on read (MQA-001)'
 
 describe('reasoningEffortFor', () => {
   it('keeps DeepSeek V4 off its default thinking mode at the base tier (live suggest has a 15s budget)', () => {
-    expect(reasoningEffortFor('deepseek', 'base', false)).toBe('low')
+    expect(reasoningEffortFor('deepseek', 'base', false)).toBe('none')
     expect(reasoningEffortFor('deepseek', 'think', false)).toBe('high')
     expect(reasoningEffortFor('deepseek', 'deep', false)).toBe('high')
     expect(reasoningEffortFor('deepseek', 'base', true)).toBe('high') // user turned Métis thinking on

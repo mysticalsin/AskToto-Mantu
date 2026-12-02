@@ -9,7 +9,13 @@ export const COACH_CONTEXT_CACHE_MS = 60_000
  * News the coach may show. These sources already exist in company intel. Anything else, including a
  * profile, is not company news. No new network call is added to fill this.
  */
-export const COACH_NEWS_SOURCE_IDS = ['gdelt-news', 'company-newsroom', 'publisher-feeds'] as const
+export const COACH_NEWS_SOURCE_IDS = [
+  'gdelt-news',
+  'company-newsroom',
+  'publisher-feeds',
+  'job-boards',
+  'sec-edgar'
+] as const
 export type CoachNewsSourceId = (typeof COACH_NEWS_SOURCE_IDS)[number]
 
 /** Set when no cached news headline was available. The panel shows nothing for news in that case. */
@@ -43,7 +49,7 @@ export const CoachMeetingContextSchema = z.discriminatedUnion('kind', [
       deals: z.array(DealSchema).max(6),
       meetings: z.array(MeetingSchema).max(4),
       wins: z.array(WinSchema).max(2),
-      news: z.array(NewsSchema).max(3),
+      news: z.array(NewsSchema).max(5),
       newsGap: z.literal(COACH_NEWS_GAP).nullable()
     })
     .strict(),

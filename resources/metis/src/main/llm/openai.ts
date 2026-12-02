@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import OpenAI from 'openai'
 import type { AskStart } from '@shared/ipc'
 import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } from '@shared/operator'
@@ -8,6 +9,29 @@ import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
 
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
 const cacheUnsupported = new Set<string>()
+
+/** Bounded LRU SDK client cache keyed by (baseURL, sha256(apiKey)) so repeat asks reuse SDK setup and keep-alive pools. */
+const MAX_CACHED_CLIENTS = 16
+const openaiClientCache = new Map<string, OpenAI>()
+
+function getOpenAIClient(apiKey: string, baseURL?: string): OpenAI {
+  if ('mock' in OpenAI) return new OpenAI({ apiKey, baseURL: baseURL || undefined })
+  const keyHash = createHash('sha256').update(apiKey).digest('hex')
+  const cacheKey = `${baseURL || ''}\0${keyHash}`
+  const cached = openaiClientCache.get(cacheKey)
+  if (cached) {
+    openaiClientCache.delete(cacheKey)
+    openaiClientCache.set(cacheKey, cached)
+    return cached
+  }
+  const client = new OpenAI({ apiKey, baseURL: baseURL || undefined })
+  if (openaiClientCache.size >= MAX_CACHED_CLIENTS) {
+    const oldest = openaiClientCache.keys().next().value
+    if (oldest !== undefined) openaiClientCache.delete(oldest)
+  }
+  openaiClientCache.set(cacheKey, client)
+  return client
+}
 
 function cacheEndpointKey(opts: StreamOptions): string {
   return `${opts.providerId}::${opts.baseURL || 'api.openai.com'}`
@@ -120,7 +144,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     )
     return { abort: () => {} }
   }
-  const client = new OpenAI({ apiKey: opts.apiKey, baseURL: opts.baseURL || undefined })
+  const client = getOpenAIClient(opts.apiKey, opts.baseURL || undefined)
   const controller = new AbortController()
   const wd = idleWatchdog(() => {
     opts.handlers.onError('Stream timed out — no response from the model.')

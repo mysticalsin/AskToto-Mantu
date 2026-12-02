@@ -128,15 +128,45 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       }
     }
   })
+  let lastContextWarmKey: string | null = null
   // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
   host.ownerSession.onRevoked?.((_ref, reason) => {
     if (reason === 'sign-out' || reason === 'auth-changed') {
+      lastContextWarmKey = null
       intel.reset()
       revokeCoachSurface()
       coachContext.reset()
     }
   })
-  onRecordingEnded((meeting) => intel.end(meeting))
+  onRecordingEnded((meeting) => {
+    lastContextWarmKey = null
+    intel.end(meeting)
+  })
+  // Pre-warm both company intel (news, investments, filings, job boards) and coach context (previous meetings,
+  // people we met from their company, open deals) before the call so nothing needs to search during the call.
+  const prewarmForMeeting = async (meeting: {
+    startMs: number
+    endMs?: number
+    title: string
+    domains?: string[]
+  }): Promise<void> => {
+    await intel
+      .prefetch({
+        startMs: meeting.startMs,
+        endMs: meeting.endMs,
+        title: meeting.title,
+        attendeeDomains: meeting.domains ?? []
+      })
+      .catch(() => undefined)
+    // Refresh coachContext after intel finishes so the cached snapshot already includes held news & job openings,
+    // without disturbing an already-live recording's pinned context or repeating identical T-30 -> T-10 disk reloads.
+    const warmKey = `${Math.trunc(meeting.startMs)}:${intel.held()?.generatedAtMs ?? 0}`
+    if (recordingStartedAt() === null && !harness?.callLive() && lastContextWarmKey !== warmKey) {
+      lastContextWarmKey = warmKey
+      coachContext.reset()
+      await coachContext.get().catch(() => undefined)
+    }
+  }
   // The production brief is built once; its timer then runs until the app quits.
   let production: BriefService | null = null
   const productionBrief = (): BriefService =>
@@ -147,15 +177,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       coachingAllowed: deps.coachingAllowed,
       harnessCalendar: () => harness?.calendar() ?? null,
       harnessCallLive: () => harness?.callLive() ?? false,
-      onMeetingDue: (meeting) =>
-        void intel
-          .prefetch({
-            startMs: meeting.startMs,
-            endMs: meeting.endMs,
-            title: meeting.title,
-            attendeeDomains: meeting.domains ?? []
-          })
-          .catch(() => undefined)
+      onMeetingPrewarm: prewarmForMeeting,
+      onMeetingDue: prewarmForMeeting
     }).service)
   const brief: BriefService = deps.brief ?? {
     get: async (k) => productionBrief().get(k),
