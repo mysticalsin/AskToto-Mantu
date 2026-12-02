@@ -295,6 +295,7 @@ export function createCoachAnalyzeFn(
           systemParts: parts,
           transcript: userTurn,
           idleMs: coachDeadlineMs(candidates),
+          disableThinking: true,
           policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
           candidates,
           label: 'Live coach',

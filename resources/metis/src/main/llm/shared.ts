@@ -58,7 +58,7 @@ export interface StreamOptions {
    *  kimi-for-coding stops burning tokens on hidden reasoning, and to 'high' when the user turns Métis
    *  thinking on (thinkingMode 'always'). Only ever set for Kimi — undefined for every other provider, so
    *  their request bodies stay byte-identical; dropped on the same param-rejection retry as stream_options. */
-  reasoningEffort?: 'low' | 'medium' | 'high'
+  reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
   /**
    * Dust only: force a brand-new, uncached conversation for this request. Background jobs (brain
    * ingest) must NOT join the live meeting's cached conversation — they'd contaminate the meeting's

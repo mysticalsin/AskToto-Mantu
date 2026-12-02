@@ -533,17 +533,18 @@ const RETIRED_MODEL_IDS: Partial<Record<ProviderId, Record<string, string>>> = {
  *
  * - kimi: kimi-for-coding always reasons and burns tokens; keep it light unless the user turned Métis
  *   thinking on. Tier-independent, preserving the original behavior this replaced.
- * - deepseek: V4 Flash/Pro default to THINKING mode. Left alone, a live suggestion — which has only a
- *   15s idle budget in askStart — would sit behind a reasoning pass and time out, so the base tier
- *   explicitly asks for low effort and only think/deep (or thinkingMode 'always') asks for high.
+ * - deepseek: V4 Flash/Pro default to THINKING mode. Even 'low' keeps hidden thinking active and can
+ *   burn >30s on structured JSON or live suggest prompts (which have an 8s-15s budget), so the base
+ *   tier explicitly passes 'none' to disable thinking, while think/deep (or thinkingMode 'always')
+ *   asks for 'high'.
  */
 export function reasoningEffortFor(
   id: ProviderId,
   tier: ModelTier,
   thinkingAlways: boolean
-): 'low' | 'medium' | 'high' | undefined {
+): 'none' | 'low' | 'medium' | 'high' | undefined {
   if (id === 'kimi') return thinkingAlways ? 'high' : 'low'
-  if (id === 'deepseek') return thinkingAlways || tier === 'think' || tier === 'deep' ? 'high' : 'low'
+  if (id === 'deepseek') return thinkingAlways || tier === 'think' || tier === 'deep' ? 'high' : 'none'
   return undefined
 }
 

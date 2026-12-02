@@ -198,6 +198,8 @@ export interface TranscriptCompletionRequest {
   /** Copy for "no provider could run it". */
   noneMessage: string
   promptCacheKey?: string
+  /** Disable hidden reasoning/thinking on providers that default to thinking mode (e.g. DeepSeek V4 Flash) for latency-sensitive calls. */
+  disableThinking?: boolean
   /** Returns failure copy when an on-device result is unusable. Only the recap path sets it. */
   validateLocal?: (text: string, completion: StreamCompletion | undefined) => string | null
   signal?: AbortSignal
@@ -270,7 +272,10 @@ export async function runTranscriptCompletion(
             refreshDustAuth: provider === 'dust' ? deps.refreshDustAuth?.(settings) : undefined,
             model,
             temperature: settings.temperature,
-            reasoningEffort: reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
+            reasoningEffort:
+              request.disableThinking && provider === 'deepseek'
+                ? 'none'
+                : reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
             idleMs: request.idleMs,
             freshConversation: true,
             promptCacheKey: request.promptCacheKey,
