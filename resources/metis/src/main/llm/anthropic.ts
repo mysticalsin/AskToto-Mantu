@@ -1,7 +1,29 @@
+import { createHash } from 'node:crypto'
 import Anthropic from '@anthropic-ai/sdk'
 import type { AskStart } from '@shared/ipc'
 import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
+
+const MAX_CACHED_CLIENTS = 16
+const anthropicClientCache = new Map<string, Anthropic>()
+
+function getAnthropicClient(apiKey: string): Anthropic {
+  if ('mock' in Anthropic) return new Anthropic({ apiKey })
+  const cacheKey = createHash('sha256').update(apiKey).digest('hex')
+  const cached = anthropicClientCache.get(cacheKey)
+  if (cached) {
+    anthropicClientCache.delete(cacheKey)
+    anthropicClientCache.set(cacheKey, cached)
+    return cached
+  }
+  const client = new Anthropic({ apiKey })
+  if (anthropicClientCache.size >= MAX_CACHED_CLIENTS) {
+    const oldest = anthropicClientCache.keys().next().value
+    if (oldest !== undefined) anthropicClientCache.delete(oldest)
+  }
+  anthropicClientCache.set(cacheKey, client)
+  return client
+}
 
 function anthropicMessages(req: AskStart, includeVisionImage = true): Anthropic.MessageParam[] {
   const msgs: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }))
@@ -65,7 +87,7 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
     wd?.clear()
     opts.handlers.onError(errMsg(e))
   }
-  const client = new Anthropic({ apiKey: opts.apiKey })
+  const client = getAnthropicClient(opts.apiKey)
   // Claude Opus 4.7+, Sonnet 5+, and Fable/Mythos-class models removed sampling parameters — sending
   // `temperature` returns a 400 on every request (the default model claude-opus-4-8 is one of them).
   // Omit it there; older models keep honoring the user's temperature setting.
@@ -76,7 +98,7 @@ export function streamAnthropic(opts: StreamOptions): StreamHandle {
     usedVision = includeVision && Boolean(opts.req.visionImage)
     const stream = client.messages.stream({
       model: opts.model,
-      max_tokens: opts.req.mode === 'recap' ? 8192 : 4096, // recaps run long — give them headroom
+      max_tokens: opts.maxOutputTokens ?? (opts.req.mode === 'recap' ? 8192 : 4096), // recaps run long — give them headroom
       ...(noTemperature ? {} : { temperature: opts.temperature }),
       // Breakpoint on the last STABLE system block. 1h TTL: meetings have coffee-break gaps.
       system: systemBlocks(opts, ttl),

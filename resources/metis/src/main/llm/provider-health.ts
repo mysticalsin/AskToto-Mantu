@@ -104,6 +104,8 @@ export function isAuthFailure(message: unknown): boolean {
     /authentication fails/.test(text) ||
     /invalid[_\s-]*api[_\s-]*key/.test(text) ||
     /(api )?key.*(invalid|expired|revoked|disabled)/.test(text) ||
+    /(token|session|credential|login)s?\s+(has\s+|have\s+|is\s+)?(been\s+)?(expired|invalid|revoked)/.test(text) ||
+    /expired[_\s-]+(\w+[_\s-]+)?(token|session|credential|login)/.test(text) ||
     /permission denied/.test(text)
   )
 }

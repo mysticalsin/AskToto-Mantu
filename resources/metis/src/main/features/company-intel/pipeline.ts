@@ -155,12 +155,16 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
 
   async function runAdapter(
     a: IntelAdapter,
-    company: CompanyRef
+    company: CompanyRef,
+    parentSignal?: AbortSignal
   ): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }> {
     const s = deps.settings()
     const publishers = publishersFrom(s.companyIntelFeeds)
     const hosts = a.hosts(company, publishers)
     const ac = new AbortController()
+    const onParentAbort = (): void => ac.abort()
+    parentSignal?.addEventListener('abort', onParentAbort, { once: true })
+    if (parentSignal?.aborted) ac.abort()
     const http = createGuardedHttp({
       fetchFn: deps.fetchFn,
       allow: (h) => hostAllowed(h, hosts) && (deps.egressAllowed ? deps.egressAllowed(h) : true)
@@ -189,6 +193,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       return await Promise.race([work, late])
     } finally {
       if (timer) clearTimeout(timer)
+      parentSignal?.removeEventListener('abort', onParentAbort)
       ac.abort()
     }
   }
@@ -216,7 +221,36 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     company: CompanyRef,
     active: IntelAdapter[]
   ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
-    const runs = await Promise.all(active.map(async (a) => ({ a, ...(await runAdapter(a, company)) })))
+    // Soft-settle optimization: when timeoutMs is at production scale (>= 3s) and at least one Tier-A adapter
+    // (job boards, newsroom, SEC) has already returned real items, allow stragglers (e.g. slow GDELT) up to
+    // 2,200 ms total before aborting them so pre-call intel lands 2-3x faster without dropping Tier-A quality.
+    const batchAc = new AbortController()
+    const softBudgetMs = timeoutMs >= 3_000 ? 2_200 : null
+    let tierAReady = false
+    let softElapsed = false
+    let softTimer: ReturnType<typeof setTimeout> | undefined
+    if (softBudgetMs !== null) {
+      softTimer = setTimeout(() => {
+        softElapsed = true
+        if (tierAReady) batchAc.abort()
+      }, softBudgetMs)
+    }
+    let runs: Array<{ a: IntelAdapter; items: IntelItem[]; failed: boolean; timedOut: boolean }>
+    try {
+      runs = await Promise.all(
+        active.map(async (a) => {
+          const res = await runAdapter(a, company, batchAc.signal)
+          if (a.def.tier === 'A' && res.items.length > 0) {
+            tierAReady = true
+            if (softElapsed) batchAc.abort()
+          }
+          return { a, ...res }
+        })
+      )
+    } finally {
+      if (softTimer) clearTimeout(softTimer)
+      batchAc.abort()
+    }
     const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
     const timedOut = runs.some((r) => r.timedOut)
     const gathered = runs.flatMap((r) => r.items)

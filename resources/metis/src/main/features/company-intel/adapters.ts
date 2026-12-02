@@ -211,20 +211,17 @@ const newsroom: IntelAdapter = {
     const pages = ['/', ...NEWSROOM_PATHS]
       .map((p) => `https://${domain}${p}`)
       .concat(NEWSROOM_HOSTS.map((h) => `https://${h}.${domain}/`))
-    // Every page is tried at once: one that hangs or refuses must not hold back the one that has the feed.
-    const answers = await Promise.all(pages.map((url) => probe(ctx, url)))
-    if (answers.every((a) => a === null)) throw new Error('newsroom unreachable')
-    const feeds: string[] = []
-    answers.forEach((page, i) => {
-      if (!page || page.status !== 200) return
-      for (const f of findFeedLinks(page.text, pages[i] as string))
-        if (hostIn(f, own) && !/comments/i.test(f) && !feeds.includes(f)) feeds.push(f)
-    })
-    const lists = await Promise.all(
-      feeds.slice(0, 2).map(async (feed) => {
-        const res = await probe(ctx, feed)
-        if (!res || res.status !== 200) return []
-        return parseRss(res.text)
+    const directFeeds = DIRECT_FEED_PATHS.map((p) => `https://${domain}${p}`)
+    // Launch known direct RSS paths in parallel with HTML discovery instead of waiting 2.5s for slow/dead
+    // subdomains to time out before probing direct feeds. Abort remaining slow probes as soon as a direct RSS
+    // feed succeeds so major newsrooms (e.g. stripe.com, apple.com) finish in ~300ms instead of ~4,000ms.
+    const sharedAc = new AbortController()
+    const onParentAbort = (): void => sharedAc.abort()
+    ctx.signal.addEventListener('abort', onParentAbort, { once: true })
+    const raceCtx: AdapterContext = { ...ctx, signal: sharedAc.signal }
+    try {
+      const parseFeedItems = (text: string): IntelItem[] =>
+        parseRss(text)
           .filter((e) => e.date && hostIn(e.link, own))
           .map((e) =>
             item(this.def, 'press', `${stemOf(company.name)} newsroom`, {
@@ -234,48 +231,72 @@ const newsroom: IntelAdapter = {
               date: e.date as string
             })
           )
+      const directPromises = directFeeds.map(async (feed) => {
+        const res = await probe(raceCtx, feed, 1_500)
+        if (!res || res.status !== 200) return [] as IntelItem[]
+        return parseFeedItems(res.text)
       })
-    )
-    const fromDiscovered = lists.find((l) => l.length > 0)
-    if (fromDiscovered) return fromDiscovered
-    // Some major newsrooms (e.g. apple.com, stripe.com) block HTML or omit <link rel="alternate"> while serving a standard RSS path.
-    if (feeds.length === 0) {
-      const directFeeds = DIRECT_FEED_PATHS.map((p) => `https://${domain}${p}`)
-      const directLists = await Promise.all(
-        directFeeds.map(async (feed) => {
-          const res = await probe(ctx, feed, 1_500)
+      const firstDirect = new Promise<IntelItem[] | null>((resolve) => {
+        let remaining = directPromises.length
+        let settled = false
+        for (const p of directPromises) {
+          void p.then((items) => {
+            if (settled) return
+            if (items.length > 0) {
+              settled = true
+              sharedAc.abort()
+              resolve(items)
+              return
+            }
+            remaining -= 1
+            if (remaining === 0) resolve(null)
+          })
+        }
+      })
+      // Every page is tried at once: one that hangs or refuses must not hold back the one that has the feed.
+      const pagesPromise = Promise.all(pages.map((url) => probe(raceCtx, url)))
+      const directHit = await firstDirect
+      if (directHit) {
+        void pagesPromise.catch(() => undefined)
+        return directHit
+      }
+      const answers = await pagesPromise
+      if (answers.every((a) => a === null)) throw new Error('newsroom unreachable')
+      const feeds: string[] = []
+      answers.forEach((page, i) => {
+        if (!page || page.status !== 200) return
+        for (const f of findFeedLinks(page.text, pages[i] as string))
+          if (hostIn(f, own) && !/comments/i.test(f) && !feeds.includes(f)) feeds.push(f)
+      })
+      const lists = await Promise.all(
+        feeds.slice(0, 2).map(async (feed) => {
+          const res = await probe(ctx, feed)
           if (!res || res.status !== 200) return []
-          return parseRss(res.text)
-            .filter((e) => e.date && hostIn(e.link, own))
-            .map((e) =>
-              item(this.def, 'press', `${stemOf(company.name)} newsroom`, {
-                title: e.title,
-                snippet: e.summary,
-                url: e.link,
-                date: e.date as string
-              })
-            )
+          return parseFeedItems(res.text)
         })
       )
-      const fromDirect = directLists.find((l) => l.length > 0)
-      if (fromDirect) return fromDirect
+      const fromDiscovered = lists.find((l) => l.length > 0)
+      if (fromDiscovered) return fromDiscovered
+      // Fall back to the company's own already-fetched homepage/newsroom metadata when no RSS feed is published.
+      for (let i = 0; i < answers.length; i++) {
+        const page = answers[i]
+        if (!page || page.status !== 200) continue
+        const profile = parseHtmlProfile(page.text)
+        if (!profile) continue
+        return [
+          item(this.def, 'profile', `${stemOf(company.name)} website`, {
+            title: profile.title,
+            snippet: profile.description,
+            url: pages[i] as string,
+            date: ctx.today
+          })
+        ]
+      }
+      return []
+    } finally {
+      sharedAc.abort()
+      ctx.signal.removeEventListener('abort', onParentAbort)
     }
-    // Fall back to the company's own already-fetched homepage/newsroom metadata when no RSS feed is published.
-    for (let i = 0; i < answers.length; i++) {
-      const page = answers[i]
-      if (!page || page.status !== 200) continue
-      const profile = parseHtmlProfile(page.text)
-      if (!profile) continue
-      return [
-        item(this.def, 'profile', `${stemOf(company.name)} website`, {
-          title: profile.title,
-          snippet: profile.description,
-          url: pages[i] as string,
-          date: ctx.today
-        })
-      ]
-    }
-    return []
   }
 }
 

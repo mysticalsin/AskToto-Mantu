@@ -1,7 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, type App } from 'electron'
-import type { AccountEntity } from '@shared/brain'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
 import { readAliasMap } from '../brain/corrections'
@@ -10,7 +9,7 @@ import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetings } from '../brain/publish'
 import { queryAgendaMemory } from '../brain/agenda-memory'
 import {
-  loadAccount,
+  loadAccountsBatch,
   loadDeal,
   loadEntitySlugs,
   loadPerson,
@@ -72,8 +71,7 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
     confidential: readConfidentialMeetings,
     async accounts(settings) {
       const slugs = (await loadEntitySlugs(settings, 'account')).slice(0, MAX_ACCOUNTS_READ)
-      const loaded = await Promise.all(slugs.map((slug) => loadAccount(settings, slug)))
-      return loaded.filter((a): a is AccountEntity => a !== null)
+      return loadAccountsBatch(settings, slugs)
     },
     person: loadPerson,
     deal: loadDeal,
