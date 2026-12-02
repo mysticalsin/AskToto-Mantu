@@ -31,7 +31,14 @@ export function startCoachBriefSchedule(deps: CoachBriefScheduleDeps): () => voi
   const fired: string[] = []
   let running = false
   const tick = async (): Promise<void> => {
-    if (running || !deps.enabled()) return
+    if (running) return
+    let isEnabled = false
+    try {
+      isEnabled = deps.enabled()
+    } catch {
+      return
+    }
+    if (!isEnabled) return
     running = true
     try {
       const nowMs = deps.now()

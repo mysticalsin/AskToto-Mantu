@@ -110,4 +110,22 @@ describe('pre-call brief schedule', () => {
     expect(onPrewarm).toHaveBeenCalledTimes(1)
     expect(onDue).toHaveBeenCalledTimes(1)
   })
+
+  it('never leaks an unhandled rejection when enabled() throws during an immediate boot tick', async () => {
+    const onDue = vi.fn()
+    const stop = startCoachBriefSchedule({
+      enabled: () => {
+        throw new Error('auth not initialized yet')
+      },
+      next: async () => null,
+      onDue,
+      now: () => 0,
+      runImmediate: true,
+      setIntervalFn: () => ({ unref: vi.fn() }) as unknown as ReturnType<typeof setInterval>,
+      clearIntervalFn: vi.fn()
+    })
+    for (let n = 0; n < 5; n++) await Promise.resolve()
+    expect(onDue).not.toHaveBeenCalled()
+    stop()
+  })
 })

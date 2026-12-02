@@ -14,6 +14,7 @@ import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './featur
 import { join } from 'node:path'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
+import { mapWithConcurrency } from './infra/concurrency'
 import type { FileClass } from './infra/storage/gateway'
 import { getSettings } from './store'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
@@ -75,7 +76,11 @@ export async function listMeetingFolderFiles(): Promise<{ file: string; mode: st
   if (names.length === 0) return []
   const gateway = storageAt(folder)
   const classes = await classifyAll(gateway, names)
-  return Promise.all(names.map(async (file) => ({ file, mode: await readStoredMode(folder, file, classes.get(file)) })))
+  const rows = await mapWithConcurrency(names, 16, async (file) => ({
+    file,
+    mode: await readStoredMode(folder, file, classes.get(file))
+  }))
+  return rows.map((row, i) => row ?? { file: names[i] as string, mode: '' })
 }
 
 function classifyStoredModeText(text: string): string {
@@ -91,11 +96,19 @@ function classifyStoredModeText(text: string): string {
 
 async function readStoredMode(folder: string, file: string, fileClass?: FileClass): Promise<string> {
   try {
+    // Never hydrate cloud-only OneDrive/iCloud placeholders or open non-regular files (FIFO/socket).
+    if (fileClass && (fileClass.status !== 'ok' || ('isRegular' in fileClass && !fileClass.isRegular))) return ''
     const path = join(folder, file)
-    if (fileClass && 'version' in fileClass && fileClass.status === 'ok') {
+    if (fileClass && 'version' in fileClass) {
       const hit = cachedRead(path)
-      if (hit && hit.mtimeMs === fileClass.version.mtimeMs && hit.size === fileClass.version.size) {
-        return hit.read?.text ? classifyStoredModeText(hit.read.text) : ''
+      // Ask documents cache stripped search text without frontmatter; only reuse cached text with intact frontmatter.
+      if (
+        hit &&
+        hit.mtimeMs === fileClass.version.mtimeMs &&
+        hit.size === fileClass.version.size &&
+        hit.read?.text.startsWith('---')
+      ) {
+        return classifyStoredModeText(hit.read.text)
       }
     }
     const raw = await storageAt(folder).read(file)
