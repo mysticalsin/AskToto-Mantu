@@ -123,6 +123,8 @@ export function sanitizeBotHostName(raw: string): string {
   return capped || 'the organiser'
 }
 
+export const METIS_BOT_DISPLAY_NAME = 'Métis NoteTaker'
+
 export function buildDemodeskConsentPackage(hostName: string, language?: string | null): {
   botName: string
   spokenPrompt: string
@@ -132,7 +134,7 @@ export function buildDemodeskConsentPackage(hostName: string, language?: string 
   const lang = normalizeConsentLang(language)
   const host = sanitizeBotHostName(hostName)
   return {
-    botName: `Métis notes for ${host}`,
+    botName: METIS_BOT_DISPLAY_NAME,
     spokenPrompt: SPOKEN_CONSENT[lang],
     chatMessage: CHAT_CONSENT[lang](host),
     language: lang

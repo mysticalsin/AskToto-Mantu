@@ -11,7 +11,7 @@ describe('T-01 join, roster, announce', () => {
     await w.clock.advance(5_000)
 
     const bot = w.provider.rosterSnapshot().find((p) => p.isBot)
-    expect(bot?.name).toBe('Métis notes for Ada Example')
+    expect(bot?.name).toBe('Métis NoteTaker')
     const session = w.bot.state
     expect(['announced', 'recording']).toContain(session)
 

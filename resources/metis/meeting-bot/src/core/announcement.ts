@@ -80,9 +80,11 @@ export function buildDemodeskConsentAnnouncement(lang: string | undefined | null
   return DEMODESK_CHAT[normalizeLang(lang)](sanitizeHostName(hostName))
 }
 
-/** The participant name the bot joins under. */
-export function botDisplayName(hostName: string): string {
-  return `Métis notes for ${sanitizeHostName(hostName)}`
+export const METIS_BOT_DISPLAY_NAME = 'Métis NoteTaker'
+
+/** The participant name the bot joins under across Teams, Zoom, Google Meet, and other platforms. */
+export function botDisplayName(_hostName?: string): string {
+  return METIS_BOT_DISPLAY_NAME
 }
 
 // ---- recognising a Métis announcement (ours or another bot's) --------------------------------------------------------
@@ -120,7 +122,8 @@ export function stripAnnouncements(text: string): string {
   return out.replace(/\s+/g, ' ').trim()
 }
 
-/** True for the display name every Métis bot joins under ("Métis notes for <name>", or its localised form). */
+/** True for the display name every Métis bot joins under ("Métis NoteTaker" or legacy "Métis notes for <name>"). */
 export function isMetisBotName(name: string): boolean {
-  return foldPlain(name).startsWith('metis notes ')
+  const folded = foldPlain(name)
+  return folded === 'metis notetaker' || folded.startsWith('metis notetaker ') || folded.startsWith('metis notes ')
 }
