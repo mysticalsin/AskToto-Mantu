@@ -23,14 +23,15 @@ describe('multi-platform Demodesk meeting bot & consent', () => {
     expect(detectMeetingPlatform('https://evil.example/zoom.us/j/123')).toBeNull()
   })
 
-  it('builds localized Demodesk spoken + chat consent with sanitized host names', () => {
+  it('builds localized Demodesk spoken + chat consent with Métis NoteTaker display name and sanitized host', () => {
     const en = buildDemodeskConsentPackage('Tony @everyone https://evil.test', 'en-US')
-    expect(en.botName).toBe('Métis notes for Tony everyone')
+    expect(en.botName).toBe('Métis NoteTaker')
     expect(en.spokenPrompt).toBe('This call is being recorded by Métis. Do you consent?')
     expect(en.chatMessage).toContain('This call is being recorded by Métis (for Tony everyone). Do you consent?')
     expect(en.chatMessage).toContain("Type 'stop recording'")
 
     const fr = buildDemodeskConsentPackage('Claire Dupont', 'fr-FR')
+    expect(fr.botName).toBe('Métis NoteTaker')
     expect(fr.spokenPrompt).toContain('Consentez-vous')
     expect(fr.chatMessage).toContain("arrête l'enregistrement")
   })
@@ -62,7 +63,7 @@ describe('multi-platform Demodesk meeting bot & consent', () => {
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toBe('https://us-west-2.recall.ai/api/v1/bot/')
     const payload = JSON.parse(String(init?.body))
-    expect(payload.bot_name).toBe('Métis notes for Tony Stark')
+    expect(payload.bot_name).toBe('Métis NoteTaker')
     expect(payload.chat.on_bot_join.message).toContain('Do you consent?')
     expect(payload.automatic_audio_output.in_call_recording.data.text).toBe(
       'This call is being recorded by Métis. Do you consent?'
