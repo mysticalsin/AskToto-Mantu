@@ -64,6 +64,13 @@ jobs:
               src/main/brain/okf-daily-organizer.test.ts \
               src/main/brain/context.test.ts \
               src/main/brain/brain.test.ts \
+              src/main/updater.test.ts \
+              src/main/updater.lifecycle.test.ts \
+              src/main/teams-meeting-presence.test.ts \
+              src/main/features/meeting-presence/multi-platform-bot.test.ts \
+              src/renderer/src/features/settings/CalendarTab.teams-notice.test.tsx \
+              src/renderer/src/components/OverlayToasts.update-restart.test.ts \
+              src/renderer/src/copy-no-em-dash.contract.test.ts \
               src/renderer/src/lib/bar-speak-to-write.test.ts \
               src/renderer/src/lib/listen-audio-recovery.win32.test.ts \
               src/renderer/src/lib/input-mic-admission.test.ts
@@ -75,12 +82,22 @@ jobs:
               src/main/brain/context.test.ts \
               src/main/brain/context-proofs.test.ts \
               src/main/brain/brain.test.ts \
+              src/main/updater.test.ts \
+              src/main/updater.lifecycle.test.ts \
+              src/main/teams-meeting-presence.test.ts \
+              src/main/features/meeting-presence/multi-platform-bot.test.ts \
+              src/renderer/src/features/settings/CalendarTab.teams-notice.test.tsx \
+              src/renderer/src/components/OverlayToasts.update-restart.test.ts \
+              src/renderer/src/copy-no-em-dash.contract.test.ts \
               src/renderer/src/lib/bar-speak-to-write.test.ts \
               src/renderer/src/lib/listen-audio-recovery.test.ts \
               src/renderer/src/lib/listen-audio-recovery.win32.test.ts \
               src/renderer/src/lib/input-mic-admission.test.ts
           fi
           npx vitest run intelligence/
+          (cd operator && npx vitest run src/feedback/github-issues.test.ts src/feedback/azure-devops.test.ts)
+          (cd teams-presence && npx vitest run src/policy.test.ts src/join.test.ts src/callback.test.ts)
+          (cd meeting-bot && npx vitest run src/core/announcement.test.ts)
 
       - name: Static main-import check & QA Electron bundle build
         run: |

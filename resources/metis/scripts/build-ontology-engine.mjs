@@ -5,7 +5,7 @@
  */
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -13,6 +13,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ENGINE_DIR = join(ROOT, 'native', 'ontology-engine')
 const EXE = process.platform === 'win32' ? 'ontology-engine.exe' : 'ontology-engine'
 const BIN_PATH = join(ENGINE_DIR, 'target', 'release', EXE)
+const STAGE_PATH = join(ROOT, 'resources', 'ontology-engine', EXE)
 const STAMP_PATH = join(ROOT, 'build', `.ontology-engine-${process.platform}-${process.arch}.sha256`)
 
 export function computeOntologyEngineInputHash(engineDir = ENGINE_DIR, rootDir = ROOT) {
@@ -57,14 +58,17 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(imp
 if (isMain) {
   const force = process.env.METIS_FORCE_ONTOLOGY_BUILD === '1'
   const check = force ? { upToDate: false, hash: null } : ontologyEngineUpToDate()
-  if (check.upToDate) {
+  if (check.upToDate && existsSync(STAGE_PATH)) {
     console.log(`[build-ontology-engine] up to date (${check.hash.slice(0, 8)}) — skipped`)
     process.exit(0)
   }
   const run = spawnSync('cargo', ['build', '--release'], { cwd: ENGINE_DIR, stdio: 'inherit' })
   if (run.status !== 0) process.exit(run.status ?? 1)
+  mkdirSync(dirname(STAGE_PATH), { recursive: true })
+  copyFileSync(BIN_PATH, STAGE_PATH)
+  if (process.platform !== 'win32') chmodSync(STAGE_PATH, 0o755)
   const hash = check.hash ?? computeOntologyEngineInputHash()
   mkdirSync(dirname(STAMP_PATH), { recursive: true })
   writeFileSync(STAMP_PATH, `${hash}\n`, 'utf8')
-  console.log(`[build-ontology-engine] built ${BIN_PATH} (${hash.slice(0, 8)})`)
+  console.log(`[build-ontology-engine] built ${BIN_PATH} & staged ${STAGE_PATH} (${hash.slice(0, 8)})`)
 }
