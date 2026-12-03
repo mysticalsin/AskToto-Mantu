@@ -32,6 +32,7 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory } from './agenda-memory'
+import { queryBrainOntology } from './ontology-engine'
 
 export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
@@ -567,6 +568,41 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     for (const hit of agendaHits) lines.push(hit.line)
   } catch {
     // Agenda memory is strictly additive; never degrade core brain recall if unreadable.
+  }
+
+  // Sub-millisecond Rust Auto-Ontology semantic enrichment: when the partition's ontology is compiled,
+  // append NVIDIA note.py-ordered revisions (`supersedes`), unresolved contradictions (`contradicts`),
+  // and multi-hop entity join paths (`find_join_path`) without changing any visual surface or blocking Ask.
+  if (lines.length > 0) {
+    try {
+      const ont = await queryBrainOntology(brainDir(s), text, 6)
+      if (ont && ont.ok && ont.noteBlock) {
+        const extraLines: string[] = []
+        if (ont.revisions.length > 0) {
+          extraLines.push(
+            'Revised values (current first, earlier superseded):\n' +
+              ont.revisions.slice(0, 3).map((r) => `- ${r}`).join('\n')
+          )
+        }
+        if (ont.contradictions.length > 0) {
+          extraLines.push(
+            'Unresolved contradictions (report both, do not silently pick one):\n' +
+              ont.contradictions.slice(0, 3).map((c) => `- ${c}`).join('\n')
+          )
+        }
+        if (ont.joinPaths.length > 0) {
+          extraLines.push(
+            'Connected ontology paths:\n' +
+              ont.joinPaths.slice(0, 3).map((p) => `- ${p}`).join('\n')
+          )
+        }
+        if (extraLines.length > 0) {
+          lines.push(extraLines.join('\n'))
+        }
+      }
+    } catch {
+      // Strictly additive: never degrade core brain recall if ontology query is unavailable.
+    }
   }
 
   if (lines.length === 0) {
