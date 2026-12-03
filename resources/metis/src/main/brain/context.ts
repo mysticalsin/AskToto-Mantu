@@ -21,6 +21,7 @@ import {
   readBrainEntityFingerprint,
   slugify,
   brainDir,
+  brainWriteGeneration,
   readIndex,
   type BrainEntityByKind,
   type BrainEntityKind
@@ -31,6 +32,7 @@ import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } f
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import type { MatchKeyEntry } from './match-key-cache'
+import { queryBrainOntology } from './ontology-engine'
 
 export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
@@ -555,6 +557,48 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         hasVisibleProvenanceSource(velocity.state, velocity.source_file)
       )
         addRenderedFieldSource(velocity)
+    }
+    undoIfOverflow(mark)
+  }
+
+  // Sub-millisecond Rust Auto-Ontology semantic enrichment: when the verified owner partition's
+  // ontology is compiled at the current write generation and confidential fingerprint, append
+  // NVIDIA note.py-ordered revisions (`supersedes`), unresolved contradictions (`contradicts`),
+  // and multi-hop entity join paths (`find_join_path`) without changing any visual surface.
+  if (lines.length > 0 && recallStatus === 'ok') {
+    try {
+      confidentialSet ??= await readConfidentialMeetingsMemo(s)
+      const ont = await queryBrainOntology(brainDir(s), text, {
+        maxPaths: 6,
+        expectedWriteGen: brainWriteGeneration(),
+        confidential: confidentialSet ?? new Set<string>()
+      })
+      if (ont && ont.ok && ont.noteBlock) {
+        const extraLines: string[] = []
+        if (ont.revisions.length > 0) {
+          extraLines.push(
+            'Revised values (current first, earlier superseded):\n' +
+              ont.revisions.slice(0, 3).map((r) => `- ${r}`).join('\n')
+          )
+        }
+        if (ont.contradictions.length > 0) {
+          extraLines.push(
+            'Unresolved contradictions (report both, do not silently pick one):\n' +
+              ont.contradictions.slice(0, 3).map((c) => `- ${c}`).join('\n')
+          )
+        }
+        if (ont.joinPaths.length > 0) {
+          extraLines.push(
+            'Connected ontology paths:\n' +
+              ont.joinPaths.slice(0, 3).map((p) => `- ${p}`).join('\n')
+          )
+        }
+        if (extraLines.length > 0) {
+          lines.push(extraLines.join('\n'))
+        }
+      }
+    } catch {
+      // Strictly additive: never degrade core brain recall if ontology query is unavailable.
     }
   }
 

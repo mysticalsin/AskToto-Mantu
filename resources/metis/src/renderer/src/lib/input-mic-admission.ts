@@ -173,8 +173,8 @@ export async function acquireInteractiveMic(
       record.cleanups.clear()
       sessions.delete(record.lease.sessionId)
       if (!record.revoked) {
-        noteLeaseEnded()
         await window.toto.stopInputSession({ sessionId: record.lease.sessionId }, record.context).catch(() => undefined)
+        noteLeaseEnded()
       }
     }
   }
