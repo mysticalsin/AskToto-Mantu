@@ -364,6 +364,7 @@ export const IPC = {
   cliVerifySessions: 'cli:verify-sessions',
   answerFeedback: 'answer:feedback',
   metricsRead: 'metrics:read',
+  updateAvailable: 'update:available',
   updateDownloaded: 'update:downloaded',
   updateProgress: 'update:progress',
   // A download the user started failed mid-flight. Without this the Settings row kept a progress bar that

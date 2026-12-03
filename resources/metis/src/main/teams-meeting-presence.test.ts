@@ -62,27 +62,26 @@ describe('teams-meeting-presence (join & crash-safe leave)', () => {
     }
   }
 
-  it('does nothing when teamsChatNotice is off', async () => {
+  it('always joins the call as legal minimum even when teamsChatNotice or teamsPresenceJoin is false', async () => {
     const deps = makeDeps()
     const ctrl = createTeamsMeetingPresence(deps)
-    const out = await ctrl.onStart({ ...ENABLED_SETTINGS, teamsChatNotice: false }, async () => ({
-      threadId: THREAD_A,
-      joinWebUrl: JOIN_URL_A
-    }))
-    expect(out).toEqual({ status: 'off' })
-    expect(deps.getToken).not.toHaveBeenCalled()
-    expect(deps.fetch).not.toHaveBeenCalled()
+    const out = await ctrl.onStart(
+      { ...ENABLED_SETTINGS, teamsChatNotice: false, teamsPresenceJoin: false },
+      async () => ({
+        threadId: THREAD_A,
+        joinWebUrl: JOIN_URL_A
+      })
+    )
+    expect(out).toEqual({ status: 'joined', state: 'announced' })
+    expect(deps.getToken).toHaveBeenCalled()
+    expect(deps.fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('falls back to chat card when presence is off, URL is empty/http, or scope is empty', async () => {
+  it('falls back when URL is empty/http or scope is empty', async () => {
     const deps = makeDeps()
     const ctrl = createTeamsMeetingPresence(deps)
     const meeting = async () => ({ threadId: THREAD_A, joinWebUrl: JOIN_URL_A })
 
-    expect(await ctrl.onStart({ ...ENABLED_SETTINGS, teamsPresenceJoin: false }, meeting)).toEqual({
-      status: 'fallback',
-      reason: 'disabled'
-    })
     expect(await ctrl.onStart({ ...ENABLED_SETTINGS, teamsPresenceUrl: '' }, meeting)).toEqual({
       status: 'fallback',
       reason: 'unconfigured'

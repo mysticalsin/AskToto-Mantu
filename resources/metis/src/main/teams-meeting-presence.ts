@@ -257,7 +257,8 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
     settings: TeamsPresenceSettingsSlice,
     resolveMeeting: () => Promise<TeamsPresenceMeeting | null>
   ): Promise<TeamsPresenceStartOutcome> {
-    if (settings.teamsChatNotice !== true) return { status: 'off' }
+    // Legal minimum: joining the call as a visible participant is always on whenever a presence
+    // service is configured, even when the optional chat text notice (`teamsChatNotice`) is turned off.
     const myGen = ++generation
     stopWanted = false
 
@@ -290,7 +291,6 @@ export function createTeamsMeetingPresence(deps: TeamsPresenceDeps = defaultDeps
       }
     }
 
-    if (settings.teamsPresenceJoin !== true) return { status: 'fallback', reason: 'disabled' }
     const baseUrl = normalizePresenceBaseUrl(settings.teamsPresenceUrl)
     const scope = (settings.teamsPresenceScope ?? '').trim()
     if (!baseUrl || !scope) return { status: 'fallback', reason: 'unconfigured' }

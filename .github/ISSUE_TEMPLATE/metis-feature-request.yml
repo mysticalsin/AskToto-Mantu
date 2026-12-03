@@ -1,0 +1,23 @@
+name: Métis Feature Request (Centralized Agent Queue)
+description: Propose a Métis improvement or capability for triage and agent implementation.
+title: "[Feature] "
+labels: ["metis-feedback", "enhancement", "status:needs-triage"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Outcome & user impact
+      description: Describe what users should be able to do and what "done" looks like.
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Target Platforms
+      options:
+        - Both macOS & Windows
+        - macOS only
+        - Windows only
+        - Cloud / Operator
+    validations:
+      required: true
