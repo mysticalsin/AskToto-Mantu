@@ -67,7 +67,14 @@ export function readSettingsAzure(settings?: Settings): Partial<AzureConfig> {
   return {}
 }
 
-export type AzureConfigSource = 'env' | 'managed' | 'keychain' | 'settings' | 'lkg'
+declare const __METIS_EMBEDDED_AZURE__: Partial<AzureConfig> | undefined
+
+/** Build-time default triple (electron.vite.config.ts, METIS_SSO_* env). Empty outside such a build. */
+export function embeddedAzure(): Partial<AzureConfig> {
+  return typeof __METIS_EMBEDDED_AZURE__ === 'object' && __METIS_EMBEDDED_AZURE__ ? __METIS_EMBEDDED_AZURE__ : {}
+}
+
+export type AzureConfigSource = 'env' | 'managed' | 'embedded' | 'keychain' | 'settings' | 'lkg'
 
 export interface RankedAzure {
   config: AzureConfig
@@ -75,7 +82,7 @@ export interface RankedAzure {
 }
 
 export function lkgWriteAllowed(source: AzureConfigSource): boolean {
-  return source !== 'env' && source !== 'keychain'
+  return source !== 'env' && source !== 'embedded' && source !== 'keychain'
 }
 
 export interface AzureRankInput {
@@ -83,6 +90,8 @@ export interface AzureRankInput {
   managed: Partial<AzureConfig>
   /** Set when the admin document claims azure but the triple is not usable. It does not hide later sources. */
   managedOccupies?: boolean
+  /** Build-time default; ranks after the admin document so policy still overrides it. */
+  embedded?: Partial<AzureConfig>
   keychain: () => Partial<AzureConfig>
   settings: Partial<AzureConfig>
   sticky: boolean
@@ -119,7 +128,7 @@ function noteUnusableAdminAzure(): void {
 }
 
 /**
- * Env, then admin managed-config, then Keychain, then Settings, then sticky LKG.
+ * Env, then admin managed-config, then the build-time default, then Keychain, then Settings, then sticky LKG.
  * A per-user file cannot supply Entra fields. An unusable admin azure block is absent.
  */
 export function rankAzureConfig(input: AzureRankInput): RankedAzure | null {
@@ -128,6 +137,8 @@ export function rankAzureConfig(input: AzureRankInput): RankedAzure | null {
   const managed = usableAzureConfig(input.managed)
   if (managed) return { config: managed, source: 'managed' }
   if (input.managedOccupies) noteUnusableAdminAzure()
+  const embedded = usableAzureConfig(input.embedded ?? {})
+  if (embedded) return { config: embedded, source: 'embedded' }
   const keychain = usableAzureConfig(input.keychain())
   if (keychain) return { config: keychain, source: 'keychain' }
   const settings = usableAzureConfig(input.settings)
@@ -158,6 +169,7 @@ export interface SsoResolutionInput {
   sticky: boolean
   lkg: Partial<AzureConfig>
   keychain?: () => Partial<AzureConfig>
+  embedded?: Partial<AzureConfig>
 }
 
 /** Document adapter over `rankAzureConfig`. One ranker, including Keychain. */
@@ -165,6 +177,7 @@ export function resolveSsoConfig(input: SsoResolutionInput): AzureConfig | null 
   return rankAzureConfig({
     env: input.env,
     ...managedRankFields(input.adminRaw, input.userRaw),
+    embedded: input.embedded ?? embeddedAzure(),
     keychain: input.keychain ?? (() => ({})),
     settings: input.settings,
     sticky: input.sticky,
@@ -186,6 +199,7 @@ export function resolveLeaseConfig(
       allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
     },
     ...managedRankFields(JSON.stringify(admin), JSON.stringify(user)),
+    embedded: embeddedAzure(),
     keychain: readKeychainAzure,
     settings: readSettingsAzure(settings),
     sticky,
