@@ -67,7 +67,7 @@ function cardActivity(): { type: string; text: string; attachments: unknown[] } 
           type: 'AdaptiveCard',
           version: '1.4',
           body: [
-            { type: 'Image', url: LOGO_DATA_URI, width: '48px', height: '48px', altText: 'Metis' },
+            { type: 'Image', url: LOGO_DATA_URI, width: '48px', height: '48px', altText: 'Métis NoteTaker' },
             { type: 'TextBlock', text: PRESENCE_MEMO_TEXT, weight: 'Bolder', wrap: true },
             { type: 'TextBlock', text: DEMODESK_CONSENT_PROMPT, isSubtle: true, wrap: true }
           ]
