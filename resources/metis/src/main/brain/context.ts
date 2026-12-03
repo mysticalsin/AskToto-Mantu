@@ -21,6 +21,7 @@ import {
   readBrainEntityFingerprint,
   slugify,
   brainDir,
+  brainWriteGeneration,
   readIndex,
   type BrainEntityByKind,
   type BrainEntityKind
@@ -558,6 +559,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
       )
         addRenderedFieldSource(velocity)
     }
+    undoIfOverflow(mark)
   }
 
   // Fast O(1) lookup over encrypted past agenda memory (attendee names, emails, dates/times,
@@ -570,12 +572,17 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     // Agenda memory is strictly additive; never degrade core brain recall if unreadable.
   }
 
-  // Sub-millisecond Rust Auto-Ontology semantic enrichment: when the partition's ontology is compiled,
-  // append NVIDIA note.py-ordered revisions (`supersedes`), unresolved contradictions (`contradicts`),
-  // and multi-hop entity join paths (`find_join_path`) without changing any visual surface or blocking Ask.
-  if (lines.length > 0) {
+  // Sub-millisecond Rust Auto-Ontology semantic enrichment: when the verified owner partition's
+  // ontology is compiled at the current write generation and confidential fingerprint, append
+  // NVIDIA note.py-ordered revisions (`supersedes`), unresolved contradictions (`contradicts`),
+  // and multi-hop entity join paths (`find_join_path`) without changing any visual surface.
+  if (lines.length > 0 && recallStatus === 'ok') {
     try {
-      const ont = await queryBrainOntology(brainDir(s), text, 6)
+      const ont = await queryBrainOntology(brainDir(s), text, {
+        maxPaths: 6,
+        expectedWriteGen: brainWriteGeneration(),
+        confidential: confidentialSet ?? new Set<string>()
+      })
       if (ont && ont.ok && ont.noteBlock) {
         const extraLines: string[] = []
         if (ont.revisions.length > 0) {

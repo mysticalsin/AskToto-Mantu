@@ -299,4 +299,49 @@ describe('Mantu Intelligence Rust Auto-Ontology Engine', () => {
     const avgQueryMs = (performance.now() - q0) / 10
     expect(avgQueryMs).toBeLessThan(10)
   })
+
+  it('enforces D3 confidential filtering, writeGen staleness guard, and excludes meeting nodes from visual BrainGraph', async () => {
+    const brain = sampleBrain(12)
+    const secretFile = '2026-10-15-review.md'
+    const confidential = new Set<string>([secretFile])
+
+    // Compile with confidential filter + writeGen=7
+    const compiled = await compileBrainOntology('priv-partition', brain, {
+      writeGen: 7,
+      confidential
+    })
+    expect(compiled.ok).toBe(true)
+    // Confidential meeting node must not appear anywhere in compiled nodes or readings
+    expect(compiled.nodes.some((n) => n.meetings.includes(secretFile))).toBe(false)
+    expect(compiled.nodes.some((n) => n.id === `meeting:${secretFile}`)).toBe(false)
+    // Stage revision originating from secretFile must be suppressed
+    expect(compiled.semanticEdges.some((e) => e.sourceFiles.includes(secretFile))).toBe(false)
+
+    // Visual BrainGraph projection must never leak meeting: nodes into GraphView
+    const projected = projectCompiledBrainGraph(compiled)
+    expect(projected.nodes.some((n) => n.type === ('meeting' as never))).toBe(false)
+    expect(projected.nodes.some((n) => n.id.startsWith('meeting:'))).toBe(false)
+
+    // Stale writeGen or mismatched confidential set must return null instead of stale/leaked context
+    const staleWriteGen = await queryBrainOntology('priv-partition', 'Claire Dupont Cloud Migration', {
+      maxPaths: 6,
+      expectedWriteGen: 8,
+      confidential
+    })
+    expect(staleWriteGen).toBeNull()
+
+    const wrongConfidential = await queryBrainOntology('priv-partition', 'Claire Dupont Cloud Migration', {
+      maxPaths: 6,
+      expectedWriteGen: 7,
+      confidential: new Set<string>()
+    })
+    expect(wrongConfidential).toBeNull()
+
+    const matching = await queryBrainOntology('priv-partition', 'Claire Dupont Cloud Migration', {
+      maxPaths: 6,
+      expectedWriteGen: 7,
+      confidential
+    })
+    expect(matching?.ok).toBe(true)
+  })
 })
