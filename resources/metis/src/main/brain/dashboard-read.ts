@@ -18,6 +18,7 @@ import {
   loadMeetingExtractionSlugs
 } from './store'
 import { compileBrainOntology, projectCompiledBrainGraph } from './ontology-engine'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readConfidentialMeetings } from './publish'
@@ -98,6 +99,9 @@ function decisionsForLiveDeals(
 }
 
 export async function readBrainDashboard(s: Settings) {
+  // Settle any pending boot/sign-in partition activation before pinning partitionKey so an early
+  // dashboard read can never straddle `.brain-closed` -> `.brain` mid-flight.
+  await resolveMemoryAccess().catch(() => undefined)
   // Pin partitionKey & writeGen BEFORE reading entity files so a mid-read G19 owner switch
   // can never store owner A's compiled ontology under owner B's cache key.
   const partitionKey = safeBrainPartitionKey(s)
