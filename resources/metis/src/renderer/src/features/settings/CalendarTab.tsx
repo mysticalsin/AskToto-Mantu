@@ -226,14 +226,10 @@ export function CalendarTab({
         />
         <ToggleRow
           label="Join the call as Métis"
-          desc="Join Teams meetings quietly through your org presence service and leave automatically when recording stops."
-          on={settings.teamsPresenceJoin !== false}
-          onChange={(v) => void patch({ teamsPresenceJoin: v })}
-          disabled={
-            settings.teamsChatNotice !== true ||
-            !(settings.teamsPresenceUrl ?? '').trim() ||
-            settings.managedKeys.includes('teamsPresenceJoin')
-          }
+          desc="Always on (legal minimum). Métis joins Teams, Zoom, Google Meet, and other meetings as a visible participant and asks for recording consent."
+          on={true}
+          onChange={() => {}}
+          disabled={true}
           icon={Video}
         />
       </Section>

@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
+import { exportBrainOntologyYaml } from './ontology-engine'
 
 const execFileAsync = promisify(execFile)
 
@@ -714,9 +715,25 @@ export async function runOkfDailyOrganize(options: {
   const outDir = join(options.brainDir, OKF_DIR_NAME)
   const payload = buildOkfPayloadFromBrain(options.brain, nowMs)
   const binary = resolveOkfRustBinaryPath(options.binaryRoots)
-  const receipt = binary
-    ? await runRustBinary(binary, outDir, payload)
-    : runJsFallback(outDir, payload, nowMs)
+  let receipt: OkfOrganizeReceipt
+  if (binary) {
+    try {
+      receipt = await runRustBinary(binary, outDir, payload)
+    } catch {
+      receipt = runJsFallback(outDir, payload, nowMs)
+    }
+  } else {
+    receipt = runJsFallback(outDir, payload, nowMs)
+  }
+  // Export Apache Ossie-compatible semantic ontology YAML alongside the OKF Second Brain folders.
+  try {
+    const yaml = await exportBrainOntologyYaml(options.brainDir, options.brain, options.binaryRoots)
+    if (yaml && writeFileSafeNoSymlink(join(outDir, 'ontology.yaml'), yaml)) {
+      receipt.filesWritten += 1
+    }
+  } catch {
+    /* best-effort ontology export; never fail OKF organize */
+  }
   receipt.date = localCalendarDay(nowMs)
   receipt.forced = Boolean(options.force)
   writeOkfState(options.brainDir, {

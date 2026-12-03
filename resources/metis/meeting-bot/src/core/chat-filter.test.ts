@@ -31,6 +31,7 @@ describe('announcement recognition', () => {
   })
 
   it('knows Métis bot display names', () => {
+    expect(isMetisBotName('Métis NoteTaker')).toBe(true)
     expect(isMetisBotName('Métis notes for Ada Example')).toBe(true)
     expect(isMetisBotName('METIS NOTES FOR  Ada')).toBe(true)
     expect(isMetisBotName('Metis notes pour Ada')).toBe(true)
