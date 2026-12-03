@@ -84,10 +84,14 @@ impl Json {
     }
 }
 
+const MAX_JSON_DEPTH: usize = 64;
+
 pub fn parse_json(input: &str) -> Result<Json, String> {
     let mut p = Parser {
+        s: input,
         b: input.as_bytes(),
         i: 0,
+        depth: 0,
     };
     let val = p.parse()?;
     p.skip_ws();
@@ -98,8 +102,10 @@ pub fn parse_json(input: &str) -> Result<Json, String> {
 }
 
 struct Parser<'a> {
+    s: &'a str,
     b: &'a [u8],
     i: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -115,8 +121,24 @@ impl<'a> Parser<'a> {
             return Err("unexpected EOF".into());
         }
         match self.b[self.i] {
-            b'{' => self.parse_obj(),
-            b'[' => self.parse_arr(),
+            b'{' => {
+                self.depth += 1;
+                if self.depth > MAX_JSON_DEPTH {
+                    return Err("json nesting depth exceeded".into());
+                }
+                let res = self.parse_obj();
+                self.depth -= 1;
+                res
+            }
+            b'[' => {
+                self.depth += 1;
+                if self.depth > MAX_JSON_DEPTH {
+                    return Err("json nesting depth exceeded".into());
+                }
+                let res = self.parse_arr();
+                self.depth -= 1;
+                res
+            }
             b'"' => self.parse_str().map(Json::Str),
             b't' => self.expect_lit(b"true", Json::Bool(true)),
             b'f' => self.expect_lit(b"false", Json::Bool(false)),
@@ -153,13 +175,20 @@ impl<'a> Parser<'a> {
     fn parse_str(&mut self) -> Result<String, String> {
         self.i += 1;
         let mut out = String::new();
+        let mut chunk_start = self.i;
         while self.i < self.b.len() {
             let c = self.b[self.i];
             if c == b'"' {
+                if chunk_start < self.i {
+                    out.push_str(&self.s[chunk_start..self.i]);
+                }
                 self.i += 1;
                 return Ok(out);
             }
             if c == b'\\' {
+                if chunk_start < self.i {
+                    out.push_str(&self.s[chunk_start..self.i]);
+                }
                 self.i += 1;
                 if self.i >= self.b.len() {
                     return Err("unterminated escape".into());
@@ -202,8 +231,7 @@ impl<'a> Parser<'a> {
                         if self.i + 4 > self.b.len() {
                             return Err("short unicode escape".into());
                         }
-                        let hex = std::str::from_utf8(&self.b[self.i..self.i + 4])
-                            .map_err(|e| e.to_string())?;
+                        let hex = &self.s[self.i..self.i + 4];
                         let code = u32::from_str_radix(hex, 16).map_err(|e| e.to_string())?;
                         self.i += 4;
                         if (0xD800..=0xDBFF).contains(&code)
@@ -211,8 +239,7 @@ impl<'a> Parser<'a> {
                             && self.b[self.i] == b'\\'
                             && self.b[self.i + 1] == b'u'
                         {
-                            let lo_hex = std::str::from_utf8(&self.b[self.i + 2..self.i + 6])
-                                .map_err(|e| e.to_string())?;
+                            let lo_hex = &self.s[self.i + 2..self.i + 6];
                             let lo = u32::from_str_radix(lo_hex, 16).map_err(|e| e.to_string())?;
                             if (0xDC00..=0xDFFF).contains(&lo) {
                                 self.i += 6;
@@ -220,6 +247,7 @@ impl<'a> Parser<'a> {
                                 if let Some(ch) = char::from_u32(cp) {
                                     out.push(ch);
                                 }
+                                chunk_start = self.i;
                                 continue;
                             }
                         }
@@ -229,11 +257,11 @@ impl<'a> Parser<'a> {
                     }
                     other => return Err(format!("bad escape byte {}", other)),
                 }
+                chunk_start = self.i;
             } else {
-                let rest = std::str::from_utf8(&self.b[self.i..]).map_err(|e| e.to_string())?;
-                let ch = rest.chars().next().ok_or("unexpected EOF in string")?;
-                out.push(ch);
-                self.i += ch.len_utf8();
+                // Fast O(N) byte scan: `self.s` is already validated UTF-8 and neither `"` (0x22)
+                // nor `\` (0x5C) can ever appear inside a multi-byte UTF-8 continuation sequence.
+                self.i += 1;
             }
         }
         Err("unterminated string".into())
@@ -321,6 +349,14 @@ pub fn escape_json_str(s: &str, out: &mut String) {
 }
 
 pub fn write_json(val: &Json, out: &mut String) {
+    write_json_depth(val, out, 0);
+}
+
+fn write_json_depth(val: &Json, out: &mut String, depth: usize) {
+    if depth > MAX_JSON_DEPTH {
+        out.push_str("null");
+        return;
+    }
     match val {
         Json::Null => out.push_str("null"),
         Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -342,7 +378,7 @@ pub fn write_json(val: &Json, out: &mut String) {
                 if i > 0 {
                     out.push(',');
                 }
-                write_json(item, out);
+                write_json_depth(item, out, depth + 1);
             }
             out.push(']');
         }
@@ -354,7 +390,7 @@ pub fn write_json(val: &Json, out: &mut String) {
                 }
                 escape_json_str(k, out);
                 out.push(':');
-                write_json(v, out);
+                write_json_depth(v, out, depth + 1);
             }
             out.push('}');
         }

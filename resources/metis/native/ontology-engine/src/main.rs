@@ -2,7 +2,8 @@
 //!
 //! Modes:
 //! - `--serve`: Persistent NDJSON stdio daemon. Keeps compiled ontology snapshots in RAM
-//!   keyed by `partitionKey` (G19 multi-owner isolation) for sub-millisecond `< 0.5 ms` queries.
+//!   keyed by explicit `partitionKey` (G19 multi-owner isolation) for sub-millisecond `< 0.5 ms` queries.
+//!   Bounded line reader (16 MiB cap), UTF-8 error recovery, FIFO/LRU single-entry eviction.
 //! - `--op <compile|query|export_yaml> [--input <file>]`: One-shot CLI mode (reads file or stdin).
 
 mod json;
@@ -13,12 +14,57 @@ use ontology::{
     compile_ontology, compiled_to_json, export_ossie_yaml, parse_compile_input, query_ontology,
     query_to_json, CompiledOntology,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
 
 const MAX_PARTITIONS_IN_RAM: usize = 8;
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB cap against hostile OOM lines
+
+struct PartitionStore {
+    map: HashMap<String, CompiledOntology>,
+    order: VecDeque<String>,
+}
+
+impl PartitionStore {
+    fn new() -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn insert(&mut self, key: String, val: CompiledOntology) {
+        if self.map.contains_key(&key) {
+            self.order.retain(|k| k != &key);
+        } else if self.map.len() >= MAX_PARTITIONS_IN_RAM {
+            if let Some(oldest) = self.order.pop_front() {
+                self.map.remove(&oldest);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, val);
+    }
+
+    fn get(&self, key: &str) -> Option<&CompiledOntology> {
+        self.map.get(key)
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.map.remove(key);
+        self.order.retain(|k| k != key);
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.map.len()
+    }
+}
 
 fn error_json(id: Option<&Json>, msg: &str) -> String {
     let mut m = BTreeMap::new();
@@ -37,20 +83,10 @@ fn attach_id(mut val: Json, id: Option<&Json>) -> String {
     to_json_string(&val)
 }
 
-fn handle_request(
-    req: &Json,
-    store: &mut HashMap<String, CompiledOntology>,
-) -> String {
+fn handle_request(req: &Json, store: &mut PartitionStore) -> String {
     let id = req.get("id");
     let op = req.get_str("op");
-    let partition = {
-        let p = req.get_str("partitionKey");
-        if p.is_empty() {
-            "default".to_string()
-        } else {
-            p
-        }
-    };
+    let partition = req.get_str("partitionKey");
 
     match op.as_str() {
         "ping" => {
@@ -61,7 +97,7 @@ fn handle_request(
             attach_id(Json::Obj(m), id)
         }
         "evict" => {
-            if partition == "*" {
+            if partition == "*" || partition.is_empty() {
                 store.clear();
             } else {
                 store.remove(&partition);
@@ -71,17 +107,20 @@ fn handle_request(
             attach_id(Json::Obj(m), id)
         }
         "compile" => {
+            if partition.is_empty() {
+                return error_json(id, "partitionKey is required");
+            }
             let payload = req.get("payload").unwrap_or(req);
             let (revision, nodes, edges, readings, threshold) = parse_compile_input(payload);
             let compiled = compile_ontology(revision, nodes, edges, readings, threshold);
             let resp = compiled_to_json(&compiled);
-            if store.len() >= MAX_PARTITIONS_IN_RAM && !store.contains_key(&partition) {
-                store.clear();
-            }
             store.insert(partition, compiled);
             attach_id(resp, id)
         }
         "query" => {
+            if partition.is_empty() {
+                return error_json(id, "partitionKey is required");
+            }
             let query_text = req.get_str("query");
             let max_paths = req.get_usize("maxPaths", 12);
             if let Some(compiled) = store.get(&partition) {
@@ -98,6 +137,9 @@ fn handle_request(
             }
         }
         "export_yaml" => {
+            if partition.is_empty() {
+                return error_json(id, "partitionKey is required");
+            }
             if let Some(compiled) = store.get(&partition) {
                 let yaml = export_ossie_yaml(compiled);
                 let mut m = BTreeMap::new();
@@ -109,6 +151,7 @@ fn handle_request(
                 let (revision, nodes, edges, readings, threshold) = parse_compile_input(payload);
                 let compiled = compile_ontology(revision, nodes, edges, readings, threshold);
                 let yaml = export_ossie_yaml(&compiled);
+                store.insert(partition, compiled);
                 let mut m = BTreeMap::new();
                 m.insert("ok".into(), Json::Bool(true));
                 m.insert("engine".into(), Json::Str("rust-ontology-engine".into()));
@@ -122,19 +165,68 @@ fn handle_request(
     }
 }
 
+fn read_bounded_line<R: BufRead>(reader: &mut R, buf: &mut Vec<u8>) -> io::Result<Option<bool>> {
+    buf.clear();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Ok(if buf.is_empty() && !oversized {
+                None
+            } else {
+                Some(oversized)
+            });
+        }
+        if let Some(nl_pos) = available.iter().position(|&b| b == b'\n') {
+            if !oversized && buf.len() + nl_pos <= MAX_LINE_BYTES {
+                buf.extend_from_slice(&available[..nl_pos]);
+            } else {
+                oversized = true;
+            }
+            reader.consume(nl_pos + 1);
+            return Ok(Some(oversized));
+        }
+        let n = available.len();
+        if !oversized && buf.len() + n <= MAX_LINE_BYTES {
+            buf.extend_from_slice(available);
+        } else {
+            oversized = true;
+            buf.clear();
+        }
+        reader.consume(n);
+    }
+}
+
 fn run_serve() -> io::Result<()> {
     let stdin = io::stdin();
+    let mut reader = io::BufReader::with_capacity(64 * 1024, stdin.lock());
     let stdout = io::stdout();
-    let mut out = io::BufWriter::new(stdout.lock());
-    let mut store: HashMap<String, CompiledOntology> = HashMap::new();
+    let mut out = io::BufWriter::with_capacity(64 * 1024, stdout.lock());
+    let mut store = PartitionStore::new();
+    let mut raw_buf: Vec<u8> = Vec::with_capacity(4096);
 
-    for line_res in stdin.lock().lines() {
-        let line = line_res?;
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+    while let Some(oversized) = read_bounded_line(&mut reader, &mut raw_buf)? {
+        if oversized {
+            let resp = error_json(None, "request line exceeds 16 MiB cap");
+            out.write_all(resp.as_bytes())?;
+            out.write_all(b"\n")?;
+            out.flush()?;
             continue;
         }
-        let response = match parse_json(trimmed) {
+        let line = match std::str::from_utf8(&raw_buf) {
+            Ok(s) => s.trim(),
+            Err(_) => {
+                let resp = error_json(None, "invalid utf-8 in request line");
+                out.write_all(resp.as_bytes())?;
+                out.write_all(b"\n")?;
+                out.flush()?;
+                continue;
+            }
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let response = match parse_json(line) {
             Ok(req) => handle_request(&req, &mut store),
             Err(err) => error_json(None, &format!("invalid json: {}", err)),
         };
@@ -203,6 +295,6 @@ fn main() {
         map.insert("op".into(), Json::Str(op));
     }
 
-    let mut store: HashMap<String, CompiledOntology> = HashMap::new();
+    let mut store = PartitionStore::new();
     println!("{}", handle_request(&req, &mut store));
 }

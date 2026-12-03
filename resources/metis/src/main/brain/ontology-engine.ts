@@ -10,11 +10,14 @@
  * Strictly backend-only: keeps Mantu Intelligence's exact settings and visuals unchanged while
  * upgrading the underlying graph structure, entity canonicalization, revision tracking, and retrieval.
  */
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { spawn, type ChildProcessByStdio } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Readable, Writable } from 'node:stream'
 import { RENDERABLE_PROVENANCE_STATES, type BrainGraph, type BrainRead, type Confidence } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
+import { excludeConfidentialFromEntity } from './context-retention'
 
 export interface OntologyEntityNode {
   id: string
@@ -156,7 +159,7 @@ interface PendingRpc {
 }
 
 class RustOntologyDaemon {
-  private proc: ChildProcessWithoutNullStreams | null = null
+  private proc: ChildProcessByStdio<Writable, Readable, null> | null = null
   private binaryPath: string | null = null
   private buffer = ''
   private nextId = 1
@@ -216,8 +219,9 @@ class RustOntologyDaemon {
   private ensureSpawned(bin: string): boolean {
     if (this.proc && !this.proc.killed && this.proc.exitCode === null) return true
     try {
+      // Ignore stderr so a full 4 KB Windows pipe can never deadlock the child process.
       const child = spawn(bin, ['--serve'], {
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true
       })
       this.proc = child
@@ -296,7 +300,11 @@ class RustOntologyDaemon {
     if (p) {
       try {
         p.stdin.end()
-        p.kill()
+      } catch {
+        /* ignore stdin close error */
+      }
+      try {
+        p.kill('SIGKILL')
       } catch {
         /* already exited */
       }
@@ -317,11 +325,19 @@ export function shutdownOntologyEngine(): void {
 
 interface PartitionCacheEntry {
   revision: number
+  writeGen: number
+  confidentialFp: string
   compiled: CompiledOntologyResult
   payload: OntologyCompilePayload
 }
 
 const partitionCache = new Map<string, PartitionCacheEntry>()
+
+export function confidentialSetFingerprint(confidential?: ReadonlySet<string>): string {
+  if (!confidential || confidential.size === 0) return 'none'
+  const sorted = [...confidential].sort().join('\0')
+  return createHash('sha256').update(sorted).digest('hex').slice(0, 16)
+}
 
 export function clearOntologyCache(partitionKey?: string): void {
   if (!partitionKey) {
@@ -357,7 +373,11 @@ function formatProvenantVal(val: unknown): string {
   return ''
 }
 
-export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompilePayload {
+export function buildOntologyPayloadFromBrain(
+  brain: BrainRead,
+  confidential?: ReadonlySet<string>
+): OntologyCompilePayload {
+  const conf = confidential ?? new Set<string>()
   const nodes: OntologyEntityNode[] = []
   const nodeIds = new Set<string>()
   const edges: OntologyKnowledgeEdge[] = []
@@ -391,6 +411,8 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
     const certified = RENDERABLE_PROVENANCE_STATES.has(state as 'verified' | 'pinned' | 'edited')
     if (Array.isArray(sidecar.superseded)) {
       for (const prev of sidecar.superseded) {
+        const srcFile = clean(prev.source_file)
+        if (srcFile && conf.has(srcFile)) continue
         const pv = formatProvenantVal(prev.value)
         if (!pv) continue
         readings.push({
@@ -401,13 +423,15 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
           value: pv,
           date: clean(prev.date),
           orderIndex: readingSeq,
-          sourceFile: clean(prev.source_file),
+          sourceFile: srcFile,
           quote: clean(prev.quote),
           unrealised: false,
           certified: false
         })
       }
     }
+    const curFile = clean(sidecar.source_file)
+    if (curFile && conf.has(curFile)) return
     const curVal = formatProvenantVal(sidecar.value)
     if (curVal) {
       readings.push({
@@ -418,7 +442,7 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
         value: curVal,
         date: clean(sidecar.date),
         orderIndex: readingSeq,
-        sourceFile: clean(sidecar.source_file),
+        sourceFile: curFile,
         quote: clean(sidecar.quote),
         unrealised: requireRenderableForCurrent && !certified,
         certified
@@ -426,8 +450,10 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
     }
   }
 
-  // 1. People
-  for (const p of brain.people ?? []) {
+  // 1. People (D3 confidential-filtered before entering the ontology)
+  for (const rawP of brain.people ?? []) {
+    const p = excludeConfidentialFromEntity(rawP, conf)
+    if (!p) continue
     const id = clean(p.id || p.name)
     if (!id) continue
     const label = clean(p.name) || id
@@ -457,8 +483,10 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
     }
   }
 
-  // 2. Accounts
-  for (const a of brain.accounts ?? []) {
+  // 2. Accounts (D3 confidential-filtered)
+  for (const rawA of brain.accounts ?? []) {
+    const a = excludeConfidentialFromEntity(rawA, conf)
+    if (!a) continue
     const id = clean(a.id || a.name)
     if (!id) continue
     const label = clean(a.name) || id
@@ -490,8 +518,10 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
     }
   }
 
-  // 3. Deals
-  for (const d of brain.deals ?? []) {
+  // 3. Deals (D3 confidential-filtered)
+  for (const rawD of brain.deals ?? []) {
+    const d = excludeConfidentialFromEntity(rawD, conf)
+    if (!d) continue
     const id = clean(d.id || d.name)
     if (!id) continue
     const label = clean(d.name) || id
@@ -525,10 +555,11 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
     }
   }
 
-  // 4. Existing graph nodes & edges (preserve all stored graph connections)
+  // 4. Existing graph nodes & edges (skip confidential meeting nodes)
   for (const gn of brain.graph?.nodes ?? []) {
     const id = clean(gn.id)
     if (!id) continue
+    if (gn.type === 'meeting' && conf.has(id)) continue
     addNode({
       id,
       kind: gn.type,
@@ -550,8 +581,8 @@ export function buildOntologyPayloadFromBrain(brain: BrainRead): OntologyCompile
     })
   }
 
-  // 5. Dated meetings (for NVIDIA `derive.py` temporal ordering `precedes`)
-  const meetingsRaw = (brain.meetings ?? []).filter((m) => !m.retention_skipped)
+  // 5. Dated non-confidential meetings (for NVIDIA `derive.py` temporal ordering `precedes`)
+  const meetingsRaw = (brain.meetings ?? []).filter((m) => !m.retention_skipped && !conf.has(clean(m.source_file)))
   for (let i = 0; i < meetingsRaw.length; i++) {
     const m = meetingsRaw[i]
     const file = clean(m.source_file)
@@ -1079,17 +1110,50 @@ export function queryOntologyJsFallback(
 
 // ── Public High-Level API (Rust primary + automatic JS parity fallback) ────────────────────────
 
+export interface CompileOntologyOptions {
+  extraRoots?: readonly string[]
+  writeGen?: number
+  confidential?: ReadonlySet<string>
+}
+
+export interface QueryOntologyOptions {
+  maxPaths?: number
+  extraRoots?: readonly string[]
+  expectedWriteGen?: number
+  confidential?: ReadonlySet<string>
+}
+
+function normalizeCompileOptions(
+  opts?: readonly string[] | CompileOntologyOptions
+): { extraRoots: readonly string[]; writeGen: number; confidential?: ReadonlySet<string> } {
+  if (!opts) return { extraRoots: [], writeGen: 0 }
+  if (Array.isArray(opts)) return { extraRoots: opts, writeGen: 0 }
+  const o = opts as CompileOntologyOptions
+  return {
+    extraRoots: o.extraRoots ?? [],
+    writeGen: o.writeGen ?? 0,
+    confidential: o.confidential
+  }
+}
+
 export async function compileBrainOntology(
   partitionKey: string,
   brain: BrainRead,
-  extraRoots: readonly string[] = []
+  options?: readonly string[] | CompileOntologyOptions
 ): Promise<CompiledOntologyResult> {
+  const { extraRoots, writeGen, confidential } = normalizeCompileOptions(options)
   const revision = brain.index?.revision ?? 0
+  const confidentialFp = confidentialSetFingerprint(confidential)
   const cached = partitionCache.get(partitionKey)
-  if (cached && cached.revision === revision) {
+  if (
+    cached &&
+    cached.revision === revision &&
+    cached.writeGen === writeGen &&
+    cached.confidentialFp === confidentialFp
+  ) {
     return cached.compiled
   }
-  const payload = buildOntologyPayloadFromBrain(brain)
+  const payload = buildOntologyPayloadFromBrain(brain, confidential)
   const rustResp = await daemon.call({ op: 'compile', partitionKey, payload }, extraRoots)
   const compiled: CompiledOntologyResult =
     rustResp && rustResp.ok === true
@@ -1098,20 +1162,39 @@ export async function compileBrainOntology(
 
   if (partitionCache.size >= MAX_CACHED_PARTITIONS && !partitionCache.has(partitionKey)) {
     const oldest = partitionCache.keys().next().value
-    if (oldest !== undefined) partitionCache.delete(oldest)
+    if (oldest !== undefined) {
+      partitionCache.delete(oldest)
+      void daemon.call({ op: 'evict', partitionKey: oldest }, extraRoots).catch(() => undefined)
+    }
   }
-  partitionCache.set(partitionKey, { revision, compiled, payload })
+  partitionCache.set(partitionKey, { revision, writeGen, confidentialFp, compiled, payload })
   return compiled
 }
 
 export async function queryBrainOntology(
   partitionKey: string,
   queryText: string,
-  maxPaths = 12,
-  extraRoots: readonly string[] = []
+  maxPathsOrOptions: number | QueryOntologyOptions = 12,
+  extraRootsArg: readonly string[] = []
 ): Promise<OntologyQueryResult | null> {
+  const opts: QueryOntologyOptions =
+    typeof maxPathsOrOptions === 'number'
+      ? { maxPaths: maxPathsOrOptions, extraRoots: extraRootsArg }
+      : maxPathsOrOptions
+  const maxPaths = Math.max(1, Math.min(64, Math.floor(opts.maxPaths ?? 12)))
+  const extraRoots = opts.extraRoots ?? extraRootsArg
+
   const cached = partitionCache.get(partitionKey)
   if (!cached) return null
+  if (opts.expectedWriteGen !== undefined && cached.writeGen !== opts.expectedWriteGen) {
+    return null
+  }
+  if (opts.confidential !== undefined) {
+    const expectedFp = confidentialSetFingerprint(opts.confidential)
+    if (cached.confidentialFp !== expectedFp) {
+      return null
+    }
+  }
   const rustResp = await daemon.call({ op: 'query', partitionKey, query: queryText, maxPaths }, extraRoots)
   if (rustResp && rustResp.ok === true) {
     return rustResp as unknown as OntologyQueryResult
@@ -1130,16 +1213,27 @@ export async function queryBrainOntology(
 export async function exportBrainOntologyYaml(
   partitionKey: string,
   brain?: BrainRead,
-  extraRoots: readonly string[] = []
+  options?: readonly string[] | CompileOntologyOptions
 ): Promise<string | null> {
-  if (brain && !partitionCache.has(partitionKey)) {
-    await compileBrainOntology(partitionKey, brain, extraRoots)
+  const normalized = normalizeCompileOptions(options)
+  if (brain) {
+    const cachedBefore = partitionCache.get(partitionKey)
+    const rev = brain.index?.revision ?? 0
+    const fp = confidentialSetFingerprint(normalized.confidential)
+    if (
+      !cachedBefore ||
+      cachedBefore.revision !== rev ||
+      cachedBefore.writeGen !== normalized.writeGen ||
+      cachedBefore.confidentialFp !== fp
+    ) {
+      await compileBrainOntology(partitionKey, brain, normalized)
+    }
   }
   const cached = partitionCache.get(partitionKey)
   if (!cached) return null
   const rustResp = await daemon.call(
     { op: 'export_yaml', partitionKey, payload: cached.payload },
-    extraRoots
+    normalized.extraRoots
   )
   if (rustResp && rustResp.ok === true && typeof rustResp.yaml === 'string') {
     return rustResp.yaml
@@ -1158,21 +1252,17 @@ export async function exportBrainOntologyYaml(
 
 /**
  * Project a compiled & audited ontology graph back onto Métis's exact `BrainGraph` display shape
- * (person / account / deal nodes + audited knowledge edges) so Mantu Intelligence keeps 100% of
- * its existing visuals, GraphView, and ConnectionsView while benefiting from zero self-loops,
+ * (person / account / deal / sector nodes + audited knowledge edges) so Mantu Intelligence keeps
+ * 100% of its existing visuals, GraphView, and ConnectionsView while benefiting from zero self-loops,
  * zero mutual contradictions, deduplicated weights, and enriched entity relationships.
+ * Meeting nodes remain in the semantic ontology index for join-path queries but are never projected
+ * onto the visual BrainGraph to preserve strict schema parity and visual density.
  */
 export function projectCompiledBrainGraph(compiled: CompiledOntologyResult): BrainGraph {
   const visibleNodes: BrainGraph['nodes'] = []
   const visibleIds = new Set<string>()
   for (const n of compiled.nodes) {
-    if (
-      n.kind !== 'person' &&
-      n.kind !== 'account' &&
-      n.kind !== 'deal' &&
-      n.kind !== 'sector' &&
-      n.kind !== 'meeting'
-    ) {
+    if (n.kind !== 'person' && n.kind !== 'account' && n.kind !== 'deal' && n.kind !== 'sector') {
       continue
     }
     visibleIds.add(n.id)

@@ -255,20 +255,43 @@ fn cosine_trigram(left: &str, right: &str) -> f64 {
     }
 }
 
-/// Parses `YYYY-MM-DD` (or ISO timestamp prefix) into days since civil epoch (Howard Hinnant algorithm).
+fn parse_ascii_digits(bytes: &[u8]) -> Option<i64> {
+    let mut acc: i64 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        acc = acc * 10 + (b - b'0') as i64;
+    }
+    Some(acc)
+}
+
+fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Parses `YYYY-MM-DD` (or ISO timestamp prefix) strictly from ASCII digit bytes (UTF-8 panic-free)
+/// and validates real calendar days including leap years (rejects bogus dates like `2026-02-31`).
 pub fn parse_iso_days(raw: &str) -> Option<i64> {
-    let s = raw.trim();
-    if s.len() < 10 {
+    let bytes = raw.trim().as_bytes();
+    if bytes.len() < 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
     }
-    let bytes = s.as_bytes();
-    if bytes[4] != b'-' || bytes[7] != b'-' {
-        return None;
-    }
-    let y: i64 = s[0..4].parse().ok()?;
-    let m: i64 = s[5..7].parse().ok()?;
-    let d: i64 = s[8..10].parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    let y = parse_ascii_digits(&bytes[0..4])?;
+    let m = parse_ascii_digits(&bytes[5..7])?;
+    let d = parse_ascii_digits(&bytes[8..10])?;
+    if !(1..=12).contains(&m) || d < 1 || d > days_in_month(y, m) {
         return None;
     }
     let y_adj = y - if m <= 2 { 1 } else { 0 };
@@ -392,42 +415,72 @@ fn consolidate_entities(
             continue;
         }
         let strip_corp = kind == "account" || kind == "organization";
-        for a_pos in 0..idxs.len() {
-            let i = idxs[a_pos];
-            for &j in &idxs[a_pos + 1..] {
-                // Explicit alias overlap merges deterministically with similarity 1.0
-                let alias_match = !alias_sets[i].is_disjoint(&alias_sets[j]);
-                let sim = if alias_match {
-                    1.0
-                } else {
-                    if !shares_a_name(kind, &norm_labels[i], &norm_labels[j]) {
+        // Inverted blocking index: only compare pairs that share a core word or normalized alias!
+        // Reduces 10k-entity consolidation from O(N^2) (50M pairs) to near-linear O(N).
+        let mut blocks: HashMap<String, Vec<usize>> = HashMap::new();
+        for &idx in idxs {
+            for w in core_words(&norm_labels[idx], strip_corp) {
+                if w.len() >= 2 {
+                    blocks.entry(w).or_default().push(idx);
+                }
+            }
+            for al in &alias_sets[idx] {
+                blocks.entry(format!("@{}", al)).or_default().push(idx);
+            }
+        }
+        let mut checked_pairs: HashSet<(usize, usize)> = HashSet::new();
+        const MAX_BLOCK_BUCKET: usize = 64;
+        const MAX_PAIRS_PER_KIND: usize = 50_000;
+
+        'block_loop: for bucket in blocks.values() {
+            if bucket.len() < 2 || bucket.len() > MAX_BLOCK_BUCKET {
+                continue;
+            }
+            for a_pos in 0..bucket.len() {
+                let i = bucket[a_pos];
+                for &j in &bucket[a_pos + 1..] {
+                    if i == j {
                         continue;
                     }
-                    let l_core = core_words(&norm_labels[i], strip_corp).join(" ");
-                    let r_core = core_words(&norm_labels[j], strip_corp).join(" ");
-                    if strip_corp && l_core == r_core && !l_core.is_empty() {
+                    let pair = if i < j { (i, j) } else { (j, i) };
+                    if !checked_pairs.insert(pair) {
+                        continue;
+                    }
+                    if checked_pairs.len() > MAX_PAIRS_PER_KIND {
+                        break 'block_loop;
+                    }
+                    // Explicit alias overlap merges deterministically with similarity 1.0
+                    let alias_match = !alias_sets[i].is_disjoint(&alias_sets[j]);
+                    let sim = if alias_match {
                         1.0
                     } else {
-                        let s = cosine_trigram(&norm_labels[i], &norm_labels[j]);
-                        // Containment of multi-word names with shared core tokens: require high precision
-                        if s < threshold {
-                            // Also accept clean subset containment when shorter is >= 2 words and >= 75% of longer
-                            let shorter = l_core.len().min(r_core.len()) as f64;
-                            let longer = l_core.len().max(r_core.len()) as f64;
-                            if longer > 0.0 && (shorter / longer) >= 0.72 && s >= 0.78 {
-                                s
-                            } else {
-                                continue;
-                            }
-                        } else {
-                            s
+                        if !shares_a_name(kind, &norm_labels[i], &norm_labels[j]) {
+                            continue;
                         }
+                        let l_core = core_words(&norm_labels[i], strip_corp).join(" ");
+                        let r_core = core_words(&norm_labels[j], strip_corp).join(" ");
+                        if strip_corp && l_core == r_core && !l_core.is_empty() {
+                            1.0
+                        } else {
+                            let s = cosine_trigram(&norm_labels[i], &norm_labels[j]);
+                            if s < threshold {
+                                let shorter = l_core.len().min(r_core.len()) as f64;
+                                let longer = l_core.len().max(r_core.len()) as f64;
+                                if longer > 0.0 && (shorter / longer) >= 0.72 && s >= 0.78 {
+                                    s
+                                } else {
+                                    continue;
+                                }
+                            } else {
+                                s
+                            }
+                        }
+                    };
+                    let root = uf.union(i, j);
+                    let cur = cluster_sim.entry(root).or_insert(0.0);
+                    if sim > *cur {
+                        *cur = sim;
                     }
-                };
-                let root = uf.union(i, j);
-                let cur = cluster_sim.entry(root).or_insert(0.0);
-                if sim > *cur {
-                    *cur = sim;
                 }
             }
         }
@@ -472,6 +525,10 @@ fn consolidate_entities(
         let mut mtg_seen: BTreeSet<String> = canon.meetings.iter().cloned().collect();
         let mut dup_ids: Vec<String> = Vec::new();
 
+        let mut desc_seen: HashSet<String> = HashSet::new();
+        if !canon.description.is_empty() {
+            desc_seen.insert(canon.description.clone());
+        }
         for &dup_idx in &members[1..] {
             let dup = &nodes[dup_idx];
             dup_ids.push(dup.id.clone());
@@ -489,12 +546,21 @@ fn consolidate_entities(
                     canon.meetings.push(m.clone());
                 }
             }
-            if !dup.description.is_empty() && !canon.description.contains(&dup.description) {
-                if canon.description.is_empty() {
-                    canon.description = dup.description.clone();
-                } else {
+            if !dup.description.is_empty()
+                && canon.description.len() < 512
+                && desc_seen.insert(dup.description.clone())
+            {
+                if !canon.description.is_empty() {
                     canon.description.push(' ');
-                    canon.description.push_str(&dup.description);
+                }
+                let budget = 512usize.saturating_sub(canon.description.len());
+                for ch in dup.description.chars() {
+                    if ch.len_utf8() > budget.saturating_sub(0)
+                        || canon.description.len() + ch.len_utf8() > 512
+                    {
+                        break;
+                    }
+                    canon.description.push(ch);
                 }
             }
             if canon.occurred_on.is_none() {
@@ -601,82 +667,76 @@ fn derive_semantic_edges(
             let replaced = &pair[0];
             let replacing = &pair[1];
             let later = replacing[0];
-            let last_earlier = replaced[replaced.len() - 1];
-            let same_meeting = (!last_earlier.source_file.is_empty()
-                && last_earlier.source_file == later.source_file)
-                || (last_earlier.order_index == later.order_index
-                    && !last_earlier.date.is_empty()
-                    && last_earlier.date == later.date);
+            let earlier = replaced[replaced.len() - 1];
+            // Same meeting ONLY when both file and date agree (prevents recurring notes with different
+            // dates from being misclassified as same-meeting contradictions).
+            let same_date = !earlier.date.is_empty() && earlier.date == later.date;
+            let same_meeting = (!earlier.source_file.is_empty()
+                && earlier.source_file == later.source_file
+                && (same_date || (earlier.date.is_empty() && later.date.is_empty())))
+                || (earlier.order_index == later.order_index && same_date);
 
-            let targets: &[&AttributeReading] = if same_meeting {
-                &replaced[replaced.len() - 1..]
+            let quote_suffix = if !later.quote.is_empty() {
+                format!(" [quote: \"{}\"]", later.quote.chars().take(80).collect::<String>())
             } else {
-                replaced.as_slice()
+                String::new()
+            };
+            let (src, dst, role, reason) = if same_meeting {
+                (
+                    earlier,
+                    later,
+                    "contradicts",
+                    format!(
+                        "both state '{}' for {} in the same meeting: '{}' vs '{}'",
+                        attr_key, earlier.subject_label, earlier.value, later.value
+                    ),
+                )
+            } else {
+                (
+                    later,
+                    earlier,
+                    "supersedes",
+                    format!(
+                        "both state '{}' for {}: '{}' ({}) replaced '{}' ({}){}",
+                        attr_key,
+                        later.subject_label,
+                        later.value,
+                        later.date,
+                        earlier.value,
+                        earlier.date,
+                        quote_suffix
+                    ),
+                )
             };
 
-            for &earlier in targets {
-                let quote_suffix = if !later.quote.is_empty() {
-                    format!(" [quote: \"{}\"]", later.quote.chars().take(80).collect::<String>())
-                } else {
-                    String::new()
-                };
-                let (src, dst, role, reason) = if same_meeting {
-                    (
-                        earlier,
-                        later,
-                        "contradicts",
-                        format!(
-                            "both state '{}' for {} in the same meeting: '{}' vs '{}'",
-                            attr_key, earlier.subject_label, earlier.value, later.value
-                        ),
-                    )
-                } else {
-                    (
-                        later,
-                        earlier,
-                        "supersedes",
-                        format!(
-                            "both state '{}' for {}: '{}' ({}) replaced '{}' ({}){}",
-                            attr_key,
-                            later.subject_label,
-                            later.value,
-                            later.date,
-                            earlier.value,
-                            earlier.date,
-                            quote_suffix
-                        ),
-                    )
-                };
-
-                let edge_pair = (src.id.clone(), dst.id.clone());
-                if !emitted_pairs.insert(edge_pair) {
-                    continue;
-                }
-                let mut files: BTreeSet<String> = BTreeSet::new();
-                if !earlier.source_file.is_empty() {
-                    files.insert(earlier.source_file.clone());
-                }
-                if !later.source_file.is_empty() {
-                    files.insert(later.source_file.clone());
-                }
-                if role == "supersedes" {
-                    revisions_count += 1;
-                } else {
-                    contradictions_count += 1;
-                }
-                out.push(SemanticEdge {
-                    source_id: src.id.clone(),
-                    target_id: dst.id.clone(),
-                    role: role.to_string(),
-                    subject_id: subject_id.clone(),
-                    subject_label: later.subject_label.clone(),
-                    attribute_key: attr_key.clone(),
-                    current_value: later.value.clone(),
-                    previous_value: earlier.value.clone(),
-                    reason,
-                    source_files: files.into_iter().collect(),
-                });
+            let edge_pair = (src.id.clone(), dst.id.clone());
+            if !emitted_pairs.insert(edge_pair) {
+                continue;
             }
+            // Emit one canonical edge per adjacent run pair, unioning all source files across both runs.
+            let mut files: BTreeSet<String> = BTreeSet::new();
+            for item in replaced.iter().chain(replacing.iter()) {
+                if !item.source_file.is_empty() {
+                    files.insert(item.source_file.clone());
+                }
+            }
+            if role == "supersedes" {
+                revisions_count += 1;
+            } else {
+                contradictions_count += 1;
+            }
+            out.push(SemanticEdge {
+                source_id: src.id.clone(),
+                target_id: dst.id.clone(),
+                role: role.to_string(),
+                subject_id: subject_id.clone(),
+                subject_label: later.subject_label.clone(),
+                attribute_key: attr_key.clone(),
+                current_value: later.value.clone(),
+                previous_value: earlier.value.clone(),
+                reason,
+                source_files: files.into_iter().collect(),
+            });
         }
     }
 
@@ -940,7 +1000,7 @@ fn build_path_rows(
 }
 
 fn find_join_path(
-    adj: &HashMap<&str, Vec<(&str, &str)>>,
+    adj: &HashMap<&str, Vec<(&str, &str, bool)>>,
     labels: &HashMap<&str, &str>,
     start: &str,
     goal: &str,
@@ -949,7 +1009,7 @@ fn find_join_path(
         return None;
     }
     let mut visited: HashSet<&str> = HashSet::new();
-    let mut queue: VecDeque<(&str, Vec<(&str, &str, &str)>)> = VecDeque::new();
+    let mut queue: VecDeque<(&str, Vec<(&str, &str, bool, &str)>)> = VecDeque::new();
     visited.insert(start);
     queue.push_back((start, Vec::new()));
 
@@ -958,23 +1018,31 @@ fn find_join_path(
             continue;
         }
         if let Some(neighbors) = adj.get(cur) {
-            for &(next, role) in neighbors {
+            for &(next, role, forward) in neighbors {
                 if !visited.insert(next) {
                     continue;
                 }
                 let mut next_path = path.clone();
-                next_path.push((cur, role, next));
+                next_path.push((cur, role, forward, next));
                 if next == goal {
                     let mut rendered = String::new();
-                    for (idx, (u, r, v)) in next_path.iter().enumerate() {
+                    for (idx, (u, r, fwd, v)) in next_path.iter().enumerate() {
                         if idx == 0 {
                             rendered.push_str(labels.get(u).copied().unwrap_or(u));
                         }
-                        rendered.push_str(&format!(
-                            " --[{}]--> {}",
-                            r,
-                            labels.get(v).copied().unwrap_or(v)
-                        ));
+                        if *fwd {
+                            rendered.push_str(&format!(
+                                " --[{}]--> {}",
+                                r,
+                                labels.get(v).copied().unwrap_or(v)
+                            ));
+                        } else {
+                            rendered.push_str(&format!(
+                                " <--[{}]-- {}",
+                                r,
+                                labels.get(v).copied().unwrap_or(v)
+                            ));
+                        }
                     }
                     return Some(rendered);
                 }
@@ -1038,7 +1106,7 @@ pub fn query_ontology(
     let cap = if max_paths == 0 {
         MAX_QUERY_PATHS
     } else {
-        max_paths
+        max_paths.clamp(1, 64)
     };
 
     if q_tokens.is_empty() {
@@ -1124,7 +1192,7 @@ pub fn query_ontology(
     let mut timeline: Vec<String> = Vec::new();
     let mut knowledge_paths: Vec<String> = Vec::new();
 
-    for (_, row) in scored_paths.into_iter().take(cap * 2) {
+    for (_, row) in scored_paths.into_iter().take(cap.saturating_mul(2)) {
         match (row.layer.as_str(), row.role.as_str()) {
             ("semantic", "supersedes") if revisions.len() < 4 => revisions.push(row.text.clone()),
             ("semantic", "contradicts") if contradictions.len() < 4 => {
@@ -1141,14 +1209,14 @@ pub fn query_ontology(
     // 4. Multi-hop join discovery (`find_join_path`) between matched entities
     let mut join_paths: Vec<String> = Vec::new();
     if matched_entity_ids.len() >= 2 {
-        let mut adj: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
+        let mut adj: HashMap<&str, Vec<(&str, &str, bool)>> = HashMap::new();
         for e in &compiled.edges {
             adj.entry(e.from.as_str())
                 .or_default()
-                .push((e.to.as_str(), e.kind.as_str()));
+                .push((e.to.as_str(), e.kind.as_str(), true));
             adj.entry(e.to.as_str())
                 .or_default()
-                .push((e.from.as_str(), e.kind.as_str()));
+                .push((e.from.as_str(), e.kind.as_str(), false));
         }
         let labels: HashMap<&str, &str> = compiled
             .nodes
@@ -1844,5 +1912,53 @@ mod tests {
         assert_eq!(q.join_paths.len(), 1);
         assert!(q.join_paths[0].contains("Claire Dupont --[works_at]--> Acme Corp --[has_deal]--> Cloud Migration"));
         assert!(q.note_block.contains("Connected ontology paths:"));
+    }
+
+    #[test]
+    fn hardening_utf8_dates_reverse_hops_overflow_and_deep_json() {
+        // 1. UTF-8 multi-byte byte boundary inside ISO date must never panic
+        assert_eq!(parse_iso_days("2026-10-0é"), None);
+        assert_eq!(parse_iso_days("2026-02-31"), None);
+        assert_eq!(parse_iso_days("2024-02-29").is_some(), true);
+        assert_eq!(parse_iso_days("2025-02-29"), None);
+
+        // 2. Reverse BFS hop must render `<--[role]--` instead of inverting direction
+        let nodes = vec![
+            node("p-alice", "person", "Alice Martin"),
+            node("p-bob", "person", "Bob Chen"),
+            node("a-acme", "account", "Acme Corp"),
+        ];
+        let edges = vec![
+            KnowledgeEdge {
+                from: "p-alice".into(),
+                to: "a-acme".into(),
+                kind: "works-at".into(),
+                confidence: "EXTRACTED".into(),
+                weight: 1,
+                meetings: Vec::new(),
+                reason: String::new(),
+            },
+            KnowledgeEdge {
+                from: "p-bob".into(),
+                to: "a-acme".into(),
+                kind: "works-at".into(),
+                confidence: "EXTRACTED".into(),
+                weight: 1,
+                meetings: Vec::new(),
+                reason: String::new(),
+            },
+        ];
+        let compiled = compile_ontology(4, nodes, edges, Vec::new(), DEFAULT_CONSOLIDATE_THRESHOLD);
+        let q = query_ontology(&compiled, "Alice Martin and Bob Chen", usize::MAX);
+        assert_eq!(q.join_paths.len(), 1);
+        assert!(
+            q.join_paths[0].contains("--[works-at]--> Acme Corp <--[works-at]--"),
+            "expected accurate reverse arrow in join path, got: {}",
+            q.join_paths[0]
+        );
+
+        // 3. Deeply nested JSON (> 64) must fail cleanly without stack overflow
+        let deep = format!("{}{}", "[".repeat(80), "]".repeat(80));
+        assert!(crate::json::parse_json(&deep).is_err());
     }
 }
