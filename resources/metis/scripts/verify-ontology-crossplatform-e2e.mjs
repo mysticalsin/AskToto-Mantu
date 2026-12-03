@@ -8,7 +8,7 @@
  * Never touches real userData, OneDrive, or installed production Métis.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -314,7 +314,7 @@ async function runPhase2LiveElectronE2E() {
   assert(typeof electronBin === 'string' && existsSync(electronBin), `Electron binary not found: ${electronBin}`)
   assert(existsSync(join(METIS_ROOT, 'out', 'main', 'index.js')), 'Built out/main/index.js not found — run electron-vite build first')
 
-  const ud = mkdtempSync(join(tmpdir(), 'metis-xplat-e2e-'))
+  const ud = realpathSync(mkdtempSync(join(tmpdir(), 'metis-xplat-e2e-')))
   const meetingsDir = join(ud, 'Métis Meetings')
   const brainDir = join(meetingsDir, '.brain')
   mkdirSync(join(brainDir, 'entities', 'person'), { recursive: true })
