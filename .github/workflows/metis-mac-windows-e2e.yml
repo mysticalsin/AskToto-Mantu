@@ -51,6 +51,9 @@ jobs:
         run: |
           cargo test --manifest-path native/ontology-engine/Cargo.toml
           METIS_FORCE_ONTOLOGY_BUILD=1 node scripts/build-ontology-engine.mjs
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            node scripts/build-mac-helper.mjs
+          fi
 
       - name: Brain, Ontology, OKF, Microphone & Intelligence UI tests
         run: |
