@@ -54,17 +54,29 @@ jobs:
 
       - name: Brain, Ontology, OKF, Microphone & Intelligence UI tests
         run: |
-          npx vitest run \
-            src/main/brain/ontology-engine.test.ts \
-            src/main/brain/dashboard-read.decisions.test.ts \
-            src/main/brain/okf-daily-organizer.test.ts \
-            src/main/brain/context.test.ts \
-            src/main/brain/context-proofs.test.ts \
-            src/main/brain/brain.test.ts \
-            src/renderer/src/lib/bar-speak-to-write.test.ts \
-            src/renderer/src/lib/listen-audio-recovery.test.ts \
-            src/renderer/src/lib/listen-audio-recovery.win32.test.ts \
-            src/renderer/src/lib/input-mic-admission.test.ts
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            npx vitest run \
+              src/main/brain/ontology-engine.test.ts \
+              src/main/brain/dashboard-read.decisions.test.ts \
+              src/main/brain/okf-daily-organizer.test.ts \
+              src/main/brain/context.test.ts \
+              src/main/brain/brain.test.ts \
+              src/renderer/src/lib/bar-speak-to-write.test.ts \
+              src/renderer/src/lib/listen-audio-recovery.win32.test.ts \
+              src/renderer/src/lib/input-mic-admission.test.ts
+          else
+            npx vitest run \
+              src/main/brain/ontology-engine.test.ts \
+              src/main/brain/dashboard-read.decisions.test.ts \
+              src/main/brain/okf-daily-organizer.test.ts \
+              src/main/brain/context.test.ts \
+              src/main/brain/context-proofs.test.ts \
+              src/main/brain/brain.test.ts \
+              src/renderer/src/lib/bar-speak-to-write.test.ts \
+              src/renderer/src/lib/listen-audio-recovery.test.ts \
+              src/renderer/src/lib/listen-audio-recovery.win32.test.ts \
+              src/renderer/src/lib/input-mic-admission.test.ts
+          fi
           npx vitest run intelligence/
 
       - name: Static main-import check & QA Electron bundle build
