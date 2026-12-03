@@ -1,0 +1,76 @@
+name: Metis Mac & Windows End-to-End Verification
+
+on:
+  push:
+    branches:
+      - feat/220-rc-wave4-staging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: metis-mac-win-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: E2E (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+        working-directory: resources/metis
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node 22.22.3
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+          cache-dependency-path: resources/metis/package-lock.json
+
+      - name: Verify Rust toolchain
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Rust unit tests & native release build
+        run: |
+          cargo test --manifest-path native/ontology-engine/Cargo.toml
+          METIS_FORCE_ONTOLOGY_BUILD=1 node scripts/build-ontology-engine.mjs
+
+      - name: Brain, Ontology, OKF, Microphone & Intelligence UI tests
+        run: |
+          npx vitest run \
+            src/main/brain/ontology-engine.test.ts \
+            src/main/brain/dashboard-read.decisions.test.ts \
+            src/main/brain/okf-daily-organizer.test.ts \
+            src/main/brain/context.test.ts \
+            src/main/brain/context-proofs.test.ts \
+            src/main/brain/brain.test.ts \
+            src/renderer/src/lib/bar-speak-to-write.test.ts \
+            src/renderer/src/lib/listen-audio-recovery.test.ts \
+            src/renderer/src/lib/listen-audio-recovery.win32.test.ts \
+            src/renderer/src/lib/input-mic-admission.test.ts
+          npx vitest run intelligence/
+
+      - name: Static main-import check & QA Electron bundle build
+        run: |
+          npm run check:main-imports
+          METIS_QA_IDENTITY=1 npx electron-vite build
+
+      - name: Cross-platform Rust Daemon & Live Electron End-to-End Verification
+        run: node scripts/verify-ontology-crossplatform-e2e.mjs
