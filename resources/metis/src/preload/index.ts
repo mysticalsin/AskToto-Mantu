@@ -692,6 +692,7 @@ const api = {
     cancellation: Omit<MetisCommandConfirmation, 'argsHash'>
   ): Promise<{ ok: boolean; reason?: string }> => ipcRenderer.invoke(IPC.metisCommandCancel, cancellation),
 
+  onUpdateAvailable: (cb: (d: { version?: string; notes?: string }) => void): Unsub => sub(IPC.updateAvailable, cb),
   onUpdateReady: (cb: (d: { version?: string; notes?: string }) => void): Unsub => sub(IPC.updateDownloaded, cb),
   onUpdateProgress: (cb: (d: { percent?: number }) => void): Unsub => sub(IPC.updateProgress, cb),
   // A download that was already running died. Without this the Settings row keeps a progress bar that

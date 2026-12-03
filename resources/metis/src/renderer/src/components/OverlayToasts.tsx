@@ -166,6 +166,31 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
   const [crashVisible, setCrashVisible] = useState(false)
   const dictationCapture = useDictationCapture()
   const captureActive = Boolean(props.listening || props.admitting || props.capturing || dictationCapture)
+  const downloadingUpdate = useRef(false)
+  const downloadForUpdate = (): void => {
+    if (downloadingUpdate.current) return
+    downloadingUpdate.current = true
+    setRestartNotice(null)
+    let pending: ReturnType<typeof window.toto.downloadUpdate>
+    try {
+      pending = window.toto.downloadUpdate()
+    } catch {
+      downloadingUpdate.current = false
+      if (alive.current) setRestartNotice('Could not start the update download.')
+      return
+    }
+    void Promise.resolve(pending)
+      .then((res) => {
+        if (!alive.current) return
+        if (res && !res.started && res.reason) setRestartNotice(res.reason)
+      })
+      .catch(() => {
+        if (alive.current) setRestartNotice('Could not start the update download.')
+      })
+      .finally(() => {
+        downloadingUpdate.current = false
+      })
+  }
   const restartForUpdate = (): void => {
     if (installing.current) return
     installing.current = true
@@ -260,9 +285,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
     <>
       <UpdateReadyToast
         open={nextQuietToast === 'update'}
+        available={updateReady.available}
         version={updateReady.version}
         notes={updateReady.notes}
         percent={updateReady.percent}
+        onDownload={downloadForUpdate}
         onRestart={restartForUpdate}
         onDismiss={props.onDismissUpdate}
       />

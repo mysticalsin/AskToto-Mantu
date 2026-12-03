@@ -224,6 +224,14 @@ export function CalendarTab({
           disabled={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
         />
+        <ToggleRow
+          label="Join the call as Métis"
+          desc="Always on (legal minimum). Métis joins Teams, Zoom, Google Meet, and other meetings as a visible participant and asks for recording consent."
+          on={true}
+          onChange={() => {}}
+          disabled={true}
+          icon={Video}
+        />
       </Section>
 
       {/* Microsoft / Outlook */}

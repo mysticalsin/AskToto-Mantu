@@ -1,0 +1,49 @@
+name: Métis Bug Report (Centralized Agent Queue)
+description: Report a Métis bug on macOS or Windows so engineering or autonomous agents can reproduce, fix, and test it.
+title: "[Bug] "
+labels: ["metis-feedback", "bug", "status:needs-triage"]
+body:
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows (x64)
+        - Both macOS & Windows
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Métis Version
+      placeholder: "2.20.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area
+      options:
+        - Mantu Intelligence / Ontology
+        - Meeting Bot / Consent Announcement
+        - Microphone / Audio / STT
+        - Auto-Updater / Packaging
+        - Live Coach / Ask
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: What happened & steps to reproduce
+      description: Never paste private meeting transcripts or secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true

@@ -45,8 +45,39 @@ export function normalizeLang(lang: string | undefined | null): AnnouncementLang
   return (ANNOUNCEMENT_LANGS as readonly string[]).includes(base) ? (base as AnnouncementLang) : 'en'
 }
 
+const DEMODESK_SPOKEN: Record<AnnouncementLang, string> = {
+  en: 'This call is being recorded by Métis. Do you consent?',
+  fr: 'Cet appel est enregistré par Métis. Consentez-vous ?',
+  pt: 'Esta chamada está sendo gravada pelo Métis. Você consente?',
+  es: 'Esta llamada está siendo grabada por Métis. ¿Das tu consentimiento?',
+  de: 'Dieses Gespräch wird von Métis aufgezeichnet. Stimmen Sie zu?'
+}
+
+const DEMODESK_CHAT: Record<AnnouncementLang, (host: string) => string> = {
+  en: (h) =>
+    `This call is being recorded by Métis (for ${h}). Do you consent? Type 'stop recording' at any time and Métis will stop and delete everything.`,
+  fr: (h) =>
+    `Cet appel est enregistré par Métis (pour ${h}). Consentez-vous ? Écrivez « arrête l'enregistrement » à tout moment et Métis s'arrêtera et supprimera tout.`,
+  pt: (h) =>
+    `Esta chamada está sendo gravada pelo Métis (para ${h}). Você consente? Escreva 'pare de gravar' a qualquer momento e o Métis vai parar e apagar tudo.`,
+  es: (h) =>
+    `Esta llamada está siendo grabada por Métis (para ${h}). ¿Das tu consentimiento? Escribe 'deja de grabar' en cualquier momento y Métis se detendrá y borrará todo.`,
+  de: (h) =>
+    `Dieses Gespräch wird von Métis (für ${h}) aufgezeichnet. Stimmen Sie zu? Schreiben Sie jederzeit 'Aufnahme stoppen', dann hält Métis an und löscht alles.`
+}
+
 export function buildAnnouncement(lang: string | undefined | null, hostName: string): string {
   return TEMPLATES[normalizeLang(lang)](sanitizeHostName(hostName))
+}
+
+/** Demodesk-style spoken consent prompt played or read aloud when joining any meeting platform. */
+export function buildDemodeskSpokenConsent(lang: string | undefined | null): string {
+  return DEMODESK_SPOKEN[normalizeLang(lang)]
+}
+
+/** Demodesk-style chat consent notice asking participants explicitly for consent with the stop phrase. */
+export function buildDemodeskConsentAnnouncement(lang: string | undefined | null, hostName: string): string {
+  return DEMODESK_CHAT[normalizeLang(lang)](sanitizeHostName(hostName))
 }
 
 /** The participant name the bot joins under. */
@@ -59,10 +90,15 @@ export function botDisplayName(hostName: string): string {
 const foldPlain = (input: string): string => foldText(input).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** One pattern per language: the whole template, normalised, with the host name matching any short run of words. */
-const ANNOUNCEMENT_SOURCES: string[] = ANNOUNCEMENT_LANGS.map((lang) =>
-  foldPlain(TEMPLATES[lang](HOST_SENTINEL)).split(HOST_SENTINEL).map(escapeRe).join('.{1,200}?')
-)
+/** One pattern per language for both standard and Demodesk-style announcements so bots never self-trigger. */
+const ANNOUNCEMENT_SOURCES: string[] = [
+  ...ANNOUNCEMENT_LANGS.map((lang) =>
+    foldPlain(TEMPLATES[lang](HOST_SENTINEL)).split(HOST_SENTINEL).map(escapeRe).join('.{1,200}?')
+  ),
+  ...ANNOUNCEMENT_LANGS.map((lang) =>
+    foldPlain(DEMODESK_CHAT[lang](HOST_SENTINEL)).split(HOST_SENTINEL).map(escapeRe).join('.{1,200}?')
+  )
+]
 const ANNOUNCEMENT_PATTERNS: RegExp[] = ANNOUNCEMENT_SOURCES.map((src) => new RegExp(src, 'u'))
 const ANNOUNCEMENT_GLOBAL: RegExp[] = ANNOUNCEMENT_SOURCES.map((src) => new RegExp(src, 'gu'))
 

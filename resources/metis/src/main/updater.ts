@@ -709,25 +709,42 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
       // Non-404: keep the same full-stack visibility the removed default listener used to provide.
       log.warn('[updater] error', e?.stack || e?.message || e)
     })
-    autoUpdater.on('update-available', (i: { version?: string }) => {
-      log.info('[updater] update-available', i?.version)
-      if (typeof i?.version !== 'string' || !i.version) return
-      // An explicit Download works at any time; a background offer waits while capture or a task is running.
-      const before = lifecycle
-      dispatch({
-        type: 'available',
-        version: i.version,
-        busy: explicitDownloadRequested ? [] : activeDeps.busyReasons()
-      })
-      // Staged verification compares against the offer the lifecycle accepted. An offer it ignored (a download or
-      // verification is already under way) must not move that target.
-      if (lifecycle !== before) offeredVersion = i.version
-      if (!explicitDownloadRequested && lifecycle.phase === 'available') {
-        void beginDownload(autoUpdater).catch(() => {
-          /* already logged by the 'error' listener above */
+    autoUpdater.on(
+      'update-available',
+      (i: { version?: string; releaseNotes?: string | Array<{ note?: string | null }> | null }) => {
+        log.info('[updater] update-available', i?.version)
+        if (typeof i?.version !== 'string' || !i.version) return
+        // An explicit Download works at any time; a background offer waits while capture or a task is running.
+        const before = lifecycle
+        dispatch({
+          type: 'available',
+          version: i.version,
+          busy: explicitDownloadRequested ? [] : activeDeps.busyReasons()
         })
+        // Staged verification compares against the offer the lifecycle accepted. An offer it ignored (a download or
+        // verification is already under way) must not move that target.
+        if (lifecycle !== before) {
+          offeredVersion = i.version
+          const rawNotes = i?.releaseNotes
+          const notes =
+            typeof rawNotes === 'string'
+              ? rawNotes.trim() || undefined
+              : Array.isArray(rawNotes)
+                ? rawNotes
+                    .map((x) => String(x?.note ?? ''))
+                    .filter(Boolean)
+                    .join('\n\n')
+                    .trim() || undefined
+                : undefined
+          getWin()?.webContents.send(IPC.updateAvailable, { version: i.version, notes })
+        }
+        if (!explicitDownloadRequested && lifecycle.phase === 'available') {
+          void beginDownload(autoUpdater).catch(() => {
+            /* already logged by the 'error' listener above */
+          })
+        }
       }
-    })
+    )
     autoUpdater.on('update-downloaded', (i: DownloadedEvent) => {
       void onUpdateDownloaded(i, autoUpdater, getWin)
     })
