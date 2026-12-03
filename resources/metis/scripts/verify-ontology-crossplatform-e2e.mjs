@@ -423,6 +423,7 @@ async function runPhase2LiveElectronE2E() {
   const env = {
     ...process.env,
     ASKTOTO_ALLOW_NO_SSO: '1',
+    ASKTOTO_LOCAL_KEYSTORE: '1',
     METIS_QA_IDENTITY: '1',
     ASKTOTO_USERDATA: ud,
     ELECTRON_ENABLE_LOGGING: '0'
@@ -529,9 +530,17 @@ async function runPhase2LiveElectronE2E() {
       const tEnd = Date.now() + 20000;
       while (Date.now() < tEnd && !window.toto?.brainRead) await new Promise(r => setTimeout(r, 150));
       if (!window.toto?.brainRead) throw new Error('window.toto.brainRead not exposed');
-      const t0 = performance.now();
-      const cold = await window.toto.brainRead();
-      const coldMs = +(performance.now() - t0).toFixed(2);
+      // Wait for async memory-partition activation on slower CI VMs before asserting graph contents.
+      let cold = null;
+      let coldMs = 0;
+      const pEnd = Date.now() + 15000;
+      while (Date.now() < pEnd) {
+        const t0 = performance.now();
+        cold = await window.toto.brainRead();
+        coldMs = +(performance.now() - t0).toFixed(2);
+        if (cold?.graph?.nodes?.length > 0) break;
+        await new Promise(r => setTimeout(r, 250));
+      }
       const warmTimes = [];
       for (let i = 0; i < 20; i++) {
         const tw = performance.now();
@@ -544,16 +553,19 @@ async function runPhase2LiveElectronE2E() {
         coldMs,
         warmAvgMs,
         heapMb,
-        nodeCount: cold.graph.nodes.length,
-        accountNodeCount: cold.graph.nodes.filter(n => n.type === 'account').length,
-        edgeCount: cold.graph.edges.length,
-        selfLoops: cold.graph.edges.filter(e => e.from === e.to).length,
-        mutualContradictions: cold.graph.edges.filter(e => e.from === 'stripe-payments' && e.to === 'claire-dupont').length
+        peopleCount: cold?.people?.length ?? -1,
+        accountsCount: cold?.accounts?.length ?? -1,
+        dealsCount: cold?.deals?.length ?? -1,
+        nodeCount: cold?.graph?.nodes?.length ?? -1,
+        accountNodeCount: (cold?.graph?.nodes || []).filter(n => n.type === 'account').length,
+        edgeCount: cold?.graph?.edges?.length ?? -1,
+        selfLoops: (cold?.graph?.edges || []).filter(e => e.from === e.to).length,
+        mutualContradictions: (cold?.graph?.edges || []).filter(e => e.from === 'stripe-payments' && e.to === 'claire-dupont').length
       };
     })()`)
 
     ws.close()
-    assert(after.nodeCount === 3, `Expected 3 canonical nodes, got ${after.nodeCount}`)
+    assert(after.nodeCount === 3, `Expected 3 canonical nodes, got ${after.nodeCount} (snapshot=${JSON.stringify(after)})`)
     assert(after.accountNodeCount === 1, `Expected 1 canonical account node, got ${after.accountNodeCount}`)
     assert(after.edgeCount === 2, `Expected 2 clean edges, got ${after.edgeCount}`)
     assert(after.selfLoops === 0, `Expected 0 self-loops, got ${after.selfLoops}`)
