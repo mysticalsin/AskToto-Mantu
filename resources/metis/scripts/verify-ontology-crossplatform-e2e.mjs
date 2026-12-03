@@ -538,7 +538,7 @@ async function runPhase2LiveElectronE2E() {
         const t0 = performance.now();
         cold = await window.toto.brainRead();
         coldMs = +(performance.now() - t0).toFixed(2);
-        if (cold?.graph?.nodes?.length > 0) break;
+        if (cold?.people?.length > 0 && cold?.graph?.nodes?.length > 0) break;
         await new Promise(r => setTimeout(r, 250));
       }
       const warmTimes = [];
