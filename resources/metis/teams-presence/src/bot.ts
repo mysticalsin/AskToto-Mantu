@@ -52,6 +52,9 @@ export function sameServiceUrl(left: string, right: string): boolean {
   }
 }
 
+export const DEMODESK_CONSENT_PROMPT =
+  'This call is being recorded by Métis. Do you consent? Reply "stop recording" at any time to stop and delete.'
+
 function cardActivity(): { type: string; text: string; attachments: unknown[] } {
   return {
     type: 'message',
@@ -64,8 +67,9 @@ function cardActivity(): { type: string; text: string; attachments: unknown[] } 
           type: 'AdaptiveCard',
           version: '1.4',
           body: [
-            { type: 'Image', url: LOGO_DATA_URI, width: '48px', height: '48px', altText: 'Metis' },
-            { type: 'TextBlock', text: PRESENCE_MEMO_TEXT, wrap: true }
+            { type: 'Image', url: LOGO_DATA_URI, width: '48px', height: '48px', altText: 'Métis NoteTaker' },
+            { type: 'TextBlock', text: PRESENCE_MEMO_TEXT, weight: 'Bolder', wrap: true },
+            { type: 'TextBlock', text: DEMODESK_CONSENT_PROMPT, isSubtle: true, wrap: true }
           ]
         }
       }
