@@ -321,10 +321,10 @@ fn days_from_ymd(y: i32, m: u32, d: u32) -> i32 {
 
 pub fn parse_iso_date(raw: &str) -> Option<i32> {
     let s = raw.trim();
-    if s.len() < 10 {
+    let bytes = s.as_bytes();
+    if bytes.len() < 10 || !bytes[0..10].iter().all(|b| b.is_ascii()) {
         return None;
     }
-    let bytes = s.as_bytes();
     if bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
     }
@@ -400,7 +400,7 @@ pub fn extract_temporal_constraint(query: &str, reference_date: Option<&str>) ->
                     label: format!("around {}", raw_tok),
                 });
             }
-        } else if raw_tok.len() == 7 && raw_tok.as_bytes()[4] == b'-' {
+        } else if raw_tok.len() == 7 && raw_tok.is_ascii() && raw_tok.as_bytes()[4] == b'-' {
             if let (Ok(y), Ok(m)) = (raw_tok[0..4].parse::<i32>(), raw_tok[5..7].parse::<u32>()) {
                 if (1..=12).contains(&m) {
                     let start = days_from_ymd(y, m, 1);
@@ -2022,6 +2022,12 @@ mod tests {
 
         let last_m = extract_temporal_constraint("What happened last month?", Some("2026-11-01")).unwrap();
         assert_eq!(last_m.start_day, days_from_ymd(2026, 10, 1));
+
+        // Multi-byte UTF-8 and impossible calendar dates must never panic
+        assert!(parse_iso_date("2026-10-0é").is_none());
+        assert!(parse_iso_date("2026-02-31").is_none());
+        let utf8_q = extract_temporal_constraint("2026-0é test", Some("2026-11-01"));
+        assert_eq!(utf8_q.map(|t| t.label).as_deref(), Some("year 2026"));
     }
 
     #[test]
