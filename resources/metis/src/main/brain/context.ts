@@ -32,12 +32,7 @@ import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } f
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import type { MatchKeyEntry } from './match-key-cache'
-<<<<<<< HEAD
-import { queryBrainOntology } from './ontology-engine'
-=======
-import { queryAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
->>>>>>> 8494a0782 (feat(memory): upgrade Mantu Intelligence memory with native Rust Hindsight 4-way RRF engine)
 
 export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
