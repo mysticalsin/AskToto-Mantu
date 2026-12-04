@@ -33,7 +33,7 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory } from './agenda-memory'
-import { queryBrainOntology } from './ontology-engine'
+import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
 
 export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
@@ -572,17 +572,48 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     // Agenda memory is strictly additive; never degrade core brain recall if unreadable.
   }
 
-  // Sub-millisecond Rust Auto-Ontology semantic enrichment: when the verified owner partition's
-  // ontology is compiled at the current write generation and confidential fingerprint, append
-  // NVIDIA note.py-ordered revisions (`supersedes`), unresolved contradictions (`contradicts`),
-  // and multi-hop entity join paths (`find_join_path`) without changing any visual surface.
-  if (lines.length > 0 && recallStatus === 'ok') {
+  // Sub-millisecond Rust Hindsight 4-way RRF Recall + Auto-Ontology semantic enrichment:
+  // When the verified owner partition's memory bank is compiled at the current write generation
+  // and confidential fingerprint, recall via BM25 + Semantic Trigrams/Concepts + 2-Hop Typed Graph
+  // (Entity/Temporal/Causal) + Temporal Window RRF — even when exact slug matching missed!
+  if (recallStatus === 'ok') {
     try {
-      const ont = await queryBrainOntology(brainDir(s), text, {
-        maxPaths: 6,
-        expectedWriteGen: brainWriteGeneration(),
-        confidential: confidentialSet ?? new Set<string>()
-      })
+      confidentialSet ??= await readConfidentialMeetingsMemo(s)
+      const writeGenNow = brainWriteGeneration()
+      const partition = brainDir(s)
+      const [hindsight, ont] = await Promise.all([
+        recallBrainHindsight(partition, text, {
+          maxResults: 8,
+          expectedWriteGen: writeGenNow,
+          confidential: confidentialSet
+        }),
+        lines.length > 0
+          ? queryBrainOntology(partition, text, {
+              maxPaths: 6,
+              expectedWriteGen: writeGenNow,
+              confidential: confidentialSet
+            })
+          : Promise.resolve(null)
+      ])
+
+      if (hindsight && hindsight.ok && hindsight.contextBlock) {
+        const mark = markEntity()
+        const trimmed =
+          hindsight.contextBlock.length > 2200
+            ? `${hindsight.contextBlock.slice(0, 2200)}\n(...more in Hindsight memory)`
+            : hindsight.contextBlock
+        lines.push(trimmed)
+        const seenFiles = new Set<string>()
+        for (const item of [...hindsight.observations, ...hindsight.items].slice(0, 8)) {
+          for (const f of item.sourceFiles) {
+            if (!f || confidentialSet.has(f) || seenFiles.has(f)) continue
+            seenFiles.add(f)
+            addSource('meeting', f, item.date || undefined)
+          }
+        }
+        undoIfOverflow(mark)
+      }
+
       if (ont && ont.ok && ont.noteBlock) {
         const extraLines: string[] = []
         if (ont.revisions.length > 0) {
@@ -597,7 +628,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
               ont.contradictions.slice(0, 3).map((c) => `- ${c}`).join('\n')
           )
         }
-        if (ont.joinPaths.length > 0) {
+        if (ont.joinPaths.length > 0 && (!hindsight || hindsight.joinPaths.length === 0)) {
           extraLines.push(
             'Connected ontology paths:\n' +
               ont.joinPaths.slice(0, 3).map((p) => `- ${p}`).join('\n')
@@ -608,7 +639,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         }
       }
     } catch {
-      // Strictly additive: never degrade core brain recall if ontology query is unavailable.
+      // Strictly additive: never degrade core brain recall if Hindsight or ontology query is unavailable.
     }
   }
 

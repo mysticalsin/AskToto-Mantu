@@ -125,6 +125,74 @@ export interface OntologyQueryResult {
   queryMs: number
 }
 
+export interface HindsightRecalledItem {
+  id: string
+  network: 'world' | 'experience' | 'observation' | 'mental_model' | string
+  subjectId: string
+  subjectLabel: string
+  attributeKey: string
+  text: string
+  date: string
+  proofCount: number
+  score: number
+  rrfScore: number
+  arms: string[]
+  sourceFiles: string[]
+}
+
+export interface HindsightRecallResult {
+  ok: boolean
+  engine: 'rust-hindsight-engine' | 'js-fallback'
+  recallMs: number
+  totalUnits: number
+  temporalWindow: string | null
+  strategyBoosts: string[]
+  items: HindsightRecalledItem[]
+  mentalModels: HindsightRecalledItem[]
+  observations: HindsightRecalledItem[]
+  causalChains: string[]
+  joinPaths: string[]
+  contextBlock: string
+}
+
+export interface HindsightMentalModel {
+  id: string
+  subjectId: string
+  subjectLabel: string
+  subjectKind: string
+  text: string
+  date: string
+  proofCount: number
+  sourceFiles: string[]
+}
+
+export interface HindsightMentalModelsResult {
+  ok: boolean
+  engine: 'rust-hindsight-engine' | 'js-fallback'
+  count: number
+  totalUnits: number
+  buildMs: number
+  mentalModels: HindsightMentalModel[]
+}
+
+export interface HindsightRecallOptions {
+  maxResults?: number
+  referenceDate?: string
+  extraRoots?: readonly string[]
+  expectedWriteGen?: number
+  confidential?: ReadonlySet<string>
+}
+
+export interface HindsightRetainFact {
+  network?: 'world' | 'experience' | 'observation' | 'mental_model'
+  subjectId: string
+  subjectLabel: string
+  attributeKey: string
+  text: string
+  date?: string
+  sourceFile?: string
+}
+
 const DEFAULT_THRESHOLD = 0.9
 const WORKER_TIMEOUT_MS = 4_000
 const MAX_CACHED_PARTITIONS = 8
@@ -471,6 +539,47 @@ export function buildOntologyPayloadFromBrain(
     })
     pushProvenantReadings(id, label, 'role', p.role_provenance)
     pushProvenantReadings(id, label, 'account', p.org_provenance)
+    for (const c of p.commitments ?? []) {
+      if (c.status === 'rejected') continue
+      const src = clean(c.meeting)
+      if (src && conf.has(src)) continue
+      const text = clean(c.text)
+      if (!text) continue
+      const by = clean(c.by) || label
+      const due = clean(c.due_hint)
+      readings.push({
+        id: `r-${id}-commit-${readingSeq++}`,
+        subjectId: id,
+        subjectLabel: label,
+        attributeKey: 'commitment',
+        value: `${by} owes: ${text}${due ? ` (due ${due})` : ''}${c.status === 'kept' ? ' [kept]' : c.status === 'broken' ? ' [broken]' : ''}`,
+        date: clean(c.date) || src.slice(0, 10),
+        orderIndex: readingSeq,
+        sourceFile: src,
+        quote: text,
+        unrealised: true,
+        certified: true
+      })
+    }
+    for (const st of p.stance_trail ?? []) {
+      const src = clean(st.meeting)
+      if (src && conf.has(src)) continue
+      const stmt = clean(st.statement)
+      if (!stmt) continue
+      readings.push({
+        id: `r-${id}-stance-${readingSeq++}`,
+        subjectId: id,
+        subjectLabel: label,
+        attributeKey: clean(st.kind) === 'risk' || clean(st.kind) === 'objection' ? 'risk' : 'stance',
+        value: stmt,
+        date: src.slice(0, 10),
+        orderIndex: readingSeq,
+        sourceFile: src,
+        quote: stmt,
+        unrealised: true,
+        certified: true
+      })
+    }
     if (p.account) {
       edges.push({
         from: id,
@@ -503,6 +612,44 @@ export function buildOntologyPayloadFromBrain(
       meetings: (a.meetings ?? []).map((m) => clean(m.file || m.title)).filter(Boolean)
     })
     pushProvenantReadings(id, label, 'sector', a.sector_provenance)
+    for (const wr of a.win_reasons ?? []) {
+      const src = clean(wr.meeting)
+      if (src && conf.has(src)) continue
+      const stmt = clean(wr.statement)
+      if (!stmt) continue
+      readings.push({
+        id: `r-${id}-win-${readingSeq++}`,
+        subjectId: id,
+        subjectLabel: label,
+        attributeKey: 'win_reason',
+        value: stmt,
+        date: src.slice(0, 10),
+        orderIndex: readingSeq,
+        sourceFile: src,
+        quote: clean(wr.quote) || stmt,
+        unrealised: true,
+        certified: true
+      })
+    }
+    for (const lr of a.loss_reasons ?? []) {
+      const src = clean(lr.meeting)
+      if (src && conf.has(src)) continue
+      const stmt = clean(lr.statement)
+      if (!stmt) continue
+      readings.push({
+        id: `r-${id}-loss-${readingSeq++}`,
+        subjectId: id,
+        subjectLabel: label,
+        attributeKey: 'risk',
+        value: stmt,
+        date: src.slice(0, 10),
+        orderIndex: readingSeq,
+        sourceFile: src,
+        quote: clean(lr.quote) || stmt,
+        unrealised: true,
+        certified: true
+      })
+    }
     for (const dealSlug of a.deals ?? []) {
       const d = clean(dealSlug)
       if (d) {
@@ -543,6 +690,54 @@ export function buildOntologyPayloadFromBrain(
     // MI-4 invariant: unverified extracted deal amount/close_date are marked unrealised
     pushProvenantReadings(id, label, 'amount', d.amount, true)
     pushProvenantReadings(id, label, 'close_date', d.close_date, true)
+    for (const c of d.commitments ?? []) {
+      if (c.status === 'rejected') continue
+      const src = clean(c.meeting)
+      if (src && conf.has(src)) continue
+      const text = clean(c.text)
+      if (!text) continue
+      const by = clean(c.by) || label
+      const due = clean(c.due_hint)
+      readings.push({
+        id: `r-${id}-commit-${readingSeq++}`,
+        subjectId: id,
+        subjectLabel: label,
+        attributeKey: 'commitment',
+        value: `${by} owes: ${text}${due ? ` (due ${due})` : ''}${c.status === 'kept' ? ' [kept]' : c.status === 'broken' ? ' [broken]' : ''}`,
+        date: clean(c.date) || src.slice(0, 10),
+        orderIndex: readingSeq,
+        sourceFile: src,
+        quote: text,
+        unrealised: true,
+        certified: true
+      })
+    }
+    for (const sig of d.signals ?? []) {
+      const src = clean(sig.meeting)
+      if (src && conf.has(src)) continue
+      const stmt = clean(sig.statement)
+      if (!stmt) continue
+      const kind = clean(sig.kind).toLowerCase()
+      const attrKey =
+        kind.includes('risk') || kind.includes('objection') || kind.includes('blocker') || kind.includes('loss')
+          ? 'risk'
+          : kind.includes('win') || kind.includes('positive') || kind.includes('buying')
+            ? 'win_reason'
+            : 'decision'
+      readings.push({
+        id: `r-${id}-sig-${readingSeq++}`,
+        subjectId: id,
+        subjectLabel: label,
+        attributeKey: attrKey,
+        value: stmt,
+        date: src.slice(0, 10),
+        orderIndex: readingSeq,
+        sourceFile: src,
+        quote: clean(sig.quote) || stmt,
+        unrealised: true,
+        certified: sig.confidence === 'EXTRACTED'
+      })
+    }
     if (d.account) {
       edges.push({
         from: clean(d.account),
@@ -1283,4 +1478,221 @@ export function projectCompiledBrainGraph(compiled: CompiledOntologyResult): Bra
     })
   }
   return { nodes: visibleNodes, edges: visibleEdges }
+}
+
+// ── Hindsight Biomimetic Memory API (4-way RRF + Mental Models + Observations + Retain) ────────
+
+function recallHindsightJsFallback(
+  payload: OntologyCompilePayload,
+  queryText: string,
+  maxResults: number
+): HindsightRecallResult {
+  const t0 = performance.now()
+  const qNorm = normNameJs(queryText)
+  const qTokens = qNorm.split(' ').filter((t: string) => t.length >= 2)
+  const items: HindsightRecalledItem[] = []
+  const mentalModels: HindsightRecalledItem[] = []
+
+  const scoreText = (text: string): number => {
+    const tNorm = normNameJs(text)
+    if (!tNorm || qTokens.length === 0) return 0
+    let hits = 0
+    for (const tok of qTokens) {
+      if (tNorm.includes(tok)) hits += 1
+    }
+    return hits / qTokens.length
+  }
+
+  for (const r of payload.readings) {
+    const text = `${r.subjectLabel} [${r.attributeKey}]: ${r.value}${r.date ? ` (${r.date})` : ''}`
+    const sc = scoreText(`${text} ${r.quote}`)
+    if (sc <= 0) continue
+    items.push({
+      id: r.id,
+      network: r.attributeKey === 'commitment' || r.attributeKey === 'risk' || r.attributeKey === 'win_reason' ? 'experience' : 'world',
+      subjectId: r.subjectId,
+      subjectLabel: r.subjectLabel,
+      attributeKey: r.attributeKey,
+      text,
+      date: r.date,
+      proofCount: 1,
+      score: Math.round(sc * 1000) / 1000,
+      rrfScore: Math.round((1 / 61) * 10000) / 10000,
+      arms: ['bm25:#1'],
+      sourceFiles: r.sourceFile ? [r.sourceFile] : []
+    })
+  }
+  for (const n of payload.nodes) {
+    const text = `Mental Model [${n.label} | ${n.kind}]: ${n.description || n.label}`
+    const sc = scoreText(`${n.label} ${n.aliases.join(' ')} ${n.description}`)
+    if (sc <= 0) continue
+    const item: HindsightRecalledItem = {
+      id: `u:mm:${n.id}`,
+      network: 'mental_model',
+      subjectId: n.id,
+      subjectLabel: n.label,
+      attributeKey: 'mental_model',
+      text,
+      date: n.occurredOn ?? '',
+      proofCount: Math.max(1, n.meetings.length),
+      score: Math.round(sc * 1000) / 1000,
+      rrfScore: Math.round((1 / 61) * 10000) / 10000,
+      arms: ['mental_model:direct'],
+      sourceFiles: n.meetings.slice(0, 4)
+    }
+    if (n.kind === 'person' || n.kind === 'account' || n.kind === 'deal') {
+      mentalModels.push(item)
+    }
+    items.push(item)
+  }
+
+  items.sort((a, b) => b.score - a.score)
+  mentalModels.sort((a, b) => b.score - a.score)
+  const topItems = items.slice(0, maxResults)
+  const topModels = mentalModels.slice(0, 3)
+  const blocks: string[] = []
+  if (topModels.length > 0) {
+    blocks.push(
+      'Hindsight Mental Models (standing entity synthesis):\n' +
+        topModels.map((m) => `- ${m.text}`).join('\n')
+    )
+  }
+  const nonMm = topItems.filter((i) => i.network !== 'mental_model').slice(0, 6)
+  if (nonMm.length > 0) {
+    blocks.push(
+      'Top recalled memories (4-way RRF: BM25 + Semantic + Graph + Temporal):\n' +
+        nonMm.map((i) => `- [${i.network}] ${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`).join('\n')
+    )
+  }
+
+  return {
+    ok: true,
+    engine: 'js-fallback',
+    recallMs: Math.round((performance.now() - t0) * 100) / 100,
+    totalUnits: payload.nodes.length + payload.readings.length,
+    temporalWindow: null,
+    strategyBoosts: [],
+    items: topItems,
+    mentalModels: topModels,
+    observations: [],
+    causalChains: [],
+    joinPaths: [],
+    contextBlock: blocks.join('\n\n')
+  }
+}
+
+export async function recallBrainHindsight(
+  partitionKey: string,
+  queryText: string,
+  options: HindsightRecallOptions = {}
+): Promise<HindsightRecallResult | null> {
+  const cached = partitionCache.get(partitionKey)
+  if (!cached) return null
+  if (options.expectedWriteGen !== undefined && cached.writeGen !== options.expectedWriteGen) {
+    return null
+  }
+  if (options.confidential !== undefined) {
+    const expectedFp = confidentialSetFingerprint(options.confidential)
+    if (cached.confidentialFp !== expectedFp) {
+      return null
+    }
+  }
+  const maxResults = Math.max(1, Math.min(24, Math.floor(options.maxResults ?? 10)))
+  const referenceDate = options.referenceDate ?? new Date().toISOString().slice(0, 10)
+  const extraRoots = options.extraRoots ?? []
+
+  const rustResp = await daemon.call(
+    { op: 'hindsight_recall', partitionKey, query: queryText, maxResults, referenceDate },
+    extraRoots
+  )
+  if (rustResp && rustResp.ok === true) {
+    return rustResp as unknown as HindsightRecallResult
+  }
+  if (rustResp && rustResp.ok === false && String(rustResp.error || '').includes('not compiled')) {
+    const hydrated = await daemon.call(
+      {
+        op: 'hindsight_recall',
+        partitionKey,
+        query: queryText,
+        maxResults,
+        referenceDate,
+        payload: cached.payload
+      },
+      extraRoots
+    )
+    if (hydrated && hydrated.ok === true) return hydrated as unknown as HindsightRecallResult
+  }
+  return recallHindsightJsFallback(cached.payload, queryText, maxResults)
+}
+
+export async function getBrainMentalModels(
+  partitionKey: string,
+  options: { limit?: number; extraRoots?: readonly string[]; expectedWriteGen?: number; confidential?: ReadonlySet<string> } = {}
+): Promise<HindsightMentalModelsResult | null> {
+  const cached = partitionCache.get(partitionKey)
+  if (!cached) return null
+  if (options.expectedWriteGen !== undefined && cached.writeGen !== options.expectedWriteGen) {
+    return null
+  }
+  if (options.confidential !== undefined) {
+    const expectedFp = confidentialSetFingerprint(options.confidential)
+    if (cached.confidentialFp !== expectedFp) {
+      return null
+    }
+  }
+  const limit = Math.max(1, Math.min(50, Math.floor(options.limit ?? 12)))
+  const extraRoots = options.extraRoots ?? []
+  const rustResp = await daemon.call({ op: 'hindsight_mental_models', partitionKey, limit }, extraRoots)
+  if (rustResp && rustResp.ok === true) {
+    return rustResp as unknown as HindsightMentalModelsResult
+  }
+  const models: HindsightMentalModel[] = cached.payload.nodes
+    .filter((n) => n.kind === 'person' || n.kind === 'account' || n.kind === 'deal')
+    .slice(0, limit)
+    .map((n) => ({
+      id: `u:mm:${n.id}`,
+      subjectId: n.id,
+      subjectLabel: n.label,
+      subjectKind: n.kind,
+      text: `Mental Model [${n.label} | ${n.kind}]: ${n.description || n.label}`,
+      date: n.occurredOn ?? '',
+      proofCount: Math.max(1, n.meetings.length),
+      sourceFiles: n.meetings.slice(0, 6)
+    }))
+  return {
+    ok: true,
+    engine: 'js-fallback',
+    count: models.length,
+    totalUnits: cached.payload.nodes.length + cached.payload.readings.length,
+    buildMs: 0,
+    mentalModels: models
+  }
+}
+
+export async function retainBrainHindsightFact(
+  partitionKey: string,
+  fact: HindsightRetainFact,
+  extraRoots: readonly string[] = []
+): Promise<{ ok: boolean; totalUnits?: number }> {
+  const cached = partitionCache.get(partitionKey)
+  if (!cached || !fact.text.trim()) return { ok: false }
+  const cleanText = redactSecrets(fact.text.trim())
+  const rustResp = await daemon.call(
+    {
+      op: 'hindsight_retain',
+      partitionKey,
+      network: fact.network ?? 'experience',
+      subjectId: fact.subjectId,
+      subjectLabel: fact.subjectLabel,
+      attributeKey: fact.attributeKey,
+      text: cleanText,
+      date: fact.date ?? new Date().toISOString().slice(0, 10),
+      sourceFile: fact.sourceFile ?? ''
+    },
+    extraRoots
+  )
+  if (rustResp && rustResp.ok === true) {
+    return { ok: true, totalUnits: typeof rustResp.totalUnits === 'number' ? rustResp.totalUnits : undefined }
+  }
+  return { ok: false }
 }

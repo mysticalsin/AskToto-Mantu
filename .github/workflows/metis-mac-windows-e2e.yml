@@ -60,6 +60,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             npx vitest run \
               src/main/brain/ontology-engine.test.ts \
+              src/main/brain/hindsight-memory.test.ts \
               src/main/brain/dashboard-read.decisions.test.ts \
               src/main/brain/okf-daily-organizer.test.ts \
               src/main/brain/context.test.ts \
@@ -77,6 +78,7 @@ jobs:
           else
             npx vitest run \
               src/main/brain/ontology-engine.test.ts \
+              src/main/brain/hindsight-memory.test.ts \
               src/main/brain/dashboard-read.decisions.test.ts \
               src/main/brain/okf-daily-organizer.test.ts \
               src/main/brain/context.test.ts \
