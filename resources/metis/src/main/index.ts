@@ -629,7 +629,8 @@ import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
-import { tellTeamsMeetingChat } from './teams-meeting-notice'
+import { setTeamsNoticeToldListener, showTeamsNoticeLine, tellTeamsMeetingChat } from './teams-meeting-notice'
+import { configureConsentWatch, startConsentWatch, stopConsentWatch } from './teams-chat-consent'
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
@@ -8790,6 +8791,17 @@ function registerIpc(): void {
     onStartRequested: meetingAutoStart.noteStartRequested
   })
   registerMeetingAttendeesIpc({ ipcMain, assertMainWindow, requireAuth })
+  // A refusal typed in the Teams chat after the consent question stops Listen (MEETINGS-FR-25).
+  configureConsentWatch({
+    isRecording: isMeetingListening,
+    stopRecording: () => {
+      if (isMeetingListening()) sendHotkey('toggle-listen')
+    },
+    notify: showTeamsNoticeLine
+  })
+  setTeamsNoticeToldListener((told) => {
+    if (isMeetingListening()) startConsentWatch(told.threadId, told.at)
+  })
   registerMeetingPhaseIpc({
     ipcMain,
     assertMainWindow,
@@ -8821,6 +8833,7 @@ function registerIpc(): void {
     },
     noteListeningStopped: () => {
       noteMeetingListening(false)
+      stopConsentWatch()
       void teamsMeetingPresence.onStop()
     },
     onMeetingStart: () => {

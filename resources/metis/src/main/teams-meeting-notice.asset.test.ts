@@ -12,6 +12,7 @@ vi.mock('./logger', () => ({
 }))
 
 import { readModuleSource } from '../test-helpers/module-source'
+import { TEAMS_NOTICE_HTML, TEAMS_NOTICE_MESSAGE } from '@shared/teams-chat-notice'
 import { auditLog } from './logger'
 import { type TeamsNoticeDeps, resetTeamsNoticeMemory, tellTeamsMeetingChat } from './teams-meeting-notice'
 
@@ -19,7 +20,8 @@ const NOW = Date.parse('2026-11-24T10:05:00Z')
 const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
 const NOTICE = 'Métis is recording this call.'
-const NOTICE_HTML = '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis"> ' + NOTICE
+const MESSAGE = TEAMS_NOTICE_MESSAGE
+const NOTICE_HTML = TEAMS_NOTICE_HTML
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const LOGO = join(ROOT, 'build', 'teams-notice-logo.png')
@@ -143,8 +145,8 @@ describe('Teams notice logo asset', () => {
     expect(main).not.toContain('readFileSync')
     expect(main).not.toContain('existsSync')
     expect(main).not.toContain('await import(')
-    expect(shared).toContain('escapeTeamsNoticeHtml(text)')
-    expect(shared).toContain('teamsNoticeHtml(TEAMS_NOTICE_TEXT)')
+    expect(shared).toContain('escapeTeamsNoticeHtml(title)')
+    expect(shared).toContain('content: TEAMS_NOTICE_HTML')
   })
 })
 
@@ -173,7 +175,7 @@ describe('Teams notice card and plain-text fallback', () => {
       expect(outcome).toBe('posted')
       expect(posts).toHaveLength(2)
       expect(posts[1].url).toBe(posts[0].url)
-      expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: NOTICE } })
+      expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: MESSAGE } })
       expect(posts[1].init?.signal).toBe(posts[0].init?.signal)
       expect(posts[0].init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
       expect(posts[1].init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
@@ -217,7 +219,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const lines: string[] = []
     d.notify = (line) => lines.push(line)
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
-    expect(bodyOf(postsOf(calls)[1]).body.content).toBe(NOTICE)
+    expect(bodyOf(postsOf(calls)[1]).body.content).toBe(MESSAGE)
     expect(lines).toEqual([expect.stringContaining(NOTICE)])
     expect(lines[0]).not.toContain('taking notes')
     const logged = JSON.stringify((d.log as ReturnType<typeof vi.fn>).mock.calls)
@@ -228,7 +230,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const { d, calls, toldDir } = scripted([NOW_EVENT], [400, 403])
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
     expect(postsOf(calls)).toHaveLength(2)
-    expect(bodyOf(postsOf(calls)[1]).body).toEqual({ contentType: 'text', content: NOTICE })
+    expect(bodyOf(postsOf(calls)[1]).body).toEqual({ contentType: 'text', content: MESSAGE })
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
     expect(() => readFileSync(join(toldDir, TOLD_FILE), 'utf8')).toThrow()
     const again = scripted([NOW_EVENT], [201])
@@ -284,7 +286,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const posts = postsOf(calls)
     expect(posts).toHaveLength(2)
     expect(bodyOf(posts[0]).body.contentType).toBe('html')
-    expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: NOTICE } })
+    expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: MESSAGE } })
     expect(bodyOf(posts[1]).hostedContents).toBeUndefined()
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')

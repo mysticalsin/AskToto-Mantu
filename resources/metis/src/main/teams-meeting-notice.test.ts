@@ -20,12 +20,14 @@ vi.mock('./logger', () => ({
 
 import { DATA_DISCLOSURES } from '@shared/data-disclosure'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
-import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
+import { TEAMS_NOTICE_HTML, TEAMS_NOTICE_LINES, TEAMS_NOTICE_MESSAGE } from '@shared/teams-chat-notice'
 import { readModuleSource } from '../test-helpers/module-source'
 import { auditLog } from './logger'
 import {
   TEAMS_NOTICE_TEXT,
   type TeamsNoticeDeps,
+  calendarRowsShape,
+  calendarRowsSummary,
   currentTeamsJoinUrl,
   resetTeamsNoticeMemory,
   tellTeamsMeetingChat,
@@ -38,8 +40,9 @@ const TOLD_TTL_MS = 7 * DAY_MS
 const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
 const NOTICE = 'Métis is recording this call.'
+const MESSAGE = TEAMS_NOTICE_MESSAGE
 const NOTICE_HTML =
-  '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis"> ' + NOTICE
+  TEAMS_NOTICE_HTML
 const LOGO = fileURLToPath(new URL('../../build/teams-notice-logo.png', import.meta.url))
 const threadHash = (id: string): string => createHash('sha256').update(id).digest('hex')
 const temps: string[] = []
@@ -306,6 +309,29 @@ describe('current Teams meeting selection', () => {
       NOW
     )
     expect(sameLinkTwice).toBe('a')
+  })
+
+  it('summarises why no meeting was chosen with counts only, never a link [MEETINGS-AC-23]', () => {
+    const line = calendarRowsSummary(
+      [
+        event('2026-11-24T10:20:00Z', '2026-11-24T11:00:00Z', CLASSIC_JOIN),
+        { start: { dateTime: '2026-11-24T08:00:00' }, end: { dateTime: '2026-11-24T09:00:00' }, onlineMeeting: null }
+      ],
+      NOW
+    )
+    expect(line).toBe('rows=2 cancelled=0 withJoin=1 current=0 nearestStartMin=15')
+    expect(line).not.toContain('teams.microsoft.com')
+    expect(calendarRowsSummary([], NOW)).toBe('rows=0 cancelled=0 withJoin=0 current=0 nearestStartMin=none')
+  })
+
+  it('describes the onlineMeeting shape by field names only [MEETINGS-AC-23]', () => {
+    const line = calendarRowsShape([
+      { id: 'x', '@odata.etag': 'e', subject: 'secret', onlineMeeting: null },
+      { id: 'y', subject: 'secret' },
+      { id: 'z', onlineMeeting: { conferenceId: '1' } }
+    ])
+    expect(line).toBe('onlineMeeting:missing=1,null=1,noJoinUrl=1 keys=id,onlineMeeting,subject')
+    expect(line).not.toContain('secret')
   })
 
   it('reads the thread id out of a classic join link only', () => {
