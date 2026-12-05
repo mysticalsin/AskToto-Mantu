@@ -176,8 +176,8 @@ export const ISLAND_NOTCH_STRUT_PX = 37
 export const OVERLAY_HIDE_TARGET = { width: 560, height: 28 } as const
 /** Parked hide window: 1–8px fully transparent hairline. Watch uses hoverWatchRestRect, not this. */
 export const OVERLAY_HIDE_PARK = { width: 8, height: 2 } as const
-/** Always-visible island peek — keep in lockstep with `.overlay-peek` in styles.css. */
-export const OVERLAY_ISLAND_PEEK = { width: 132, height: 15 } as const
+/** Always-visible liquid-morph island peek — keep in lockstep with `.overlay-peek` in ask-widget.css. */
+export const OVERLAY_ISLAND_PEEK = { width: 216, height: 34 } as const
 /** Camera / Dynamic Island square — typical Mac notch width, not a 560 menu-bar slab. */
 export const HOVER_ISLAND_WIDTH_MIN_PX = 180
 export const HOVER_ISLAND_WIDTH_MAX_PX = 250

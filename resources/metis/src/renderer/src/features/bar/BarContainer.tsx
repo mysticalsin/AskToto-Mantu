@@ -75,13 +75,17 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     canTogglePanel,
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
+  const interactiveTopIslandPill =
+    Boolean(overlayPeeked) && !rightEdgeDockVisible && !rightEdgePresentation && !overlayRestsHidden(overlayLayout)
   return (
     // Root drag is withheld while minimized: ControlPill arms its own drag, and both would double every move.
     <div
       ref={setRoot}
       {...(minimized ? {} : windowDrag)}
       // Auto-hide (MQA-274): enter reveals the bar from the peek strip, leave arms the grace collapse (reducer).
-      onMouseEnter={onOverlayPointerEnter}
+      // Suppress immediate hover-expand while parked on the interactive top-center Liquid-Morph Pill so the user
+      // can calmly click the satellite record circle without the full bar snapping open.
+      onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
       data-settings-surface={overlayShowsSettingsSheet(view, minimized) || undefined}
       className={[
@@ -185,6 +189,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           rest={overlayRestsHidden(overlayLayout) ? 'hide' : 'island'}
           listening={!showListeningChrome ? 'off' : listen.captureDegraded ? 'degraded' : 'on'}
           onReveal={revealOverlay}
+          onToggleListen={toggleListen}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
         />
       ) : (
