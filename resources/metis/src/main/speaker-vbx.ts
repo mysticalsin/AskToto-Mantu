@@ -32,6 +32,8 @@ export interface VBxClusteringOptions {
   initialSmoothingFactor?: number
   /** Maximum VBx EM iterations. Default 20. */
   maxIterations?: number
+  /** HMM self-transition persistence probability P_loop in [0, 0.99] (BUTSpeechFIT/VBx). Default 0.72. */
+  loopProb?: number
   /** Minimum speaker prior mass to survive pruning. Default 0.015. */
   speakerResponsibilityThreshold?: number
   /** Minimum pure non-overlapping frame ratio to participate in VBx/centroid training. Default 0.45. */
@@ -213,9 +215,96 @@ export function agglomerativeCluster(embeddings: readonly Float32Array[], distan
 }
 
 /**
+ * Log-space Forward-Backward HMM smoother (BUTSpeechFIT/VBx).
+ * Transition probability from speaker j to speaker k:
+ *   T[j -> k] = loopProb * I(j == k) + (1 - loopProb) * pi[k]
+ * When loopProb === 0, reduces identically to independent mixture posteriors.
+ */
+export function forwardBackwardHmm(
+  emissionLogLik: readonly (readonly number[])[],
+  priors: readonly number[],
+  loopProb: number
+): { gamma: number[][]; totalLogLik: number } {
+  const T = emissionLogLik.length
+  const K = priors.length
+  if (T === 0 || K === 0) return { gamma: [], totalLogLik: 0 }
+
+  const pLoop = Math.max(0, Math.min(0.99, loopProb))
+  const logPriors = priors.map((p) => (p > 1e-12 ? Math.log(p) : -Infinity))
+
+  // Fast i.i.d. path when HMM persistence is off or single frame
+  if (pLoop <= 1e-6 || T === 1) {
+    let total = 0
+    const gamma: number[][] = new Array(T)
+    for (let t = 0; t < T; t++) {
+      const logJoint = new Array<number>(K)
+      for (let k = 0; k < K; k++) logJoint[k] = emissionLogLik[t][k] + logPriors[k]
+      const m = logSumExp(logJoint)
+      total += Number.isFinite(m) ? m : 0
+      const row = new Array<number>(K)
+      if (Number.isFinite(m)) {
+        for (let k = 0; k < K; k++) row[k] = Math.exp(logJoint[k] - m)
+      } else {
+        row.fill(1 / K)
+      }
+      gamma[t] = row
+    }
+    return { gamma, totalLogLik: total }
+  }
+
+  // Precompute log transition matrix logTrans[j][k]
+  const logTrans: number[][] = Array.from({ length: K }, (_, j) =>
+    Array.from({ length: K }, (_, k) => {
+      const prob = (j === k ? pLoop : 0) + (1 - pLoop) * priors[k]
+      return prob > 1e-12 ? Math.log(prob) : -Infinity
+    })
+  )
+
+  // Forward pass alpha[t][k] in log-space
+  const alpha: number[][] = Array.from({ length: T }, () => new Array<number>(K).fill(-Infinity))
+  for (let k = 0; k < K; k++) alpha[0][k] = logPriors[k] + emissionLogLik[0][k]
+  for (let t = 1; t < T; t++) {
+    for (let k = 0; k < K; k++) {
+      const incoming = new Array<number>(K)
+      for (let j = 0; j < K; j++) incoming[j] = alpha[t - 1][j] + logTrans[j][k]
+      alpha[t][k] = logSumExp(incoming) + emissionLogLik[t][k]
+    }
+  }
+  const totalLogLik = logSumExp(alpha[T - 1])
+
+  // Backward pass beta[t][k] in log-space
+  const beta: number[][] = Array.from({ length: T }, () => new Array<number>(K).fill(0))
+  for (let t = T - 2; t >= 0; t--) {
+    for (let j = 0; j < K; j++) {
+      const outgoing = new Array<number>(K)
+      for (let k = 0; k < K; k++) outgoing[k] = logTrans[j][k] + emissionLogLik[t + 1][k] + beta[t + 1][k]
+      beta[t][j] = logSumExp(outgoing)
+    }
+  }
+
+  // Combine alpha + beta -> normalized responsibilities gamma[t][k]
+  const gamma: number[][] = new Array(T)
+  for (let t = 0; t < T; t++) {
+    const logPost = new Array<number>(K)
+    for (let k = 0; k < K; k++) logPost[k] = alpha[t][k] + beta[t][k]
+    const norm = logSumExp(logPost)
+    const row = new Array<number>(K)
+    if (Number.isFinite(norm)) {
+      for (let k = 0; k < K; k++) row[k] = Math.exp(logPost[k] - norm)
+    } else {
+      row.fill(1 / K)
+    }
+    gamma[t] = row
+  }
+
+  return { gamma, totalLogLik: Number.isFinite(totalLogLik) ? totalLogLik : 0 }
+}
+
+/**
  * Diagonal-covariance Variational Bayes Hidden Markov Model (VBx) clustering.
- * Direct adaptation of MIT SpeakerKit's `VariationalBayesHiddenMarkovModel.vbx`
- * generalized for arbitrary embedding dimensions (e.g., 512-dim CAM++).
+ * Direct adaptation of MIT SpeakerKit's `VariationalBayesHiddenMarkovModel.vbx` +
+ * BUTSpeechFIT/VBx forward-backward HMM temporal persistence, generalized for
+ * arbitrary embedding dimensions (e.g., 512-dim CAM++).
  */
 export function runVbxEm(
   ahcClusters: readonly number[],
@@ -225,6 +314,7 @@ export function runVbxEm(
     speakerRelevanceFactorB?: number
     maxIterations?: number
     initialSmoothingFactor?: number
+    loopProb?: number
   } = {}
 ): { responsibilities: number[][]; priors: number[] } {
   const n = embeddings.length
@@ -244,6 +334,9 @@ export function runVbxEm(
   const fb = opts.speakerRelevanceFactorB ?? 0.35
   const maxIterations = opts.maxIterations ?? 20
   const initSmooth = opts.initialSmoothingFactor ?? 7.0
+  // Gentle HMM persistence (0.35 default for turn-level sequences where turns frequently alternate;
+  // callers with dense sub-second frames can pass 0.85).
+  const loopProb = opts.loopProb ?? 0.35
   const relevanceScale = fa / fb
 
   // Dimension-invariant PLDA-equivalent Gaussian scaling: map L2-normalized embeddings onto a
@@ -364,32 +457,22 @@ export function runVbxEm(
       clusterPenalty[k] = 0.5 * s
     }
 
-    const logPriors = priors.map((p) => (p > 1e-12 ? Math.log(p) : -Infinity))
-
-    let totalLogLik = 0
-    const nextGamma: number[][] = new Array(n)
+    const emissionLogLik: number[][] = new Array(n)
     for (let i = 0; i < n; i++) {
       const se = scaledEmb[i]
-      const logJoint = new Array<number>(numClusters)
+      const row = new Array<number>(numClusters)
       for (let k = 0; k < numClusters; k++) {
         let dot = 0
         const sk = smp[k]
         for (let d = 0; d < dim; d++) dot += se[d] * sk[d]
-        const ll = fa * (dot - clusterPenalty[k] + perEmbConst[i])
-        logJoint[k] = ll + logPriors[k]
+        row[k] = fa * (dot - clusterPenalty[k] + perEmbConst[i])
       }
-      const marginal = logSumExp(logJoint)
-      totalLogLik += marginal
-      const row = new Array<number>(numClusters)
-      if (Number.isFinite(marginal)) {
-        for (let k = 0; k < numClusters; k++) row[k] = Math.exp(logJoint[k] - marginal)
-      } else {
-        row.fill(1 / numClusters)
-      }
-      nextGamma[i] = row
+      emissionLogLik[i] = row
     }
 
-    gamma = nextGamma
+    const fbResult = forwardBackwardHmm(emissionLogLik, priors, loopProb)
+    const totalLogLik = fbResult.totalLogLik
+    gamma = fbResult.gamma
 
     // Update speaker priors
     let priorSum = 0
@@ -477,7 +560,8 @@ export function refineDiarizationWithVBx(
     speakerRelevanceFactorA: options.speakerRelevanceFactorA,
     speakerRelevanceFactorB: options.speakerRelevanceFactorB,
     maxIterations: options.maxIterations,
-    initialSmoothingFactor: options.initialSmoothingFactor
+    initialSmoothingFactor: options.initialSmoothingFactor,
+    loopProb: options.loopProb
   })
 
   // Keep surviving clusters above responsibility mass floor
@@ -690,6 +774,57 @@ export function alignTranscriptWithDiarization(
         word: w,
         ...pickSpeaker(w.startSec, w.endSec, fallback)
       }))
+      // WhisperX / whisper-diarization punctuation-aware sentence smoothing:
+      // Keep words within a sentence (. ? !) on the majority speaker unless a mid-sentence switch
+      // spans >= 3 words AND >= 0.75s, preventing ugly 1-2 word mid-clause speaker flicker.
+      const sentenceSpans: Array<{ startIdx: number; endIdx: number }> = []
+      let sentStart = 0
+      for (let wIdx = 0; wIdx < wordLabels.length; wIdx++) {
+        if (/[.!?]["')\]]*$/.test(wordLabels[wIdx].word.text.trim()) || wIdx === wordLabels.length - 1) {
+          sentenceSpans.push({ startIdx: sentStart, endIdx: wIdx })
+          sentStart = wIdx + 1
+        }
+      }
+      for (const span of sentenceSpans) {
+        const len = span.endIdx - span.startIdx + 1
+        if (len < 3) continue
+        // Count speaker duration within this sentence
+        const spkDur = new Map<string, number>()
+        for (let k = span.startIdx; k <= span.endIdx; k++) {
+          const d = Math.max(0.05, wordLabels[k].word.endSec - wordLabels[k].word.startSec)
+          spkDur.set(wordLabels[k].speaker, (spkDur.get(wordLabels[k].speaker) ?? 0) + d)
+        }
+        if (spkDur.size <= 1) continue
+        let domSpk = wordLabels[span.startIdx].speaker
+        let domDur = -1
+        for (const [spk, d] of spkDur) {
+          if (d > domDur) {
+            domDur = d
+            domSpk = spk
+          }
+        }
+        // Only preserve a minority speaker inside a sentence if it has a contiguous run >= 3 words & >= 0.75s
+        let k = span.startIdx
+        while (k <= span.endIdx) {
+          if (wordLabels[k].speaker === domSpk) {
+            k++
+            continue
+          }
+          const runSpk = wordLabels[k].speaker
+          let rEnd = k
+          while (rEnd + 1 <= span.endIdx && wordLabels[rEnd + 1].speaker === runSpk) rEnd++
+          const runWords = rEnd - k + 1
+          const runDur = wordLabels[rEnd].word.endSec - wordLabels[k].word.startSec
+          if (runWords < 3 || runDur < 0.75) {
+            for (let m = k; m <= rEnd; m++) {
+              wordLabels[m].speaker = domSpk
+              wordLabels[m].overlap = true
+            }
+          }
+          k = rEnd + 1
+        }
+      }
+
       // Group contiguous words by assigned speaker
       const runs: Array<{ speaker: string; overlap: boolean; words: TranscriptWordSpan[] }> = []
       for (const wl of wordLabels) {
