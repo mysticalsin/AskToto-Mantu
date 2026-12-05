@@ -3,6 +3,7 @@ import {
   agglomerativeCluster,
   alignTranscriptWithDiarization,
   centerAndWhitenEmbeddings,
+  forwardBackwardHmm,
   refineDiarizationWithVBx,
   runVbxEm,
   type VBxSegmentInput
@@ -254,5 +255,50 @@ describe('SpeakerKit-inspired VBx clustering, channel whitening, and alignment',
     expect(refined!.speakerCount).toBe(1)
     expect(refined!.segments).toHaveLength(1)
     expect(refined!.segments[0].startSec).toBe(2.7)
+  })
+
+  it('HMM forward-backward smoothing eliminates brief single-turn speaker flicker while keeping real handoffs', () => {
+    // 5 turns: strong S1, strong S1, noisy borderline S2 glitch, strong S1, strong S1
+    const emissions = [
+      [0, -4],
+      [0, -4],
+      [-0.4, -0.1], // tiny noisy preference for S2 inside S1 streak
+      [0, -4],
+      [0, -4]
+    ]
+    const iid = forwardBackwardHmm(emissions, [0.5, 0.5], 0)
+    expect(iid.gamma[2][1]).toBeGreaterThan(iid.gamma[2][0]) // i.i.d. flickers to S2!
+
+    const hmm = forwardBackwardHmm(emissions, [0.5, 0.5], 0.85)
+    expect(hmm.gamma[2][0]).toBeGreaterThan(hmm.gamma[2][1]) // HMM smooths out the flicker cleanly!
+  })
+
+  it('whisperX punctuation-aware alignment snaps 1-word mid-sentence glitches back to the sentence speaker', () => {
+    const diarSegments = [
+      { startSec: 0.0, endSec: 1.0, speaker: 'Speaker 1', overlap: false },
+      { startSec: 1.0, endSec: 1.3, speaker: 'Speaker 2', overlap: false }, // brief 0.3s bleed mid-sentence
+      { startSec: 1.3, endSec: 2.6, speaker: 'Speaker 1', overlap: false }
+    ]
+    const aligned = alignTranscriptWithDiarization(
+      [
+        {
+          startSec: 0.0,
+          endSec: 2.6,
+          text: 'We should definitely ship this today.',
+          words: [
+            { text: 'We', startSec: 0.0, endSec: 0.4 },
+            { text: 'should', startSec: 0.4, endSec: 0.9 },
+            { text: 'definitely', startSec: 1.0, endSec: 1.3 },
+            { text: 'ship', startSec: 1.3, endSec: 1.8 },
+            { text: 'this', startSec: 1.8, endSec: 2.1 },
+            { text: 'today.', startSec: 2.1, endSec: 2.6 }
+          ]
+        }
+      ],
+      diarSegments
+    )
+    expect(aligned).toHaveLength(1)
+    expect(aligned[0].speaker).toBe('Speaker 1')
+    expect(aligned[0].text).toBe('We should definitely ship this today.')
   })
 })

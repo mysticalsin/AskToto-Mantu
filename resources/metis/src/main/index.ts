@@ -220,7 +220,8 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { createSpeakerId, ensureSegmentationModel, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -370,11 +371,45 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   }
 
   const savedFile = receipt.savedFile
+  // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
+  // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
+  void applyLocalSpeakerNameResolution(savedFile).catch((error) => {
+    warnSpeakerFailure('local speaker name resolution failed', error)
+  })
   void backfillSpeakerNames(savedFile, snapshot ?? undefined)
     .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
     .catch((error) => {
       warnSpeakerFailure('post-save speaker backfill failed', error)
     })
+}
+
+async function applyLocalSpeakerNameResolution(file: string): Promise<number> {
+  if (!speakerIdProcessingEnabled()) return 0
+  const settings = getSettings()
+  const safeName = safeMeetingBasename(file)
+  if (!safeName) return 0
+  const read = await recallRead(safeName)
+  if (!read.ok || !read.lines || read.lines.length === 0) return 0
+  const operatorName = requireAuth() ? authStatus().name : null
+  const resolved = resolveClusterDisplayNames({
+    turns: read.lines,
+    operatorName
+  })
+  if (resolved.mapping.size === 0) return 0
+  let renamed = 0
+  const updated = read.lines.map((line) => {
+    if (line.name && resolved.mapping.has(line.name)) {
+      renamed++
+      return { ...line, name: resolved.mapping.get(line.name) }
+    }
+    return line
+  })
+  if (renamed === 0) return 0
+  const result = await updateMeetingTranscript(settings, safeName, updated)
+  if (result.ok) {
+    auditLog('transcript.speakers_backfilled', { named: renamed, source: 'local-fusion', clusters: resolved.mapping.size })
+  }
+  return result.ok ? renamed : 0
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -472,6 +507,8 @@ function beginImportSpeakers(attempt: ImportSpeakerAttempt): boolean {
   try {
     if (!getSpeakerId().createSession(key)) return false
     importSpeakerOwners.set(attempt.jobId, { attemptId: attempt.attemptId, key })
+    // Warm PyAnnote 3.0 segmentation ONNX (5.99 MB) quietly in background while ASR runs (0 ms live lag).
+    void ensureSegmentationModel().catch(() => {})
     return true
   } catch (error) {
     warnSpeakerFailure('import session admission failed', error)
@@ -2237,6 +2274,17 @@ function initializeImportJobs(): void {
     beginSpeakers: beginImportSpeakers,
     speakerFor: async (samples, attempt) =>
       (await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import'))?.name ?? null,
+    diarizeFullAudio: async (pcm, attempt) => {
+      const key = captureImportSpeakerKey(attempt)
+      if (!key || !speakerIdProcessingEnabled()) return null
+      try {
+        const refined = await getSpeakerId().diarizeAudio(pcm, { owner: 'import', sessionKey: key })
+        return speakerIdProcessingEnabled() && refined ? refined.segments : null
+      } catch (error) {
+        warnSpeakerFailure('import full-audio diarization failed', error)
+        return null
+      }
+    },
     finalizeSpeakers: finalizeImportSpeakers,
     disposeSpeakers: disposeImportSpeakers,
     // Polish is skipped on import: sequential batches of 8 with a 120s idle made one meeting take
