@@ -27,6 +27,9 @@ const hermeticHomeEnv = {
 
 export default defineConfig({
   cacheDir,
+  define: {
+    __METIS_QA_IDENTITY__: 'false'
+  },
   resolve: {
     alias: [{ find: '@shared', replacement: resolve(repoRoot, 'src/shared') }]
   },

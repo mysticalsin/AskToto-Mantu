@@ -10,15 +10,22 @@
  *   sliding-window CAM++ + NME-SC + VBx HMM in the isolated utility process and realigns every
  *   saved 'them' transcript line onto clean neural speaker clusters.
  */
+import { cpus, totalmem } from 'node:os'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
 import { canUpgradeSpeakerLabel, isOverlapSpeakerLabel } from '@shared/speaker-names'
+import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 
-const MAX_SPOOL_SAMPLES = SPEAKER_SAMPLE_RATE * 60 * 30 // 30 min max (~57.6 MB Int16)
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
-const MAX_ACTIVE_SPOOLS = 2
 const CHUNK_GAP_SEC = 0.25 // Short silence separator inserted between distinct captured remote chunks
 const CHUNK_GAP_SAMPLES = Math.floor(CHUNK_GAP_SEC * SPEAKER_SAMPLE_RATE)
+
+export interface LiveSpeakerSpoolOptions {
+  /** Override max spooled remote audio minutes per session (defaults from hardware tier: 8m on <=4GB, 15m on 8GB, 30m on >8GB). */
+  maxMinutes?: number
+  /** Override max concurrent sessions held in RAM (defaults from hardware tier: 1 on <=8GB, 2 on >8GB). */
+  maxSessions?: number
+}
 
 export interface SpooledChunkMeta {
   /** Start time in assembled remote PCM (seconds). */
@@ -43,7 +50,17 @@ export interface LiveSpeakerSpool {
   sizeSamples: (sessionKey: string) => number
 }
 
-export function createLiveSpeakerSpool(): LiveSpeakerSpool {
+export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): LiveSpeakerSpool {
+  const hw = computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+  const maxMinutes =
+    typeof options.maxMinutes === 'number' && Number.isFinite(options.maxMinutes) && options.maxMinutes > 0
+      ? options.maxMinutes
+      : hw.liveSpoolMaxMinutes
+  const maxSessions =
+    typeof options.maxSessions === 'number' && Number.isFinite(options.maxSessions) && options.maxSessions >= 1
+      ? Math.floor(options.maxSessions)
+      : hw.liveSpoolMaxSessions
+  const maxSpoolSamples = Math.floor(SPEAKER_SAMPLE_RATE * 60 * maxMinutes)
   const spools = new Map<string, SessionSpool>()
 
   return {
@@ -51,14 +68,15 @@ export function createLiveSpeakerSpool(): LiveSpeakerSpool {
       if (!sessionKey || !(samples instanceof Float32Array) || samples.length === 0) return
       let spool = spools.get(sessionKey)
       if (!spool) {
-        if (spools.size >= MAX_ACTIVE_SPOOLS) {
+        while (spools.size >= maxSessions) {
           const oldestKey = spools.keys().next().value
-          if (oldestKey) spools.delete(oldestKey)
+          if (!oldestKey) break
+          spools.delete(oldestKey)
         }
         spool = { chunks: [], totalSamples: 0 }
         spools.set(sessionKey, spool)
       }
-      const remaining = MAX_SPOOL_SAMPLES - spool.totalSamples
+      const remaining = maxSpoolSamples - spool.totalSamples
       if (remaining < SPEAKER_SAMPLE_RATE * 0.25) return
       const takeLen = Math.min(samples.length, remaining)
       const pcm16 = new Int16Array(takeLen)
