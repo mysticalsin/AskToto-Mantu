@@ -24,7 +24,7 @@ import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
 import { CONVERSATION_MODES } from '@shared/ipc'
 import { canonicalizeModeId } from '@shared/meeting-mode'
-import { recapPromptFor } from '@shared/prompts'
+import { HUMAN_STYLE, recapPromptFor } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
@@ -49,7 +49,8 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
   '## Next steps: the same follow-ups as a short actionable list. If none, write "None."\n' +
   '## Open questions: what was left unresolved. If none, write "None."\n' +
   '## Notable quotes: 2 to 5 verbatim lines worth remembering.\n' +
-  'Be thorough and specific. Do not invent anything the transcript does not support.'
+  'Be thorough and specific. Do not invent anything the transcript does not support.' +
+  HUMAN_STYLE
 
 /**
  * The system prefix for an import whose captured persona is `mode`: the same untrusted-data guard, then that mode's
@@ -75,7 +76,7 @@ export function importRecapHasSpeakerNames(lines: ReadonlyArray<Pick<TranscriptL
 /** Uncached suffix: speaker-label instruction. Transcript stays in the user turn. */
 export function importRecapSpeakerNote(hasSpeakerNames: boolean): string {
   return hasSpeakerNames
-    ? '\n\nThis is an imported recording. Lines carry on-device voice-matched speaker labels (e.g. "Speaker 1" or an enrolled name) — attribute statements to those labels, never to YOU or THEM.'
+    ? '\n\nThis is an imported recording. Lines carry on-device voice-matched speaker labels (for example, "Sarah Chen" or "Speaker 1"): attribute decisions, viewpoints, quotes, and action-item owners directly to those speaker labels, never to YOU or THEM.'
     : '\n\nThis is an imported recording with no speaker diarization. Do not attribute statements to YOU or THEM.'
 }
 

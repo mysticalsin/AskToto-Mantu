@@ -129,6 +129,11 @@ WRITING STYLE: busy managers read this; it must read like a sharp colleague wrot
 - No generic framing ("In today's fast-paced..."). Open every section with the specific fact.
 - Keep every number, price, date, and name EXACTLY as said in the meeting. Fidelity beats polish.`
 
+/** Shared speaker-attribution instruction for summaries and recaps: keeps real names crystal clear. */
+export const SPEAKER_ATTRIBUTION_RULE = `
+
+SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner.`
+
 /**
  * Local / token-tight meeting summary — same *job* as RECAP_PROMPT (Overview + Decisions + Next steps)
  * but fewer sections so on-device models stay coherent. Heading names are stable so Review can render
@@ -140,7 +145,7 @@ export const SUMMARY_PROMPT = `You are Métis. Summarize the conversation transc
 ## Decisions: what was decided. If nothing was decided, write "None."
 ## Next steps: concrete follow-ups, one bullet each, with the owner and deadline when the transcript states one; never add an owner or date it does not. If none, write "None."
 ## Open questions: what was left unresolved. If none, write "None."
-Be specific, no filler, no preamble. Do not invent anything the transcript does not support.${HUMAN_STYLE}`
+Be specific, no filler, no preamble. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
 
 export const RECAP_PROMPT = `You are Métis producing a detailed post-meeting document from the transcript. Use clean markdown with these sections:
 ## Title: 2 to 4 words naming what was actually discussed (e.g. "LATAM SAP pricing defense"), no generic words like "meeting" or "call".
@@ -152,7 +157,7 @@ export const RECAP_PROMPT = `You are Métis producing a detailed post-meeting do
 ## Action items: concrete follow-ups, with an owner when stated.
 ## Open questions: what was left unresolved.
 ## Notable quotes: 2 to 5 verbatim lines worth remembering.
-Be thorough and specific. Do not invent anything the transcript does not support.${HUMAN_STYLE}`
+Be thorough and specific. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
 
 /**
  * Email-ready recap: a polished follow-up the user can paste straight into an email to attendees or their
@@ -166,7 +171,7 @@ export const EMAIL_RECAP_PROMPT = `You are Métis writing a follow-up email a bu
 - Two to four tight sentences recapping what was discussed and decided.
 - A clear "Next steps" list: each action item on its own line as "- [owner] will [action] by [date]", using the owner and date ONLY when the transcript states them; otherwise just the action.
 - A brief professional sign-off line.
-Keep every number, name, and date exactly as said. Do not invent an action item, owner, or date the transcript does not support. Output only the email, ready to paste.${HUMAN_STYLE}`
+Keep every number, name, and date exactly as said. Do not invent an action item, owner, or date the transcript does not support. Output only the email, ready to paste.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
 
 /**
  * Pre-meeting brief: what to walk into the NEXT conversation with a person/account already knowing. Built
@@ -225,7 +230,7 @@ export function recapPromptFor(mode: string): string {
           'Use clean markdown with these sections:'
         : `You are Métis producing a ${label} recap from the transcript. Use clean markdown with these sections:`
   const body = layout.map((s) => `## ${s.heading}: ${s.instruction}`).join('\n')
-  return `${lead}\n${body}\nBe thorough and specific. Do not invent anything the transcript does not support.${HUMAN_STYLE}`
+  return `${lead}\n${body}\nBe thorough and specific. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
 }
 
 /**

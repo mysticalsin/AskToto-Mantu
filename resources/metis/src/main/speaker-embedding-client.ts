@@ -333,6 +333,17 @@ export interface DiarizedSpeakerSegment {
   embedding: Float32Array | null
 }
 
+function validateEmbeddingBuffer(buf: ArrayBuffer): Float32Array {
+  const embedding = new Float32Array(buf)
+  if (embedding.length !== SPEAKER_EMBEDDING_DIMENSIONS) {
+    throw new Error(`Speaker embedding must contain exactly ${SPEAKER_EMBEDDING_DIMENSIONS} values.`)
+  }
+  for (const value of embedding) {
+    if (!Number.isFinite(value)) throw new Error('Speaker embedding values must be finite.')
+  }
+  return new Float32Array(embedding)
+}
+
 function validateDiarizedSegments(raw: unknown): DiarizedSpeakerSegment[] {
   if (!Array.isArray(raw)) throw new Error('Speaker helper returned no diarization segments.')
   const out: DiarizedSpeakerSegment[] = []
@@ -394,8 +405,11 @@ export async function diarizeSpeakerAudio(input: {
   }
   const owner = input.owner ?? 'import'
   return admitted(owner, 0, async (epoch) => {
-    const route = await resolveEmbeddingRoute()
-    if (route !== 'legacy') return null
+    try {
+      await assertLegacyRuntimeClosure('speaker embedding')
+    } catch {
+      return null
+    }
     const pcm = new Float32Array(input.samples).buffer
     return activeHostWork(owner, epoch, async () => {
       const response = await requestHost(

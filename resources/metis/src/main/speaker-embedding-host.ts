@@ -86,6 +86,11 @@ export function attachSpeakerEmbeddingHost(
       req.threshold ?? 0.5
     ].join('|')
     if (diarizer && diarizerKey === key) return diarizer
+    try {
+      ;(diarizer as { free?: () => void } | null)?.free?.()
+    } catch {
+      // Best-effort native release before replacing diarizer instance
+    }
     diarizer = createOfflineSpeakerDiarizer({
       segmentationModelPath: req.segmentationModel,
       embeddingModelPath: req.embeddingModel,
@@ -167,9 +172,10 @@ export function attachSpeakerEmbeddingHost(
       const maxPerSegment = Math.min(4, budgetRemaining)
       const out: Array<{ startSec: number; endSec: number; slice: Float32Array; nonOverlappedRatio: number; overlap: boolean }> = []
       for (const [rStart, rEnd] of pureRuns) {
+        if (out.length >= maxPerSegment) break
         const runLen = rEnd - rStart
         if (runLen < Math.floor(0.35 * SPEAKER_SAMPLE_RATE)) continue
-        if (runLen <= winSamples + minTailSamples || out.length + 1 >= maxPerSegment) {
+        if (runLen <= winSamples + minTailSamples || out.length + 1 === maxPerSegment) {
           const cappedEnd = Math.min(rEnd, rStart + SPEAKER_MAX_SAMPLES)
           out.push({
             startSec: rStart / SPEAKER_SAMPLE_RATE,
@@ -188,7 +194,7 @@ export function attachSpeakerEmbeddingHost(
           if (we - ws < minTailSamples && ws > rStart && !isLastAllowed) break
           out.push({
             startSec: ws / SPEAKER_SAMPLE_RATE,
-            endSec: rawEnd / SPEAKER_SAMPLE_RATE,
+            endSec: we / SPEAKER_SAMPLE_RATE,
             slice: samples.subarray(ws, we),
             nonOverlappedRatio: 1,
             overlap: false
@@ -200,36 +206,42 @@ export function attachSpeakerEmbeddingHost(
       if (out.length > 0) return out
     }
 
-    // Fast path: single pure slice (concatenating strictly non-overlapped runs when >= 0.30s pure exists)
+    // Fast path: single pure slice (never splice disjoint pure runs across an overlap gap)
     if (blocked.length === 0) {
       const cappedEnd = Math.min(segEnd, segStart + SPEAKER_MAX_SAMPLES)
       return [
         {
           startSec: seg.startSec,
-          endSec: seg.endSec,
+          endSec: cappedEnd / SPEAKER_SAMPLE_RATE,
           slice: samples.subarray(segStart, cappedEnd),
           nonOverlappedRatio: 1,
           overlap: seg.overlap
         }
       ]
     }
-    if (pureLen >= Math.floor(0.3 * SPEAKER_SAMPLE_RATE)) {
-      const outLen = Math.min(pureLen, SPEAKER_MAX_SAMPLES)
-      const out = new Float32Array(outLen)
-      let pos = 0
-      for (const [rStart, rEnd] of pureRuns) {
-        const take = Math.min(rEnd - rStart, outLen - pos)
-        if (take <= 0) break
-        out.set(samples.subarray(rStart, rStart + take), pos)
-        pos += take
-      }
-      return [{ startSec: seg.startSec, endSec: seg.endSec, slice: out, nonOverlappedRatio, overlap: seg.overlap }]
+    const minPureRunSamples = Math.floor(0.3 * SPEAKER_SAMPLE_RATE)
+    const validRuns = pureRuns.filter(([rStart, rEnd]) => rEnd - rStart >= minPureRunSamples)
+    if (validRuns.length > 0) {
+      // Emit individual continuous pure runs (up to budget) so overlap gaps never create hard audio splices.
+      const limit = Math.min(validRuns.length, Math.max(1, Math.min(4, budgetRemaining)))
+      const sortedByLen = [...validRuns].sort((a, b) => b[1] - b[0] - (a[1] - a[0])).slice(0, limit)
+      sortedByLen.sort((a, b) => a[0] - b[0])
+      return sortedByLen.map(([rStart, rEnd]) => {
+        const cappedEnd = Math.min(rEnd, rStart + SPEAKER_MAX_SAMPLES)
+        return {
+          startSec: rStart / SPEAKER_SAMPLE_RATE,
+          endSec: cappedEnd / SPEAKER_SAMPLE_RATE,
+          slice: samples.subarray(rStart, cappedEnd),
+          nonOverlappedRatio,
+          overlap: seg.overlap
+        }
+      })
     }
     const cappedEnd = Math.min(segEnd, segStart + SPEAKER_MAX_SAMPLES)
     return [
       {
         startSec: seg.startSec,
-        endSec: seg.endSec,
+        endSec: cappedEnd / SPEAKER_SAMPLE_RATE,
         slice: samples.subarray(segStart, cappedEnd),
         nonOverlappedRatio,
         overlap: seg.overlap
@@ -239,22 +251,39 @@ export function attachSpeakerEmbeddingHost(
 
   async function computeOneEmbedding(nativeExtractor: any, samples: Float32Array): Promise<Float32Array> {
     const stream = nativeExtractor.createStream()
-    stream.acceptWaveform({ samples, sampleRate: SPEAKER_SAMPLE_RATE })
-    // MQA-237: false forces an ordinary copied ArrayBuffer; Electron forbids N-API external buffers.
-    const result = (await nativeExtractor.compute(stream, false)) as Float32Array | number[]
-    const embedding = result instanceof Float32Array ? new Float32Array(result) : Float32Array.from(result)
-    if (embedding.length !== SPEAKER_EMBEDDING_DIMENSIONS) {
-      throw new Error(`Speaker embedding must contain exactly ${SPEAKER_EMBEDDING_DIMENSIONS} values.`)
+    // Copy subarrays into an exact-sized Float32Array so native addons never read past window bounds
+    // or retain the parent meeting's backing ArrayBuffer.
+    const bounded =
+      samples.byteOffset !== 0 || samples.byteLength !== samples.buffer.byteLength
+        ? Float32Array.from(samples)
+        : samples
+    try {
+      stream.acceptWaveform({ samples: bounded, sampleRate: SPEAKER_SAMPLE_RATE })
+      // MQA-237: false forces an ordinary copied ArrayBuffer; Electron forbids N-API external buffers.
+      const result = (await nativeExtractor.compute(stream, false)) as Float32Array | number[]
+      const embedding = result instanceof Float32Array ? new Float32Array(result) : Float32Array.from(result)
+      if (embedding.length !== SPEAKER_EMBEDDING_DIMENSIONS) {
+        throw new Error(`Speaker embedding must contain exactly ${SPEAKER_EMBEDDING_DIMENSIONS} values.`)
+      }
+      for (const value of embedding) {
+        if (!Number.isFinite(value)) throw new Error('Speaker embedding values must be finite.')
+      }
+      return embedding
+    } finally {
+      try {
+        ;(stream as { free?: () => void }).free?.()
+      } catch {
+        // Best-effort native stream release
+      }
     }
-    for (const value of embedding) {
-      if (!Number.isFinite(value)) throw new Error('Speaker embedding values must be finite.')
-    }
-    return embedding
   }
 
   async function handle(raw: unknown): Promise<void> {
     const request = raw as Partial<SpeakerEmbeddingHostRequest>
-    if (!request || typeof request !== 'object' || typeof request.id !== 'string') return
+    if (!request || typeof request !== 'object' || typeof request.id !== 'string') {
+      port.postMessage({ type: 'error', id: '', message: 'Invalid speaker request: missing id.' })
+      return
+    }
     try {
       if (request.type === 'diarize') {
         const dReq = request as Extract<SpeakerEmbeddingHostRequest, { type: 'diarize' }>
