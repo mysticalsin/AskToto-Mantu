@@ -261,12 +261,35 @@ fn is_bm25_stopword(tok: &str) -> bool {
     )
 }
 
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF
+    )
+}
+
 fn bm25_tokens(text: &str) -> Vec<String> {
     let norm = normalize_name(text);
-    norm.split_whitespace()
-        .filter(|t| t.len() >= 2 && !is_bm25_stopword(t))
-        .map(|t| t.to_string())
-        .collect()
+    let mut out: Vec<String> = Vec::new();
+    for t in norm.split_whitespace() {
+        let char_count = t.chars().count();
+        if char_count < 2 || is_bm25_stopword(t) {
+            continue;
+        }
+        out.push(t.to_string());
+        // Emit overlapping 2-char bigrams for space-free CJK/Kana/Hangul runs so Japanese/Chinese/Korean
+        // Hindsight queries recall names and concepts naturally without space segmentation.
+        if char_count >= 3 && t.chars().any(is_cjk_char) {
+            let chars: Vec<char> = t.chars().collect();
+            for win in chars.windows(2) {
+                if win.iter().any(|&c| is_cjk_char(c)) {
+                    let bi: String = win.iter().collect();
+                    out.push(bi);
+                }
+            }
+        }
+    }
+    out
 }
 
 fn semantic_features(text: &str) -> HashMap<String, f32> {

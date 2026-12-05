@@ -99,6 +99,7 @@ jobs:
       - name: Low-Spec 2-Core / 4 GB RAM & Full-Feature Stress Verification (384 MB V8 Heap Cap)
         run: |
           NODE_OPTIONS="--max-old-space-size=384" npx vitest run \
+            src/main/metis-five-deep-e2e.test.ts \
             src/main/metis-full-feature-deep.stress.test.ts \
             src/renderer/src/lib/metis-renderer-zero-lag.stress.test.ts \
             src/main/low-spec-2core-4gb.stress.test.ts \
