@@ -212,9 +212,39 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     const ro = new ResizeObserver(send)
     ro.observe(el)
     roRef.current = ro
-    // A data-overlay element mounting/unmounting (e.g. opening the mode picker) doesn't change el's own
-    // box size, so ResizeObserver alone never fires for it — watch DOM insert/remove too.
-    const mo = new MutationObserver(send)
+    // A data-overlay or data-hug-width element mounting/unmounting (e.g. opening the mode picker) doesn't
+    // change el's own box size, so ResizeObserver alone never fires for it. Filter mutations so ordinary
+    // streaming markdown text/element insertions (already covered by ResizeObserver when height changes)
+    // do not force synchronous getBoundingClientRect() + querySelector() scans on every token frame.
+    const isOverlayOrHugNode = (node: Node): boolean => {
+      if (node.nodeType !== 1) return false
+      const element = node as Element
+      return (
+        element.hasAttribute('data-overlay') ||
+        element.hasAttribute('data-hug-width') ||
+        (typeof element.querySelector === 'function' && Boolean(element.querySelector('[data-overlay], [data-hug-width]')))
+      )
+    }
+    const mo = new MutationObserver((records) => {
+      for (const rec of records) {
+        if (rec.type === 'attributes') {
+          send()
+          return
+        }
+        for (let i = 0; i < rec.addedNodes.length; i += 1) {
+          if (isOverlayOrHugNode(rec.addedNodes[i])) {
+            send()
+            return
+          }
+        }
+        for (let i = 0; i < rec.removedNodes.length; i += 1) {
+          if (isOverlayOrHugNode(rec.removedNodes[i])) {
+            send()
+            return
+          }
+        }
+      }
+    })
     mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-view'] })
     moRef.current = mo
     send()
@@ -665,7 +695,10 @@ export function useSettings(): {
   const testKey = useCallback(async (provider: ProviderId, k: string) => {
     return window.toto.testApiKey(provider, k)
   }, [])
-  return { settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey }
+  return useMemo(
+    () => ({ settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey }),
+    [settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey]
+  )
 }
 
 /** How often the renderer re-polls auth status while the app is open.
@@ -763,7 +796,7 @@ export function useAuth(): {
     await window.toto.signOut()
     await refresh()
   }, [refresh])
-  return { status, bootError, signIn, signOut, refresh }
+  return useMemo(() => ({ status, bootError, signIn, signOut, refresh }), [status, bootError, signIn, signOut, refresh])
 }
 
 export const PERMISSIONS_POLL_MS = 1000
@@ -790,5 +823,5 @@ export function usePermissions(): {
   useEffect(() => {
     return startPermissionRefreshLoop(() => void refresh())
   }, [refresh])
-  return { permissions, refresh }
+  return useMemo(() => ({ permissions, refresh }), [permissions, refresh])
 }

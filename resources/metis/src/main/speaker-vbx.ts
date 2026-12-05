@@ -368,22 +368,33 @@ export function nmeSpectralCluster(
   const pMax = Math.max(pMin, Math.min(18, Math.ceil(m * 0.35), m - 1))
   const kMax = Math.min(maxSpeakers, Math.max(2, Math.floor(m / 2)))
 
+  // Pre-sort neighbor indices per row once outside the p loop (S does not depend on p)
+  // and reuse A / L matrices across iterations to eliminate repeated allocations and O(m^2 log m) sorts.
+  const sortedNeighbors: Int32Array[] = new Array(m)
+  for (let i = 0; i < m; i++) {
+    const idxs: number[] = []
+    for (let j = 0; j < m; j++) if (j !== i) idxs.push(j)
+    idxs.sort((a, b) => S[i][b] - S[i][a])
+    sortedNeighbors[i] = Int32Array.from(idxs)
+  }
+  const A: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
+  const L: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
+
   let bestRatio = Infinity
   let bestK = 2
   let bestP = pMin
   let bestEigen: Array<{ val: number; vec: Float64Array }> | null = null
 
   for (let p = pMin; p <= pMax; p++) {
-    const A: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
     for (let i = 0; i < m; i++) {
-      const idxs: number[] = []
-      for (let j = 0; j < m; j++) if (j !== i) idxs.push(j)
-      idxs.sort((a, b) => S[i][b] - S[i][a])
-      for (let t = 0; t < Math.min(p, idxs.length); t++) {
-        if (S[i][idxs[t]] > 0) A[i][idxs[t]] = 1
+      A[i].fill(0)
+      const nbrs = sortedNeighbors[i]
+      const limit = Math.min(p, nbrs.length)
+      for (let t = 0; t < limit; t++) {
+        const j = nbrs[t]
+        if (S[i][j] > 0) A[i][j] = 1
       }
     }
-    const L: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
     for (let i = 0; i < m; i++) {
       let deg = 0
       for (let j = 0; j < m; j++) {
@@ -572,14 +583,16 @@ export function forwardBackwardHmm(
     })
   )
 
+  // Reuse scratch array across all T*K forward/backward/posterior evaluations (zero inner GC).
+  const scratch = new Array<number>(K)
+
   // Forward pass alpha[t][k] in log-space
   const alpha: number[][] = Array.from({ length: T }, () => new Array<number>(K).fill(-Infinity))
   for (let k = 0; k < K; k++) alpha[0][k] = logPriors[k] + emissionLogLik[0][k]
   for (let t = 1; t < T; t++) {
     for (let k = 0; k < K; k++) {
-      const incoming = new Array<number>(K)
-      for (let j = 0; j < K; j++) incoming[j] = alpha[t - 1][j] + logTrans[j][k]
-      alpha[t][k] = logSumExp(incoming) + emissionLogLik[t][k]
+      for (let j = 0; j < K; j++) scratch[j] = alpha[t - 1][j] + logTrans[j][k]
+      alpha[t][k] = logSumExp(scratch) + emissionLogLik[t][k]
     }
   }
   const totalLogLik = logSumExp(alpha[T - 1])
@@ -588,21 +601,19 @@ export function forwardBackwardHmm(
   const beta: number[][] = Array.from({ length: T }, () => new Array<number>(K).fill(0))
   for (let t = T - 2; t >= 0; t--) {
     for (let j = 0; j < K; j++) {
-      const outgoing = new Array<number>(K)
-      for (let k = 0; k < K; k++) outgoing[k] = logTrans[j][k] + emissionLogLik[t + 1][k] + beta[t + 1][k]
-      beta[t][j] = logSumExp(outgoing)
+      for (let k = 0; k < K; k++) scratch[k] = logTrans[j][k] + emissionLogLik[t + 1][k] + beta[t + 1][k]
+      beta[t][j] = logSumExp(scratch)
     }
   }
 
   // Combine alpha + beta -> normalized responsibilities gamma[t][k]
   const gamma: number[][] = new Array(T)
   for (let t = 0; t < T; t++) {
-    const logPost = new Array<number>(K)
-    for (let k = 0; k < K; k++) logPost[k] = alpha[t][k] + beta[t][k]
-    const norm = logSumExp(logPost)
+    for (let k = 0; k < K; k++) scratch[k] = alpha[t][k] + beta[t][k]
+    const norm = logSumExp(scratch)
     const row = new Array<number>(K)
     if (Number.isFinite(norm)) {
-      for (let k = 0; k < K; k++) row[k] = Math.exp(logPost[k] - norm)
+      for (let k = 0; k < K; k++) row[k] = Math.exp(scratch[k] - norm)
     } else {
       row.fill(1 / K)
     }

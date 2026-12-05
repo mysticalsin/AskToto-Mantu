@@ -257,7 +257,7 @@ export function attachSpeakerEmbeddingHost(
     // or retain the parent meeting's backing ArrayBuffer.
     const bounded =
       samples.byteOffset !== 0 || samples.byteLength !== samples.buffer.byteLength
-        ? Float32Array.from(samples)
+        ? new Float32Array(samples)
         : samples
     try {
       stream.acceptWaveform({ samples: bounded, sampleRate: SPEAKER_SAMPLE_RATE })
