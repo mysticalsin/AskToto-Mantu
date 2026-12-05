@@ -100,17 +100,25 @@ export function attachSpeakerEmbeddingHost(
     return diarizer
   }
 
-  /** Extract pure non-overlapped audio samples for segment `idx` so overlapping voices never poison embeddings. */
-  function pureSegmentSlice(
+  /**
+   * Extract pure non-overlapped audio sub-windows for segment `idx` (PyAnnote 3.1 / Senko pattern).
+   * - Strips cross-speaker overlap intervals so crosstalk never poisons embeddings.
+   * - Splits long pure runs (> 3.5s) into overlapping 2.4s windows (1.8s hop, max 4 per segment) so
+   *   mid-segment speaker handoffs are caught and NME-SC / VBx gets dense within-speaker variance.
+   */
+  function pureSegmentSubWindows(
     samples: Float32Array,
     segments: readonly DiarizationSegment[],
-    idx: number
-  ): { slice: Float32Array; nonOverlappedRatio: number } {
+    idx: number,
+    budgetRemaining: number
+  ): Array<{ startSec: number; endSec: number; slice: Float32Array; nonOverlappedRatio: number; overlap: boolean }> {
     const seg = segments[idx]
     const segStart = Math.max(0, Math.floor(seg.startSec * SPEAKER_SAMPLE_RATE))
     const segEnd = Math.min(samples.length, Math.ceil(seg.endSec * SPEAKER_SAMPLE_RATE))
     const totalLen = Math.max(0, segEnd - segStart)
-    if (totalLen === 0) return { slice: new Float32Array(0), nonOverlappedRatio: 0 }
+    if (totalLen === 0) {
+      return [{ startSec: seg.startSec, endSec: seg.endSec, slice: new Float32Array(0), nonOverlappedRatio: 0, overlap: seg.overlap }]
+    }
 
     // Collect intervals within [segStart, segEnd) where another speaker is simultaneously talking.
     const blocked: Array<[number, number]> = []
@@ -120,33 +128,91 @@ export function attachSpeakerEmbeddingHost(
       const oEnd = Math.min(segEnd, Math.ceil(segments[j].endSec * SPEAKER_SAMPLE_RATE))
       if (oEnd > oStart) blocked.push([oStart, oEnd])
     }
+
+    const pureRuns: Array<[number, number]> = []
+    let pureLen = 0
+    if (blocked.length === 0) {
+      pureRuns.push([segStart, segEnd])
+      pureLen = totalLen
+    } else {
+      blocked.sort((a, b) => a[0] - b[0])
+      const merged: Array<[number, number]> = []
+      for (const iv of blocked) {
+        const prev = merged[merged.length - 1]
+        if (prev && iv[0] <= prev[1]) prev[1] = Math.max(prev[1], iv[1])
+        else merged.push([iv[0], iv[1]])
+      }
+      let cursor = segStart
+      for (const [bStart, bEnd] of merged) {
+        if (bStart > cursor) {
+          pureRuns.push([cursor, bStart])
+          pureLen += bStart - cursor
+        }
+        cursor = Math.max(cursor, bEnd)
+      }
+      if (cursor < segEnd) {
+        pureRuns.push([cursor, segEnd])
+        pureLen += segEnd - cursor
+      }
+    }
+
+    const nonOverlappedRatio = pureLen / totalLen
+    const pureSec = pureLen / SPEAKER_SAMPLE_RATE
+
+    // Sub-window long pure-speech turns (> 3.5s) when sub-window budget allows
+    if (pureSec > 3.5 && budgetRemaining >= 2) {
+      const winSamples = Math.floor(2.4 * SPEAKER_SAMPLE_RATE)
+      const hopSamples = Math.floor(1.8 * SPEAKER_SAMPLE_RATE)
+      const minTailSamples = Math.floor(0.9 * SPEAKER_SAMPLE_RATE)
+      const maxPerSegment = Math.min(4, budgetRemaining)
+      const out: Array<{ startSec: number; endSec: number; slice: Float32Array; nonOverlappedRatio: number; overlap: boolean }> = []
+      for (const [rStart, rEnd] of pureRuns) {
+        const runLen = rEnd - rStart
+        if (runLen < Math.floor(0.35 * SPEAKER_SAMPLE_RATE)) continue
+        if (runLen <= winSamples + minTailSamples || out.length + 1 >= maxPerSegment) {
+          const cappedEnd = Math.min(rEnd, rStart + SPEAKER_MAX_SAMPLES)
+          out.push({
+            startSec: rStart / SPEAKER_SAMPLE_RATE,
+            endSec: cappedEnd / SPEAKER_SAMPLE_RATE,
+            slice: samples.subarray(rStart, cappedEnd),
+            nonOverlappedRatio: 1,
+            overlap: false
+          })
+          if (out.length >= maxPerSegment) break
+          continue
+        }
+        for (let ws = rStart; ws < rEnd && out.length < maxPerSegment; ws += hopSamples) {
+          const isLastAllowed = out.length + 1 >= maxPerSegment
+          const rawEnd = isLastAllowed ? rEnd : Math.min(rEnd, ws + winSamples)
+          const we = Math.min(rawEnd, ws + SPEAKER_MAX_SAMPLES)
+          if (we - ws < minTailSamples && ws > rStart && !isLastAllowed) break
+          out.push({
+            startSec: ws / SPEAKER_SAMPLE_RATE,
+            endSec: rawEnd / SPEAKER_SAMPLE_RATE,
+            slice: samples.subarray(ws, we),
+            nonOverlappedRatio: 1,
+            overlap: false
+          })
+          if (rawEnd >= rEnd) break
+        }
+        if (out.length >= maxPerSegment) break
+      }
+      if (out.length > 0) return out
+    }
+
+    // Fast path: single pure slice (concatenating strictly non-overlapped runs when >= 0.30s pure exists)
     if (blocked.length === 0) {
       const cappedEnd = Math.min(segEnd, segStart + SPEAKER_MAX_SAMPLES)
-      return { slice: samples.subarray(segStart, cappedEnd), nonOverlappedRatio: 1 }
+      return [
+        {
+          startSec: seg.startSec,
+          endSec: seg.endSec,
+          slice: samples.subarray(segStart, cappedEnd),
+          nonOverlappedRatio: 1,
+          overlap: seg.overlap
+        }
+      ]
     }
-    blocked.sort((a, b) => a[0] - b[0])
-    const merged: Array<[number, number]> = []
-    for (const iv of blocked) {
-      const prev = merged[merged.length - 1]
-      if (prev && iv[0] <= prev[1]) prev[1] = Math.max(prev[1], iv[1])
-      else merged.push([iv[0], iv[1]])
-    }
-    const pureRuns: Array<[number, number]> = []
-    let cursor = segStart
-    let pureLen = 0
-    for (const [bStart, bEnd] of merged) {
-      if (bStart > cursor) {
-        pureRuns.push([cursor, bStart])
-        pureLen += bStart - cursor
-      }
-      cursor = Math.max(cursor, bEnd)
-    }
-    if (cursor < segEnd) {
-      pureRuns.push([cursor, segEnd])
-      pureLen += segEnd - cursor
-    }
-    const nonOverlappedRatio = pureLen / totalLen
-    // If enough pure speech exists (>= 0.30s), concatenate strictly non-overlapped runs; else fall back to full slice.
     if (pureLen >= Math.floor(0.3 * SPEAKER_SAMPLE_RATE)) {
       const outLen = Math.min(pureLen, SPEAKER_MAX_SAMPLES)
       const out = new Float32Array(outLen)
@@ -157,10 +223,18 @@ export function attachSpeakerEmbeddingHost(
         out.set(samples.subarray(rStart, rStart + take), pos)
         pos += take
       }
-      return { slice: out, nonOverlappedRatio }
+      return [{ startSec: seg.startSec, endSec: seg.endSec, slice: out, nonOverlappedRatio, overlap: seg.overlap }]
     }
     const cappedEnd = Math.min(segEnd, segStart + SPEAKER_MAX_SAMPLES)
-    return { slice: samples.subarray(segStart, cappedEnd), nonOverlappedRatio }
+    return [
+      {
+        startSec: seg.startSec,
+        endSec: seg.endSec,
+        slice: samples.subarray(segStart, cappedEnd),
+        nonOverlappedRatio,
+        overlap: seg.overlap
+      }
+    ]
   }
 
   async function computeOneEmbedding(nativeExtractor: any, samples: Float32Array): Promise<Float32Array> {
@@ -203,18 +277,29 @@ export function attachSpeakerEmbeddingHost(
         }
         const nativeExtractor = result.segments.length > 0 ? getExtractor(dReq.embeddingModel) : null
         const payload: SpeakerDiarizedSegmentPayload[] = []
+        let subWindowBudget = 96
         for (let i = 0; i < result.segments.length; i++) {
           const seg = result.segments[i]
-          const { slice, nonOverlappedRatio } = pureSegmentSlice(samples, result.segments, i)
-          let embBuf: ArrayBuffer | null = null
-          if (nativeExtractor && slice.length >= Math.floor(0.25 * SPEAKER_SAMPLE_RATE)) {
-            try {
-              embBuf = (await computeOneEmbedding(nativeExtractor, slice)).buffer as ArrayBuffer
-            } catch {
-              embBuf = null
+          const subWindows = pureSegmentSubWindows(samples, result.segments, i, Math.max(1, subWindowBudget))
+          for (const win of subWindows) {
+            let embBuf: ArrayBuffer | null = null
+            if (nativeExtractor && win.slice.length >= Math.floor(0.25 * SPEAKER_SAMPLE_RATE)) {
+              try {
+                embBuf = (await computeOneEmbedding(nativeExtractor, win.slice)).buffer as ArrayBuffer
+              } catch {
+                embBuf = null
+              }
             }
+            payload.push({
+              startSec: win.startSec,
+              endSec: win.endSec,
+              speaker: seg.speaker,
+              overlap: win.overlap,
+              nonOverlappedRatio: win.nonOverlappedRatio,
+              embedding: embBuf
+            })
+            if (subWindowBudget > 0) subWindowBudget--
           }
-          payload.push({ ...seg, nonOverlappedRatio, embedding: embBuf })
         }
         port.postMessage({ type: 'result', id: request.id, segments: payload })
         return

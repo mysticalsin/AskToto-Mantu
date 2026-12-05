@@ -224,10 +224,16 @@ export async function consumeVadPcm(
               const endSec = Math.min(pcm.length / SAMPLE_RATE, Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + 6.0)))
               return { startSec, endSec, text: line.text, speaker: line.name }
             }),
-            segments
+            segments,
+            { splitSentences: true }
           )
-          for (let idx = 0; idx < Math.min(job.lines.length, aligned.length); idx++) {
-            job.lines[idx].name = aligned[idx].speaker
+          if (aligned.length > 0) {
+            job.lines = aligned.map((seg) => ({
+              speaker: 'unknown',
+              name: seg.speaker,
+              text: seg.text,
+              t: job.sourceMtimeMs + Math.round(seg.startSec * 1000)
+            }))
           }
         }
       } catch {

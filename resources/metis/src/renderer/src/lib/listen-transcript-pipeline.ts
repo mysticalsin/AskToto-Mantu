@@ -90,8 +90,8 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     }
   })
   const applySpokenAttendeeClues = (): void => {
+    if (durable.length < 1) return
     const attendees = getLiveMeetingAttendees()
-    if (attendees.length === 0 || durable.length < 2) return
     const bindings = resolveLiveSpokenAttendeeBindings(durable, attendees, getUserLockedVoices())
     if (bindings.size === 0) return
     const correctFn =
