@@ -21,6 +21,13 @@ export type SpeakerEmbeddingHostRequest =
       pcm: ArrayBuffer
       numClusters?: number
       threshold?: number
+      /** Cap pure-speech sub-windows per diarization pass (32 on 2-core/4GB, 64 on 8GB, 96 on 16GB+). */
+      maxSubWindows?: number
+      /**
+       * Skip PyAnnote (~970 MB C++ ONNX arena) on <= 4 GB RAM laptops and segment via zero-allocation
+       * Energy-VAD + CAM++ embeddings only (~250 MB peak RSS, ~10x faster on 2-core CPUs).
+       */
+      lightweightVadOnly?: boolean
     }
 
 export interface SpeakerDiarizedSegmentPayload extends DiarizationSegment {

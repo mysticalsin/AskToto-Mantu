@@ -1,7 +1,9 @@
 /** Main-process facade for the isolated native speaker-embedding helper. */
 
 import { join } from 'node:path'
+import { cpus, totalmem } from 'node:os'
 import { utilityProcess, type UtilityProcess } from 'electron'
+import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import { mainLog } from './logger'
 import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
 import { resolveOptionalRuntimeReadiness } from './features/components/speech-pack/runtime-components'
@@ -120,7 +122,7 @@ function armIdleTimer(generation: Generation): void {
     void terminateGeneration(generation, new Error('Speaker embedding idle timeout.')).catch((error) => {
       mainLog.warn('[speaker-embedding] idle helper did not exit:', asError(error).message)
     })
-  }, SPEAKER_EMBEDDING_IDLE_UNLOAD_MS)
+  }, Math.min(SPEAKER_EMBEDDING_IDLE_UNLOAD_MS, computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).speakerHelperIdleMs))
   timer.unref?.()
   generation.idleTimer = timer
 }
@@ -471,7 +473,14 @@ export async function diarizeSpeakerAudio(input: {
   return admitted(owner, 0, async (epoch) => {
     const route = await resolveEmbeddingRoute()
     if (route !== 'legacy') return null
-    const pcm = new Float32Array(input.samples).buffer
+    const hw = computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+    // Avoid a redundant 30-115 MB Float32Array copy when caller already handed us an exact-sized ArrayBuffer.
+    const pcm =
+      input.samples.byteOffset === 0 &&
+      input.samples.byteLength === input.samples.buffer.byteLength &&
+      input.samples.buffer instanceof ArrayBuffer
+        ? input.samples.buffer
+        : new Float32Array(input.samples).buffer
     return activeHostWork(owner, epoch, async () => {
       const response = await requestHost(
         {
@@ -482,7 +491,9 @@ export async function diarizeSpeakerAudio(input: {
           embeddingSha256: input.embeddingSha256,
           pcm,
           numClusters: input.numClusters,
-          threshold: input.threshold
+          threshold: input.threshold,
+          maxSubWindows: hw.diarizationMaxSubWindows,
+          lightweightVadOnly: hw.useLightweightVadDiarization
         },
         owner,
         epoch

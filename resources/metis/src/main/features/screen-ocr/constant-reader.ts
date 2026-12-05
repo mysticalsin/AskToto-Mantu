@@ -40,6 +40,10 @@ export interface ReaderSignals {
   listenHeadroomLow: boolean
   cpuPercent: number
   screenChanging: boolean
+  /** Optional hardware-adaptive CPU pause threshold (defaults to CPU_PAUSE_PERCENT). */
+  cpuPausePercent?: number
+  /** Optional hardware-adaptive idle wait interval (defaults to IDLE_INTERVAL_MS). */
+  idleIntervalMs?: number
 }
 
 export interface CachedText {
@@ -87,13 +91,14 @@ export function pauseReason(signals: ReaderSignals): ReaderPause | null {
   if (signals.batterySaver) return 'battery-saver'
   if (signals.listenHeadroomLow) return 'listen-headroom'
   const cpu = Number.isFinite(signals.cpuPercent) ? signals.cpuPercent : 0
-  if (cpu >= CPU_PAUSE_PERCENT) return 'cpu'
+  if (cpu >= (signals.cpuPausePercent ?? CPU_PAUSE_PERCENT)) return 'cpu'
   return null
 }
 
 export function readIntervalMs(signals: ReaderSignals): number {
-  if (pauseReason(signals)) return IDLE_INTERVAL_MS
-  return signals.screenChanging ? CHANGING_INTERVAL_MS : HASH_INTERVAL_MS
+  const idleMs = signals.idleIntervalMs ?? IDLE_INTERVAL_MS
+  if (pauseReason(signals)) return idleMs
+  return signals.screenChanging ? CHANGING_INTERVAL_MS : Math.max(HASH_INTERVAL_MS, signals.idleIntervalMs ?? HASH_INTERVAL_MS)
 }
 
 export function createConstantReader(opts: { now?: () => number } = {}): {

@@ -21,6 +21,11 @@ import {
   systemPreferences
 } from 'electron'
 import { join, dirname, resolve } from 'node:path'
+import { applyLowSpecChromiumSwitches } from './low-spec-switches'
+import {
+  applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
+  refineLiveSavedSpeakersWithPyAnnote as refineLiveSavedSpeakersWithPyAnnoteWithDeps
+} from './speaker-post-stop-refine'
 import {
   readFileSync,
   existsSync,
@@ -235,8 +240,7 @@ import { configureSidecarRegistry, createSidecarRegistry } from './infra/process
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
 import { createSpeakerId, ensureSegmentationModel, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
-import { resolveClusterDisplayNames } from './speaker-name-resolver'
-import { createLiveSpeakerSpool, realignSavedLinesWithDiarization, type SpooledChunkMeta } from './live-speaker-spool'
+import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
 import { getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
 import {
   releaseSpeakerEmbedding,
@@ -415,90 +419,31 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     })
 }
 
-/**
- * Post-stop background neural re-diarization for live meetings (0 ms live recording latency):
- * Runs PyAnnote 3.0 + sliding-window overlap-masked CAM++ + NME-SC + VBx HMM over the in-RAM
- * spooled remote PCM, realigns 'them' turns onto clean speaker clusters, and re-runs 5-signal
- * real-name fusion (preserving live screen OCR bindings, calendar attendees, and user corrections).
- */
-async function refineLiveSavedSpeakersWithPyAnnote(
+const speakerPostStopDeps = () => ({
+  speakerIdProcessingEnabled,
+  getSettings,
+  safeMeetingBasename,
+  getSpeakerId,
+  recallRead,
+  getActiveMeetingContext,
+  requireAuth,
+  authStatus,
+  updateMeetingTranscript,
+  auditLog,
+  enqueueIngest,
+  resolveMeetingsFolder,
+  releaseSpeakerEmbedding
+})
+
+function refineLiveSavedSpeakersWithPyAnnote(
   file: string,
   spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
 ): Promise<number> {
-  if (!speakerIdProcessingEnabled()) return 0
-  const settings = getSettings()
-  const safeName = safeMeetingBasename(file)
-  if (!safeName) return 0
-  const diarized = await getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
-  if (!diarized || diarized.segments.length === 0 || !speakerIdProcessingEnabled()) return 0
-  const read = await recallRead(safeName)
-  if (!read.ok || !read.lines || read.lines.length === 0) return 0
-
-  const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments)
-  const ctx = getActiveMeetingContext()
-  const operatorName = ctx.operatorName ?? (requireAuth() ? authStatus().name : null)
-  const resolved = resolveClusterDisplayNames({
-    turns: realigned.lines,
-    attendees: ctx.attendees,
-    operatorName,
-    knownBindings: realigned.preservedBindings
-  })
-
-  let changed = realigned.updatedCount
-  const finalLines = realigned.lines.map((line) => {
-    if (line.nameState === 'corrected-by-user') return line
-    if (line.name && resolved.mapping.has(line.name)) {
-      changed++
-      return { ...line, name: resolved.mapping.get(line.name) }
-    }
-    return line
-  })
-  if (changed === 0) return 0
-
-  const result = await updateMeetingTranscript(settings, safeName, finalLines)
-  if (result.ok) {
-    auditLog('transcript.speakers_backfilled', {
-      named: changed,
-      source: 'live-vbx-diarize',
-      speakers: diarized.speakerCount,
-      clusters: resolved.mapping.size
-    })
-    void enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true }).catch(
-      () => undefined
-    )
-  }
-  return result.ok ? changed : 0
+  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(), file, spooled)
 }
 
-async function applyLocalSpeakerNameResolution(file: string): Promise<number> {
-  if (!speakerIdProcessingEnabled()) return 0
-  const settings = getSettings()
-  const safeName = safeMeetingBasename(file)
-  if (!safeName) return 0
-  const read = await recallRead(safeName)
-  if (!read.ok || !read.lines || read.lines.length === 0) return 0
-  const ctx = getActiveMeetingContext()
-  const operatorName = ctx.operatorName ?? (requireAuth() ? authStatus().name : null)
-  const resolved = resolveClusterDisplayNames({
-    turns: read.lines,
-    attendees: ctx.attendees,
-    operatorName
-  })
-  if (resolved.mapping.size === 0) return 0
-  let renamed = 0
-  const updated = read.lines.map((line) => {
-    if (line.name && resolved.mapping.has(line.name)) {
-      renamed++
-      return { ...line, name: resolved.mapping.get(line.name) }
-    }
-    return line
-  })
-  if (renamed === 0) return 0
-  const result = await updateMeetingTranscript(settings, safeName, updated)
-  if (result.ok) {
-    auditLog('transcript.speakers_backfilled', { named: renamed, source: 'local-fusion', clusters: resolved.mapping.size })
-  }
-  return result.ok ? renamed : 0
+function applyLocalSpeakerNameResolution(file: string): Promise<number> {
+  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(), file)
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -1272,6 +1217,7 @@ crashReporter.start({ uploadToServer: false })
 // Belt-and-braces with the per-meeting powerSaveBlocker below: keep Chromium itself from ever
 // deprioritizing the (hidden) renderer that hosts the transcription worker. Must run before app ready.
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
+applyLowSpecChromiumSwitches(app.commandLine)
 // QA-identity builds only (compiled out of shipping bytes): a profile WAV may feed Chromium's fake mic. Before ready.
 if (QA_IDENTITY_BUILD) installQaCaptureSource(app, auditLog)
 
@@ -5711,9 +5657,11 @@ async function backfillSpeakerNames(
     auditLog('transcript.speakers_backfilled', { named })
     // Re-run extraction now that the transcript names real speakers (shared/brain.ts attributes commitments by name).
     await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
-    void scheduleRebuild().catch((e) =>
-      mainLog.warn('[graphify] rebuild after speaker backfill failed:', e instanceof Error ? e.message : e)
-    )
+    if (typeof scheduleRebuild === 'function') {
+      void scheduleRebuild().catch((e) =>
+        mainLog.warn('[graphify] rebuild after speaker backfill failed:', e instanceof Error ? e.message : e)
+      )
+    }
     return { ok: true, named }
   } catch (e) {
     mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
@@ -7064,12 +7012,12 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignOut, async (e) => {
     assertMainWindow(e)
-    await teamsMeetingPresence.finishExit()
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
     setSettings({ microsoftAuth: 'signedOut' })
     if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
+    await teamsMeetingPresence.finishExit()
     await importJobs?.cancelAll()
     if (ssoGateExclusiveLive() && overlayWindowTransparent) {
       replaceTransparentOverlayWithExclusiveOnboarding()

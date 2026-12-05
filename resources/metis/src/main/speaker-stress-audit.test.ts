@@ -64,13 +64,16 @@ describe('Grok 4.7 Adversarial Stress Suite — Acoustics, Embedding Host, VBx &
   it('passes exact bounded Float32Array copies (no full-PCM subarray leak) and never splices disjoint pure runs', async () => {
     const receivedBuffers: Array<{ byteOffset: number; byteLength: number; bufferByteLength: number; len: number }> = []
     let listener: ((ev: unknown) => void) | null = null
-    let posted: unknown = null
+    let resolvePosted!: (msg: unknown) => void
+    const postedPromise = new Promise<unknown>((resolve) => {
+      resolvePosted = resolve
+    })
     const port: SpeakerEmbeddingHostPort = {
       on: (_ev, fn) => {
         listener = fn
       },
       postMessage: (msg) => {
-        posted = msg
+        resolvePosted(msg)
       }
     }
 
@@ -121,7 +124,7 @@ describe('Grok 4.7 Adversarial Stress Suite — Acoustics, Embedding Host, VBx &
           pcm: pcm.buffer
         }
       })
-      await new Promise((r) => setTimeout(r, 30))
+      const posted = await postedPromise
 
       expect(posted).toBeTruthy()
       // Every native acceptWaveform call must receive an exact-sized Float32Array with byteOffset === 0

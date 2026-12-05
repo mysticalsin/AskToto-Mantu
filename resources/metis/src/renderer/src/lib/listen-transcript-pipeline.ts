@@ -53,6 +53,9 @@ function escapeRegExp(s: string): string {
 const MAX_CONSECUTIVE_DUPES = 2
 type Speaker = 'them' | 'you'
 export function createListenTranscriptPipeline(getHost: () => Record<string, any>) {
+  // Always start a fresh transcript pipeline with clean voice-to-name bindings so a new meeting
+  // or remounted session can never inherit speaker names from a previous meeting.
+  resetVoiceMemory()
   const setLines = (next: TranscriptLine[]): void => {
     getHost().setLines(next)
   }

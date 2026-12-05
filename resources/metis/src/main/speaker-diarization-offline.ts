@@ -118,6 +118,7 @@ function digestsMatch(expected: string | undefined, actual: string): boolean {
 
 export function createOfflineSpeakerDiarizer(deps: OfflineDiarizerDeps): {
   diarize: (pcm: Float32Array) => Promise<DiarizationResult>
+  free: () => void
 } {
   const env = deps.env ?? process.env
   const fileExists = deps.fileExists ?? defaultFileExists
@@ -216,5 +217,14 @@ export function createOfflineSpeakerDiarizer(deps: OfflineDiarizerDeps): {
     return runExclusive(() => diarizeLocked(pcm))
   }
 
-  return { diarize }
+  function free(): void {
+    try {
+      ;(engine as { free?: () => void } | null)?.free?.()
+    } catch {
+      // Best-effort native release
+    }
+    engine = null
+  }
+
+  return { diarize, free }
 }
