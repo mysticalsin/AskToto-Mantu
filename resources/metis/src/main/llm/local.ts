@@ -285,11 +285,12 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
     if (aborted) return // caller aborted while the sidecar was still starting — never start a stream
     localRuntime.markActivity()
     // Suggest and summary pin the SAME slots the pre-warm path (Rock 5) targets, so cache_prompt
-    // actually hits on the real request. Any other mode still asks for cache_prompt without pinning a slot.
+    // actually hits on the real request. Mid-meeting answer/vision requests (carrying a live transcript)
+    // pin slot 1 so they never evict slot 0's live copilot KV cache.
     const llamaSlotOptions =
       opts.req.mode === 'suggest'
         ? { id_slot: 0, cache_prompt: true }
-        : opts.req.mode === 'summary'
+        : opts.req.mode === 'summary' || Boolean(opts.req.transcript)
           ? { id_slot: 1, cache_prompt: true }
           : { cache_prompt: true }
     const streamGeneration = localRuntime.beginStream()

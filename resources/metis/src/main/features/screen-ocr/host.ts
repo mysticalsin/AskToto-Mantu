@@ -90,6 +90,22 @@ async function mainReadScreen(image: string): Promise<ScreenReading | null> {
   }
 }
 
+const COMMON_TWO_LETTER_WORDS = new Set([
+  'am', 'an', 'as', 'at', 'au', 'be', 'by', 'ce', 'de', 'do', 'du', 'en', 'et', 'go', 'he', 'if', 'il', 'in',
+  'is', 'it', 'je', 'la', 'le', 'ma', 'me', 'my', 'ne', 'no', 'of', 'on', 'or', 'ou', 'sa', 'se', 'si', 'so',
+  'ta', 'to', 'tu', 'un', 'up', 'us', 'we'
+])
+
+function isOcrLatinLetter(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    (code >= 192 && code <= 214) ||
+    (code >= 216 && code <= 246) ||
+    (code >= 248 && code <= 255)
+  )
+}
+
 function ocrGarbleStats(text: string): { total: number; garbled: number; clean: number } {
   const body = text
     .split('\n')
@@ -112,8 +128,6 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
       /^[("'[{<`.,;:!?#*>|+=/·•—–→←…-]+|[)"'\]}>`.,;:!?#*>|+=/·•—–→←…-]+$/g,
       ''
     )
-    // Pure punctuation/operators (e.g. `#`, `|`, `->`, `=>`, `::`, `//`, `/*`, `*/`, `·`, `•`, `—`)
-    // are normal in code, markdown, tables, and UI chrome — exclude them instead of counting them as garbled glyphs.
     if (!core) continue
     total += 1
     const hasReplacement = core.includes('\uFFFD')
@@ -126,8 +140,19 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
       (core.includes('_') || core.includes('.') || core.includes('-') || /^[a-z]+[A-Z][A-Za-z0-9]*$/.test(core))
     const hasDigitInsideLetters = /[A-Za-zÀ-ÖØ-öø-ÿ]\d[A-Za-zÀ-ÖØ-öø-ÿ]/.test(core)
     const hasSymbolInsideWord = /[A-Za-z0-9À-ÖØ-öø-ÿ][£&¥§|~^`\\][A-Za-z0-9À-ÖØ-öø-ÿ]/.test(core)
-    const letters = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) ?? []).length
-    const alnum = (core.match(/[A-Za-zÀ-ÖØ-öø-ÿ0-9]/g) ?? []).length
+
+    // Single-pass char-code count avoids allocating two regex match arrays per word on dense IDE frames.
+    let letters = 0
+    let alnum = 0
+    for (let i = 0; i < core.length; i += 1) {
+      const code = core.charCodeAt(i)
+      if (isOcrLatinLetter(code)) {
+        letters += 1
+        alnum += 1
+      } else if (code >= 48 && code <= 57) {
+        alnum += 1
+      }
+    }
     const alnumRatio = alnum / Math.max(1, core.length)
     const letterRatio = letters / Math.max(1, core.length)
     const isSymbolSoup = alnum === 0 || (alnumRatio < 0.4 && core.length >= 2)
@@ -142,10 +167,7 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
     }
 
     const isCleanWord = letters >= 3 && letterRatio >= 0.8
-    const isCommonTwoLetter =
-      /^(?:am|an|as|at|au|be|by|ce|de|do|du|en|et|go|he|if|il|in|is|it|je|la|le|ma|me|my|ne|no|of|on|or|ou|sa|se|si|so|ta|to|tu|un|up|us|we)$/i.test(
-        core
-      )
+    const isCommonTwoLetter = core.length === 2 && COMMON_TWO_LETTER_WORDS.has(core.toLowerCase())
     const isCleanNumberOrCode =
       /^[$€£¥+-]?\d[\d,.:/%-]*[A-Za-z%]?$/.test(core) ||
       /^[A-Z]{1,4}\d{1,4}(?:\.\d+)?[A-Za-z%]?$/.test(core) ||

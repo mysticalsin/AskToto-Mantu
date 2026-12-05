@@ -617,9 +617,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
           text = candidate
           break
         }
-        // If an installed Whisper tier explicitly decoded silence ({ text: '' }), stop here instead
-        // of re-running fallback engines on silence — unless it returned '' (uninstalled).
-        if (engine.id === 'whisper' && reply !== null && typeof reply === 'object') {
+        // If an installed engine explicitly decoded silence ({ text: '' }), stop here instead
+        // of warming a second ONNX engine on silence — unless it returned '' or null (uninstalled/disabled).
+        if (reply !== null && typeof reply === 'object') {
           break
         }
       } catch {
