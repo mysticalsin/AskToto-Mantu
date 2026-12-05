@@ -95,7 +95,43 @@ function cleanCandidateName(raw: string): string | null {
   return joined
 }
 
-/** Expand a first name ("Sarah") to the matching calendar attendee ("Sarah Chen") when unambiguous. */
+/** Phonetic skeleton for real-world ASR first-name drift (e.g. Mark/Marc, Sara/Sarah, Clare/Claire, Sofie/Sophie, Nicolas/Nicholas). */
+function phoneticFirstNameKey(token: string): string {
+  return normalizeToken(token)
+    .replace(/ph/g, 'f')
+    .replace(/ck/g, 'k')
+    .replace(/ch/g, 'k')
+    .replace(/c/g, 'k')
+    .replace(/y/g, 'i')
+    .replace(/h$/g, '')
+    .replace(/(.)\1+/g, '$1')
+}
+
+function editDistanceAtMostOne(a: string, b: string): boolean {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  let j = 0
+  let diffs = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++
+      j++
+    } else {
+      diffs++
+      if (diffs > 1) return false
+      if (a.length > b.length) i++
+      else if (b.length > a.length) j++
+      else {
+        i++
+        j++
+      }
+    }
+  }
+  return diffs + (a.length - i) + (b.length - j) <= 1
+}
+
+/** Expand a first name ("Sarah" or ASR-drifted "Mark" -> "Marc Laurent") to the matching calendar attendee when unambiguous. */
 function expandAgainstRoster(
   candidate: string,
   attendees: readonly string[],
@@ -122,10 +158,21 @@ function expandAgainstRoster(
   const exact = attendees.find((a) => normalizeToken(a) === normCand)
   if (exact) return { resolved: exact, rosterMatched: true }
 
-  // 2. Unambiguous first-name match
+  // 2. Unambiguous exact first-name match
   const candFirst = normCand.split(/\s+/)[0]
   const firstMatches = attendees.filter((a) => normalizeToken(a).split(/\s+/)[0] === candFirst)
   if (firstMatches.length === 1) return { resolved: firstMatches[0], rosterMatched: true }
+
+  // 3. Unambiguous ASR phonetic / edit-distance<=1 first-name match (length >= 4, e.g. "Mark" -> "Marc Laurent")
+  if (candFirst.length >= 4 && firstMatches.length === 0) {
+    const candPhon = phoneticFirstNameKey(candFirst)
+    const fuzzyMatches = attendees.filter((a) => {
+      const aFirst = normalizeToken(a).split(/\s+/)[0]
+      if (!aFirst || aFirst.length < 4) return false
+      return phoneticFirstNameKey(aFirst) === candPhon || (aFirst[0] === candFirst[0] && editDistanceAtMostOne(aFirst, candFirst))
+    })
+    if (fuzzyMatches.length === 1) return { resolved: fuzzyMatches[0], rosterMatched: true }
+  }
 
   return { resolved: candidate, rosterMatched: false }
 }

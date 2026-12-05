@@ -74,4 +74,19 @@ describe('Multi-signal real speaker name resolver', () => {
     // Speaker 2 deduced as Marc Dubois via N-1 elimination, NEVER Tony!
     expect(res.mapping.get('Speaker 2')).toBe('Marc Dubois')
   })
+
+  it('resolves real-world ASR phonetic first-name drift (Mark -> Marc Laurent) against calendar roster', () => {
+    const t0 = 1_700_000_000_000
+    const res = resolveClusterDisplayNames({
+      attendees: ['Claire Martin', 'Marc Laurent', 'Nicolas Dupont'],
+      turns: [
+        { speaker: 'them', name: 'Speaker 1', text: "Hello everyone I'm Clare welcome to the review.", t: t0 },
+        { speaker: 'them', name: 'Speaker 2', text: "Hi everyone I'm Mark leading infrastructure.", t: t0 + 5_000 },
+        { speaker: 'them', name: 'Speaker 3', text: 'Confirmed, I will send the matrix.', t: t0 + 10_000 }
+      ]
+    })
+    expect(res.mapping.get('Speaker 1')).toBe('Claire Martin')
+    expect(res.mapping.get('Speaker 2')).toBe('Marc Laurent')
+    expect(res.mapping.get('Speaker 3')).toBe('Nicolas Dupont')
+  })
 })

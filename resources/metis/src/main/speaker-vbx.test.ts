@@ -4,6 +4,7 @@ import {
   alignTranscriptWithDiarization,
   centerAndWhitenEmbeddings,
   forwardBackwardHmm,
+  nmeSpectralCluster,
   refineDiarizationWithVBx,
   runVbxEm,
   type VBxSegmentInput
@@ -300,5 +301,57 @@ describe('SpeakerKit-inspired VBx clustering, channel whitening, and alignment',
     expect(aligned).toHaveLength(1)
     expect(aligned[0].speaker).toBe('Speaker 1')
     expect(aligned[0].text).toBe('We should definitely ship this today.')
+  })
+
+  it('nmeSpectralCluster auto-tunes exact speaker count K* for 1, 3, and condensed >64-frame sessions', () => {
+    const v1 = makeVoice(101, 64)
+    const v2 = makeVoice(202, 64)
+    const v3 = makeVoice(303, 64)
+
+    // 1 speaker (coherence guard)
+    const solo = Array.from({ length: 14 }, (_, i) => perturb(v1, 10 + i, 0.12))
+    expect(nmeSpectralCluster(solo).speakerCount).toBe(1)
+
+    // 3 distinct speakers across 18 turns
+    const three: Float32Array[] = []
+    for (let i = 0; i < 6; i++) {
+      three.push(perturb(v1, 100 + i, 0.14))
+      three.push(perturb(v2, 200 + i, 0.14))
+      three.push(perturb(v3, 300 + i, 0.14))
+    }
+    const res3 = nmeSpectralCluster(three)
+    expect(res3.speakerCount).toBe(3)
+    expect(res3.labels[0]).toBe(res3.labels[3])
+    expect(res3.labels[1]).toBe(res3.labels[4])
+    expect(res3.labels[2]).toBe(res3.labels[5])
+
+    // > 64 frames triggers super-frame condensation and still stays fast and exact
+    const longSession: Float32Array[] = []
+    for (let i = 0; i < 36; i++) longSession.push(perturb(v1, 400 + i, 0.12))
+    for (let i = 0; i < 36; i++) longSession.push(perturb(v2, 500 + i, 0.12))
+    expect(nmeSpectralCluster(longSession).speakerCount).toBe(2)
+  })
+
+  it('alignTranscriptWithDiarization splitSentences splits a multi-sentence ASR chunk across a mid-chunk speaker change', () => {
+    const segments = [
+      { startSec: 0.0, endSec: 2.8, speaker: 'Speaker 1', overlap: false },
+      { startSec: 2.9, endSec: 6.0, speaker: 'Speaker 2', overlap: false }
+    ]
+    const aligned = alignTranscriptWithDiarization(
+      [
+        {
+          startSec: 0.0,
+          endSec: 6.0,
+          text: 'The rollout is ready for Tuesday. Thanks, I will handle the canary verification tonight.'
+        }
+      ],
+      segments,
+      { splitSentences: true }
+    )
+    expect(aligned).toHaveLength(2)
+    expect(aligned[0].speaker).toBe('Speaker 1')
+    expect(aligned[0].text).toBe('The rollout is ready for Tuesday.')
+    expect(aligned[1].speaker).toBe('Speaker 2')
+    expect(aligned[1].text).toBe('Thanks, I will handle the canary verification tonight.')
   })
 })

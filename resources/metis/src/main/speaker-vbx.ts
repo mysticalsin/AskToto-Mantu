@@ -46,6 +46,10 @@ export interface VBxClusteringOptions {
   mergeGapSec?: number
   /** Session channel centering blend in [0, 0.85]. Auto-ramps with sample count when omitted. */
   centerStrength?: number
+  /** Enable NVIDIA NeMo NME-SC spectral initialization when trainable segments >= 12. Default true. */
+  useNmeSc?: boolean
+  /** Upper bound on speakers for NME-SC eigengap search. Default 10. */
+  maxSpeakers?: number
 }
 
 export interface VBxRefinedResult {
@@ -212,6 +216,279 @@ export function agglomerativeCluster(embeddings: readonly Float32Array[], distan
     for (const idx of active[c].members) labels[idx] = c
   }
   return labels
+}
+
+/** Exact symmetric Jacobi eigensolver for small N x N Laplacians (zero native deps, <10ms for N<=64). */
+function jacobiEigen(matrix: readonly Float64Array[]): Array<{ val: number; vec: Float64Array }> {
+  const n = matrix.length
+  const A = matrix.map((row) => Float64Array.from(row))
+  const V = Array.from({ length: n }, (_, i) => {
+    const r = new Float64Array(n)
+    r[i] = 1
+    return r
+  })
+  for (let sweep = 0; sweep < 45; sweep++) {
+    let maxOff = 0
+    for (let p = 0; p < n; p++) {
+      for (let q = p + 1; q < n; q++) {
+        const apq = Math.abs(A[p][q])
+        if (apq > maxOff) maxOff = apq
+      }
+    }
+    if (maxOff < 1e-8) break
+    for (let p = 0; p < n; p++) {
+      for (let q = p + 1; q < n; q++) {
+        const apq = A[p][q]
+        if (Math.abs(apq) < 1e-10) continue
+        const diff = A[q][q] - A[p][p]
+        let t: number
+        if (Math.abs(apq) < Math.abs(diff) * 1e-18) {
+          t = apq / diff
+        } else {
+          const phi = diff / (2 * apq)
+          t = 1 / (Math.abs(phi) + Math.sqrt(phi * phi + 1))
+          if (phi < 0) t = -t
+        }
+        const c = 1 / Math.sqrt(1 + t * t)
+        const s = t * c
+        const tau = s / (1 + c)
+        A[p][p] -= t * apq
+        A[q][q] += t * apq
+        A[p][q] = 0
+        A[q][p] = 0
+        for (let r = 0; r < n; r++) {
+          if (r === p || r === q) continue
+          const arp = A[r][p]
+          const arq = A[r][q]
+          A[r][p] = arp - s * (arq + tau * arp)
+          A[p][r] = A[r][p]
+          A[r][q] = arq + s * (arp - tau * arq)
+          A[q][r] = A[r][q]
+        }
+        for (let r = 0; r < n; r++) {
+          const vrp = V[r][p]
+          const vrq = V[r][q]
+          V[r][p] = vrp - s * (vrq + tau * vrp)
+          V[r][q] = vrq + s * (vrp - tau * vrq)
+        }
+      }
+    }
+  }
+  const pairs = Array.from({ length: n }, (_, i) => ({
+    val: A[i][i],
+    vec: Float64Array.from({ length: n }, (__, r) => V[r][i])
+  }))
+  pairs.sort((a, b) => a.val - b.val)
+  return pairs
+}
+
+/**
+ * NVIDIA NeMo Auto-Tuning Normalized Maximum Eigengap Spectral Clustering (Park et al., ICASSP 2020).
+ * Finds both optimal neighborhood size p* and exact speaker count K* without relying on a brittle
+ * hardcoded cosine threshold. Automatically condenses inputs > 64 frames into super-frames so
+ * eigendecomposition stays < 10 ms even on 30-minute meetings.
+ */
+export function nmeSpectralCluster(
+  embeddings: readonly Float32Array[],
+  maxSpeakers = 10
+): { labels: number[]; speakerCount: number; optimalP: number } {
+  const n = embeddings.length
+  if (n === 0) return { labels: [], speakerCount: 0, optimalP: 0 }
+  if (n === 1) return { labels: [0], speakerCount: 1, optimalP: 1 }
+
+  const normed = embeddings.map(l2Normalize)
+
+  // Condense to ~48-64 balanced super-frames when N > 64 for bounded O(N^3) latency (< 10 ms)
+  let workVecs: Float32Array[] = normed
+  let memberMap: number[][] = normed.map((_, i) => [i])
+  if (normed.length > 64) {
+    const dim = normed[0].length
+    const maxGroupSize = Math.max(2, Math.ceil(normed.length / 48))
+    const groups: Array<{ sum: Float32Array; unit: Float32Array; members: number[] }> = []
+    for (let i = 0; i < normed.length; i++) {
+      const prev = groups[groups.length - 1]
+      if (prev && prev.members.length < maxGroupSize && cosineSimilarity(prev.unit, normed[i]) >= 0.78) {
+        for (let d = 0; d < dim; d++) prev.sum[d] += normed[i][d]
+        prev.unit = l2Normalize(prev.sum)
+        prev.members.push(i)
+      } else {
+        groups.push({ sum: Float32Array.from(normed[i]), unit: normed[i], members: [i] })
+      }
+    }
+    // If still > 64, merge closest adjacent pairs until <= 64
+    while (groups.length > 64) {
+      let bestIdx = 0
+      let bestSim = -Infinity
+      for (let g = 0; g < groups.length - 1; g++) {
+        const sim = cosineSimilarity(groups[g].unit, groups[g + 1].unit)
+        if (sim > bestSim) {
+          bestSim = sim
+          bestIdx = g
+        }
+      }
+      const a = groups[bestIdx]
+      const b = groups[bestIdx + 1]
+      for (let d = 0; d < dim; d++) a.sum[d] += b.sum[d]
+      a.unit = l2Normalize(a.sum)
+      a.members.push(...b.members)
+      groups.splice(bestIdx + 1, 1)
+    }
+    workVecs = groups.map((g) => g.unit)
+    memberMap = groups.map((g) => g.members)
+  }
+
+  const m = workVecs.length
+  if (m < 6) {
+    const ahc = agglomerativeCluster(workVecs, 0.5)
+    const expanded = new Array<number>(n).fill(0)
+    for (let g = 0; g < m; g++) {
+      for (const origIdx of memberMap[g]) expanded[origIdx] = ahc[g]
+    }
+    return { labels: expanded, speakerCount: new Set(expanded).size, optimalP: 0 }
+  }
+  const S: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
+  const offVals: number[] = []
+  for (let i = 0; i < m; i++) {
+    for (let j = i + 1; j < m; j++) {
+      const c = cosineSimilarity(workVecs[i], workVecs[j])
+      S[i][j] = c
+      S[j][i] = c
+      offVals.push(c)
+    }
+  }
+  offVals.sort((a, b) => a - b)
+  const p10 = offVals[Math.floor(offVals.length * 0.1)] ?? 1
+  const median = offVals[Math.floor(offVals.length * 0.5)] ?? 1
+  if (p10 >= 0.45 && median >= 0.60) {
+    return { labels: new Array<number>(n).fill(0), speakerCount: 1, optimalP: 0 }
+  }
+
+  const pMin = Math.max(2, Math.floor(m * 0.06))
+  const pMax = Math.max(pMin, Math.min(18, Math.ceil(m * 0.35), m - 1))
+  const kMax = Math.min(maxSpeakers, Math.max(2, Math.floor(m / 2)))
+
+  let bestRatio = Infinity
+  let bestK = 2
+  let bestP = pMin
+  let bestEigen: Array<{ val: number; vec: Float64Array }> | null = null
+
+  for (let p = pMin; p <= pMax; p++) {
+    const A: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
+    for (let i = 0; i < m; i++) {
+      const idxs: number[] = []
+      for (let j = 0; j < m; j++) if (j !== i) idxs.push(j)
+      idxs.sort((a, b) => S[i][b] - S[i][a])
+      for (let t = 0; t < Math.min(p, idxs.length); t++) {
+        if (S[i][idxs[t]] > 0) A[i][idxs[t]] = 1
+      }
+    }
+    const L: Float64Array[] = Array.from({ length: m }, () => new Float64Array(m))
+    for (let i = 0; i < m; i++) {
+      let deg = 0
+      for (let j = 0; j < m; j++) {
+        if (i === j) continue
+        const w = 0.5 * (A[i][j] + A[j][i])
+        L[i][j] = -w
+        deg += w
+      }
+      L[i][i] = deg
+    }
+    const eigen = jacobiEigen(L)
+    const maxEig = Math.max(eigen[m - 1].val, 1e-9)
+    let maxGap = -1
+    let gapK = 1
+    for (let k = 1; k <= kMax && k < m; k++) {
+      const gap = (eigen[k].val - eigen[k - 1].val) / maxEig
+      if (gap > maxGap) {
+        maxGap = gap
+        gapK = k
+      }
+    }
+    if (maxGap > 1e-6) {
+      const ratio = p / maxGap
+      if (ratio < bestRatio) {
+        bestRatio = ratio
+        bestK = gapK
+        bestP = p
+        bestEigen = eigen
+      }
+    }
+  }
+
+  if (!bestEigen || bestK <= 1) {
+    return { labels: new Array<number>(n).fill(0), speakerCount: 1, optimalP: bestP }
+  }
+
+  const U: Float32Array[] = Array.from({ length: m }, (_, i) => {
+    const row = new Float32Array(bestK)
+    for (let k = 0; k < bestK; k++) row[k] = bestEigen![k].vec[i]
+    return l2Normalize(row)
+  })
+
+  // Deterministic furthest-point K-means on spectral rows
+  const centers: Float32Array[] = [U[0]]
+  while (centers.length < bestK) {
+    let bestIdx = 0
+    let bestMinDist = -1
+    for (let i = 0; i < m; i++) {
+      let minDist = Infinity
+      for (const c of centers) {
+        const d = 1 - cosineSimilarity(U[i], c)
+        if (d < minDist) minDist = d
+      }
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist
+        bestIdx = i
+      }
+    }
+    centers.push(U[bestIdx])
+  }
+
+  const workLabels = new Array<number>(m).fill(0)
+  for (let iter = 0; iter < 30; iter++) {
+    let changed = false
+    for (let i = 0; i < m; i++) {
+      let bestC = 0
+      let bestSim = -Infinity
+      for (let c = 0; c < bestK; c++) {
+        const s = cosineSimilarity(U[i], centers[c])
+        if (s > bestSim) {
+          bestSim = s
+          bestC = c
+        }
+      }
+      if (workLabels[i] !== bestC) {
+        workLabels[i] = bestC
+        changed = true
+      }
+    }
+    if (!changed) break
+    for (let c = 0; c < bestK; c++) {
+      const sum = new Float32Array(bestK)
+      let cnt = 0
+      for (let i = 0; i < m; i++) {
+        if (workLabels[i] !== c) continue
+        cnt++
+        for (let d = 0; d < bestK; d++) sum[d] += U[i][d]
+      }
+      if (cnt > 0) centers[c] = l2Normalize(sum)
+    }
+  }
+
+  const expanded = new Array<number>(n).fill(0)
+  for (let g = 0; g < m; g++) {
+    for (const origIdx of memberMap[g]) expanded[origIdx] = workLabels[g]
+  }
+  const remap = new Map<number, number>()
+  const dense = expanded.map((l) => {
+    let mapped = remap.get(l)
+    if (mapped === undefined) {
+      mapped = remap.size
+      remap.set(l, mapped)
+    }
+    return mapped
+  })
+  return { labels: dense, speakerCount: remap.size, optimalP: bestP }
 }
 
 /**
@@ -555,8 +832,14 @@ export function refineDiarizationWithVBx(
   const rawTrainable = trainableIndices.map((i) => l2Normalize(sorted[i].embedding!))
   const whitenedTrainable = centerAndWhitenEmbeddings(rawTrainable, options.centerStrength)
 
-  const ahcLabels = agglomerativeCluster(whitenedTrainable, ahcThreshold)
-  const { responsibilities, priors } = runVbxEm(ahcLabels, whitenedTrainable, {
+  // Hybrid initialization: NVIDIA NeMo NME-SC auto-tunes speaker count K* directly on L2-normalized
+  // embeddings (Park et al. 2020) without a brittle absolute cosine threshold on multi-turn meetings
+  // (N >= 12); short clips use UPGMA AHC on channel-centered embeddings.
+  const useNmeSc = options.useNmeSc !== false && rawTrainable.length >= 12
+  const initLabels = useNmeSc
+    ? nmeSpectralCluster(rawTrainable, options.maxSpeakers ?? 10).labels
+    : agglomerativeCluster(whitenedTrainable, ahcThreshold)
+  const { responsibilities, priors } = runVbxEm(initLabels, whitenedTrainable, {
     speakerRelevanceFactorA: options.speakerRelevanceFactorA,
     speakerRelevanceFactorB: options.speakerRelevanceFactorB,
     maxIterations: options.maxIterations,
@@ -592,7 +875,10 @@ export function refineDiarizationWithVBx(
     centroidList = [{ vec: rawTrainable[0], weight: 1 }]
   }
 
-  // Post-VBx consolidation: merge any two surviving centroids whose raw cosine similarity >= postMergeCosine
+  // Post-VBx consolidation: merge duplicate phantom centroids while never merging two distinct
+  // same-gender voices (~0.54-0.58) when NME-SC already calibrated global speaker count K*.
+  const effectivePostMerge =
+    options.postMergeCosine !== undefined ? options.postMergeCosine : useNmeSc ? 0.66 : postMergeCosine
   for (;;) {
     let bi = -1
     let bj = -1
@@ -607,7 +893,7 @@ export function refineDiarizationWithVBx(
         }
       }
     }
-    if (bi < 0 || bestSim < postMergeCosine) break
+    if (bi < 0 || bestSim < effectivePostMerge) break
     const a = centroidList[bi]
     const b = centroidList[bj]
     const merged = new Float32Array(dim)
@@ -717,7 +1003,7 @@ function relabelAndMergeSegments(segments: readonly DiarizationSegment[], mergeG
 export function alignTranscriptWithDiarization(
   turns: readonly TranscriptTurnInput[],
   segments: readonly DiarizationSegment[],
-  opts: { nearestFallbackSec?: number; minSplitWords?: number } = {}
+  opts: { nearestFallbackSec?: number; minSplitWords?: number; splitSentences?: boolean } = {}
 ): AlignedTranscriptTurn[] {
   if (turns.length === 0) return []
   const fallbackSec = opts.nearestFallbackSec ?? 1.0
@@ -861,6 +1147,55 @@ export function alignTranscriptWithDiarization(
         })
       }
       continue
+    }
+
+    // When an ASR chunk has no word-level timestamps but contains multiple sentences (. ? !) AND
+    // diarization detects >= 2 distinct speakers during this chunk, proportionally time-distribute
+    // sentences so a speaker handoff inside a 6s ASR chunk splits cleanly at the sentence boundary.
+    if (opts.splitSentences === true && segments.length > 0 && turn.endSec > turn.startSec + 0.8) {
+      const rawSentences = turn.text
+        .trim()
+        .split(/(?<=[.!?]["')\]]*)\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+      if (rawSentences.length >= 2) {
+        const overlappingSpeakers = new Set<string>()
+        for (const seg of segments) {
+          if (Math.min(turn.endSec, seg.endSec) - Math.max(turn.startSec, seg.startSec) > 0.25) {
+            overlappingSpeakers.add(seg.speaker)
+          }
+        }
+        if (overlappingSpeakers.size >= 2) {
+          const totalChars = rawSentences.reduce((sum, s) => sum + Math.max(1, s.length), 0)
+          const dur = turn.endSec - turn.startSec
+          let curSec = turn.startSec
+          const sentRuns: Array<{ startSec: number; endSec: number; text: string; speaker: string; overlap: boolean }> = []
+          for (const sentence of rawSentences) {
+            const frac = Math.max(1, sentence.length) / totalChars
+            const nextSec = Math.min(turn.endSec, curSec + dur * frac)
+            const pickedSent = pickSpeaker(curSec, nextSec, fallback)
+            const prev = sentRuns[sentRuns.length - 1]
+            if (prev && prev.speaker === pickedSent.speaker) {
+              prev.endSec = nextSec
+              prev.text = `${prev.text} ${sentence}`
+              prev.overlap = prev.overlap || pickedSent.overlap
+            } else {
+              sentRuns.push({
+                startSec: curSec,
+                endSec: nextSec,
+                text: sentence,
+                speaker: pickedSent.speaker,
+                overlap: pickedSent.overlap
+              })
+            }
+            curSec = nextSec
+          }
+          if (sentRuns.length > 1) {
+            for (const run of sentRuns) out.push(run)
+            continue
+          }
+        }
+      }
     }
 
     const picked = pickSpeaker(turn.startSec, turn.endSec, fallback)
