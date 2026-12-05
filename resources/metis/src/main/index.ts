@@ -3919,9 +3919,21 @@ function tickOverlayCursorWatch(): void {
   // A quick menu-bar crossing therefore flashed the whole bar open. Measure continuous native
   // hover before latching it; a leave resets this below. Already-visible reentry stays immediate. OD-23 dwell.
   if (step.action === 'restore' && (islandResting() || !windowVisible)) {
+    // On the interactive top-center Liquid-Morph Pill, hovering the right satellite record circle must
+    // never auto-expand the full bar so the user can calmly click the circle to start/stop recording.
+    if (
+      islandResting() &&
+      placement !== 'right-edge' &&
+      layout === 'island' &&
+      cursor.x >= bounds.x + Math.round(bounds.width * 0.7) &&
+      cursor.x <= bounds.x + bounds.width + 8
+    ) {
+      overlayCursorWatchEnteredAt = null
+      return
+    }
     const now = performance.now()
     overlayCursorWatchEnteredAt ??= now
-    if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement)) return
+    if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement, layout)) return
   }
   overlayCursorWatchEnteredAt = null
   overlayCursorWatchHovering = step.osHoverSeen
