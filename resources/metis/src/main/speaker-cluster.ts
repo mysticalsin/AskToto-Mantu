@@ -24,8 +24,15 @@ export interface ClusterAssignment {
   uncertain: boolean
 }
 
+export interface AssignOptions {
+  /** Quality weight in [0, 1] (e.g. scaled by pure non-overlapped duration). Default 1.0. */
+  weight?: number
+  /** True when the turn contains overlapping crosstalk: still labeled, never corrupts a centroid. */
+  overlap?: boolean
+}
+
 export interface SpeakerClusterer {
-  assign: (embedding: Float32Array) => ClusterAssignment
+  assign: (embedding: Float32Array, opts?: AssignOptions) => ClusterAssignment
   /** Number of distinct speakers observed so far. */
   size: () => number
   /** Snapshot of a cluster's centroid (for enrollment joins) — null for an unknown label. */
@@ -124,16 +131,25 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
     return { index: best, similarity: bestSim }
   }
 
-  const emaUpdate = (index: number, embedding: Float32Array): void => {
+  const emaUpdate = (index: number, embedding: Float32Array, weight = 1): void => {
+    const effAlpha = alpha * Math.max(0, Math.min(1, weight))
+    if (effAlpha <= 0) return
     const c = clusters[index]
     for (let i = 0; i < c.centroid.length; i++) {
-      c.centroid[i] = (1 - alpha) * c.centroid[i] + alpha * embedding[i]
+      c.centroid[i] = (1 - effAlpha) * c.centroid[i] + effAlpha * embedding[i]
     }
     c.count++
   }
 
   return {
-    assign: (embedding) => {
+    assign: (embedding, opts) => {
+      const weight =
+        typeof opts?.weight === 'number' && Number.isFinite(opts.weight)
+          ? Math.max(0, Math.min(1, opts.weight))
+          : 1
+      const isOverlap = opts?.overlap === true
+      const canMutateCentroid = !isOverlap && weight >= 0.35
+
       const found = nearest(embedding)
       const index = found.index
       const similarity = Number.isFinite(found.similarity) ? found.similarity : 0
@@ -143,15 +159,24 @@ export function createSpeakerClusterer(options: ClustererOptions = {}): SpeakerC
           const clearSwitch =
             index >= 0 && index !== lastIndex && similarity >= threshold && similarity >= stayRaw + stickMargin
           if (stayRaw >= threshold - stickMargin && !clearSwitch) {
-            emaUpdate(lastIndex, embedding)
+            if (clusters.length >= maxSpeakers && stayRaw < threshold) {
+              const label = stayRaw < unknownFloor ? UNKNOWN_SPEAKER_LABEL : clusters[lastIndex].label
+              return { label, isNew: false, similarity: stayRaw, uncertain: true }
+            }
+            if (canMutateCentroid) emaUpdate(lastIndex, embedding, weight)
             return { label: clusters[lastIndex].label, isNew: false, similarity: stayRaw, uncertain: false }
           }
         }
       }
       if (index >= 0 && similarity >= threshold) {
-        emaUpdate(index, embedding)
+        if (canMutateCentroid) emaUpdate(index, embedding, weight)
         lastIndex = index
-        return { label: clusters[index].label, isNew: false, similarity, uncertain: false }
+        return { label: clusters[index].label, isNew: false, similarity, uncertain: isOverlap }
+      }
+      // Overlapped crosstalk or ultra-short interjections must never spawn phantom new speakers when
+      // an existing voice is reasonably close (>= unknownFloor).
+      if ((isOverlap || weight < 0.35) && index >= 0 && similarity >= unknownFloor) {
+        return { label: clusters[index].label, isNew: false, similarity, uncertain: true }
       }
       if (clusters.length >= maxSpeakers && clusters.length > 0) {
         const label = index >= 0 && similarity >= unknownFloor ? clusters[index].label : UNKNOWN_SPEAKER_LABEL

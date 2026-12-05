@@ -5,8 +5,10 @@ import { utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
 import {
+  SPEAKER_DIARIZE_MAX_SAMPLES,
   SPEAKER_EMBEDDING_DIMENSIONS,
   SPEAKER_MAX_SAMPLES,
+  type SpeakerDiarizedSegmentPayload,
   type SpeakerEmbeddingHostRequest,
   type SpeakerEmbeddingHostResponse,
   type SpeakerEmbeddingOwner
@@ -18,6 +20,7 @@ const REQUEST_TIMEOUT_MS = 15_000
 /** A helper that has not answered yet is still loading its model, often while the local LLM loads too (Mantu laptop,
  *  2026-11-18: five first embeds timed out together at 15 s). Its requests get this budget instead. */
 const COLD_START_TIMEOUT_MS = 60_000
+const DIARIZE_TIMEOUT_MS = 120_000
 const EXIT_TIMEOUT_MS = 5_000
 
 interface PendingRequest {
@@ -179,7 +182,8 @@ function terminateGeneration(generation: Generation, error: Error): Promise<void
 async function requestHost(
   request:
     | Omit<Extract<SpeakerEmbeddingHostRequest, { type: 'warmup' }>, 'id'>
-    | Omit<Extract<SpeakerEmbeddingHostRequest, { type: 'embed' }>, 'id'>,
+    | Omit<Extract<SpeakerEmbeddingHostRequest, { type: 'embed' }>, 'id'>
+    | Omit<Extract<SpeakerEmbeddingHostRequest, { type: 'diarize' }>, 'id'>,
   owner: SpeakerEmbeddingOwner,
   admittedEpoch: number
 ): Promise<SpeakerEmbeddingHostResponse> {
@@ -195,6 +199,12 @@ async function requestHost(
   // a reserved request into an untracked fresh child on this single JS event loop.
   const generation = current?.state === 'active' ? current : spawnGeneration()
   const id = `g${generation.number}:r${requestNumber++}`
+  const timeoutMs =
+    request.type === 'diarize'
+      ? DIARIZE_TIMEOUT_MS
+      : generation.warm
+        ? REQUEST_TIMEOUT_MS
+        : COLD_START_TIMEOUT_MS
   return new Promise<SpeakerEmbeddingHostResponse>((resolve, reject) => {
     const timer = setTimeout(
       () => {
@@ -205,7 +215,7 @@ async function requestHost(
           mainLog.error('[speaker-embedding] timed-out helper did not exit:', asError(terminationError).message)
         })
       },
-      generation.warm ? REQUEST_TIMEOUT_MS : COLD_START_TIMEOUT_MS
+      timeoutMs
     )
     generation.pending.set(id, { resolve, reject, timer })
     try {
@@ -310,6 +320,99 @@ export async function computeSpeakerEmbedding(
         if (!Number.isFinite(value)) throw new Error('Speaker embedding values must be finite.')
       }
       return new Float32Array(embedding)
+    })
+  })
+}
+
+export interface DiarizedSpeakerSegment {
+  startSec: number
+  endSec: number
+  speaker: string
+  overlap: boolean
+  nonOverlappedRatio: number
+  embedding: Float32Array | null
+}
+
+function validateDiarizedSegments(raw: unknown): DiarizedSpeakerSegment[] {
+  if (!Array.isArray(raw)) throw new Error('Speaker helper returned no diarization segments.')
+  const out: DiarizedSpeakerSegment[] = []
+  for (const item of raw as SpeakerDiarizedSegmentPayload[]) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !Number.isFinite(item.startSec) ||
+      !Number.isFinite(item.endSec) ||
+      item.endSec <= item.startSec ||
+      typeof item.speaker !== 'string'
+    ) {
+      continue
+    }
+    let embedding: Float32Array | null = null
+    if (item.embedding instanceof ArrayBuffer) {
+      try {
+        embedding = validateEmbeddingBuffer(item.embedding)
+      } catch {
+        embedding = null
+      }
+    }
+    const ratio = Number.isFinite(item.nonOverlappedRatio)
+      ? Math.max(0, Math.min(1, item.nonOverlappedRatio))
+      : item.overlap
+        ? 0.5
+        : 1
+    out.push({
+      startSec: item.startSec,
+      endSec: item.endSec,
+      speaker: item.speaker,
+      overlap: Boolean(item.overlap),
+      nonOverlappedRatio: ratio,
+      embedding
+    })
+  }
+  return out
+}
+
+/**
+ * Run neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings inside the isolated utility process.
+ * Returns null if the runtime route is denied (cloud-only / missing runtime).
+ */
+export async function diarizeSpeakerAudio(input: {
+  segmentationModel: string
+  embeddingModel: string
+  segmentationSha256?: string
+  embeddingSha256?: string
+  samples: Float32Array
+  owner?: SpeakerEmbeddingOwner
+  numClusters?: number
+  threshold?: number
+}): Promise<DiarizedSpeakerSegment[] | null> {
+  if (!(input.samples instanceof Float32Array)) throw new Error('Speaker PCM must be Float32 samples.')
+  if (input.samples.length === 0) return []
+  if (input.samples.length > SPEAKER_DIARIZE_MAX_SAMPLES) throw new Error('Speaker diarization PCM is too large.')
+  for (const sample of input.samples) {
+    if (!Number.isFinite(sample)) throw new Error('Speaker PCM samples must be finite.')
+  }
+  const owner = input.owner ?? 'import'
+  return admitted(owner, 0, async (epoch) => {
+    const route = await resolveEmbeddingRoute()
+    if (route !== 'legacy') return null
+    const pcm = new Float32Array(input.samples).buffer
+    return activeHostWork(owner, epoch, async () => {
+      const response = await requestHost(
+        {
+          type: 'diarize',
+          segmentationModel: input.segmentationModel,
+          embeddingModel: input.embeddingModel,
+          segmentationSha256: input.segmentationSha256,
+          embeddingSha256: input.embeddingSha256,
+          pcm,
+          numClusters: input.numClusters,
+          threshold: input.threshold
+        },
+        owner,
+        epoch
+      )
+      return validateDiarizedSegments(response.segments)
     })
   })
 }
