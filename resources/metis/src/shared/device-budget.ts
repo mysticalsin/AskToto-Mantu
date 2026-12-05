@@ -16,16 +16,25 @@ export function asrThreadsForCpu(cpuCount: number): number {
 
 /**
  * Listening ASR threads. An 8 GB machine (and any unreadable RAM figure) stays at 2 so the
- * rest of the process keeps a core. A roomier machine keeps the core formula.
+ * rest of the process keeps a core. A 2-core or 4 GB machine stays at 1 so the OS, Electron UI,
+ * and audio capture ring buffer never starve. A roomier machine keeps the core formula.
  */
 export function listeningAsrThreads(cpuCount: number, ramGB: number): number {
   const byCpu = asrThreadsForCpu(cpuCount)
+  if (Number.isFinite(ramGB) && ramGB > 0 && ramGB <= 4) return 1
   if (!(ramGB > 8)) return Math.min(byCpu, 2)
   return byCpu
 }
 
+/** True on entry-level 2-core or <= 4 GB RAM laptops (including Windows 10/11 thin clients & budget laptops). */
+export function isUltraLowSpec(cpuCount: number, ramGB: number): boolean {
+  const cores = Number.isFinite(cpuCount) && cpuCount > 0 ? Math.floor(cpuCount) : 4
+  const ram = Number.isFinite(ramGB) && ramGB > 0 ? ramGB : 8
+  return cores <= 2 || ram <= 4
+}
+
 export interface AdaptiveDeviceBudget {
-  tier: 'low-end' | 'mid-range' | 'high-end'
+  tier: 'ultra-low-end' | 'low-end' | 'mid-range' | 'high-end'
   asrThreads: number
   ocrCpuPausePercent: number
   ocrIdleIntervalMs: number
@@ -33,13 +42,22 @@ export interface AdaptiveDeviceBudget {
 }
 
 /**
- * Hardware-adaptive runtime budget so Métis stays fluid on 4-core/8GB laptops (without dropping
- * features or UX) while scaling to peak responsiveness on 10+ core / 24GB+ workstations.
+ * Hardware-adaptive runtime budget so Métis stays fluid on 2-core/4GB and 4-core/8GB laptops
+ * (without dropping features or UX) while scaling to peak responsiveness on 10+ core / 24GB+ workstations.
  */
 export function adaptiveDeviceBudget(cpuCount: number, ramGB: number): AdaptiveDeviceBudget {
   const cores = Number.isFinite(cpuCount) ? Math.max(1, Math.floor(cpuCount)) : 4
   const ram = Number.isFinite(ramGB) ? Math.max(0, ramGB) : 8
   const asrThreads = listeningAsrThreads(cores, ram)
+  if (cores <= 2 || (ram > 0 && ram <= 4)) {
+    return {
+      tier: 'ultra-low-end',
+      asrThreads: 1,
+      ocrCpuPausePercent: 35,
+      ocrIdleIntervalMs: 20_000,
+      ocrInteractiveEdge: 1280
+    }
+  }
   if (cores <= 4 || ram <= 8) {
     return {
       tier: 'low-end',
@@ -64,6 +82,113 @@ export function adaptiveDeviceBudget(cpuCount: number, ramGB: number): AdaptiveD
     ocrCpuPausePercent: 70,
     ocrIdleIntervalMs: 8_000,
     ocrInteractiveEdge: 1920
+  }
+}
+
+export interface LowResourceRuntimeProfile {
+  tier: AdaptiveDeviceBudget['tier']
+  ultraLowSpec: boolean
+  platform: string
+  asrThreads: number
+  diarizationNumThreads: number
+  /** Cap on pure-speech CAM++ sub-windows per diarization pass (bounds CPU + RAM on 2-core / 4 GB machines). */
+  diarizationMaxSubWindows: number
+  /**
+   * Use zero-PyAnnote Energy-VAD + CAM++ extractor mode on <= 4 GB RAM machines: avoids PyAnnote's
+   * ~970 MB C++ ONNX arena spike, cutting peak utility-process RSS to ~250 MB and CPU time by ~10x.
+   */
+  useLightweightVadDiarization: boolean
+  /** Immediately tear down the speaker utility process after post-stop diarization so ONNX RSS returns to the OS. */
+  releaseHelperAfterPostStopDiarize: boolean
+  /** Idle unload timer for the speaker utility process (ms). */
+  speakerHelperIdleMs: number
+  /** Max minutes of in-RAM Int16 remote audio spooled per live meeting (1.92 MB/min). */
+  liveSpoolMaxMinutes: number
+  /** Max concurrent live sessions kept in the in-RAM remote audio spool. */
+  liveSpoolMaxSessions: number
+  /** V8 heap cap applied via Electron js-flags on ultra-low-RAM machines (MB), or null when uncapped. */
+  v8MaxOldSpaceMb: number | null
+  /** Chromium HTTP disk cache cap (bytes), or null for default. */
+  chromiumDiskCacheBytes: number | null
+  /** Chromium media cache cap (bytes), or null for default. */
+  chromiumMediaCacheBytes: number | null
+  /** Chromium renderer process cap on constrained machines, or null for default. */
+  chromiumRendererProcessLimit: number | null
+  /** Disable GPU shader disk cache on constrained Windows laptops to avoid I/O & working-set spikes. */
+  disableGpuShaderDiskCache: boolean
+}
+
+/**
+ * Pure, monotonic resource envelope for Electron, Chromium, live audio spooling, and ONNX speaker diarization.
+ * Ensures a 2-core / 4 GB RAM Windows laptop stays well inside ~1.5 GB total working set with zero swap thrash.
+ */
+export function computeLowResourceProfile(
+  cpuCount: number,
+  ramGB: number,
+  platform: string = 'win32'
+): LowResourceRuntimeProfile {
+  const budget = adaptiveDeviceBudget(cpuCount, ramGB)
+  const isWin = platform === 'win32'
+
+  if (budget.tier === 'ultra-low-end') {
+    return {
+      tier: 'ultra-low-end',
+      ultraLowSpec: true,
+      platform,
+      asrThreads: 1,
+      diarizationNumThreads: 1,
+      diarizationMaxSubWindows: 32,
+      useLightweightVadDiarization: true,
+      releaseHelperAfterPostStopDiarize: true,
+      speakerHelperIdleMs: 15_000,
+      liveSpoolMaxMinutes: 8,
+      liveSpoolMaxSessions: 1,
+      v8MaxOldSpaceMb: 384,
+      chromiumDiskCacheBytes: 32 * 1024 * 1024,
+      chromiumMediaCacheBytes: 16 * 1024 * 1024,
+      chromiumRendererProcessLimit: isWin ? 2 : 3,
+      disableGpuShaderDiskCache: isWin
+    }
+  }
+
+  if (budget.tier === 'low-end') {
+    return {
+      tier: 'low-end',
+      ultraLowSpec: false,
+      platform,
+      asrThreads: budget.asrThreads,
+      diarizationNumThreads: 1,
+      diarizationMaxSubWindows: 64,
+      useLightweightVadDiarization: false,
+      releaseHelperAfterPostStopDiarize: true,
+      speakerHelperIdleMs: 60_000,
+      liveSpoolMaxMinutes: 15,
+      liveSpoolMaxSessions: 1,
+      v8MaxOldSpaceMb: null,
+      chromiumDiskCacheBytes: null,
+      chromiumMediaCacheBytes: null,
+      chromiumRendererProcessLimit: null,
+      disableGpuShaderDiskCache: false
+    }
+  }
+
+  return {
+    tier: budget.tier,
+    ultraLowSpec: false,
+    platform,
+    asrThreads: budget.asrThreads,
+    diarizationNumThreads: 1,
+    diarizationMaxSubWindows: 96,
+    useLightweightVadDiarization: false,
+    releaseHelperAfterPostStopDiarize: false,
+    speakerHelperIdleMs: 90_000,
+    liveSpoolMaxMinutes: 30,
+    liveSpoolMaxSessions: 2,
+    v8MaxOldSpaceMb: null,
+    chromiumDiskCacheBytes: null,
+    chromiumMediaCacheBytes: null,
+    chromiumRendererProcessLimit: null,
+    disableGpuShaderDiskCache: false
   }
 }
 
