@@ -25,6 +25,7 @@ export interface SpeakerPostStopDeps {
   enqueueIngest: (path: string, opts?: { force?: boolean; reingest?: boolean }) => Promise<unknown>
   resolveMeetingsFolder: (settings: any) => string
   releaseSpeakerEmbedding: (owner: 'live' | 'import') => Promise<unknown>
+  lowResourceProfile?: ReturnType<typeof computeLowResourceProfile>
 }
 
 /**
@@ -42,7 +43,7 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   const settings = deps.getSettings()
   const safeName = deps.safeMeetingBasename(file)
   if (!safeName) return 0
-  const hw = computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+  const hw = deps.lowResourceProfile ?? computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
   let helperReleased = false
   let shouldReingest = false
   try {

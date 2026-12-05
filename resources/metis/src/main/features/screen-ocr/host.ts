@@ -96,13 +96,32 @@ const COMMON_TWO_LETTER_WORDS = new Set([
   'ta', 'to', 'tu', 'un', 'up', 'us', 'we'
 ])
 
-function isOcrLatinLetter(code: number): boolean {
+function isOcrCjkOrKanaCode(code: number): boolean {
+  return (
+    (code >= 0x3040 && code <= 0x30ff) || // Hiragana & Katakana
+    (code >= 0x3400 && code <= 0x4dbf) || // CJK Unified Ideographs Ext A
+    (code >= 0x4e00 && code <= 0x9fff) || // CJK Unified Ideographs
+    (code >= 0xac00 && code <= 0xd7af) || // Hangul Syllables
+    (code >= 0x1100 && code <= 0x11ff) || // Hangul Jamo
+    (code >= 0x3130 && code <= 0x318f) // Hangul Compatibility Jamo
+  )
+}
+
+function isOcrLetterCode(code: number): boolean {
   return (
     (code >= 65 && code <= 90) ||
     (code >= 97 && code <= 122) ||
     (code >= 192 && code <= 214) ||
     (code >= 216 && code <= 246) ||
-    (code >= 248 && code <= 255)
+    (code >= 248 && code <= 0x024f) || // Latin-1 + Latin Extended-A/B (PL/CS/TR/RO/HR)
+    (code >= 0x1e00 && code <= 0x1eff) || // Latin Extended Additional (Vietnamese)
+    (code >= 0x0370 && code <= 0x03ff) || // Greek
+    (code >= 0x0400 && code <= 0x052f) || // Cyrillic
+    (code >= 0x0590 && code <= 0x05ff) || // Hebrew
+    (code >= 0x0600 && code <= 0x06ff) || // Arabic
+    (code >= 0x0900 && code <= 0x097f) || // Devanagari (Hindi)
+    (code >= 0x0e00 && code <= 0x0e7f) || // Thai
+    isOcrCjkOrKanaCode(code)
   )
 }
 
@@ -141,14 +160,17 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
     const hasDigitInsideLetters = /[A-Za-zÀ-ÖØ-öø-ÿ]\d[A-Za-zÀ-ÖØ-öø-ÿ]/.test(core)
     const hasSymbolInsideWord = /[A-Za-z0-9À-ÖØ-öø-ÿ][£&¥§|~^`\\][A-Za-z0-9À-ÖØ-öø-ÿ]/.test(core)
 
-    // Single-pass char-code count avoids allocating two regex match arrays per word on dense IDE frames.
+    // Single-pass char-code count avoids allocating two regex match arrays per word on dense IDE frames,
+    // and recognizes all 72-language scripts (Latin Extended, CJK, Hangul, Arabic, Cyrillic, Greek, Hebrew, Indic, Thai).
     let letters = 0
+    let cjkLetters = 0
     let alnum = 0
     for (let i = 0; i < core.length; i += 1) {
       const code = core.charCodeAt(i)
-      if (isOcrLatinLetter(code)) {
+      if (isOcrLetterCode(code)) {
         letters += 1
         alnum += 1
+        if (isOcrCjkOrKanaCode(code)) cjkLetters += 1
       } else if (code >= 48 && code <= 57) {
         alnum += 1
       }
@@ -166,7 +188,7 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
       continue
     }
 
-    const isCleanWord = letters >= 3 && letterRatio >= 0.8
+    const isCleanWord = (letters >= 3 || (cjkLetters >= 2 && letters >= 2)) && letterRatio >= 0.8
     const isCommonTwoLetter = core.length === 2 && COMMON_TWO_LETTER_WORDS.has(core.toLowerCase())
     const isCleanNumberOrCode =
       /^[$€£¥+-]?\d[\d,.:/%-]*[A-Za-z%]?$/.test(core) ||

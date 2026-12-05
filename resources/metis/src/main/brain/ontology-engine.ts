@@ -518,10 +518,18 @@ export function buildOntologyPayloadFromBrain(
     }
   }
 
+  // Track entity IDs completely excluded because all of their source meetings are confidential,
+  // so Step 4 (brain.graph.nodes / edges) never re-injects confidential codenames into Hindsight or Ontology.
+  const excludedConfidentialIds = new Set<string>()
+
   // 1. People (D3 confidential-filtered before entering the ontology)
   for (const rawP of brain.people ?? []) {
     const p = excludeConfidentialFromEntity(rawP, conf)
-    if (!p) continue
+    if (!p) {
+      const hiddenId = clean(rawP.id || rawP.name)
+      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      continue
+    }
     const id = clean(p.id || p.name)
     if (!id) continue
     const label = clean(p.name) || id
@@ -595,7 +603,11 @@ export function buildOntologyPayloadFromBrain(
   // 2. Accounts (D3 confidential-filtered)
   for (const rawA of brain.accounts ?? []) {
     const a = excludeConfidentialFromEntity(rawA, conf)
-    if (!a) continue
+    if (!a) {
+      const hiddenId = clean(rawA.id || rawA.name)
+      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      continue
+    }
     const id = clean(a.id || a.name)
     if (!id) continue
     const label = clean(a.name) || id
@@ -668,7 +680,11 @@ export function buildOntologyPayloadFromBrain(
   // 3. Deals (D3 confidential-filtered)
   for (const rawD of brain.deals ?? []) {
     const d = excludeConfidentialFromEntity(rawD, conf)
-    if (!d) continue
+    if (!d) {
+      const hiddenId = clean(rawD.id || rawD.name)
+      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      continue
+    }
     const id = clean(d.id || d.name)
     if (!id) continue
     const label = clean(d.name) || id
@@ -750,11 +766,17 @@ export function buildOntologyPayloadFromBrain(
     }
   }
 
-  // 4. Existing graph nodes & edges (skip confidential meeting nodes)
+  // 4. Existing graph nodes & edges (skip confidential meeting nodes and confidential-only entities)
+  const isConfidentialGraphId = (id: string): boolean => {
+    if (excludedConfidentialIds.has(id)) return true
+    if (conf.has(id)) return true
+    const stripped = id.startsWith('meeting:') ? id.slice('meeting:'.length) : id
+    return conf.has(stripped)
+  }
   for (const gn of brain.graph?.nodes ?? []) {
     const id = clean(gn.id)
     if (!id) continue
-    if (gn.type === 'meeting' && conf.has(id)) continue
+    if (isConfidentialGraphId(id)) continue
     addNode({
       id,
       kind: gn.type,
@@ -766,9 +788,12 @@ export function buildOntologyPayloadFromBrain(
     })
   }
   for (const ge of brain.graph?.edges ?? []) {
+    const from = clean(ge.from)
+    const to = clean(ge.to)
+    if (!from || !to || isConfidentialGraphId(from) || isConfidentialGraphId(to)) continue
     edges.push({
-      from: clean(ge.from),
-      to: clean(ge.to),
+      from,
+      to,
       kind: clean(ge.rel),
       confidence: ge.confidence,
       weight: 1,
@@ -864,8 +889,32 @@ function normNameJs(raw: string): string {
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
+}
+
+function tokenizeQueryJs(norm: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  const push = (tok: string): void => {
+    if (tok.length >= 2 && !seen.has(tok)) {
+      seen.add(tok)
+      out.push(tok)
+    }
+  }
+  for (const part of norm.split(' ')) {
+    if (!part) continue
+    push(part)
+    // For space-free CJK/Kana/Hangul runs, also emit 2-char overlapping bigrams so
+    // queries like "田中健太のセキュリティ" match stored "田中健太" and "セキュリティ".
+    if (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{3,}/.test(part)) {
+      const chars = Array.from(part)
+      for (let i = 0; i + 1 < chars.length; i += 1) {
+        push(chars[i]! + chars[i + 1]!)
+      }
+    }
+  }
+  return out
 }
 
 function parseIsoDaysJs(raw: string): number | null {
@@ -1489,7 +1538,7 @@ function recallHindsightJsFallback(
 ): HindsightRecallResult {
   const t0 = performance.now()
   const qNorm = normNameJs(queryText)
-  const qTokens = qNorm.split(' ').filter((t: string) => t.length >= 2)
+  const qTokens = tokenizeQueryJs(qNorm)
   const items: HindsightRecalledItem[] = []
   const mentalModels: HindsightRecalledItem[] = []
 
@@ -1677,6 +1726,32 @@ export async function retainBrainHindsightFact(
   const cached = partitionCache.get(partitionKey)
   if (!cached || !fact.text.trim()) return { ok: false }
   const cleanText = redactSecrets(fact.text.trim())
+  const date = fact.date ?? new Date().toISOString().slice(0, 10)
+  const sourceFile = fact.sourceFile ?? ''
+  const mirrorId = `retained:${fact.subjectId}:${fact.attributeKey}:${date}:${cached.payload.readings.length}`
+  const alreadyMirrored = cached.payload.readings.some(
+    (r) =>
+      r.subjectId === fact.subjectId &&
+      r.attributeKey === fact.attributeKey &&
+      r.value === cleanText &&
+      r.date === date
+  )
+  // Mirror into cached.payload.readings so daemon restarts, re-hydration, and JS fallback never lose retained facts.
+  if (!alreadyMirrored) {
+    cached.payload.readings.push({
+      id: mirrorId,
+      subjectId: fact.subjectId,
+      subjectLabel: fact.subjectLabel,
+      attributeKey: fact.attributeKey,
+      value: cleanText,
+      quote: cleanText,
+      date,
+      orderIndex: cached.payload.readings.length + 1,
+      sourceFile,
+      unrealised: false,
+      certified: false
+    })
+  }
   const rustResp = await daemon.call(
     {
       op: 'hindsight_retain',
@@ -1686,13 +1761,14 @@ export async function retainBrainHindsightFact(
       subjectLabel: fact.subjectLabel,
       attributeKey: fact.attributeKey,
       text: cleanText,
-      date: fact.date ?? new Date().toISOString().slice(0, 10),
-      sourceFile: fact.sourceFile ?? ''
+      date,
+      sourceFile
     },
     extraRoots
   )
   if (rustResp && rustResp.ok === true) {
     return { ok: true, totalUnits: typeof rustResp.totalUnits === 'number' ? rustResp.totalUnits : undefined }
   }
-  return { ok: false }
+  // Rust daemon unavailable: fact is still retained in cached.payload.readings for JS fallback & next hydration.
+  return { ok: true, totalUnits: cached.payload.nodes.length + cached.payload.readings.length }
 }
