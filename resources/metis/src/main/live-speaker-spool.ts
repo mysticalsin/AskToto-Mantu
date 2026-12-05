@@ -12,6 +12,7 @@
  */
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
+import { canUpgradeSpeakerLabel, isOverlapSpeakerLabel } from '@shared/speaker-names'
 
 const MAX_SPOOL_SAMPLES = SPEAKER_SAMPLE_RATE * 60 * 30 // 30 min max (~57.6 MB Int16)
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
@@ -155,20 +156,27 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
 
   // Track votes linking clean neural clusters ("Speaker N") to any non-anonymous real names already
   // observed live via screen OCR or Teams roster on those exact timestamps.
-  const ANON_RE = /^Speaker\s+\d+$/i
   const bindingVotes = new Map<string, Map<string, number>>()
   let updatedCount = 0
 
   const nextLines = lines.map((line) => {
     if (line.speaker !== 'them' || line.nameState === 'corrected-by-user') return line
-    // Match line.t to closest spooled remote chunk within 12s (ASR decode finishes shortly after capture)
+    // Prefer chunks whose capture window [capturedAtMs - durationMs - 500, capturedAtMs + 3000]
+    // encloses line.t; fall back to closest capturedAtMs within 12s.
     let bestChunkIdx = -1
     let bestDist = Infinity
+    let matchedInterval = false
     for (let i = 0; i < timeline.length; i++) {
       const ch = timeline[i]
-      // Chunk arrives at capturedAtMs; ASR line commits shortly after (typically 0-6s)
+      const winStart = ch.capturedAtMs - ch.durationMs - 500
+      const winEnd = ch.capturedAtMs + 3_000
+      const inWindow = line.t >= winStart && line.t <= winEnd
       const dist = Math.abs(line.t - ch.capturedAtMs)
-      if (dist < bestDist) {
+      if (inWindow && (!matchedInterval || dist < bestDist)) {
+        matchedInterval = true
+        bestDist = dist
+        bestChunkIdx = i
+      } else if (!matchedInterval && dist < bestDist) {
         bestDist = dist
         bestChunkIdx = i
       }
@@ -178,8 +186,9 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
     if (!neuralSpeaker) return line
 
     // Remember if live screen OCR / roster already resolved a real human name on this line
+    // (never treat "Speaker N", "Unknown speaker N", warming/unavailable notices, or overlap as a real name).
     const existingName = line.name?.trim()
-    if (existingName && !ANON_RE.test(existingName) && existingName !== 'Unknown speaker') {
+    if (existingName && !canUpgradeSpeakerLabel(existingName) && !isOverlapSpeakerLabel(existingName)) {
       let byName = bindingVotes.get(neuralSpeaker)
       if (!byName) {
         byName = new Map()
