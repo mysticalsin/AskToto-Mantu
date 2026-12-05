@@ -68,6 +68,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   const entityCasingRef: { current: ReturnType<typeof compileEntityCasingCandidates> } = { current: [] }
   const compiledCasingForRef: { current: string[] | undefined } = { current: undefined }
   let durable: TranscriptLine[] = []
+  let newestFinalT = Number.NEGATIVE_INFINITY
   bindVoiceRewrite((from, to, byUser) => {
     const started = sessionStartedAtRef.current
     const apply = (list: TranscriptLine[]): TranscriptLine[] => rewriteSpeakerVoice(list, from, to, byUser)
@@ -85,8 +86,12 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     }
   })
   const rememberFinal = (line: TranscriptLine, replacedT: number | undefined): void => {
-    const kept = replacedT !== undefined ? durable.filter((item) => item.t !== replacedT) : durable
-    durable = [...kept, line]
+    if (replacedT !== undefined) {
+      const idx = durable.findIndex((item) => item.t === replacedT)
+      if (idx >= 0) durable.splice(idx, 1)
+    }
+    durable.push(line)
+    if (line.t > newestFinalT) newestFinalT = line.t
   }
   const syncVocabulary = (
     corrections: { from: string; to: string }[] | undefined,
@@ -251,8 +256,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
       const spokenName = name ? (mappedVoice(name) ?? name) : undefined
       const existingSegmentAt = options?.segmentId ? cloudSegmentLinesRef.current.get(options.segmentId) : undefined
       // Two finals that both stay cannot share t. A placeholder or partial may still use Date.now().
-      const newestFinal = durable.reduce((max, line) => (line.t > max ? line.t : max), Number.NEGATIVE_INFINITY)
-      const freshT = provisional ? Date.now() : nextLineTimestamp(Date.now(), newestFinal)
+      const freshT = provisional ? Date.now() : nextLineTimestamp(Date.now(), newestFinalT)
       const line: TranscriptLine = {
         speaker: speaker || 'you',
         text: corrected,
@@ -298,6 +302,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   const clear = (): void => {
     resetVoiceMemory()
     durable = []
+    newestFinalT = Number.NEGATIVE_INFINITY
     const empty: TranscriptLine[] = []
     linesRef.current = empty
     setLines(empty)

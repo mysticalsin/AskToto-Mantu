@@ -36,8 +36,30 @@ export const REST_ORB_FPS_AMBIENT = 30
  * the measured 2.7 ms per frame, and stays above 0 so the Circle is not frozen.
  */
 export const REST_ORB_FPS_IDLE = 2
+/** Resting orb cadence on 2-core / <= 4 GB laptops: bounded to at most 15 fps (2 fps on parked idle). */
+export const REST_ORB_FPS_ULTRA_LOW = Math.min(15, REST_ORB_FPS_IDLE)
 /** Ceiling for every orb state. A 120 Hz panel paints every other vsync. */
 export const ORB_FPS_MAX = 60
+
+let cachedLowSpecOrb: boolean | null = null
+/** True only in a browser/renderer reporting <= 2 logical cores or <= 4 GB deviceMemory. */
+export function isUltraLowSpecOrbHardware(nav?: { hardwareConcurrency?: number; deviceMemory?: number }): boolean {
+  if (nav) {
+    const cores = nav.hardwareConcurrency
+    const mem = nav.deviceMemory
+    return (
+      (typeof cores === 'number' && Number.isFinite(cores) && cores > 0 && cores <= 2) ||
+      (typeof mem === 'number' && Number.isFinite(mem) && mem > 0 && mem <= 4)
+    )
+  }
+  if (cachedLowSpecOrb !== null) return cachedLowSpecOrb
+  const hostNav =
+    typeof navigator !== 'undefined'
+      ? (navigator as { hardwareConcurrency?: number; deviceMemory?: number })
+      : undefined
+  cachedLowSpecOrb = hostNav ? isUltraLowSpecOrbHardware(hostNav) : false
+  return cachedLowSpecOrb
+}
 /** A frame that arrives up to this early still counts as on time (half a 120 Hz vsync). */
 export const FRAME_SLACK_MS = 4
 /** The timer wakes just before the frame is due, so the rAF it hands to lands on the first due vsync. */
@@ -59,10 +81,15 @@ export function readIdleOrbSources(): IdleOrbSources {
 }
 
 /** Frames per second for an orb. Resting uses the idle budget unless the kill switch restores 60/30. */
-export function orbFrameBudget(input: { resting: boolean; engaged: boolean }, sources?: IdleOrbSources): number {
+export function orbFrameBudget(
+  input: { resting: boolean; engaged: boolean; lowSpecHardware?: boolean },
+  sources?: IdleOrbSources
+): number {
   if (!input.resting) return ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
+  const lowSpec = input.lowSpecHardware ?? isUltraLowSpecOrbHardware()
+  if (lowSpec && !input.engaged) return REST_ORB_FPS_ULTRA_LOW
   return REST_ORB_FPS_IDLE
 }
 
@@ -71,10 +98,11 @@ export function orbFrameBudget(input: { resting: boolean; engaged: boolean }, so
  * Idle uses the resting budget so a parked obsidian bar does not composite at 60 fps. The kill switch
  * restores a 60 fps idle cloud.
  */
-export function jarvisLoopFps(state: string, sources?: IdleOrbSources): number {
+export function jarvisLoopFps(state: string, sources?: IdleOrbSources, lowSpecHardware?: boolean): number {
   if (state !== 'idle') return ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return ORB_FPS_MAX
+  if (lowSpecHardware ?? isUltraLowSpecOrbHardware()) return REST_ORB_FPS_ULTRA_LOW
   return REST_ORB_FPS_IDLE
 }
 

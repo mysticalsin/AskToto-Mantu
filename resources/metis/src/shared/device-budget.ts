@@ -147,7 +147,8 @@ export function computeLowResourceProfile(
       chromiumDiskCacheBytes: 32 * 1024 * 1024,
       chromiumMediaCacheBytes: 16 * 1024 * 1024,
       chromiumRendererProcessLimit: isWin ? 2 : 3,
-      disableGpuShaderDiskCache: isWin
+      // Keep GPU shader disk cache enabled on Windows so 2-core Intel UHD iGPUs never recompile shaders on every boot.
+      disableGpuShaderDiskCache: false
     }
   }
 

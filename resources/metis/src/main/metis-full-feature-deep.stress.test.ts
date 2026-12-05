@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { performance } from 'node:perf_hooks'
 import { adaptiveDeviceBudget, computeLowResourceProfile, isUltraLowSpec } from '@shared/device-budget'
 import { routeTier, isHardQuestion } from '@shared/routing'
+import { stableTranscriptTail } from './llm/shared'
 import { extractMultilingualSelfIntro } from '@shared/multilingual-speaker-patterns'
 import { redactSecrets } from '@shared/redact'
 import { applyLowSpecChromiumSwitches } from './low-spec-switches'
@@ -111,7 +112,7 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
     )
     expect(winSwitches).toContainEqual(['js-flags', '--max-old-space-size=384'])
     expect(winSwitches).toContainEqual(['renderer-process-limit', '2'])
-    expect(winSwitches).toContainEqual(['disable-gpu-shader-disk-cache', undefined])
+    expect(winSwitches).not.toContainEqual(['disable-gpu-shader-disk-cache', undefined])
 
     const highSwitches: Array<[string, string | undefined]> = []
     applyLowSpecChromiumSwitches(
@@ -179,5 +180,27 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
     expect(clean).not.toContain('ghp_1234567890')
     expect(clean).not.toContain('eyJhbGciOiJIUzI1NiI')
     expect(elapsedMs).toBeLessThan(20)
+  })
+
+  it('5. Live Copilot KV / Prompt Cache Stability: stepped checkpoint keeps identical prefix across consecutive turns > 6,000 chars', () => {
+    const short = 'Speaker 1: Quick check.\nSpeaker 2: Looks good.'
+    expect(stableTranscriptTail(short)).toBe(short)
+
+    const baseLines = Array.from({ length: 130 }, (_, i) => `Speaker ${(i % 3) + 1}: Line ${i} reviewing quarterly roadmap milestones.`).join('\n')
+    expect(baseLines.length).toBeGreaterThan(6_500)
+
+    const t1 = `${baseLines}\nSpeaker 1: First new question about launch date?`
+    const t2 = `${t1}\nSpeaker 2: Second follow-up about budget approval?`
+    const t3 = `${t2}\nSpeaker 3: Third follow-up about Windows readiness?`
+
+    const s1 = stableTranscriptTail(t1)
+    const s2 = stableTranscriptTail(t2)
+    const s3 = stableTranscriptTail(t3)
+
+    // Consecutive turns share the exact same stable prefix so llama-server KV cache and cloud prefix caches hit!
+    expect(s2.startsWith(s1)).toBe(true)
+    expect(s3.startsWith(s2)).toBe(true)
+    expect(s3).toContain('Third follow-up about Windows readiness?')
+    expect(s1.length).toBeGreaterThanOrEqual(6_000)
   })
 })

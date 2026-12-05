@@ -4,6 +4,14 @@ import { existingRulesForQuestion, existingRulesForShadow } from './intervention
 import { meetingMicTrackConstraints } from './listen-audio-recovery'
 import { createListenTranscriptPipeline } from './listen-transcript-pipeline'
 import { rememberVoice } from './speaker-voice-memory'
+import {
+  ORB_FPS_MAX,
+  REST_ORB_FPS_IDLE,
+  REST_ORB_FPS_ULTRA_LOW,
+  isUltraLowSpecOrbHardware,
+  jarvisLoopFps,
+  orbFrameBudget
+} from './decorative-frame-loop'
 
 describe('Métis Renderer Zero-Lag & Feature Stress (Mic Constraints, Speaker Reset, Coach, Proactive)', () => {
   it('1. Voice & Mic: respects Win32 ideal vs macOS exact mic constraints without OverconstrainedError', () => {
@@ -84,5 +92,16 @@ describe('Métis Renderer Zero-Lag & Feature Stress (Mic Constraints, Speaker Re
         anyStreaming: false
       }).reason
     ).toBe('last-speaker-not-them')
+  })
+
+  it('4. Adaptive Orb Cadence: 60 fps on standard/fast machines & active states, 15 fps resting on 2-core / <= 4 GB laptops', () => {
+    expect(isUltraLowSpecOrbHardware({ hardwareConcurrency: 2, deviceMemory: 4 })).toBe(true)
+    expect(isUltraLowSpecOrbHardware({ hardwareConcurrency: 8, deviceMemory: 16 })).toBe(false)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: true })).toBe(REST_ORB_FPS_ULTRA_LOW)
+    expect(orbFrameBudget({ resting: false, engaged: false, lowSpecHardware: true })).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', undefined, false)).toBe(REST_ORB_FPS_IDLE)
+    expect(jarvisLoopFps('idle', undefined, true)).toBe(REST_ORB_FPS_ULTRA_LOW)
+    expect(jarvisLoopFps('thinking', undefined, true)).toBe(ORB_FPS_MAX)
   })
 })

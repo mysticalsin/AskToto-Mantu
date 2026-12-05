@@ -165,6 +165,29 @@ const fenced = (transcript: string): string => neutralizeDelimiters(transcript)
 // ~60k tokens ≈ 4-5 hours of speech: effectively never truncates a real meeting.
 const RECAP_TRANSCRIPT_CAP = 240_000
 const SUMMARY_TRANSCRIPT_CAP = 120_000
+const SUGGEST_WINDOW_CHARS = 6_000
+const SUGGEST_CHECKPOINT_STEP = 1_500
+
+/**
+ * Cache-stable live transcript tail for `suggest`.
+ * Below `minChars` returns the full transcript verbatim. Above `minChars`, advances the cut point only in
+ * `stepChars` increments (snapped to the next newline) so consecutive live suggestions share an identical
+ * prefix and hit llama-server KV cache + cloud prompt prefix caches instead of re-prefilling ~2,000 tokens
+ * on every new utterance. Never drops any recent words.
+ */
+export function stableTranscriptTail(
+  transcript: string,
+  minChars = SUGGEST_WINDOW_CHARS,
+  stepChars = SUGGEST_CHECKPOINT_STEP
+): string {
+  if (!transcript || transcript.length <= minChars) return transcript || ''
+  const rawCut = transcript.length - minChars
+  const snapped = Math.floor(rawCut / stepChars) * stepChars
+  if (snapped <= 0) return transcript
+  const nl = transcript.indexOf('\n', snapped)
+  const cut = nl >= 0 && nl - snapped <= 200 && transcript.length - (nl + 1) >= minChars ? nl + 1 : snapped
+  return transcript.slice(cut)
+}
 
 /** The base user turn text for each ask mode (provider-agnostic). */
 function baseUserText(req: AskStart): string {
@@ -184,7 +207,7 @@ function baseUserText(req: AskStart): string {
     case 'suggest':
       return (
         'Live transcript of the conversation I am in right now (THEM = the other person, YOU = me):\n\n"""\n' +
-        fenced((req.transcript || '').slice(-6000)) +
+        fenced(stableTranscriptTail(req.transcript || '')) +
         '\n"""\n\nGive me what to say next, per your instructions.'
       )
     case 'vision':

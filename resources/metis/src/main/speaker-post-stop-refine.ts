@@ -43,8 +43,13 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   const safeName = deps.safeMeetingBasename(file)
   if (!safeName) return 0
   const hw = computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+  let helperReleased = false
+  let shouldReingest = false
   try {
     const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
+    // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,
+    // before transcript read/write and brain re-ingest run.
+    spooled.pcm = new Float32Array(0)
     if (!diarized || diarized.segments.length === 0 || !deps.speakerIdProcessingEnabled()) return 0
     const read = await deps.recallRead(safeName)
     if (!read.ok || !read.lines || read.lines.length === 0) return 0
@@ -78,16 +83,21 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
         speakers: diarized.speakerCount,
         clusters: resolved.mapping.size
       })
-      void deps
-        .enqueueIngest(join(deps.resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
-        .catch(() => undefined)
+      shouldReingest = true
     }
     return result.ok ? changed : 0
   } finally {
-    // On 2-core / <= 4 GB RAM laptops (especially Windows), immediately release the speaker ONNX
-    // utility process after post-stop diarization so ~150-200 MB returns to the OS right away.
-    if (hw.releaseHelperAfterPostStopDiarize) {
-      void deps.releaseSpeakerEmbedding('live').catch(() => undefined)
+    spooled.pcm = new Float32Array(0)
+    // On 2-core / <= 4 GB and 4c/8GB laptops, await releasing the speaker ONNX utility process
+    // BEFORE starting Brain re-ingest so ~150-250 MB of native ONNX RAM never overlaps with ingest.
+    if (hw.releaseHelperAfterPostStopDiarize && !helperReleased) {
+      helperReleased = true
+      await deps.releaseSpeakerEmbedding('live').catch(() => undefined)
+    }
+    if (shouldReingest) {
+      void deps
+        .enqueueIngest(join(deps.resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
+        .catch(() => undefined)
     }
   }
 }

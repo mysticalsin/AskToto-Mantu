@@ -98,22 +98,28 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
       const pcm = new Float32Array(spool.totalSamples + gapTotal)
       const timeline: SpooledChunkMeta[] = []
       let cursor = 0
-      for (let i = 0; i < spool.chunks.length; i++) {
-        const chunk = spool.chunks[i]
+      const chunks = spool.chunks
+      for (let i = 0; i < chunks.length; i++) {
+        const chunk = chunks[i]
+        const pcm16 = chunk.pcm16
+        const len = pcm16.length
         const startSec = cursor / SPEAKER_SAMPLE_RATE
-        for (let s = 0; s < chunk.pcm16.length; s++) {
-          pcm[cursor + s] = chunk.pcm16[s] / 32768
+        for (let s = 0; s < len; s++) {
+          pcm[cursor + s] = pcm16[s] / 32768
         }
-        cursor += chunk.pcm16.length
+        cursor += len
         const endSec = cursor / SPEAKER_SAMPLE_RATE
         timeline.push({
           startSec,
           endSec,
           capturedAtMs: chunk.capturedAtMs,
-          durationMs: Math.round((chunk.pcm16.length / SPEAKER_SAMPLE_RATE) * 1000)
+          durationMs: Math.round((len / SPEAKER_SAMPLE_RATE) * 1000)
         })
-        if (i + 1 < spool.chunks.length) cursor += CHUNK_GAP_SAMPLES
+        // Release each Int16 chunk reference as soon as it is converted so V8 GC can reclaim it early.
+        chunks[i] = null as unknown as typeof chunk
+        if (i + 1 < chunks.length) cursor += CHUNK_GAP_SAMPLES
       }
+      chunks.length = 0
       return { pcm, timeline }
     },
 
@@ -177,6 +183,24 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   const bindingVotes = new Map<string, Map<string, number>>()
   let updatedCount = 0
 
+  // Check if timeline is monotonic by capturedAtMs so we can binary-search [t - 12s, t + 12s] in O(log C).
+  let isMonotonic = true
+  let maxDurationMs = 0
+  for (let i = 0; i < timeline.length; i++) {
+    if (timeline[i].durationMs > maxDurationMs) maxDurationMs = timeline[i].durationMs
+    if (i > 0 && timeline[i].capturedAtMs < timeline[i - 1].capturedAtMs) isMonotonic = false
+  }
+  const lowerBound = (targetMs: number): number => {
+    let lo = 0
+    let hi = timeline.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (timeline[mid].capturedAtMs < targetMs) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
   const nextLines = lines.map((line) => {
     if (line.speaker !== 'them' || line.nameState === 'corrected-by-user') return line
     // Prefer chunks whose capture window [capturedAtMs - durationMs - 500, capturedAtMs + 3000]
@@ -184,8 +208,11 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
     let bestChunkIdx = -1
     let bestDist = Infinity
     let matchedInterval = false
-    for (let i = 0; i < timeline.length; i++) {
+    const startIdx = isMonotonic ? lowerBound(line.t - Math.max(12_000, maxDurationMs + 500)) : 0
+    const endLimitMs = line.t + Math.max(12_000, maxDurationMs + 500)
+    for (let i = startIdx; i < timeline.length; i++) {
       const ch = timeline[i]
+      if (isMonotonic && ch.capturedAtMs > endLimitMs) break
       const winStart = ch.capturedAtMs - ch.durationMs - 500
       const winEnd = ch.capturedAtMs + 3_000
       const inWindow = line.t >= winStart && line.t <= winEnd

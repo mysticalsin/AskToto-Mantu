@@ -74,7 +74,7 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
     expect(win2c4g.chromiumDiskCacheBytes).toBe(32 * 1024 * 1024)
     expect(win2c4g.chromiumMediaCacheBytes).toBe(16 * 1024 * 1024)
     expect(win2c4g.chromiumRendererProcessLimit).toBe(2)
-    expect(win2c4g.disableGpuShaderDiskCache).toBe(true)
+    expect(win2c4g.disableGpuShaderDiskCache).toBe(false)
 
     // Adaptive OCR budget scales down cleanly on 2-core / 4 GB
     const ultraBudget = adaptiveDeviceBudget(2, 4)
@@ -319,7 +319,7 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
     expect(switchesSrc).toContain("appendSwitch('media-cache-size'")
     expect(switchesSrc).toContain("appendSwitch('renderer-process-limit'")
     expect(switchesSrc).toContain("appendSwitch('disable-gpu-shader-disk-cache')")
-    expect(refineSrc).toContain('if (hw.releaseHelperAfterPostStopDiarize)')
-    expect(refineSrc).toContain("releaseSpeakerEmbedding('live')")
+    expect(refineSrc).toContain('if (hw.releaseHelperAfterPostStopDiarize')
+    expect(refineSrc).toContain('await deps.releaseSpeakerEmbedding')
   })
 })

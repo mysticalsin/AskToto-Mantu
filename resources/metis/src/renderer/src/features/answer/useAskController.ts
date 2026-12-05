@@ -308,6 +308,26 @@ export function useAskController(deps: AskControllerDeps) {
     setCaptureError(null)
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (canUseScreen) {
+      if (settings?.backgroundScreenContext && typeof window.toto?.screenContext === 'function') {
+        try {
+          const ctx = await window.toto.screenContext()
+          if (meetingSessionRef.current.epoch !== epoch) return
+          if (ctx) {
+            setScreenCapturedAt(ctx.capturedAt)
+            suggest.run({
+              mode: 'answer',
+              ...assistAsk(),
+              context: promptContext('screen', 4000, false),
+              wantsScreenContext: true,
+              label: 'Viewed screen',
+              history: copilotHistoryRef.current
+            })
+            return
+          }
+        } catch {
+          // Cache read failed; fall through to live capture below.
+        }
+      }
       try {
         const shot = await withCaptureTimeout(window.toto.capture())
         if (meetingSessionRef.current.epoch !== epoch) return

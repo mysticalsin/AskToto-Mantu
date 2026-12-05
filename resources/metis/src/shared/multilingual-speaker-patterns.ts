@@ -452,8 +452,8 @@ export function extractMultilingualAddressHandoffs(text: string): string[] {
   const found: string[] = []
   const seen = new Set<string>()
   for (let rIdx = 0; rIdx < ADDRESS_HANDOFF_REGEXES.length; rIdx++) {
-    const baseRe = ADDRESS_HANDOFF_REGEXES[rIdx]
-    const re = new RegExp(baseRe.source, baseRe.flags)
+    const re = ADDRESS_HANDOFF_REGEXES[rIdx]
+    re.lastIndex = 0
     let m: RegExpExecArray | null
     while ((m = re.exec(text)) !== null) {
       // Index 0 is the thanks-style regex: reject past-tense praise ("Thank you, Sarah, that was helpful")
@@ -473,33 +473,68 @@ export function extractMultilingualAddressHandoffs(text: string): string[] {
   return found
 }
 
+interface CompiledVocativeMatchers {
+  isNonSpaced: boolean
+  leading: RegExp
+  trailing: RegExp
+  commaBounded: RegExp
+  ambiguousTrailing: RegExp
+  questionInitial: RegExp
+}
+
+const VOCATIVE_CACHE_MAX = 512
+const vocativeMatcherCache = new Map<string, CompiledVocativeMatchers>()
+const NON_SPACED_SCRIPT_RE = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f\u1780-\u17ff]/u
+const TRAILING_QUESTION_RE = /[?？؟]\s*$/u
+
+function getVocativeMatchers(needle: string): CompiledVocativeMatchers {
+  let cached = vocativeMatcherCache.get(needle)
+  if (cached) return cached
+  const isNonSpaced = NON_SPACED_SCRIPT_RE.test(needle)
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  cached = {
+    isNonSpaced,
+    leading: new RegExp(`^\\s*${escaped}\\s*[,:!]`, 'u'),
+    trailing: new RegExp(`[,\\s]${escaped}\\s*[?!。！？؟।۔]*$`, 'u'),
+    commaBounded: new RegExp(`,\\s*${escaped}\\s*[,?!.]`, 'u'),
+    ambiguousTrailing: new RegExp(`,\\s*${escaped}\\s*[?!.]*$`, 'u'),
+    questionInitial: new RegExp(`(?:^|[.!?。！？؟।۔]\\s*)(?:[\\p{L}'’-]+\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, 'u')
+  }
+  if (vocativeMatcherCache.size >= VOCATIVE_CACHE_MAX) {
+    const oldest = vocativeMatcherCache.keys().next().value
+    if (oldest !== undefined) vocativeMatcherCache.delete(oldest)
+  }
+  vocativeMatcherCache.set(needle, cached)
+  return cached
+}
+
 /**
  * True when `needle` appears in a vocative / turn-boundary position inside `normText`
  * (e.g. leading `"Name, ..."`, trailing `", Name?"`, or `"Name!"`), rather than buried as a
  * third-party subject mid-sentence (`"We should ask Sarah about the budget"` or `"mark the date"`).
  */
 function containsVocativeToken(rawText: string, normText: string, needle: string): boolean {
-  if (!needle) return false
-  const isNonSpaced = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f\u1780-\u17ff]/u.test(needle)
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  if (isNonSpaced) {
+  // Fast O(n) native substring pre-check skips regex work completely on >95% of turns.
+  if (!needle || !normText.includes(needle)) return false
+  const m = getVocativeMatchers(needle)
+  if (m.isNonSpaced) {
     // Non-spaced scripts (Thai, CJK, Khmer, Lao, Burmese): allow direct substring match (handles honorific prefixes like Thai คุณสมชาย)
-    return normText.includes(needle)
+    return true
   }
   // If needle is an ambiguous English verb/noun ("mark", "will", "hope"), require explicit vocative punctuation
   // (leading "Mark, ..." or trailing ", Mark?" / ", Mark!") so "mark the date" NEVER triggers.
-  const leadingVocative = new RegExp(`^\\s*${escaped}\\s*[,:!]`, 'u').test(normText)
-  const trailingVocative = new RegExp(`[,\\s]${escaped}\\s*[?!。！？؟।۔]*$`, 'u').test(normText)
-  const commaBoundedVocative = new RegExp(`,\\s*${escaped}\\s*[,?!.]`, 'u').test(normText)
+  const leadingVocative = m.leading.test(normText)
+  const trailingVocative = m.trailing.test(normText)
+  const commaBoundedVocative = m.commaBounded.test(normText)
   if (AMBIGUOUS_COMMON_WORD_NAMES.has(needle)) {
     // Also reject lowercase sentence-start verb ("mark the date")
-    return leadingVocative || commaBoundedVocative || new RegExp(`,\\s*${escaped}\\s*[?!.]*$`, 'u').test(normText)
+    return leadingVocative || commaBoundedVocative || m.ambiguousTrailing.test(normText)
   }
   if (leadingVocative || trailingVocative || commaBoundedVocative) return true
   // Sentence-initial vocative (optionally preceded by a single greeting word like Swahili "Asante Amina ...?")
   // when the turn asks a direct question. Never fires on mid-sentence mentions like "Should we ask Sarah ...?".
-  if (/[?？؟]\s*$/u.test(rawText)) {
-    return new RegExp(`(?:^|[.!?。！？؟।۔]\\s*)(?:[\\p{L}'’-]+\\s+)?${escaped}(?:$|[^\\p{L}\\p{N}])`, 'u').test(normText)
+  if (TRAILING_QUESTION_RE.test(rawText)) {
+    return m.questionInitial.test(normText)
   }
   return false
 }

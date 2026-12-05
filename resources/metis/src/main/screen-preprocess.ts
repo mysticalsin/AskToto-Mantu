@@ -258,6 +258,12 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   let heldSpeakerScores: readonly { name: string; score: number }[] = []
   const platform = deps.platform ?? process.platform
   const reader = createConstantReader({ now })
+  // Compute hardware OCR budget once per process instead of allocating os.cpus() on every screen tick.
+  const hwBudget = adaptiveDeviceBudget(cpus().length, marketedRamGB(totalmem()))
+  const adaptiveOcrOverrides =
+    hwBudget.tier === 'ultra-low-end' || hwBudget.tier === 'low-end'
+      ? { cpuPausePercent: hwBudget.ocrCpuPausePercent, idleIntervalMs: hwBudget.ocrIdleIntervalMs }
+      : null
 
   const ocrAvailable = (): boolean => !!(deps.readScreen || deps.extractScreenText)
   const captureAllowed = (): boolean => !deps.screenCaptureGranted || deps.screenCaptureGranted()
@@ -412,15 +418,11 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     } catch {
       gates = OPEN_GATES
     }
-    const hwBudget = adaptiveDeviceBudget(cpus().length, marketedRamGB(totalmem()))
-    const lowTier = hwBudget.tier === 'ultra-low-end' || hwBudget.tier === 'low-end'
     const decision = nextReadCadence({
       ...gates,
       cpuPercent: cpu,
       screenChanging: lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS,
-      ...(lowTier
-        ? { cpuPausePercent: hwBudget.ocrCpuPausePercent, idleIntervalMs: hwBudget.ocrIdleIntervalMs }
-        : {})
+      ...(adaptiveOcrOverrides ?? {})
     })
     if (decision.paused) {
       held = true
@@ -603,8 +605,6 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       gates = OPEN_GATES
     }
     const granted = deps.screenCaptureGranted
-    const hwBudget = adaptiveDeviceBudget(cpus().length, marketedRamGB(totalmem()))
-    const lowTier = hwBudget.tier === 'ultra-low-end' || hwBudget.tier === 'low-end'
     const interval = readIntervalMs({
       locked: gates.locked,
       asleep: gates.displayAsleep,
@@ -617,9 +617,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       listenHeadroomLow: gates.listenHeadroomLow,
       cpuPercent: lastCpu,
       screenChanging: changing,
-      ...(lowTier
-        ? { cpuPausePercent: hwBudget.ocrCpuPausePercent, idleIntervalMs: hwBudget.ocrIdleIntervalMs }
-        : {})
+      ...(adaptiveOcrOverrides ?? {})
     })
     // The hash stays on the idle wait. The score tick does not, or a held ring never reaches three samples.
     if (interval === HASH_INTERVAL_MS && heldTeamsLive()) return CHANGING_INTERVAL_MS
