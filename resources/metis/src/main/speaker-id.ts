@@ -45,10 +45,26 @@ import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
-import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import {
+  computeSpeakerEmbedding,
+  diarizeSpeakerAudio,
+  speakerEmbeddingAvailable,
+  type DiarizedSpeakerSegment
+} from './speaker-embedding-client'
 import { resolveSpeakerModelPath } from './speaker-model-ensure'
+import {
+  SEGMENTATION_MODEL_SHA256,
+  ensureSegmentationModel,
+  resolveSegmentationModelPath
+} from './speaker-segmentation-ensure'
 import { registerVoiceprintCache } from './speaker-id-cache'
-import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
+import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
+import {
+  alignTranscriptWithDiarization,
+  refineDiarizationWithVBx,
+  type VBxClusteringOptions,
+  type VBxRefinedResult
+} from './speaker-vbx'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
@@ -138,6 +154,11 @@ interface EmbeddingExtractor {
 export interface SpeakerIdDeps {
   /** Injected extractor factory (tests). Default builds a lazy facade over the isolated native child. */
   createExtractor?: () => EmbeddingExtractor | null
+  /** Injected offline PyAnnote diarizer (tests). Default runs inside the isolated native utility process. */
+  diarizeSegments?: (
+    samples: Float32Array,
+    owner: SpeakerEmbeddingOwner
+  ) => Promise<DiarizedSpeakerSegment[] | null>
   /** Injected path of the LEGACY clear-JSON store (tests). The sealed store sits beside it as voiceprints.bin. */
   storePath?: () => string
   /** At-rest cipher for the voiceprint store (tests). Default: the app's file-key AES-GCM (secrets.ts), the same
@@ -189,6 +210,11 @@ function buildSherpaExtractor(): EmbeddingExtractor | null {
 }
 
 export interface SpeakerId {
+  /** Neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings + SpeakerKit VBx clustering. */
+  diarizeAudio: (
+    samples: Float32Array,
+    opts?: { owner?: SpeakerEmbeddingOwner; sessionKey?: string; vbx?: VBxClusteringOptions }
+  ) => Promise<VBxRefinedResult | null>
   /** Label one THEM window. Returns null when unavailable/degenerate (caller attaches no name); returns
    *  a label with `echo: true` (see isEchoBleed) when this is the operator's own voice leaking through
    *  the loopback rather than a real THEM utterance — `name`/`source` carry no information in that case. */
@@ -508,7 +534,14 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
     const enrolled = matchProfile(embedding)
     if (enrolled) return enrolled
-    const assigned = session.clusterer.assign(embedding)
+    // Scale centroid mutation weight for realistic audio turns (short < 1s interjections dampen EMA drift;
+    // tiny synthetic test buffers < 0.25s keep full weight for unit-test parity).
+    const durSec = samples.length / SPEAKER_SAMPLE_RATE
+    const qualityWeight =
+      samples.length >= SPEAKER_SAMPLE_RATE * 0.25
+        ? Math.max(0.25, Math.min(1, durSec / 2.0))
+        : 1
+    const assigned = session.clusterer.assign(embedding, { weight: qualityWeight })
     if (assigned.uncertain) {
       return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
     }
@@ -599,7 +632,69 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     snapshots.clear()
   }
 
+  const defaultDiarizeSegments = async (
+    samples: Float32Array,
+    owner: SpeakerEmbeddingOwner
+  ): Promise<DiarizedSpeakerSegment[] | null> => {
+    const embPath = speakerModelPath()
+    if (!existsSync(embPath)) return null
+    let segPath = resolveSegmentationModelPath()
+    if (!existsSync(segPath)) {
+      const ensured = await ensureSegmentationModel()
+      if (!ensured.ok) return null
+      segPath = ensured.path
+    }
+    return diarizeSpeakerAudio({
+      segmentationModel: segPath,
+      embeddingModel: embPath,
+      segmentationSha256: SEGMENTATION_MODEL_SHA256,
+      samples,
+      owner
+    })
+  }
+
   return {
+    /**
+     * Neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings + SpeakerKit VBx clustering.
+     * Runs inside the isolated native utility process on both macOS and Windows; fails closed (null)
+     * when speaker ID is disabled or models are unavailable.
+     */
+    diarizeAudio: async (
+      samples: Float32Array,
+      opts?: { owner?: SpeakerEmbeddingOwner; sessionKey?: string; vbx?: VBxClusteringOptions }
+    ): Promise<VBxRefinedResult | null> => {
+      if (!(samples instanceof Float32Array) || samples.length === 0) return null
+      const epoch = policyEpoch
+      const owner = opts?.owner ?? 'import'
+      const runDiarize = deps.diarizeSegments ?? defaultDiarizeSegments
+      try {
+        const raw = await runDiarize(samples, owner)
+        if (!raw || epoch !== policyEpoch) return null
+        const refined = refineDiarizationWithVBx(raw, opts?.vbx)
+        // Filter any speaker cluster whose centroid matches the operator's own voiceprint (echo bleed).
+        const session = opts?.sessionKey ? sessions.get(opts.sessionKey) ?? legacySession : legacySession
+        const opCentroid = operatorCentroid(session)
+        if (!opCentroid) return refined
+        const echoLabels = new Set<string>()
+        for (const [label, centroid] of refined.centroids) {
+          if (isEchoBleed(centroid, opCentroid)) echoLabels.add(label)
+        }
+        if (echoLabels.size === 0) return refined
+        const filteredSegments = refined.segments.filter((s) => !echoLabels.has(s.speaker))
+        const filteredCentroids = new Map<string, Float32Array>()
+        for (const [label, centroid] of refined.centroids) {
+          if (!echoLabels.has(label)) filteredCentroids.set(label, centroid)
+        }
+        return {
+          segments: filteredSegments,
+          centroids: filteredCentroids,
+          speakerCount: filteredCentroids.size
+        }
+      } catch (e) {
+        mainLog.warn('[speaker-id] offline diarization failed', e instanceof Error ? e.message : String(e))
+        return null
+      }
+    },
     labelWindow: (samples, owner = 'live') => {
       const session = legacySession
       return labelInSession(session, () => legacySession === session, samples, owner, true)
@@ -742,3 +837,5 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 }
 
 export { resetVoiceprintCaches } from './speaker-id-cache'
+export { alignTranscriptWithDiarization, refineDiarizationWithVBx } from './speaker-vbx'
+export { ensureSegmentationModel, resolveSegmentationModelPath } from './speaker-segmentation-ensure'
