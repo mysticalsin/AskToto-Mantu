@@ -5,6 +5,8 @@ import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import { StaleImportJobWriteError } from './import-job-retention-coordinator'
 import { isErasureFenced } from './memory-partition/erasure-fence'
+import { alignTranscriptWithDiarization } from './speaker-vbx'
+import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import type { ImportJob, ImportJobManagerDeps, ImportSpeakerAttempt } from './import-job-types'
 
 const SAMPLE_RATE = 16_000
@@ -206,17 +208,55 @@ export async function consumeVadPcm(
     await host.fail(job, 'No speech was recognized in this recording.')
     return false
   }
-  if (attempt?.speakerOwned && !attempt.finalized && host.deps.finalizeSpeakers) {
+  if (attempt?.speakerOwned && !attempt.finalized) {
+    let diarizedByPyAnnote = false
+    if (host.deps.diarizeFullAudio) {
+      try {
+        const segments = await host.deps.diarizeFullAudio(pcm, attempt.identity)
+        if (segments && segments.length > 0 && !terminal(job.state) && host.attemptAccepts(attempt)) {
+          attempt.finalized = true
+          diarizedByPyAnnote = true
+          const aligned = alignTranscriptWithDiarization(
+            job.lines.map((line, idx) => {
+              const startSec = Math.max(0, (line.t - job.sourceMtimeMs) / 1000)
+              const nextLine = job.lines[idx + 1]
+              const nextStartSec = nextLine ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000) : startSec + 6.0
+              const endSec = Math.min(pcm.length / SAMPLE_RATE, Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + 6.0)))
+              return { startSec, endSec, text: line.text, speaker: line.name }
+            }),
+            segments
+          )
+          for (let idx = 0; idx < Math.min(job.lines.length, aligned.length); idx++) {
+            job.lines[idx].name = aligned[idx].speaker
+          }
+        }
+      } catch {
+        /* Fall back cleanly to online finalizeSpeakers mergePass below. */
+      }
+    }
+    if (!diarizedByPyAnnote && host.deps.finalizeSpeakers) {
+      try {
+        attempt.finalized = true
+        const mapping = host.deps.finalizeSpeakers(attempt.identity)
+        if (mapping) {
+          for (const line of job.lines) {
+            if (line.name && mapping.has(line.name)) line.name = mapping.get(line.name)
+          }
+        }
+      } catch {
+        /* A fragmented label is preferable to failing the import. */
+      }
+    }
+    // Multi-signal name fusion (self-intros + direct-address handoffs) turns "Speaker N" into real names.
     try {
-      attempt.finalized = true
-      const mapping = host.deps.finalizeSpeakers(attempt.identity)
-      if (mapping) {
+      const resolved = resolveClusterDisplayNames({ turns: job.lines })
+      if (resolved.mapping.size > 0) {
         for (const line of job.lines) {
-          if (line.name && mapping.has(line.name)) line.name = mapping.get(line.name)
+          if (line.name && resolved.mapping.has(line.name)) line.name = resolved.mapping.get(line.name)
         }
       }
     } catch {
-      /* A fragmented label is preferable to failing the import. */
+      /* Keep cluster labels if local name resolution fails. */
     }
   }
   return true
