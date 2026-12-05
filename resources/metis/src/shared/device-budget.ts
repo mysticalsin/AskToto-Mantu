@@ -161,7 +161,7 @@ export function computeLowResourceProfile(
       diarizationMaxSubWindows: 64,
       useLightweightVadDiarization: false,
       releaseHelperAfterPostStopDiarize: true,
-      speakerHelperIdleMs: 60_000,
+      speakerHelperIdleMs: 90_000,
       liveSpoolMaxMinutes: 15,
       liveSpoolMaxSessions: 1,
       v8MaxOldSpaceMb: null,
