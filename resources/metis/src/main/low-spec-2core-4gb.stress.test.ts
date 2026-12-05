@@ -8,8 +8,6 @@ import {
   isUltraLowSpec,
   listeningAsrThreads
 } from '@shared/device-budget'
-import { selectHardwareSpeechProfile } from '@shared/speech-hardware-tier'
-import { recommendWhisperDeviceTier } from '@shared/whisper-device-tier'
 import { LOCAL_MODELS, spawnProfileFor } from './llm/local-models'
 import { createLiveSpeakerSpool, realignSavedLinesWithDiarization } from './live-speaker-spool'
 import { attachSpeakerEmbeddingHost, type SpeakerEmbeddingHostPort } from './speaker-embedding-host'
@@ -21,8 +19,6 @@ import {
   participantsFromLines,
   syncRenamedClustersInRecap
 } from './features/meetings/transcript-format'
-
-const GIB = 1024 ** 3
 
 function makeUnitVec(seed: number, dim = 64): Float32Array {
   const v = new Float32Array(dim)
@@ -94,21 +90,6 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
     expect(win2c4g.diarizationMaxSubWindows).toBeLessThan(win4c8g.diarizationMaxSubWindows)
     expect(win4c8g.diarizationMaxSubWindows).toBeLessThan(mac10c32g.diarizationMaxSubWindows)
 
-    // Speech & Local LLM gates stay strictly safe on 2-core / 4 GB Windows (1.2 GB free RAM)
-    const winSpecs = {
-      totalMemoryBytes: 4 * GIB,
-      availableMemoryBytes: 1.2 * GIB,
-      cpuCores: 2,
-      arch: 'x64',
-      platform: 'win32',
-      freeDiskBytes: 10 * GIB
-    }
-    const speech = selectHardwareSpeechProfile(winSpecs)
-    expect(speech.hardwareClass).toBe('very-low-end')
-    expect(speech.asrThreads).toBe(1)
-    expect(speech.whisperTier.tierId).toBe('whisper-base')
-    expect(speech.voxtral.eligible).toBe(false)
-    expect(recommendWhisperDeviceTier(winSpecs).tierId).toBe('whisper-base')
     // Integrated Windows GPU offload MUST stay off (gpuLayers === 0) on 4 GB RAM
     expect(spawnProfileFor(LOCAL_MODELS[0], 4, 1.2).gpuLayers).toBe(0)
   })

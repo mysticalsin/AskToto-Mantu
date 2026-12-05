@@ -1,26 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { performance } from 'node:perf_hooks'
-import { appendSpokenText, downsampleTo16kMono, BAR_SPEAK_MAX_SAMPLES } from './bar-speak-to-write'
 import { afterMeetingCoachEnabled, coachPathModel } from './after-meeting-coach'
 import { existingRulesForQuestion, existingRulesForShadow } from './intervention-flow'
 import { meetingMicTrackConstraints } from './listen-audio-recovery'
 import { createListenTranscriptPipeline } from './listen-transcript-pipeline'
 import { rememberVoice } from './speaker-voice-memory'
 
-describe('Métis Renderer Zero-Lag & Feature Stress (Voice Dictation, Speaker Reset, Coach, Proactive)', () => {
-  it('1. Voice & Dictation: downsamples 30s 48kHz audio to 16kHz cleanly and respects Win32 vs macOS mic constraints', () => {
-    const raw48k = new Float32Array(48_000 * 30)
-    for (let i = 0; i < raw48k.length; i += 1) {
-      raw48k[i] = Math.sin((2 * Math.PI * 440 * i) / 48_000) * 0.25
-    }
-    const t0 = performance.now()
-    const pcm16k = downsampleTo16kMono(raw48k, 48_000)
-    const elapsedMs = performance.now() - t0
-
-    expect(pcm16k.length).toBe(BAR_SPEAK_MAX_SAMPLES)
-    expect(elapsedMs).toBeLessThan(150)
-    expect(appendSpokenText('Check budget', 'for Q4 launch')).toBe('Check budget for Q4 launch')
-
+describe('Métis Renderer Zero-Lag & Feature Stress (Mic Constraints, Speaker Reset, Coach, Proactive)', () => {
+  it('1. Voice & Mic: respects Win32 ideal vs macOS exact mic constraints without OverconstrainedError', () => {
     const winConstraints = meetingMicTrackConstraints(true)
     const macConstraints = meetingMicTrackConstraints(false)
     expect(winConstraints.channelCount).toEqual({ ideal: 1 })

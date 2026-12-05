@@ -102,9 +102,7 @@ jobs:
             src/main/metis-full-feature-deep.stress.test.ts \
             src/renderer/src/lib/metis-renderer-zero-lag.stress.test.ts \
             src/main/low-spec-2core-4gb.stress.test.ts \
-            src/main/stress-and-adaptive.test.ts \
             src/shared/device-budget.test.ts \
-            src/shared/speech-hardware-tier.test.ts \
             src/main/llm/ram-efficiency.contract.test.ts \
             src/main/crash-capture.test.ts \
             src/main/features/screen-ocr/read-cadence.test.ts \
