@@ -10,6 +10,7 @@
  */
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { cosineSimilarity } from './speaker-cluster'
+import { UNICODE_SENTENCE_END_RE, UNICODE_SENTENCE_SPLIT_RE } from '@shared/multilingual-speaker-patterns'
 
 export interface VBxSegmentInput {
   startSec: number
@@ -359,11 +360,11 @@ export function nmeSpectralCluster(
   offVals.sort((a, b) => a - b)
   const p10 = offVals[Math.floor(offVals.length * 0.1)] ?? 1
   const median = offVals[Math.floor(offVals.length * 0.5)] ?? 1
-  if (p10 >= 0.45 && median >= 0.60) {
+  if (p10 >= 0.65 && median >= 0.75) {
     return { labels: new Array<number>(n).fill(0), speakerCount: 1, optimalP: 0 }
   }
 
-  const pMin = Math.max(2, Math.floor(m * 0.06))
+  const pMin = Math.min(m - 1, m >= 12 ? Math.max(3, Math.floor(m * 0.1)) : Math.max(2, Math.floor(m * 0.06)))
   const pMax = Math.max(pMin, Math.min(18, Math.ceil(m * 0.35), m - 1))
   const kMax = Math.min(maxSpeakers, Math.max(2, Math.floor(m / 2)))
 
@@ -472,6 +473,40 @@ export function nmeSpectralCluster(
         for (let d = 0; d < bestK; d++) sum[d] += U[i][d]
       }
       if (cnt > 0) centers[c] = l2Normalize(sum)
+    }
+  }
+
+  // Absorb singleton micro-frame noise clusters (cnt === 1 when m >= 8 and bestK > 2) into their
+  // nearest real speaker cluster in original embedding space so a 0.4s trailing noise segment
+  // cannot invent a phantom speaker.
+  if (bestK > 2 && m >= 8) {
+    const dim = workVecs[0].length
+    const counts = new Int32Array(bestK)
+    for (let i = 0; i < m; i++) counts[workLabels[i]]++
+    const multiClusters: Array<{ id: number; vec: Float32Array }> = []
+    for (let c = 0; c < bestK; c++) {
+      if (counts[c] < 2) continue
+      const sum = new Float32Array(dim)
+      for (let i = 0; i < m; i++) {
+        if (workLabels[i] !== c) continue
+        for (let d = 0; d < dim; d++) sum[d] += workVecs[i][d]
+      }
+      multiClusters.push({ id: c, vec: l2Normalize(sum) })
+    }
+    if (multiClusters.length >= 2) {
+      for (let i = 0; i < m; i++) {
+        if (counts[workLabels[i]] >= 2) continue
+        let nearestId = multiClusters[0].id
+        let nearestSim = -Infinity
+        for (const mc of multiClusters) {
+          const sim = cosineSimilarity(workVecs[i], mc.vec)
+          if (sim > nearestSim) {
+            nearestSim = sim
+            nearestId = mc.id
+          }
+        }
+        workLabels[i] = nearestId
+      }
     }
   }
 
@@ -847,10 +882,16 @@ export function refineDiarizationWithVBx(
     loopProb: options.loopProb
   })
 
-  // Keep surviving clusters above responsibility mass floor
+  // Keep surviving clusters above responsibility mass floor, or quiet real speakers that own at
+  // least one pure segment cleanly (max responsibility >= 0.55).
   const survivingCols: number[] = []
   for (let k = 0; k < priors.length; k++) {
-    if (priors[k] > respThreshold) survivingCols.push(k)
+    let maxResp = 0
+    for (let t = 0; t < responsibilities.length; t++) {
+      const r = responsibilities[t]?.[k] ?? 0
+      if (r > maxResp) maxResp = r
+    }
+    if (priors[k] > respThreshold || maxResp >= 0.55) survivingCols.push(k)
   }
   const activeCols = survivingCols.length > 0 ? survivingCols : priors.map((_, k) => k)
 
@@ -876,9 +917,9 @@ export function refineDiarizationWithVBx(
   }
 
   // Post-VBx consolidation: merge duplicate phantom centroids while never merging two distinct
-  // same-gender voices (~0.54-0.58) when NME-SC already calibrated global speaker count K*.
+  // same-gender voices (~0.54-0.65) when NME-SC already calibrated global speaker count K*.
   const effectivePostMerge =
-    options.postMergeCosine !== undefined ? options.postMergeCosine : useNmeSc ? 0.66 : postMergeCosine
+    options.postMergeCosine !== undefined ? options.postMergeCosine : useNmeSc ? 0.72 : postMergeCosine
   for (;;) {
     let bi = -1
     let bj = -1
@@ -917,11 +958,14 @@ export function refineDiarizationWithVBx(
     }
     assignedClusterIdx[idx] = best
   }
+  const unembeddedClusterId = new Map<string, number>()
+  let nextSyntheticCluster = centroidList.length
   for (let i = 0; i < sorted.length; i++) {
     if (assignedClusterIdx[i] >= 0) continue
-    // Fill segments without embeddings from nearest temporal embedded segment
+    // Fill segments without embeddings from nearest temporal embedded segment within 2.5s;
+    // beyond that cap preserve the diarizer's own label rather than stealing a distant talker.
     const mid = (sorted[i].startSec + sorted[i].endSec) * 0.5
-    let nearestC = 0
+    let nearestC = -1
     let bestGap = Infinity
     for (const idx of embeddedIndices) {
       const oMid = (sorted[idx].startSec + sorted[idx].endSec) * 0.5
@@ -931,7 +975,17 @@ export function refineDiarizationWithVBx(
         nearestC = assignedClusterIdx[idx]
       }
     }
-    assignedClusterIdx[i] = nearestC
+    if (nearestC >= 0 && bestGap <= 2.5) {
+      assignedClusterIdx[i] = nearestC
+    } else {
+      const rawKey = sorted[i].speaker
+      let synth = unembeddedClusterId.get(rawKey)
+      if (synth === undefined) {
+        synth = nextSyntheticCluster++
+        unembeddedClusterId.set(rawKey, synth)
+      }
+      assignedClusterIdx[i] = synth
+    }
   }
 
   // Dense first-appearance labeling
@@ -943,7 +997,7 @@ export function refineDiarizationWithVBx(
     if (!label) {
       label = `Speaker ${clusterToLabel.size + 1}`
       clusterToLabel.set(c, label)
-      finalCentroids.set(label, centroidList[c].vec)
+      if (centroidList[c]) finalCentroids.set(label, centroidList[c].vec)
     }
     return { startSec: s.startSec, endSec: s.endSec, speaker: label, overlap: s.overlap }
   })
@@ -973,9 +1027,20 @@ function relabelAndMergeSegments(segments: readonly DiarizationSegment[], mergeG
   if (segments.length === 0) return []
   const sorted = [...segments].sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
   const merged: DiarizationSegment[] = []
-  for (const seg of sorted) {
+  for (let idx = 0; idx < sorted.length; idx++) {
+    const seg = sorted[idx]
     const prev = merged[merged.length - 1]
-    if (prev && prev.speaker === seg.speaker && seg.startSec - prev.endSec <= mergeGapSec) {
+    let bridgedByOther = false
+    if (prev && prev.speaker === seg.speaker && seg.startSec - prev.endSec <= mergeGapSec && seg.startSec > prev.endSec) {
+      for (let j = 0; j < sorted.length; j++) {
+        if (sorted[j].speaker === seg.speaker) continue
+        if (sorted[j].startSec < seg.startSec && sorted[j].endSec > prev.endSec) {
+          bridgedByOther = true
+          break
+        }
+      }
+    }
+    if (prev && prev.speaker === seg.speaker && seg.startSec - prev.endSec <= mergeGapSec && !bridgedByOther) {
       prev.endSec = Math.max(prev.endSec, seg.endSec)
       prev.overlap = prev.overlap || seg.overlap
     } else {
@@ -1066,7 +1131,7 @@ export function alignTranscriptWithDiarization(
       const sentenceSpans: Array<{ startIdx: number; endIdx: number }> = []
       let sentStart = 0
       for (let wIdx = 0; wIdx < wordLabels.length; wIdx++) {
-        if (/[.!?]["')\]]*$/.test(wordLabels[wIdx].word.text.trim()) || wIdx === wordLabels.length - 1) {
+        if (UNICODE_SENTENCE_END_RE.test(wordLabels[wIdx].word.text.trim()) || wIdx === wordLabels.length - 1) {
           sentenceSpans.push({ startIdx: sentStart, endIdx: wIdx })
           sentStart = wIdx + 1
         }
@@ -1155,7 +1220,7 @@ export function alignTranscriptWithDiarization(
     if (opts.splitSentences === true && segments.length > 0 && turn.endSec > turn.startSec + 0.8) {
       const rawSentences = turn.text
         .trim()
-        .split(/(?<=[.!?]["')\]]*)\s+/)
+        .split(UNICODE_SENTENCE_SPLIT_RE)
         .map((s) => s.trim())
         .filter((s) => s.length > 0)
       if (rawSentences.length >= 2) {
