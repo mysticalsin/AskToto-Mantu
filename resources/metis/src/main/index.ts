@@ -222,6 +222,7 @@ import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
 import { createSpeakerId, ensureSegmentationModel, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
+import { createLiveSpeakerSpool, realignSavedLinesWithDiarization, type SpooledChunkMeta } from './live-speaker-spool'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -334,10 +335,14 @@ let liveSpeakerStartedAtHighWater = 0
 const liveSpeakerReceipts = new Map<number, LiveSpeakerReceipt>()
 const importSpeakerOwners = new Map<string, ImportSpeakerOwner>()
 
+const liveThemSpool = createLiveSpeakerSpool()
+let liveSegmentationWarmed = false
+
 function warnSpeakerFailure(message: string, error: unknown): void {
   mainLog.warn(`[speaker-id] ${message}`, error instanceof Error ? error.message : String(error))
 }
 function disposeSpeakerKey(key: string): void {
+  if (typeof liveThemSpool !== 'undefined') liveThemSpool.clear(key)
   try {
     speakerIdInstance?.disposeSession(key)
   } catch (error) {
@@ -371,16 +376,77 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   }
 
   const savedFile = receipt.savedFile
+  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
   // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
-  void applyLocalSpeakerNameResolution(savedFile).catch((error) => {
-    warnSpeakerFailure('local speaker name resolution failed', error)
-  })
+  void applyLocalSpeakerNameResolution(savedFile)
+    .then(() => {
+      if (spooledRemote && speakerIdProcessingEnabled()) {
+        return refineLiveSavedSpeakersWithPyAnnote(savedFile, spooledRemote)
+      }
+      return 0
+    })
+    .catch((error) => {
+      warnSpeakerFailure('local speaker name/diarization refinement failed', error)
+    })
   void backfillSpeakerNames(savedFile, snapshot ?? undefined)
     .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
     .catch((error) => {
       warnSpeakerFailure('post-save speaker backfill failed', error)
     })
+}
+
+/**
+ * Post-stop background neural re-diarization for live meetings (0 ms live recording latency):
+ * Runs PyAnnote 3.0 + sliding-window overlap-masked CAM++ + NME-SC + VBx HMM over the in-RAM
+ * spooled remote PCM, realigns 'them' turns onto clean speaker clusters, and re-runs 5-signal
+ * real-name fusion (preserving live screen OCR bindings, calendar attendees, and user corrections).
+ */
+async function refineLiveSavedSpeakersWithPyAnnote(
+  file: string,
+  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
+): Promise<number> {
+  if (!speakerIdProcessingEnabled()) return 0
+  const settings = getSettings()
+  const safeName = safeMeetingBasename(file)
+  if (!safeName) return 0
+  const diarized = await getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
+  if (!diarized || diarized.segments.length === 0 || !speakerIdProcessingEnabled()) return 0
+  const read = await recallRead(safeName)
+  if (!read.ok || !read.lines || read.lines.length === 0) return 0
+
+  const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments)
+  const operatorName = requireAuth() ? authStatus().name : null
+  const resolved = resolveClusterDisplayNames({
+    turns: realigned.lines,
+    operatorName,
+    knownBindings: realigned.preservedBindings
+  })
+
+  let changed = realigned.updatedCount
+  const finalLines = realigned.lines.map((line) => {
+    if (line.nameState === 'corrected-by-user') return line
+    if (line.name && resolved.mapping.has(line.name)) {
+      changed++
+      return { ...line, name: resolved.mapping.get(line.name) }
+    }
+    return line
+  })
+  if (changed === 0) return 0
+
+  const result = await updateMeetingTranscript(settings, safeName, finalLines)
+  if (result.ok) {
+    auditLog('transcript.speakers_backfilled', {
+      named: changed,
+      source: 'live-vbx-diarize',
+      speakers: diarized.speakerCount,
+      clusters: resolved.mapping.size
+    })
+    void enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true }).catch(
+      () => undefined
+    )
+  }
+  return result.ok ? changed : 0
 }
 
 async function applyLocalSpeakerNameResolution(file: string): Promise<number> {
@@ -549,6 +615,7 @@ function applySpeakerIdPolicy(enabled: boolean): boolean {
   if (!enabled) {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
+    if (typeof liveThemSpool !== 'undefined') liveThemSpool.clear()
     speakerIdInstance?.discardSession()
   }
   return enabled
@@ -586,6 +653,15 @@ async function labelThemAudio(
   owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
+  if (owner === 'live') {
+    if (typeof liveThemSpool !== 'undefined') liveThemSpool.append(key, samples)
+    if (typeof liveSegmentationWarmed !== 'undefined' && !liveSegmentationWarmed) {
+      liveSegmentationWarmed = true
+      if (typeof ensureSegmentationModel === 'function') {
+        void ensureSegmentationModel().catch(() => undefined)
+      }
+    }
+  }
   try {
     const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
     return speakerIdProcessingEnabled() ? label : null
