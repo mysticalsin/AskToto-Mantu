@@ -1,0 +1,741 @@
+/**
+ * speaker-vbx.ts — SpeakerKit-inspired Variational Bayes HMM (VBx) speaker clustering,
+ * session channel centering/whitening, overlap-masked centroid training, and word/turn-level
+ * diarization alignment.
+ *
+ * Adapted from the MIT-licensed SpeakerKit PyAnnote clustering architecture
+ * (argmaxinc/WhisperKit `Sources/SpeakerKit/Pyannote/VBxClustering.swift` & `ClusteringAlgorithms.swift`)
+ * and Landini et al. (2022) VBx, generalized to work on 512-dim CAM++ (3D-Speaker ONNX) or any
+ * L2-normalizable speaker embedding with zero native dependencies across macOS and Windows.
+ */
+import type { DiarizationSegment } from './speaker-diarization-offline'
+import { cosineSimilarity } from './speaker-cluster'
+
+export interface VBxSegmentInput {
+  startSec: number
+  endSec: number
+  speaker: string
+  overlap: boolean
+  /** Fraction of pure non-overlapping speech in [0, 1]. */
+  nonOverlappedRatio?: number
+  embedding: Float32Array | null
+}
+
+export interface VBxClusteringOptions {
+  /** Cosine-distance AHC cutoff in [0, 2]. Default 0.50 (cosine similarity >= 0.50). */
+  ahcDistanceThreshold?: number
+  /** VBx acoustic scaling factor Fa (higher = sharper likelihoods, favors more speakers). Default 0.07. */
+  speakerRelevanceFactorA?: number
+  /** VBx speaker-prior regularization Fb (higher = collapses redundant phantom clusters). Default 0.85. */
+  speakerRelevanceFactorB?: number
+  /** Softmax temperature for initializing VBx responsibilities from AHC clusters. Default 7.0. */
+  initialSmoothingFactor?: number
+  /** Maximum VBx EM iterations. Default 20. */
+  maxIterations?: number
+  /** Minimum speaker prior mass to survive pruning. Default 0.015. */
+  speakerResponsibilityThreshold?: number
+  /** Minimum pure non-overlapping frame ratio to participate in VBx/centroid training. Default 0.45. */
+  minActiveRatio?: number
+  /** Minimum pure non-overlapping speech duration (seconds) to train/birth a speaker cluster. Default 1.0. */
+  minTrainableSec?: number
+  /** Post-VBx centroid merge floor (cosine similarity on raw L2 embeddings). Default 0.56. */
+  postMergeCosine?: number
+  /** Merge adjacent same-speaker segments separated by <= this gap (seconds). Default 0.35. */
+  mergeGapSec?: number
+  /** Session channel centering blend in [0, 0.85]. Auto-ramps with sample count when omitted. */
+  centerStrength?: number
+}
+
+export interface VBxRefinedResult {
+  segments: DiarizationSegment[]
+  /** Dense speaker label -> L2-normalized centroid (from trainable non-overlapped segments). */
+  centroids: Map<string, Float32Array>
+  /** Number of distinct surviving speakers. */
+  speakerCount: number
+}
+
+export interface TranscriptWordSpan {
+  text: string
+  startSec: number
+  endSec: number
+}
+
+export interface TranscriptTurnInput {
+  startSec: number
+  endSec: number
+  text: string
+  speaker?: string
+  words?: readonly TranscriptWordSpan[]
+}
+
+export interface AlignedTranscriptTurn {
+  startSec: number
+  endSec: number
+  text: string
+  speaker: string
+  overlap: boolean
+}
+
+function l2Normalize(v: Float32Array): Float32Array {
+  let sq = 0
+  for (let i = 0; i < v.length; i++) sq += v[i] * v[i]
+  const norm = Math.sqrt(sq)
+  if (!Number.isFinite(norm) || norm <= 1e-12) return new Float32Array(v.length)
+  const out = new Float32Array(v.length)
+  for (let i = 0; i < v.length; i++) out[i] = v[i] / norm
+  return out
+}
+
+function logSumExp(values: readonly number[]): number {
+  let max = -Infinity
+  for (const v of values) if (v > max) max = v
+  if (!Number.isFinite(max)) return -Infinity
+  let sum = 0
+  for (const v of values) sum += Math.exp(v - max)
+  return max + Math.log(sum)
+}
+
+/**
+ * Session-level channel centering + mild diagonal whitening.
+ * Removes common VoIP/Teams codec spectral offset across a multi-turn call while keeping small
+ * sessions safe via automatic shrinkage (0 when <= 3 samples, ramping smoothly up to 0.60).
+ */
+export function centerAndWhitenEmbeddings(
+  embeddings: readonly Float32Array[],
+  explicitCenterStrength?: number
+): Float32Array[] {
+  if (embeddings.length === 0) return []
+  const dim = embeddings[0].length
+  const normed = embeddings.map(l2Normalize)
+  if (normed.length < 3) return normed
+
+  const autoStrength = Math.min(0.6, Math.max(0, (normed.length - 3) / 14) * 0.6)
+  const strength =
+    typeof explicitCenterStrength === 'number' && Number.isFinite(explicitCenterStrength)
+      ? Math.max(0, Math.min(0.85, explicitCenterStrength))
+      : autoStrength
+  if (strength <= 1e-6) return normed
+
+  const mean = new Float64Array(dim)
+  for (const e of normed) {
+    for (let d = 0; d < dim; d++) mean[d] += e[d]
+  }
+  for (let d = 0; d < dim; d++) mean[d] /= normed.length
+
+  // Stabilized diagonal variance scaling (only activates when we have enough turns to estimate variance).
+  const invStd = new Float64Array(dim)
+  if (normed.length >= 8) {
+    const variance = new Float64Array(dim)
+    for (const e of normed) {
+      for (let d = 0; d < dim; d++) {
+        const diff = e[d] - mean[d]
+        variance[d] += diff * diff
+      }
+    }
+    let avgVar = 0
+    for (let d = 0; d < dim; d++) {
+      variance[d] /= normed.length
+      avgVar += variance[d]
+    }
+    avgVar = Math.max(avgVar / dim, 1e-6)
+    for (let d = 0; d < dim; d++) {
+      // Gentle shrinkage toward isotropic (0.75 * avgVar + 0.25 * var[d]) so noisy dimensions never explode.
+      const stab = 0.75 * avgVar + 0.25 * variance[d]
+      invStd[d] = 1 / Math.sqrt(Math.max(stab, 1e-6))
+    }
+  } else {
+    invStd.fill(1)
+  }
+
+  return normed.map((e) => {
+    const centered = new Float32Array(dim)
+    for (let d = 0; d < dim; d++) {
+      centered[d] = (e[d] - strength * mean[d]) * invStd[d]
+    }
+    return l2Normalize(centered)
+  })
+}
+
+/**
+ * Average-linkage Agglomerative Hierarchical Clustering (UPGMA) on L2-normalized embeddings
+ * using cosine distance `1 - cos(a, b)`.
+ */
+export function agglomerativeCluster(embeddings: readonly Float32Array[], distanceThreshold = 0.5): number[] {
+  const n = embeddings.length
+  if (n === 0) return []
+  if (n === 1) return [0]
+
+  const normed = embeddings.map(l2Normalize)
+  // Pairwise cosine distance matrix
+  const dist: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0))
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const d = 1 - cosineSimilarity(normed[i], normed[j])
+      dist[i][j] = d
+      dist[j][i] = d
+    }
+  }
+
+  const active: Array<{ members: number[] }> = Array.from({ length: n }, (_, i) => ({ members: [i] }))
+
+  while (active.length > 1) {
+    let bi = -1
+    let bj = -1
+    let bestDist = Infinity
+    for (let i = 0; i < active.length; i++) {
+      const mi = active[i].members
+      for (let j = i + 1; j < active.length; j++) {
+        const mj = active[j].members
+        let sum = 0
+        for (const a of mi) {
+          for (const b of mj) sum += dist[a][b]
+        }
+        const avg = sum / (mi.length * mj.length)
+        if (avg < bestDist) {
+          bestDist = avg
+          bi = i
+          bj = j
+        }
+      }
+    }
+    if (bi < 0 || bestDist > distanceThreshold) break
+    active[bi].members.push(...active[bj].members)
+    active.splice(bj, 1)
+  }
+
+  // Order clusters deterministically by earliest member index
+  active.sort((a, b) => Math.min(...a.members) - Math.min(...b.members))
+  const labels = new Array<number>(n).fill(0)
+  for (let c = 0; c < active.length; c++) {
+    for (const idx of active[c].members) labels[idx] = c
+  }
+  return labels
+}
+
+/**
+ * Diagonal-covariance Variational Bayes Hidden Markov Model (VBx) clustering.
+ * Direct adaptation of MIT SpeakerKit's `VariationalBayesHiddenMarkovModel.vbx`
+ * generalized for arbitrary embedding dimensions (e.g., 512-dim CAM++).
+ */
+export function runVbxEm(
+  ahcClusters: readonly number[],
+  embeddings: readonly Float32Array[],
+  opts: {
+    speakerRelevanceFactorA?: number
+    speakerRelevanceFactorB?: number
+    maxIterations?: number
+    initialSmoothingFactor?: number
+  } = {}
+): { responsibilities: number[][]; priors: number[] } {
+  const n = embeddings.length
+  if (n === 0 || ahcClusters.length !== n) return { responsibilities: [], priors: [] }
+
+  const dim = embeddings[0].length
+  let numClusters = 0
+  for (const c of ahcClusters) if (c + 1 > numClusters) numClusters = c + 1
+  if (numClusters <= 1) {
+    return {
+      responsibilities: Array.from({ length: n }, () => [1]),
+      priors: [1]
+    }
+  }
+
+  const fa = opts.speakerRelevanceFactorA ?? 0.85
+  const fb = opts.speakerRelevanceFactorB ?? 0.35
+  const maxIterations = opts.maxIterations ?? 20
+  const initSmooth = opts.initialSmoothingFactor ?? 7.0
+  const relevanceScale = fa / fb
+
+  // Dimension-invariant PLDA-equivalent Gaussian scaling: map L2-normalized embeddings onto a
+  // fixed effective degrees-of-freedom sphere (effDim = 24) and concentrate diagonal between-class
+  // covariance (mean = 1.0, sum = effDim) so VBx behaves identically across 64-dim, 256-dim WeSpeaker,
+  // and 512-dim CAM++ embeddings for both short (2-turn) and long (200-turn) meetings.
+  const effDim = 24
+  const scaleToGaussian = Math.sqrt(effDim)
+  const pldaEmb: Float64Array[] = embeddings.map((e) => {
+    const u = l2Normalize(e)
+    const out = new Float64Array(dim)
+    for (let d = 0; d < dim; d++) out[d] = u[d] * scaleToGaussian
+    return out
+  })
+
+  // Estimate diagonal between-class covariance from initial AHC centroids, scaled so
+  // sum(covDiag) === effDim (keeps complexity penalty O(effDim) independent of raw dim).
+  const clusterSums = Array.from({ length: numClusters }, () => new Float64Array(dim))
+  const clusterCounts = new Float64Array(numClusters)
+  const globalMean = new Float64Array(dim)
+  for (let i = 0; i < n; i++) {
+    const c = ahcClusters[i]
+    clusterCounts[c] += 1
+    for (let d = 0; d < dim; d++) {
+      clusterSums[c][d] += pldaEmb[i][d]
+      globalMean[d] += pldaEmb[i][d]
+    }
+  }
+  for (let d = 0; d < dim; d++) globalMean[d] /= n
+
+  const rawCov = new Float64Array(dim)
+  let rawCovSum = 0
+  for (let d = 0; d < dim; d++) {
+    let between = 0
+    for (let k = 0; k < numClusters; k++) {
+      if (clusterCounts[k] <= 0) continue
+      const diff = clusterSums[k][d] / clusterCounts[k] - globalMean[d]
+      between += (clusterCounts[k] / n) * diff * diff
+    }
+    rawCov[d] = 0.25 + between * 2.5
+    rawCovSum += rawCov[d]
+  }
+  const covScale = rawCovSum > 1e-9 ? effDim / rawCovSum : 1
+  const covDiag = new Float64Array(dim)
+  for (let d = 0; d < dim; d++) {
+    covDiag[d] = Math.max(0.02, Math.min(4.0, rawCov[d] * covScale))
+  }
+
+  // Note: because sum(covDiag) = effDim while dim can be 512, we weight the per-dimension precision
+  // term using normalized cov weights so posterior precision spi stays O(1 / (1 + relevanceScale * N_k)).
+  const normFactor = dim / effDim
+  const sqrtCov = new Float64Array(dim)
+  for (let d = 0; d < dim; d++) sqrtCov[d] = Math.sqrt(covDiag[d] * normFactor)
+
+  const scaledEmb: Float64Array[] = pldaEmb.map((e) => {
+    const out = new Float64Array(dim)
+    for (let d = 0; d < dim; d++) out[d] = e[d] * sqrtCov[d]
+    return out
+  })
+
+  const perEmbConst = new Float64Array(n)
+  const dimLogTwoPi = effDim * Math.log(2 * Math.PI)
+  for (let i = 0; i < n; i++) {
+    let sq = 0
+    for (let d = 0; d < dim; d++) sq += pldaEmb[i][d] * pldaEmb[i][d]
+    perEmbConst[i] = -0.5 * (sq + dimLogTwoPi)
+  }
+
+  // Initialize responsibility matrix gamma[i][k] via smoothed softmax of AHC one-hot assignments
+  let gamma: number[][] = Array.from({ length: n }, (_, i) => {
+    const row = new Array<number>(numClusters).fill(0)
+    const c = ahcClusters[i]
+    if (c >= 0 && c < numClusters) row[c] = initSmooth
+    const lse = logSumExp(row)
+    for (let k = 0; k < numClusters; k++) row[k] = Math.exp(row[k] - lse)
+    return row
+  })
+
+  let priors = new Array<number>(numClusters).fill(1 / numClusters)
+  let prevElbo = -Infinity
+
+  for (let iter = 0; iter < maxIterations; iter++) {
+    // Cluster responsibility totals N_k
+    const nk = new Float64Array(numClusters)
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < numClusters; k++) nk[k] += gamma[i][k]
+    }
+
+    // Posterior inverse precision spi[k][d] = 1 / (1 + (Fa/Fb) * N_k * cov_eff[d])
+    const spi: Float64Array[] = Array.from({ length: numClusters }, (_, k) => {
+      const row = new Float64Array(dim)
+      const factor = relevanceScale * nk[k]
+      for (let d = 0; d < dim; d++) row[d] = 1 / (1 + factor * covDiag[d] * normFactor)
+      return row
+    })
+
+    // Posterior speaker model parameters smp[k][d] = (Fa/Fb) * spi[k][d] * sum_i(gamma[i][k] * scaledEmb[i][d])
+    const smp: Float64Array[] = Array.from({ length: numClusters }, (_, k) => {
+      const acc = new Float64Array(dim)
+      for (let i = 0; i < n; i++) {
+        const g = gamma[i][k]
+        if (g <= 1e-9) continue
+        const se = scaledEmb[i]
+        for (let d = 0; d < dim; d++) acc[d] += g * se[d]
+      }
+      const row = new Float64Array(dim)
+      for (let d = 0; d < dim; d++) row[d] = relevanceScale * spi[k][d] * acc[d]
+      return row
+    })
+
+    // Cluster penalty term: uncertainty penalty uses covDiag (sum = effDim), mean energy uses covDiag * normFactor
+    const clusterPenalty = new Float64Array(numClusters)
+    for (let k = 0; k < numClusters; k++) {
+      let s = 0
+      for (let d = 0; d < dim; d++) {
+        s += spi[k][d] * covDiag[d] + smp[k][d] * smp[k][d] * covDiag[d] * normFactor
+      }
+      clusterPenalty[k] = 0.5 * s
+    }
+
+    const logPriors = priors.map((p) => (p > 1e-12 ? Math.log(p) : -Infinity))
+
+    let totalLogLik = 0
+    const nextGamma: number[][] = new Array(n)
+    for (let i = 0; i < n; i++) {
+      const se = scaledEmb[i]
+      const logJoint = new Array<number>(numClusters)
+      for (let k = 0; k < numClusters; k++) {
+        let dot = 0
+        const sk = smp[k]
+        for (let d = 0; d < dim; d++) dot += se[d] * sk[d]
+        const ll = fa * (dot - clusterPenalty[k] + perEmbConst[i])
+        logJoint[k] = ll + logPriors[k]
+      }
+      const marginal = logSumExp(logJoint)
+      totalLogLik += marginal
+      const row = new Array<number>(numClusters)
+      if (Number.isFinite(marginal)) {
+        for (let k = 0; k < numClusters; k++) row[k] = Math.exp(logJoint[k] - marginal)
+      } else {
+        row.fill(1 / numClusters)
+      }
+      nextGamma[i] = row
+    }
+
+    gamma = nextGamma
+
+    // Update speaker priors
+    let priorSum = 0
+    const nextPriors = new Array<number>(numClusters).fill(0)
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < numClusters; k++) nextPriors[k] += gamma[i][k]
+    }
+    for (let k = 0; k < numClusters; k++) priorSum += nextPriors[k]
+    priors = priorSum > 0 ? nextPriors.map((v) => v / priorSum) : nextPriors.map(() => 1 / numClusters)
+
+    // ELBO convergence check
+    let precisionTerm = 0
+    for (let k = 0; k < numClusters; k++) {
+      for (let d = 0; d < dim; d++) {
+        const inv = spi[k][d]
+        if (inv <= 0) continue
+        const p = smp[k][d]
+        precisionTerm += Math.log(inv) - inv - p * p + 1
+      }
+    }
+    const elbo = totalLogLik + fb * 0.5 * precisionTerm
+    if (iter > 0 && Math.abs(elbo - prevElbo) < 1e-4) break
+    prevElbo = elbo
+  }
+
+  return { responsibilities: gamma, priors }
+}
+
+/**
+ * End-to-end SpeakerKit-style clustering refinement over a list of diarized segments + pure embeddings.
+ * - Trains AHC + VBx strictly on clean non-overlapping segments (`nonOverlappedRatio >= minActiveRatio`)
+ * - Removes channel bias via session centering + mild diagonal whitening
+ * - Prunes phantom VBx clusters and performs post-VBx centroid consolidation
+ * - Reassigns ALL segments (including overlapped & short turns) to nearest surviving centroid
+ * - Merges adjacent same-speaker turns across micro-gaps and relabels densely (`Speaker 1`, `Speaker 2`, ...)
+ */
+export function refineDiarizationWithVBx(
+  inputSegments: readonly VBxSegmentInput[],
+  options: VBxClusteringOptions = {}
+): VBxRefinedResult {
+  if (inputSegments.length === 0) {
+    return { segments: [], centroids: new Map(), speakerCount: 0 }
+  }
+
+  const ahcThreshold = options.ahcDistanceThreshold ?? 0.50
+  const minActiveRatio = options.minActiveRatio ?? 0.45
+  const minTrainableSec = options.minTrainableSec ?? 1.0
+  const respThreshold = options.speakerResponsibilityThreshold ?? 0.015
+  const postMergeCosine = options.postMergeCosine ?? 0.56
+  const mergeGapSec = options.mergeGapSec ?? 0.35
+
+  const sorted = [...inputSegments].sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
+
+  // Identify segments with valid embeddings
+  const embeddedIndices: number[] = []
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i].embedding && sorted[i].embedding!.length > 0) embeddedIndices.push(i)
+  }
+
+  // No embeddings at all -> preserve input labels with dense relabeling
+  if (embeddedIndices.length === 0) {
+    const dense = relabelAndMergeSegments(
+      sorted.map((s) => ({ startSec: s.startSec, endSec: s.endSec, speaker: s.speaker, overlap: s.overlap })),
+      mergeGapSec
+    )
+    const count = new Set(dense.map((s) => s.speaker)).size
+    return { segments: dense, centroids: new Map(), speakerCount: count }
+  }
+
+  // Strictly trainable pure segments: require both purity ratio AND >= minTrainableSec of pure
+  // non-overlapped speech so brief <1s interjections/overlaps never birth phantom clusters.
+  let trainableIndices = embeddedIndices.filter((i) => {
+    const s = sorted[i]
+    const ratio = s.nonOverlappedRatio ?? (s.overlap ? 0.5 : 1)
+    const pureSec = (s.endSec - s.startSec) * ratio
+    return ratio >= minActiveRatio && pureSec >= minTrainableSec
+  })
+  if (trainableIndices.length === 0) trainableIndices = embeddedIndices
+
+  const rawTrainable = trainableIndices.map((i) => l2Normalize(sorted[i].embedding!))
+  const whitenedTrainable = centerAndWhitenEmbeddings(rawTrainable, options.centerStrength)
+
+  const ahcLabels = agglomerativeCluster(whitenedTrainable, ahcThreshold)
+  const { responsibilities, priors } = runVbxEm(ahcLabels, whitenedTrainable, {
+    speakerRelevanceFactorA: options.speakerRelevanceFactorA,
+    speakerRelevanceFactorB: options.speakerRelevanceFactorB,
+    maxIterations: options.maxIterations,
+    initialSmoothingFactor: options.initialSmoothingFactor
+  })
+
+  // Keep surviving clusters above responsibility mass floor
+  const survivingCols: number[] = []
+  for (let k = 0; k < priors.length; k++) {
+    if (priors[k] > respThreshold) survivingCols.push(k)
+  }
+  const activeCols = survivingCols.length > 0 ? survivingCols : priors.map((_, k) => k)
+
+  // Compute soft-weighted centroids on raw L2 embeddings for each surviving VBx cluster
+  const dim = rawTrainable[0].length
+  let centroidList: Array<{ vec: Float32Array; weight: number }> = []
+  for (const col of activeCols) {
+    const sum = new Float32Array(dim)
+    let wSum = 0
+    for (let t = 0; t < rawTrainable.length; t++) {
+      const w = responsibilities[t]?.[col] ?? 0
+      if (w <= 1e-6) continue
+      wSum += w
+      const emb = rawTrainable[t]
+      for (let d = 0; d < dim; d++) sum[d] += w * emb[d]
+    }
+    if (wSum > 1e-6) {
+      centroidList.push({ vec: l2Normalize(sum), weight: wSum })
+    }
+  }
+  if (centroidList.length === 0) {
+    centroidList = [{ vec: rawTrainable[0], weight: 1 }]
+  }
+
+  // Post-VBx consolidation: merge any two surviving centroids whose raw cosine similarity >= postMergeCosine
+  for (;;) {
+    let bi = -1
+    let bj = -1
+    let bestSim = -Infinity
+    for (let i = 0; i < centroidList.length; i++) {
+      for (let j = i + 1; j < centroidList.length; j++) {
+        const sim = cosineSimilarity(centroidList[i].vec, centroidList[j].vec)
+        if (sim > bestSim) {
+          bestSim = sim
+          bi = i
+          bj = j
+        }
+      }
+    }
+    if (bi < 0 || bestSim < postMergeCosine) break
+    const a = centroidList[bi]
+    const b = centroidList[bj]
+    const merged = new Float32Array(dim)
+    for (let d = 0; d < dim; d++) merged[d] = a.vec[d] * a.weight + b.vec[d] * b.weight
+    centroidList[bi] = { vec: l2Normalize(merged), weight: a.weight + b.weight }
+    centroidList.splice(bj, 1)
+  }
+
+  // Reassign EVERY segment to its nearest surviving centroid (or nearest temporal embedded neighbor if no embedding)
+  const assignedClusterIdx = new Array<number>(sorted.length).fill(-1)
+  for (const idx of embeddedIndices) {
+    const emb = l2Normalize(sorted[idx].embedding!)
+    let best = 0
+    let bestSim = -Infinity
+    for (let c = 0; c < centroidList.length; c++) {
+      const sim = cosineSimilarity(emb, centroidList[c].vec)
+      if (sim > bestSim) {
+        bestSim = sim
+        best = c
+      }
+    }
+    assignedClusterIdx[idx] = best
+  }
+  for (let i = 0; i < sorted.length; i++) {
+    if (assignedClusterIdx[i] >= 0) continue
+    // Fill segments without embeddings from nearest temporal embedded segment
+    const mid = (sorted[i].startSec + sorted[i].endSec) * 0.5
+    let nearestC = 0
+    let bestGap = Infinity
+    for (const idx of embeddedIndices) {
+      const oMid = (sorted[idx].startSec + sorted[idx].endSec) * 0.5
+      const gap = Math.abs(oMid - mid)
+      if (gap < bestGap) {
+        bestGap = gap
+        nearestC = assignedClusterIdx[idx]
+      }
+    }
+    assignedClusterIdx[i] = nearestC
+  }
+
+  // Dense first-appearance labeling
+  const clusterToLabel = new Map<number, string>()
+  const finalCentroids = new Map<string, Float32Array>()
+  const labeled: DiarizationSegment[] = sorted.map((s, i) => {
+    const c = assignedClusterIdx[i]
+    let label = clusterToLabel.get(c)
+    if (!label) {
+      label = `Speaker ${clusterToLabel.size + 1}`
+      clusterToLabel.set(c, label)
+      finalCentroids.set(label, centroidList[c].vec)
+    }
+    return { startSec: s.startSec, endSec: s.endSec, speaker: label, overlap: s.overlap }
+  })
+
+  const merged = relabelAndMergeSegments(labeled, mergeGapSec)
+  // Re-annotate strict cross-speaker overlaps after merging
+  for (let i = 0; i < merged.length; i++) {
+    merged[i].overlap = false
+  }
+  for (let i = 0; i < merged.length; i++) {
+    for (let j = i + 1; j < merged.length && merged[j].startSec < merged[i].endSec; j++) {
+      if (merged[i].speaker !== merged[j].speaker) {
+        merged[i].overlap = true
+        merged[j].overlap = true
+      }
+    }
+  }
+
+  return {
+    segments: merged,
+    centroids: finalCentroids,
+    speakerCount: clusterToLabel.size
+  }
+}
+
+function relabelAndMergeSegments(segments: readonly DiarizationSegment[], mergeGapSec: number): DiarizationSegment[] {
+  if (segments.length === 0) return []
+  const sorted = [...segments].sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec)
+  const merged: DiarizationSegment[] = []
+  for (const seg of sorted) {
+    const prev = merged[merged.length - 1]
+    if (prev && prev.speaker === seg.speaker && seg.startSec - prev.endSec <= mergeGapSec) {
+      prev.endSec = Math.max(prev.endSec, seg.endSec)
+      prev.overlap = prev.overlap || seg.overlap
+    } else {
+      merged.push({ ...seg })
+    }
+  }
+  const remap = new Map<string, string>()
+  return merged.map((seg) => {
+    let label = remap.get(seg.speaker)
+    if (!label) {
+      label = `Speaker ${remap.size + 1}`
+      remap.set(seg.speaker, label)
+    }
+    return { ...seg, speaker: label }
+  })
+}
+
+/**
+ * Align ASR transcript turns (or word-level timestamps) against frame-accurate diarization segments.
+ * - Uses maximum temporal intersection weighted slightly toward pure (!overlap) speech.
+ * - Falls back to nearest diarization segment within `nearestFallbackSec` (default 1.0s).
+ * - When word timestamps are supplied and a single ASR turn cleanly spans a mid-turn speaker handoff,
+ *   splits the turn right at the speaker boundary (SpeakerKit / WhisperKit SegmentSeeker alignment).
+ */
+export function alignTranscriptWithDiarization(
+  turns: readonly TranscriptTurnInput[],
+  segments: readonly DiarizationSegment[],
+  opts: { nearestFallbackSec?: number; minSplitWords?: number } = {}
+): AlignedTranscriptTurn[] {
+  if (turns.length === 0) return []
+  const fallbackSec = opts.nearestFallbackSec ?? 1.0
+  const minSplitWords = opts.minSplitWords ?? 2
+
+  const pickSpeaker = (
+    startSec: number,
+    endSec: number,
+    fallbackSpeaker: string
+  ): { speaker: string; overlap: boolean } => {
+    if (segments.length === 0) return { speaker: fallbackSpeaker, overlap: false }
+    const scores = new Map<string, number>()
+    let hasOverlap = false
+    for (const seg of segments) {
+      const ov = Math.min(endSec, seg.endSec) - Math.max(startSec, seg.startSec)
+      if (ov <= 0) continue
+      if (seg.overlap) hasOverlap = true
+      const purityBoost = seg.overlap ? 0.85 : 1.0
+      scores.set(seg.speaker, (scores.get(seg.speaker) ?? 0) + ov * purityBoost)
+    }
+    if (scores.size > 0) {
+      let bestSpk = fallbackSpeaker
+      let bestScore = -1
+      for (const [spk, score] of scores) {
+        if (score > bestScore) {
+          bestScore = score
+          bestSpk = spk
+        }
+      }
+      return { speaker: bestSpk, overlap: hasOverlap || scores.size > 1 }
+    }
+    // Nearest segment fallback for brief boundary offset
+    const mid = (startSec + endSec) * 0.5
+    let nearestSpk = fallbackSpeaker
+    let bestDist = Infinity
+    for (const seg of segments) {
+      const dist = mid < seg.startSec ? seg.startSec - mid : mid > seg.endSec ? mid - seg.endSec : 0
+      if (dist < bestDist) {
+        bestDist = dist
+        nearestSpk = seg.speaker
+      }
+    }
+    return {
+      speaker: bestDist <= fallbackSec ? nearestSpk : fallbackSpeaker,
+      overlap: false
+    }
+  }
+
+  const out: AlignedTranscriptTurn[] = []
+  for (const turn of turns) {
+    const fallback = turn.speaker ?? 'Speaker 1'
+    if (turn.words && turn.words.length >= minSplitWords * 2 && segments.length > 0) {
+      const wordLabels = turn.words.map((w) => ({
+        word: w,
+        ...pickSpeaker(w.startSec, w.endSec, fallback)
+      }))
+      // Group contiguous words by assigned speaker
+      const runs: Array<{ speaker: string; overlap: boolean; words: TranscriptWordSpan[] }> = []
+      for (const wl of wordLabels) {
+        const prev = runs[runs.length - 1]
+        if (prev && prev.speaker === wl.speaker) {
+          prev.words.push(wl.word)
+          prev.overlap = prev.overlap || wl.overlap
+        } else {
+          runs.push({ speaker: wl.speaker, overlap: wl.overlap, words: [wl.word] })
+        }
+      }
+      // Absorb tiny 1-word glitches sandwiched inside another speaker unless it is the whole turn
+      const smoothed: typeof runs = []
+      for (let r = 0; r < runs.length; r++) {
+        const run = runs[r]
+        const prev = smoothed[smoothed.length - 1]
+        if (prev && run.words.length < minSplitWords && runs.length > 1) {
+          prev.words.push(...run.words)
+          prev.overlap = true
+        } else if (prev && prev.speaker === run.speaker) {
+          prev.words.push(...run.words)
+          prev.overlap = prev.overlap || run.overlap
+        } else {
+          smoothed.push({ ...run, words: [...run.words] })
+        }
+      }
+      for (const run of smoothed) {
+        out.push({
+          startSec: run.words[0].startSec,
+          endSec: run.words[run.words.length - 1].endSec,
+          text: run.words.map((w) => w.text).join(' ').trim(),
+          speaker: run.speaker,
+          overlap: run.overlap
+        })
+      }
+      continue
+    }
+
+    const picked = pickSpeaker(turn.startSec, turn.endSec, fallback)
+    out.push({
+      startSec: turn.startSec,
+      endSec: turn.endSec,
+      text: turn.text,
+      speaker: picked.speaker,
+      overlap: picked.overlap
+    })
+  }
+  return out
+}
