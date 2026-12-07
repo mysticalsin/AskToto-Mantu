@@ -13,8 +13,12 @@
 #   - no code-signing certificate yet, so SmartScreen warns on a downloaded copy. Roll it out through Intune
 #     (Win32 app), which SmartScreen does not check, or sign it once Mantu has a certificate.
 #
-# FFmpeg: the reviewed Windows binary is not in git (only resources/ffmpeg/manifest.json is). It comes from
-# the public archive the manifest pins, checked against the manifest's sha256 before and after unpacking.
+# ONE-TIME SETUP: the reviewed Windows FFmpeg binary is not in git (only resources/ffmpeg/manifest.json is),
+# and the FFmpeg-Builds autobuild archive the manifest names has been deleted upstream (404). Upload the
+# reviewed ffmpeg.exe once as a secure file (Pipelines → Library → Secure files) named exactly:
+#   ffmpeg-win32-x64.exe
+# and let this pipeline use it (the first run asks: Permit). It is checked against the manifest's sha256
+# before anything else runs.
 #
 # Version: package.json's version, unchanged (the release process bumps it).
 
@@ -58,21 +62,23 @@ jobs:
         inputs:
           versionSpec: '22.22.3'
 
+      - task: DownloadSecureFile@1
+        name: ffmpegWin
+        displayName: FFmpeg sidecar file (win32-x64)
+        inputs:
+          secureFile: ffmpeg-win32-x64.exe
+
       - pwsh: |
           $ErrorActionPreference = 'Stop'
-          $manifest = Get-Content resources/ffmpeg/manifest.json -Raw | ConvertFrom-Json
-          $bin = $manifest.binaries.'win32-x64/ffmpeg.exe'
-          $zip = Join-Path $env:AGENT_TEMPDIRECTORY 'ffmpeg-win64.zip'
-          Invoke-WebRequest -Uri $bin.source -OutFile $zip -UseBasicParsing
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          if ($hash -ne $bin.sourceSha256) { throw "FFmpeg archive sha256 $hash is not the reviewed $($bin.sourceSha256)." }
-          $unpacked = Join-Path $env:AGENT_TEMPDIRECTORY 'ffmpeg-win64'
-          Expand-Archive $zip -DestinationPath $unpacked -Force
           New-Item -ItemType Directory -Force resources/ffmpeg/win32-x64 | Out-Null
-          Copy-Item (Join-Path $unpacked $bin.sourcePath) resources/ffmpeg/win32-x64/ffmpeg.exe -Force
-          # predist:win's check-ffmpeg-sidecar.mjs checks the exe itself against the manifest again.
+          Copy-Item $env:FFMPEG_WIN resources/ffmpeg/win32-x64/ffmpeg.exe -Force
+          # Fail here, in seconds, if the secure file is not the reviewed binary.
+          node scripts/check-ffmpeg-sidecar.mjs win x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         workingDirectory: $(APP)
-        displayName: FFmpeg sidecar (pinned archive, sha256-checked)
+        displayName: FFmpeg sidecar (reviewed, sha256-checked)
+        env:
+          FFMPEG_WIN: $(ffmpegWin.secureFilePath)
 
       - script: npm ci --no-audit --no-fund
         workingDirectory: $(APP)
