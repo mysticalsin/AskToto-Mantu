@@ -3,6 +3,7 @@ import { CONSOLE_CSS } from './css'
 import { SHELL_CSS } from './css-shell'
 import { PAGES_SHARED_CSS } from './css-pages-shared'
 import { OVERVIEW_CSS } from './css-overview'
+import { BKLIT_CSS } from './css-bklit'
 import { IMPACT_CSS } from './css-impact'
 import { REALTIME_CSS } from './css-realtime'
 import { EVENTS_CSS } from './css-events'
@@ -37,6 +38,7 @@ export const SPA_CSS =
   CONSOLE_CSS +
   SHELL_CSS +
   PAGES_SHARED_CSS +
+  BKLIT_CSS +
   OVERVIEW_CSS +
   IMPACT_CSS +
   REALTIME_CSS +

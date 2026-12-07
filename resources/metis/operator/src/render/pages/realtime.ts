@@ -3,7 +3,8 @@
  * Only the inline `style=` attributes became classes (operator/src/spa/css-pages-shared.ts) and
  * the page now opens with pageHeader().
  */
-import { shoeyWorld, sparklineLine } from '../../charts'
+import { bklitLiveLineChart } from '../../bklit-charts'
+import { shoeyWorld } from '../../charts'
 import type { ConsoleEvent, DashboardPayload, ProfileRow } from '../../dashboard'
 import { looksLikeSecret } from '../../redact'
 import { formatAvgDuration, geoCountryRollup } from '../../realtime-geo'
@@ -138,7 +139,7 @@ export function renderRealtime(data: DashboardPayload, ctx: RenderCtx): string {
   return `${pageHeader({ title: 'Realtime', subtitle: 'Live seats, the world map and events, refreshed every 5 seconds.' })}
     ${renderWorldMap(data, ctx.theme)}
     <div class="rt-live" data-rt-live-strip>
-      ${kpiCard({ title: 'Seats 30m', value: String(data.roi.seats30m), sub: 'unique seats last 30 min', spark: sparklineLine(k.liveSeries) })}
+      ${kpiCard({ title: 'Seats 30m', value: String(data.roi.seats30m), sub: 'unique seats last 30 min', spark: bklitLiveLineChart(k.liveSeries, { id: 'rt-live', unitLabel: 'heartbeats', ariaLabel: 'Live seat telemetry stream' }) })}
       ${kpiCard({ title: 'Live', value: String(data.roi.liveSeats), sub: 'seats online now · heartbeat < 2 min', pill: '<span class="live">live</span>', spark: '' })}
       <article class="card activity-feed pad-b10" data-live-feed>
         <p class="eyebrow">Live events · ${freshEvents.length}</p>

@@ -4,7 +4,17 @@
  * Shared between Worker SSR and the browser SPA client. Zero inline `style=` attributes, zero
  * em dashes, zero message content, and zero individual PII when `privacyMode === 'excom-aggregated'`.
  */
-import { choroplethMini, sparklineLine } from '../../charts'
+import {
+  bklitComposedChart,
+  bklitFunnelChart,
+  bklitGaugeChart,
+  bklitHeatmapChart,
+  bklitRingChart,
+  bklitSparkline,
+  bklitWaterfallChart,
+  type BklitWaterfallStep
+} from '../../bklit-charts'
+import { choroplethMini } from '../../charts'
 import type { DashboardPayload } from '../../dashboard'
 import type {
   AdoptionStage,
@@ -106,117 +116,140 @@ function stageClass(stage: AdoptionStage): string {
   }
 }
 
-function renderDualActivityChart(daily: ImpactDailyPoint[]): string {
-  if (!daily.length || daily.every((d) => d.activeUsers === 0 && d.messages === 0)) {
-    return '<div class="empty">No active users or messages in this window yet.</div>'
-  }
-  const w = 560
-  const h = 168
-  const padL = 26
-  const padR = 12
-  const padT = 14
-  const padB = 24
-  const plotW = w - padL - padR
-  const plotH = h - padT - padB
-  const maxMsgs = Math.max(1, ...daily.map((d) => d.messages))
-  const maxUsers = Math.max(1, ...daily.map((d) => d.activeUsers))
-  const count = daily.length
-  const barGap = count > 45 ? 1 : 3
-  const barW = Math.max(2, (plotW - barGap * (count - 1)) / count)
-
-  const bars = daily
-    .map((d, i) => {
-      const x = padL + i * (barW + barGap)
-      const bh = d.messages > 0 ? Math.max(2, (d.messages / maxMsgs) * plotH) : 0
-      const y = padT + plotH - bh
-      return `<rect class="imp-bar-msg" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5"><title>${esc(d.label)}: ${d.messages} msgs, ${d.activeUsers} active users</title></rect>`
-    })
-    .join('')
-
-  const userPts = daily
-    .map((d, i) => {
-      const x = padL + i * (barW + barGap) + barW / 2
-      const y = padT + plotH - (d.activeUsers / maxUsers) * plotH
-      return `${x.toFixed(1)},${y.toFixed(1)}`
-    })
-    .join(' L')
-
-  const tickStep = count <= 7 ? 1 : count <= 30 ? 5 : 15
-  const ticks = daily
-    .map((d, i) => {
-      if (i !== 0 && i !== count - 1 && i % tickStep !== 0) return ''
-      const x = padL + i * (barW + barGap) + barW / 2
-      return `<text class="tick" x="${x.toFixed(1)}" y="${h - 6}" text-anchor="middle">${esc(d.label)}</text>`
-    })
-    .join('')
-
-  return `<svg class="imp-trend-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Daily messages and active users">
-    <line class="imp-axis" x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" />
-    <line class="imp-axis-mid" x1="${padL}" y1="${(padT + plotH / 2).toFixed(1)}" x2="${w - padR}" y2="${(padT + plotH / 2).toFixed(1)}" />
-    ${bars}
-    <path class="imp-line-users" d="M${userPts}" fill="none" />
-    ${ticks}
-  </svg>`
+function renderDualActivityChart(daily: ImpactDailyPoint[], windowDays: ImpactWindowDays): string {
+  return bklitComposedChart(
+    daily.map((d) => ({
+      label: d.label,
+      bars: d.messages,
+      line: d.activeUsers,
+      extra: d.recaps > 0 ? `${d.recaps} recaps` : undefined
+    })),
+    {
+      id: `imp-${windowDays}`,
+      barLabel: 'msgs',
+      lineLabel: 'active users',
+      ariaLabel: 'Daily messages and active users'
+    }
+  )
 }
 
 function renderFunnel(stages: ImpactFunnelStage[], bottleneck: string | null): string {
-  const max = Math.max(1, stages[0]?.count ?? 1)
-  const rows = stages
-    .map((s, idx) => {
-      const widthPct = s.count > 0 ? Math.max(6, Math.round((s.count / max) * 100)) : 0
-      const conv =
-        idx === 0
-          ? '100% base'
-          : s.stepConversionPct != null
-            ? `${s.stepConversionPct}% from ${stages[idx - 1].label.toLowerCase()}`
-            : 'no prior stage'
-      return `<div class="imp-funnel-row" data-funnel-stage="${esc(s.id)}">
-        <div class="imp-funnel-meta">
-          <div class="imp-funnel-title"><b>${esc(s.label)}</b><span class="muted">${esc(s.description)}</span></div>
-          <div class="imp-funnel-nums"><strong>${fmtInt(s.count)}</strong><span class="muted">${esc(conv)}</span></div>
-        </div>
-        <div class="imp-funnel-track">${percentBar(widthPct, `imp-funnel-fill stage-${idx}`)}</div>
-      </div>`
-    })
-    .join('')
-  const note = bottleneck
-    ? `<div class="imp-bottleneck" data-impact-bottleneck><b>Change focus:</b> ${esc(bottleneck)}</div>`
-    : '<div class="imp-bottleneck ok" data-impact-bottleneck>No stage drop-off detected in the current window.</div>'
-  return `${rows}${note}`
-}
-
-function cohortBucket(pct: number | null): string {
-  if (pct == null) return 'empty'
-  if (pct >= 75) return 'c4'
-  if (pct >= 50) return 'c3'
-  if (pct >= 25) return 'c2'
-  if (pct > 0) return 'c1'
-  return 'c0'
+  return bklitFunnelChart(stages, bottleneck)
 }
 
 function renderCohorts(cohorts: ImpactCohortRow[]): string {
   if (!cohorts.length) {
     return '<div class="empty">No weekly user cohorts yet. Cohorts appear once seats report their first heartbeat.</div>'
   }
-  const body = cohorts
-    .map((c) => {
-      const cells = c.retentionPct
-        .map((v) => {
-          const cls = `imp-coh-cell ${cohortBucket(v)}`
-          return `<td class="${cls}">${v == null ? NONE : `${v}%`}</td>`
-        })
-        .join('')
-      return `<tr>
-        <td><b>${esc(c.weekLabel)}</b></td>
-        <td class="num muted">${c.size}</td>
-        ${cells}
-      </tr>`
-    })
-    .join('')
-  return `<div class="imp-table-wrap"><table class="imp-coh-table" data-impact-cohorts>
-    <thead><tr><th>Install week</th><th class="num">Users</th><th>W0</th><th>W+1</th><th>W+2</th><th>W+3</th><th>W+4</th></tr></thead>
-    <tbody>${body}</tbody>
-  </table></div>`
+  return bklitHeatmapChart(
+    cohorts.map((c) => ({ label: c.weekLabel, size: c.size, cells: c.retentionPct })),
+    ['W0', 'W+1', 'W+2', 'W+3', 'W+4']
+  )
+}
+
+function renderAdoptionRings(report: ImpactReport): string {
+  const a = report.adoption
+  const base = Math.max(1, a.provisionedUsers)
+  const licensedPct = Math.round((a.licensedUsers / base) * 100)
+  const activePct = a.adoptionRatePct ?? Math.round((a.activeInWindow / base) * 100)
+  const habitualPct = Math.round((a.habitualUsers / base) * 100)
+  return bklitRingChart(
+    [
+      {
+        id: 'licensed',
+        label: 'Licensed seats',
+        pct: licensedPct,
+        valueText: `${licensedPct}%`,
+        detail: `${a.licensedUsers} of ${a.provisionedUsers} provisioned`,
+        tone: 'accent'
+      },
+      {
+        id: 'active',
+        label: 'Active adoption',
+        pct: activePct,
+        valueText: `${activePct}%`,
+        detail: `${a.activeInWindow} active in window`,
+        tone: 'live'
+      },
+      {
+        id: 'habitual',
+        label: 'Habitual users',
+        pct: habitualPct,
+        valueText: `${habitualPct}%`,
+        detail: `${a.habitualUsers} habitual · ${a.champions} champions`,
+        tone: 'info'
+      }
+    ],
+    {
+      centerValue: `${activePct}%`,
+      centerLabel: 'Adopted',
+      ariaLabel: 'Licensed, active, and habitual adoption rings'
+    }
+  )
+}
+
+function renderEfficiencyGauge(report: ImpactReport): string {
+  const c = report.cost
+  const primaryPct = c.cacheHitPct ?? c.cliZeroCostSharePct ?? c.meteringCoveragePct
+  const label =
+    c.cacheHitPct != null
+      ? 'Prompt Cache Hit'
+      : c.cliZeroCostSharePct != null
+        ? 'Zero-Cost Local Share'
+        : 'Token Metering'
+  const sub =
+    c.cacheSavedUsd != null
+      ? `Saved ${fmtUsd(c.cacheSavedUsd)} · ${fmtTokens(c.totalTokensReported)} tok`
+      : `${c.asksWithTokens}/${report.usage.messagesWindow} metered msgs`
+  return bklitGaugeChart(primaryPct, {
+    label,
+    subLabel: sub,
+    ariaLabel: 'AI cache and cost efficiency gauge'
+  })
+}
+
+function renderValueWaterfall(report: ImpactReport): string {
+  const v = report.value
+  const c = report.cost
+  const cur = v.currency
+  const prod = v.productivityValueWindow ?? 0
+  const disp = v.licenseDisplacementWindow ?? 0
+  const spend = c.totalSpendUsd ?? 0
+  if (prod === 0 && disp === 0 && spend === 0) {
+    return '<div class="empty">Configure blended hourly rate or replaced tool below to plot the ExCom Value Bridge.</div>'
+  }
+  const net = prod + disp - spend
+  const steps: BklitWaterfallStep[] = [
+    {
+      label: 'Productivity',
+      amount: prod,
+      kind: 'gain',
+      formatted: prod > 0 ? `+${fmtMoney(prod, cur)}` : fmtMoney(0, cur),
+      detail: `${v.hoursSavedWindow}h saved in window`
+    },
+    {
+      label: v.replacedToolName ? v.replacedToolName : 'License Saved',
+      amount: disp,
+      kind: 'gain',
+      formatted: disp > 0 ? `+${fmtMoney(disp, cur)}` : fmtMoney(0, cur),
+      detail: v.replacedToolMonthlyPerSeat != null ? `${report.adoption.licensedUsers} seats benchmarked` : 'Not configured'
+    },
+    {
+      label: 'AI Spend',
+      amount: -spend,
+      kind: 'loss',
+      formatted: spend > 0 ? `-${fmtUsd(spend)}` : '$0.00',
+      detail: `${c.asksWithTokens} metered requests`
+    },
+    {
+      label: 'Net Value',
+      amount: net,
+      kind: 'total',
+      formatted: net >= 0 ? fmtMoney(net, cur) : `-${fmtMoney(Math.abs(net), cur)}`,
+      detail: v.roiMultiple != null ? `${v.roiMultiple}x ROI multiple` : 'Window net impact'
+    }
+  ]
+  return bklitWaterfallChart(steps, { ariaLabel: 'ExCom net business value waterfall bridge' })
 }
 
 function renderProviderTable(rows: ImpactProviderRow[]): string {
@@ -407,7 +440,8 @@ function renderValueLedger(report: ImpactReport, isExcom: boolean): string {
         </form>
       </details>`
 
-  return `<div class="imp-ledger" data-impact-ledger>
+  return `${renderValueWaterfall(report)}
+  <div class="imp-ledger" data-impact-ledger>
     <div class="imp-ledger-row">
       <div><b>Meeting write-up hours saved (${esc(winTag(report.windowDays))})</b><span class="imp-subcell">${esc(prodSub)}</span></div>
       <div class="imp-ledger-val"><b>${v.hoursSavedWindow}h</b><span class="imp-subcell">${v.annualizedHoursSaved}h / yr run-rate</span></div>
@@ -618,25 +652,25 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
         <div class="kpi-top"><h3>Active Users (${esc(winShort)})</h3>${fmtDelta(a.activeDeltaPct)}</div>
         <div class="n">${fmtInt(a.activeInWindow)} <span class="imp-n-denom">/ ${fmtInt(a.provisionedUsers)}</span></div>
         <div class="sub">DAU ${a.dau} · WAU ${a.wau} · MAU ${a.mau} · Stickiness ${esc(fmtPct(a.dauMauStickinessPct))}</div>
-        ${sparklineLine(dailyUsersSeries)}
+        ${bklitSparkline(dailyUsersSeries, { id: `u-${days}`, unitLabel: 'active users', labels: u.daily.map((d) => d.label) })}
       </article>
       <article class="card kpi">
         <div class="kpi-top"><h3>Messages Sent (No Content)</h3>${fmtDelta(u.messagesDeltaPct)}</div>
         <div class="n">${fmtInt(u.messagesWindow)}</div>
         <div class="sub">${u.messagesPerActiveUser != null ? `${u.messagesPerActiveUser} msgs / active user` : '0 active users'} · ${u.avgMessagesPerDay} / day</div>
-        ${sparklineLine(dailyMsgSeries)}
+        ${bklitSparkline(dailyMsgSeries, { id: `m-${days}`, unitLabel: 'msgs', labels: u.daily.map((d) => d.label) })}
       </article>
       <article class="card kpi">
         <div class="kpi-top"><h3>Workflow Outcomes</h3><span class="pill up">${esc(fmtPct(u.crmSuccessRatePct))} CRM</span></div>
         <div class="n">${fmtInt(u.recapsWindow)} <span class="imp-n-denom">recaps</span></div>
         <div class="sub">${fmtInt(u.crmSuccessWindow)} / ${fmtInt(u.crmAttemptedWindow)} CRM pushes · ${fmtInt(u.sessionsWindow)} sessions</div>
-        ${sparklineLine(dailyRecapSeries)}
+        ${bklitSparkline(dailyRecapSeries, { id: `r-${days}`, unitLabel: 'recaps', labels: u.daily.map((d) => d.label) })}
       </article>
       <article class="card kpi">
         <div class="kpi-top"><h3>AI Spend & Unit Cost</h3>${fmtDelta(c.spendDeltaPct)}</div>
         <div class="n">${esc(fmtUsd(c.totalSpendUsd))}</div>
         <div class="sub">${esc(fmtUsd(c.costPerActiveUserUsd))} / active user · ${esc(fmtUsd(c.costPerMessageUsd, 4))} / msg</div>
-        ${sparklineLine(dailySpendSeries)}
+        ${bklitSparkline(dailySpendSeries, { id: `s-${days}`, unitLabel: 'USD', labels: u.daily.map((d) => d.label) })}
       </article>
       <article class="card kpi">
         <div class="kpi-top"><h3>Cache & Local Efficiency</h3><span class="pill">${esc(fmtPct(c.cliZeroCostSharePct))} zero-cost</span></div>
@@ -653,6 +687,17 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
     </div>
 
     <div class="imp-pair">
+      <article class="card" data-impact-rings>
+        <p class="eyebrow">Adoption Health Rings</p>
+        ${renderAdoptionRings(report)}
+      </article>
+      <article class="card" data-impact-gauge>
+        <p class="eyebrow">AI Efficiency & Cache Dial</p>
+        ${renderEfficiencyGauge(report)}
+      </article>
+    </div>
+
+    <div class="imp-pair">
       <article class="card" data-impact-funnel>
         <p class="eyebrow">Change Management Adoption Funnel</p>
         ${renderFunnel(a.funnel, report.summary.topBottleneck)}
@@ -665,7 +710,7 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
             <span><i class="imp-leg-line"></i>Active users</span>
           </div>
         </div>
-        ${renderDualActivityChart(u.daily)}
+        ${renderDualActivityChart(u.daily, days)}
         <div class="imp-trend-stats">
           <span>Active days in window: <b>${u.daily.filter((d) => d.activeUsers > 0).length} / ${u.daily.length}</b></span>
           <span>Avg session: <b>${u.avgSessionMin != null ? `${u.avgSessionMin} min` : 'not reported'}</b></span>

@@ -12,6 +12,7 @@ import type { DashboardPayload } from '../../src/dashboard'
 import type { ImpactPrivacyMode, ImpactReport, ImpactWindowDays } from '../../src/impact'
 import { buildExcomMarkdownBrief, renderImpactContent } from '../../src/render/pages/impact'
 import { api } from '../api'
+import { bindBklitCharts } from '../bklit-interact'
 import { bindMotion } from '../motion-bind'
 import { toast } from '../toasts'
 
@@ -80,6 +81,7 @@ async function refreshImpact(section: HTMLElement, days: ImpactWindowDays, mode:
   section.innerHTML = renderImpactContent(res.impact, { now: Date.now(), theme: activeTheme() })
   syncExcomChrome(mode)
   bindMotion(section)
+  bindBklitCharts(section)
   bindSectionControls(section)
 }
 
@@ -234,5 +236,6 @@ export function initImpact(section: HTMLElement, data: DashboardPayload | null):
   }
   if (data && data.impact) latestReport = data.impact
   syncExcomChrome(currentMode)
+  bindBklitCharts(section)
   bindSectionControls(section)
 }

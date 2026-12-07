@@ -20,6 +20,7 @@ import { renderSettings } from '../src/render/pages/settings'
 import { api } from './api'
 import { initFeedback } from './pages/feedback'
 import { initRouter } from './router'
+import { bindBklitCharts } from './bklit-interact'
 import { initTheme } from './theme'
 import { initGeoCountryFilter, paintShoeyMap } from './map'
 import { initRealtimeMap, paintRealtimeMapTheme } from './realtime-map'
@@ -137,6 +138,7 @@ export async function rerender(page: string): Promise<void> {
   section.innerHTML = renderer(data as DashboardPayload, { now: Date.now(), theme: theme })
   reinitPage(page)
   bindMotion(section)
+  bindBklitCharts(section)
   PAGE_INIT[page]?.(section, data as DashboardPayload)
 }
 
@@ -186,6 +188,7 @@ export function currentPage(): string {
   initCloudflareConnectResult()
   startLivePolling()
   bindMotion(document.body)
+  bindBklitCharts(document.body)
   // First paint is already server-rendered (no freshly fetched DashboardPayload yet, hence
   // `null`); each page's own init still runs once on its already-rendered `[data-page]` section
   // so it starts interactive rather than only working after a later rerender().

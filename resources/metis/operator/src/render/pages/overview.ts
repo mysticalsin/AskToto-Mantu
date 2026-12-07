@@ -5,7 +5,8 @@
  * css-pages-shared.ts) and the page now opens with pageHeader() (plan law 6: one sentence under
  * every title).
  */
-import { choroplethMini, sparklineLine } from '../../charts'
+import { bklitLiveLineChart } from '../../bklit-charts'
+import { choroplethMini } from '../../charts'
 import type { ConsoleEvent, DashboardPayload, ProfileRow } from '../../dashboard'
 import { looksLikeSecret } from '../../redact'
 import { formatAvgDuration, geoCountryRollup } from '../../realtime-geo'
@@ -309,7 +310,7 @@ export function renderOverview(data: DashboardPayload, _ctx: RenderCtx): string 
   const portalDirect = portalSpendCard(data.roi.portalDirect, 'DeepSeek platform')
   return `${pageHeader({ title: 'Overview', subtitle: "What's happening across the fleet right now." })}
     <div class="kpis glance" data-overview-kpis>
-      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: sparklineLine(k.liveSeries) })}
+      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: bklitLiveLineChart(k.liveSeries, { id: 'ov-live', unitLabel: 'heartbeats', ariaLabel: 'Live heartbeats over last 24 hours' }) })}
       ${kpiCard({ title: 'Time saved', value: data.roi.timeSaved, sub: data.roi.timeSavedSub, spark: '' })}
       ${kpiCard({ title: 'Value', value: data.roi.value, sub: data.roi.valueSub, spark: '' })}
       ${kpiCard({ title: 'Portal CF', value: portalCf.value, sub: portalCf.sub, spark: '' })}

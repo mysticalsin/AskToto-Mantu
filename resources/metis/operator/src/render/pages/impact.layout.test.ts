@@ -87,7 +87,7 @@ describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
     await page.goto('https://operator.test/impact#impact', { waitUntil: 'load' })
     await page.waitForSelector('[data-page="impact"]:not([hidden])')
 
-    // 1. Desktop layout & zero overflow
+    // 1. Desktop layout, all 7 Bklit components present & zero overflow
     const desktop = await page.evaluate(() => {
       const sec = document.querySelector<HTMLElement>('[data-page="impact"]')!
       const kpis = sec.querySelectorAll('[data-impact-kpis] .kpi')
@@ -96,8 +96,12 @@ describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
         visible: !sec.hidden,
         kpiCount: kpis.length,
         rosterCount: rosterRows.length,
-        hasFunnel: !!sec.querySelector('[data-impact-funnel]'),
-        hasTrendSvg: !!sec.querySelector('.imp-trend-svg'),
+        hasFunnel: !!sec.querySelector('[data-bk-funnel]'),
+        hasComposed: !!sec.querySelector('.bk-composed-svg'),
+        hasRings: !!sec.querySelector('[data-bk-ring]'),
+        hasGauge: !!sec.querySelector('[data-bk-gauge]'),
+        hasHeatmap: !!sec.querySelector('[data-bk-heatmap]'),
+        hasSparklines: sec.querySelectorAll('[data-bk-spark]').length > 0,
         hasGroups: !!sec.querySelector('[data-impact-groups]'),
         overflow: document.documentElement.scrollWidth > window.innerWidth,
         railVisible: getComputedStyle(document.querySelector('.rail')!).display !== 'none'
@@ -107,10 +111,33 @@ describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
     expect(desktop.kpiCount).toBe(6)
     expect(desktop.rosterCount).toBeGreaterThan(0)
     expect(desktop.hasFunnel).toBe(true)
-    expect(desktop.hasTrendSvg).toBe(true)
+    expect(desktop.hasComposed).toBe(true)
+    expect(desktop.hasRings).toBe(true)
+    expect(desktop.hasGauge).toBe(true)
+    expect(desktop.hasHeatmap).toBe(true)
+    expect(desktop.hasSparklines).toBe(true)
     expect(desktop.hasGroups).toBe(true)
     expect(desktop.overflow).toBe(false)
     expect(desktop.railVisible).toBe(true)
+
+    if (process.env.METIS_IMPACT_SHOT) {
+      await page.screenshot({ path: process.env.METIS_IMPACT_SHOT, fullPage: true })
+    }
+
+    // 1b. Interactive Bklit behaviors: Ring hover swaps center readout, Funnel spotlight, Heatmap legend filter
+    await page.hover('[data-bk-ring-leg="0"]')
+    expect(await page.textContent('[data-bk-ring-center-lbl]')).toBe('Licensed seats')
+
+    await page.hover('[data-bk-funnel-stage="provisioned"]')
+    expect(await page.evaluate(() => document.querySelector('[data-bk-funnel]')!.classList.contains('is-hovering'))).toBe(true)
+
+    await page.click('[data-bk-heat-lvl="4"]')
+    expect(await page.evaluate(() => document.querySelector('[data-bk-heatmap]')!.classList.contains('is-filtering'))).toBe(true)
+    await page.click('[data-bk-heat-lvl="4"]')
+
+    const col = page.locator('[data-bk-composed] [data-bk-col]').first()
+    await col.hover()
+    expect(await page.evaluate(() => !document.querySelector('[data-bk-composed] [data-bk-crosshair]')!.hasAttribute('hidden'))).toBe(true)
 
     // 2. Roster cohort filter + search works interactively
     await page.click('[data-roster-filter="champion"]')
