@@ -119,14 +119,14 @@
     "sharp": "^0.35.5",
     "fast-uri": "^3.1.6",
     "cross-spawn": "^7.1.2",
-    "tar": "^8.1.4",
+    "onnxruntime-node": "1.31.1",
     "ws": "^8.23.1",
     "zod": "$zod"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.106.0",
     "@azure/msal-node": "^7.1.1",
-    "@dust-tt/client": "^1.2.6",
+    "@dust-tt/client": "^1.2.11",
     "@huggingface/transformers": "^3.0.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@sigstore/bundle": "5.0.0",
