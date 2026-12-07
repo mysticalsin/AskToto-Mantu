@@ -21,7 +21,7 @@ pub fn recognize(bgra: &[u8], width: u32, height: u32) -> Result<Vec<Line>, &'st
     let result = engine
         .RecognizeAsync(&bitmap)
         .map_err(|_| "vision-failed")?
-        .join()
+        .get()
         .map_err(|_| "vision-failed")?;
     let lines = result.Lines().map_err(|_| "vision-failed")?;
     let mut out = Vec::new();
