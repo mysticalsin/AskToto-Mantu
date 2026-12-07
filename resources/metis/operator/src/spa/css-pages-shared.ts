@@ -22,4 +22,7 @@ export const PAGES_SHARED_CSS = `
 .mg-t14 { margin-top: 14px; }
 .pad-8-0 { padding: 8px 0; }
 svg.vol-bar, svg.geo-bar, svg.crm-funnel-ok, svg.crm-funnel-fail { display: block; }
+svg.geo-bar { top: 50%; bottom: auto; height: 22px; transform: translateY(-50%); }
+[data-geo-table] td:first-child { position: relative; isolation: isolate; padding-left: 6px; }
+.geo-label { position: relative; z-index: 1; }
 `
