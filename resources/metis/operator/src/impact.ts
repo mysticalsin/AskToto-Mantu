@@ -36,7 +36,7 @@ import type {
   VaultKeyMeta
 } from './store'
 
-export type ImpactWindowDays = 7 | 30 | 90
+export type ImpactWindowDays = 7 | 30 | 90 | 'all'
 export type ImpactPrivacyMode = 'change' | 'excom'
 
 export type AdoptionStage =
@@ -124,6 +124,30 @@ export interface ImpactCountryRow {
   costPerActiveUserUsd: number | null
 }
 
+export interface ImpactVersionRow {
+  version: string
+  seats: number
+  activeUsers: number
+  messages: number
+  osList: string[]
+  isLatest: boolean
+}
+
+export interface ImpactOsRow {
+  os: string
+  seats: number
+  activeUsers: number
+}
+
+export interface ImpactFleetSummary {
+  totalInstalledSeats: number
+  latestVersion: string | null
+  onLatestSeats: number
+  outdatedSeats: number
+  versions: ImpactVersionRow[]
+  osMix: ImpactOsRow[]
+}
+
 export interface ImpactUserRow {
   /** Stable anonymous-safe key used for client sorting/filtering (never raw secret). */
   userKey: string
@@ -134,6 +158,7 @@ export interface ImpactUserRow {
   tier: string
   country: string | null
   os: string | null
+  appVersion: string | null
   stage: AdoptionStage
   devices: number
   licensed: boolean
@@ -241,6 +266,8 @@ export interface ImpactReport {
   }
   groups: ImpactGroupRow[]
   countries: ImpactCountryRow[]
+  /** Breakdown across all already-deployed desktop app versions and OS platforms (zero PII). */
+  fleet: ImpactFleetSummary
   /** Empty in `excom` mode so zero individual PII leaves the server or renders on screen. */
   users: ImpactUserRow[]
 }
@@ -415,24 +442,44 @@ export function stripImpactForExcom(report: ImpactReport): ImpactReport {
 }
 
 export function normalizeWindowDays(raw: string | number | null | undefined): ImpactWindowDays {
+  if (raw === 'all') return 'all'
   const n = typeof raw === 'number' ? raw : Number(raw)
   if (n === 7) return 7
   if (n === 90) return 90
   return 30
 }
 
+function compareSemverDesc(a: string, b: string): number {
+  const pa = a.split('.').map((x) => Number(x))
+  const pb = b.split('.').map((x) => Number(x))
+  const aSem = pa.length >= 2 && pa.every((n) => Number.isFinite(n))
+  const bSem = pb.length >= 2 && pb.every((n) => Number.isFinite(n))
+  if (aSem && !bSem) return -1
+  if (!aSem && bSem) return 1
+  if (aSem && bSem) {
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const diff = (pb[i] ?? 0) - (pa[i] ?? 0)
+      if (diff !== 0) return diff
+    }
+  }
+  return b.localeCompare(a)
+}
+
 export function buildImpactReport(input: BuildImpactInput): ImpactReport {
   const now = input.now
   const windowDays: ImpactWindowDays = input.windowDays ?? 30
   const mode: ImpactPrivacyMode = input.mode ?? 'change'
-  const windowStart = now - windowDays * DAY
-  const priorStart = windowStart - windowDays * DAY
+  const isAllTime = windowDays === 'all'
+  const seats = input.seats.filter(isRealSeat)
+  const earliestTs = seats.reduce<number>((min, s) => (s.first_seen > 0 && s.first_seen < min ? s.first_seen : min), now - 90 * DAY)
+  const effectiveDays = isAllTime ? Math.max(1, Math.min(365, Math.ceil((now - earliestTs) / DAY))) : windowDays
+  const windowStart = isAllTime ? 0 : now - windowDays * DAY
+  const priorStart = isAllTime ? -1 : windowStart - windowDays * DAY
   const day1Start = now - DAY
   const day7Start = now - 7 * DAY
   const day14Start = now - 14 * DAY
   const day30Start = now - 30 * DAY
 
-  const seats = input.seats.filter(isRealSeat)
   const realDeviceIds = new Set(seats.map((s) => s.device_id))
 
   // Filter telemetry strictly to real seats (no usage-* synthetic records)
@@ -494,6 +541,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     tier: string
     country: string | null
     os: string | null
+    appVersion: string | null
     devices: Set<string>
     installed: boolean
     licensed: boolean
@@ -510,6 +558,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     messagesWindow: number
     messagesEver: number
     recapsWindow: number
+    sessionRecapsWindow: number
     recapsEver: number
     recapMinutesWindow: number
     crmSuccessWindow: number
@@ -533,6 +582,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
       tier: seed.tier ?? 'standard',
       country: seed.country ?? null,
       os: seed.os ?? null,
+      appVersion: seed.appVersion ?? null,
       devices: new Set<string>(),
       installed: seed.installed ?? false,
       licensed: seed.licensed ?? false,
@@ -549,6 +599,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
       messagesWindow: 0,
       messagesEver: 0,
       recapsWindow: 0,
+      sessionRecapsWindow: 0,
       recapsEver: 0,
       recapMinutesWindow: 0,
       crmSuccessWindow: 0,
@@ -588,6 +639,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
       tier: grp.tier,
       country: seat.country,
       os: seat.os,
+      appVersion: seat.app_version || null,
       installed: true
     })
     u.installed = true
@@ -604,6 +656,9 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     }
     if (seat.country && !u.country) u.country = seat.country
     if (seat.os && !u.os) u.os = seat.os
+    if (seat.app_version && (!u.appVersion || compareSemverDesc(seat.app_version, u.appVersion) < 0)) {
+      u.appVersion = seat.app_version
+    }
     if (seatIsLicensed(seat)) u.licensed = true
     if (u.firstSeenTs == null || seat.first_seen < u.firstSeenTs) u.firstSeenTs = seat.first_seen
     recordActivity(u, seat.first_seen)
@@ -663,27 +718,28 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
   const sessionDurationsMin: number[] = []
   for (const s of sessionsAll) {
     const key = deviceToUserKey.get(s.device_id)
-    if (key) {
-      const u = users.get(key)
-      if (u) {
-        recordActivity(u, s.started_at)
-        recordActivity(u, s.last_pulse_at)
-      }
+    const u = key ? users.get(key) : undefined
+    if (u) {
+      recordActivity(u, s.started_at)
+      recordActivity(u, s.last_pulse_at)
+      if (s.recaps > 0) u.recapsEver += s.recaps
     }
     if (s.started_at >= windowStart && s.started_at <= now) {
       sessionsWindow++
+      if (u && s.recaps > 0) u.sessionRecapsWindow += s.recaps
       const end = s.ended_at ?? s.last_pulse_at
       const durMs = Math.max(0, end - s.started_at)
       if (durMs > 0) sessionDurationsMin.push(durMs / 60_000)
     }
   }
 
-  // 4. Daily series buckets for the selected window
+  // 4. Daily series buckets for the selected window (capped at 90 days for all-time readability)
+  const chartDays = isAllTime ? Math.min(90, effectiveDays) : windowDays
   const todayFloor = utcDayFloor(now)
   const dailyBuckets: ImpactDailyPoint[] = []
   const dailyBucketIndex = new Map<number, number>()
   const dailyActiveSets: Set<string>[] = []
-  for (let i = windowDays - 1; i >= 0; i--) {
+  for (let i = chartDays - 1; i >= 0; i--) {
     const dayTs = todayFloor - i * DAY
     dailyBucketIndex.set(dayTs, dailyBuckets.length)
     dailyActiveSets.push(new Set<string>())
@@ -891,6 +947,16 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     }
   }
 
+  // Reconcile legacy deployed apps where events aged out of 30d retention but sessions.recaps survived
+  for (const u of users.values()) {
+    if (u.sessionRecapsWindow > u.recapsWindow) {
+      const extra = u.sessionRecapsWindow - u.recapsWindow
+      u.recapsWindow += extra
+      u.recapMinutesWindow += extra * 30
+      for (let i = 0; i < extra; i++) recapMeetingsWindow.push({ durationMin: 30 })
+    }
+  }
+
   // Also credit daily active users from seats' last_seen when inside window
   for (const seat of seats) {
     if (seat.last_seen >= windowStart && seat.last_seen <= now) {
@@ -1090,6 +1156,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
       tier: u.tier,
       country: u.country,
       os: u.os,
+      appVersion: u.appVersion,
       stage,
       devices: u.devices.size,
       licensed: u.licensed,
@@ -1127,7 +1194,9 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
       id: 'activated',
       label: 'Activated',
       count: activatedUsers,
-      description: `Sent at least 1 message or recap in the last ${windowDays} days`
+      description: isAllTime
+        ? 'Sent at least 1 message or recap across all deployed apps'
+        : `Sent at least 1 message or recap in the last ${windowDays} days`
     },
     {
       id: 'habitual',
@@ -1231,7 +1300,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
   // 11. Business Value & ROI (honest: never invents hourlyRate or replacedToolMonthlyPerSeat)
   const tsModel = timeSavedFromMeetings(recapMeetingsWindow)
   const hoursSavedWindow = round1(tsModel.savedMinutes / 60)
-  const annualFactor = 365 / windowDays
+  const annualFactor = 365 / effectiveDays
   const annualizedHoursSaved = round1(hoursSavedWindow * annualFactor)
 
   const hourlyRate = input.valueSettings.hourlyRate
@@ -1239,7 +1308,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
   const productivityValueWindow = hourlyRate != null ? round2(hoursSavedWindow * hourlyRate) : null
   const annualizedProductivityValue = hourlyRate != null ? round2(annualizedHoursSaved * hourlyRate) : null
   const licenseDisplacementWindow =
-    replacedMonthly != null ? round2(licensedActiveUsers * replacedMonthly * (windowDays / 30)) : null
+    replacedMonthly != null ? round2(licensedActiveUsers * replacedMonthly * (effectiveDays / 30)) : null
   const annualizedLicenseDisplacement =
     replacedMonthly != null ? round2(licensedActiveUsers * replacedMonthly * 12) : null
 
@@ -1313,12 +1382,70 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     })
     .sort((a, b) => b.activeUsers - a.activeUsers || b.messages - a.messages)
 
+  // 12b. Deployed Fleet & App Versions (accounts for every already-deployed desktop app)
+  const versionMap = new Map<
+    string,
+    { seats: number; activeUserKeys: Set<string>; messages: number; osSet: Set<string> }
+  >()
+  const osMap = new Map<string, { seats: number; activeUserKeys: Set<string> }>()
+  const deviceMsgsWindow = new Map<string, number>()
+  for (const a of windowAsks) {
+    deviceMsgsWindow.set(a.device_id, (deviceMsgsWindow.get(a.device_id) ?? 0) + 1)
+  }
+  for (const seat of seats) {
+    const ver = (seat.app_version || '').trim() || 'unknown'
+    const osNorm = (seat.os || '').trim() || 'unknown'
+    const uKey = deviceToUserKey.get(seat.device_id)
+    const u = uKey ? users.get(uKey) : undefined
+    const isAct = Boolean(u && u.activeDaysWindow.size > 0)
+    const vAcc = versionMap.get(ver) ?? {
+      seats: 0,
+      activeUserKeys: new Set<string>(),
+      messages: 0,
+      osSet: new Set<string>()
+    }
+    vAcc.seats++
+    vAcc.osSet.add(osNorm)
+    vAcc.messages += deviceMsgsWindow.get(seat.device_id) ?? 0
+    if (isAct && uKey) vAcc.activeUserKeys.add(uKey)
+    versionMap.set(ver, vAcc)
+
+    const oAcc = osMap.get(osNorm) ?? { seats: 0, activeUserKeys: new Set<string>() }
+    oAcc.seats++
+    if (isAct && uKey) oAcc.activeUserKeys.add(uKey)
+    osMap.set(osNorm, oAcc)
+  }
+  const semverCandidates = [...versionMap.keys()].filter((v) => /^\d+\.\d+/.test(v)).sort(compareSemverDesc)
+  const latestVersion = semverCandidates[0] ?? null
+  const versions: ImpactVersionRow[] = [...versionMap.entries()]
+    .map(([version, acc]) => ({
+      version,
+      seats: acc.seats,
+      activeUsers: acc.activeUserKeys.size,
+      messages: acc.messages,
+      osList: [...acc.osSet].sort(),
+      isLatest: latestVersion != null && version === latestVersion
+    }))
+    .sort((a, b) => compareSemverDesc(a.version, b.version) || b.seats - a.seats)
+  const onLatestSeats = latestVersion ? (versionMap.get(latestVersion)?.seats ?? 0) : 0
+  const fleet: ImpactFleetSummary = {
+    totalInstalledSeats: seats.length,
+    latestVersion,
+    onLatestSeats,
+    outdatedSeats: Math.max(0, seats.length - onLatestSeats),
+    versions,
+    osMix: [...osMap.entries()]
+      .map(([os, acc]) => ({ os, seats: acc.seats, activeUsers: acc.activeUserKeys.size }))
+      .sort((a, b) => b.seats - a.seats)
+  }
+
   // 13. Executive Narrative Summary (strictly data-grounded, zero em dashes)
   const adoptionRatePct = pct(activeInWindow, provisionedUsers)
+  const winLabel = isAllTime ? 'all time' : `${windowDays}d`
   const headline =
     provisionedUsers === 0
       ? 'No active Métis seats reported yet'
-      : `${activeInWindow} of ${provisionedUsers} provisioned users active (${adoptionRatePct ?? 0}%) with ${totalMessagesWindow.toLocaleString('en-US')} messages sent in ${windowDays}d`
+      : `${activeInWindow} of ${provisionedUsers} provisioned users active (${adoptionRatePct ?? 0}%) with ${totalMessagesWindow.toLocaleString('en-US')} messages sent (${winLabel})`
 
   const subParts: string[] = []
   if (hoursSavedWindow > 0) subParts.push(`${hoursSavedWindow}h meeting write-up saved`)
@@ -1365,7 +1492,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
       messagesDeltaPct: deltaPct(totalMessagesWindow, priorAsks.length),
       messages7d,
       messagesPerActiveUser: activeInWindow > 0 ? round1(totalMessagesWindow / activeInWindow) : null,
-      avgMessagesPerDay: round1(totalMessagesWindow / windowDays),
+      avgMessagesPerDay: round1(totalMessagesWindow / effectiveDays),
       recapsWindow: recapMeetingsWindow.length,
       crmAttemptedWindow,
       crmSuccessWindow,
@@ -1422,6 +1549,7 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     },
     groups,
     countries,
+    fleet,
     users: mode === 'excom' ? [] : userRows
   }
 
@@ -1440,7 +1568,7 @@ export async function loadImpactReport(
   }
 ): Promise<ImpactReport> {
   const windowDays = opts.windowDays ?? 30
-  const lookbackStart = now - Math.max(windowDays * 2, 42) * DAY
+  const lookbackStart = windowDays === 'all' ? 0 : now - Math.max(windowDays * 2, 42) * DAY
   const [seats, asks, pulses, sessionsPage, eventsRaw, crm, issued, groups, vault] = await Promise.all([
     store.listSeats(),
     store.listAsks(5000),

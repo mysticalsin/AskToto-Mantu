@@ -86,8 +86,8 @@ async function refreshImpact(section: HTMLElement, days: ImpactWindowDays, mode:
 function bindSectionControls(section: HTMLElement): void {
   section.querySelectorAll<HTMLElement>('[data-impact-window]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var raw = Number(btn.getAttribute('data-impact-window') || 30)
-      var days: ImpactWindowDays = raw === 7 ? 7 : raw === 90 ? 90 : 30
+      var raw = btn.getAttribute('data-impact-window') || '30'
+      var days: ImpactWindowDays = raw === 'all' ? 'all' : Number(raw) === 7 ? 7 : Number(raw) === 90 ? 90 : 30
       void refreshImpact(section, days, currentMode)
     })
   })
@@ -186,8 +186,8 @@ function bindSectionControls(section: HTMLElement): void {
 export function initImpact(section: HTMLElement, data: DashboardPayload | null): void {
   var root = section.querySelector<HTMLElement>('[data-impact-root]')
   if (root) {
-    var daysAttr = Number(root.getAttribute('data-impact-days') || 30)
-    currentDays = daysAttr === 7 ? 7 : daysAttr === 90 ? 90 : 30
+    var daysAttr = root.getAttribute('data-impact-days') || '30'
+    currentDays = daysAttr === 'all' ? 'all' : Number(daysAttr) === 7 ? 7 : Number(daysAttr) === 90 ? 90 : 30
     currentMode = root.getAttribute('data-impact-privacy') === 'excom-aggregated' ? 'excom' : 'change'
   }
   if (data && data.impact) latestReport = data.impact

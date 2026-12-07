@@ -55,8 +55,8 @@ export interface ExportFilters {
   country?: string
   os?: string
   status?: string
-  /** Window length (7 | 30 | 90) for impact_* tables. */
-  days?: number
+  /** Window length (7 | 30 | 90 | 'all') for impact_* tables. */
+  days?: number | 'all'
   /** "Now" for a table whose derived column needs it (`licenses`' active/expired status). The route
    *  handler passes `ctx.now`; omitting it falls back to the wall clock, which is fine outside tests. */
   now?: number
@@ -584,6 +584,7 @@ export function filtersFromSearchParams(params: URLSearchParams): ExportFilters 
   if (country) filters.country = country
   if (os) filters.os = os
   if (status) filters.status = status
-  if (days != null && days !== '' && Number.isFinite(Number(days))) filters.days = Number(days)
+  if (days === 'all') filters.days = 'all'
+  else if (days != null && days !== '' && Number.isFinite(Number(days))) filters.days = Number(days)
   return filters
 }

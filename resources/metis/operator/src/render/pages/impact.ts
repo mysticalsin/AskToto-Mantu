@@ -11,11 +11,13 @@ import type {
   ImpactCohortRow,
   ImpactCountryRow,
   ImpactDailyPoint,
+  ImpactFleetSummary,
   ImpactFunnelStage,
   ImpactGroupRow,
   ImpactProviderRow,
   ImpactReport,
-  ImpactUserRow
+  ImpactUserRow,
+  ImpactWindowDays
 } from '../../impact'
 import { esc, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
 import { percentBar } from './_shared'
@@ -334,6 +336,35 @@ function renderUsageDepth(report: ImpactReport): string {
     </div>`
 }
 
+function renderFleetVersions(fleet: ImpactFleetSummary): string {
+  if (!fleet.versions.length) {
+    return '<div class="empty">No deployed desktop seats reported yet.</div>'
+  }
+  const osChips = fleet.osMix
+    .map((o) => `<span class="imp-q-chip"><b>${esc(o.os)}</b> ${o.seats} seats (${o.activeUsers} active)</span>`)
+    .join('')
+  const rows = fleet.versions
+    .map(
+      (v) => `<tr>
+      <td><b>${esc(v.version)}</b>${v.isLatest ? ' <span class="pill up">latest</span>' : ''}</td>
+      <td class="muted">${esc(v.osList.join(', '))}</td>
+      <td class="num">${fmtInt(v.seats)}</td>
+      <td class="num">${fmtInt(v.activeUsers)}</td>
+      <td class="num">${fmtInt(v.messages)}</td>
+    </tr>`
+    )
+    .join('')
+  const summaryLine = fleet.latestVersion
+    ? `${fleet.totalInstalledSeats} installed seats across ${fleet.versions.length} versions · ${fleet.onLatestSeats} on ${fleet.latestVersion} · ${fleet.outdatedSeats} on older builds`
+    : `${fleet.totalInstalledSeats} installed seats across ${fleet.versions.length} builds`
+  return `<p class="muted imp-small-note">${esc(summaryLine)}</p>
+    <div class="imp-chip-list imp-mt12">${osChips}</div>
+    <div class="imp-table-wrap imp-mt12"><table data-impact-fleet>
+      <thead><tr><th>App version</th><th>OS</th><th class="num">Seats</th><th class="num">Active</th><th class="num">Msgs</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`
+}
+
 function renderValueLedger(report: ImpactReport, isExcom: boolean): string {
   const v = report.value
   const c = report.cost
@@ -375,11 +406,11 @@ function renderValueLedger(report: ImpactReport, isExcom: boolean): string {
 
   return `<div class="imp-ledger" data-impact-ledger>
     <div class="imp-ledger-row">
-      <div><b>Meeting write-up hours saved (${report.windowDays}d)</b><span class="imp-subcell">${esc(prodSub)}</span></div>
+      <div><b>Meeting write-up hours saved (${esc(winTag(report.windowDays))})</b><span class="imp-subcell">${esc(prodSub)}</span></div>
       <div class="imp-ledger-val"><b>${v.hoursSavedWindow}h</b><span class="imp-subcell">${v.annualizedHoursSaved}h / yr run-rate</span></div>
     </div>
     <div class="imp-ledger-row">
-      <div><b>Productivity value (${report.windowDays}d)</b><span class="imp-subcell">Conservative recap formula: 20% of duration, 5 to 30 min cap</span></div>
+      <div><b>Productivity value (${esc(winTag(report.windowDays))})</b><span class="imp-subcell">Conservative recap formula: 20% of duration, 5 to 30 min cap</span></div>
       <div class="imp-ledger-val"><b>${esc(fmtMoney(v.productivityValueWindow, cur))}</b><span class="imp-subcell">${v.annualizedProductivityValue != null ? `${esc(fmtMoney(v.annualizedProductivityValue, cur))} / yr` : 'rate not set'}</span></div>
     </div>
     <div class="imp-ledger-row">
@@ -387,7 +418,7 @@ function renderValueLedger(report: ImpactReport, isExcom: boolean): string {
       <div class="imp-ledger-val"><b>${esc(fmtMoney(v.licenseDisplacementWindow, cur))}</b><span class="imp-subcell">${v.annualizedLicenseDisplacement != null ? `${esc(fmtMoney(v.annualizedLicenseDisplacement, cur))} / yr` : 'benchmark not set'}</span></div>
     </div>
     <div class="imp-ledger-row">
-      <div><b>Less estimated AI spend (${report.windowDays}d)</b><span class="imp-subcell">Metered on ${c.asksWithTokens} of ${report.usage.messagesWindow} msgs (${esc(fmtPct(c.meteringCoveragePct))})</span></div>
+      <div><b>Less estimated AI spend (${esc(winTag(report.windowDays))})</b><span class="imp-subcell">Metered on ${c.asksWithTokens} of ${report.usage.messagesWindow} msgs (${esc(fmtPct(c.meteringCoveragePct))})</span></div>
       <div class="imp-ledger-val"><b>${esc(fmtUsd(c.totalSpendUsd))}</b><span class="imp-subcell">${c.cacheSavedUsd != null ? `${esc(fmtUsd(c.cacheSavedUsd))} saved via cache` : 'cache savings not reported'}</span></div>
     </div>
     <div class="imp-ledger-row total">
@@ -398,7 +429,11 @@ function renderValueLedger(report: ImpactReport, isExcom: boolean): string {
   ${settingsForm}`
 }
 
-function renderRoster(users: ImpactUserRow[], now: number, windowDays: number): string {
+function winTag(days: ImpactWindowDays): string {
+  return days === 'all' ? 'all time' : `${days}d`
+}
+
+function renderRoster(users: ImpactUserRow[], now: number, windowDays: ImpactWindowDays): string {
   const counts = {
     all: users.length,
     champion: users.filter((u) => u.stage === 'champion').length,
@@ -414,6 +449,8 @@ function renderRoster(users: ImpactUserRow[], now: number, windowDays: number): 
           const cohortGroup =
             u.stage === 'activated' || u.stage === 'installed' ? 'enable' : u.stage
           const searchBlob = `${u.displayName} ${u.email || ''} ${u.groupName} ${u.country || ''} ${u.stage} ${u.nextAction}`.toLowerCase()
+          const verNote = u.appVersion ? `v${u.appVersion}` : 'pending install'
+          const devNote = u.devices > 1 ? `${u.devices} devices · ${verNote}` : `${u.os || 'pending'} · ${verNote}`
           return `<tr
             data-roster-row
             data-stage="${esc(u.stage)}"
@@ -424,7 +461,7 @@ function renderRoster(users: ImpactUserRow[], now: number, windowDays: number): 
             data-days="${u.activeDaysWindow}"
             data-last="${u.lastActiveTs ?? 0}"
           >
-            <td><b>${esc(u.displayName)}</b><span class="imp-subcell">${u.devices > 1 ? `${u.devices} devices` : u.os || 'pending install'}</span></td>
+            <td><b>${esc(u.displayName)}</b><span class="imp-subcell">${esc(devNote)}</span></td>
             <td>${esc(u.groupName)}<span class="imp-subcell">${esc(u.tier)}</span></td>
             <td class="muted">${esc(u.country || NONE)}</td>
             <td><span class="${stageClass(u.stage)}">${esc(stageLabel(u.stage))}</span></td>
@@ -449,7 +486,7 @@ function renderRoster(users: ImpactUserRow[], now: number, windowDays: number): 
       <div class="imp-roster-controls">
         <input class="search-bar imp-roster-search" type="search" data-roster-search placeholder="Filter user, group, country..." autocomplete="off">
         <select class="imp-sort-select" data-roster-sort aria-label="Sort roster">
-          <option value="msgs">Sort: Messages (${windowDays}d)</option>
+          <option value="msgs">Sort: Messages (${esc(winTag(windowDays))})</option>
           <option value="days">Sort: Active days</option>
           <option value="spend">Sort: Est. spend</option>
           <option value="last">Sort: Most recent</option>
@@ -485,9 +522,11 @@ export function buildExcomMarkdownBrief(report: ImpactReport): string {
   const u = report.usage
   const c = report.cost
   const v = report.value
+  const winTitle = report.windowDays === 'all' ? 'All-time fleet view' : `${report.windowDays}-day window`
   const lines = [
-    `# Metis Executive Impact Brief (${report.windowDays}-day window)`,
+    `# Metis Executive Impact Brief (${winTitle})`,
     '',
+    `- **Deployed Fleet:** ${report.fleet.totalInstalledSeats} installed seats across ${report.fleet.versions.length} app versions${report.fleet.latestVersion ? ` (${report.fleet.onLatestSeats} on latest v${report.fleet.latestVersion})` : ''}`,
     `- **Adoption:** ${a.activeInWindow} of ${a.provisionedUsers} provisioned users active (${fmtPct(a.adoptionRatePct)}) | DAU ${a.dau}, WAU ${a.wau}, MAU ${a.mau} | Stickiness DAU/MAU ${fmtPct(a.dauMauStickinessPct)}`,
     `- **Change Management:** ${a.champions} champions, ${a.habitualUsers} habitual users, ${a.needsEnablement} needing enablement, ${a.atRiskDormant} at risk/dormant`,
     `- **Usage (Zero Content):** ${fmtInt(u.messagesWindow)} messages sent (${u.messagesPerActiveUser ?? 0} per active user), ${fmtInt(u.recapsWindow)} meeting recaps, ${fmtInt(u.crmSuccessWindow)} CRM pushes landed (${fmtPct(u.crmSuccessRatePct)} success)`,
@@ -514,10 +553,10 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
   const dailyRecapSeries = u.daily.map((d) => d.recaps)
   const dailySpendSeries = u.daily.map((d) => d.spendUsd)
 
-  const winBtns = ([7, 30, 90] as const)
+  const winBtns = ([7, 30, 90, 'all'] as const)
     .map(
       (d) =>
-        `<button type="button" class="imp-seg-btn${days === d ? ' on' : ''}" data-impact-window="${d}" aria-pressed="${days === d ? 'true' : 'false'}">${d}d</button>`
+        `<button type="button" class="imp-seg-btn${days === d ? ' on' : ''}" data-impact-window="${d}" aria-pressed="${days === d ? 'true' : 'false'}">${d === 'all' ? 'All' : `${d}d`}</button>`
     )
     .join('')
 
@@ -533,6 +572,8 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
     v.roiMultiple != null
       ? `${v.roiMultiple}x ROI · ${v.hoursSavedWindow}h saved (${v.annualizedHoursSaved}h/yr)`
       : `${v.hoursSavedWindow}h saved · ${v.annualizedHoursSaved}h/yr run-rate`
+  const winDisplay = days === 'all' ? 'All time' : `last ${days} days`
+  const winShort = winTag(days)
 
   return `
   <div class="imp-shell${isExcom ? ' excom-mode' : ''}" data-impact-root data-impact-privacy="${esc(report.privacyMode)}" data-impact-days="${days}">
@@ -563,7 +604,7 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
     <article class="card imp-hero-banner" data-impact-banner>
       <div class="imp-banner-top">
         <span class="imp-privacy-badge" data-privacy-badge>Zero message content${isExcom ? ' · Zero PII (ExCom Safe)' : ' · Metadata & counts only'}</span>
-        <span class="muted imp-window-tag">Window: last ${days} days</span>
+        <span class="muted imp-window-tag">Window: ${esc(winDisplay)}</span>
       </div>
       <h2 class="imp-headline">${esc(report.summary.headline)}</h2>
       <p class="imp-subline">${esc(report.summary.subline)}</p>
@@ -571,7 +612,7 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
 
     <div class="imp-kpis" data-impact-kpis>
       <article class="card kpi">
-        <div class="kpi-top"><h3>Active Users (${days}d)</h3>${fmtDelta(a.activeDeltaPct)}</div>
+        <div class="kpi-top"><h3>Active Users (${esc(winShort)})</h3>${fmtDelta(a.activeDeltaPct)}</div>
         <div class="n">${fmtInt(a.activeInWindow)} <span class="imp-n-denom">/ ${fmtInt(a.provisionedUsers)}</span></div>
         <div class="sub">DAU ${a.dau} · WAU ${a.wau} · MAU ${a.mau} · Stickiness ${esc(fmtPct(a.dauMauStickinessPct))}</div>
         ${sparklineLine(dailyUsersSeries)}
@@ -615,7 +656,7 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
       </article>
       <article class="card" data-impact-trend>
         <div class="imp-card-head">
-          <p class="eyebrow">Daily Active Users & Message Volume (${days}d)</p>
+          <p class="eyebrow">Daily Active Users & Message Volume (${esc(winShort)})</p>
           <div class="imp-legend">
             <span><i class="imp-leg-bar"></i>Messages</span>
             <span><i class="imp-leg-line"></i>Active users</span>
@@ -623,7 +664,7 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
         </div>
         ${renderDualActivityChart(u.daily)}
         <div class="imp-trend-stats">
-          <span>Active days in window: <b>${u.daily.filter((d) => d.activeUsers > 0).length} / ${days}</b></span>
+          <span>Active days in window: <b>${u.daily.filter((d) => d.activeUsers > 0).length} / ${u.daily.length}</b></span>
           <span>Avg session: <b>${u.avgSessionMin != null ? `${u.avgSessionMin} min` : 'not reported'}</b></span>
           <span>7d messages: <b>${fmtInt(u.messages7d)}</b></span>
         </div>
@@ -663,6 +704,11 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
         ${renderCountryTable(report.countries)}
       </article>
     </div>
+
+    <article class="card">
+      <p class="eyebrow">Deployed Apps & Fleet Version Coverage</p>
+      ${renderFleetVersions(report.fleet)}
+    </article>
 
     ${isExcom ? '' : renderRoster(report.users, ctx.now, days)}
   </div>`
