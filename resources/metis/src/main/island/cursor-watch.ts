@@ -96,9 +96,14 @@ export const CURSOR_REVEAL_DWELL_MS = RE_REVEAL_DWELL_MS
 /** OD-23: the top-center notch zone sits under the menu bar the pointer crosses all day, so it needs a
  *  longer rest than the right-edge band before it opens the bar. */
 export const TOP_CENTER_REVEAL_DWELL_MS = 250
+/** Interactive Liquid-Morph Island pill: deliberate dwell before auto-expanding on hover so the user can
+ *  comfortably hover the pill and click the detached satellite record button without the full bar jumping open. */
+export const ISLAND_PILL_REVEAL_DWELL_MS = 1400
 
-export function cursorRevealDwellMs(placement: OverlayPlacement): number {
-  return placement === 'right-edge' ? CURSOR_REVEAL_DWELL_MS : TOP_CENTER_REVEAL_DWELL_MS
+export function cursorRevealDwellMs(placement: OverlayPlacement, layout?: OverlayLayout): number {
+  if (placement === 'right-edge') return CURSOR_REVEAL_DWELL_MS
+  if (layout === 'island') return ISLAND_PILL_REVEAL_DWELL_MS
+  return TOP_CENTER_REVEAL_DWELL_MS
 }
 /** Extra pixels around the revealed bar before we treat the pointer as gone. */
 export const CURSOR_LEAVE_GRACE_PX = 8

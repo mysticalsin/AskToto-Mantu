@@ -24,29 +24,48 @@ import { GENERATED_FONTS } from './fonts.generated'
 // Plan 3.2: tokens (light, primary)
 // ---------------------------------------------------------------------------
 const LIGHT_TOKENS = `
-  /* -- surfaces, ink, accent, status, data (plan 3.2 light table) -- */
+  /* -- surfaces, ink, accent, status, data (Mantu Brand DNA + plan 3.2 light table) -- */
   --bg: #f8f6fd;
   --bg-2: #efeafb;
   --surface: #ffffff;
   --surface-2: #f5f1fc;
   --border: #ece5f7;
   --border-2: #ddd2ee;
-  --ink: #170826;
+  --ink: #1a0033;
   --ink-2: #5c5273;
   /* Plan 3.2 gives #6d6784; darkened to #66607d (QA's gates.mjs: the literal spec value is
      4.45:1 on --accent-soft, under the 4.5:1 floor -- this value clears bg, surface and
      accent-soft). */
   --ink-3: #66607d;
   /* --accent: rings and selected states only. --accent-fill: button/badge fills (paired with
-     --accent-ink text). --accent-text: accent-as-text. Split 2026-09-06 after gates.mjs found
-     --accent-ink on the dark --accent fill at 4.25:1, under the 4.5:1 floor -- light values are
-     identical across all three roles, only dark diverges. */
+     --accent-ink text). --accent-text: accent-as-text. */
   --accent: #7f00da;
   --accent-2: #6600ae;
   --accent-fill: #7f00da;
   --accent-soft: #f1e6fb;
   --accent-ink: #ffffff;
   --accent-text: #7f00da;
+  /* -- Mantu Group Brand DNA tokens (Primary Purple #6600AE, Bright Purple #7F00DA,
+     Accent Yellow #F8F060 paired strictly with Deep Plum #1A0033 for WCAG AAA contrast) -- */
+  --mantu-purple: #6600ae;
+  --mantu-bright: #7f00da;
+  --mantu-yellow: #f8f060;
+  --mantu-dark: #1a0033;
+  --mantu-dark-2: #2c0750;
+  --mantu-stage-bg: linear-gradient(128deg, #1a0033 0%, #3a0068 56%, #6600ae 100%);
+  --mantu-stage-ink: #ffffff;
+  --mantu-stage-muted: #e5d6fa;
+  --mantu-stage-card: rgba(255, 255, 255, 0.08);
+  --mantu-stage-border: rgba(248, 240, 96, 0.34);
+  --mantu-pill-bg: #f8f060;
+  --mantu-pill-ink: #1a0033;
+  --mantu-logo-bg: #ffffff;
+  --mantu-logo-border: rgba(127, 0, 218, 0.24);
+  --mantu-stripe: linear-gradient(90deg, #6600ae 0%, #7f00da 68%, #f8f060 100%);
+  --mantu-tip-bg: rgba(26, 0, 51, 0.94);
+  --mantu-tip-ink: #ffffff;
+  --mantu-tip-border: rgba(248, 240, 96, 0.42);
+  --mantu-watermark: #ffffff;
   --live: #10b981;
   --ok: #0a9e7d;
   --warn: #d98a00;
@@ -152,42 +171,42 @@ const LIGHT_TOKENS = `
 // aliases) is a `var(...)` reference in LIGHT_TOKENS, so it resolves through automatically.
 // ---------------------------------------------------------------------------
 const DARK_TOKENS = `
-  --bg: #0b0813;
-  --bg-2: #130f1d;
-  --surface: #120e1c;
-  --surface-2: #1a1526;
-  --border: #251d36;
-  --border-2: #332948;
-  --ink: #f3eefb;
-  --ink-2: #a99fc0;
-  /* Plan 3.2 gives #7d7394; lightened to #89809e (+9%, same hue) so 11.5px captions clear WCAG
-     AA 4.5:1 against every dark surface including --accent-soft (#231437, lighter than
-     --surface-2 -- QA's gates.mjs caught this pair at 4.48:1 with the first #877e9d nudge). See
-     operator/scripts/build-assets.mjs's contrast gate and the P0.1 report for the numbers. */
-  --ink-3: #89809e;
+  --bg: #10021f;
+  --bg-2: #1a0033;
+  --surface: #1a0033;
+  --surface-2: #240742;
+  --border: #36125c;
+  --border-2: #4c1d7a;
+  --ink: #ffffff;
+  --ink-2: #d8c8f0;
+  /* Cleared at >5.8:1 WCAG AA against every dark surface including --accent-soft (#2d0e52). */
+  --ink-3: #b4a0d4;
   --accent: #9d4dff;
-  /* White on #9d4dff is 4.25:1, under 4.5:1 -- a darker violet earns the same brand hue back its
-     required contrast for filled buttons/badges (5.96:1). Coordinator, 2026-09-06. */
-  --accent-fill: #8a2be2;
+  /* Exact Mantu Bright Purple #7f00da with #ffffff ink clears 6.84:1 WCAG AA. */
+  --accent-fill: #7f00da;
   --accent-ink: #ffffff;
-  --accent-text: #b98cff;
-  --accent-soft: #231437;
-  --data-track: #1a1526;
-  --map-ocean: #120e1c;
-  --map-land: #1f1830;
-  --map-stroke: #3a2f52;
-  --map-graticule: #251d36;
-  --map-land-hover: #2d2246;
-  --map-dot: #f3eefb;
-  --map-pill: #1a1526;
-  --chart-scale-01: #231437;
-  --chart-scale-02: #3b1f63;
-  --chart-scale-03: #5a2f95;
-  --chart-scale-04: #7d45c9;
-  --chart-scale-05: #9d4dff;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 18px 40px -18px rgba(120, 60, 200, 0.35);
-  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0);
-  --glass: rgba(18, 14, 28, 0.72);
+  --accent-text: #d0a8ff;
+  --accent-soft: #2d0e52;
+  --data-track: #260a45;
+  --map-ocean: #1a0033;
+  --map-land: #2c104d;
+  --map-stroke: #4c2378;
+  --map-graticule: #2a0d47;
+  --map-land-hover: #3d1866;
+  --map-dot: #ffffff;
+  --map-pill: #240742;
+  --chart-scale-01: #2d0e52;
+  --chart-scale-02: #491a7d;
+  --chart-scale-03: #6600ae;
+  --chart-scale-04: #7f00da;
+  --chart-scale-05: #a855ff;
+  --shadow: 0 2px 6px rgba(8, 0, 18, 0.55), 0 20px 44px -18px rgba(127, 0, 218, 0.42);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --glass: rgba(26, 0, 51, 0.82);
+  --mantu-stage-bg: linear-gradient(128deg, #1a0033 0%, #44007a 56%, #7f00da 100%);
+  --mantu-logo-bg: #ffffff;
+  --mantu-logo-border: rgba(248, 240, 96, 0.45);
+  --mantu-tip-bg: rgba(16, 2, 31, 0.96);
   /* Muted and dark so an avatar tile never blows out against dark surfaces (plan 3.6). */
   --avatar-sat: 35%;
   --avatar-light: 28%;

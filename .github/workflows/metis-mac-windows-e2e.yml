@@ -60,6 +60,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             npx vitest run \
               src/main/brain/ontology-engine.test.ts \
+              src/main/brain/hindsight-memory.test.ts \
               src/main/brain/dashboard-read.decisions.test.ts \
               src/main/brain/okf-daily-organizer.test.ts \
               src/main/brain/context.test.ts \
@@ -77,6 +78,7 @@ jobs:
           else
             npx vitest run \
               src/main/brain/ontology-engine.test.ts \
+              src/main/brain/hindsight-memory.test.ts \
               src/main/brain/dashboard-read.decisions.test.ts \
               src/main/brain/okf-daily-organizer.test.ts \
               src/main/brain/context.test.ts \
@@ -98,6 +100,35 @@ jobs:
           (cd operator && npx vitest run src/feedback/github-issues.test.ts src/feedback/azure-devops.test.ts)
           (cd teams-presence && npx vitest run src/policy.test.ts src/join.test.ts src/callback.test.ts)
           (cd meeting-bot && npx vitest run src/core/announcement.test.ts)
+
+      - name: Low-Spec 2-Core / 4 GB RAM & Full-Feature Stress Verification (384 MB V8 Heap Cap)
+        run: |
+          NODE_OPTIONS="--max-old-space-size=384" npx vitest run \
+            src/main/metis-five-deep-e2e.test.ts \
+            src/main/metis-full-feature-deep.stress.test.ts \
+            src/renderer/src/lib/metis-renderer-zero-lag.stress.test.ts \
+            src/main/low-spec-2core-4gb.stress.test.ts \
+            src/main/stress-and-adaptive.test.ts \
+            src/shared/device-budget.test.ts \
+            src/shared/speech-hardware-tier.test.ts \
+            src/main/llm/ram-efficiency.contract.test.ts \
+            src/main/crash-capture.test.ts \
+            src/main/features/screen-ocr/read-cadence.test.ts \
+            src/main/features/screen-ocr/constant-reader.test.ts \
+            src/renderer/src/lib/after-meeting-coach.test.ts \
+            src/main/speaker-stress-audit.test.ts \
+            src/main/speaker-vbx.test.ts \
+            src/main/speaker-name-resolver.test.ts \
+            src/main/speaker-id-off-switch.test.ts \
+            src/main/speaker-session-wiring.test.ts \
+            src/main/model-policy-contract.test.ts \
+            eval/speaker-separation-one-label.test.ts \
+            src/main/live-speaker-spool.test.ts \
+            src/main/speaker-embedding-host.test.ts \
+            src/main/speaker-embedding-client.test.ts \
+            src/shared/multilingual-speaker-patterns.test.ts \
+            src/shared/live-speaker-clues.test.ts \
+            src/shared/prompts.test.ts
 
       - name: Static main-import check & QA Electron bundle build
         run: |

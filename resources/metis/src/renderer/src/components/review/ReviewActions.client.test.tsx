@@ -610,7 +610,7 @@ describe('Review CRM copy uses the connector label', () => {
   const meta = { title: 'Pilot note', date: '2026-04-02T15:00:00.000Z' }
   const summary = 'Ship the pilot on Friday.'
 
-  it('names the connector when it is disconnected, pushed, missing tools, or choosing a tool', async () => {
+  it('hides CRM push when disconnected, supports Odoo MCP when connected, and names the connector on pushed/tools states', async () => {
     const disconnected = await mount(
       review({
         lines: [SPEECH],
@@ -619,8 +619,34 @@ describe('Review CRM copy uses the connector label', () => {
         mcpConnections: [{ ...HARBOR, connected: false }]
       })
     )
-    expect(disconnected.textContent).toContain('Connect Harbor Desk in Settings')
+    expect(disconnected.textContent).not.toContain('Push to CRM')
+    expect(disconnected.textContent).not.toContain('Connect Harbor Desk')
     expect(disconnected.textContent).not.toContain('Polo Pre-Sales')
+
+    const odooConnected = await mount(
+      review({
+        lines: [SPEECH],
+        recap: answer('Odoo summary payload for MCP push.'),
+        meetingMeta: meta,
+        mcpConnections: [
+          {
+            id: 'odoo',
+            kind: 'odoo',
+            label: 'Odoo',
+            endpointUrl: 'https://odoo.example.test/mcp',
+            connected: true,
+            tools: ['odoo_log_meeting_note'],
+            extraHeaders: {}
+          }
+        ]
+      })
+    )
+    expect(odooConnected.textContent).toContain('Push to Odoo')
+    await act(async () => {
+      enabledNamed(odooConnected, 'Push to Odoo')?.click()
+    })
+    expect(odooConnected.textContent).toContain('Odoo tool')
+    expect(odooConnected.textContent).toContain('odoo_log_meeting_note')
 
     markCrmPushed({ title: meta.title, date: meta.date, summary })
     const pushed = await mount(

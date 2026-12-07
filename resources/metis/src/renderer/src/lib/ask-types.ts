@@ -41,6 +41,10 @@ export interface AnswerState {
   tier?: 'base' | 'think' | 'deep'
   /** True when the answer was computed on this device: shown as "Instant answer", never as a provider's. */
   instant?: boolean
+  /** True when served from the local general-question cache at 0 LLM tokens. */
+  cached?: boolean
+  /** Estimated LLM tokens saved by this cache hit. */
+  savedTokens?: number
   /** True from the send until the new ask's first output lands: the card shows Thinking, never the previous answer. */
   awaitingFirst?: boolean
   /** The conversation mode in effect when this request was sent: the mode its answer belongs to. */
@@ -78,6 +82,8 @@ export interface AskRequest {
   context?: AskContextRequest
   history?: ChatTurn[]
   depth?: 'deeper' // set by "Go deeper" → ask for a fuller answer than the brief default
+  /** Skip the local general-question cache (set on Retry / "Ask fresh"). */
+  bypassCache?: boolean
   agentOverride?: string // pins a specific Dust agent sId regardless of tier routing (e.g. Spotlight Ref)
   providerOverride?: ProviderId // forces this one request to a provider regardless of the active `provider` setting
   // Screen fast-path: answer using main's pre-analyzed, on-device screen context instead of a fresh capture.

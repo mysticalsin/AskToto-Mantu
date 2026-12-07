@@ -179,6 +179,13 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     if (isWhisperFiles(files)) {
       const isoLang = whisperIsoLanguageCode(language ?? files.language)
       const key = `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
+      // Fast path: return cached recognizer immediately without calling os.cpus()/totalmem()/freemem() per utterance.
+      if (recognizer && recognizerKey === key && recognizerLanguage === isoLang) {
+        return recognizer
+      }
+      if (recognizer && recognizerKey !== key) {
+        throw new Error('Parakeet model files changed while the helper was active.')
+      }
       const totalMem = totalmem()
       const hwThreads = selectHardwareSpeechProfile({
         totalMemoryBytes: totalMem,
@@ -187,19 +194,22 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         arch: process.arch,
         platform: process.platform
       }).asrThreads
-      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
+      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
       const config = whisperSherpaRecognizerConfig(files, threads, isoLang)
       if (recognizer) {
-        if (recognizerKey !== key) throw new Error('Parakeet model files changed while the helper was active.')
-        if (recognizerLanguage !== isoLang) {
-          if (typeof recognizer.setConfig === 'function') {
-            recognizer.setConfig(config)
-          } else {
-            const native = addon()
-            recognizer = new native.OfflineRecognizer(config)
+        if (typeof recognizer.setConfig === 'function') {
+          recognizer.setConfig(config)
+        } else {
+          // Free the previous Whisper native ONNX arena before allocating the replacement on language switch.
+          try {
+            recognizer.free?.()
+          } catch {
+            /* best effort native release */
           }
-          recognizerLanguage = isoLang
+          const native = addon()
+          recognizer = new native.OfflineRecognizer(config)
         }
+        recognizerLanguage = isoLang
         return recognizer
       }
       const native = addon()

@@ -9,6 +9,7 @@ import {
   SPA_WORLD_SVG_PATH
 } from './spa/manifest'
 import { SECURITY_HEADERS } from './http'
+import { MANTU_MARK_SVG_DOC } from './render/brand'
 
 /** Public chrome. Access must not wrap these. Worker must not 302 them. */
 
@@ -47,6 +48,12 @@ export function publicAssetResponse(pathname: string): Response | null {
     return new Response(SPA_CSS, {
       status: 200,
       headers: headers('text/css; charset=utf-8', 'immutable')
+    })
+  }
+  if (pathname === '/assets/mantu-mark.svg') {
+    return new Response(MANTU_MARK_SVG_DOC, {
+      status: 200,
+      headers: headers('image/svg+xml; charset=utf-8', 'immutable')
     })
   }
   if (pathname === SPA_WORLD_SVG_PATH || pathname === SPA_WORLD_INDEX_PATH) {

@@ -400,6 +400,7 @@ export interface OperatorStore {
   rateBucketCount?(): number
   upsertSeat(row: SeatRow): Promise<void>
   updateSeatApproval(deviceId: string, approval: string): Promise<boolean>
+  deleteSeat?(deviceId: string): Promise<boolean>
   getSeat(deviceId: string): Promise<SeatRow | null>
   /** True only when this device inserted or updated its own Ask id. */
   insertAsk(row: AskRow): Promise<boolean>
@@ -456,6 +457,7 @@ export interface OperatorStore {
   /** Atomically bind an active verified licence to one device, preserving admin revocation. */
   bindIssuedLicense(jti: string, keyHash: string, deviceId: string, now: number): Promise<boolean>
   revokeIssuedLicense(jti: string, now: number): Promise<boolean>
+  deleteIssuedLicense?(jti: string): Promise<boolean>
 
   // Sessions (operator/src/sessions.ts owns the pure 2-minute-gap math this wraps with I/O).
   touchSession(
@@ -475,6 +477,8 @@ export interface OperatorStore {
   putGroup(row: GroupRow): Promise<void>
   deleteGroup(id: string): Promise<void>
   listGroupMembers(groupId: string): Promise<GroupMemberRow[]>
+  /** Single-query read of every group membership row (avoids N+1 on dashboard/impact loads). */
+  listAllGroupMembers?(): Promise<GroupMemberRow[]>
   putGroupMember(row: GroupMemberRow): Promise<void>
   deleteGroupMember(groupId: string, member: string): Promise<void>
   listTiers(): Promise<TierRow[]>
@@ -718,6 +722,13 @@ export function memoryStore(): OperatorStore {
       seats.set(deviceId, { ...prev, approval })
       return true
     },
+    async deleteSeat(deviceId) {
+      if (!seats.has(deviceId)) return false
+      seats.delete(deviceId)
+      for (const [id, s] of sessions) if (s.device_id === deviceId) sessions.delete(id)
+      for (let i = pulses.length - 1; i >= 0; i--) if (pulses[i].device_id === deviceId) pulses.splice(i, 1)
+      return true
+    },
     async getSeat(deviceId) {
       return seats.get(deviceId) ?? null
     },
@@ -908,6 +919,14 @@ export function memoryStore(): OperatorStore {
       issued.set(jti, { ...row, revoked: 1, activated_at: row.activated_at ?? now })
       return true
     },
+    async deleteIssuedLicense(jti) {
+      if (!issued.has(jti)) return false
+      issued.delete(jti)
+      for (const [id, seat] of seats) {
+        if (seat.license_jti === jti) seats.set(id, { ...seat, license_jti: null })
+      }
+      return true
+    },
     async touchSession(deviceId, ts, kind, geo, seatMeta) {
       const existing = openSessionFor(deviceId)
       const { session, closed } = applyPulse(
@@ -968,6 +987,9 @@ export function memoryStore(): OperatorStore {
     },
     async listGroupMembers(groupId) {
       return [...groupMembers.values()].filter((m) => m.group_id === groupId).sort((a, b) => a.added_at - b.added_at)
+    },
+    async listAllGroupMembers() {
+      return [...groupMembers.values()].sort((a, b) => a.added_at - b.added_at)
     },
     async putGroupMember(row) {
       groupMembers.set(`${row.group_id}\0${row.member}`, row)

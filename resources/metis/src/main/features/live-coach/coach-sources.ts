@@ -294,7 +294,7 @@ export function createCoachSources(deps: CoachSourcesDeps) {
         spotlight.note = pickReadTool(savedSpotlight.tools) ? 'ready' : 'no-read-tool'
       }
       for (const conn of s.mcpConnections) {
-        if (!conn.connected || !isReadOnlyMcpKind(conn.kind) || conn.id === SPOTLIGHT_REF_ID) continue
+        if (!conn.connected || (conn.kind !== 'odoo' && !isReadOnlyMcpKind(conn.kind)) || conn.id === SPOTLIGHT_REF_ID) continue
         if (rows.some((row) => row.id === conn.id)) continue
         rows.push({
           id: conn.id,
@@ -338,7 +338,7 @@ export function createCoachSources(deps: CoachSourcesDeps) {
         : s.mcpConnections.filter(
             (conn) =>
               conn.connected &&
-              isReadOnlyMcpKind(conn.kind) &&
+              (conn.kind === 'odoo' || isReadOnlyMcpKind(conn.kind)) &&
               s.liveCoachSources[conn.id] === true &&
               connectionFeedsCoach(conn)
           )

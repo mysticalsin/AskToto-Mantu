@@ -60,6 +60,8 @@ export interface OwnerSessionWiringDeps {
   privateView(): boolean
   /** G73: the provider seam live translation calls through (the same deps as the imported recap). */
   translationProviderDeps(): TranslationCallDeps
+  /** Optional general answer cache hot-memory handle so G82 data-rights erasure clears RAM immediately. */
+  answerCache?: { dropMemory(): void }
 }
 
 export interface OwnerSessionWiring {
@@ -299,7 +301,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     artifacts: artifacts.registry,
     assistants,
     userMemory,
-    dictionary: dictationMemory
+    dictionary: dictationMemory,
+    answerCache: deps.answerCache
   })
   bootstrapDataRights({
     ipcMain,

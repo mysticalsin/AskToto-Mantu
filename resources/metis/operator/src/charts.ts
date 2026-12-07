@@ -127,9 +127,16 @@ export function blueBars(values: number[], w = 220, h = 36): string {
 
 /** Overview corner map. Real choropleth, ported faithfully from CountryMap.tsx via
  * ./world/map.ts (renderCornerMapSvg): oklch fill by seat count, white 0.5 strokes,
- * invisible hit pins at real country centroids. No sample dots. */
-export function choroplethMini(countries: MapCountry[], cls = 'stat-choro'): string {
-  const svg = renderCornerMapSvg({ countries: countries.map((c) => ({ iso: c.iso, count: c.devices })) })
+ * hit pins at centroids, and visible user city dots when supplied. No sample dots. */
+export function choroplethMini(
+  countries: MapCountry[],
+  cls = 'stat-choro',
+  dots?: Array<MapDot & { count?: number }>
+): string {
+  const svg = renderCornerMapSvg({
+    countries: countries.map((c) => ({ iso: c.iso, count: c.devices })),
+    dots: dots?.map((d) => ({ lat: d.lat, lon: d.lon, city: d.city, country: d.country, count: d.count }))
+  })
   return svg.replace('class="corner-map-svg"', `class="corner-map-svg ${cls}"`)
 }
 

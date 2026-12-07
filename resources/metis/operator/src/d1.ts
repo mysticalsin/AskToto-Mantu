@@ -430,6 +430,21 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
       await db.prepare('UPDATE seats SET approval = ? WHERE device_id = ?').bind(approval, deviceId).run()
       return true
     },
+    async deleteSeat(deviceId) {
+      const existing = await db
+        .prepare('SELECT device_id FROM seats WHERE device_id = ?')
+        .bind(deviceId)
+        .first<{ device_id: string }>()
+      if (!existing) return false
+      const stmts = [
+        db.prepare('DELETE FROM sessions WHERE device_id = ?').bind(deviceId),
+        db.prepare('DELETE FROM pulses WHERE device_id = ?').bind(deviceId),
+        db.prepare('DELETE FROM seats WHERE device_id = ?').bind(deviceId)
+      ]
+      if (db.batch) await db.batch(stmts)
+      else for (const s of stmts) await s.run()
+      return true
+    },
     async getSeat(deviceId) {
       return (await db.prepare('SELECT * FROM seats WHERE device_id = ?').bind(deviceId).first<SeatRow>()) ?? null
     },
@@ -988,6 +1003,20 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         .run()
       return true
     },
+    async deleteIssuedLicense(jti) {
+      const existing = await db
+        .prepare('SELECT jti FROM issued_licenses WHERE jti = ?')
+        .bind(jti)
+        .first<{ jti: string }>()
+      if (!existing) return false
+      const stmts = [
+        db.prepare('UPDATE seats SET license_jti = NULL WHERE license_jti = ?').bind(jti),
+        db.prepare('DELETE FROM issued_licenses WHERE jti = ?').bind(jti)
+      ]
+      if (db.batch) await db.batch(stmts)
+      else for (const s of stmts) await s.run()
+      return true
+    },
     async touchSession(deviceId, ts, kind, geo, seatMeta) {
       const existing = await openSessionFor(deviceId)
       const { session, closed } = applyPulse(
@@ -1077,6 +1106,10 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         .prepare('SELECT * FROM group_members WHERE group_id = ? ORDER BY added_at ASC')
         .bind(groupId)
         .all<GroupMemberRow>()
+      return r.results
+    },
+    async listAllGroupMembers() {
+      const r = await db.prepare('SELECT * FROM group_members ORDER BY added_at ASC').all<GroupMemberRow>()
       return r.results
     },
     async putGroupMember(row) {

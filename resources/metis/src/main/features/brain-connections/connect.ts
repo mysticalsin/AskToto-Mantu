@@ -12,7 +12,12 @@ import {
   validateCustomCommand
 } from '@shared/brain-connectors'
 import type { StdioSpawn } from '../custom-mcp'
-import type { OdooAuthenticateDeps, OdooAuthenticateInput, OdooAuthenticateResult } from '../connectors'
+import {
+  ODOO_JSONRPC_WRITE_TOOLS,
+  type OdooAuthenticateDeps,
+  type OdooAuthenticateInput,
+  type OdooAuthenticateResult
+} from '../connectors'
 import { isLocalProgramRunning, onLocalProgramExit, openLocalProgram, stopLocalProgram } from './local-program'
 
 export { isLocalProgramRunning, onLocalProgramExit, stopLocalProgram }
@@ -95,7 +100,7 @@ export async function connectOdooAccount(
     label: 'Odoo',
     endpointUrl: input.baseUrl.trim(),
     connected: true,
-    tools: [],
+    tools: [...ODOO_JSONRPC_WRITE_TOOLS],
     extraHeaders: {},
     odooDatabase: input.database.trim(),
     odooLogin: input.login.trim(),

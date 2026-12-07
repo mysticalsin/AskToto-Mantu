@@ -23,6 +23,12 @@ import { EntityKindSchema } from './brain'
 import { OPERATOR_LICENSE_MAX } from './operator-license'
 import { OPERATOR_TIERS } from './operator-entitlements'
 import { OPERATOR_REPORTING_SETTINGS_DEFAULTS, OperatorReportingSettingsShape } from './operator-reporting-settings'
+import {
+  GENERAL_ANSWER_CACHE_SETTINGS_DEFAULTS,
+  GeneralAnswerCacheSettingsShape,
+  type GeneralAnswerCacheStats
+} from './general-answer-cache-settings'
+export type { GeneralAnswerCacheStats }
 import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-composition'
 import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
@@ -186,6 +192,8 @@ export const IPC = {
   // Dust conversation + the follow-up-memory idle clock). The renderer clears its own history refs; without
   // this channel that clear was a no-op for Dust users (the contamination lived server-side).
   askResetContext: 'ask:resetContext',
+  answerCacheStats: 'answer-cache:stats',
+  answerCacheClear: 'answer-cache:clear',
   streamDelta: 'stream:delta',
   streamDone: 'stream:done',
   streamError: 'stream:error',
@@ -820,6 +828,8 @@ const AskStartBaseSchema = z.object({
   context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
   depth: z.enum(['deeper']).optional(),
+  /** True when the user tapped Retry / "Ask fresh" to skip the local general-question answer cache. */
+  bypassCache: z.boolean().optional(),
   kind: z.enum(['answer', 'factcheck']).optional(), // 'factcheck' = a verification ask (think tier)
   routeOn: z.string().optional(), // the user's own words, for tier routing only; '' = a fixed coach action
   /** When true, main redacts high-confidence secrets (as redactSecrets() does for the transcript) out of THIS
@@ -889,7 +899,9 @@ export const StreamMetaSchema = z.object({
    *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay
    *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
   usedScreen: z.boolean().optional(),
-  instant: z.boolean().optional() // computed on this device: no provider answered
+  instant: z.boolean().optional(), // computed on this device: no provider answered
+  cached: z.boolean().optional(), // answered from the local general-question cache at 0 LLM tokens
+  savedTokens: z.number().optional() // estimated LLM tokens saved by this cache hit
 })
 export type StreamMeta = z.infer<typeof StreamMetaSchema>
 
@@ -1369,6 +1381,7 @@ export const BaseSettingsSchema = z.object({
    *  (operator-entitlements.ts) treats this the same as "no snapshot at all". */
   operatorEntitlementsAt: z.number().default(0),
   ...OperatorReportingSettingsShape,
+  ...GeneralAnswerCacheSettingsShape,
   /** Main-owned Screen Recording history (M2-0429); see shared/screen-permission.ts. */
   permissionState: PermissionStateSchema.default(DEFAULT_PERMISSION_STATE)
 })
@@ -1652,6 +1665,7 @@ export const DEFAULT_SETTINGS: Settings = {
   operatorIntegrationsVersion: 0,
   operatorEntitlementsAt: 0,
   ...OPERATOR_REPORTING_SETTINGS_DEFAULTS,
+  ...GENERAL_ANSWER_CACHE_SETTINGS_DEFAULTS,
   permissionState: DEFAULT_PERMISSION_STATE
 }
 

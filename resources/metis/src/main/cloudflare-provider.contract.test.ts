@@ -143,7 +143,9 @@ function encryptedProxyKeyRoute(store: string, secrets: string): boolean {
     return false
   const writer = nodes(setter)
   const branch = setter.statements.find(
-    (node): node is ts.IfStatement => ts.isIfStatement(node) && compact(node.expression) === 'useFileBackend()'
+    (node): node is ts.IfStatement =>
+      ts.isIfStatement(node) &&
+      (compact(node.expression) === 'useFileBackend()' || compact(node.expression) === 'usesMasterKeyBackend()')
   )
   if (!branch || !ts.isBlock(branch.thenStatement) || !branch.elseStatement || !ts.isBlock(branch.elseStatement))
     return false

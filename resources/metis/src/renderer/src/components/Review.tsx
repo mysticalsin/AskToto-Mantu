@@ -552,13 +552,20 @@ export const Review = memo(function Review({
   const recordedEmailIds = useRef(new Set<string>())
 
   // "Push to CRM" — manual, review-first: shows the exact payload before it ever leaves the app, then
-  // fires a single MCP tool call to BidStack. Payload is deliberately thin: title, date, and the
-  // already-AI-summarized recap text — never raw transcript lines or file paths (see the confidentiality
-  // note in the plan this feature was built against).
-  const bidstackConn = mcpConnections?.find((c) => c.id === 'bidstack')
-  const bidstackConnected = bidstackConn?.connected ?? false
-  const bidstackTools = bidstackConn?.tools ?? []
-  const crmText = crmCopy(bidstackConn?.label.trim() || 'CRM')
+  // fires a single MCP tool call to the connected CRM (Odoo or BidStack/Polo). Strictly gated: the
+  // post-call option is never offered unless an eligible CRM MCP connection is actually connected.
+  const connectedCrmConns = useMemo(
+    () => (mcpConnections ?? []).filter((c) => (c.kind === 'odoo' || c.kind === 'bidstack') && c.connected),
+    [mcpConnections]
+  )
+  const [selectedCrmId, setSelectedCrmId] = useState('')
+  const activeCrmConn =
+    connectedCrmConns.find((c) => c.id === selectedCrmId) ??
+    connectedCrmConns.find((c) => c.kind === 'odoo') ??
+    connectedCrmConns[0]
+  const crmConnected = Boolean(activeCrmConn?.connected)
+  const crmTools = activeCrmConn?.tools ?? []
+  const crmText = crmCopy(activeCrmConn?.label.trim() || 'CRM')
   const [pushOpen, setPushOpen] = useState(false)
   const [pushTool, setPushTool] = useState('')
   const [pushState, setPushState] = useState<{ phase: CrmPushPhase; error: string | null }>({
@@ -574,8 +581,15 @@ export const Review = memo(function Review({
     setPushState({ phase: 'idle', error: null })
   }, [savedPath])
   useEffect(() => {
-    if (bidstackTools && bidstackTools.length > 0 && !pushTool) setPushTool(bidstackTools[0])
-  }, [bidstackTools, pushTool])
+    if (!crmTools.length) {
+      if (pushTool) setPushTool('')
+      return
+    }
+    if (!pushTool || !crmTools.includes(pushTool)) {
+      const preferred = crmTools.find((t) => /note|recap|meeting|log|comment|push|create/i.test(t)) ?? crmTools[0]
+      setPushTool(preferred)
+    }
+  }, [crmTools, pushTool])
 
   const crmPayload: CrmPayload = useMemo(
     () => ({
@@ -609,7 +623,7 @@ export const Review = memo(function Review({
 
   const sendToCrm = async (): Promise<void> => {
     if (pushState.phase === 'sending') return
-    if (!pushTool) return
+    if (!activeCrmConn || !activeCrmConn.connected || !pushTool) return
     // Wave 4 / QA: confidential meetings never leave the device via MCP — same contract as wiki publish.
     if (confidentialFlag) {
       setPushState({ phase: 'error', error: 'This meeting is marked confidential. CRM push is blocked.' })
@@ -623,7 +637,7 @@ export const Review = memo(function Review({
     let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
     try {
       r = await window.toto.mcpPush({
-        connectionId: 'bidstack',
+        connectionId: activeCrmConn.id,
         toolName: pushTool,
         args: { ...payload, confidential: confidentialFlag },
         ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
@@ -646,11 +660,11 @@ export const Review = memo(function Review({
       setPushState({ phase: 'error', error: r.error || 'Push failed.' })
     }
   }
-  // Book next steps stays manual. Read-only Brain connections are not push targets.
+  // Book next steps stays manual. Read-only Brain connections and CRM targets (Odoo/BidStack) are excluded here.
   const taskConnections = useMemo(
     () =>
       (mcpConnections ?? []).filter(
-        (c) => c.kind !== 'bidstack' && !isReadOnlyMcpKind(c.kind) && c.connected
+        (c) => c.kind !== 'bidstack' && c.kind !== 'odoo' && !isReadOnlyMcpKind(c.kind) && c.connected
       ),
     [mcpConnections]
   )
@@ -1388,33 +1402,46 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {hasSummary && !recap?.error && !editingRecap && (
-        <section aria-live="polite">
-          <div className="mb-1.5 flex items-center justify-between">
+      {hasSummary && !recap?.error && !editingRecap && crmConnected && activeCrmConn && (
+        <section aria-live="polite" data-crm-push-section={activeCrmConn.id}>
+          <div className="mb-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-              <Send size={12} /> CRM
+              <Send size={12} /> {activeCrmConn.kind === 'odoo' ? activeCrmConn.label : 'CRM'}
             </div>
-            {bidstackConnected && !pushOpen && !crmPushed && !confidentialFlag && (
+            {connectedCrmConns.length > 1 && !crmPushed && (
+              <select
+                aria-label="Choose CRM connection"
+                value={activeCrmConn.id}
+                onChange={(e) => {
+                  setSelectedCrmId(e.target.value)
+                  setPushTool('')
+                }}
+                className="no-drag rounded-md border border-[var(--color-hair-soft)] bg-white/[0.02] px-1.5 py-0.5 text-[11px] text-[color:var(--color-ink)]"
+              >
+                {connectedCrmConns.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {!pushOpen && !crmPushed && !confidentialFlag && (
               <Chip onClick={() => setPushOpen(true)} variant="accent">
-                <Send size={13} /> Push to CRM
+                <Send size={13} /> {activeCrmConn.kind === 'odoo' ? `Push to ${activeCrmConn.label}` : 'Push to CRM'}
               </Chip>
             )}
-            {confidentialFlag && bidstackConnected && (
+            {confidentialFlag && (
               <span className="text-[11px] text-[color:var(--color-ink-3)]">CRM push blocked (confidential)</span>
             )}
           </div>
 
-          {!bidstackConnected ? (
-            <div className="text-[12px] leading-snug text-[color:var(--color-ink-3)]">
-              {crmText.connect}
-            </div>
-          ) : crmPushed ? (
+          {crmPushed ? (
             <div className="flex items-center gap-1.5 text-[13px] text-[var(--color-success)]">
               <Check size={13} /> {crmText.pushed}
             </div>
           ) : pushOpen ? (
             <div className="flex flex-col gap-2">
-              {bidstackTools && bidstackTools.length > 0 ? (
+              {crmTools.length > 0 ? (
                 <label className="flex flex-col gap-1 text-[11px] text-[color:var(--color-ink-3)]">
                   {crmText.tool}
                   <select
@@ -1422,7 +1449,7 @@ export const Review = memo(function Review({
                     onChange={(e) => setPushTool(e.target.value)}
                     className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[13px] text-[color:var(--color-ink)]"
                   >
-                    {bidstackTools.map((t) => (
+                    {crmTools.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>

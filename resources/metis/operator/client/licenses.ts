@@ -10,6 +10,8 @@ import { toast } from './toasts'
 
 export function initLicenseActions(): void {
   document.querySelectorAll<HTMLElement>('[data-license-approve]').forEach(function (b) {
+    if (b.dataset.licBound) return
+    b.dataset.licBound = '1'
     b.addEventListener('click', async function () {
       var j = await api('/v1/admin/licenses/' + encodeURIComponent(b.getAttribute('data-license-approve') || '') + '/approve', {})
       if (j && j.ok) {
@@ -22,6 +24,8 @@ export function initLicenseActions(): void {
   })
 
   document.querySelectorAll<HTMLElement>('[data-license-revoke]').forEach(function (b) {
+    if (b.dataset.licBound) return
+    b.dataset.licBound = '1'
     b.addEventListener('click', async function () {
       var j = await api('/v1/admin/licenses/' + encodeURIComponent(b.getAttribute('data-license-revoke') || '') + '/revoke', {})
       if (j && j.ok) {
@@ -33,7 +37,45 @@ export function initLicenseActions(): void {
     })
   })
 
+  document.querySelectorAll<HTMLElement>('[data-issued-delete]').forEach(function (b) {
+    if (b.dataset.licBound) return
+    b.dataset.licBound = '1'
+    b.addEventListener('click', async function () {
+      var j = await api(
+        '/v1/admin/licenses/issued/' + encodeURIComponent(b.getAttribute('data-issued-delete') || ''),
+        undefined,
+        'DELETE'
+      )
+      if (j && j.ok) {
+        toast({ kind: 'ok', text: 'License removed.' })
+        rerender(currentPage())
+      } else {
+        toast({ kind: 'error', text: (j && j.error) || 'Could not remove the license.' })
+      }
+    })
+  })
+
+  document.querySelectorAll<HTMLElement>('[data-seat-delete]').forEach(function (b) {
+    if (b.dataset.licBound) return
+    b.dataset.licBound = '1'
+    b.addEventListener('click', async function () {
+      var j = await api(
+        '/v1/admin/seats/' + encodeURIComponent(b.getAttribute('data-seat-delete') || ''),
+        undefined,
+        'DELETE'
+      )
+      if (j && j.ok) {
+        toast({ kind: 'ok', text: 'Seat removed.' })
+        rerender(currentPage())
+      } else {
+        toast({ kind: 'error', text: (j && j.error) || 'Could not remove the seat.' })
+      }
+    })
+  })
+
   document.querySelectorAll<HTMLFormElement>('[data-license-generate]').forEach(function (form) {
+    if (form.dataset.licBound) return
+    form.dataset.licBound = '1'
     form.addEventListener('submit', async function (e) {
       e.preventDefault()
       var fd = new FormData(form)
@@ -51,7 +93,62 @@ export function initLicenseActions(): void {
     })
   })
 
+  document.querySelectorAll<HTMLElement>('[data-seats-rescan]').forEach(function (btn) {
+    if (btn.dataset.licBound) return
+    btn.dataset.licBound = '1'
+    btn.addEventListener('click', async function () {
+      ;(btn as HTMLButtonElement).disabled = true
+      var j = await api('/v1/admin/seats/rescan', { mode: 'rescan' })
+      ;(btn as HTMLButtonElement).disabled = false
+      if (j && j.ok) {
+        toast({
+          kind: 'ok',
+          text:
+            'Rescan complete: ' +
+            j.valid +
+            ' valid, ' +
+            j.removed +
+            ' removed, ' +
+            j.reconciled +
+            ' reconciled.'
+        })
+        rerender(currentPage())
+      } else {
+        toast({ kind: 'error', text: (j && j.error) || 'Could not rescan seats.' })
+      }
+    })
+  })
+
+  document.querySelectorAll<HTMLElement>('[data-seats-reset]').forEach(function (btn) {
+    if (btn.dataset.licBound) return
+    btn.dataset.licBound = '1'
+    btn.addEventListener('click', async function () {
+      if (
+        typeof window.confirm === 'function' &&
+        !window.confirm(
+          'Reset all tracked seats? Issued licenses stay active, and every running Métis installation will re-register on its next heartbeat.'
+        )
+      ) {
+        return
+      }
+      ;(btn as HTMLButtonElement).disabled = true
+      var j = await api('/v1/admin/seats/rescan', { mode: 'reset' })
+      ;(btn as HTMLButtonElement).disabled = false
+      if (j && j.ok) {
+        toast({
+          kind: 'ok',
+          text: 'Seats reset (' + j.removed + ' cleared). Valid installations will re-register on next heartbeat.'
+        })
+        rerender(currentPage())
+      } else {
+        toast({ kind: 'error', text: (j && j.error) || 'Could not reset seats.' })
+      }
+    })
+  })
+
   document.querySelectorAll<HTMLElement>('[data-license-once-copy]').forEach(function (btn) {
+    if (btn.dataset.licBound) return
+    btn.dataset.licBound = '1'
     btn.addEventListener('click', async function () {
       var root = btn.parentElement
       var input = root && (root.querySelector('[data-license-once-value]') as HTMLInputElement | null)

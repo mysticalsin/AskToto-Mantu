@@ -18,6 +18,10 @@ export interface ReadCadenceInput extends ReaderGateSnapshot {
   screenChanging: boolean
   /** Percent of one core used since the previous sample. */
   cpuPercent: number
+  /** Optional hardware-adaptive CPU ceiling (default CPU_PAUSE_PERCENT). */
+  cpuPausePercent?: number
+  /** Optional hardware-adaptive idle interval (default IDLE_INTERVAL_MS). */
+  idleIntervalMs?: number
 }
 
 export type ReadCadenceDecision =
@@ -29,10 +33,12 @@ export function nextReadCadence(input: ReadCadenceInput): ReadCadenceDecision {
   if (input.displayAsleep) return { paused: true, reason: 'display-sleep' }
   if (input.batterySaver) return { paused: true, reason: 'battery-saver' }
   if (input.listenHeadroomLow) return { paused: true, reason: 'listen-headroom' }
-  if (input.cpuPercent >= CPU_PAUSE_PERCENT) return { paused: true, reason: 'cpu' }
+  const cpuPause = input.cpuPausePercent ?? CPU_PAUSE_PERCENT
+  if (input.cpuPercent >= cpuPause) return { paused: true, reason: 'cpu' }
+  const idleMs = input.idleIntervalMs ?? IDLE_INTERVAL_MS
   return {
     paused: false,
-    intervalMs: input.screenChanging ? CHANGING_INTERVAL_MS : IDLE_INTERVAL_MS,
+    intervalMs: input.screenChanging ? CHANGING_INTERVAL_MS : idleMs,
     readPixels: true
   }
 }

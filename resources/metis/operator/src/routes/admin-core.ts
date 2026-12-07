@@ -14,6 +14,7 @@ import { html, json, newCspNonce } from '../http'
 import type { D1DatabaseLike } from '../d1'
 import { listKeysJson, revokeVaultKey, rotateVaultKey, writeVaultKey } from '../keys'
 import { LICENSES_EMPTY, parseApproval } from '../fleet'
+import { rescanFleetSeats } from '../seat-rescan'
 import { mintOperatorLicense } from '../licenses/generate'
 import { renderConsole } from '../ui'
 import { defineRoute } from './registry'
@@ -31,10 +32,20 @@ import { readOperatorSettings } from './settings-store'
 import { enrollPanelPayload } from './enroll-admin'
 import { projectAskTelemetry } from '../privacy'
 
-/** The stored hourly rate and currency feed the Value tile; without a stored rate valueMinor stays null. */
-async function valueSettings(ctx: AdminCtx): Promise<{ hourlyRate: number | null; currency: string }> {
+/** The stored hourly rate, currency, and optional license-displacement benchmark feed Value and Impact. */
+async function valueSettings(ctx: AdminCtx): Promise<{
+  hourlyRate: number | null
+  currency: string
+  replacedToolName: string | null
+  replacedToolMonthlyPerSeat: number | null
+}> {
   const { values } = await readOperatorSettings(ctx.env.DB)
-  return { hourlyRate: values.hourlyRate, currency: values.currency }
+  return {
+    hourlyRate: values.hourlyRate,
+    currency: values.currency,
+    replacedToolName: values.replacedToolName,
+    replacedToolMonthlyPerSeat: values.replacedToolMonthlyPerSeat
+  }
 }
 
 /** M2-0412: the fleet model policy slice for the Models page, same "route computes it, buildDashboard
@@ -591,5 +602,49 @@ export function registerAdminCoreRoutes(): void {
     auth: 'admin',
     handler: async (_request, ctx, match) =>
       licenseOrSeatAction(ctx, param(match, 'id'), match.params.action as 'approve' | 'revoke')
+  })
+  defineRoute<AdminCtx>({
+    method: 'DELETE',
+    pattern: /^\/v1\/admin\/licenses\/issued\/(?<jti>[^/]+)$/,
+    auth: 'admin',
+    handler: async (_request, ctx, match) => {
+      const jti = param(match, 'jti')
+      if (!ctx.store.deleteIssuedLicense) return json({ ok: false, error: 'unsupported' }, 501)
+      const ok = await ctx.store.deleteIssuedLicense(jti)
+      if (!ok) return json({ ok: false, error: 'license not found' }, 404)
+      await auditLog(ctx, 'delete-license', null, jti)
+      return json({ ok: true, jti, deleted: true })
+    }
+  })
+  defineRoute<AdminCtx>({
+    method: 'POST',
+    pattern: '/v1/admin/seats/rescan',
+    auth: 'admin',
+    handler: async (request, ctx) => {
+      const body = (await request.json().catch(() => ({}))) as { mode?: unknown; staleDays?: unknown }
+      const mode = body.mode === 'reset' ? 'reset' : 'rescan'
+      const staleDays = typeof body.staleDays === 'number' ? body.staleDays : undefined
+      const summary = await rescanFleetSeats(ctx.store, ctx.now, { mode, staleDays })
+      await auditLog(
+        ctx,
+        mode === 'reset' ? 'seats-reset' : 'seats-rescan',
+        null,
+        `scanned=${summary.scanned} valid=${summary.valid} removed=${summary.removed} reconciled=${summary.reconciled}`
+      )
+      return json({ ok: true, ...summary })
+    }
+  })
+  defineRoute<AdminCtx>({
+    method: 'DELETE',
+    pattern: /^\/v1\/admin\/seats\/(?<id>[^/]+)$/,
+    auth: 'admin',
+    handler: async (_request, ctx, match) => {
+      const id = param(match, 'id')
+      if (!ctx.store.deleteSeat) return json({ ok: false, error: 'unsupported' }, 501)
+      const ok = await ctx.store.deleteSeat(id)
+      if (!ok) return json({ ok: false, error: 'seat not found' }, 404)
+      await auditLog(ctx, 'delete-seat', null, id)
+      return json({ ok: true, deviceId: id, deleted: true })
+    }
   })
 }

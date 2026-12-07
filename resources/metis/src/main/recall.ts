@@ -50,6 +50,14 @@ import { publishMeetingCard } from './brain/publish'
 import { pruneDeletedMeetingFromGraph } from './graphify'
 import { deleteMeetingWithMemoryPropagation, propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
+import {
+  deriveClusterRenames,
+  extractSavedTranscriptClocks,
+  formatTranscriptWithClocks,
+  participantsFromLines,
+  syncRenamedClustersInRecap,
+  transcriptClock
+} from './features/meetings/transcript-format'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -619,10 +627,38 @@ async function updateMeetingTranscriptUnlocked(
   if (!read.ok) return read
   const { text, encrypted: wasEncrypted } = read
 
+  const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
+    let next = syncRenamedClustersInRecap(docText, renames)
+    const parsed = parse(next)
+    if (parsed) {
+      const safeParticipants = participantsFromLines(lines).map((p) =>
+        p.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+      )
+      next = serialize(setMeetingField(parsed, 'participants', `[${safeParticipants.join(', ')}]`))
+    }
+    return next
+  }
+
+  // Derive unambiguous Speaker N -> Real Name renames from the prior transcript so the saved summary
+  // (`## Notes & follow-ups`) never stays stuck on "Speaker 1" after post-stop diarization/backfill.
+  let priorLines: TranscriptLine[] = []
+  try {
+    const priorSpeech = await decodeStoredMeetingSpeechAsync(text)
+    if (priorSpeech.ok) {
+      priorLines =
+        priorSpeech.status === 'valid'
+          ? priorSpeech.lines
+          : readLegacyTranscript(priorSpeech.publicMarkdown)
+    }
+  } catch {
+    priorLines = []
+  }
+  const clusterRenames = deriveClusterRenames(priorLines, lines)
+
   try {
     const framed = await rewriteStoredSpeechTranscriptAsync(text, lines)
     if (framed !== null) {
-      await writeSaved(fullPath, framed, wasEncrypted)
+      await writeSaved(fullPath, syncParticipantsAndRecap(framed, clusterRenames), wasEncrypted)
       return { ok: true }
     }
   } catch {
@@ -641,8 +677,19 @@ async function updateMeetingTranscriptUnlocked(
   const debriefIdx = afterStart.search(debriefRe)
   const tail = debriefIdx === -1 ? '' : afterStart.slice(debriefIdx)
   const head = text.slice(0, bodyStart)
-  const rendered = (await renderMeetingTranscriptAsync(lines)) || '_No speech captured._'
-  const updated = tail ? `${head}${rendered}\n\n${tail}` : `${head}${rendered}\n`
+  const savedClocks = extractSavedTranscriptClocks(text)
+  const preservedClocks =
+    !lines.some((line) => line.speech) &&
+    savedClocks.length === lines.length &&
+    priorLines.length === lines.length &&
+    savedClocks.length > 0
+      ? lines.map((line, i) => (priorLines[i]?.t === line.t ? savedClocks[i] : transcriptClock(line.t)))
+      : undefined
+  const rendered =
+    (preservedClocks ? formatTranscriptWithClocks(lines, preservedClocks) : await renderMeetingTranscriptAsync(lines)) ||
+    '_No speech captured._'
+  const merged = tail ? `${head}${rendered}\n\n${tail}` : `${head}${rendered}\n`
+  const updated = syncParticipantsAndRecap(merged, clusterRenames)
 
   try {
     await writeSaved(fullPath, updated, wasEncrypted)

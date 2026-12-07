@@ -11,6 +11,7 @@ import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
 import { CLOUD_SPEECH_FEATURE } from './broker-speech-settings'
 import { BRAIN_RETENTION_FEATURE } from './brain-retention-settings'
 import { OPERATOR_REPORTING_FEATURE } from './operator-reporting-settings'
+import { GENERAL_ANSWER_CACHE_FEATURE } from './general-answer-cache-settings'
 import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
 import { SCREEN_OBSERVATION_FEATURE } from './screen-observation-settings'
 import { QUIET_MODE_FEATURE } from './quiet-mode-settings'
@@ -43,6 +44,7 @@ export interface SettingEntry {
 export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   CLOUD_SPEECH_FEATURE,
   OPERATOR_REPORTING_FEATURE,
+  GENERAL_ANSWER_CACHE_FEATURE,
   PROACTIVE_CONTROLS_FEATURE,
   SCREEN_OBSERVATION_FEATURE,
   QUIET_MODE_FEATURE,

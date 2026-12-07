@@ -193,11 +193,15 @@ export function useFileBackend(): boolean {
     return true
   }
   // Production never selects the raw file backend, even when OS credential storage is unavailable.
+  // When macOS login-Keychain master-key mode is active, do not probe safeStorage here (on an ad-hoc
+  // signed macOS build safeStorage triggers a hidden SecurityAgent password prompt during boot).
   if (isProductionKeystoreBuild()) {
-    try {
-      if (!safeStorage.isEncryptionAvailable()) warnKeystoreOnce('prod-refused')
-    } catch {
-      warnKeystoreOnce('prod-refused')
+    if (!macKeychainKeyMode()) {
+      try {
+        if (!safeStorage.isEncryptionAvailable()) warnKeystoreOnce('prod-refused')
+      } catch {
+        warnKeystoreOnce('prod-refused')
+      }
     }
     return false
   }
@@ -316,6 +320,16 @@ function macKeychainKeyMode(): boolean {
   // An explicit local keystore ignores an inherited ASKTOTO_MAC_KEYCHAIN_KEY=1.
   if (localKeystoreEnabled()) return false
   return macKeychainSelected()
+}
+
+/**
+ * True when AES-GCM `encryptSecret`/`decryptSecret` is the active persistence backend:
+ * either the local file keystore (dev/QA) OR the macOS login-Keychain master key (packaged darwin).
+ * Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY=1 specifically to avoid Chromium's signature-bound
+ * safeStorage on ad-hoc signed builds so sessions and tokens survive app restarts cleanly.
+ */
+export function usesMasterKeyBackend(): boolean {
+  return useFileBackend() || macKeychainKeyMode()
 }
 
 function keychainItem(): MasterKeyItem {

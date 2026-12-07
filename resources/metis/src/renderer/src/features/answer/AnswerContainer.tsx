@@ -138,6 +138,8 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         modeId={ask.answer?.modeId}
         provider={ask.answer?.provider}
         instant={ask.answer?.instant}
+        cached={ask.answer?.cached}
+        savedTokens={ask.answer?.savedTokens}
         awaitingFirst={ask.answer?.awaitingFirst}
         completion={capturing ? undefined : answerEnding(ask.answer)}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:''.

@@ -12,6 +12,7 @@ export const CONSOLE_PATHS = [
   '/cloudflare/connect',
   '/cloudflare/callback',
   '/overview',
+  '/impact',
   '/events',
   '/profiles',
   '/realtime',

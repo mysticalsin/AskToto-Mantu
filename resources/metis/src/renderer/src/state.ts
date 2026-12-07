@@ -212,9 +212,39 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     const ro = new ResizeObserver(send)
     ro.observe(el)
     roRef.current = ro
-    // A data-overlay element mounting/unmounting (e.g. opening the mode picker) doesn't change el's own
-    // box size, so ResizeObserver alone never fires for it — watch DOM insert/remove too.
-    const mo = new MutationObserver(send)
+    // A data-overlay or data-hug-width element mounting/unmounting (e.g. opening the mode picker) doesn't
+    // change el's own box size, so ResizeObserver alone never fires for it. Filter mutations so ordinary
+    // streaming markdown text/element insertions (already covered by ResizeObserver when height changes)
+    // do not force synchronous getBoundingClientRect() + querySelector() scans on every token frame.
+    const isOverlayOrHugNode = (node: Node): boolean => {
+      if (node.nodeType !== 1) return false
+      const element = node as Element
+      return (
+        element.hasAttribute('data-overlay') ||
+        element.hasAttribute('data-hug-width') ||
+        (typeof element.querySelector === 'function' && Boolean(element.querySelector('[data-overlay], [data-hug-width]')))
+      )
+    }
+    const mo = new MutationObserver((records) => {
+      for (const rec of records) {
+        if (rec.type === 'attributes') {
+          send()
+          return
+        }
+        for (let i = 0; i < rec.addedNodes.length; i += 1) {
+          if (isOverlayOrHugNode(rec.addedNodes[i])) {
+            send()
+            return
+          }
+        }
+        for (let i = 0; i < rec.removedNodes.length; i += 1) {
+          if (isOverlayOrHugNode(rec.removedNodes[i])) {
+            send()
+            return
+          }
+        }
+      }
+    })
     mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-view'] })
     moRef.current = mo
     send()
@@ -365,6 +395,8 @@ export function useAsk(): {
               provider: m.provider,
               tier: m.tier,
               instant: m.instant,
+              cached: m.cached,
+              savedTokens: m.savedTokens,
               // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
               // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
               ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})
@@ -517,7 +549,10 @@ export function useAsk(): {
   // One deliberate exception to "exactly": main's fresh-question boundary (IPC.askStart) re-evaluates at
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
-  const retry = useCallback((): string => (lastReqRef.current ? run(lastReqRef.current, 'retry') : ''), [run])
+  const retry = useCallback(
+    (): string => (lastReqRef.current ? run({ ...lastReqRef.current, bypassCache: true }, 'retry') : ''),
+    [run]
+  )
 
   // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
   // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main
@@ -665,7 +700,10 @@ export function useSettings(): {
   const testKey = useCallback(async (provider: ProviderId, k: string) => {
     return window.toto.testApiKey(provider, k)
   }, [])
-  return { settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey }
+  return useMemo(
+    () => ({ settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey }),
+    [settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey]
+  )
 }
 
 /** How often the renderer re-polls auth status while the app is open.
@@ -763,7 +801,7 @@ export function useAuth(): {
     await window.toto.signOut()
     await refresh()
   }, [refresh])
-  return { status, bootError, signIn, signOut, refresh }
+  return useMemo(() => ({ status, bootError, signIn, signOut, refresh }), [status, bootError, signIn, signOut, refresh])
 }
 
 export const PERMISSIONS_POLL_MS = 1000
@@ -790,5 +828,5 @@ export function usePermissions(): {
   useEffect(() => {
     return startPermissionRefreshLoop(() => void refresh())
   }, [refresh])
-  return { permissions, refresh }
+  return useMemo(() => ({ permissions, refresh }), [permissions, refresh])
 }

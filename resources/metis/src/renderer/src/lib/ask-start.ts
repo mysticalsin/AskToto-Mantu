@@ -17,6 +17,7 @@ export function buildAskStart(id: string, req: AskRequest): AskStart {
     recapMode: req.recapMode,
     context: req.context,
     depth: req.depth,
+    bypassCache: req.bypassCache,
     kind: req.kind,
     routeOn: req.routeOn,
     redactPrompt: req.redactPrompt,

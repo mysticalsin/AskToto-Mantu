@@ -35,7 +35,7 @@ function reverse(array, n) {
   while (i < --j) {
     t = array[i]
     array[i++] = array[j]
-    array[j--] = t
+    array[j] = t
   }
 }
 

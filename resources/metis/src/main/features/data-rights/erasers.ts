@@ -34,6 +34,7 @@ export interface ErasureHost {
   purgeGraph(): void
   clearArtifacts(): void
   clearHistoryCache(): void
+  clearAnswerCache?(): void
   purgeOperatorQueue(): void
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
@@ -282,6 +283,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'user-memory': pathEraser(entry('user-memory'), host),
     'live-coach-consent': pathEraser(entry('live-coach-consent'), host),
     'live-coach-brief': pathEraser(entry('live-coach-brief'), host),
+    'general-answer-cache': pathEraser(entry('general-answer-cache'), host, () => host.clearAnswerCache?.()),
     'onboarding-interview': pathEraser(entry('onboarding-interview'), host),
     conversations: pathEraser(entry('conversations'), host),
     'conversation-workspace': pathEraser(entry('conversation-workspace'), host),
