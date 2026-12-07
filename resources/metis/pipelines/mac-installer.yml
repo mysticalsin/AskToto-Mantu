@@ -15,10 +15,10 @@
 # Keyless: no Cloudflare key or Operator enrolment token is embedded.
 #
 # ONE-TIME SETUP: the two reviewed macOS FFmpeg binaries are not in git and have no public download (GitHub
-# fetched them from a GitHub release this Azure repo cannot reach). Upload them once as secure files
-# (Pipelines → Library → Secure files), named exactly:
-#   ffmpeg-darwin-arm64   ffmpeg-darwin-x64
-# and let this pipeline use them (the first run asks: Permit). The build checks each against the sha256 in
+# fetched them from a GitHub release this Azure repo cannot reach). They are too big for Secure files (10 MB cap),
+# so they live in the VibeApps Azure Artifacts feed `metis-sidecars` as the Universal Package `ffmpeg-darwin`,
+# holding exactly the files `ffmpeg-darwin-arm64` and `ffmpeg-darwin-x64` (publish command: docs/WINDOWS.md, step 1).
+# The pipeline identity needs Reader on that feed. The build checks each file against the sha256 in
 # resources/ffmpeg/manifest.json, so a wrong file fails at the first step, not after packaging.
 #
 # Version: package.json's version, unchanged (the release process bumps it).
@@ -59,38 +59,35 @@ jobs:
         inputs:
           versionSpec: '22.22.3'
 
-      - task: DownloadSecureFile@1
-        name: ffmpegArm64
-        displayName: FFmpeg sidecar file (arm64)
+      - task: UniversalPackages@0
+        displayName: FFmpeg sidecar files (feed metis-sidecars)
         inputs:
-          secureFile: ffmpeg-darwin-arm64
-      - task: DownloadSecureFile@1
-        name: ffmpegX64
-        displayName: FFmpeg sidecar file (x64)
-        inputs:
-          secureFile: ffmpeg-darwin-x64
+          command: download
+          feedsToUse: internal
+          vstsFeed: VibeApps/metis-sidecars
+          vstsFeedPackage: ffmpeg-darwin
+          vstsPackageVersion: 1.0.0
+          downloadDirectory: $(Agent.TempDirectory)/ffmpeg-darwin
 
       - bash: |
           set -euo pipefail
           for arch in arm64 x64; do
             mkdir -p "resources/ffmpeg/darwin-$arch"
+            cp "$FFMPEG_DIR/ffmpeg-darwin-$arch" "resources/ffmpeg/darwin-$arch/ffmpeg"
           done
-          cp "$FFMPEG_ARM64" resources/ffmpeg/darwin-arm64/ffmpeg
-          cp "$FFMPEG_X64" resources/ffmpeg/darwin-x64/ffmpeg
           for arch in arm64 x64; do
             chmod +x "resources/ffmpeg/darwin-$arch/ffmpeg"
             # A downloaded, unsigned Mach-O may be quarantined and then killed on exec. Trust comes from the
             # reviewed sha256 that predist's check-ffmpeg-sidecar.mjs checks before running it, not from Gatekeeper.
             xattr -d com.apple.quarantine "resources/ffmpeg/darwin-$arch/ffmpeg" 2>/dev/null || true
           done
-          # Fail here, in seconds, if a secure file is not the reviewed binary.
+          # Fail here, in seconds, if a package file is not the reviewed binary.
           node scripts/check-ffmpeg-sidecar.mjs mac arm64
           node scripts/check-ffmpeg-sidecar.mjs mac x64
         workingDirectory: $(APP)
         displayName: FFmpeg sidecars (reviewed, sha256-checked)
         env:
-          FFMPEG_ARM64: $(ffmpegArm64.secureFilePath)
-          FFMPEG_X64: $(ffmpegX64.secureFilePath)
+          FFMPEG_DIR: $(Agent.TempDirectory)/ffmpeg-darwin
 
       - bash: npm ci --no-audit --no-fund
         workingDirectory: $(APP)

@@ -14,11 +14,11 @@
 #     (Win32 app), which SmartScreen does not check, or sign it once Mantu has a certificate.
 #
 # ONE-TIME SETUP: the reviewed Windows FFmpeg binary is not in git (only resources/ffmpeg/manifest.json is),
-# and FFmpeg-Builds deletes dated builds and replaces `latest`, so no URL keeps serving it. Upload the
-# reviewed ffmpeg.exe once as a secure file (Pipelines → Library → Secure files) named exactly:
-#   ffmpeg-win32-x64.exe
-# and let this pipeline use it (the first run asks: Permit). It is checked against the manifest's sha256
-# before anything else runs.
+# and FFmpeg-Builds deletes dated builds and replaces `latest`, so no URL keeps serving it. At 128 MB it is too
+# big for Secure files (10 MB cap), so it lives in the VibeApps Azure Artifacts feed `metis-sidecars` as the
+# Universal Package `ffmpeg-win32-x64`, holding exactly the file `ffmpeg-win32-x64.exe` (publish command:
+# docs/WINDOWS.md, step 1). The pipeline identity needs Reader on that feed. It is checked against the
+# manifest's sha256 before anything else runs.
 #
 # SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
 # METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
@@ -103,23 +103,27 @@ jobs:
         inputs:
           versionSpec: '22.22.3'
 
-      - task: DownloadSecureFile@1
-        name: ffmpegWin
-        displayName: FFmpeg sidecar file (win32-x64)
+      - task: UniversalPackages@0
+        displayName: FFmpeg sidecar file (feed metis-sidecars)
         inputs:
-          secureFile: ffmpeg-win32-x64.exe
+          command: download
+          feedsToUse: internal
+          vstsFeed: VibeApps/metis-sidecars
+          vstsFeedPackage: ffmpeg-win32-x64
+          vstsPackageVersion: 1.0.0
+          downloadDirectory: $(Agent.TempDirectory)/ffmpeg-win32-x64
 
       - pwsh: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force resources/ffmpeg/win32-x64 | Out-Null
-          Copy-Item $env:FFMPEG_WIN resources/ffmpeg/win32-x64/ffmpeg.exe -Force
-          # Fail here, in seconds, if the secure file is not the reviewed binary.
+          Copy-Item (Join-Path $env:FFMPEG_DIR 'ffmpeg-win32-x64.exe') resources/ffmpeg/win32-x64/ffmpeg.exe -Force
+          # Fail here, in seconds, if the package file is not the reviewed binary.
           node scripts/check-ffmpeg-sidecar.mjs win x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         workingDirectory: $(APP)
         displayName: FFmpeg sidecar (reviewed, sha256-checked)
         env:
-          FFMPEG_WIN: $(ffmpegWin.secureFilePath)
+          FFMPEG_DIR: $(Agent.TempDirectory)/ffmpeg-win32-x64
 
       - script: npm ci --no-audit --no-fund
         workingDirectory: $(APP)
