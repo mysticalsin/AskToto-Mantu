@@ -121,9 +121,19 @@ export function UpdatesSection(): JSX.Element {
     check()
   }, [check])
 
-  // Stream the progress percentage and the failure message the whole time this section is open, so a download
-  // already running in the background (auto-update) shows its bar here too. Neither event changes the phase.
+  // Stream update availability, download progress, and failure messages the whole time this section is open,
+  // so a background check or download already running shows its Install update button and bar here immediately.
   useEffect(() => {
+    const offAvailable = window.toto.onUpdateAvailable?.((d) => {
+      if (!d?.version) return
+      setResult((prev) => ({
+        ok: true,
+        current: prev?.current || '',
+        latest: d.version,
+        available: true,
+        url: prev && 'url' in prev ? prev.url : undefined
+      }))
+    })
     const offProgress = window.toto.onUpdateProgress((d) => {
       setPercent(Math.max(0, Math.min(100, Math.round(d?.percent ?? 0))))
     })
@@ -131,6 +141,7 @@ export function UpdatesSection(): JSX.Element {
       setDownloadError(d?.message ?? 'The update download failed. Open the download page to install manually.')
     })
     return () => {
+      offAvailable?.()
       offProgress()
       offError()
     }

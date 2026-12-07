@@ -1191,7 +1191,11 @@ export function App(): JSX.Element {
     suggest.clear()
     advanceMeetingSession(meetingSessionRef, 'hand-off')
     // Require a fresh consent process before any future recording session may start.
-    void patch({ lastConsentReminderAt: 0 })
+    const managedConsent = latestSettingsRef.current?.managedKeys?.includes('recordingConsent')
+    void patch({
+      lastConsentReminderAt: 0,
+      ...(managedConsent ? {} : { recordingConsent: false })
+    })
     const finalizeStopped = (): void => {
       advanceMeetingSession(meetingSessionRef, 'drained')
       setView('answer')
