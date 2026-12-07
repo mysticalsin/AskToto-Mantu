@@ -19,10 +19,20 @@ import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode }
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from './model-policy-client'
 import { createStream } from './llm'
+import { classifyExhaustion } from './llm/exhaustion'
+import {
+  isAuthFailure,
+  isCoolingDown,
+  recordAuthFailure,
+  recordExhausted,
+  recordRateLimited,
+  recordSuccess
+} from './llm/provider-health'
 import type { StreamCompletion, StreamHandle } from './llm/shared'
 import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
-import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
+import { CONVERSATION_MODES } from '@shared/ipc'
+import { canonicalizeModeId } from '@shared/meeting-mode'
 import { recapPromptFor } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
@@ -56,10 +66,11 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
  */
 export function importRecapSystemPrefixFor(mode?: string): string {
   // 'meeting' is the default persona and keeps the established import layout.
-  if (!mode || mode === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(mode))
+  const id = canonicalizeModeId(mode ?? '')
+  if (!id || id === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(id))
     return IMPORT_RECAP_SYSTEM_PREFIX
   const guard = IMPORT_RECAP_SYSTEM_PREFIX.slice(0, IMPORT_RECAP_SYSTEM_PREFIX.indexOf('\n\n') + 2)
-  return guard + recapPromptFor(mode as BuiltinMode)
+  return guard + recapPromptFor(id)
 }
 
 export function importedTranscriptText(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string {
@@ -196,6 +207,10 @@ export interface TranscriptCompletionRequest {
   /** Copy for "no provider could run it". */
   noneMessage: string
   promptCacheKey?: string
+  /** Disable hidden reasoning/thinking on providers that default to thinking mode (e.g. DeepSeek V4 Flash) for latency-sensitive calls. */
+  disableThinking?: boolean
+  /** Optional output-token ceiling for short structured replies (Coach, Intel, Translation) instead of the 8192 recap ceiling. */
+  maxOutputTokens?: number
   /** Returns failure copy when an on-device result is unusable. Only the recap path sets it. */
   validateLocal?: (text: string, completion: StreamCompletion | undefined) => string | null
   signal?: AbortSignal
@@ -212,7 +227,14 @@ export async function runTranscriptCompletion(
   const settings = deps.getSettings()
   const { transcript, label } = request
   let lastError: Error | null = null
-  const attempts = request.candidates.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
+  // Advisory provider-health ordering: try healthy providers before cooling-down ones so an expired
+  // or rate-limited provider does not burn 300-3,400 ms on every Coach/Intel/Translation call, while
+  // keeping cooling providers as last-resort fallback (never a hard lockout).
+  const prioritized = [
+    ...request.candidates.filter((p) => !isCoolingDown(p)),
+    ...request.candidates.filter((p) => isCoolingDown(p))
+  ]
+  const attempts = prioritized.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
 
   for (const provider of attempts) {
     if (request.signal?.aborted) throw new Error(`${label} was cancelled.`)
@@ -248,14 +270,21 @@ export async function runTranscriptCompletion(
         : preManagedModel
     try {
       const completed = await new Promise<string>((resolveText, rejectText) => {
+        const MAX_COMPLETION_CHARS = 262_144
         let text = ''
+        let settled = false
         let handle: StreamHandle | null = null
+        const finish = (fn: () => void): void => {
+          if (settled) return
+          settled = true
+          request.signal?.removeEventListener('abort', onAbort)
+          fn()
+        }
         const onAbort = (): void => {
           handle?.abort()
-          rejectText(new Error(`${label} was cancelled.`))
+          finish(() => rejectText(new Error(`${label} was cancelled.`)))
         }
         request.signal?.addEventListener('abort', onAbort, { once: true })
-        const settle = (): void => request.signal?.removeEventListener('abort', onAbort)
         handle =
           deps.createStream({
             providerId: provider,
@@ -268,8 +297,12 @@ export async function runTranscriptCompletion(
             refreshDustAuth: provider === 'dust' ? deps.refreshDustAuth?.(settings) : undefined,
             model,
             temperature: settings.temperature,
-            reasoningEffort: reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
+            reasoningEffort:
+              request.disableThinking && provider === 'deepseek'
+                ? 'none'
+                : reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
             idleMs: request.idleMs,
+            ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
             freshConversation: true,
             promptCacheKey: request.promptCacheKey,
             systemCacheTtl: '1h',
@@ -278,34 +311,56 @@ export async function runTranscriptCompletion(
             req,
             handlers: {
               onDelta: (delta) => {
+                if (settled) return
                 text += delta
+                if (text.length > MAX_COMPLETION_CHARS) {
+                  handle?.abort()
+                  finish(() => rejectText(new Error(`${label} provider exceeded maximum response size.`)))
+                }
               },
               onDone: (_usage, completion) => {
-                settle()
-                const localProblem = local ? request.validateLocal?.(text, completion) : null
-                if (localProblem) {
-                  rejectText(new Error(localProblem))
-                  return
-                }
-                if (completion?.status === 'incomplete') {
-                  rejectText(
-                    new Error(
-                      `${label} provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
+                finish(() => {
+                  const localProblem = local ? request.validateLocal?.(text, completion) : null
+                  if (localProblem) {
+                    rejectText(new Error(localProblem))
+                    return
+                  }
+                  if (completion?.status === 'incomplete') {
+                    rejectText(
+                      new Error(
+                        `${label} provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
+                      )
                     )
-                  )
-                  return
-                }
-                resolveText(text)
+                    return
+                  }
+                  resolveText(text)
+                })
               },
               onError: (error) => {
-                settle()
-                rejectText(new Error(`${label} provider failed before completion (${error}). Please retry.`))
+                finish(() => {
+                  if (!local) {
+                    const ex = classifyExhaustion(error)
+                    if (ex?.kind === 'rate-limit') {
+                      recordRateLimited(provider, ex.retryAfterMs)
+                    } else if (ex) {
+                      recordExhausted(provider, ex.kind, {
+                        resetAt: ex.resetAt,
+                        retryAfterMs: ex.retryAfterMs,
+                        message: error
+                      })
+                    } else if (isAuthFailure(error)) {
+                      recordAuthFailure(provider, error)
+                    }
+                  }
+                  rejectText(new Error(`${label} provider failed before completion (${error}). Please retry.`))
+                })
               }
             }
           }) ?? null
         if (request.signal?.aborted) onAbort()
       })
       if (!completed.trim()) throw new Error(`${label} provider returned an empty response.`)
+      if (!local) recordSuccess(provider)
       return completed.trim()
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))

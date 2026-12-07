@@ -84,14 +84,14 @@ describe('bundled local-model settings migration', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-2b',
-        useFor: { suggest: true, summary: false, vision: true }
+        useFor: { suggest: true, summary: false }
       }
     })
 
     expect(parsed.localLlm).toEqual({
       enabled: false,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: false, summary: false, vision: false },
+      useFor: { suggest: false, summary: false },
       fallback: false
     })
   })
@@ -103,14 +103,14 @@ describe('bundled local-model settings migration', () => {
     // onto the small on-device model (local-first preemption).
     const parsed = SettingsSchema.parse(DEFAULT_SETTINGS)
     expect(parsed.localLlm.enabled).toBe(false)
-    expect(parsed.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+    expect(parsed.localLlm.useFor).toEqual({ suggest: false, summary: false })
     expect(parsed.localLlm.fallback).toBe(false)
     // An absent localLlm key (a settings.json from a user who never touched Local AI) gets the same shape.
     const { localLlm: _omitted, ...withoutLocal } = DEFAULT_SETTINGS
     expect(SettingsSchema.parse(withoutLocal).localLlm).toEqual({
       enabled: false,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: false, summary: false, vision: false },
+      useFor: { suggest: false, summary: false },
       fallback: false
     })
   })
@@ -121,7 +121,7 @@ describe('bundled local-model settings migration', () => {
       localLlm: {
         enabled: false,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
+        useFor: { suggest: true, summary: true },
         indexFallback: true
       }
     })

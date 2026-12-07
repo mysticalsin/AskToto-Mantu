@@ -17,6 +17,7 @@
  *
  * Audit records carry a phase, an optional enum reason and counts. Never text, a term, a path or an id.
  */
+import type { DictationHistoryList, DictionaryAdd, HistoryRemove } from '@shared/dictation-library'
 import type {
   DictationMemoryAck,
   DictationRecoveryNotice,
@@ -29,6 +30,7 @@ import type {
 import { join } from 'node:path'
 import type { PriorDraft } from '../desktop-contract'
 import { createDictationDictionary, type DictationDictionary } from './dictation-dictionary'
+import { createDictationHistory, type DictationHistory } from './dictation-history'
 import { createDictationJournal, type DictationJournal, type JournalOutcome } from './dictation-journal'
 import { createMemoryKeyring, type DictationKeyCustody } from './dictation-memory-crypto'
 import { createOwnedSpanLedger, type OwnedSpan } from './dictation-owned-span'
@@ -41,6 +43,9 @@ export type DictationMemoryAuditPhase =
   | 'dictionary_learned'
   | 'dictionary_removed'
   | 'dictionary_cleared'
+  | 'dictionary_added'
+  | 'history_removed'
+  | 'history_cleared'
   | 'text_purged'
 
 /** Counts and enums only. */
@@ -99,6 +104,12 @@ export interface DictationMemory {
   dictionaryList(): Promise<DictionaryList>
   dictionaryRemove(input: DictionaryRemove): Promise<DictationMemoryAck>
   dictionaryClear(): Promise<DictationMemoryAck>
+  /** "My words": a word the person typed. Refused where text may not be kept at rest. */
+  dictionaryAdd(input: DictionaryAdd): Promise<DictationMemoryAck>
+  /** The dictation history (last 50, only recorded while remembering dictated text is on). */
+  historyList(): Promise<DictationHistoryList>
+  historyRemove(input: HistoryRemove): Promise<DictationMemoryAck>
+  historyClear(): Promise<DictationMemoryAck>
   /** The owner signed out or changed: the correction window of the previous person is forgotten. */
   onOwnerRevoked(): void
   /** Resolves when every journal write started so far has landed. Never rejects. */
@@ -142,9 +153,26 @@ export function createDictationMemory(deps: DictationMemoryDeps): DictationMemor
     now: deps.now,
     newId: deps.newId
   })
+  const history: DictationHistory = createDictationHistory({
+    rootDir: () => join(deps.rootDir(), 'history'),
+    keyring,
+    partition: () => (disposed ? null : currentPartition()),
+    ownerEpoch: () => ownerEpoch,
+    enabled: deps.enabled,
+    now: deps.now,
+    newId: deps.newId
+  })
   const ledger = createOwnedSpanLedger({ now: deps.now, newId: deps.newId })
   const pending = new Set<Promise<unknown>>()
   const refusals = new Map<string, number>()
+
+  const textAtRestAllowed = (): boolean => {
+    try {
+      return deps.atRest === undefined || deps.atRest() === 'allowed'
+    } catch {
+      return false
+    }
+  }
 
   const audit = (record: DictationMemoryAuditRecord): void => {
     try {
@@ -228,6 +256,7 @@ export function createDictationMemory(deps: DictationMemoryDeps): DictationMemor
       try {
         if (deps.enabled()) ledger.mint(text)
         background(() => journal.complete(turnId))
+        background(async () => void (await history.append(text)))
       } catch {
         /* never reaches the dictation */
       }
@@ -252,7 +281,7 @@ export function createDictationMemory(deps: DictationMemoryDeps): DictationMemor
         denied = false
       }
       if (denied) {
-        const count = (await journal.purge()) + (await dictionary.clear())
+        const count = (await journal.purge()) + (await dictionary.clear()) + (await history.clear())
         if (count > 0) audit({ phase: 'text_purged', count })
         return
       }
@@ -318,6 +347,42 @@ export function createDictationMemory(deps: DictationMemoryDeps): DictationMemor
       if (!ownerIsCurrent(owner.partition, owner.epoch)) return REFUSED
       audit({ phase: 'dictionary_cleared', count })
       if (!ownerIsCurrent(owner.partition, owner.epoch)) return REFUSED
+      return { ok: true, count }
+    },
+
+    async dictionaryAdd(input) {
+      const owner = captureOwner()
+      if (!owner) return REFUSED
+      // A managed summary-only profile keeps no text, and unreadable settings decide nothing: neither may store a word.
+      if (!textAtRestAllowed()) return REFUSED
+      const { added } = await dictionary.addTerm(input)
+      if (!added || !ownerIsCurrent(owner.partition, owner.epoch)) return REFUSED
+      audit({ phase: 'dictionary_added', count: 1 })
+      return { ok: true, count: 1 }
+    },
+
+    async historyList() {
+      const owner = captureOwner()
+      if (!owner) return { status: 'unavailable', entries: [] }
+      const listed = await history.list()
+      return ownerIsCurrent(owner.partition, owner.epoch) ? listed : { status: 'unavailable', entries: [] }
+    },
+
+    async historyRemove(input) {
+      const owner = captureOwner()
+      if (!owner) return REFUSED
+      const removed = await history.remove(input.id)
+      if (!removed || !ownerIsCurrent(owner.partition, owner.epoch)) return REFUSED
+      audit({ phase: 'history_removed', count: 1 })
+      return { ok: true, count: 1 }
+    },
+
+    async historyClear() {
+      const owner = captureOwner()
+      if (!owner) return REFUSED
+      const count = await history.clear()
+      if (!ownerIsCurrent(owner.partition, owner.epoch)) return REFUSED
+      audit({ phase: 'history_cleared', count })
       return { ok: true, count }
     },
 

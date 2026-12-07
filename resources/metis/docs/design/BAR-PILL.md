@@ -72,7 +72,8 @@ The real `ThinkingOrb` from `thinking-orbs`. One 2D canvas, package size 64, 2x 
 3. **No rec-dot on this circle.** Listen is the `listening` state (waveform in the rings). A second red disc fights that state. The Bar Listen control may keep its own rec-dot; this circle does not.
 4. **No Fit Studio.** No `#b266e9` / `#e15cff` / `#8a00f8` core on this control. Product chrome elsewhere may still use `#7F00DA`.
 
-Reduced-motion: package static representative frame. Must not throw if canvas is missing. Do not invent a CSS fallback disc.
+Reduced-motion: one package still frame (t = 0.6) and no orb clock, on macOS and Windows.
+Must not throw if canvas is missing. Do not invent a CSS fallback disc.
 
 ### Motion / state map
 
@@ -212,8 +213,17 @@ No `unpkg` / CDN. Bundle the package.
   - Fact-check: `searching`
   - Connecting: `connecting`
   - Hover: no squash
-- **Reduced-motion:** package static frame. Must not throw if canvas is missing.
-- **60fps / no jank:** package shared clock while the circle is mounted (docked on the idle bar, or alone when minimized). No custom WebGL loop. No layout reads in a frame loop. Hide/Island: **zero** orb rAF (`shouldRunOrbRaf` is false unless Bar). Pause when `document.hidden` (package).
+- **Reduced-motion:** one package still frame (t = 0.6) and no orb clock, on macOS and Windows.
+  Must not throw if canvas is missing. Round 7 still forbids a 0 fps budget: reduced motion
+  stops the loop, it does not zero `orbFrameBudget`.
+- **Sharp backing:** the 64 avatar keeps a 2x backing store on 1x and 2x displays, first frame and live loop alike (`lib/orb-backing.ts`), and is re-sized when the window moves to a display with another pixel ratio.
+- **60fps / no jank:** package draw functions on a time-based clock while the circle is mounted (docked on the idle bar, or alone when minimized). No custom WebGL loop. No layout reads in a frame loop. Hide/Island: **zero** orb rAF (`shouldRunOrbRaf` is false unless Bar). Pause when the overlay is hidden or the canvas is off screen. The overlay runs with `backgroundThrottling: false`, so `document.hidden` never flips; main pushes `overlay:visibility` (show, hide, minimize, restore, tray Show/Hide) to the overlay's own renderer only, and every orb loop stops on it (0 frames) and resumes on show.
+- **Always moving (round 7):** while the OS allows motion, the circle animates in every state,
+  including idle, focused or not. Cadence (`orbFrameBudget`): locked 60 fps cap for every
+  visible state (focused or unfocused, every vsync at 60 Hz and every second vsync at 120 Hz
+  with zero timer jitter; see `docs/design/orb-smooth-cadence.md`). Never 0 fps while visible.
+  The decorative idle gate (`metis-decor-paused`) is for the stealth rim only and never stops
+  an orb. Reduced motion is the exception: one still frame, then the loop is stopped.
 - **Click / drag latency:** expand is synchronous. No `getBoundingClientRect` on pointer-move.
 - **Spring** is for the **Bar** expanding (`--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)`), not for turning the circle into a lozenge. This spring is Bar-circle only. Do not reuse or restyle Hide/Island overlay-spring, peek hover, or park timing.
 - Hide layout and Island layout must not grow a minimize control or a second disk. Hover hit is the camera island square only (DESIGN.md). Hide 8×2 paint and Island 132×15 paint stay.
@@ -240,7 +250,8 @@ No `unpkg` / CDN. Bundle the package.
 - Aspect ratio **1** on every mood. Bounding box constant across moods. Visible size is 41. Canvas stays 64 with 2x backing. Never scale-on-appear. no-squash M on Listen.
 - Listening toolbar at production overlay width 880: no child `getBoundingClientRect` intersection. No "+ New meeting" in that row. Timer/pause do not intersect Transcript or the orb. No 100px dummy spacer.
 - Click expands; drag does not expand.
-- Reduced-motion does not throw and still paints the package static frame (not a disc we invented).
+- Reduced-motion paints the package still frame and does not run the orb clock
+  (not a slowed loop, not a disc we invented).
 - Hide/Island do not run the orb rAF (`shouldRunOrbRaf`). Bar may.
 - Renderer is `ThinkingOrb` / package 2D canvas. No WebGL sphere shader. CSS body is circular glass, not a Fit Studio radial fill.
 - No rec-dot on this circle. Listen maps to `listening`.

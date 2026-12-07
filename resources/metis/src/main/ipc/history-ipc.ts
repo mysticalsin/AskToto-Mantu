@@ -5,13 +5,16 @@
  * gate; the list request is traced through the History tracer the caller owns (see history-trace-ipc.ts).
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { withheldRecallSearch } from '@shared/coach-recall'
 import { IPC } from '@shared/ipc'
-import { getSettings } from '../store'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import { auditLog } from '../logger'
 import { safeMeetingBasename } from '../meeting-path'
+import { getSettings } from '../store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
 import { listMeetings, searchMeetingsLatest } from '../history-read'
+import { installedCompanyBrainLink } from '../brain/foundation/company-link'
 import { openExplicitly } from '../recall'
 import type { HistoryTracer } from '../infra/observability/history-trace'
 
@@ -33,7 +36,14 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   })
   ipcMain.handle(IPC.recallSearch, (e, q: string) => {
     assertMainWindow(e)
-    return requireAuth() ? searchMeetingsLatest(String(q ?? '')) : { hits: [], total: 0 }
+    if (!requireAuth()) return withheldRecallSearch()
+    const query = String(q ?? '')
+    const company = installedCompanyBrainLink()
+    if (!company) return searchMeetingsLatest(query)
+    return Promise.all([
+      searchMeetingsLatest(query),
+      company.recallLine(query).catch(() => null)
+    ]).then(([result, companyLine]) => (companyLine ? { ...result, companyLine } : result))
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)
@@ -52,6 +62,6 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     )
     if (!target.ok) return target.error
     auditLog('recall.open', { encrypted: target.encrypted })
-    return openPath(target.path)
+    return openPath(withoutVerbatimPrefix(target.path))
   })
 }

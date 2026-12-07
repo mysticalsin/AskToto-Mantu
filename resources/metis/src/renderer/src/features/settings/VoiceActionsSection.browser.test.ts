@@ -1,6 +1,6 @@
 /**
  * Settings › Speech › Voice actions in a real Chromium DOM (V06): instant apply with no Save button, the Preview
- * badge, the managed lock, the "Hey Métis" row that says why it is off, the permission row that asks only on Continue,
+ * badge, the managed lock, the permission row that asks only on Continue,
  * and the chord recorder's keyboard flow (a lone modifier is a valid chord, Escape cancels, Tab is not trapped, a
  * refusal is explained inline). window.toto is stubbed; the section is the real component.
  */
@@ -174,8 +174,8 @@ describe('Settings › Speech › Voice actions (V06)', () => {
   const toggle = () => page.getByRole('switch', { name: 'Use voice actions', exact: true })
   const conversationToggle = () => page.getByRole('switch', { name: 'Enable continuous conversation', exact: true })
   const conversationStart = () => page.getByRole('button', { name: 'Start conversation', exact: true })
-  const change = () => page.getByRole('button', { name: /^Change hold to talk shortcut/ })
-  const recorder = () => page.getByRole('textbox', { name: 'Hold to talk shortcut' })
+  const change = () => page.getByRole('button', { name: /^Change speech to text shortcut/ })
+  const recorder = () => page.getByRole('textbox', { name: 'Speech to text shortcut' })
   const hold = async (key: string, ms: number): Promise<void> => {
     await page.keyboard.down(key)
     if (ms > 0) await page.waitForTimeout(ms)
@@ -342,14 +342,11 @@ describe('Settings › Speech › Voice actions (V06)', () => {
     expect((await inspect()).patches).toEqual([])
   })
 
-  it('"Hey Métis" is off and disabled with an honest reason while its gate is closed, even if the profile says on', async () => {
-    await mount({ settings: { voiceActions: { enabled: true, wakeWord: true } } })
-    const wake = page.getByRole('switch', { name: 'Listen for “Hey Métis”' })
-    await wake.waitFor()
-    expect(await wake.isDisabled()).toBe(true)
-    expect(await wake.getAttribute('aria-checked')).toBe('false')
-    expect(await page.locator('section').textContent()).toContain('Not available yet.')
-    await wake.click({ force: true })
+  it('does not offer a listen-for-name row', async () => {
+    await mount({ settings: { voiceActions: { enabled: true } } })
+    await page.getByRole('switch', { name: 'Use voice actions' }).waitFor()
+    expect(await page.getByRole('switch', { name: 'Listen for “Hey Métis”' }).count()).toBe(0)
+    expect(await page.locator('section').textContent()).not.toContain('Not available yet.')
     expect((await inspect()).patches).toEqual([])
   })
 
@@ -445,7 +442,7 @@ describe('Settings › Speech › Voice actions (V06)', () => {
       await page.keyboard.press('Tab')
       await page.locator('[data-voice-chord-recorder="idle"]').waitFor()
       expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? '')).not.toBe(
-        'Hold to talk shortcut'
+        'Speech to text shortcut'
       )
       expect((await inspect()).patches).toEqual([])
       expect(

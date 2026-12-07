@@ -28,8 +28,7 @@ function toggleRows(file: string): Row[] {
       else if (c === '>' && depth === 0 && source[end - 1] !== '=') break
     }
     const tag = source.slice(start, end + 1)
-    const key =
-      /\b(?:reportedP|p)atch\(\{\s*(\w+)\s*:/.exec(tag)?.[1] ?? (/\bpatchTap\(/.test(tag) ? 'tapControl' : null)
+    const key = /\b(?:reportedP|p)atch\(\{\s*(\w+)\s*:/.exec(tag)?.[1] ?? null
     rows.push({
       file,
       line: source.slice(0, start).split('\n').length,
@@ -58,9 +57,7 @@ describe('every ToggleRow that patches a settings key honours its managed lock',
     const unlocked = rows
       .filter((r) => r.key !== null)
       .filter((r) => {
-        // The tap-control card computes one `locked` flag from managedKeys.includes('tapControl').
-        const lock =
-          r.key === 'tapControl' ? /disabled=\{locked\}/ : new RegExp(`managedKeys\\.includes\\('${r.key}'\\)`)
+        const lock = new RegExp(`managedKeys\\.includes\\('${r.key}'\\)`)
         return !/disabled=\{/.test(r.tag) || !lock.test(r.tag)
       })
       .map((r) => `${r.file}:${r.line} ${r.label} (${r.key})`)

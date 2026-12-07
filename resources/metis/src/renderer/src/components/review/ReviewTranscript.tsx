@@ -5,8 +5,12 @@ import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { ReviewMarks } from './ReviewMarks'
 import { TextButton } from '../ui'
-import { clock, clockMinutes, speakerDisplay } from './review-format'
+import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
+import { SpeakerNameChoices, useStableSpeakerChoices } from '../SpeakerNameChoices'
+import { useMeetingAttendeeNames } from '../../lib/use-meeting-attendees'
+import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
  *  the full speech transcript with a Copy action once opened. Presentational only; Review owns the state. */
@@ -23,8 +27,9 @@ type TranscriptProps = {
  *  scrolls to the cited line. Hidden for a live meeting, which has no saved file yet. */
 export function ReviewTranscript({
   savedFile,
+  startedAt,
   ...props
-}: TranscriptProps & { savedFile?: string | null }): JSX.Element {
+}: TranscriptProps & { savedFile?: string | null; startedAt?: number | null }): JSX.Element {
   const jump = (item: RecordItem): void => {
     if (!item.citation) return
     props.onOpenChange(true)
@@ -40,8 +45,13 @@ export function ReviewTranscript({
     source?.startedAt,
     props.speechLines.map((line) => line.t)
   )
+  const jumpToLine = (t: number): void => {
+    props.onOpenChange(true)
+    setTimeout(() => document.querySelector(`[data-t="${t}"]`)?.scrollIntoView({ block: 'center' }), 50)
+  }
   return (
     <>
+      {savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />}
       {savedFile ? (
         <MeetingRecordPanel
           file={savedFile}
@@ -74,6 +84,8 @@ export function TranscriptDisclosure({
   onCopy,
   divider = null
 }: TranscriptProps & { divider?: { index: number; at: number } | null }): JSX.Element {
+  const meetingAttendees = useMeetingAttendeeNames(open)
+  const choiceLabels = useStableSpeakerChoices(speechLines, meetingAttendees)
   if (!open) {
     return (
       // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
@@ -121,16 +133,31 @@ export function TranscriptDisclosure({
               <Fragment key={i}>
                 {divider?.index === i ? <SpeechRouteDivider at={divider.at} /> : null}
                 <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
-                  <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
                   <span
                     className={
-                      'shrink-0 text-[10px] font-semibold uppercase ' +
+                      'shrink-0 text-[11px] font-semibold uppercase ' +
                       (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
                     }
                   >
                     {speakerDisplay(l)}
+                    <SpeakerNameChoices labels={choiceLabels} current={speakerDisplay(l)} />
+                    {speakerConfirmationBadge(l) ? (
+                      <span
+                        data-speaker-badge="confirmed"
+                        className={
+                          'ml-1 rounded-full px-1.5 py-px text-[11px] font-semibold uppercase ' +
+                          'tracking-wide text-[color:var(--color-ink-3)]'
+                        }
+                        style={{ border: '1px solid var(--color-hair-soft)' }}
+                      >
+                        Confirmed
+                      </span>
+                    ) : null}
                   </span>
-                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
+                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">
+                    {transcriptDisplayText(l)}
+                  </span>
                 </div>
               </Fragment>
             ))}

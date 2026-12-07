@@ -9,12 +9,9 @@
 //                     intra-app tab/window switches are covered by screen-preprocess's 6s content
 //                     re-check, so AX permissions are deliberately NOT required here).
 //
-//   ocr [path|-]      One-shot. Reads an image (file path, or stdin with '-'), runs Vision's
-//                     VNRecognizeTextRequest (accurate mode; GA API for years, deterministic), prints
-//                     one JSON object {width, height, lines:[{text, confidence, box:[x,y,w,h]}]} and
-//                     exits. box is Vision-normalized (origin bottom-left, 0..1) — the TS consumer
-//                     sorts top-to-bottom. Spawn-per-call: OCR is throttled upstream (≥2.5s between
-//                     describes), so a ~100ms process start is cheaper than keeping a server alive.
+//   ocr --serve       One long-lived process. Background QoS. A request line is id, tab, base64.
+//                     One JSON reply line, then it waits. It exits after 60s idle. `ocr [path|-]`
+//                     remains the one-shot reader.
 //
 //   transcribe <wav> [locale]  One-shot. Runs Apple's Speech framework (SFSpeechRecognizer) fully
 //                     on-device over a 16kHz mono WAV file and prints the plain-text transcription to
@@ -96,10 +93,6 @@
 //                     a paste: it writes the clipboard, keeps the change count as an ownership token, pastes, and
 //                     restores the previous clipboard only if the change count is still its token. Terminals take
 //                     the paste only, with control characters removed and no Return. Prints ONE JSON object.
-//   ax-control        Long-running (G38). The Métis-owned Accessibility helper for computer control: a JSON-lines
-//                     request/response loop on stdin/stdout (hello, snapshot, act, release) with opaque per-snapshot
-//                     element tokens, one confirmed action per call, readback and typed stale-token refusals. The
-//                     whole implementation is native/mac-helper/ComputerControl.swift; this file only dispatches.
 //   watch-modifiers [--interval-ms N]  Long-running, permission-free (V01, the voice hold chord). Polls two idle
 //                     state queries every N ms (default 40, clamped to 20-200): which modifier keys are down
 //                     (CGEventSource.flagsState, device-dependent bits kept so Right Command differs from Left)
@@ -109,13 +102,6 @@
 //                     global monitor and no Input Monitoring request, and the protocol has no field for a key
 //                     code: a key press only moves the counter. src/shared/voice/modifier-mask.ts owns the
 //                     line format and the bit values below.
-//
-//   speak --voice <id> [--rate <0.5-1.5>]  One-shot (G27). Reads text from stdin, speaks with an installed
-//                     AVSpeechSynthesizer voice, and emits started/ended/cancelled or a machine error line. SIGTERM
-//                     stops immediately; speech never outlives its parent. Text is never passed in argv.
-//
-//   speak-voices      One-shot, read-only. Prints installed voices as JSON {voices:[{id,name,language}]}; it never
-//                     downloads or requests a voice.
 //
 //   calendar-status   One-shot, read-only (G65). Prints {status}: notDetermined, denied, restricted, writeOnly or
 //                     fullAccess (EKEventStore.authorizationStatus). It never raises a system prompt.
@@ -131,14 +117,12 @@
 //                     it with what the person confirmed before reporting the event as created.
 import AppKit
 import EventKit
-import AVFoundation
 import ApplicationServices
 import Carbon.HIToolbox
 import CryptoKit
 import Darwin
 import Security
 import Speech
-import Vision
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -147,13 +131,42 @@ func fail(_ message: String) -> Never {
 
 // MARK: - watch-frontmost
 
-func emitFrontmost(_ app: NSRunningApplication?) {
+private var lastEmittedFrontmost = ""
+
+func frontmostWindowTitle(pid: pid_t) -> String {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return ""
+    }
+    for info in list {
+        guard let ownerPid = info[kCGWindowOwnerPID as String] as? Int32, ownerPid == pid else { continue }
+        let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+        if layer != 0 { continue }
+        if let raw = info[kCGWindowName as String] as? String {
+            let cleaned = raw
+                .replacingOccurrences(of: "\t", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
+        }
+    }
+    return ""
+}
+
+func emitFrontmost(_ app: NSRunningApplication?, deduplicate: Bool = false) {
     guard let app else { return }
     // Tabs are the field separator — strip them from free-text fields (same rule as the PS watcher).
     let bundle = (app.bundleIdentifier ?? "pid-\(app.processIdentifier)")
         .replacingOccurrences(of: "\t", with: " ")
     let name = (app.localizedName ?? "").replacingOccurrences(of: "\t", with: " ")
-    print("\(bundle)\t\(app.processIdentifier)\t\(name)")
+    let winTitle = frontmostWindowTitle(pid: app.processIdentifier)
+    let display = winTitle.isEmpty || winTitle.caseInsensitiveCompare(name) == .orderedSame
+        ? name
+        : "\(name) - \(winTitle)"
+    let line = "\(bundle)\t\(app.processIdentifier)\t\(display)"
+    if deduplicate && line == lastEmittedFrontmost { return }
+    lastEmittedFrontmost = line
+    print(line)
     fflush(stdout)
 }
 
@@ -173,6 +186,10 @@ func watchFrontmost() -> Never {
         queue: .main
     ) { note in
         emitFrontmost(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+    // Also notice same-app window switches (e.g. opening an Incognito / Private Browsing window in Chrome/Safari).
+    Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+        emitFrontmost(NSWorkspace.shared.frontmostApplication, deduplicate: true)
     }
     RunLoop.main.run()
     exit(0)
@@ -267,72 +284,6 @@ func watchModifiers(_ options: [String]) -> Never {
     timer.setEventHandler { poll() }
     timer.resume()
     RunLoop.main.run()
-    exit(0)
-}
-
-// MARK: - ocr
-
-struct OcrLine: Codable {
-    let text: String
-    let confidence: Double
-    let box: [Double]
-}
-
-struct OcrResult: Codable {
-    let width: Int
-    let height: Int
-    let lines: [OcrLine]
-}
-
-func runOcr(inputPath: String) -> Never {
-    let data: Data
-    if inputPath == "-" {
-        data = FileHandle.standardInput.readDataToEndOfFile()
-    } else {
-        guard let fileData = FileManager.default.contents(atPath: inputPath) else {
-            fail("ocr: could not read \(inputPath)")
-        }
-        data = fileData
-    }
-    guard !data.isEmpty,
-          let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else {
-        fail("ocr: input is not a decodable image")
-    }
-
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
-
-    let handler = VNImageRequestHandler(cgImage: image, options: [:])
-    do {
-        try handler.perform([request])
-    } catch {
-        fail("ocr: \(error.localizedDescription)")
-    }
-
-    var lines: [OcrLine] = []
-    for observation in request.results ?? [] {
-        guard let candidate = observation.topCandidates(1).first else { continue }
-        let box = observation.boundingBox
-        lines.append(
-            OcrLine(
-                text: candidate.string,
-                confidence: Double(candidate.confidence),
-                box: [box.origin.x, box.origin.y, box.size.width, box.size.height]
-            )
-        )
-    }
-
-    let result = OcrResult(width: image.width, height: image.height, lines: lines)
-    do {
-        let encoded = try JSONEncoder().encode(result)
-        FileHandle.standardOutput.write(encoded)
-        FileHandle.standardOutput.write("\n".data(using: .utf8)!)
-    } catch {
-        fail("ocr: could not encode result: \(error.localizedDescription)")
-    }
     exit(0)
 }
 
@@ -1108,120 +1059,6 @@ func runActivatePid(pidText: String) -> Never {
     emitJson(ActivatePidResult(activated: activated), command: "activate-pid")
 }
 
-// MARK: - speak
-
-let maxSpeakChars = 8000
-
-func emitSpeakLine(_ line: String) {
-    print(line)
-    fflush(stdout)
-}
-
-final class SpeakDelegate: NSObject, AVSpeechSynthesizerDelegate {
-    var onStart: () -> Void = {}
-    var onFinish: () -> Void = {}
-    var onCancel: () -> Void = {}
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) { onStart() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onCancel() }
-}
-
-func runSpeak(_ options: [String]) -> Never {
-    let usage = "usage: metis-mac-helper speak --voice <id> [--rate <0.5-1.5>]"
-    var voiceId: String?
-    var rate: Float = 1.0
-    var index = 0
-    while index < options.count {
-        guard index + 1 < options.count else { fail(usage) }
-        switch options[index] {
-        case "--voice":
-            voiceId = options[index + 1]
-        case "--rate":
-            guard let value = Float(options[index + 1]), value.isFinite else { fail(usage) }
-            rate = min(1.5, max(0.5, value))
-        default:
-            fail(usage)
-        }
-        index += 2
-    }
-
-    let parent = getppid()
-    let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
-    parentWatch.setEventHandler { exit(0) }
-    parentWatch.resume()
-    if getppid() != parent { exit(0) }
-
-    let data = FileHandle.standardInput.readDataToEndOfFile()
-    let text = String(String(decoding: data, as: UTF8.self).prefix(maxSpeakChars))
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else {
-        emitSpeakLine("ended")
-        exit(0)
-    }
-
-    let utterance = AVSpeechUtterance(string: text)
-    guard let id = voiceId, let voice = AVSpeechSynthesisVoice(identifier: id) else {
-        emitSpeakLine("error no_voice")
-        exit(2)
-    }
-    utterance.voice = voice
-    utterance.rate = min(
-        AVSpeechUtteranceMaximumSpeechRate,
-        max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate)
-    )
-
-    let synthesizer = AVSpeechSynthesizer()
-    let delegate = SpeakDelegate()
-    delegate.onStart = { emitSpeakLine("started") }
-    delegate.onFinish = {
-        emitSpeakLine("ended")
-        exit(0)
-    }
-    delegate.onCancel = {
-        emitSpeakLine("cancelled")
-        exit(0)
-    }
-    synthesizer.delegate = delegate
-
-    signal(SIGTERM, SIG_IGN)
-    let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-    terminate.setEventHandler {
-        synthesizer.stopSpeaking(at: .immediate)
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-            emitSpeakLine("cancelled")
-            exit(0)
-        }
-    }
-    terminate.resume()
-
-    synthesizer.speak(utterance)
-    withExtendedLifetime(parentWatch) {
-        withExtendedLifetime(terminate) {
-            withExtendedLifetime(synthesizer) {
-                withExtendedLifetime(delegate) { RunLoop.main.run() }
-            }
-        }
-    }
-    exit(0)
-}
-
-struct SpeakVoice: Encodable {
-    let id: String
-    let name: String
-    let language: String
-}
-
-struct SpeakVoicesResult: Encodable {
-    let voices: [SpeakVoice]
-}
-
-func runSpeakVoices() -> Never {
-    let voices = AVSpeechSynthesisVoice.speechVoices().map {
-        SpeakVoice(id: $0.identifier, name: $0.name, language: $0.language)
-    }
-    emitJson(SpeakVoicesResult(voices: voices), command: "speak-voices")
-}
-
 // MARK: - ax-focus-snapshot / ax-insert (G23, dictation insertion)
 
 /// Applications that are terminals whatever their elements say. Anything else is classified from its element.
@@ -1230,7 +1067,7 @@ let axTerminalBundleIds: Set<String> = [
     "io.alacritty", "org.alacritty", "dev.warp.Warp-Stable", "dev.warp.Warp", "com.mitchellh.ghostty",
     "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio", "com.cmuxterm.app", "net.sourceforge.iTerm"
 ]
-/// Label words that make a text field secure (S-13). Mirrors the Windows helper's list, plus the computer-control words.
+/// Label words that make a text field secure (S-13). Mirrors the Windows helper's list.
 let axSecretLabelPattern = "pass(word|code|phrase)|\\bpin\\b|secret|\\bcvv\\b|security code|card number|senha|contrase\u{00F1}a|mot de passe|passwort"
 /// Applications positively known to host plain text fields (no shell, no embedded terminal). Terminal-safe is the
 /// DEFAULT: an application that is neither listed here nor showing a single-line field is sanitised and paste-only.
@@ -1327,7 +1164,7 @@ func resolveFocusedElement() -> AxResolution {
     let description = axText(element, kAXDescriptionAttribute as String).lowercased()
     // Secure: a secure text field, or the system says secure keyboard input is on (a password prompt anywhere).
     // A text field that names itself a password (title, description, placeholder) is secure even when the application
-    // does not use the secure subrole (S-13), as on Windows (metis-win-ax.ps1) and in computer control.
+    // does not use the secure subrole (S-13), as on Windows (metis-win-ax.ps1).
     let labelText = [kAXTitleAttribute, kAXPlaceholderValueAttribute].map { axText(element, $0 as String) }
         .joined(separator: " ") + " " + description + " " + roleDescription
     let namesSecret = (role == (kAXTextFieldRole as String) || role == (kAXTextAreaRole as String)
@@ -1460,7 +1297,7 @@ struct AxInsertRequest: Decodable {
     let selectionLocation: Int
     let selectionLength: Int
     let text: String
-    let allowPaste: Bool
+    let allowPaste: Bool, preferPaste: Bool? // preferPaste: per-app rule, skip the AX write and paste (needs allowPaste)
 }
 
 struct AxInsertResult: Encodable {
@@ -1615,7 +1452,7 @@ func runAxInsert() -> Never {
 
     // 3. AX insertion by selected-text replacement. Terminals never take this path: their text area is the
     //    scrollback, not the shell, so only a paste reaches the command line.
-    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String) {
+    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String), !(request.allowPaste && request.preferPaste == true) {
         let status = AXUIElementSetAttributeValue(snapshot.element, kAXSelectedTextAttribute as CFString, text as CFString)
         if status == .success || !axDefiniteRefusals.contains(status) {
             // Only a definite refusal means nothing was written. A success, a messaging timeout or any other status
@@ -1705,17 +1542,19 @@ func runAxInsert() -> Never {
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|ax-control|watch-modifiers|speak|speak-voices|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
+    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|watch-modifiers|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
 }
 switch arguments[1] {
 case "watch-frontmost":
     watchFrontmost()
-case "ax-control":
-    runAxControl(Array(arguments.dropFirst(2)))
 case "watch-modifiers":
     watchModifiers(Array(arguments.dropFirst(2)))
 case "ocr":
-    runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
+    if arguments.count >= 3 && arguments[2] == "--serve" {
+        runOcrServer()
+    } else {
+        runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
+    }
 case "transcribe":
     guard arguments.count >= 3 else {
         fail("usage: metis-mac-helper transcribe <wav-path> [locale]")
@@ -1746,10 +1585,6 @@ case "bundle-copies":
     runBundleCopies(bundleId: arguments[2])
 case "tcc-status":
     runTccStatus(Array(arguments.dropFirst(2)))
-case "speak":
-    runSpeak(Array(arguments.dropFirst(2)))
-case "speak-voices":
-    runSpeakVoices()
 case "automation-ask":
     guard arguments.count >= 3 else {
         fail("usage: metis-mac-helper automation-ask <bundle-id>")

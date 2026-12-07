@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ dialog: {}, globalShortcut: {} }))
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
-vi.mock('../computer-control/computer-control-runtime', () => ({ releaseComputerControl: vi.fn() }))
 
 import {
   createFocusDecisionDialog,
@@ -41,7 +40,7 @@ describe('Escape source on Electron globalShortcut (G40)', () => {
   })
 })
 
-describe('Escape also ends computer control (G38)', () => {
+describe('an Escape release hook runs before the hold (G38)', () => {
   it('releases the helper first, then runs the hold, and keeps the hold when the release throws', () => {
     const order: string[] = []
     let fire: () => void = () => undefined

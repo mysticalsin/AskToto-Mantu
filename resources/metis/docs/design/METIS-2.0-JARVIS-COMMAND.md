@@ -1,15 +1,17 @@
 # Métis 2.0 Jarvis Command Experience
 
-**Status:** Approved for implementation by the owner, 2026-09-20. One of three overlapping voice/orb/bar
+**Status:** The wake phrase in this note was removed. Hold-to-talk is the command path. One of three overlapping voice/orb/bar
 designs (with `DESIGN.md`+`BAR-PILL.md`+`ORB-SELECTION.md` and `METIS-2.0-CAP2-WAKE-ADAPTERS.md`)
 reconciled by M2-0093 (TASK-030) — see `DESIGN.md` § Bar sphere.
+**2026-11-28:** The separate command text hotkey and its panel are retired. Cmd/Ctrl+Shift+M opens Ask.
+Voice actions and dictation stay.
 **Product:** Métis desktop app
 **Platforms:** macOS universal and Windows x64
 **Reference:** local exported reference video
 
 ## Product brief
 
-Build Métis into a calm, fast meeting companion that can be summoned by a configurable keyboard shortcut and, after an explicit opt-in, the local phrase **“Hey Métis.”** It must support a compact top-center command pill or a dedicated right-edge sidecar, depending on the user’s chosen placement. A spoken request creates one clear, typed action proposal. Métis can perform safe in-app actions immediately; every action that opens an external app, opens a URL, creates or captures content, types, clicks, sends, or changes a file requires an explicit visible confirmation.
+Build Métis into a calm, fast meeting companion that can be summoned by a configurable keyboard shortcut or hold-to-talk. It must support a compact top-center command pill or a dedicated right-edge sidecar, depending on the user’s chosen placement. A spoken request creates one clear, typed action proposal. Métis can perform safe in-app actions immediately; every action that opens an external app, opens a URL, creates or captures content, types, clicks, sends, or changes a file requires an explicit visible confirmation.
 
 The experience must be equally usable on a Mac and a Windows PC. The implementation must be TypeScript/Electron-first, packaged inside the signed app, and must not add a Python sidecar, a shared vendor secret, a runtime model download, or a cloud audio dependency. It must remain responsive on devices with 8–16 GB of RAM and must never degrade active meeting transcription to provide a command feature.
 
@@ -53,10 +55,7 @@ Needs the same command and sidecar experience as macOS without a hidden Mac-only
 5. A cross-platform, static adapter allowlist:
    - Métis-only actions may run immediately.
    - Application launch, URL navigation, camera launch, file creation, typing, click, send, delete, upload, download, account action, payment, credential, and permission actions require confirmation or remain unavailable.
-6. Opt-in local wake activation architecture:
-   - Exact default phrase: “Hey Métis.”
-   - Wake opens the command surface; wake text or audio never has execution authority.
-   - The shortcut is always available as a fallback.
+6. No always-on name listener. Hold-to-talk and the shortcut open a command. A name by itself does not.
 7. Performance and reliability instrumentation with physical packaged-app QA on macOS and Windows.
 
 ## Out of scope
@@ -119,7 +118,7 @@ The production wake model must meet all of these gates before it is enabled in a
 3. It passes false-wake, miss-rate, CPU, RAM, microphone recovery, and active-meeting coexistence tests on packaged macOS and Windows applications.
 4. It pauses rather than competes with protected transcription/import work under memory pressure.
 
-The initial technical candidate is a first-party “Hey Métis” model exported for a sandboxed Electron worker using the Heed preprocessing contract. Heed itself is a v0.1 upstream and therefore requires a signed-package proof before activation. If the model gate is not passed, voice activation remains unavailable while keybind and push-to-talk command use remain fully functional; the UI must say why rather than pretending it is enabled.
+There is no always-on name listener. Hold-to-talk and the keybind remain the command path.
 
 ## Performance requirements
 
@@ -155,16 +154,15 @@ On 8 GB systems, command activation must not cold-start a local LLM, a multimoda
 
 ### Voice activation
 
-1. Given voice activation is disabled, when “Hey Métis” is spoken, then no command session starts.
-2. Given voice activation is enabled and the production model is available, when “Hey Métis” is detected, then Métis opens the placement-appropriate command surface and starts one bounded command session.
-3. Given Escape, Stop, microphone loss, lock, sleep, or pressure pause, when a wake listener exists, then it stops immediately and does not retain raw audio.
+1. A name by itself, on the command channel or in a meeting, does not start a command session.
+2. Hold-to-talk with an explicit command still proposes that one command.
+3. Escape, Stop, microphone loss, lock, or sleep ends the hold. The hold does not retain raw audio.
 
 ## Risks and mitigations
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| A wake model lacks acceptable redistribution provenance | Medium | High | Do not package it; retain shortcut and push-to-talk; complete first-party model gate. |
-| Wake processing competes with active transcription on 8 GB devices | Medium | High | Separate worker, memory-pressure pause, synthetic and physical device gates. |
+| An always-on listener would compete with meeting transcription | Medium | High | No always-on listener ships. Hold-to-talk is the command path. |
 | An ASR error proposes an unsafe operation | Medium | High | Typed allowlist, one action, visible confirmation, nonce/expiry recheck in main. |
 | Sidecar redraw causes flashing or resize churn | Medium | Medium | Fixed outer geometry, sidecar state isolation, transform/opacity-only motion, trace gate. |
 | Windows app mapping differs from macOS | High | Medium | Disclosed platform-specific adapter mapping and physical EXE tests; no silent substitution. |
@@ -175,9 +173,9 @@ On 8 GB systems, command activation must not cold-start a local LLM, a multimoda
 
 Ship placement normalization, sidecar UI, shortcut summon, bounded command capture, typed proposals, main-owned confirmation, static adapter policy, cancellation, and performance instrumentation. This phase delivers a working, cross-platform “summon Métis” experience using keybind and explicit command mic input.
 
-### Phase B: Local wake model pilot
+### Phase B: Name listener
 
-Implement the sandboxed worker boundary, model asset integrity checks, opt-in settings, and packaged macOS/Windows tests. Enable “Hey Métis” only after the model provenance and device-quality gates pass.
+Removed. There is no always-on name listener and no model to package for one.
 
 ### Phase C: Browser Assist evaluation
 
@@ -190,4 +188,4 @@ If separately approved, add a user-selected browser-only assist surface with one
 | Use a TypeScript/Electron core, not the upstream control loops | 2026-09-20 | Preserves Windows parity, packaging control, and consent boundaries. |
 | Right Edge excludes Bar | 2026-09-20 | A horizontal Bar is structurally incompatible with the right-edge interaction. |
 | Audio may propose but never execute | 2026-09-20 | Prevents meeting audio, ASR errors, or compromised renderer input from gaining desktop authority. |
-| Use a model gate for “Hey Métis” | 2026-09-20 | No reviewed drop-in model currently clears licensing, privacy, and performance requirements. |
+| No always-on name listener | 2026-11-27 | Hold-to-talk and the shortcut are the command path. |

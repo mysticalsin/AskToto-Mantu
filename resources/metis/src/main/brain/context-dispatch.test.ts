@@ -151,7 +151,7 @@ describe('brain context dispatch', () => {
     expect(streams.size).toBe(0)
   })
 
-  it('under a hedge race the hold joins the race cleanups and a cancel stops dispatch', async () => {
+  it('a cleanup holder receives the hold and a cancel stops dispatch', async () => {
     const { dispatch, streams } = setup()
     dispatch.set(readyEnvelope())
     const proof = deferred<boolean>()

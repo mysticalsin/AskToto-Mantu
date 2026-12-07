@@ -5,7 +5,6 @@ import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CREDENTIAL_INVENTORY,
-  CREDENTIAL_REFUSAL_COPY,
   credentialsFor,
   type CredentialId,
   type CredentialTrigger
@@ -185,9 +184,9 @@ async function seedProfile(): Promise<void> {
     dustSessionOrigin: 'oauth',
     mcpConnections: [
       {
-        id: 'plane',
-        kind: 'plane',
-        label: 'Plane',
+        id: 'odoo',
+        kind: 'odoo',
+        label: 'Odoo',
         endpointUrl: 'https://plane.example.test/mcp',
         connected: true,
         tools: ['create_issue'],
@@ -320,7 +319,7 @@ describe('G20: production cleanup against a real profile folder', () => {
     expect(s.operatorEnrollState).toBe('unenrolled')
     expect(s.licenseValid).toBe(false)
     expect(s.dustSessionOrigin).toBe('cli')
-    expect(s.mcpConnections[0]).toMatchObject({ id: 'plane', connected: false, tools: [] })
+    expect(s.mcpConnections[0]).toMatchObject({ id: 'odoo', connected: false, tools: [] })
     expect(s.trialStartedAt).toBe(1_700_000_000_000) // not a credential: clearing it would restart the trial
     expect(existsSync(join(userData, 'meetings', 'a-meeting.md'))).toBe(true)
     expect(existsSync(join(userData, '.brain', 'index.json'))).toBe(true)
@@ -343,7 +342,7 @@ describe('G20: production cleanup against a real profile folder', () => {
     expect(present('settings.json')).toBe(true)
   })
 
-  it('refuses to remove the Dust CLI seed when the stored Dust key cannot be read, and says so without the key', async () => {
+  it('sign-out does not read or clear a Dust CLI keychain copy, and leaks nothing', async () => {
     const store = await import('./store')
     store.setSettings({ dustSessionOrigin: 'oauth' } as never)
     writeFileSync(join(userData, 'key-dust.bin'), Buffer.from('enc:legacy-bytes-the-keychain-must-open'))
@@ -353,14 +352,11 @@ describe('G20: production cleanup against a real profile folder', () => {
     const { runCredentialCleanup } = await import('./credential-cleanup')
     const { productionClearers } = await import('./credential-clearers')
     const receipt = await runCredentialCleanup('signOut', productionClearers())
-    expect(receipt.results.find((r) => r.credential === 'dust-cli-seed')?.outcome).toBe('refused')
+    expect(receipt.results.map((r) => String(r.credential))).not.toContain('dust-cli-seed')
     expect(receipt.failed).toBe(0)
     expect(everything()).not.toContain('synthetic-')
     expect(everything()).not.toContain('keychain locked')
-    const { lastCredentialReadRefusal } = await import('./credential-read-denial')
-    expect(lastCredentialReadRefusal('provider-api-key', 'dust')?.message).toBe(
-      CREDENTIAL_REFUSAL_COPY['keychain-locked']
-    )
+    expect(everything()).not.toContain(SECRET('dust'))
   })
 
   it('disconnecting a provider removes the Dust pair and never reports the key', async () => {

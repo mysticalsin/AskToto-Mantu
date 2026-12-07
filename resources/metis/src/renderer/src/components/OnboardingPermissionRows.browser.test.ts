@@ -20,7 +20,7 @@ const HARNESS = `
 import { createElement as h, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { MicSetupActions, requestSetupMic } from ${modulePath('components/OnboardingMicSetup.tsx')}
-import { ScreenSetupActions, useScreenSetup } from ${modulePath('components/OnboardingScreenSetup.tsx')}
+import { OnboardingCaptureRight } from ${modulePath('components/OnboardingCaptureRight.tsx')}
 import { micRowStatus } from ${modulePath('lib/onboarding-setup-rows.ts')}
 import { onAppActive } from ${modulePath('lib/permission-ask.ts')}
 
@@ -48,18 +48,34 @@ window.toto = {
     return kind === 'screenRecording'
   },
   attestScreenPermission: async () => {},
-  revealAppCopy: async () => {}
+  revealAppCopy: async () => {},
+  // The shared capture-rights flow (the same one Settings uses): Allow raises the real request in main.
+  captureRightAsk: async (kind) => {
+    state.asked.push(kind)
+    const d = state.screen
+    if (d === 'not-asked') {
+      state.screen = 'needs-relaunch'
+      return { outcome: 'prompted' }
+    }
+    if (d === 'denied') {
+      state.opened.push(kind)
+      return { outcome: 'opened-settings' }
+    }
+    return { outcome: 'none' }
+  },
+  captureRightTestScreen: async () => ({ state: 'passed' }),
+  relaunch: async () => {
+    state.relaunched += 1
+  }
 }
 
 function Rows() {
-  const screen = useScreenSetup(true)
   const [mic, setMic] = useState('checking')
   const micRequest = useRef(null)
   useEffect(() => {
     const recheck = async () => {
       const perms = await window.toto.getPermissions()
       setMic(micRowStatus(perms.microphone).state)
-      screen.setPerms(perms)
     }
     void recheck()
     return onAppActive(() => void recheck())
@@ -74,7 +90,7 @@ function Rows() {
         }
       })),
     h('section', { 'aria-label': 'Meeting audio & screen' },
-      h(ScreenSetupActions, { perms: screen.perms, check: screen.check, onRequest: () => void screen.request(), onRecheck: screen.recheck })))
+      h(OnboardingCaptureRight, { onStatus: (report) => (state.report = report) })))
 }
 const root = createRoot(document.getElementById('root'))
 root.render(h(Rows))
@@ -82,7 +98,7 @@ window.__unmountRows = () => root.unmount()
 `
 
 // Not under test here, and it would open real loopback audio: the self-test only runs once screen is granted.
-const SELF_TEST_MODULE = `export async function runLoopbackSelfTest() { return true }`
+const SELF_TEST_MODULE = `export async function runBrowserMeetingAudioTest() { return { state: 'passed' } }`
 
 async function bundleHarness(): Promise<string> {
   const rendererRoot = resolve(rendererSrc, '..')
@@ -99,8 +115,7 @@ async function bundleHarness(): Promise<string> {
         enforce: 'pre',
         resolveId: (id: string, importer?: string) => {
           if (id === HARNESS_ID || id === SELF_TEST_ID) return id
-          if (id === '../lib/loopback-self-test' && importer?.endsWith('/OnboardingScreenSetup.tsx'))
-            return SELF_TEST_ID
+          if (id === '../lib/meeting-audio-test' && importer?.endsWith('/CaptureRightRow.tsx')) return SELF_TEST_ID
           return null
         },
         load: (id: string) => (id === HARNESS_ID ? HARNESS : id === SELF_TEST_ID ? SELF_TEST_MODULE : null)
@@ -126,6 +141,9 @@ type RowsState = {
   reads: number
   requests: (string | null)[]
   opened: string[]
+  asked: string[]
+  relaunched: number
+  report?: { state: string; detail: string }
 }
 
 declare global {
@@ -169,7 +187,15 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
     await page.evaluate(
       ({ mic, scr, plat }) => {
         Object.defineProperty(navigator, 'platform', { get: () => plat })
-        window.__rowsState = { microphone: mic, screen: scr, reads: 0, requests: [], opened: [] }
+        window.__rowsState = {
+          microphone: mic,
+          screen: scr,
+          reads: 0,
+          requests: [],
+          opened: [],
+          asked: [],
+          relaunched: 0
+        }
       },
       { mic: microphone, scr: screen, plat: platform }
     )
@@ -180,14 +206,14 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
   const state = (): Promise<RowsState> => page.evaluate(() => structuredClone(window.__rowsState))
   const row = (name: string) => page.getByRole('region', { name, exact: true })
 
-  it('showing the rows raises no prompt; each row offers one Continue and no Allow', async () => {
+  it('showing the rows raises no prompt; the microphone offers Continue and meeting audio & screen offers Allow', async () => {
     await mount('unknown', 'not-asked')
     await row('Microphone').getByRole('button', { name: 'Continue', exact: true }).waitFor()
-    await row('Meeting audio & screen').getByRole('button', { name: 'Continue', exact: true }).waitFor()
+    await row('Meeting audio & screen').getByRole('button', { name: 'Allow', exact: true }).waitFor()
     expect(await row('Microphone').getByRole('button').count()).toBe(1)
     expect(await row('Meeting audio & screen').getByRole('button').count()).toBe(1)
-    expect(await page.getByRole('button', { name: /allow/i }).count()).toBe(0)
     expect((await state()).requests).toEqual([])
+    expect((await state()).asked).toEqual([])
   })
 
   it('the microphone Continue raises exactly one prompt, for the microphone only', async () => {
@@ -197,46 +223,48 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
     expect((await state()).requests).toEqual(['microphone'])
   })
 
-  it('the meeting audio & screen Continue opens the pane and the guided helper, never a prompt (C32 Part D)', async () => {
+  it('Allow makes the real system request (not just a Settings pane) and a grant that needs a reopen says so once', async () => {
     await mount('granted', 'not-asked')
-    await row('Meeting audio & screen').getByRole('button', { name: 'Continue', exact: true }).click()
-    await page.waitForFunction(() => window.__rowsState.opened.length === 1)
-    expect(await state()).toMatchObject({ requests: [], opened: ['screenRecording'] })
+    await row('Meeting audio & screen').getByRole('button', { name: 'Allow', exact: true }).click()
+    await page.waitForFunction(() => window.__rowsState.asked.length === 1)
+    expect(await state()).toMatchObject({ requests: [], opened: [], asked: ['meetingAudio'] })
+    await row('Meeting audio & screen').getByText('Métis needs to reopen to finish.', { exact: false }).waitFor()
+    expect(await row('Meeting audio & screen').getByRole('button').count()).toBe(1)
+    await row('Meeting audio & screen').getByRole('button', { name: 'Reopen now', exact: true }).click()
+    await page.waitForFunction(() => window.__rowsState.relaunched === 1)
+    // The relaunch resumes setup at this step.
+    expect(await page.evaluate(() => window.localStorage.getItem('metis.onboarding.resumeSetup'))).toBe('1')
   })
 
-  it('denied rows never ask: they say macOS won’t ask again and open the matching Privacy pane', async () => {
-    await mount('denied', 'denied')
+  it('a denied screen right opens System Settings and says it is waiting; after two tries it says what to check', async () => {
+    await mount('granted', 'denied')
+    const screenRow = row('Meeting audio & screen')
+    await screenRow.getByRole('button', { name: 'Open System Settings', exact: true }).click()
+    await page.waitForFunction(() => window.__rowsState.opened.length === 1)
+    await screenRow.getByText('Waiting for you in System Settings', { exact: false }).waitFor()
+    expect(await page.getByText(/Try again/).count()).toBe(0)
+    await screenRow.getByRole('button', { name: 'Open System Settings', exact: true }).click()
+    await page.waitForFunction(() => window.__rowsState.opened.length === 2)
+    await screenRow.getByText('switched on in the list', { exact: false }).waitFor()
+  })
+
+  it('denied microphone never asks: it says macOS won’t ask again and opens the matching Privacy pane', async () => {
+    await mount('denied', 'granted')
     await row('Microphone').getByText("macOS won't ask again once you've said no.", { exact: false }).waitFor()
     expect(await page.getByRole('button', { name: 'Continue', exact: true }).count()).toBe(0)
     await row('Microphone')
       .getByText('Turn on Métis in System Settings › Privacy & Security › Microphone.', { exact: false })
       .waitFor()
     await row('Microphone').getByRole('button', { name: 'Open System Settings', exact: true }).click()
-    await row('Meeting audio & screen').getByRole('button', { name: 'Open System Settings', exact: true }).click()
-    await page.waitForFunction(() => window.__rowsState.opened.length === 2)
-    expect(await state()).toMatchObject({ requests: [], opened: ['microphone', 'screenRecording'] })
+    await page.waitForFunction(() => window.__rowsState.opened.length === 1)
+    expect(await state()).toMatchObject({ requests: [], opened: ['microphone'] })
   })
 
-  it('C32 Windows: denied rows say where to click and offer one "Open Settings" to the exact page', async () => {
-    await mount('denied', 'denied', 'Win32')
-    await row('Microphone').getByText('Settings › Privacy & security › Microphone', { exact: false }).waitFor()
-    expect(await page.getByText(/macOS/).count()).toBe(0)
-    expect(await row('Microphone').getByRole('button').count()).toBe(1)
-    expect(await row('Meeting audio & screen').getByRole('button').count()).toBe(1)
-    await row('Microphone').getByRole('button', { name: 'Open Settings', exact: true }).click()
-    await row('Meeting audio & screen').getByRole('button', { name: 'Open Settings', exact: true }).click()
-    await page.waitForFunction(() => window.__rowsState.opened.length === 2)
-    expect(await state()).toMatchObject({ requests: [], opened: ['microphone', 'screenRecording'] })
-    const before = (await state()).reads
-    await page.evaluate(() => {
-      window.__rowsState.microphone = 'granted'
-      window.__rowsState.screen = 'granted'
-      document.dispatchEvent(new Event('visibilitychange'))
-      window.dispatchEvent(new Event('focus'))
-    })
-    await page.waitForFunction((n) => window.__rowsState.reads > n, before)
-    await row('Microphone').getByRole('button').waitFor({ state: 'detached' })
-    await row('Meeting audio & screen').getByRole('button').waitFor({ state: 'detached' })
+  it('Windows: needs no OS permission; Ready after the self-tests, and the row reports ready', async () => {
+    await mount('granted', 'granted', 'Win32')
+    await page.waitForFunction(() => window.__rowsState.report?.state === 'ready', undefined, { timeout: 10_000 })
+    expect(await row('Meeting audio & screen').getByRole('button').count()).toBe(0)
+    expect((await state()).asked).toEqual([])
   })
 
   it('a grant made in System Settings shows when Métis becomes active again', async () => {

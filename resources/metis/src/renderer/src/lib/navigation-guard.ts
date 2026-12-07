@@ -143,7 +143,7 @@ export async function resolveReviewGuardChoice(
   choice: NavigationGuardChoice,
   save: (() => Promise<boolean>) | undefined,
   startsMeeting: boolean,
-  now: () => number = Date.now
+  now: () => number = () => performance.now()
 ): Promise<{ proceed: boolean; notice?: string }> {
   if (choice === 'cancel') return { proceed: false }
   if (choice === 'discard') return { proceed: true }

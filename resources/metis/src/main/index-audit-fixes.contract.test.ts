@@ -104,7 +104,7 @@ describe('MQA-038 — a renderer crash re-syncs the renderer-owned meeting state
   it('keeps that state at module scope so the crash handler can actually reach it', () => {
     // Recovery reloads the SAME window (pinned by c-main-fixes.contract.test.ts), so createWindow() never
     // re-runs — the state has to outlive the IPC-registration closure it used to be declared in.
-    expect(indexSrc).toMatch(/^let listeningActive = false$/m)
+    expect(indexSrc).toMatch(/^function isMeetingListening\(\): boolean \{$/m)
     expect(indexSrc).toMatch(/^let lastPlainAskAt = 0/m)
   })
 })
@@ -308,7 +308,9 @@ describe('MQA-064 — a failed MCP key write reaches the user instead of wedging
   it('routes the thrown, user-authored diagnostic through the {ok,error} channel the card renders', () => {
     const handler = sliceBetween('ipcMain.handle(IPC.mcpSaveConnection', 'ipcMain.handle(IPC.mcpDisconnect')
     expect(handler).toMatch(/try \{\s*setMcpApiKey\(connectionId, apiKey\)/)
-    expect(handler).toMatch(/return \{\s*ok: false as const,\s*error: error instanceof Error \? error\.message :/)
+    expect(handler).toMatch(
+      /return \{\s*ok: false as const,\s*error: redactConnectorToken\(\s*error instanceof Error \? error\.message :/
+    )
   })
 })
 
@@ -363,7 +365,7 @@ describe('MQA-081 — a wrong-monitor capture is flagged and keyed to the displa
     disp: { id: number }
   ) => { displayMismatch: boolean; dispId: number }
   const resolveCapture = (): ResolveCapture => {
-    const block = sliceBetween("const capturedId = String(src.display_id ?? '')", 'return { image: jpeg.toString')
+    const block = sliceBetween("const capturedId = String(src.display_id ?? '')", 'return {')
     return new Function('src', 'matched', 'disp', `${block}\nreturn { displayMismatch, dispId }`) as ResolveCapture
   }
 

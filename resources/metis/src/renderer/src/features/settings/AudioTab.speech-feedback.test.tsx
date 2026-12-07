@@ -1,0 +1,318 @@
+import { cloneElement, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
+import { AudioTab } from './AudioTab'
+
+const hooks = vi.hoisted(() => ({
+  slots: new Map<string, { current: unknown }>(),
+  effects: new Map<string, () => void | (() => void)>(),
+  cleanups: [] as Array<() => void>,
+  scope: 'root',
+  next: 0
+}))
+
+vi.mock('thinking-orbs', () => ({ ThinkingOrb: () => null }))
+
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react')>()
+  const take = (): string => `${hooks.scope}#${hooks.next++}`
+  return {
+    ...actual,
+    useContext: () => {
+      take()
+      return undefined
+    },
+    useEffect: (fn: () => void | (() => void)) => {
+      hooks.effects.set(take(), fn)
+    },
+    useLayoutEffect: (fn: () => void | (() => void)) => {
+      hooks.effects.set(take(), fn)
+    },
+    useId: () => `h-${take()}`,
+    useCallback: <T,>(fn: T) => {
+      take()
+      return fn
+    },
+    useMemo: <T,>(fn: () => T) => {
+      take()
+      return fn()
+    },
+    useRef: (init: unknown) => {
+      const key = take()
+      if (!hooks.slots.has(key)) hooks.slots.set(key, { current: init })
+      return hooks.slots.get(key)
+    },
+    useState: (init: unknown) => {
+      const key = take()
+      if (!hooks.slots.has(key)) {
+        hooks.slots.set(key, { current: typeof init === 'function' ? (init as () => unknown)() : init })
+      }
+      const slot = hooks.slots.get(key)!
+      return [
+        slot.current,
+        (next: unknown) => {
+          slot.current = typeof next === 'function' ? (next as (prev: unknown) => unknown)(slot.current) : next
+        }
+      ]
+    }
+  }
+})
+
+type Props = Record<string, unknown>
+type El = ReactElement<Props>
+
+const ipc = {
+  getInputSessionContext: vi.fn(async () => {
+    throw new Error('denied')
+  })
+}
+
+function totoStub() {
+  const subscribe = () => () => undefined
+  return {
+    getPermissions: async () => null,
+    getInputSessionContext: ipc.getInputSessionContext,
+    onInputSessionRevoked: subscribe,
+    onInputSessionEnded: subscribe,
+    startInputSession: async () => ({ ok: false, reason: 'denied' }),
+    asrBundled: async () => true,
+    parakeetStatus: async () => ({ addonError: null }),
+    speechPackState: async () => null,
+    componentOffloadPreview: async () => ({ ok: false, reason: 'unavailable' }),
+    componentOffloadConfirm: async () => ({ ok: false, reason: 'unavailable' }),
+    componentOffloadReceipts: async () => [],
+    onSpeechPackProgress: subscribe,
+    speechPackAction: async () => ({ ok: false, reason: 'unavailable' }),
+    voiceActions: { onState: subscribe, getState: async () => null, setChordRecorderActive: async () => undefined },
+    dictationStatus: { onState: subscribe, getState: async () => null }
+  }
+}
+
+function expand(node: ReactNode, path = 'root'): ReactNode {
+  if (Array.isArray(node)) return node.map((child, idx) => expand(child, `${path}[${idx}]`))
+  if (!isValidElement(node)) return node
+  const type = node.type as { prototype?: { isReactComponent?: boolean }; name?: string } | string
+  if (typeof type === 'function' && !type.prototype?.isReactComponent) {
+    const scope = `${path}/${type.name || 'fn'}`
+    const prevScope = hooks.scope
+    const prevNext = hooks.next
+    hooks.scope = scope
+    hooks.next = 0
+    let rendered: ReactNode
+    try {
+      rendered = (type as (props: Props) => ReactNode)((node as El).props)
+    } finally {
+      hooks.scope = prevScope
+      hooks.next = prevNext
+    }
+    return expand(rendered, scope)
+  }
+  return cloneElement(node, undefined, expand((node as El).props?.children, `${path}/${String(type)}`) as ReactNode)
+}
+
+function collect(node: ReactNode, out: El[] = []): El[] {
+  if (Array.isArray(node)) {
+    node.forEach((child) => collect(child, out))
+    return out
+  }
+  if (!isValidElement(node)) return out
+  out.push(node as El)
+  collect((node as El).props?.children, out)
+  return out
+}
+
+function textOf(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join('')
+  if (isValidElement(node)) return textOf((node as El).props?.children)
+  return ''
+}
+
+function settings(overrides: Partial<PublicSettings> = {}): PublicSettings {
+  return PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: false,
+    providerReady: false,
+    visionReady: false,
+    hasKeys: {},
+    hasEncryption: true,
+    resolvedMeetingsFolder: '',
+    ...overrides
+  })
+}
+
+function mount(overrides: Partial<PublicSettings> = {}) {
+  hooks.slots.clear()
+  hooks.effects.clear()
+  hooks.cleanups = []
+  const refreshSettings = vi.fn(async () => undefined)
+  const value = settings(overrides)
+  const view = () => {
+    hooks.next = 0
+    const tree = expand(
+      createElement(AudioTab, { settings: value, patch: async () => value, refreshSettings })
+    )
+    const all = collect(tree)
+    return { all, html: renderToStaticMarkup(tree as ReactElement), refreshSettings }
+  }
+  return { view, refreshSettings }
+}
+
+async function runEffects(): Promise<void> {
+  for (const fn of hooks.effects.values()) {
+    try {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') hooks.cleanups.push(cleanup)
+    } catch {
+      /* one settings effect must not hide the microphone control */
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function labelled(all: El[], label: string, type: string | undefined = 'button'): El {
+  const found = all.find((el) => (type === undefined || el.type === type) && textOf(el) === label)
+  if (!found) throw new Error(`no ${String(type)} labelled ${label}`)
+  return found
+}
+
+beforeEach(() => {
+  hooks.slots.clear()
+  hooks.effects.clear()
+  hooks.cleanups = []
+  hooks.next = 0
+  ipc.getInputSessionContext.mockReset().mockRejectedValue(new Error('denied'))
+  vi.stubGlobal('window', {
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    toto: totoStub()
+  })
+  vi.stubGlobal('document', {
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    visibilityState: 'visible'
+  })
+  vi.stubGlobal('navigator', {
+    platform: 'MacIntel',
+    mediaDevices: {
+      enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'built-in', label: '', groupId: 'g' }],
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined
+    }
+  })
+})
+
+afterEach(() => {
+  for (const cleanup of hooks.cleanups) cleanup()
+  vi.unstubAllGlobals()
+})
+
+const cloudOnly = {
+  enterpriseLive: { managed: true, inferenceMode: 'cloud-only' as const, summaryOnly: false }
+}
+
+function expectNoSonioxKey(all: El[], html: string): void {
+  expect(all.some((el) => el.props['aria-label'] === 'Soniox API key')).toBe(false)
+  expect(all.some((el) => el.type === 'button' && textOf(el) === 'Save Soniox key')).toBe(false)
+  expect(html.includes('Could not save Soniox key')).toBe(false)
+  expect(html.includes('Could not remove Soniox key')).toBe(false)
+  expect(html.includes('aria-label="Transcript source"')).toBe(true)
+  expect(html.includes('Cloudflare Nova-3')).toBe(true)
+  expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(true)
+  expect(html.includes('aria-label="CF AI Gateway id for Nova"')).toBe(true)
+}
+
+describe('Speech settings feedback for cloud speech, microphones, and locked audio', () => {
+  it('does not keep a Soniox key field when the retired provider has no seated key', () => {
+    const { view, refreshSettings } = mount({
+      ...cloudOnly,
+      cloudSttProvider: 'soniox',
+      hasKeys: { soniox: false }
+    })
+    const first = view()
+    expectNoSonioxKey(first.all, first.html)
+    expect(first.html.includes('Cloudflare token is not seated yet.')).toBe(true)
+    expect(refreshSettings).not.toHaveBeenCalled()
+  })
+
+  it('does not treat an empty key map as a saved Soniox key', () => {
+    const { view, refreshSettings } = mount({
+      ...cloudOnly,
+      cloudSttProvider: 'soniox',
+      hasKeys: {}
+    })
+    const first = view()
+    expectNoSonioxKey(first.all, first.html)
+    expect(first.html.includes('value="soniox"')).toBe(false)
+    expect(refreshSettings).not.toHaveBeenCalled()
+  })
+
+  it('does not offer Soniox removal when a retired key flag is still set', () => {
+    const { view, refreshSettings } = mount({
+      ...cloudOnly,
+      cloudSttProvider: 'soniox',
+      hasKeys: { soniox: true }
+    })
+    const first = view()
+    expectNoSonioxKey(first.all, first.html)
+    expect(first.html.includes('Cloudflare token is not seated yet.')).toBe(true)
+    expect(refreshSettings).not.toHaveBeenCalled()
+  })
+
+  it('keeps the Nova seat when a retired key flag sits beside a seated Cloudflare token', () => {
+    const { view, refreshSettings } = mount({
+      ...cloudOnly,
+      cloudSttProvider: 'cloudflare-nova3',
+      hasKeys: { soniox: true, cloudflare: true }
+    })
+    const first = view()
+    expectNoSonioxKey(first.all, first.html)
+    expect(first.html.includes('Cloudflare token is seated.')).toBe(true)
+    expect(first.html.includes('value="soniox"')).toBe(false)
+    expect(refreshSettings).not.toHaveBeenCalled()
+  })
+
+  it('explains a denied microphone probe instead of leaving Show device names silent', async () => {
+    const { view } = mount()
+    view()
+    await runEffects()
+    const opened = view()
+    const show = labelled(opened.all, 'Show device names')
+    show.props.onClick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const after = view()
+    const status = after.all.find(
+      (el) => el.props.role === 'status' && textOf(el).includes('Microphone access is needed')
+    )
+
+    expect(textOf(status)).toContain(
+      'Microphone access is needed to list device names. Allow it in Privacy settings.'
+    )
+  })
+
+  it('says it is checking microphone access as soon as Show device names is clicked', async () => {
+    ipc.getInputSessionContext.mockImplementation(() => new Promise(() => undefined))
+    const { view } = mount()
+    view()
+    await runEffects()
+    const opened = view()
+    labelled(opened.all, 'Show device names').props.onClick()
+    const pending = view()
+
+    expect(pending.html).toContain('Checking microphone access...')
+  })
+
+  it('explains why Both, Them, and You are locked by the organization', () => {
+    const { view } = mount({ managedKeys: ['audioSource'] })
+    const { all, html } = view()
+    const both = labelled(all, 'BothYou + themNeeds Mic + Screen Recording')
+
+    const reason = all.find((el) => el.props.id === 'audio-source-lock-reason')
+    expect(textOf(reason)).toBe(
+      "Your organization chooses whose audio is transcribed. You can't change it here."
+    )
+    expect(both.props.disabled).toBe(true)
+    expect(both.props['aria-describedby']).toBe('audio-source-lock-reason')
+  })
+})

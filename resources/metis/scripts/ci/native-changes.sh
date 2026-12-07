@@ -14,10 +14,7 @@ set -euo pipefail
 # gated jobs and this script. A file a gated job newly reads must be added here.
 NATIVE_SURFACE=(
   native/
-  native-app/
   scripts/hermetic/
-  scripts/build-native-mac.mjs
-  scripts/verify-native-mac-package.mjs
   package.json
   AGENTS.md
   .github/workflows/isolation-canary.yml

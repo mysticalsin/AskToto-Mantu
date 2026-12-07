@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, ExternalLink, RefreshCw } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import type { DiagnosticsPreviewResult } from '@shared/export-types'
 import type { DiagnosticsExportResult, UpdateCheckResult } from '@shared/ipc'
 import { UPDATE_DEFERRED_COPY, UPDATE_QUARANTINE_COPY, type UpdateLifecycleState } from '@shared/update-lifecycle'
 import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
+import { EXPORT_FAILED, PREVIEW_FAILED, diagnosticsFailure, exportResult, previewResult } from './diagnostics-result'
 import { followLifecycle, updateRowView } from './update-row-view'
 import { TextButton } from '../../components/ui'
 import { Section } from '../../ui/Section'
 import { AgentStatus } from '../../components/AgentStatus'
+
+function DiagnosticsError({ children }: { children: string }): JSX.Element {
+  return (
+    <span role="alert" className="text-[12px] text-[var(--color-danger)]">
+      {children}
+    </span>
+  )
+}
 
 /** Settings → About → Diagnostics. Nothing in this app uploads anywhere (zero telemetry, crash upload
  *  off), so when support needs the log trail the user exports it themselves: main + audit logs, crash
@@ -17,10 +26,13 @@ export function SupportBundleSection(): JSX.Element {
   const [result, setResult] = useState<DiagnosticsExportResult | null>(null)
   const [preview, setPreview] = useState<DiagnosticsPreviewResult | null>(null)
   const [previewing, setPreviewing] = useState(false)
+  // A throw (bridge down, handler missing) is not `{ ok: false }`. Catch it or the button goes idle with no error.
   const previewBundle = async (): Promise<void> => {
     setPreviewing(true)
     try {
-      setPreview(await window.toto.diagnosticsPreview())
+      setPreview(previewResult(await window.toto.diagnosticsPreview()))
+    } catch (error) {
+      setPreview({ ok: false, error: diagnosticsFailure(error, PREVIEW_FAILED) })
     } finally {
       setPreviewing(false)
     }
@@ -28,7 +40,9 @@ export function SupportBundleSection(): JSX.Element {
   const exportBundle = async (): Promise<void> => {
     setBusy(true)
     try {
-      setResult(await window.toto.diagnosticsExport())
+      setResult(exportResult(await window.toto.diagnosticsExport()))
+    } catch (error) {
+      setResult({ ok: false, error: diagnosticsFailure(error, EXPORT_FAILED) })
     } finally {
       setBusy(false)
     }
@@ -37,6 +51,7 @@ export function SupportBundleSection(): JSX.Element {
     <Section
       title="Diagnostics"
       desc="Export the app's logs for support. Never includes meetings, notes, or the knowledge graph."
+      notice="privacy"
     >
       <div className="flex flex-col items-center gap-2">
         <TextButton onClick={() => void previewBundle()} disabled={previewing}>
@@ -61,13 +76,13 @@ export function SupportBundleSection(): JSX.Element {
             ))}
           </div>
         )}
-        {preview && !preview.ok && <span className="text-[12px] text-[var(--color-danger)]">{preview.error}</span>}
+        {preview && !preview.ok && preview.error && <DiagnosticsError>{preview.error}</DiagnosticsError>}
         <TextButton onClick={() => void exportBundle()} disabled={busy}>
           {busy ? 'Exporting…' : 'Export diagnostics bundle'}
         </TextButton>
         {result?.ok && result.receipt && <ExportReceiptNotice receipt={result.receipt} />}
-        {result && !result.ok && !result.cancelled && (
-          <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>
+        {result && !result.ok && !result.cancelled && result.error && (
+          <DiagnosticsError>{result.error}</DiagnosticsError>
         )}
       </div>
     </Section>
@@ -145,7 +160,7 @@ export function UpdatesSection(): JSX.Element {
   const showError = view.primary === 'download' || view.primary === 'none'
 
   return (
-    <Section title="Updates" desc="Métis only offers tested releases." icon={RefreshCw}>
+    <Section title="Updates" desc="Métis only offers tested releases." notice="safety" icon={RefreshCw}>
       <div className="flex flex-col items-center gap-2">
         {result?.current ? (
           <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">

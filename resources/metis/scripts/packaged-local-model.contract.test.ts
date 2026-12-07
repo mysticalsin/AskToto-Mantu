@@ -14,19 +14,19 @@ const source = (path: string): string => readFileSync(join(root, path), 'utf8').
 
 describe('MQA-319: the default local model is self-contained in every Electron installer', () => {
   it.each(['electron-builder.yml', 'electron-builder.win.yml'])(
-    '%s includes exactly the compact model pair and license through real config inheritance',
+    '%s includes exactly the compact speech model and license through real config inheritance',
     async (file) => {
       const config = await getConfig(root, file)
       const local = config.extraResources.filter((entry) => entry.to?.startsWith('local-llm/'))
       expect(local).toEqual([
         {
-          from: 'resources/local-llm/LICENSE.QWEN3.5-APACHE-2.0.txt',
-          to: 'local-llm/LICENSE.QWEN3.5-APACHE-2.0.txt'
+          from: 'resources/local-llm/LICENSE.APACHE-2.0.txt',
+          to: 'local-llm/LICENSE.APACHE-2.0.txt'
         },
         {
           from: 'resources/local-llm/models',
           to: 'local-llm/models',
-          filter: ['qwen3.5-0.8b/model.gguf', 'qwen3.5-0.8b/mmproj.gguf']
+          filter: ['superwhisper-s1-mini/model.gguf']
         }
       ])
     }

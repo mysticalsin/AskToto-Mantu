@@ -19,6 +19,17 @@ describe('Answer capture recovery', () => {
   })
 })
 
+describe('Answer instant answers are never credited to a provider', () => {
+  it('drops the instant label and does not credit a provider', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="4" streaming={false} error={null} provider="claude-cli" instant />
+    )
+    expect(html).not.toContain('Instant answer')
+    expect(html).not.toContain('Answered by')
+    expect(html).not.toContain('Claude Code')
+  })
+})
+
 describe('Answer provider attribution', () => {
   // MQA-053: a successful failover must not be silent. state.ts keeps the previous answer on screen while
   // the next request streams, so from the second ask of a session the "thinking" branch never renders —
@@ -90,6 +101,74 @@ describe('Answer error hints', () => {
     )
 
     expect(html).toContain('Your API key may be invalid or expired.')
+  })
+})
+
+describe('Answer stopped by the person (PE-2, PE-3)', () => {
+  it('labels a stopped partial answer as partial, never "Answered by" (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Copy')
+  })
+
+  it('says so when the byline has no provider to name (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+  })
+
+  it('still names the provider on a finished answer (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Done." streaming={false} error={null} provider="nvidia" completion="complete" />
+    )
+    expect(html).toContain('Answered by NVIDIA')
+    expect(html).not.toContain('Stopped')
+  })
+
+  it('shows "Stopped before an answer." when nothing arrived before the stop (PE-3)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="stopped" />
+    )
+    expect(html).toContain('Stopped before an answer.')
+    expect(html).toContain('Second question')
+    expect(html).not.toContain('Ask a question')
+  })
+
+  it('keeps the error card for a failed run, not the stopped line (PE-3)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="The provider refused the request." completion="incomplete" />
+    )
+    expect(html).toContain('The provider refused the request.')
+    expect(html).not.toContain('Stopped')
+  })
+
+  it('announces a stopped run to screen readers with role="status"', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).toMatch(/role="status"[^>]*>[^<]*Stopped\. Partial answer\./)
+  })
+
+  it('does not say the person stopped a run the app cancelled, and still says it is partial', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Partial answer.')
+  })
+
+  it('shows the ordinary empty card, not a stop line, when the app cancelled before any output', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).toContain('Ask a question')
   })
 })
 
@@ -186,5 +265,29 @@ describe('Answer error card (P5)', () => {
     expect(html.indexOf('Copy')).toBeLessThan(html.indexOf('data-answer-error'))
     // The footer under the partial answer does not repeat the card's one action.
     expect(html.slice(0, html.indexOf('data-answer-error'))).not.toContain('Retry')
+  })
+})
+
+describe('Answer thinking and failures are not answer content', () => {
+  it('while waiting for the first token of a new ask, the previous answer is not shown as if it were the answer', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="The previous answer." streaming={true} error={null} awaitingFirst />
+    )
+    expect(html).toContain('Thinking')
+    expect(html).not.toContain('The previous answer.')
+  })
+
+  it('a provider limit failure is a quiet status line, not a red alert inside the bubble', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Codex is at its cap (resets ~2:00 PM): wait until then, or sign in for company AI in Settings → AI."
+      />
+    )
+    expect(html).toContain('data-answer-status')
+    expect(html).toContain('role="status"')
+    expect(html).not.toContain('role="alert"')
+    expect(html).not.toContain('Answered by')
   })
 })

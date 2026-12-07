@@ -278,6 +278,18 @@ describe('the auto-backup authority', () => {
     expect(engine.pause).not.toHaveBeenCalled()
   })
 
+  // The 1 s authority poll calls policyChanged() on every tick. The lean install never turns the install flag on, so a
+  // flag-off tick must not read as a policy change: it paused the transfer after one second, every 15 s, for hours.
+  it('keeps downloading across authority polls while the install flag is off and nothing changed', async () => {
+    const { service, engine, controls } = await authorize()
+    expect(controls.featureOn).toBe(false)
+    service.policyChanged()
+    service.policyChanged()
+    service.policyChanged()
+    expect(engine.pause).not.toHaveBeenCalled()
+    expect(engine.cancel).not.toHaveBeenCalled()
+  })
+
   it('stops on a policy change by pausing, so the partial survives', async () => {
     const { service, engine, controls, options } = await authorize()
     controls.policyAllowed = false

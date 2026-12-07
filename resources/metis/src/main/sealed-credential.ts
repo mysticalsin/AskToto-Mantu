@@ -1,7 +1,7 @@
 /**
  * Opening a stored credential blob, with a typed refusal when it cannot be opened (Métis 2.12 G20).
  *
- * Provider keys, the Soniox key, the Dust refresh token and the MCP secrets all share one on-disk shape: a
+ * Provider keys, a retired speech-key file, the Dust refresh token and the MCP secrets all share one on-disk shape: a
  * format marker plus an AES-GCM envelope under the per-install file key, or an older blob that only the OS
  * keystore (Keychain, DPAPI, secret-service) can open. They used to repeat this branch, each swallowing a failure
  * as an empty string and one logging the raw error. This is the single copy. A failure returns `''` (the callers
@@ -15,7 +15,7 @@ import {
   noteCredentialReadDenied,
   noteCredentialReadUnavailable
 } from './credential-read-denial'
-import { decryptSecret } from './secrets'
+import { decryptSecret, localKeystoreEnabled } from './secrets'
 
 export interface SealedCredentialOptions {
   /** Format marker that prefixes the AES-GCM form of this credential family. */
@@ -24,9 +24,8 @@ export interface SealedCredentialOptions {
   /** Identifier-shaped scope for the refusal record (a provider or connection id). */
   readonly scope?: string
   /**
-   * True: a forced local keystore (ASKTOTO_LOCAL_KEYSTORE) means the OS keystore is never consulted, so an old
-   * keystore-only blob is refused instead of prompting. Every reader uses true; the option exists so a caller
-   * that needs the old behaviour must say so.
+   * True: a dev/QA local keystore means the OS keystore is never consulted, so an old keystore-only blob is
+   * refused instead of prompting. Production ignores ASKTOTO_LOCAL_KEYSTORE. Every reader uses true.
    */
   readonly honourLocalKeystore?: boolean
 }
@@ -56,7 +55,7 @@ export function openSealedCredential(buf: Buffer, options: SealedCredentialOptio
       return note(error)
     }
   }
-  if ((options.honourLocalKeystore ?? true) && process.env.ASKTOTO_LOCAL_KEYSTORE) {
+  if ((options.honourLocalKeystore ?? true) && localKeystoreEnabled()) {
     noteCredentialReadUnavailable(credential, 'keychain-locked', scope)
     return EMPTY
   }

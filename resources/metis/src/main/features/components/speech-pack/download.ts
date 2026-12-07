@@ -369,7 +369,9 @@ class Transient extends Error {
   constructor(
     readonly kind: 'offline' | 'http',
     readonly retryAfterMs = 0,
-    readonly restart = false
+    readonly restart = false,
+    /** Why the pass ended (content-free), so the audit trail can tell a timeout from a reset or a server error. */
+    readonly detail?: string
   ) {
     super(kind)
   }
@@ -491,15 +493,19 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
   // One controller for: the caller's cancel/pause, the request timeout and the idle timeout.
   const ctrl = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const arm = (ms: number): void => {
+  let timedOut: string | undefined
+  const arm = (ms: number, label = 'idle-timeout'): void => {
     clearTimeout(timer)
-    timer = setTimeout(() => ctrl.abort(), ms)
+    timer = setTimeout(() => {
+      timedOut = label
+      ctrl.abort()
+    }, ms)
   }
   const onOuterAbort = (): void => ctrl.abort()
   let unclaimedBody: ReadableStream<Uint8Array> | null = null
   if (req.signal.aborted) throw req.signal.reason
   req.signal.addEventListener('abort', onOuterAbort, { once: true })
-  arm(timing.requestTimeoutMs)
+  arm(timing.requestTimeoutMs, 'request-timeout')
 
   try {
     const headers: Record<string, string> = {}
@@ -519,7 +525,7 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
     // Throttling and server errors are checked before the content type: CDN error pages are served as HTML.
     if (res.status === 429 || res.status >= 500) {
       await res.body?.cancel().catch(() => undefined)
-      throw new Transient('http', parseRetryAfter(res.headers.get('retry-after')))
+      throw new Transient('http', parseRetryAfter(res.headers.get('retry-after')), false, `http ${res.status}`)
     }
     if (isHtmlContentType(contentType)) {
       await res.body?.cancel().catch(() => undefined)
@@ -636,7 +642,7 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
       await discard()
       throw new Transient('http', 0, true)
     }
-    if (size < req.bytes) throw new Transient('offline')
+    if (size < req.bytes) throw new Transient('offline', 0, false, 'body ended early')
   } catch (err) {
     // The body reader and actual FileHandle have both been closed before this removes the partial.
     if (err instanceof OversizedResponse) {
@@ -649,7 +655,9 @@ async function transferOnce(req: DownloadRequest, deps: DownloadDeps): Promise<v
     if (isDiskFullError(err)) throw new SpeechPackError('disk', 'disk is full')
     // Timeouts and network errors alike are transient; the caller's own abort is not.
     if (req.signal.aborted) throw req.signal.reason
-    throw new Transient('offline')
+    const code = (err as { cause?: { code?: unknown }; code?: unknown } | null)
+    const errno = [code?.cause?.code, code?.code].find((value) => typeof value === 'string')
+    throw new Transient('offline', 0, false, timedOut ?? `network ${errno ?? 'error'}`)
   } finally {
     clearTimeout(timer)
     req.signal.removeEventListener('abort', onOuterAbort)
@@ -706,7 +714,8 @@ export async function downloadVerified(req: DownloadRequest, deps: DownloadDeps)
       if (!(err instanceof Transient)) throw err
       // Progress resets the budget: a flaky link that keeps advancing is not a failing one.
       if ((await sizeOf(partial)) > before) attempts = 0
-      if (++attempts >= timing.maxAttempts) throw new SpeechPackError(err.kind, 'transfer failed')
+      if (++attempts >= timing.maxAttempts)
+        throw new SpeechPackError(err.kind, 'transfer failed', undefined, undefined, err.detail)
       if (err.restart) continue
       const backoff =
         Math.min(timing.backoffCapMs, timing.backoffBaseMs * 2 ** (attempts - 1)) * (0.5 + deps.random() / 2)

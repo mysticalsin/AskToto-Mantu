@@ -101,7 +101,10 @@ describe('MQA-148 — ASKTOTO_DISABLE_CP must not disable Private View in a pack
 describe('MQA-167 — the destructive self-test suite must not run in a packaged build', () => {
   /** Lift the real ASKTOTO_SELFTEST branch out of index.ts's whenReady body and run it. */
   const runSelfTestBranch = async (env: DevEnv): Promise<{ ran: string[]; quit: number; result: unknown }> => {
-    const region = sliceBetween("process.on('unhandledRejection'", 'if (!app.isPackaged) loadDotEnv()')
+    const region = sliceBetween(
+      "process.on('unhandledRejection'",
+      'if (!app.isPackaged) await loadDotEnv(app.getAppPath())'
+    )
       .split('\n')
       .slice(1)
       .join('\n')

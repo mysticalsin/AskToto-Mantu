@@ -1,4 +1,5 @@
 import type { Settings } from '@shared/ipc'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import type { AttentionItem } from '@shared/ipc'
 import type { ProvenantField } from '@shared/brain'
 import { mapWithConcurrency } from '../infra/concurrency'
@@ -38,7 +39,7 @@ function fieldItems<T>(
   field: ProvenantField<T> | undefined,
   describe: ((v: T) => string) | 'redact'
 ): AttentionItem[] {
-  if (!field) return []
+  if (!field || isDismissedSuggestion(field)) return []
   const items: AttentionItem[] = []
   if (field.confidence === 'AMBIGUOUS') {
     items.push({

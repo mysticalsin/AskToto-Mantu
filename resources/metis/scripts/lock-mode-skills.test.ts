@@ -35,7 +35,11 @@ describe('lock-mode-skills', () => {
     const { join } = require('node:path') as typeof import('node:path')
     const dir = mkdtempSync(join(tmpdir(), 'skill-crlf-'))
     try {
-      for (const rel of ['humanizer/SKILL.md', 'caveman/SKILL.md', ...['interview','recruiting','meeting','sales','negotiation','presentation','support','general','cold-call'].map((id) => `modes/${id}/SKILL.md`)]) {
+      for (const rel of [
+        'humanizer/SKILL.md',
+        'caveman/SKILL.md',
+        ...CONVERSATION_MODES.map((id) => `modes/${id}/SKILL.md`)
+      ]) {
         const src = join(process.cwd(), 'skills', rel)
         const dest = join(dir, rel)
         mkdirSync(join(dest, '..'), { recursive: true })
@@ -52,7 +56,11 @@ describe('lock-mode-skills', () => {
     const lock = JSON.parse(readFileSync(LOCK_PATH, 'utf8'))
     expect(lock.schemaVersion).toBe(1)
     expect(lock.algorithm).toBe('sha256')
-    expect(lock.skills.recruiting.version).toBe('1.1.0')
+    expect(lock.skills.interview.version).toBe('1.2.0')
+    expect(lock.skills.recruiting).toBeUndefined()
+    expect(lock.skills.negotiation).toBeUndefined()
+    expect(lock.skills.presentation).toBeUndefined()
+    expect(lock.skills.support).toBeUndefined()
     expect(lock.skills.humanizer.sha256).toMatch(/^[a-f0-9]{64}$/)
   })
 })

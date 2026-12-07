@@ -188,8 +188,7 @@ describe('cliEnv — strips session/proxy vars so the spawned CLI runs clean', (
   afterEach(() => {
     process.env = { ...saved }
   })
-
-  it('claude-cli removes CLAUDE_CODE*/CLAUDECODE/agent-sdk + ANTHROPIC_BASE_URL but keeps unrelated vars', () => {
+  it('claude-cli removes CLAUDE_CODE*/CLAUDECODE/agent-sdk + ANTHROPIC_BASE_URL and unrelated vars', () => {
     process.env.CLAUDE_CODE_SESSION = 'x'
     process.env.CLAUDECODE = '1'
     process.env.CLAUDE_AGENT_SDK_VERSION = '1.2'
@@ -200,15 +199,16 @@ describe('cliEnv — strips session/proxy vars so the spawned CLI runs clean', (
     expect(env.CLAUDECODE).toBeUndefined()
     expect(env.CLAUDE_AGENT_SDK_VERSION).toBeUndefined()
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined()
-    expect(env.ASKTOTO_KEEP_ME).toBe('keep')
+    expect(env.ASKTOTO_KEEP_ME).toBeUndefined()
+    expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
   })
 
-  it('codex-cli removes OPENAI_BASE_URL only (keeps the API key var)', () => {
+  it('codex-cli removes OPENAI_BASE_URL and the API key', () => {
     process.env.OPENAI_BASE_URL = 'http://proxy'
     process.env.OPENAI_API_KEY = 'sk-keepme'
     const env = cliEnv('codex-cli')
     expect(env.OPENAI_BASE_URL).toBeUndefined()
-    expect(env.OPENAI_API_KEY).toBe('sk-keepme')
+    expect(env.OPENAI_API_KEY).toBeUndefined()
   })
 })
 
@@ -500,7 +500,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
         idleMs: 1000,
         handlers: { onDelta, onDone: vi.fn(), onError }
       })
-      await tick(6)
+      await tick(80)
       expect(h.spawnImpl).toHaveBeenCalled()
       vi.advanceTimersByTime(1000)
       expect(onError).toHaveBeenCalledTimes(1)

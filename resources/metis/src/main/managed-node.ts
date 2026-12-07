@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import managedNodeManifest from '@shared/managed-node-manifest.json'
+import { system32Path } from './windows-system-root'
 
 export const MANAGED_NODE_VERSION = managedNodeManifest.version
 export const MANAGED_NODE_ASSETS = managedNodeManifest.assets
@@ -164,8 +165,7 @@ export function promoteManagedNodeExtract(tmpDir: string, destRoot: string): voi
 /** OS `tar` / Windows `tar.exe` — never a user-installed Node, Git, or npm. */
 export function extractManagedNodeArchiveArgs(archivePath: string, dest: string): { command: string; args: string[] } {
   if (archivePath.endsWith('.zip')) {
-    const tar =
-      process.platform === 'win32' ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
+    const tar = process.platform === 'win32' ? system32Path('tar.exe') : 'tar'
     return { command: tar, args: ['-xf', archivePath, '-C', dest] }
   }
   return { command: 'tar', args: ['-xzf', archivePath, '-C', dest, '--strip-components=1'] }

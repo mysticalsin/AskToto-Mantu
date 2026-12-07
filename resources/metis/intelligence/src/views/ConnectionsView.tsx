@@ -29,8 +29,8 @@ function humanizeDate(dateStr: string): string {
 
 function viaHref(row: MeetingConnection): string | null {
   if (row.kind === 'person') return `/people?person=${encodeURIComponent(row.viaSlug)}`
-  if (row.kind === 'account') return `/accounts?account=${encodeURIComponent(row.viaSlug)}`
-  if (row.kind === 'deal') return `/deals?deal=${encodeURIComponent(row.viaSlug)}`
+  if (row.kind === 'account') return `/accounts?acct=${encodeURIComponent(row.viaSlug)}`
+  if (row.kind === 'deal') return `/deals?bid=${encodeURIComponent(row.viaSlug)}`
   return null
 }
 
@@ -98,7 +98,7 @@ export function ConnectionsView({ data }: Props) {
                 {connectionKindLabel(row.kind)}
               </span>
               <Link
-                to={`/meetings`}
+                to={`/meetings?highlight=${encodeURIComponent(row.a.slug)}`}
                 state={{ highlight: row.a.slug }}
                 className="min-w-0 max-w-[220px] truncate text-sm font-medium text-white/90 hover:text-mantu-light hover:underline"
                 title={`${row.a.title} · ${humanizeDate(row.a.date)}`}
@@ -109,7 +109,7 @@ export function ConnectionsView({ data }: Props) {
                 ↔
               </span>
               <Link
-                to={`/meetings`}
+                to={`/meetings?highlight=${encodeURIComponent(row.b.slug)}`}
                 state={{ highlight: row.b.slug }}
                 className="min-w-0 max-w-[220px] truncate text-sm font-medium text-white/90 hover:text-mantu-light hover:underline"
                 title={`${row.b.title} · ${humanizeDate(row.b.date)}`}

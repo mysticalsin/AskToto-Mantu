@@ -2,10 +2,8 @@
  * license-enforcement-drift.contract.test.ts — MQA-068.
  *
  * Device licensing is COMPILED OFF: `LICENSE_ENFORCEMENT` (App.tsx) makes the <LicenseGate/> branch
- * unreachable and `LICENSE_UI_ENABLED` (Settings.tsx) hides the only activation form, so `licenseValid`
- * can never be set and main's revocation heartbeat — gated on `licenseGateEnabled && licenseValid` —
- * can never run. That is a deliberate state (the public license-server deploy is still open, see
- * docs/license-platform-plan.md Phase 2).
+ * unreachable. The Settings license section is removed. The 12h phone-home timer is removed.
+ * Frozen onboarding still has an optional license scene. Operator seat licences stay.
  *
  * The defect was not the off-switch. It was that a SHIPPED artifact and four docs went on asserting
  * enforcement that could not occur: build/managed-config.enterprise.example.json set AND locked
@@ -14,8 +12,8 @@
  * gets ticked off. Root cause was commit 596c17a, which flipped the constant and updated nothing else.
  *
  * So this file pins the RELATIONSHIP rather than any one file: while enforcement is compiled off, no
- * artifact may claim otherwise. Flip the two constants and these tests demand the artifacts move with
- * them — which is exactly the coupling that was missing.
+ * artifact may claim otherwise. The Settings license section stays absent. Flip the enforcement
+ * constant and these tests demand the artifacts move with it.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -29,18 +27,17 @@ const settingsSrc = read('src/renderer/src/features/settings/SettingsRoot.tsx')
 
 /** The single source of truth every assertion below keys off. */
 const enforcementCompiledOff =
-  /const LICENSE_ENFORCEMENT = false/.test(appSrc) && /const LICENSE_UI_ENABLED: boolean = false/.test(settingsSrc)
+  /const LICENSE_ENFORCEMENT = false/.test(appSrc) && !settingsSrc.includes('LicenseSection')
 
 describe('MQA-068 — no artifact may advertise licensing that cannot run', () => {
-  it('reads both switches, so a rename fails loudly instead of silently passing', () => {
+  it('reads the enforcement switch, so a rename fails loudly instead of silently passing', () => {
     expect(appSrc).toMatch(/const LICENSE_ENFORCEMENT = (true|false)/)
-    expect(settingsSrc).toMatch(/const LICENSE_UI_ENABLED: boolean = (true|false)/)
+    expect(settingsSrc).not.toContain('LicenseSection')
   })
 
-  it('the two switches agree with each other — one on and one off is the brick state', () => {
-    const gateOn = /const LICENSE_ENFORCEMENT = true/.test(appSrc)
-    const formOn = /const LICENSE_UI_ENABLED: boolean = true/.test(settingsSrc)
-    expect(gateOn).toBe(formOn)
+  it('the Settings license section stays absent while enforcement is compiled off', () => {
+    expect(settingsSrc).not.toContain('LicenseSection')
+    expect(settingsSrc).not.toContain('LICENSE_UI_ENABLED')
   })
 
   it('the shipped enterprise policy does not set a key that activates nothing', () => {

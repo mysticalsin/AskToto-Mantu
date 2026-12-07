@@ -15,12 +15,15 @@ const root = join(__dirname, '..', '..', '..')
 const DIRECTORIES = [
   'src/renderer/src/components/history',
   'src/renderer/src/features/settings',
-  'src/renderer/src/ui',
-  'src/renderer/src/home'
+  'src/renderer/src/ui'
 ]
 /** Module specifiers resolved by readModuleSource (FF-07: no `.tsx` path literals in a test that reads files). */
 const MODULES = [
   './App',
+  './features/bar/AppGates',
+  './features/bar/BarContainer',
+  './features/bar/useOverlayChrome',
+  './features/bar/useGlobalHotkeys',
   './components/Bar',
   './components/Settings',
   './components/Review',
@@ -30,6 +33,9 @@ const MODULES = [
   './components/Answer',
   './components/Copilot',
   './components/SignInWall',
+  './components/OnboardingSignInScene',
+  './lib/microsoft-account',
+  './lib/shortcut-failures',
   './components/LicenseGate',
   './components/AgendaView',
   './components/UpdateReadyToast',
@@ -46,6 +52,13 @@ const MODULES = [
   './components/DealDecisionForm',
   './components/ImportQueue',
   './components/OverlayPeek',
+  './components/live-coach/LiveCoachMount',
+  './components/live-coach/CueCard',
+  './components/live-coach/LiveCoachPanel',
+  './coach/CoachEdge',
+  './components/live-coach/action-cards',
+  './components/review/ReviewCoachSection',
+  './components/review/ReviewCoachMount',
   '../../../intelligence/src/App'
 ]
 

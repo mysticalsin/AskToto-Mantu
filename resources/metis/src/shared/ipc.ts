@@ -1,4 +1,14 @@
 import { z } from 'zod'
+import { dropRetiredCommandShortcut } from './retired-command-shortcut'
+import {
+  coerceBuiltinMode,
+  FOLDED_MODE_TO,
+  foldContextDocs,
+  foldCustomModes,
+  foldModePrompts,
+  foldedModeId,
+  settingsMode
+} from './meeting-mode'
 import { ConversationReplySchema } from './conversation/conversation-session'
 export { MetisCommandCancellationSchema, MetisCommandConfirmationSchema } from './metis-command-contract'
 export type { MetisCommandCancellation, MetisCommandConfirmation, MetisCommandState } from './metis-command-contract'
@@ -17,6 +27,9 @@ import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-c
 import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
+import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
+import { showOnDisplaySchema } from './display-target-schema'
+import { TEAMS_PRESENCE_DEFAULTS, TEAMS_PRESENCE_SETTINGS_SHAPE } from './teams-presence-contract'
 export type {
   InputSessionContext,
   InputSessionFailureReason,
@@ -40,6 +53,11 @@ export {
 } from './screen-permission'
 
 export * from './live-meeting-contracts'
+
+export interface MeetingActiveAttendeesResult {
+  operatorName: string | null
+  attendees: string[]
+}
 
 export type PreservedBrainIndexCopy = {
   id: string
@@ -67,7 +85,6 @@ export const ProviderIdSchema = z.enum([
   'openai',
   'nvidia',
   'deepseek',
-  'qwen',
   'minimax',
   'kimi',
   'openrouter',
@@ -77,6 +94,7 @@ export const ProviderIdSchema = z.enum([
   'dust',
   'claude-cli',
   'codex-cli',
+  'gemini-cli',
   'gemini',
   'cloudflare',
   'local',
@@ -107,16 +125,13 @@ export const IPC = {
   setApiKey: 'settings:setApiKey',
   clearApiKey: 'settings:clearApiKey',
   testApiKey: 'settings:testApiKey',
+  detectApiKey: 'settings:detect-api-key',
   dustListAgents: 'dust:listAgents',
-  dustImportCli: 'dust:importCli',
-  dustProbeSession: 'dust:probeSession',
   // Native OAuth sign-in (no CLI, no system Node.js) — see main/dust-oauth.ts.
   dustLoginBegin: 'dust:loginBegin',
   dustLoginPoll: 'dust:loginPoll',
   dustLoginPickWorkspace: 'dust:loginPickWorkspace',
   dustLoginCancel: 'dust:loginCancel',
-  dustInstallCli: 'dust:installCli',
-  dustInstallCliProgress: 'dust:installCli:progress',
   graphifyStatus: 'graphify:status',
   graphifyRebuild: 'graphify:rebuild',
   graphifyRelated: 'graphify:related',
@@ -124,6 +139,8 @@ export const IPC = {
   brainStatus: 'brain:status',
   brainBackfill: 'brain:backfill',
   brainIntelligencePass: 'brain:intelligencePass',
+  brainOkfForceOrganize: 'brain:okfForceOrganize',
+  brainOkfStatus: 'brain:okfStatus',
   brainRead: 'brain:read',
   brainEntityNames: 'brain:entityNames',
   restoreEmbeddedCloudflareKey: 'settings:restoreEmbeddedCloudflareKey',
@@ -137,6 +154,7 @@ export const IPC = {
   authSignIn: 'auth:signIn',
   authSignOut: 'auth:signOut',
   calendarToday: 'calendar:today',
+  externalPreBrief: 'calendar:external-pre-brief',
   parakeetStatus: 'parakeet:status',
   parakeetEnsure: 'parakeet:ensure',
   parakeetFeed: 'parakeet:feed',
@@ -144,7 +162,12 @@ export const IPC = {
   // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
   // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
   appleSpeechFeed: 'apple-speech:feed',
-  // Cloud STT live WebSocket (Nova-3 / Soniox) — main holds credentials; renderer streams PCM.
+  // Hardware-aware offline Whisper via sherpa-onnx (macOS + Windows, lean + full, live + imports).
+  whisperTierState: 'whisper-tier:state',
+  whisperTierInstall: 'whisper-tier:install',
+  whisperTierRemove: 'whisper-tier:remove',
+  whisperSherpaFeed: 'whisper-sherpa:feed',
+  // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',
   cloudSttPush: 'cloud-stt:push',
@@ -153,10 +176,10 @@ export const IPC = {
   cloudSttError: 'cloud-stt:error',
   cloudSttTrackRecovered: 'cloud-stt:track-recovered',
   cloudSttInterim: 'cloud-stt:interim',
-  cloudSttSetSonioxKey: 'cloud-stt:set-soniox-key',
-  cloudSttClearSonioxKey: 'cloud-stt:clear-soniox-key',
   // Speaker Intelligence — Whisper's speaker-embedding tap. echo:true means operator loopback bleed.
   speakerEmbed: 'speaker:embed',
+  speakerCorrect: 'speaker:correct',
+  meetingActiveAttendees: 'meeting:active-attendees',
   askStart: 'ask:start',
   askCancel: 'ask:cancel',
   // Explicit "new chat" boundary: clears the main-owned carriers of cross-question state (the server-side
@@ -190,8 +213,7 @@ export const IPC = {
   importJobRemove: 'import-audio:job:remove',
   importAudioProgress: 'import-audio:progress',
   importAssetsProgress: 'import-assets:progress',
-  // Private channels used only by the sandboxed hidden decoder window. They are never bridged to the
-  // interactive overlay preload.
+  // Private channels for the sandboxed hidden decoder. Never bridged to the overlay preload.
   importDecoderChunk: 'import-decoder:chunk',
   importDecoderComplete: 'import-decoder:complete',
   importDecoderFailed: 'import-decoder:failed',
@@ -205,6 +227,7 @@ export const IPC = {
   openBrainForClaude: 'brain:open-for-claude',
   recallList: 'recall:list',
   recallSearch: 'recall:search',
+  memoryPartitionChanged: 'memory:partition-changed',
   historySettled: 'history:settled',
   historyTransition: 'history:transition',
   recallOpen: 'recall:open',
@@ -248,14 +271,12 @@ export const IPC = {
   windowMode: 'window:mode',
   windowMoveBy: 'window:moveBy',
   windowAirClickThrough: 'window:airClickThrough',
-  windowHide: 'window:hide',
-  windowToggle: 'window:toggle',
+  windowHide: 'window:hide', windowToggle: 'window:toggle',
   windowQuit: 'window:quit',
   windowRelaunch: 'window:relaunch',
   // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
   quitFlushDone: 'window:quitFlushDone',
-  windowMinimize: 'window:minimize',
-  windowMinimizeOs: 'window:minimizeOs', // first-run Minimize (feature 003); windowMinimize is the bar's orb
+  windowMinimize: 'window:minimize', windowMinimizeOs: 'window:minimizeOs',
   // Vibe-Island auto-hide: pin the overlay to the top-center of its current display and re-arm the
   // resizeTo anchor there, so the peek strip / revealed bar grow downward from the top edge. Never
   // shows or focuses the window — a pure setBounds, so the user's foreground app keeps focus.
@@ -271,8 +292,8 @@ export const IPC = {
   rightEdgeSurface: 'right-edge:surface',
   // Renderer finished the hide spring (or 400ms fallback) — now park the rest rect.
   overlayParkAfterHide: 'overlay:parkAfterHide',
-  // Renderer ErrorBoundary catch, window error or unhandled rejection → persisted crash-*.log, same sink as
-  // onFatal's main-process crashes. Not render-process-gone (the renderer dies): a JS error it survives.
+  overlayPin: 'overlay:pin',
+  // Renderer ErrorBoundary catch, window error or unhandled rejection: persisted crash-*.log, like main's onFatal.
   rendererCrash: 'renderer:crash',
   hotkey: 'hotkey',
   metisCommandState: 'metis-command:state',
@@ -287,10 +308,11 @@ export const IPC = {
   permissionsRepairScreen: 'permissions:repairScreen',
   permissionsAttestScreen: 'permissions:attestScreen',
   permissionsRevealCopy: 'permissions:revealCopy',
-  // Settings / overlay self-check: first pass is the OS probe; second pass is a real vision ask.
-  // Result stays on this device — never forwarded to a teammate, CRM, or askStart overlay chat.
   screenCaptureCheck: 'permissions:screenCaptureCheck',
   listeningState: 'listening:state',
+  meetingPhaseGet: 'meeting:phase-get',
+  meetingPhaseTransition: 'meeting:phase-transition',
+  meetingPhaseChanged: 'meeting:phase-changed',
   inputSessionStart: 'input-session:start',
   inputSessionStop: 'input-session:stop',
   inputSessionConfirm: 'input-session:confirm',
@@ -312,8 +334,6 @@ export const IPC = {
   commandSpeechFinish: 'command-speech:finish',
   commandSpeechCancel: 'command-speech:cancel',
   asrBundled: 'asr:bundled',
-  // Onboarding + Settings: live Parakeet/Whisper-floor readiness (bundled or userData). Distinct from
-  // asrBundled, which only answers “is the installer/repo resources/ manifest complete?”
   asrAssetsStatus: 'asr:assets-status',
   asrAssetsEnsure: 'asr:assets-ensure',
   speechPackState: 'speech-pack:state',
@@ -321,12 +341,8 @@ export const IPC = {
   speechPackPlanPreview: 'speech-pack:plan-preview',
   speechPackInstallWithPlan: 'speech-pack:install-with-plan',
   speechPackProgress: 'speech-pack:progress',
-  // Métis Local (on-device LLM): readiness metadata plus a start/retry that does not require toggling
-  // Local AI (routing) on. Cancel/delete stay off the renderer — main owns the transfer.
   localModelsList: 'localModels:list',
   localModelsEnsure: 'localModels:ensure',
-  // MQA-247: the high-accuracy transcription model. Its own pair rather than folded into the LLM channel above:
-  // different asset, different size, different consent, and a user may want one and not the other.
   asrModelState: 'asrModel:state',
   asrModelFetch: 'asrModel:fetch',
   asrModelRemove: 'asrModel:remove',
@@ -348,6 +364,7 @@ export const IPC = {
   cliVerifySessions: 'cli:verify-sessions',
   answerFeedback: 'answer:feedback',
   metricsRead: 'metrics:read',
+  updateAvailable: 'update:available',
   updateDownloaded: 'update:downloaded',
   updateProgress: 'update:progress',
   // A download the user started failed mid-flight. Without this the Settings row kept a progress bar that
@@ -362,15 +379,10 @@ export const IPC = {
   mcpSaveConnection: 'mcp:saveConnection',
   mcpDisconnect: 'mcp:disconnect',
   mcpPush: 'mcp:push',
-  // ClickUp's connection has no endpoint/key form to Test/Save — one button runs the whole OAuth 2.1
-  // + PKCE flow (browser consent) and, on success, upserts an mcpConnections entry exactly like
-  // mcpSaveConnection does for a pasted key. Reuses mcpDisconnect/mcpPush unchanged.
-  mcpClickupConnect: 'mcp:clickupConnect',
-  // Names the last/connected ClickUp list without creating a task. Used when the seat was already
-  // connected before dest storage existed, so Review can show `Task in {list}` before Confirm.
-  mcpClickupDiscoverDestination: 'mcp:clickupDiscoverDestination',
-  // Plane Connect — same shape as ClickUp: one button, OAuth 2.1 + PKCE + DCR, pinned hosted MCP URL.
-  mcpPlaneConnect: 'mcp:planeConnect',
+  pipedreamConnectApp: 'mcp:pipedream-connect-app',
+  pipedreamOpenAccount: 'mcp:pipedream-open-account',
+  pipedreamDisconnectApp: 'mcp:pipedream-disconnect-app',
+  pipedreamCancelConnect: 'mcp:pipedream-cancel-connect',
   operatorOpen: 'operator:open',
   // Operator seat license (METIS-OP-1) pairing (PLAN.md P2.2b): local format parse + jti/last4/exp
   // extraction only — the Worker verifies the signature and hands back tier/entitlements on the next
@@ -391,11 +403,6 @@ export const IPC = {
   memberLicenseVerifyCached: 'license:memberVerifyCached',
   memberLicenseImportFile: 'license:memberImportFile',
   licenseConfig: 'license:config',
-  localAiStatus: 'local-ai:status',
-  localTranscriptBegin: 'local-ai:transcript:begin',
-  localTranscriptAppend: 'local-ai:transcript:append',
-  localTranscriptResync: 'local-ai:transcript:resync',
-  localTranscriptEnd: 'local-ai:transcript:end',
   timeSavedRead: 'time-saved:read',
   timeSavedRecord: 'time-saved:record',
   outlookWriteStatus: 'outlook:writeStatus',
@@ -433,34 +440,23 @@ export interface EvalMetrics {
 
 export type AskMode = 'answer' | 'vision' | 'suggest' | 'summary' | 'recap'
 
-export const CONVERSATION_MODES = [
-  'interview',
-  'recruiting',
-  'meeting',
-  'sales',
-  'negotiation',
-  'presentation',
-  'support',
-  'general',
-  'cold-call'
-] as const
-/** The 9 built-in modes. */
+export const CONVERSATION_MODES = ['general', 'meeting', 'sales', 'cold-call', 'interview'] as const
+/** The five built-in modes. Custom modes stay. Retired ids fold in meeting-mode.ts. */
 export type BuiltinMode = (typeof CONVERSATION_MODES)[number]
 /** Active mode id: a built-in id OR a user-created custom mode id. The `(string & {})` keeps literal
  *  autocomplete for built-ins while accepting any custom id, so existing consumers compile unchanged. */
 export type ConversationMode = BuiltinMode | (string & {})
 
-/** Display labels for the 9 built-in modes (single source of truth, shared by ModePicker + Settings + bar). */
-export const BUILTIN_MODE_LABELS: Record<BuiltinMode, string> = {
+/** Display labels for the five built-in modes. Retired ids resolve too, and are not enumerable. */
+export const BUILTIN_MODE_LABELS: { [mode: string]: string } = {
   general: 'General',
-  interview: 'Interview',
-  recruiting: 'Recruiting',
   meeting: 'Meeting',
   sales: 'Sales',
-  negotiation: 'Negotiation',
-  presentation: 'Presentation',
-  support: 'Support',
-  'cold-call': 'Cold Calling'
+  'cold-call': 'Cold call',
+  interview: 'Interview'
+}
+for (const [from, to] of Object.entries(FOLDED_MODE_TO)) {
+  Object.defineProperty(BUILTIN_MODE_LABELS, from, { value: BUILTIN_MODE_LABELS[to], enumerable: false })
 }
 
 /** A user-created custom mode (id + label). Prompt: settings.modePrompts[id]; context files: settings.contextDocs[id]. Never built-ins. */
@@ -472,16 +468,14 @@ export interface CustomMode {
 /** Cluely-style ordered groups for the modes list (built-ins). Custom modes render under their own group in the UI. */
 export const MODE_GROUPS: { label: string; modes: BuiltinMode[] }[] = [
   { label: 'General', modes: ['general'] },
-  {
-    label: 'Live assist',
-    modes: ['interview', 'recruiting', 'sales', 'negotiation', 'presentation', 'support', 'cold-call']
-  },
+  { label: 'Live assist', modes: ['sales', 'cold-call', 'interview'] },
   { label: 'Meetings', modes: ['meeting'] }
 ]
 
 /** Resolve a mode id (built-in or custom) to its display label. */
 export function modeLabel(id: string, customModes: CustomMode[] = []): string {
-  if (Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, id)) return BUILTIN_MODE_LABELS[id as BuiltinMode]
+  const key = foldedModeId(id)
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, key)) return BUILTIN_MODE_LABELS[key]
   return customModes.find((m) => m.id === id)?.label ?? id
 }
 
@@ -519,21 +513,21 @@ function validateRecapStatus(value: { recap: string; recapStatus?: RecapStatus }
 export const SaveMeetingSchema = z
   .object({
     title: z.string().default(''),
-    mode: z.string().default('general'),
+    mode: z.string().default('general').transform(settingsMode),
     startedAt: z.number(),
     /** Actual elapsed recording length, when measured by the capture/import pipeline. */
     durationMs: z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     lines: z.array(TranscriptLineSchema),
     recap: z.string().default(''),
     recapStatus: z.enum(RECAP_STATUSES).optional(),
-    modesUsed: z.array(z.string().min(1).max(64)).max(16).optional()
+    modesUsed: z.array(z.string().min(1).max(64).transform(foldedModeId)).max(16).optional()
   })
   .superRefine(validateRecapStatus)
 export type SaveMeeting = z.infer<typeof SaveMeetingSchema>
 
 export const SaveNoteSchema = z.object({
   title: z.string().default(''),
-  mode: z.string().default('general'),
+  mode: z.string().default('general').transform(settingsMode),
   question: z.string().default(''),
   answer: z.string().min(1)
 })
@@ -682,8 +676,9 @@ export const EntityUpdateFieldPayloadSchema = z.object({
 /** Payload for brain:field-decision (dashboard suggestion accept/dismiss) — the human reviews one
  *  provenance-bearing field (see ProvenantField in shared/brain.ts) and accepts or dismisses it. `field` is
  *  bounded like brain:entityUpdateField's; the legal (kind, field) set is validated in corrections.ts.
- *  `dismiss` is accepted here but always refused by the handler: no mutation clears a field's value. Accept
- *  pins `expectedValue` (the value reviewed, D8-11) and is refused if the stored value has since changed. */
+ *  `dismiss` records the reviewed value as dismissed (dismissEntityField) and is refused unless the field is still
+ *  pending with that value. Accept pins `expectedValue` (the value reviewed, D8-11) and is refused if the stored value
+ *  has since changed. */
 export const FieldDecisionPayloadSchema = z.object({
   entityKind: EntityKindSchema,
   entityId: z.string().min(1).max(200).regex(SLUG_RE, 'Invalid entity id.'),
@@ -820,7 +815,7 @@ const AskStartBaseSchema = z.object({
   visionEvidence: LocalVisionEvidenceSchema.optional(),
   /** Saved-meeting transcript for summary and recap only. Live context is main-derived: see `context`. */
   transcript: z.string().optional(),
-  recapMode: z.enum(CONVERSATION_MODES).optional(), // saved-meeting recap layout: a built-in id only
+  recapMode: z.preprocess(coerceBuiltinMode, z.enum(CONVERSATION_MODES).optional()),
   /** Which conversation context main derives from its own ledger for this ask (suggest, screen, follow-up). */
   context: AskContextRequestSchema.optional(),
   /** 'deeper' = the user tapped "Go deeper" → re-ask for a fuller answer (injected per-turn, never cached) */
@@ -848,6 +843,10 @@ const AskStartBaseSchema = z.object({
    *  conversation tail when a meeting is live). Main-assembled ONLY — cleared after parse and set from the
    *  local cache — so a hostile renderer can't smuggle screen text into the prompt. Capped like brainContext. */
   screenContext: z.string().max(8000).optional(),
+  /** Main-only Step-2 visual escalation JPEG (raw base64, no data: prefix). Cleared unconditionally after
+   *  IPC parse in main and ONLY populated by main AFTER on-device OCR + privacy checks when charts, images,
+   *  diagrams, or insufficient OCR require deeper multimodal inspection by a vision-capable provider. */
+  visionImage: z.string().optional(),
   // Bounded like brainContext above: an unbounded array let a hostile renderer make main forward an ever-growing history.
   history: z.array(ChatTurnSchema).max(50).default([]),
   // Composer attachments (G54): ids main issued and the conversation shown. Never contents; main refuses a mismatch.
@@ -887,11 +886,10 @@ export const StreamMetaSchema = z.object({
   provider: ProviderIdSchema,
   tier: z.enum(['base', 'think', 'deep']),
   /** Whether THIS answer is really grounded in the user's screen. Sent only where main is the authority:
-   *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so
-   *  only main knows whether its on-device cache still had one at send time — and Retry/"Go deeper" replay
-   *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the
-   *  renderer keeps the value it set at run() time. */
-  usedScreen: z.boolean().optional()
+   *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay
+   *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
+  usedScreen: z.boolean().optional(),
+  instant: z.boolean().optional() // computed on this device: no provider answered
 })
 export type StreamMeta = z.infer<typeof StreamMetaSchema>
 
@@ -904,8 +902,8 @@ export type StreamMeta = z.infer<typeof StreamMetaSchema>
  * turning Local AI off entirely rather than falling back. Boot owns the upgrade instead, where
  * bestModelForMachine() can actually see the hardware.
  */
-const LOCAL_MODEL_IDS = ['qwen3.5-4b', 'qwen3.5-0.8b'] as const
-const BUNDLED_LOCAL_MODEL_ID: (typeof LOCAL_MODEL_IDS)[number] = 'qwen3.5-0.8b'
+const LOCAL_MODEL_IDS = ['mistral-voxtral-4b', 'superwhisper-s1-mini'] as const
+const BUNDLED_LOCAL_MODEL_ID: (typeof LOCAL_MODEL_IDS)[number] = 'superwhisper-s1-mini'
 /** A Local AI flag: accepts any boolean so old files parse, and always reads false. */
 const LocalAiOffSchema = z
   .boolean()
@@ -913,30 +911,36 @@ const LocalAiOffSchema = z
   .transform((): boolean => false)
 const alwaysApiRouting = (): 'local' | 'api' | 'auto' => 'api'
 const BundledLocalModelIdSchema = z.preprocess(
-  // 'qwen3.5-2b' is a retired id from an earlier swap; it has no weights any more, so it maps to the
-  // floor and boot re-upgrades from there if the machine allows.
-  (value) => (value === undefined || value === 'qwen3.5-2b' ? BUNDLED_LOCAL_MODEL_ID : value),
+  // Legacy/retired local model ids coerce cleanly to the compact floor id so old profiles always parse.
+  (value) =>
+    typeof value !== 'string' || !(LOCAL_MODEL_IDS as readonly string[]).includes(value)
+      ? BUNDLED_LOCAL_MODEL_ID
+      : value,
   z.string().refine((value) => (LOCAL_MODEL_IDS as readonly string[]).includes(value), 'Unknown bundled local model.')
 )
 
 /**
- * The Cloudflare Worker endpoint Métis uses by default: none (feature 002, Mantu-owned endpoints only). An
- * organisation that deploys its own Worker (cloudflare-proxy/) sets `cloudflareBaseUrl` through managed config or
- * Settings; until then the Cloudflare provider is not ready and never gets a request.
+ * Cloudflare Worker base for Ask. Empty until Settings, managed config, or an embedded account
+ * sets cloudflareBaseUrl. A URL is not a credential: the account token stays a Wrangler secret
+ * on the Worker and never ships. No account host is compiled in. An org sets the endpoint
+ * per install through managed config (`cloudflareBaseUrl`) or Settings.
+ *
+ * An empty value sends nothing. publicSettings().providerReady requires an https endpoint
+ * before Cloudflare can answer, so an unconfigured install never places that request.
  */
 export const METIS_WORKER_URL = ''
 
 export const BaseSettingsSchema = z.object({
   // Default provider: Cloudflare (Tony, 2026-08-21), replacing NVIDIA NIM (2026-08-14). One endpoint the
   // operator deploys reaches Workers AI, OpenAI, Anthropic and Google on a single account credential, so
-  // a fleet is configured once rather than per vendor per user. The build ships the operator's Worker URL
-  // as cloudflareBaseUrl's default (a URL is not a secret); the METIS_PROXY_KEY is either
+  // a fleet is configured once rather than per vendor per user. cloudflareBaseUrl defaults to empty (no host
+  // is compiled in). Settings or managed config sets the https endpoint. The METIS_PROXY_KEY is either
   // installer-embedded (embedded-cloudflare-key.ts) or pasted once in Settings — Cloudflare stays the
   // always-on cloud path. Additional LLMs are additive: paste any featured / "more models" / Custom
   // OpenAI-compatible API key in Settings → AI. Métis Local routing is opt-in (localLlm.enabled defaults
   // off) but the weights still download in the background when the app opens so enabling Local later is
   // instant. Local only preempts Cloudflare when the user turns a useFor toggle on.
-  provider: ProviderIdSchema.default('dust'), // feature 003 (owner 2026-11-19): first run asks to sign in to Dust
+  provider: ProviderIdSchema.default('cloudflare'),
   // CLI-vs-API priority. 'api' (default) keeps the explicitly-chosen `provider` as primary. 'cli' makes a
   // connected CLI integration (Claude/Codex) the primary so the user's local subscription is used before
   // any metered API key, and prefers CLI on failover. With no CLI connected, 'cli' behaves like 'api'.
@@ -977,15 +981,18 @@ export const BaseSettingsSchema = z.object({
   providerModelsSpotlightRef: z.record(z.string(), z.string()).default({}),
   // Routing policy: 'auto' = Haiku basic / Sonnet heavier / Opus coding+deep; 'always' = always Opus; 'never' = always Haiku.
   thinkingMode: z.enum(['auto', 'always', 'never']).default('auto'),
-  // Carry recent Q&A into the next typed/screen question OUTSIDE a live meeting. Off by default: each
-  // fresh question answers on its own, with no contamination from the previous one (main enforces this at
-  // the ask choke point AND resets the server-side Dust conversation in the same breath — see IPC.askStart
-  // in main/index.ts). Mid-meeting continuity (Copilot, fact-check during Listen) is unaffected either way.
-  askFollowUpMemory: z.boolean().default(false),
-  // Ask answer register (JuliusBrussee/caveman, locked like humanizer). Default full. Persists in the
-  // existing settings store until "stop caveman" / "normal mode" / `/caveman off`. Live suggest, recap,
-  // summary, and fact-check skip it. Not an Operator skill pack.
+  // Carry recent Q&A of the CURRENT conversation into the next typed/screen question OUTSIDE a live meeting,
+  // so a follow-up ("make it shorter") has the turn it refers to. On by default; expires after 10 idle minutes and
+  // New chat, a mode switch or a new meeting clears it. Off: each question answers alone (main enforces this at the
+  // ask choke point and resets the Dust conversation too). Mid-meeting continuity is unaffected.
+  askFollowUpMemory: z.boolean().default(true),
+  // Keep Ask chats and composer text on this computer across restarts (Settings > Privacy). Off: memory only.
+  askSaveConversations: z.boolean().default(false),
+  // Ask answer register, locked like the humanizer; lasts until "stop caveman" / "normal mode". Typed Ask only.
   askCaveman: z.enum(['off', 'lite', 'full', 'ultra', 'wenyan-lite', 'wenyan-full', 'wenyan-ultra']).default('full'),
+  // "Your coding level" (Settings > AI) and "Always keep answers open" (Modes & Display).
+  codingLevel: z.enum(['beginner', 'intermediate', 'expert']).default('intermediate'),
+  keepAnswersOpen: z.boolean().default(false),
   // Dust provider config (workspace id + region base; the agent sId lives in providerModels.dust)
   dustWorkspaceId: z.string().default(''),
   dustBaseUrl: z
@@ -993,10 +1000,8 @@ export const BaseSettingsSchema = z.object({
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Dust URL must be an https:// URL')
     .default('https://dust.tt')
     .transform((v) => v || 'https://dust.tt'),
-  // Which login path minted the current Dust session — decides how refreshDustAuth (main/index.ts) renews
-  // an expired token. 'oauth' = native device-flow (dust-oauth.ts, refreshDustOAuthSession). 'cli' = the
-  // user ran `dust login` themselves and Métis imported that session (dustcli.ts, refreshDustCliSession).
-  // Never mix the two refresh paths for one session — see dust-oauth.ts's module doc comment.
+  // Which login path minted the current Dust session. 'oauth' is re-minted by refreshDustOAuthSession.
+  // 'cli' is a pasted key, or a session taken off the OAuth branch: it is not re-minted.
   dustSessionOrigin: z.enum(['oauth', 'cli']).default('oauth'),
   // Azure AD (Entra) SSO config. These are PUBLIC identifiers — the PKCE public-client flow uses no
   // client secret — so they live in settings, letting an admin enable Microsoft sign-in in-app without
@@ -1015,66 +1020,69 @@ export const BaseSettingsSchema = z.object({
   // the final recap/summary + answers are written in this language ('auto' = match the conversation).
   outputLanguage: z.string().max(40).default('auto'),
   summaryLanguage: z.string().max(40).default('auto'), // recap/summary language ('auto' = follow outputLanguage)
-  // Encrypt saved transcripts/notes at rest (OS keychain). On by default: recorded third-party speech
-  // usually lands in a OneDrive-synced folder, so plaintext should be the opt-out, not the opt-in. Turn
-  // this off only if something outside Métis (a separate Dust/knowledge-graph pipeline pointed directly
-  // at the meetings folder) needs to read the raw markdown — Métis's own recall/search already decrypts
-  // transparently either way. See main/transcripts.ts.
+  // Encrypt saved transcripts/notes at rest (OS keychain). On by default: recorded third-party speech usually lands
+  // in a OneDrive-synced folder, so plaintext is the opt-out. Turn off only if something outside Métis (a Dust or
+  // knowledge-graph pipeline reading the meetings folder) needs the raw markdown; recall/search decrypts either way.
+  // See main/transcripts.ts.
   encryptTranscripts: z.boolean().default(true),
   meetingSpeechWorker: z.boolean().default(true), // WP03 kill switch: off runs speech codecs inline, same output
   liveMeetingJournal: z.boolean().default(true), // WP03 kill switch: off = no live-journal I/O at all
-  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an
-  // llms.txt-shaped index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the
-  // CRM-corrected brain even while encryptTranscripts keeps the raw transcripts locked. First-run
-  // default is derived from `!encryptTranscripts` (see main/store.ts's getSettings — computed once,
-  // only while the key has never been explicitly chosen); the schema default below only matters for a
-  // brand-new BaseSettingsSchema.parse() call site that doesn't go through that derivation (e.g. tests).
+  // Task MI-5 — publish a plaintext markdown mirror (entity pages + per-meeting note cards + an llms.txt-shaped
+  // index) under `<meetingsFolder>/wiki/` so Dust/graphify/any agent can read the CRM-corrected brain even while
+  // encryptTranscripts keeps the raw transcripts locked. First-run default is derived from `!encryptTranscripts`
+  // (main/store.ts getSettings, once, while the key was never chosen); the schema default below only matters for a
+  // BaseSettingsSchema.parse() call site that skips that derivation (e.g. tests).
   // Every publish.ts entry point re-checks this flag itself, so it's always safe to leave off.
   publishBrainPages: z.boolean().default(false),
-  // Auto-delete saved meetings older than N days (GDPR/CCPA storage limitation). 0 = off, keep forever (the historic
-  // default; turning it on is itself destructive). Swept once per app launch; see sweepExpiredMeetings in recall.ts.
+  // Auto-delete saved meetings older than N days (GDPR/CCPA storage-limitation control). 0 = off, keep
+  // forever (the historical default — an explicit choice, not a silent one, since flipping this on is
+  // itself destructive). Swept once per app launch; see sweepExpiredMeetings in main/recall.ts.
   transcriptRetentionDays: z.number().int().min(0).max(3650).default(0),
   systemPrompt: z.string(),
   // Per-mode system prompts (pre-filled from DEFAULT_MODE_PROMPTS; user edits override). Plug-and-play.
-  modePrompts: z.record(z.string(), z.string()).default({}),
-  // Imported reference documents, keyed PER MODE (an Interview doc never leaks into Sales). Text-extracted client-side.
+  modePrompts: z.record(z.string(), z.string()).default({}).transform(foldModePrompts),
+  // Imported reference documents (Cluely-style "add files for context"), keyed PER MODE so a doc
+  // attached for Interview never leaks into Sales/Meeting/General. Text-extracted client-side.
   contextDocs: z
     .record(z.string(), z.array(z.object({ name: z.string().max(200), text: z.string().max(120000) })).max(25))
-    .default({}),
+    .default({})
+    .transform(foldContextDocs),
   // User-created custom modes (id + label). Their prompt lives in modePrompts[id], files in contextDocs[id].
   customModes: z
     .array(z.object({ id: z.string().min(1).max(60), label: z.string().min(1).max(60) }))
     .max(40)
-    .default([]),
-  // Fire a native notification 1 minute before each calendar meeting starts (gated; off by default).
-  meetingNotifications: z.boolean().default(false),
-  teamsChatNotice: z.boolean().default(true), // On Listen, tell the Teams meeting chat (main/teams-meeting-notice.ts)
-  // Windows: keep the Métis window above every other window (the floating copilot). Off by default: Métis is an
-  // ordinary window with a taskbar button that can be minimized (owner decision 2026-11-18). No effect on macOS.
-  keepOnTop: z.boolean().default(false),
+    .default([])
+    .transform(foldCustomModes),
+  meetingNotifications: z.boolean().default(false), // one minute before a meeting; off until chosen
+  meetingAutoRecord: z.boolean().default(false),
+  teamsChatNotice: z.boolean().default(true), // on unless the user turns it off
+  teamsChatNoticeSetByUser: z.boolean().default(false), // stored choice marker; the Settings toggle sets it with teamsChatNotice
+  ...TEAMS_PRESENCE_SETTINGS_SHAPE,
+  keepOnTop: z.boolean().default(false), // Windows only: float above other apps; off = an ordinary window (owner 2026-11-18)
   temperature: z.number().min(0).max(1),
-  // Hide the Métis WINDOW from screen capture & sharing (other apps can't see the overlay).
-  // Purely about the window — it never blocks Métis's own screen capture.
+  // Hide the Métis window from screen capture and sharing. Opt-in: the default is off, so
+  // onboarding and the bar stay in a screen share until the user turns the eye on. Never blocks
+  // Métis's own screen capture.
   contentProtection: z.boolean(),
   // Private View: Métis itself won't look at (or send) YOUR screen while this is on — gates the
   // whole capture pipeline in main. Split from contentProtection on 2026-07-06: one flag carried both
-  // promises, and since contentProtection defaults ON, every fresh install had screen-asks dead on
+  // promises, and while contentProtection defaulted ON, every fresh install had screen-asks dead on
   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
   privateView: z.boolean(),
-  audioSource: z.enum(['mic', 'system', 'both']),
+  audioSource: z.enum(['mic', 'system', 'both']).default('both'),
   // Preferred microphone (MediaDevices deviceId). '' = follow the system default input. A specific id
   // (device mic, AirPods, iPhone, a Windows input) is used when present; if it has gone away, capture
   // falls back to the default so a meeting never loses its mic over a disconnected device.
   micDeviceId: z.string().default(''),
   suggestEverySec: z.number().min(5).max(120),
-  mode: z.string().min(1).max(60).default('general'),
+  mode: z.string().min(1).max(60).default('general').transform(settingsMode),
   profile: ProfileSchema.prefault({}), // not .default(): zod 4 returns a default unparsed, skipping the profile's own defaults
   // Values may be EMPTY: '' is the codebase's unbind sentinel, not a malformed entry. resolveShortcut
   // (main/index.ts) resolves with `??` so a stored '' survives instead of falling back to the shipped
   // default, and registerShortcuts skips falsy accelerators. A `.min(1)` here made Settings' "Clear"
   // button a silent no-op: store.ts's validKeysOnly drops the WHOLE shortcuts record when one value
   // fails, so the old global accelerator stayed bound with no error shown.
-  shortcuts: z.record(z.string(), z.string()).default({}),
+  shortcuts: z.record(z.string(), z.string()).default({}).transform(dropRetiredCommandShortcut),
   autoSuggest: z.boolean().default(true),
   // Screen asks: when on (and a vision-capable provider exists), the EXPLICIT screen paths — Capture
   // button, its shortcut, quick actions, blank Enter — capture the screen and answer about it. Default
@@ -1089,12 +1097,14 @@ export const BaseSettingsSchema = z.object({
   // backfill/reconciliation loop; team files are namespaced in the ingest index so they never collide with
   // the user's own meetings (or another member's file of the same name).
   teamTranscriptFolders: z.array(z.string()).default([]),
-  autoSaveTranscripts: z.boolean().default(false),
+  autoSaveTranscripts: z.boolean().default(true),
   launchAtLogin: z.boolean().default(false),
   onboardingDone: z.boolean().default(false),
-  // When onboarding finished (ms). Anchors the 10-minute "Add your API key" nudge so it expires on a
-  // wall clock instead of nagging forever, and survives relaunch (a per-session timer would reset it). 0
-  // = never finished (or a legacy profile that predates this field; the app backfills it once on load).
+  /** A stored skipped value loads as signedOut. The enum value stays so an old profile still parses. */
+  microsoftAuth: z.preprocess(
+    (v) => (v === 'skipped' ? 'signedOut' : v),
+    z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut')),
+  // Epoch ms when onboarding finished. 0 means never. Anchors the API-key nudge across relaunch.
   onboardingDoneAt: z.number().default(0),
   recordingConsent: z.boolean().default(false),
   playListenChime: z.boolean().default(true),
@@ -1106,21 +1116,18 @@ export const BaseSettingsSchema = z.object({
    *  fresh stretch of conversation; the Settings toggle says so ("uses more credits"). */
   instantSuggestions: z.boolean().default(true),
   /** Background screen preprocessing: when the foreground window changes, quietly analyze the screen with
-   *  the ON-DEVICE model and cache the description, so "What's on my screen" answers from pre-computed text
-   *  instead of a cold capture + full-image round trip. On-device only — nothing extra is sent to the cloud;
-   *  Private View hard-blocks it. Default OFF — explicit opt-in. Continuous screen reading is its own
-   *  consent decision, and it also requires Local AI to be enabled (itself off by default). */
-  backgroundScreenContext: z.boolean().default(false),
+   *  the on-device OCR reader and cache the description, so "What's on my screen" answers from pre-computed text
+   *  instead of a cold capture round trip. On-device only: nothing extra is sent to the cloud; Private View,
+   *  screen-recording permission, lock/sleep, battery-saver, CPU guards, and the Settings toggle gate it. */
+  backgroundScreenContext: z.boolean().default(true),
   // How see-through the overlay's glass background is. A multiplier on the default glass alpha values
   // (see --glass-fill etc. in styles.css) — 1 = today's default look, lower = more transparent (see more
   // of what's behind), higher = more opaque/solid (easier to read over a busy desktop). Values above 1
   // simply saturate at fully opaque for the most solid backgrounds; nothing errors or clips oddly.
   overlayOpacity: z.number().min(0.3).max(1.5).default(1),
-  // Vibe-Island-style auto-hide: when on (default), the top-center overlay collapses to a slim peek strip
-  // hugging the top edge whenever the pointer isn't over it and nothing important is happening, then
-  // reveals the full bar on hover / on a forced event (recording, live suggestion, error toast). Reveal
-  // and collapse are pure content resizes of the always-on-top window — they never show/focus it, so the
-  // user's foreground app keeps focus (the non-activating notch contract). Off = the bar is always shown.
+  // Auto-hide: on (default), the top-center overlay collapses to a slim peek strip at the top edge until hover or a
+  // forced event (recording, live suggestion, error toast). Reveal/collapse only resize the always-on-top window
+  // and never focus it (the non-activating notch contract). Off = the bar is always shown.
   autoHideOverlay: z.boolean().default(true),
   /** Overlay chrome: hide (default, fully hidden until top hover), island (visible peek), bar (classic). */
   overlayLayout: z.enum(['hide', 'island', 'bar']).default('hide'),
@@ -1128,8 +1135,8 @@ export const BaseSettingsSchema = z.object({
   overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian']).default('jakub'),
   /** Physical location is separate from the overlay chrome. Legacy profiles stay top-center. */
   overlayPlacement: z.enum(['top-center', 'right-edge']).default('top-center'),
-  // Per-display right-edge position, normalized (0..1) to the work area, never a raw desktop coordinate. It
-  // remains in the encrypted local profile and is never sent to Operator or a meeting (right-edge-geometry.ts).
+  showOnDisplay: showOnDisplaySchema, // "Show Métis on": null = where the pointer is, else the picked display
+  // Per-display right-edge position, normalized (0..1) to the work area; stays in the encrypted local profile (right-edge-geometry.ts).
   overlayRightEdgeYByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // legacy sidecar Y: migrated once per display, then read-only
   overlayRightEdgeAnchorByDisplay: z.record(z.string(), z.number().finite().min(0).max(1)).default({}), // handle centre (default 0.15); a lock on either key locks it
   showFullTranscriptInReview: z.boolean().default(false), // review = summary-first; transcript opt-in
@@ -1139,8 +1146,7 @@ export const BaseSettingsSchema = z.object({
   // not a runtime/language availability guarantee. apple = on-device Apple Speech
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
-  // NOTE: this zod default is effectively dead — store.ts layers DEFAULT_SETTINGS under the user file
-  // before parsing, so the key is always present. Keep both declarations identical so neither lies.
+  // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
   asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
@@ -1193,11 +1199,9 @@ export const BaseSettingsSchema = z.object({
   // brain already knows with their canonical casing in the live transcript. Names come from
   // brain:entityNames; see main/index.ts and lib/entity-casing.ts. On by default.
   asrEntityBias: z.boolean().default(true),
-  // CLI provider connection state. Keyed by ProviderId ('claude-cli', 'codex-cli').
+  // CLI provider connection state, keyed by CLI ProviderId. lastClickedCli: the CLI Ask uses first (not a secret).
   cliConnected: z.record(z.string(), z.boolean()).default({}),
-  // Last CLI the user connected or selected. Ask uses this as the primary when both CLIs work.
-  // Not a secret. Never a vault row.
-  lastClickedCli: z.enum(['claude-cli', 'codex-cli']).nullable().default(null),
+  lastClickedCli: z.enum(['claude-cli', 'codex-cli', 'gemini-cli']).nullable().default(null),
   // Epoch ms of the last Dust CLI token import. Gates the startup eager refresh: while the ~1h OAuth
   // token is still fresh, launch does NOT touch the Dust CLI keychain item (each `security` read can
   // cost a macOS keychain password prompt on identity-unstable dev builds). 0 = never imported.
@@ -1213,15 +1217,6 @@ export const BaseSettingsSchema = z.object({
   // old single-connection bidstackEndpointUrl/bidstackConnected/bidstackTools fields — see
   // migrateLegacyBidstackConnection in main/store.ts for how an existing user's data carries forward.
   mcpConnections: z.array(McpConnectionSchema).max(10).default([]),
-  // ClickUp's Dynamic Client Registration (RFC 7591) client_id — public, not a secret, so it lives in
-  // plain settings rather than mcpSecrets.ts. ClickUp binds each client_id to the exact redirect_uri
-  // from that registration (no RFC 8252 port flexibility). Each Connect run in clickupOAuth.ts
-  // registers a fresh client with this run's loopback URI and stores the new id here for token refresh;
-  // a leftover portless/mismatched client_id is never reused for /authorize.
-  clickupClientId: z.string().default(''),
-  // Plane DCR client_id — public, like clickupClientId. The matching client_secret is encrypted in
-  // mcpSecrets (`key-mcp-plane-client.bin`) because Plane's token endpoint requires client_secret_post.
-  planeClientId: z.string().default(''),
   // Local AI is removed from the product. The shape stays so an old settings.json still parses, but every
   // flag that could route work on-device reads false whatever a profile, a write or a managed policy says.
   localLlm: z
@@ -1229,14 +1224,14 @@ export const BaseSettingsSchema = z.object({
       enabled: LocalAiOffSchema,
       modelId: BundledLocalModelIdSchema,
       useFor: z
-        .object({ suggest: LocalAiOffSchema, summary: LocalAiOffSchema, vision: LocalAiOffSchema })
-        .default({ suggest: false, summary: false, vision: false }),
+        .object({ suggest: LocalAiOffSchema, summary: LocalAiOffSchema })
+        .default({ suggest: false, summary: false }),
       fallback: LocalAiOffSchema
     })
     .default({
       enabled: false,
       modelId: BUNDLED_LOCAL_MODEL_ID,
-      useFor: { suggest: false, summary: false, vision: false },
+      useFor: { suggest: false, summary: false },
       fallback: false
     }),
   // Routing is always the API. A stored 'local' or 'auto' migrates to 'api' on read and on write.
@@ -1252,28 +1247,20 @@ export const BaseSettingsSchema = z.object({
       preferFreeOnExhaustion: z.boolean().default(true),
       // Pre-empt a provider BEFORE it 429s, from the live x-ratelimit-remaining headers it returns on
       // successful responses (main/llm/usage-headroom.ts). Fail-open: no data = the provider stays eligible.
-      budgetPreempt: z.boolean().default(true),
-      // Hedge (main/llm/hedge.ts): for a fresh, base-tier interactive ask (answer/vision/suggest), start
-      // a second, backup provider racing the primary if the primary hasn't produced a token within
-      // HEDGE_DELAY_MS — whichever answers first wins and the other is cancelled. A true concurrent race,
-      // not a timeout-then-switch: a primary that DOES answer just slowly still "wins" if it beats the
-      // backup, at the cost of occasionally paying for both when both happen to succeed.
-      hedge: z.boolean().default(true)
+      budgetPreempt: z.boolean().default(true)
     })
-    .default({ preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true }),
-  // Wave 3: batch the brain's LLM extraction into 1-2 passes/day (docs/qa/QUALITY-SCORECARD.md's "Brain
-  // LLM consolidations / active day ≤ 2") instead of a network round trip after every single meeting.
+    .default({ preferFreeOnExhaustion: true, budgetPreempt: true }),
+  // Wave 3: optional batching of the brain's LLM extraction into 1-2 passes/day.
   // main/brain/consolidate.ts owns the pass counting and the timer that drives runConsolidationIfDue;
-  // this is only the user-facing policy. enabled=true by default (batching reduces cloud calls);
-  // preferLocal=false by default so consolidation uses Cloudflare / API providers until Local is opted in.
-  // today's per-meeting behavior, never add one.
+  // this is only the user-facing policy. enabled=false by default so Mantu Intelligence and the
+  // Knowledge Graph build and improve immediately after every saved meeting; preferLocal=false by default.
   brainConsolidation: z
     .object({
-      enabled: z.boolean().default(true),
+      enabled: z.boolean().default(false),
       maxPassesPerDay: z.number().int().min(1).max(4).default(2),
       preferLocal: LocalAiOffSchema
     })
-    .default({ enabled: true, maxPassesPerDay: 2, preferLocal: false }),
+    .default({ enabled: false, maxPassesPerDay: 2, preferLocal: false }),
   // Speaker Intelligence (docs/SPEAKER-INTELLIGENCE-PLAN.md): "who's speaking" labels on THEM transcript lines
   // from on-device voice embeddings (sherpa-onnx, same addon as Parakeet).
   // `enabled` (default on) gives session-local labels: "Speaker N" clusters held in memory for one meeting. The
@@ -1313,47 +1300,6 @@ export const BaseSettingsSchema = z.object({
       capMin: z.number().min(0).max(600).default(30)
     })
     .default({ writeupRatio: 0.2, floorMin: 5, capMin: 30 }),
-  // Desk Tap Control (src/renderer/src/lib/tap/): tap the desk near the laptop to fire an app action —
-  // on-device DSP on a raw (EC/NS/AGC-off) mic stream, calibrated per desk/mic. `profile` is the
-  // calibration output (normalization stats, zone centroids, negative examples, data-derived OOD cap);
-  // it is a few KB of floats and nullable — null means "not calibrated yet", which keeps the feature
-  // inert even when enabled. zoneActions holds one HotkeyAction string per zone index; dispatch
-  // validates against HOTKEY_ACTIONS at fire time so a stale/unknown action is a no-op, never a crash.
-  tapControl: z
-    .object({
-      enabled: z.boolean().default(false),
-      // Default true: the tap mic then only runs while a listen session is already live, so the OS
-      // mic indicator carries no NEW meaning. "Always armed" (false) is the explicit opt-in that
-      // keeps the mic hot to START a session by tap — Settings copy owns that disclosure.
-      armOnlyWhileListening: z.boolean().default(true),
-      sensitivity: z.number().min(0).max(1).default(0.5),
-      zoneActions: z.array(z.string()).max(4).default([]),
-      profile: z
-        .object({
-          version: z.literal(1),
-          sampleRate: z.number(),
-          micDeviceId: z.string(),
-          mean: z.array(z.number()),
-          std: z.array(z.number()),
-          zones: z
-            .array(z.object({ name: z.string(), centroid: z.array(z.number()) }))
-            .min(1)
-            .max(4),
-          negatives: z.array(z.array(z.number())).max(24),
-          dAccept: z.number(),
-          levelRange: z.object({ min: z.number(), max: z.number() }),
-          createdAt: z.number()
-        })
-        .nullable()
-        .default(null)
-    })
-    .default({
-      enabled: false,
-      armOnlyWhileListening: true,
-      sensitivity: 0.5,
-      zoneActions: [],
-      profile: null
-    }),
   // Phone-home license activation against a self-hosted license server (see main/license.ts). Gate is
   // OFF by default: Tony has not deployed a server yet, and shipping this on by default would lock him
   // out of his own app at next launch. checkLicenseGrace() IS wired into a real startup gate (App.tsx's
@@ -1369,7 +1315,7 @@ export const BaseSettingsSchema = z.object({
   licenseGateEnabled: z.boolean().default(false),
   // ── Act 5 (License/trial), MQA-281/282 ──────────────────────────────────────────────────────────
   /** Compact Ed25519-signed offline lease from the most recent successful /activate or /heartbeat that
-   *  carried one (license-server's lib/lease.mjs wire format). '' = no lease (an unconfigured server,
+   *  carried one. '' = no lease (an unconfigured server,
    *  or a build that never activated at all) — checkLicenseGrace() (main/license.ts) then falls back to
    *  the wall-clock grace exactly as it did before this existed. Server-authoritative: stripped from
    *  any renderer-supplied settings patch, same as the other license fields above (settings:set's strip
@@ -1382,7 +1328,7 @@ export const BaseSettingsSchema = z.object({
    *  from renderer patches for the same reason as licenseLease — a plain settings patch must not be
    *  able to grant a fresh 14-day trial. */
   trialStartedAt: z.number().nullable().default(null),
-  // Operator control plane (Cloudflare Worker `metis-operator`). Empty URL = the shipped default.
+  // Operator control plane. Empty until Settings, env, or managed config sets an https address.
   operatorUrl: z
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Operator URL must be an https:// URL')
@@ -1443,8 +1389,8 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   operatorConfigured: z.boolean().optional(),
   operatorLegacyCredentialConfigured: z.boolean().optional(),
   operatorReporting: z.enum(['off-by-policy', 'not-configured', 'pending', 'enrolled', 'revoked']).optional(),
-  /** Active provider is actually usable (key present AND any provider-specific setup done) — drives the
-   *  "add your key" CTA so it only shows when the app genuinely can't answer yet. */
+  operatorAddressCleared: z.boolean().default(false),
+  /** Active provider is usable when its key and any extra setup are both present. */
   /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.
    *  Reads the packaged bundle only — it says nothing about whether a key is stored right now, which is
    *  `hasKeys.cloudflare`. Both are needed: the restore affordance shows only when a key IS available and
@@ -1452,12 +1398,10 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  where there is nothing to restore. */
   embeddedCloudflareKeyAvailable: z.boolean().default(false),
   providerReady: z.boolean(),
-  /** Active provider is usable AND vision-capable — gates screen-ask so screenshots never route to a
-   *  non-vision model. Derived in publicSettings() from providerReady && PROVIDERS[provider].vision. */
+  /** A reachable provider can answer a screen ask from on-device OCR text. No provider receives pixels. */
   visionReady: z.boolean(),
-  /** SOME configured provider can read images (not necessarily the active one). A screen-ask / quick
-   *  action routes to capture when this is true even if the active provider is text-only (e.g. Dust) —
-   *  the main process fails over to the vision provider. Prevents the Dust-active screenshot dead-end. */
+  /** Some reachable provider, or the on-device fallback, can take OCR text. The screen control stays
+   *  hidden when nothing can receive that text, including a bring-your-own endpoint with no URL. */
   visionAvailable: z.boolean().default(false),
   /** Métis Local is enabled, the runtime binary and installer-owned model are present,
    *  and the org allowlist (if any) permits 'local' — independent of any specific task. Derived by
@@ -1468,7 +1412,7 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   localSuggestReady: z.boolean().default(false),
   /** localReady AND the user's "Summaries" use-for toggle is on. */
   localSummaryReady: z.boolean().default(false),
-  /** localReady AND the user's "Screenshots" use-for toggle is on. */
+  /** Always false. Screen asks are OCR text, so there is no local vision model to be ready. */
   localVisionReady: z.boolean().default(false),
   /** localReady AND localLlm.fallback — "local as safety net" is live: with zero cloud/CLI providers
    *  configured (or all of them down), in-scope asks and meeting indexing still run on-device. Lets
@@ -1514,10 +1458,10 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   /** Whether the llama-server sidecar is running RIGHT NOW, unlike `localReady` (eligibility to route there;
    *  it starts lazily and idle-stops after 15 min, see local-runtime.ts). Drives the Local AI status line only. */
   localRuntimeRunning: z.boolean().default(false),
-  /** Precise sidecar state: tells a normal idle 'stopped' from a session-long 'unavailable' lockout (restart
-   *  budget exhausted, cleared only by relaunch). */
+  /** Sidecar state: idle 'stopped', or 'unavailable' until the app is relaunched. */
   localRuntimeState: z.enum(['stopped', 'starting', 'running', 'unavailable']).default('stopped'),
   hasKeys: z.record(z.string(), z.boolean()),
+  keyTails: z.record(z.string(), z.string().regex(/^[A-Za-z0-9_-]{4}$/)).optional(),
   hasEncryption: z.boolean(),
   masterKeyInKeychain: z.boolean().default(false),
   resolvedMeetingsFolder: z.string(),
@@ -1534,7 +1478,12 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
    *  request time, so the UI can't offer a provider that every ask would then reject. */
   allowedProviders: z.array(z.string()).nullable().default(null),
   modelPolicyCapabilities: z.record(z.string(), z.object({ provider: z.string(), model: z.string() })).default({}),
-  localSpeechPack: z.enum(['required', 'offered', 'blocked']).default('offered')
+  localSpeechPack: z.enum(['required', 'offered', 'blocked']).default('offered'),
+  /**
+   * Display name `toto.getSettings()` returns as `profileName`. Derived from `profile.name`
+   * when the snapshot is built. Empty stays null. Not a stored settings key.
+   */
+  profileName: z.string().nullable().default(null)
 })
 export type PublicSettings = z.infer<typeof PublicSettingsSchema>
 
@@ -1559,9 +1508,9 @@ export type SettingsPatch = Partial<
     | 'loginItemOpenAtLogin'
     | 'lastFailover'
     | 'localSpeechPack'
+    | 'profileName'
   >
 >
-
 // Dust agent sIds. The BASE agent is a user-editable Settings picker (DustSetup) that DEFAULTS to
 // Métis — an empty value always falls back here, and the picker offers a one-click reset. Spotlight
 // Ref stays hard-locked (read-only in Settings); rotating IT without a release: hand-edit
@@ -1570,7 +1519,7 @@ export const DUST_BASE_AGENT_ID = 'vJxYHvTRBT' // Dust agent "Métis" — defaul
 export const DUST_SPOTLIGHT_REF_AGENT_ID = 'GOr913Zr5V' // Dust agent "Spotlight Ref"
 
 export const DEFAULT_SETTINGS: Settings = {
-  provider: 'dust', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
+  provider: 'cloudflare', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
   providerPriority: 'api',
   providerFallbackOrder: [],
   providerModels: { dust: DUST_BASE_AGENT_ID },
@@ -1578,10 +1527,13 @@ export const DEFAULT_SETTINGS: Settings = {
   providerModelsDeep: {},
   providerModelsSpotlightRef: DUST_SPOTLIGHT_REF_AGENT_ID ? { dust: DUST_SPOTLIGHT_REF_AGENT_ID } : {},
   routingMode: 'api',
-  resilience: { preferFreeOnExhaustion: true, budgetPreempt: true, hedge: true },
+  resilience: { preferFreeOnExhaustion: true, budgetPreempt: true },
   thinkingMode: 'auto',
-  askFollowUpMemory: false,
+  askFollowUpMemory: true,
+  askSaveConversations: false,
   askCaveman: 'full',
+  codingLevel: 'intermediate',
+  keepAnswersOpen: false,
   customBaseUrl: '',
   cloudflareBaseUrl: METIS_WORKER_URL,
   dustWorkspaceId: '',
@@ -1603,15 +1555,18 @@ export const DEFAULT_SETTINGS: Settings = {
   systemPrompt:
     'You are Métis, a fast, sharp desktop assistant living in an always-on overlay. ' +
     'Answer concisely and directly in clean markdown. Lead with the answer. Use code blocks ' +
-    'with language tags, KaTeX for math ($...$), and tables when they help. No filler.',
+    'with language tags, plain-text math (no LaTeX), and tables when they help. No filler.',
   modePrompts: {},
   contextDocs: {},
   customModes: [],
   meetingNotifications: false,
+  meetingAutoRecord: false,
   teamsChatNotice: true,
+  teamsChatNoticeSetByUser: false,
+  ...TEAMS_PRESENCE_DEFAULTS,
   keepOnTop: false,
   temperature: 0.4,
-  contentProtection: true,
+  contentProtection: CONTENT_PROTECTION_DEFAULT,
   privateView: false,
   audioSource: 'both',
   micDeviceId: '',
@@ -1624,9 +1579,10 @@ export const DEFAULT_SETTINGS: Settings = {
   showLiveTranscript: false,
   meetingsFolder: '',
   teamTranscriptFolders: [],
-  autoSaveTranscripts: false,
+  autoSaveTranscripts: true,
   launchAtLogin: false,
   onboardingDone: false,
+  microsoftAuth: 'signedOut',
   onboardingDoneAt: 0,
   recordingConsent: false,
   playListenChime: true,
@@ -1634,12 +1590,13 @@ export const DEFAULT_SETTINGS: Settings = {
   uiSounds: true,
   quickActionsRainbow: true,
   instantSuggestions: true,
-  backgroundScreenContext: false,
+  backgroundScreenContext: true,
   overlayOpacity: 1,
   autoHideOverlay: true,
   overlayLayout: 'hide',
   overlayOrbStyle: 'jakub',
   overlayPlacement: 'top-center',
+  showOnDisplay: null,
   overlayRightEdgeYByDisplay: {},
   overlayRightEdgeAnchorByDisplay: {},
   showFullTranscriptInReview: false,
@@ -1663,25 +1620,16 @@ export const DEFAULT_SETTINGS: Settings = {
   dustTokenMintedAt: 0,
   cliNoticeAck: false,
   mcpConnections: [],
-  clickupClientId: '',
-  planeClientId: '',
   localLlm: {
     enabled: false,
     modelId: BUNDLED_LOCAL_MODEL_ID,
-    useFor: { suggest: false, summary: false, vision: false },
+    useFor: { suggest: false, summary: false },
     fallback: false
   },
   speakerId: { enabled: true, saveVoiceprints: false },
-  brainConsolidation: { enabled: true, maxPassesPerDay: 2, preferLocal: false },
+  brainConsolidation: { enabled: false, maxPassesPerDay: 2, preferLocal: false },
   usageStats: { meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 },
   timeSaved: { writeupRatio: 0.2, floorMin: 5, capMin: 30 },
-  tapControl: {
-    enabled: false,
-    armOnlyWhileListening: true,
-    sensitivity: 0.5,
-    zoneActions: [],
-    profile: null
-  },
   licenseServerUrl: '',
   licenseKey: '',
   licenseCompanyName: '',
@@ -1712,7 +1660,6 @@ export type HotkeyAction =
   | 'hide'
   | 'reset'
   | 'toggle-listen'
-  | 'metis-command'
   | 'capture'
   | 'factcheck'
   // The remaining Quick Action chips (QuickActions.tsx's QuickKind) + Spotlight Ref — previously only
@@ -1744,7 +1691,6 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   hide: 'CommandOrControl+\\',
   reset: 'CommandOrControl+Shift+R',
   'toggle-listen': 'CommandOrControl+Shift+L',
-  'metis-command': 'CommandOrControl+Shift+M',
   capture: 'CommandOrControl+Shift+S',
   factcheck: 'CommandOrControl+Shift+F',
   // Unassigned by default (no free, uncontested global combo obviously reads as "what to say next" /
@@ -1784,10 +1730,10 @@ export interface MeetingSummary {
   date: string
   mode: string
   durationMin: number
+  durationMs?: number
   participants: string[]
   topics?: string[]
-  /** Task MI-5: frontmatter `confidential: true` — excludes this meeting from every published wiki
-   *  surface (note card, entity timelines/current-facts, indexes). Undefined/false = not confidential. */
+  /** Frontmatter confidential: true excludes this meeting from published wiki surfaces. */
   confidential?: boolean
   /** Frontmatter `status: recovered` — this meeting was promoted from an interrupted autosave draft. */
   recovered?: boolean
@@ -1815,8 +1761,22 @@ export const TestApiKeyPayloadSchema = z.object({
   key: z.string()
 })
 
+export const DetectApiKeyPayloadSchema = z.object({
+  key: z.string().max(4096)
+})
+
 export interface TestKeyResponse {
   ok: boolean
+  error?: string
+  models?: string[]
+}
+
+export interface DetectApiKeyResponse {
+  ok: boolean
+  provider?: ProviderId
+  models?: string[]
+  defaultModel?: string
+  candidates?: ProviderId[]
   error?: string
 }
 
@@ -1858,6 +1818,12 @@ export interface DustAgent {
   modelId?: string
 }
 
+/** A single calendar attendee entry (populated in main for external pre-brief classification). */
+export interface CalendarAttendee {
+  name?: string
+  email?: string
+}
+
 /** A single calendar event for today's agenda (read-only, from Microsoft Graph). */
 export interface CalendarEvent {
   subject: string
@@ -1868,6 +1834,10 @@ export interface CalendarEvent {
   online: boolean // has an online-meeting join link
   joinUrl?: string
   attendees: number
+  /** Main-process attendee list for external-domain classification (omitted from AgendaView IPC). */
+  attendeeList?: CalendarAttendee[]
+  /** True when Graph marks the event private or confidential (skipped by external pre-brief). */
+  isPrivate?: boolean
 }
 
 /** Result of pulling today's Outlook/M365 agenda. needsConsent → prompt a one-click connect (sign-in). */
@@ -1998,25 +1968,13 @@ export interface DustDeviceLoginStart {
   intervalSec?: number
 }
 
-/** Result of one IPC.dustLoginPoll call. 'ok' carries the workspace list to render a picker from — no
- *  token ever crosses to the renderer (mirrors DustSessionProbe's no-token discipline above). */
+/** Result of one IPC.dustLoginPoll call. 'ok' carries the workspace list to render a picker from.
+ *  No token ever crosses to the renderer. */
 export type DustDevicePollStatus = 'pending' | 'slow_down' | 'expired' | 'error' | 'ok'
 export interface DustDevicePollResult {
   status: DustDevicePollStatus
   error?: string
   workspaces?: Array<{ sId: string; name: string; role?: string }>
-}
-
-/** Read-only probe of the local Dust CLI session — booleans only, never the token. Unlike DustCliImport
- *  this does NOT run `dust status` (no OAuth token rotation) and does NOT persist, so it is safe to call
- *  on Settings-open alongside a concurrent agent-list load. `ok` means a session is present in the
- *  keychain (an expired-but-present token still counts — it is refreshable, not a dead session). */
-export interface DustSessionProbe {
-  ok: boolean
-  accessDenied?: boolean
-  /** true when access_token is present but workspace_sid is missing — the user finished the browser
-   *  OAuth step of `dust login` but not the separate terminal workspace-picker step. */
-  incomplete?: boolean
 }
 
 /** Honest CLI session probe. Weekly-limit is signed-in, not disconnected. */
@@ -2071,8 +2029,8 @@ export interface McpConnectResult {
   ok: boolean
   error?: string
   tools?: string[]
-  clickupListId?: string
-  clickupListName?: string
+  id?: string
+  lastSyncAt?: number
 }
 
 /** Result of pushing to an MCP tool. */

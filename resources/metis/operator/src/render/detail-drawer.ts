@@ -1,7 +1,7 @@
-/** Reference DetailDrawer: a 384px right-side slide-in panel with a labeled field grid. Ships
- * `hidden` by default; the client toggles it (operator/client/motion.ts's slideIn()) and refills
- * `[data-drawer-body]` on row click (seat overlay, ask/event trace). Header is glass (plan 3.7
- * item 5, plan P0.3: "drawer with glass header"). */
+/** Reference DetailDrawer: a 384px right-side panel with a labeled field grid. Ships
+ * `hidden` by default; the client toggles it and refills `[data-drawer-body]` on row click
+ * (seat overlay, ask/event trace). Header is glass (plan 3.7 item 5, plan P0.3:
+ * "drawer with glass header"). */
 import { esc } from './index'
 import { logoGlyph } from './primitives'
 

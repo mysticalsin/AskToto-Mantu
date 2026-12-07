@@ -25,6 +25,7 @@ import { isNewerVersion } from './update/version-compare'
 // %APPDATA%/asktoto/logs/main.log. That redirect is a module-load side effect, so a module that reaches
 // the electron-log singleton without loading logger.ts silently writes into the real user's log.
 import { mainLog as log } from './logger'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { IPC, type UpdateCheckResult } from '@shared/ipc'
 import { showQuietNotification } from './quiet-output'
 import { readTrustedAdminManaged } from './win-security'
@@ -121,17 +122,6 @@ const BLOCKED_MESSAGE: Record<BlockedUpdateChannel, string> = {
 }
 
 const ORG_FEED_MESSAGE = "Updates come from your organisation's update server."
-const NO_FEED_MESSAGE = 'No update feed is configured for this build.'
-
-/** The build's own update feed (app-update.yml beside the app): false when it is missing or still the shipped
- *  `REPLACE-WITH` placeholder (feature 002: Métis ships no feed of its own). Both update entry points honour it. */
-function builtInFeedConfigured(): boolean {
-  try {
-    return !readFileSync(join(process.resourcesPath ?? '', 'app-update.yml'), 'utf8').includes('REPLACE-WITH')
-  } catch {
-    return false
-  }
-}
 
 // ── Manual "Check for updates" (Settings → About) ────────────────────────────────────────────────
 // electron-updater's silent flow above covers signed builds; this explicit check exists so EVERY build
@@ -209,8 +199,7 @@ export function parseLatestRelease(payload: unknown, current: string): UpdateChe
     return {
       ok: false,
       current,
-      error:
-        'The latest release is not yet fully published for this platform. Please try again after the next release upload.'
+      error: "The newest version isn't ready for this computer yet. Check again later."
     }
   }
   return {
@@ -237,8 +226,6 @@ export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
   // A device with an org feed installs from THAT feed, so the public GitHub version and release link would
   // be wrong on both counts. Say where updates come from instead of showing a version it never installs.
   if (adminUpdateFeedUrl()) return { ok: false, current, error: ORG_FEED_MESSAGE }
-  // No feed of its own: the public release check below would query a host this build was never published to.
-  if (!builtInFeedConfigured()) return { ok: false, current, error: NO_FEED_MESSAGE }
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS)
   try {
@@ -288,6 +275,9 @@ let lifecycle: UpdateLifecycleState = { phase: 'idle' }
 const stateListeners = new Set<(state: UpdateLifecycleState) => void>()
 let offeredVersion: string | undefined
 let stopIdlePoll: (() => void) | null = null
+/** The 6h recheck. will-quit clears it, and so does stopUpdaterForQuit, because app.exit() skips will-quit. */
+let updaterRecheck: ReturnType<typeof setInterval> | null = null
+let releaseUpdaterQuit: (() => void) | null = null
 let activeDownload: Promise<unknown> | null = null
 let explicitDownloadRequested = false
 /** Counts staged downloads so a hash read that finishes after a newer download began is not applied to it. */
@@ -295,9 +285,21 @@ let verifyRun = 0
 let updaterRef: { downloadUpdate(): Promise<unknown>; autoInstallOnAppQuit: boolean } | null = null
 
 /** Test-only: module state outlives a single test, so suites reset it between cases. */
-export function resetUpdateLifecycleForTests(): void {
+/** Stop the idle poll and the 6h recheck. will-quit and app.exit share this one path. */
+export function stopUpdaterForQuit(): void {
   stopIdlePoll?.()
   stopIdlePoll = null
+  if (updaterRecheck) {
+    clearInterval(updaterRecheck)
+    updaterRecheck = null
+  }
+  const release = releaseUpdaterQuit
+  releaseUpdaterQuit = null
+  release?.()
+}
+
+export function resetUpdateLifecycleForTests(): void {
+  stopUpdaterForQuit()
   lifecycle = { phase: 'idle' }
   stateListeners.clear()
   offeredVersion = undefined
@@ -352,7 +354,8 @@ function idleTick(): void {
   if (before === 'install-deferred') {
     showQuietNotification({
       title: 'Update ready to install',
-      body: `${app.name} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`
+      body: `${app.name} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`,
+      systemNotice: true
     })
   } else if (before === 'available-deferred' && updaterRef) {
     void beginDownload(updaterRef).catch(() => {
@@ -456,7 +459,8 @@ export async function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
   }
   showQuietNotification({
     title: 'Métis needs a closer look',
-    body: 'Helper check failed after update. Open Settings to reinstall the previous version.'
+    body: 'Helper check failed after update. Open Settings to reinstall the previous version.',
+    systemNotice: true
   })
 }
 
@@ -477,7 +481,7 @@ export interface UpdateDownloadStart {
 
 /**
  * Trigger the in-app download+install (Settings "Update now" button). electron-updater's autoDownload is
- * off (the update downloads on idle or on this request) and initAutoUpdate (same guards, on boot) already registered the download-progress / update-downloaded
+ * on and initAutoUpdate (same guards, on boot) already registered the download-progress / update-downloaded
  * listeners that stream to the renderer — this just kicks a fresh find-and-download, so the Settings row can
  * show "Downloading… X%" and then "Restart & install" (quitAndInstall via IPC.updateInstall). Only the
  * installed, non-blocked build can self-install; every other case returns a reason so the UI shows the
@@ -619,7 +623,8 @@ async function onUpdateDownloaded(
   if (!watched && Notification.isSupported())
     showQuietNotification({
       title: 'A new update is ready to install',
-      body: `${app.name} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`
+      body: `${app.name} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`,
+      systemNotice: true
     })
 }
 
@@ -649,10 +654,15 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
   }
   if (!app.isPackaged) return
   if ((process as NodeJS.Process & { mas?: boolean }).mas) return
-  // Skip if no real update host is configured (missing or placeholder) — avoids failing checks every launch.
-  if (!builtInFeedConfigured()) {
-    log.info('[updater] no update host configured — skipping auto-update')
-    return
+  // Skip if no real update host is configured (placeholder) — avoids failing checks every launch.
+  try {
+    const yml = readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8')
+    if (yml.includes('REPLACE-WITH')) {
+      log.info('[updater] no update host configured — skipping auto-update')
+      return
+    }
+  } catch {
+    return // no app-update.yml → updates not set up
   }
   try {
     // Lazy-required: electron-updater's require tree costs real time at every process boot even though
@@ -699,32 +709,46 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
       // Non-404: keep the same full-stack visibility the removed default listener used to provide.
       log.warn('[updater] error', e?.stack || e?.message || e)
     })
-    autoUpdater.on('update-available', (i: { version?: string }) => {
-      log.info('[updater] update-available', i?.version)
-      if (typeof i?.version !== 'string' || !i.version) return
-      // An explicit Download works at any time; a background offer waits while capture or a task is running.
-      const before = lifecycle
-      dispatch({
-        type: 'available',
-        version: i.version,
-        busy: explicitDownloadRequested ? [] : activeDeps.busyReasons()
-      })
-      // Staged verification compares against the offer the lifecycle accepted. An offer it ignored (a download or
-      // verification is already under way) must not move that target.
-      if (lifecycle !== before) offeredVersion = i.version
-      if (!explicitDownloadRequested && lifecycle.phase === 'available') {
-        void beginDownload(autoUpdater).catch(() => {
-          /* already logged by the 'error' listener above */
+    autoUpdater.on(
+      'update-available',
+      (i: { version?: string; releaseNotes?: string | Array<{ note?: string | null }> | null }) => {
+        log.info('[updater] update-available', i?.version)
+        if (typeof i?.version !== 'string' || !i.version) return
+        // An explicit Download works at any time; a background offer waits while capture or a task is running.
+        const before = lifecycle
+        dispatch({
+          type: 'available',
+          version: i.version,
+          busy: explicitDownloadRequested ? [] : activeDeps.busyReasons()
         })
+        // Staged verification compares against the offer the lifecycle accepted. An offer it ignored (a download or
+        // verification is already under way) must not move that target.
+        if (lifecycle !== before) {
+          offeredVersion = i.version
+          const rawNotes = i?.releaseNotes
+          const notes =
+            typeof rawNotes === 'string'
+              ? rawNotes.trim() || undefined
+              : Array.isArray(rawNotes)
+                ? rawNotes
+                    .map((x) => String(x?.note ?? ''))
+                    .filter(Boolean)
+                    .join('\n\n')
+                    .trim() || undefined
+                : undefined
+          getWin()?.webContents.send(IPC.updateAvailable, { version: i.version, notes })
+        }
+        if (!explicitDownloadRequested && lifecycle.phase === 'available') {
+          void beginDownload(autoUpdater).catch(() => {
+            /* already logged by the 'error' listener above */
+          })
+        }
       }
-    })
+    )
     autoUpdater.on('update-downloaded', (i: DownloadedEvent) => {
       void onUpdateDownloaded(i, autoUpdater, getWin)
     })
-    app.on('will-quit', () => {
-      stopIdlePoll?.()
-      stopIdlePoll = null
-    })
+    stopUpdaterForQuit()
     // Stream download progress to the renderer so the update UI can show a "Downloading… X%" state rather
     // than a silent wait before the ready toast appears.
     autoUpdater.on('download-progress', (p: { percent?: number }) => {
@@ -758,7 +782,9 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     // Cleared on will-quit: an update check resolving over the network mid-teardown is exactly the
     // shutdown-race that can SIGTRAP a killed/driven process (see backgroundTimers in index.ts).
     const recheck = setInterval(check, 6 * 60 * 60 * 1000)
-    app.on('will-quit', () => clearInterval(recheck))
+    updaterRecheck = recheck
+    // One will-quit subscriber stops the idle poll and this interval.
+    releaseUpdaterQuit = subscribeWillQuit(app, stopUpdaterForQuit)
   } catch (e) {
     log.warn('[updater] init failed', e)
   }

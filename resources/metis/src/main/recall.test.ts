@@ -24,6 +24,7 @@ import {
   deleteAllMeetings,
   sweepExpiredMeetings,
   updateMeetingRecap,
+  updateMeetingTranscript,
   renameMeeting,
   setMeetingCrmPushed,
   setMeetingPushMarker,
@@ -35,6 +36,7 @@ import {
   HYDRATION_FAILED_MSG
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
+import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
@@ -1234,6 +1236,53 @@ describe('recall — quote/backslash titles round-trip through the reader (MQA-0
   })
 })
 
+// 514c24b9 updateMeetingTranscript rewrites the transcript clocks and leaves frontmatter alone.
+// On 20c2cca0 a leftover offset_ms of [0, 500] was added to the moved 10:00:05 line.
+describe('an old transcript edit keeps offset_ms but not its milliseconds', () => {
+  let folder: string
+
+  beforeEach(() => {
+    useStorageForTests()
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-recall-offset-'))
+    testSettings = { meetingsFolder: folder, encryptTranscripts: false } as Settings
+  })
+
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true })
+    vi.restoreAllMocks()
+  })
+
+  it('a line moved to 10:00:05 falls back to that whole second', async () => {
+    const started = new Date(2026, 1, 2, 10, 0, 0, 0).getTime()
+    const moved = new Date(2026, 1, 2, 10, 0, 5, 0).getTime()
+    const file = await saveMeeting(testSettings, {
+      title: 'Synthetic',
+      mode: 'meeting',
+      startedAt: started,
+      lines: [
+        { speaker: 'you', text: 'Start.', t: started },
+        { speaker: 'them', text: 'Half.', t: started }
+      ],
+      recap: ''
+    })
+    const seeded = readFileSync(file, 'utf8').replace('---\n', '---\noffset_ms: [0, 500]\n')
+    writeFileSync(file, seeded)
+
+    const edited = await updateMeetingTranscript(testSettings, basename(file), [
+      { speaker: 'you', text: 'Start.', t: started },
+      { speaker: 'them', text: 'Moved.', t: moved }
+    ])
+    expect(edited.ok).toBe(true)
+    const after = readFileSync(file, 'utf8')
+    expect(after).toContain('offset_ms: [0, 500]')
+    expect(after).toContain('**[10:00:05] Them:** Moved.')
+    const read = readLegacyTranscript(after, started)
+    const line = read.find((entry) => entry.text === 'Moved.')
+    expect(line).toBeDefined()
+    expect(line?.t).toBe(moved)
+  })
+})
+
 // MQA-097 — the midnight-crossing guard seeded prevT with the millisecond-precision frontmatter start
 // while every reconstructed line time is floored to the whole second, so a first line inside the start's
 // own second looked like a crossing and pushed the whole transcript a day forward. Imported recordings
@@ -1272,9 +1321,8 @@ describe('recall — sub-second start times do not shift the transcript a day (M
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(read.lines).toHaveLength(3)
-    // The lines are rendered as HH:MM:SS, so the reconstruction is the start floored to the second —
-    // not that second plus 24 hours.
-    expect(linesOf(read)[0].t).toBe(Math.floor(started / 1000) * 1000)
+    // The full offset keeps this 12:34:56.437 start, on that calendar day.
+    expect(linesOf(read)[0].t).toBe(started)
     expect(new Date(linesOf(read)[0].t).toDateString()).toBe(new Date(started).toDateString())
     // Backfill derives endedAt from the last line (index.ts) — a day-shifted span widens the calendar
     // lookup to ~24.5h and guarantees named: 0.

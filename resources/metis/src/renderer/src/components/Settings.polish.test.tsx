@@ -11,24 +11,32 @@ import { BUILTIN_MODE_LABELS } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
 import { OverlayChromePicker } from './OverlayChromePicker'
 import * as dataRightsCopy from '../features/settings/data-rights-copy'
-import * as m365Copy from '../features/settings/m365-copy'
 import * as speechBackupCopy from '../features/settings/speech-backup-copy'
 import * as settingsConfirmations from '../features/settings/settings-confirmations'
 import * as aiSectionLabels from '../features/settings/ai-section-labels'
-import * as suggestionCopy from '../features/suggestions/suggestion-copy'
-import { SuggestionCarouselView } from '../features/suggestions/SuggestionCarousel'
-import { carouselReducer, initialCarousel } from '../features/suggestions/carousel-model'
 import { Settings } from './Settings'
-import { SHOW_BEYOND_MVP } from '../features/settings/mvp-scope'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
   return { ...react, useLayoutEffect: react.useEffect }
 })
 
-type Tab = 'personalize' | 'ai' | 'audio' | 'calendar' | 'meetings' | 'intelligence' | 'privacy' | 'profile' | 'about'
+type Tab =
+  | 'personalize'
+  | 'profile'
+  | 'modes'
+  | 'ai'
+  | 'connections'
+  | 'intelligence'
+  | 'audio'
+  | 'meetings'
+  | 'shortcuts'
+  | 'privacy'
+  | 'about'
+  | 'calendar'
+  | 'coach'
 
-function render(tab: Tab, patch: Partial<PublicSettings> = {}): string {
+function render(tab: Tab | undefined, patch: Partial<PublicSettings> = {}): string {
   const settings = PublicSettingsSchema.parse({
     ...DEFAULT_SETTINGS,
     hasApiKey: false,
@@ -65,13 +73,15 @@ afterEach(() => vi.unstubAllGlobals())
 
 const TABS: Tab[] = [
   'personalize',
-  'ai',
-  'audio',
-  'calendar',
-  'meetings',
-  'intelligence',
-  'privacy',
   'profile',
+  'modes',
+  'ai',
+  'connections',
+  'intelligence',
+  'audio',
+  'meetings',
+  'shortcuts',
+  'privacy',
   'about'
 ]
 
@@ -93,21 +103,43 @@ describe('Settings shell', () => {
     for (const line of TAB_SUBTITLES) expect(html).not.toContain(line)
   })
 
-  it('footer: Log out and Quit do not use the close X glyph; Done is the one primary action', () => {
+  it('a saved calendar pane reopens on Meetings', () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'calendar', setItem: () => undefined })
+    const html = render(undefined)
+    expect(html).toMatch(/id="settings-tab-meetings"[^>]*aria-selected="true"/)
+    expect(html).not.toContain('settings-tab-calendar')
+    expect(html).toContain('Microsoft / Outlook')
+  })
+
+  it('footer: Done is the one primary action and does not carry Sign out or Quit', () => {
     const html = render('personalize')
     const footer = html.slice(html.indexOf('<footer'))
     expect(footer).not.toMatch(/lucide-x[" ]/)
-    expect(footer).toMatch(/lucide-log-out/)
-    expect(footer).toMatch(/lucide-power/)
+    expect(footer).not.toMatch(/lucide-log-out/)
+    expect(footer).not.toMatch(/lucide-power/)
+    expect(footer).not.toContain('Sign out of Métis')
+    expect(footer).not.toMatch(/>\s*Quit\s*</)
     expect(footer.match(/bg-\[var\(--cl-primary\)\]/g)?.length).toBe(1)
     // the header close button keeps the X
     expect(html.slice(0, html.indexOf('<footer'))).toMatch(/lucide-x[" ]/)
   })
 })
 
+describe('Coach section in Modes & Coach', () => {
+  it('holds the live coach card, off until the owner turns it on', () => {
+    const html = render('coach')
+    expect(html).toMatch(/id="settings-tab-modes"[^>]*aria-selected="true"/)
+    expect(html).toContain('Live coach')
+    expect(html).toContain('How often')
+    const coachHtml = html.slice(html.indexOf('Live coach'))
+    expect(coachHtml).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
+  })
+})
+
 describe('Modes', () => {
-  const html = render('personalize')
-  const buttons = html
+  const html = render('modes')
+  const modesHtml = html.slice(html.indexOf('>Modes<'), html.indexOf('Live coach'))
+  const buttons = modesHtml
     .split('<button')
     .filter((b) => b.includes('aria-pressed'))
     .map((b) => b.slice(0, b.indexOf('</button>')))
@@ -122,7 +154,7 @@ describe('Modes', () => {
     expect(marked[0]).toContain('General')
     expect(marked[0]).toContain('(active)')
     expect(buttons.filter((b) => b.includes('(active)')).length).toBe(1)
-    const sales = render('personalize', { mode: 'sales' })
+    const sales = render('modes', { mode: 'sales' })
     const row = sales.split('<button').filter((b) => b.includes('aria-pressed'))
     expect(row.find((b) => b.includes('(active)'))).toContain('Sales')
   })
@@ -150,7 +182,7 @@ describe('Modes', () => {
 
   it('offers reset only when the prompt differs from the default', () => {
     expect(html).not.toContain('Reset to default')
-    expect(render('personalize', { modePrompts: { general: 'my own prompt' } })).toContain('Reset to default')
+    expect(render('modes', { modePrompts: { general: 'my own prompt' } })).toContain('Reset to default')
   })
 })
 
@@ -289,49 +321,13 @@ describe('cut copy stays cut', () => {
       }
       return results.flatMap((r) => strings(r))
     })
-  const cardsHtml = (stale: boolean): string => {
-    const NOW = Date.UTC(2026, 9, 24, 12, 0)
-    const cards = [1, 2].map((n) => ({
-      id: String(n).padStart(24, '0'),
-      revision: 1,
-      nonce: 'f'.repeat(32),
-      title: `Card ${n}`,
-      evidence: [{ sourceKind: 'calendar' as const, label: 'Budget review', eventAt: NOW, retrievedAt: NOW }],
-      createdAt: NOW,
-      expiresAt: stale ? NOW - 1 : NOW + 3_600_000
-    }))
-    const state = carouselReducer(initialCarousel(NOW), { type: 'loaded', cards, lastShownId: null })
-    const noop = (): void => {}
-    return renderToStaticMarkup(
-      <SuggestionCarouselView
-        state={state}
-        mode="settings"
-        announcement="Updated"
-        editing={null}
-        reducedMotion={false}
-        onPrev={noop}
-        onNext={noop}
-        onAccept={noop}
-        onDismiss={noop}
-        onEdit={noop}
-        onEditChange={noop}
-        onEditSave={noop}
-        onEditCancel={noop}
-      />
-    )
-  }
-  const extra = [
-    ...[dataRightsCopy, m365Copy, speechBackupCopy, settingsConfirmations, aiSectionLabels, suggestionCopy].flatMap(
-      (m) => exported(m as Record<string, unknown>)
-    ),
-    cardsHtml(false),
-    cardsHtml(true)
-  ]
-  it('also covers exported copy and populated suggestion cards', () => {
+  const extra = [dataRightsCopy, speechBackupCopy, settingsConfirmations, aiSectionLabels].flatMap((m) =>
+    exported(m as Record<string, unknown>)
+  )
+  it('also covers exported copy', () => {
     expect(extra.length).toBeGreaterThan(40)
-    expect(extra.join('\n')).toContain('Card 1')
   })
-  it.each(CUT)('exported copy and suggestion cards have no "%s"', (s) => {
+  it.each(CUT)('exported copy has no "%s"', (s) => {
     expect(
       extra
         .join('\n')
@@ -353,53 +349,49 @@ describe('safety, consent and privacy copy is kept', () => {
     'never see it',
     'Private View',
     'Typed questions never capture your screen',
-    'getting their consent is on you'
+    'getting their consent is on you',
+    'Nothing sends itself'
   ])('privacy tab keeps "%s"', (s) => {
-    expect(privacy + render('intelligence')).toContain(s)
-  })
-
-  // The Brain tab's copy is outside the MVP scope (mvp-scope.ts): kept while it shows, absent while hidden.
-  it.each(['Nothing is sent or changed', 'Nothing sends itself'])('Brain tab keeps "%s" when shown', (s) => {
-    if (SHOW_BEYOND_MVP) expect(privacy + render('intelligence')).toContain(s)
-    else expect(privacy + render('intelligence')).not.toContain(s)
+    expect(privacy + render('connections')).toContain(s)
   })
 })
 
 describe('restored disclosures (review fixes)', () => {
   let privacy = ''
   let brain = ''
+  let connections = ''
   let ai = ''
   let meetings = ''
   beforeEach(() => {
     privacy = render('privacy')
     brain = render('intelligence', { graphifyEnabled: true })
+    connections = render('connections')
     ai = render('ai')
     meetings = render('meetings')
   })
 
   it('Private View says it is separate from the bar eye button', () => {
-    expect(privacy).toContain('Separate from Show in screen share (More menu), which only hides Métis in a screen share.')
+    expect(privacy).toContain('Separate from the eye button on the bar, which only hides Métis in a screen share.')
   })
 
-  // Conversation memory and the Brain tab are outside the MVP scope (mvp-scope.ts): their copy is checked while they
-  // show, and their absence while they are hidden.
-  it('Conversation memory says Off is the default and meeting context is always kept', () => {
-    if (!SHOW_BEYOND_MVP) return expect(privacy).not.toContain('Carry context into follow-up questions')
-    expect(privacy).toContain('Off by default.')
+  it('Conversation memory says On is the default and meeting context is always kept', () => {
+    expect(privacy).toContain('On by default.')
     expect(privacy).toContain('During a live meeting, the meeting context is always kept.')
   })
 
-  it('each push card says what it sends', () => {
-    if (!SHOW_BEYOND_MVP) return expect(brain).not.toContain('Sends: meeting recaps.')
-    expect(brain).toContain('Sends: meeting recaps.')
-    expect(brain).toContain('Sends: action items as work items.')
-    expect(brain).toContain('Sends: action items as tasks.')
-    expect(brain.match(/Nothing sends itself\./g)?.length).toBe(3)
+  it('each connection says what it gives the coach', () => {
+    expect(connections).toContain('Sends meeting recaps. Nothing sends itself.')
+    expect(connections).toContain('Gives the coach customers and past activity. Read only.')
+    expect(connections).toContain('Gives the coach companies, contacts, deals and notes. Read only.')
+    expect(connections).toContain('Gives the coach your reference projects.')
+    expect(connections).toContain('Needs endpoint')
+    expect(connections).toContain('Gives the coach whatever that server can search.')
+    expect(connections).not.toContain('Sends: action items as work items.')
+    expect(connections).not.toContain('Sends: action items as tasks.')
   })
 
   it('Knowledge graph discloses the model call and destination kind before opt-in', () => {
     const off = render('intelligence', { graphifyEnabled: false })
-    if (!SHOW_BEYOND_MVP) return expect(off).not.toContain('Each rebuild is a model call')
     expect(off).not.toContain('No extra key')
     expect(off).not.toContain('Sends notes to')
     expect(off).toContain('Each rebuild is a model call')
@@ -408,25 +400,52 @@ describe('restored disclosures (review fixes)', () => {
     expect(brain.match(/Each rebuild is a model call/g)?.length).toBe(1)
   })
 
-  it('CLI Integration says a managed copy is installed when missing', () => {
-    expect(ai).toContain('Installs a managed copy if missing')
+  it('Claude Code card: one Connect button, no install note before setup', () => {
+    expect(ai).not.toContain('Installs a managed copy if missing')
+    expect(ai).not.toContain('Set up automatically')
+    expect(ai).toContain('Connect your AI CLIs')
+  })
+
+  it('an active connected CLI shows Ready only', () => {
+    const active = render('ai', { provider: 'claude-cli', cliConnected: { 'claude-cli': true } })
+    expect(active).toContain('Connect your AI CLIs')
+    expect(active).not.toContain('data-cli-setup-chip="connected"')
+  })
+
+  it('auto-rebuild says when it runs', () => {
+    expect(brain).toContain(
+      'Updates the graph shortly after you save a note. Turn this off to update only when you select Rebuild now.'
+    )
+  })
+
+  it('Identity holds Sign out and Quit; other tabs and the footer do not', () => {
+    const identity = render('profile')
+    const identityBody = identity.slice(0, identity.indexOf('<footer'))
+    const footer = identity.slice(identity.indexOf('<footer'))
+    expect(identityBody).toContain('Sign out of Métis')
+    expect(identityBody).toMatch(/>\s*Quit\s*</)
+    expect(identityBody).toMatch(/lucide-log-out/)
+    expect(identityBody).toMatch(/lucide-power/)
+    expect(footer).not.toContain('Sign out of Métis')
+    expect(footer).not.toMatch(/>\s*Quit\s*</)
+    const speech = render('audio')
+    expect(speech).not.toContain('Sign out of Métis')
+    expect(speech).not.toMatch(/>\s*Quit\s*</)
+  })
+
+  it('the Appearance section names the bar rest picker How Métis rests', () => {
+    expect(render('personalize')).toContain('How Métis rests')
   })
 
   it('Batch toggle says it only batches extra extracts between the fixed slots', () => {
-    if (!SHOW_BEYOND_MVP) return expect(brain).not.toContain('Extra batch extracts between slots')
     expect(brain).toContain('Extra batch extracts between slots')
     expect(brain).not.toContain('Batch index (1')
   })
 
-  it('the Teams chat notice says it posts as you, once per meeting', () => {
-    expect(meetings).toContain('Tell participants in the Teams chat')
-    expect(meetings).toContain('posts one line in the meeting chat, as you')
-  })
-
-  it('the Meetings data card is not also called Your data', () => {
+  it('the Meetings data card is not called Your data, and Privacy does not leave that table open', () => {
     expect(meetings).toContain('Export or erase')
     expect(meetings).not.toContain('>Your data<')
-    expect(privacy).toContain('>Your data<')
+    expect(privacy).not.toContain('>Your data<')
   })
 
   it('Cloudflare copy is plain words, with no em dash in the AI tab or provider blurbs', () => {
@@ -445,13 +464,13 @@ describe('restored disclosures (review fixes)', () => {
   })
 
   it('shortcut buttons are named as actions', () => {
-    const html = render('profile')
+    const html = render('shortcuts')
     expect(html).toMatch(/aria-label="Edit [^"]+ shortcut"/)
     expect(html).not.toMatch(/aria-label="[^E][^"]* shortcut"/)
   })
 
   it('a custom mode named like an Object.prototype member renders with the generic pen icon', () => {
-    const html = render('personalize', { customModes: [{ id: 'constructor', label: 'Odd one' }] })
+    const html = render('modes', { customModes: [{ id: 'constructor', label: 'Odd one' }] })
     const row = html.split('<button').find((b) => b.includes('Odd one'))
     expect(row).toBeDefined()
     expect(row).toMatch(/lucide-pen-line/)

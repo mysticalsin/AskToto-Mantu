@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react'
 import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
+import { classifyMeetingMode } from '@shared/meeting-mode'
 
 const KEEP_MEETINGS = 8
 
@@ -42,10 +43,16 @@ export function useModesUsed(mode: string, meetingStart: MutableRefObject<number
 }
 
 /**
- * The recap layout mode for a saved meeting: its own built-in mode, `general` (the generic layout) for a custom one,
- * and nothing when the meeting recorded no mode. Never a value the AskStart schema would reject.
+ * The recap layout for a saved meeting. A specific stored mode wins. General and Meeting yield to a title
+ * that names a kept mode. A custom id uses the generic layout. Nothing when the meeting recorded no mode.
  */
-export function savedRecapMode(meetingMode: string | undefined): BuiltinMode | undefined {
+export function savedRecapMode(meetingMode: string | undefined, title?: string): BuiltinMode | undefined {
   if (!meetingMode) return undefined
-  return (CONVERSATION_MODES as readonly string[]).includes(meetingMode) ? (meetingMode as BuiltinMode) : 'general'
+  const id = classifyMeetingMode({ mode: meetingMode, title }).mode
+  return (CONVERSATION_MODES as readonly string[]).includes(id) ? (id as BuiltinMode) : 'general'
+}
+
+/** The mode a live meeting shows. A specific stored mode wins. General and Meeting yield to the title. */
+export function classifiedLiveMode(mode: string | undefined, title?: string): string {
+  return classifyMeetingMode({ mode, title }).mode
 }

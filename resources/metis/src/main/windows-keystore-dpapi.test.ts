@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { readFileSync as readSource } from 'node:fs'
 import { join } from 'node:path'
+import { readModuleSource } from '../test-helpers/module-source'
 import { tmpdir } from 'node:os'
 
 /**
@@ -17,6 +18,9 @@ import { tmpdir } from 'node:os'
  */
 
 vi.mock('electron')
+
+/** Upgrade tests are production builds. The QA override test flips this before boot(). */
+const qaBuild = vi.hoisted(() => ({ identity: false }))
 
 // safeStorage on Windows is DPAPI: it never prompts, and it throws for a blob belonging to another
 // Windows account. The default electron mock's decryptString passes unknown bytes through unchanged,
@@ -45,6 +49,12 @@ async function boot({
   dpapi = 'ok'
 }: BootOptions = {}): Promise<ElectronModule> {
   vi.resetModules()
+  vi.doMock('./qa-identity', () => ({
+    QA_IDENTITY_BUILD: qaBuild.identity,
+    installQaFaultHook(): void {
+      /* DPAPI tests never raise the QA fault */
+    }
+  }))
   if (forceLocalKeystore) process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
   else delete process.env.ASKTOTO_LOCAL_KEYSTORE
 
@@ -72,12 +82,13 @@ const REAL_API_KEY = 'sk-proj-not-a-real-key-0123456789'
 const TRANSCRIPT_BODY = '# Board sync\n\nWe agreed to ship on Friday.'
 
 /**
- * Write a full profile exactly the way the shipped 1.5.x Windows build did: forced local keystore, so
- * secret-key.bin is 32 RAW bytes and every consumer is on the AES-GCM file backend.
- * Returns the raw key so later assertions can prove the SAME key survives, not just "something works".
+ * Write a full profile in the shape the shipped 1.5.x Windows build left on disk: secret-key.bin is 32 RAW
+ * bytes and every consumer is on the AES-GCM file backend. Seeded unpackaged, because a production build can
+ * no longer mint that raw key. Returns the raw key so later assertions prove the SAME key survives.
  */
 async function seedLegacyWindowsProfile(): Promise<Buffer> {
-  await boot({ packaged: true, forceLocalKeystore: true, dpapi: 'ok' })
+  qaBuild.identity = false
+  await boot({ packaged: false, forceLocalKeystore: true, dpapi: 'ok' })
   const { setSettings, setApiKey } = await import('./store')
   const { encryptSecret } = await import('./secrets')
   const { writeSaved } = await import('./transcripts')
@@ -101,20 +112,37 @@ describe('windows keystore — the forced local keystore is darwin-only', () => 
   // index.ts boots Electron on import (BrowserWindow, globalShortcut, crashReporter), so its wiring is
   // pinned via the raw source text — the same structural-proof pattern as c-main-fixes.contract.test.ts.
   const source = readSource(join(__dirname, 'index.ts'), 'utf8')
+  const secrets = readModuleSource(__dirname, './secrets').text
 
-  it('gates the forced local keystore on darwin instead of applying it to every platform', () => {
-    expect(source).toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+  it('defaults the local keystore only for an isolated userData profile, not every macOS launch', () => {
+    const boot = source.split('\n').find((line) => line.includes('noteUserDataLocalKeystore()'))
+    expect(boot).toBe('if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()')
+    expect((boot ?? '').length).toBeLessThanOrEqual(120)
+    const noteAt = source.indexOf('if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()')
+    const applyAt = source.indexOf('applyResolvedChromiumProfile(app, process.env.ASKTOTO_USERDATA)')
+    expect(noteAt).toBeGreaterThan(-1)
+    expect(applyAt).toBeGreaterThan(noteAt)
+    expect(source).not.toContain('chromiumProfilePath')
+    expect(source).not.toContain("if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+    expect(secrets).toContain('if (!process.env.ASKTOTO_USERDATA) return')
+    expect(secrets).toContain("process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'")
+    const assignments = secrets.match(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/g) ?? []
+    expect(assignments).toHaveLength(1)
   })
 
   it('has no unconditional assignment left that would re-force it on Windows', () => {
-    const assignments = source.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
-    expect(assignments).toHaveLength(1)
-    expect(assignments[0]).toMatch(/process\.platform === 'darwin'/)
+    const inIndex = source.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
+    expect(inIndex).toEqual([])
+    const inSecrets = secrets.match(/^.*process\.env\.ASKTOTO_LOCAL_KEYSTORE\s*(?:\?\?)?=(?!=).*$/gm) ?? []
+    expect(inSecrets).toHaveLength(1)
+    expect(secrets).toMatch(/if \(!process\.env\.ASKTOTO_USERDATA\) return/)
   })
 
   it('still honours an explicit operator/QA override on both platforms (nullish-assign, not assign)', () => {
-    expect(source).toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
+    expect(secrets).toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
+    expect(secrets).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE = '1'/)
     expect(source).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE = '1'/)
+    expect(source).not.toMatch(/ASKTOTO_LOCAL_KEYSTORE \?\?= '1'/)
   })
 })
 
@@ -285,6 +313,7 @@ describe('windows keystore — the cases that must NOT change', () => {
   afterEach(() => {
     if (priorLocalKeystore === undefined) delete process.env.ASKTOTO_LOCAL_KEYSTORE
     else process.env.ASKTOTO_LOCAL_KEYSTORE = priorLocalKeystore
+    qaBuild.identity = false
     vi.restoreAllMocks()
     rmSync(userData, { recursive: true, force: true })
   })
@@ -301,7 +330,8 @@ describe('windows keystore — the cases that must NOT change', () => {
     expect(electron.safeStorage.encryptString).not.toHaveBeenCalled()
   })
 
-  it('an explicit operator override still forces the file keystore on a packaged Windows build', async () => {
+  it('a packaged QA-identity build still honours an explicit file-keystore override', async () => {
+    qaBuild.identity = true
     const electron = await boot({ packaged: true, forceLocalKeystore: true, dpapi: 'ok' })
     const { setSettings } = await import('./store')
     const { useFileBackend } = await import('./secrets')
@@ -312,6 +342,20 @@ describe('windows keystore — the cases that must NOT change', () => {
     expect(readFileSync(keyFile())).toHaveLength(32)
     expect(electron.safeStorage.encryptString).not.toHaveBeenCalled()
     expect(electron.safeStorage.isEncryptionAvailable).not.toHaveBeenCalled()
+  })
+
+  it('a production build ignores the planted override and writes no raw key', async () => {
+    qaBuild.identity = false
+    const electron = await boot({ packaged: true, forceLocalKeystore: true, dpapi: 'ok' })
+    const { setSettings, getSettings } = await import('./store')
+    const { useFileBackend } = await import('./secrets')
+
+    setSettings({ recordingConsent: true })
+
+    expect(useFileBackend()).toBe(false)
+    expect(existsSync(keyFile())).toBe(false)
+    expect(getSettings().recordingConsent).toBe(true)
+    expect(electron.safeStorage.encryptString).toHaveBeenCalled()
   })
 
   it('a fresh packaged install creates no file key at all (nothing left in the clear)', async () => {

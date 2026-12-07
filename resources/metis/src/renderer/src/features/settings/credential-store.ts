@@ -14,6 +14,16 @@ export function apiKeyStorageNote(hasEncryption: boolean, keyInKeychain = false)
   return apiKeyStorageCopy(isWindows ? 'windows' : 'mac', hasEncryption, keyInKeychain)
 }
 
+/** One line under the API-key title. The other-software sentence stays behind Learn more. */
+export const API_KEY_STORAGE_SHORT = 'Stored encrypted on this device and sent only to that provider.'
+
+export function apiKeyAreaCopy(note: string, hasEncryption: boolean): { short: string; detail: string | null } {
+  const text = note.trim()
+  if (!hasEncryption) return { short: text, detail: null }
+  const detail = /other software running as you/i.test(text) ? text : null
+  return { short: API_KEY_STORAGE_SHORT, detail }
+}
+
 export function isProfileUnlockError(message: string): boolean {
   return /keychain|encrypted profile|secret.?key/i.test(message)
 }

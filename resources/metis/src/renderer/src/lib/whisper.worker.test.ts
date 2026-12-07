@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { BUNDLE_REPAIR_MEETING } from '@shared/bundle-response'
 
 const transformers = vi.hoisted(() => ({
   pipeline: vi.fn(),
@@ -61,7 +62,7 @@ describe('Whisper worker bundled mode', () => {
     )
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(worker.postMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'error', message: expect.stringMatching(/Repair or reinstall Métis/) })
+      expect.objectContaining({ type: 'error', message: BUNDLE_REPAIR_MEETING })
     )
   })
 
@@ -162,9 +163,7 @@ describe('Whisper worker bundled mode', () => {
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
 
     expect(transformers.pipeline).toHaveBeenCalledTimes(1)
-    expect(asrFn.mock.calls[0][1]).toEqual(
-      expect.objectContaining({ language: 'portuguese', task: 'transcribe' })
-    )
+    expect(asrFn.mock.calls[0][1]).toEqual(expect.objectContaining({ language: 'portuguese', task: 'transcribe' }))
   })
 
   it('an explicit settings language pins EVERY window — the old un-pinned probe cadence is retired', async () => {
@@ -213,7 +212,9 @@ describe('Whisper worker bundled mode', () => {
       data: { type: 'init', quality: 'fast', bundled: false, language: 'Portuguese' }
     } as MessageEvent)
     for (let i = 0; i < 6; i++) {
-      await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' } } as MessageEvent)
+      await worker.onmessage?.({
+        data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
+      } as MessageEvent)
     }
 
     const langs = asrFn.mock.calls.map((c) => c[1].language)
@@ -232,7 +233,9 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
+    } as MessageEvent)
     for (let i = 0; i < 3; i++) {
       await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     }
@@ -254,11 +257,15 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
+    } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     // Converged onto Portuguese; the user now flips Settings to French mid-meeting (warm re-init).
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'French' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'French' }
+    } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
 
     expect(transformers.pipeline).toHaveBeenCalledTimes(1) // warm re-init never reloads the model
@@ -266,7 +273,7 @@ describe('Whisper worker bundled mode', () => {
     expect(langs[2]).toBe('french') // window counter reset too: first post-change window is pinned, not a probe
   })
 
-  it('never leaks the previous session\'s converged language into a new session (resetFollow)', async () => {
+  it("never leaks the previous session's converged language into a new session (resetFollow)", async () => {
     const worker = {
       navigator: {},
       postMessage: vi.fn(),
@@ -324,9 +331,13 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
+    } as MessageEvent)
     for (let i = 0; i < 7; i++) {
-      await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' } } as MessageEvent)
+      await worker.onmessage?.({
+        data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
+      } as MessageEvent)
     }
 
     const langs = asrFn.mock.calls.map((c) => c[1].language)
@@ -346,13 +357,13 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
+    } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
 
-    expect(asrFn.mock.calls[0][1]).toEqual(
-      expect.objectContaining({ language: 'french', task: 'transcribe' })
-    )
+    expect(asrFn.mock.calls[0][1]).toEqual(expect.objectContaining({ language: 'french', task: 'transcribe' }))
   })
 
   it('never un-pins once externally pinned, even under hostile text-shaped switch signals', async () => {
@@ -367,10 +378,14 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
+    } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French' } } as MessageEvent)
     for (let i = 0; i < 9; i++) {
-      await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' } } as MessageEvent)
+      await worker.onmessage?.({
+        data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
+      } as MessageEvent)
     }
 
     // No un-pinned (undefined) window anywhere, including at what would have been the old periodic-probe
@@ -390,7 +405,9 @@ describe('Whisper worker bundled mode', () => {
     transformers.pipeline.mockResolvedValueOnce(asrFn)
 
     await import('./whisper.worker')
-    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' } } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'auto' }
+    } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French' } } as MessageEvent)
     await worker.onmessage?.({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'you' } } as MessageEvent)
     // listen.ts's own reprobe (Parakeet, main-side) confirmed a genuine switch — re-pin to English.
@@ -422,7 +439,7 @@ describe('Whisper worker bundled mode', () => {
     expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
   })
 
-  it('a fresh session (resetFollow) clears a previous session\'s external pin', async () => {
+  it("a fresh session (resetFollow) clears a previous session's external pin", async () => {
     const worker = {
       navigator: {},
       postMessage: vi.fn(),
@@ -469,5 +486,261 @@ describe('Whisper worker bundled mode', () => {
     expect(transformers.env.allowRemoteModels).toBe(true)
     expect(transformers.env.allowLocalModels).toBe(false)
     expect(transformers.env.useBrowserCache).toBe(true)
+  })
+})
+
+describe('Whisper worker holds the opening window until the language probe lands', () => {
+  type Worker = {
+    navigator: object
+    postMessage: ReturnType<typeof vi.fn>
+    onmessage: ((event: MessageEvent) => Promise<void>) | undefined
+  }
+  async function boot(language = 'auto'): Promise<{ worker: Worker; asrFn: ReturnType<typeof vi.fn> }> {
+    const worker: Worker = { navigator: {}, postMessage: vi.fn(), onmessage: undefined }
+    vi.stubGlobal('self', worker)
+    const asrFn = vi.fn().mockResolvedValue({ text: 'hmm hmm okay' })
+    transformers.pipeline.mockResolvedValueOnce(asrFn)
+    await import('./whisper.worker')
+    await worker.onmessage?.({ data: { type: 'init', quality: 'fast', bundled: false, language } } as MessageEvent)
+    return { worker, asrFn }
+  }
+  const audio = (extra: Record<string, unknown> = {}): MessageEvent =>
+    ({ data: { type: 'audio', audio: new Float32Array(16), speaker: 'them', ...extra } }) as MessageEvent
+  const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  beforeEach(() => {
+    vi.resetModules()
+    vi.clearAllMocks()
+    transformers.env.allowRemoteModels = true
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('does not decode an un-pinned auto window as English while a probe is expected', async () => {
+    const { worker, asrFn } = await boot()
+    const decoded = worker.onmessage?.(audio({ holdForPin: 4000 }))
+    await flush()
+    expect(asrFn).not.toHaveBeenCalled()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French', tentative: true } } as MessageEvent)
+    await decoded
+    expect(asrFn).toHaveBeenCalledTimes(1)
+    expect(asrFn.mock.calls[0][1]).toEqual(expect.objectContaining({ language: 'french', task: 'transcribe' }))
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'text', speaker: 'them' }))
+  })
+
+  it('a firm pin also releases the held window', async () => {
+    const { worker, asrFn } = await boot()
+    const decoded = worker.onmessage?.(audio({ holdForPin: 4000 }))
+    await flush()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Portuguese' } } as MessageEvent)
+    await decoded
+    expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
+  })
+
+  it('gives up after the hold budget and decodes exactly as before', async () => {
+    vi.useFakeTimers()
+    const { worker, asrFn } = await boot()
+    const decoded = worker.onmessage?.(audio({ holdForPin: 3000 }))
+    await vi.advanceTimersByTimeAsync(2999)
+    expect(asrFn).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(2)
+    await decoded
+    expect(asrFn).toHaveBeenCalledTimes(1)
+    expect(asrFn.mock.calls[0][1].language).toBeUndefined()
+  })
+
+  it('never holds without the flag, for an explicit language, or once pinned', async () => {
+    const plain = await boot()
+    await plain.worker.onmessage?.(audio())
+    expect(plain.asrFn).toHaveBeenCalledTimes(1)
+
+    vi.resetModules()
+    const explicit = await boot('Portuguese')
+    await explicit.worker.onmessage?.(audio({ holdForPin: 4000 }))
+    expect(explicit.asrFn.mock.calls[0][1].language).toBe('portuguese')
+
+    vi.resetModules()
+    const pinned = await boot()
+    await pinned.worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Spanish' } } as MessageEvent)
+    await pinned.worker.onmessage?.(audio({ holdForPin: 4000 }))
+    expect(pinned.asrFn.mock.calls[0][1].language).toBe('spanish')
+  })
+
+  it('drops faint stock hallucinations when no vocabulary is primed and keeps a normal-level one', async () => {
+    const { worker, asrFn } = await boot()
+    asrFn.mockResolvedValueOnce({ text: 'Merci.' })
+    await worker.onmessage?.({
+      data: { type: 'audio', audio: new Float32Array(1600).fill(0.001), speaker: 'them' }
+    } as MessageEvent)
+    expect(worker.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'text', text: '', speaker: 'them' })
+    )
+    asrFn.mockResolvedValueOnce({ text: 'Thank you. Thank you.' })
+    await worker.onmessage?.({
+      data: { type: 'audio', audio: new Float32Array(1600).fill(0.001), speaker: 'you' }
+    } as MessageEvent)
+    expect(worker.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'text', text: '', speaker: 'you' })
+    )
+    asrFn.mockResolvedValueOnce({ text: 'Merci.' })
+    await worker.onmessage?.({
+      data: { type: 'audio', audio: new Float32Array(1600).fill(0.05), speaker: 'them' }
+    } as MessageEvent)
+    expect(worker.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'text', text: 'Merci.', speaker: 'them' })
+    )
+  })
+
+  it('a later tentative language does not flap the decoder; a firm pin still replaces it', async () => {
+    const { worker, asrFn } = await boot()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Portuguese', tentative: true } } as MessageEvent)
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Galician', tentative: true } } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Spanish' } } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.at(-1)?.[1].language).toBe('spanish')
+  })
+
+  it('keeps a tentative language when a later probe is not clearly more confident', async () => {
+    const { worker, asrFn } = await boot()
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'Portuguese', tentative: true, confidence: 0.55 }
+    } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'Galician', tentative: true, confidence: 0.7 }
+    } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'Portuguese', tentative: true, confidence: 0.9 }
+    } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'French', tentative: true, confidence: 0.85 }
+    } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'Spanish', tentative: true, confidence: Number.NaN }
+    } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.at(-1)?.[1].language).toBe('portuguese')
+  })
+
+  it('replaces a wrong tentative language when a later probe is clearly more confident', async () => {
+    const { worker, asrFn } = await boot()
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'Galician', tentative: true, confidence: 0.55 }
+    } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'pinLanguage', language: 'Portuguese', tentative: true, confidence: 0.9 }
+    } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls[0][1].language).toBe('portuguese')
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Spanish' } } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.at(-1)?.[1].language).toBe('spanish')
+  })
+
+  it('decodes a second window only after the first reply so rows stay in order', async () => {
+    const { worker, asrFn } = await boot()
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    asrFn.mockReset()
+    asrFn.mockImplementationOnce(() => gate.then(() => ({ text: 'alpha line' })))
+    asrFn.mockImplementationOnce(async () => ({ text: 'beta line' }))
+    const first = worker.onmessage?.(audio({ speaker: 'you' }))
+    const second = worker.onmessage?.({
+      data: { type: 'audio', audio: new Float32Array(16), speaker: 'them' }
+    } as MessageEvent)
+    await flush()
+    expect(asrFn).toHaveBeenCalledTimes(1)
+    release()
+    await first
+    await second
+    const texts = worker.postMessage.mock.calls
+      .map(([message]) => message as { type?: string; text?: string })
+      .filter((message) => message.type === 'text')
+      .map((message) => message.text)
+    expect(texts).toEqual(['alpha line', 'beta line'])
+  })
+
+  it('pays the language-probe hold once, then decodes the next un-pinned window immediately', async () => {
+    vi.useFakeTimers()
+    const { worker, asrFn } = await boot()
+    try {
+      const first = worker.onmessage?.(audio({ holdForPin: 4000 }))
+      await vi.advanceTimersByTimeAsync(4000)
+      await first
+      expect(asrFn).toHaveBeenCalledTimes(1)
+      const second = worker.onmessage?.(audio({ holdForPin: 4000 }))
+      await vi.advanceTimersByTimeAsync(50)
+      expect(asrFn).toHaveBeenCalledTimes(2)
+      await second
+      await worker.onmessage?.({
+        data: { type: 'init', quality: 'fast', bundled: false, language: 'auto', resetFollow: true }
+      } as MessageEvent)
+      const third = worker.onmessage?.(audio({ holdForPin: 4000 }))
+      await vi.advanceTimersByTimeAsync(50)
+      expect(asrFn).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(4000)
+      await third
+      expect(asrFn).toHaveBeenCalledTimes(3)
+    } finally {
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+  })
+
+  it('a tentative pin steers every following window but a firm pin can still replace it', async () => {
+    const { worker, asrFn } = await boot()
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'French', tentative: true } } as MessageEvent)
+    for (let i = 0; i < 9; i++) await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.map((c) => c[1].language)).toEqual(Array(9).fill('french'))
+    await worker.onmessage?.({ data: { type: 'pinLanguage', language: 'Spanish' } } as MessageEvent)
+    await worker.onmessage?.(audio())
+    expect(asrFn.mock.calls.at(-1)?.[1].language).toBe('spanish')
+  })
+
+  it('passes vocabulary via decoder_input_ids on pinned decodes and strips echoed prompt prefix', async () => {
+    const worker: Worker = { navigator: {}, postMessage: vi.fn(), onmessage: undefined }
+    vi.stubGlobal('self', worker)
+    const asrFn = Object.assign(
+      vi.fn().mockResolvedValue({ text: 'Métis, Mantu Bonjour Mantu.' }),
+      {
+        tokenizer: {
+          model: { tokens_to_ids: new Map([['<|startofprev|>', 50361]]) },
+          encode: () => [201, 202]
+        },
+        model: {
+          generation_config: {
+            decoder_start_token_id: 50258,
+            no_timestamps_token_id: 50363,
+            is_multilingual: true,
+            lang_to_id: { '<|fr|>': 50265 },
+            task_to_id: { transcribe: 50359 }
+          }
+        }
+      }
+    )
+    transformers.pipeline.mockResolvedValueOnce(asrFn)
+    await import('./whisper.worker')
+    await worker.onmessage?.({
+      data: { type: 'init', quality: 'fast', bundled: false, language: 'French', vocabulary: ['Métis', 'Mantu'] }
+    } as MessageEvent)
+    await worker.onmessage?.({
+      data: { type: 'audio', audio: new Float32Array(160).fill(0.1), speaker: 'them' }
+    } as MessageEvent)
+    expect(asrFn.mock.calls[0][1]).toEqual({
+      return_timestamps: false,
+      decoder_input_ids: [50361, 201, 202, 50258, 50265, 50359, 50363]
+    })
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      type: 'text',
+      text: 'Bonjour Mantu.',
+      speaker: 'them',
+      partial: false
+    })
   })
 })

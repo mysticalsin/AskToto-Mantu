@@ -152,8 +152,31 @@ describe('helperRequestFor (G23)', () => {
       selectionLocation: 29,
       selectionLength: 0,
       text: TEXT,
-      allowPaste: true
+      allowPaste: true,
+      preferPaste: false
     })
+  })
+
+  it('allowPaste follows the insert mode: only an explicit false keeps the clipboard out of it', () => {
+    expect(helperRequestFor(request(), false)?.allowPaste).toBe(false)
+    expect(helperRequestFor(request(), true)?.allowPaste).toBe(true)
+    expect(helperRequestFor(request())?.allowPaste).toBe(true)
+  })
+
+  it('the port reads the insert mode at every insertion, so a settings change applies to the next dictation', async () => {
+    const { client, requests } = fakeClient()
+    let allow = true
+    const port = createMacDictationPorts({
+      client,
+      platform: 'darwin',
+      helperPresent: () => true,
+      now: () => NOW,
+      allowPaste: () => allow
+    })
+    await port.insertion.insert(request())
+    allow = false
+    await port.insertion.insert(request())
+    expect(requests.map((r) => r.allowPaste)).toEqual([true, false])
   })
 
   it('a target that is not one of this adapter is refused before the helper is asked', () => {

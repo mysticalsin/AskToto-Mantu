@@ -34,7 +34,7 @@ describe('answerInstantly: the ask handler seam for exact arithmetic', () => {
     const { sent, turn, deps } = setup()
     expect(answerInstantly(request(), turn, SETTINGS, deps)).toBe(true)
     expect(sent).toEqual([
-      { channel: IPC.streamMeta, payload: { id: 'ask-1', provider: 'claude-cli', tier: 'base' } },
+      { channel: IPC.streamMeta, payload: { id: 'ask-1', provider: 'claude-cli', tier: 'base', instant: true } },
       { channel: IPC.streamDelta, payload: { id: 'ask-1', text: '160' } },
       { channel: IPC.streamDone, payload: { id: 'ask-1' } }
     ])

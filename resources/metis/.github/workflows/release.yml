@@ -247,18 +247,39 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      # Same model cache as build.yml (~1.3 GB fetched by predist -> scripts/fetch-models.mjs).
+      # Split runtime asset caches by independent invalidation boundary so a single sidecar bump
+      # never busts the ~1.3 GB ASR/ORT model cache.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/models
             resources/asr
             resources/ort
-            resources/llama
-            resources/local-llm
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/mac-helper
+          key: mac-helper-universal-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-mac-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-darwin-universal-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'native/ocr-core/align-macho.py', 'scripts/build-ocr-core.mjs') }}
       # Release scripts fetch and verify every runtime asset before packaging. The compact Qwen default
       # is embedded; only explicitly selected larger models retain a reviewed optional download path.
+      - name: Build on-device OCR addons for both Mac architectures
+        if: steps.ocr-core-mac-cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+          bash scripts/ci/build-ocr-core-target.sh darwin-x64
       - run: npm run release:build:mac
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -364,18 +385,33 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      # Same model cache as build.yml / release-macos (~1.3 GB fetched by predist:win -> fetch-models.mjs).
+      # Split runtime asset caches by independent invalidation boundary on Windows too.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/models
             resources/asr
             resources/ort
-            resources/llama
-            resources/local-llm
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-win-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-win32-x64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
       # Release scripts fetch and verify every runtime asset before packaging. The compact Qwen default
       # is embedded; only explicitly selected larger models retain a reviewed optional download path.
+      - name: Build the on-device OCR addon for Windows x64
+        if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
       - run: npm run release:build:win
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}

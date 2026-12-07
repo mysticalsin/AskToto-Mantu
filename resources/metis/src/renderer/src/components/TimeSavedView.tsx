@@ -86,7 +86,7 @@ export function TimeSavedView({
         ) : (
           <>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-              <span className="font-ui text-[24px] font-semibold leading-none tracking-tight text-[color:var(--cl-foreground)]">
+              <span className="font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--cl-foreground)]">
                 ≈ {formatSavedTime(snap.savedMinutes)}
               </span>
               <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">estimate</span>
@@ -138,7 +138,7 @@ export function TimeSavedView({
         </div>
       ) : null}
 
-      <p className="text-[10.5px] leading-snug text-[color:var(--cl-muted-foreground)]">
+      <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
         Estimates, not a stopwatch. Notes: words / 180 wpm. Second brain: 2 min per captured opportunity,
         cap 15. Email + next steps: 4 min. A confirmed push: 3 min. Nothing is sent unless you confirm.
       </p>

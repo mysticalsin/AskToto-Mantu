@@ -119,6 +119,10 @@ export function createSealedScopedStore<D extends SealedScopedDoc>(
       expectedScope?: SealedScope,
       name?: string
     ): Promise<TxResult<T>> {
+      // A signed-out caller (a second profile with no owner scope) must not wait behind a transaction
+      // that is still reading or writing the previous profile. Waiting here is how chat load and the
+      // onboarding interview stay pending forever, with no path back to sign-in.
+      if (deps.scope() === null) return Promise.resolve({ ok: false, reason: 'signed-out' })
       const result = tail.then(() => run(fn, expectedScope, name))
       tail = result.catch(() => undefined)
       return result

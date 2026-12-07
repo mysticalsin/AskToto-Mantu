@@ -149,4 +149,57 @@ describe('useAutoResize frame scheduling', () => {
     expect(resize).toHaveBeenCalledTimes(1)
     expect(cancelFrame).toHaveBeenCalledWith(1)
   })
+
+  it('resets lastSentRef immediately on data-surface-view change while keeping same-surface shrink debounced', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let height = 814
+      let surfaceView = 'settings:panel:idle:notx'
+      const el = {
+        getBoundingClientRect: () => ({ top: 0, bottom: height }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getAttribute: (name: string) => (name === 'data-surface-view' ? surfaceView : null)
+      } as unknown as HTMLElement
+
+      const flushFrame = (): void => {
+        const entries = Array.from(frameCallbacks.entries())
+        frameCallbacks.clear()
+        for (const [, cb] of entries) cb(0)
+      }
+
+      const setRoot = useAutoResize()
+      setRoot(el)
+      flushFrame()
+      expect(resize).toHaveBeenLastCalledWith(816, undefined)
+
+      // Same-surface shrink stays debounced behind SHRINK_SETTLE_MS (300ms).
+      height = 500
+      ResizeObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(299)
+      expect(resize).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1)
+      expect(resize).toHaveBeenCalledTimes(2)
+      expect(resize).toHaveBeenLastCalledWith(504, undefined)
+
+      // Grow back to Settings height on the same surface.
+      height = 814
+      ResizeObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(3)
+      expect(resize).toHaveBeenLastCalledWith(816, undefined)
+
+      // Surface swap (Settings 816px -> live Copilot 262px): pushes immediately on the very first rAF.
+      surfaceView = 'copilot:bar:listen:notx'
+      height = 262
+      ResizeObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(4)
+      expect(resize).toHaveBeenLastCalledWith(264, undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

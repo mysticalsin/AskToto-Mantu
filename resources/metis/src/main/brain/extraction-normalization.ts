@@ -1,3 +1,4 @@
+import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { BRAIN_EXTRACTION_PROMPT, MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { INJECTION_GUARD } from '@shared/prompts'
 import { alignQuote, extractNumerals, numeralDerivable, verifyNumericFact } from '@shared/grounding'
@@ -254,8 +255,6 @@ export function parseExtractionPayload(raw: string): MeetingExtraction {
   }
   // MQA-116: role labels from the transcript are not participant identities; keeping them here creates
   // fake people in the graph. Their commitments are routed separately using the original `by` label.
-  result.data.people = result.data.people.filter((p) => !SPEAKER_ROLE_LABELS.has(p.name.trim().toLowerCase()))
+  result.data.people = result.data.people.filter((p) => !isAnonymousSpeakerName(p.name))
   return result.data
 }
-
-const SPEAKER_ROLE_LABELS = new Set(['you', 'them', 'me', 'unknown', 'speaker', 'participant', 'other'])

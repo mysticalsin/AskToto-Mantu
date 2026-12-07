@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { BrandThinkingOrb } from './BrandThinkingOrb'
 import { useWindowDrag } from '../lib/window-drag'
 import { paintOrbFirstFrame } from '../lib/orb-first-frame'
+import { overlayHidden } from '../lib/orb-motion'
 import {
   BAR_ORB_SPEED,
   BAR_ORB_THEME,
@@ -51,8 +52,9 @@ export function JarvisOrbButton({
 
   useLayoutEffect(() => {
     const canvas = hostRef.current?.querySelector('canvas')
-    if (!canvas) return
-    paintOrbFirstFrame(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR)
+    // Behind a hidden overlay the Circle's deferred paint draws this pose on show instead.
+    if (!canvas || overlayHidden()) return
+    paintOrbFirstFrame(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand')
   }, [orbState])
 
   const orb = (
@@ -68,6 +70,7 @@ export function JarvisOrbButton({
           theme={BAR_ORB_THEME}
           speed={BAR_ORB_SPEED}
           animate={animate}
+          minDpr={BAR_PILL_BACKING_DPR}
           className="aw-orb__canvas"
           aria-hidden="true"
           aria-label=""

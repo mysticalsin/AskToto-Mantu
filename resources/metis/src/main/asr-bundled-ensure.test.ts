@@ -213,7 +213,12 @@ describe('asr-bundled-ensure', () => {
       reason: 'lean-pack-not-installed'
     })
     await expect(asrModelProtocolSpeechPackOptions()).resolves.toEqual({ useOnlySpeechPackModels: true })
-    await expect(ensureImportAsrAssets()).rejects.toThrow(/runtime is not configured/i)
+    // A lean package carries its own runtime: the answer is "the speech pack is not installed yet", never the legacy
+    // "ASR runtime is not configured" that used to be logged on every lean launch.
+    await expect(ensureImportAsrAssets()).rejects.toMatchObject({
+      code: 'ASR_SPEECH_PACK_NOT_READY',
+      reason: 'lean-pack-not-installed'
+    })
     await expect(ensureWhisperFloorAssets()).rejects.toMatchObject({
       code: 'ASR_SPEECH_PACK_NOT_READY',
       reason: 'lean-pack-not-installed'

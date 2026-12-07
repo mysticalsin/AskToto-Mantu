@@ -6,6 +6,9 @@
  * PowerShell 5.1 (System.Windows.Automation), and SendInput is one P/Invoke. foreground-watcher.ts already runs
  * PowerShell the same way. A compiled helper would add a signing and packaging surface for a call that is not hot.
  *
+ * The helper is persistent (win-ax-server.ts): `serve` compiles once and answers request lines, so release-to-text no
+ * longer pays a PowerShell start and a compile per step. The one-shot words stay in the script as the reference path.
+ *
  * Launch contract: the pinned absolute System32 powershell.exe (never a bare name, see win-security.ts), `-File` with
  * the shipped script and exactly one argv word. The dictated text and every other parameter are written to STDIN
  * (a command line is readable by any local process). Anything missing, slow or malformed degrades to null, which the
@@ -13,15 +16,9 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  axInsertRequestBody,
-  parseAxFocusSnapshot,
-  parseAxInsert,
-  type AxHelperClient,
-  type AxInsertRequest
-} from './mac-ax-helper'
-import { runHelperOnce } from './mac-helper'
+import type { AxHelperClient } from './mac-ax-helper'
 import { WINDOWS_POWERSHELL } from './win-security'
+import { createWinAxServer } from './win-ax-server'
 
 /** Windows PowerShell start, Add-Type and one UI Automation walk; a cold machine needs seconds. */
 export const WIN_AX_SNAPSHOT_TIMEOUT_MS = 10_000
@@ -49,7 +46,7 @@ export function winAxHelperPresent(locator: WinAxLocator = {}): boolean {
   return winAxScriptPath(locator) !== null
 }
 
-function spawnSpec(command: 'ax-focus-snapshot' | 'ax-insert', locator: WinAxLocator = {}) {
+function spawnSpec(command: 'ax-focus-snapshot' | 'ax-insert' | 'serve', locator: WinAxLocator = {}) {
   const script = winAxScriptPath(locator)
   if (script === null) return null
   return {
@@ -62,8 +59,18 @@ export const winAxFocusSnapshotSpawnSpec = (locator?: WinAxLocator) => spawnSpec
 /** The text is never part of this spec: it goes to stdin (see axInsertRequestBody). */
 export const winAxInsertSpawnSpec = (locator?: WinAxLocator) => spawnSpec('ax-insert', locator)
 
-export const winAxHelperClient: AxHelperClient = {
-  snapshot: () => runHelperOnce(winAxFocusSnapshotSpawnSpec(), parseAxFocusSnapshot, WIN_AX_SNAPSHOT_TIMEOUT_MS),
-  insert: (request: AxInsertRequest) =>
-    runHelperOnce(winAxInsertSpawnSpec(), parseAxInsert, WIN_AX_INSERT_TIMEOUT_MS, axInsertRequestBody(request))
-}
+/** The long-lived form: one argv word, every request line and the dictated text on stdin. */
+export const winAxServeSpawnSpec = (locator?: WinAxLocator) => spawnSpec('serve', locator)
+
+const winAxServer = createWinAxServer({
+  spec: () => winAxServeSpawnSpec(),
+  snapshotTimeoutMs: WIN_AX_SNAPSHOT_TIMEOUT_MS,
+  insertTimeoutMs: WIN_AX_INSERT_TIMEOUT_MS
+})
+
+export const winAxHelperClient: AxHelperClient = { snapshot: winAxServer.snapshot, insert: winAxServer.insert }
+
+/** Starts the persistent helper with the dictation watcher, so the compile is paid before the first dictation. */
+export const warmWinAxHelper = (): void => void winAxServer.warm().catch(() => undefined)
+/** Ends the persistent helper with its owner (also ends on its own when Metis exits: stdin closes). */
+export const stopWinAxHelper = (): void => winAxServer.stop()

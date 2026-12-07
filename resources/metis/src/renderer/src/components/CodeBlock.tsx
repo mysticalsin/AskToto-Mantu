@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createHighlighterCore, type HighlighterCore } from 'shiki/core'
 import { createOnigurumaEngine } from 'shiki/engine/oniguruma'
 import githubDark from 'shiki/themes/github-dark.mjs'
-import { Copy, Check } from 'lucide-react'
+import { Copy, Check, WrapText } from 'lucide-react'
 import { sanitizeShikiHtml } from '@shared/sanitize-html'
 
 // Alias any incoming fence language → a loaded grammar, else 'text' (built-in, no grammar needed).
@@ -66,10 +66,37 @@ export function warmHighlighter(): void {
   else setTimeout(warm, 2000)
 }
 
+/** The text a highlighted blob would show: tags dropped, the few entities shiki emits decoded. */
+export function visibleText(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x?[0-9a-f]+;/gi, 'x')
+    .replace(/&amp;/g, '&')
+}
+
+/**
+ * Highlighted, sanitized html for a block, or '' when it cannot be trusted to show the code: the highlighter threw,
+ * the sanitizer emptied it, or what remains is not the code (an empty shiki pre was painted as a blank block while
+ * the code sat in the prose). The caller then shows the plain code instead, so a block is never empty.
+ */
+export function safeHighlight(highlight: () => string, code: string): string {
+  try {
+    const html = sanitizeShikiHtml(highlight())
+    const squash = (t: string): string => t.replace(/\s+/g, '')
+    return html && squash(visibleText(html)) === squash(code) ? html : ''
+  } catch {
+    return ''
+  }
+}
+
 /** Block code with real shiki colors (inline-styled spans → always render). */
 function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
   const [html, setHtml] = useState('')
   const [copied, setCopied] = useState(false)
+  const [wrap, setWrap] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -78,7 +105,7 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
     // O(n^2). Collapse rapid updates into one highlight ~90ms after the last change.
     const t = setTimeout(() => {
       highlighter()
-        .then((h) => alive && setHtml(sanitizeShikiHtml(h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }))))
+        .then((h) => alive && setHtml(safeHighlight(() => h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }), code)))
         .catch(() => alive && setHtml(''))
     }, 90)
     return () => {
@@ -100,9 +127,22 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
   return (
     <div className="group relative my-2 overflow-hidden rounded-xl border border-[var(--color-hair-soft)]">
       <div className="flex items-center justify-between border-b border-[var(--color-hair-soft)] bg-white/[0.05] px-3 py-1.5">
-        <span className="min-w-0 truncate font-ui text-[10px] uppercase tracking-wide text-[color:var(--color-ink-2)]">
-          {lang || 'code'}
+        <span className="min-w-0 truncate font-ui text-[11px] uppercase tracking-wide text-[color:var(--color-ink-2)]">
+          {lang}
         </span>
+        <button
+          type="button"
+          onClick={() => setWrap((w) => !w)}
+          aria-pressed={wrap}
+          title="Wrap long lines"
+          className={[
+            'no-drag focus-ring ml-auto mr-1 flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] hover:bg-white/10',
+            wrap ? 'text-[color:var(--color-ink)]' : 'text-[color:var(--color-ink-2)]'
+          ].join(' ')}
+        >
+          <WrapText size={11} />
+          Wrap
+        </button>
         <button
           type="button"
           onClick={copy}
@@ -118,11 +158,11 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
       {html ? (
         <div
           ref={ref}
-          className="sd-shiki overflow-x-auto p-3 text-[12.5px] leading-relaxed [&_pre]:!bg-transparent"
+          className={`sd-shiki max-h-[min(46vh,420px)] overflow-auto p-3 text-[13px] leading-relaxed [&_pre]:!bg-transparent ${wrap ? '[&_pre]:whitespace-pre-wrap [&_pre]:break-words' : ''}`}
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <pre className="overflow-x-auto p-3 text-[12.5px] leading-relaxed text-[color:var(--color-ink)]">
+        <pre className={`max-h-[min(46vh,420px)] overflow-auto p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)] ${wrap ? 'whitespace-pre-wrap break-words' : ''}`}>
           <code>{code}</code>
         </pre>
       )}

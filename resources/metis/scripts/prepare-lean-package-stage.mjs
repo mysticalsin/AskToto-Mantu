@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inventoryCoreFiles, packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
+import {
+  inventoryCoreFiles,
+  packageInventoryIdentity,
+  signedPayloadPaths,
+  validatePackageInventory
+} from './lib/package-inventory.mjs'
+import { prebuiltRelative, stageOcrAddon } from './lib/ocr-core-targets.mjs'
 import { copyContainedTree } from './lib/contained-tree-copy.mjs'
 import { removeKnownLeanPackagePlaceholders } from './lib/lean-package-stage.mjs'
 
@@ -70,12 +76,33 @@ await copyTree('intelligence/dist', 'intelligence')
 await copyTree('build/managed-config.example.json', 'managed-config.example.json')
 await copyTree('build/managed-config.enterprise.example.json', 'managed-config.enterprise.example.json')
 await copyTree('build/icon.png', 'icon.png')
+await copyTree('build/teams-notice-logo.png', 'teams-notice-logo.png')
 await copyTree('build/tray', 'tray')
 await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
-// G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert), launched by powershell.exe -File.
+// G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert) and the hold-to-talk key helper
+// (metis-keywatch.ps1), both launched by powershell.exe -File.
 await copyTree('resources/win-ax', 'win-ax')
 // The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
 await copyTree('resources/win-ocr', 'win-ocr')
+// The on-device OCR addon for this OS and arch. It lives beside the crate (native/ocr-core/prebuilt)
+// so the factory diff keeps the binary. A missing, empty, or wrong-arch file fails the stage.
+const ocrTarget = `${platform}-${arch}`
+const ocrName = `ocr-core.${ocrTarget}.node`
+const ocrRelative = prebuiltRelative(ocrTarget)
+const ocrSource = join(ROOT, ocrRelative)
+const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
+try {
+  const ocrStat = await lstat(ocrSource)
+  ocrProbe.isFile = ocrStat.isFile()
+  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
+  ocrProbe.size = ocrStat.size
+  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) ocrProbe.bytes = await readFile(ocrSource)
+} catch {
+  // Missing is a failed stage for every Rust target. The decision names the build command.
+}
+const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
+if (ocrDecision.action === 'fail') fail(ocrDecision.message)
+await copyTree(ocrRelative, join('ocr-core', ocrName))
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')
@@ -112,11 +139,7 @@ await writeFile(packageProfilePath, '{"schema":1,"profile":"lean"}\n', { flag: '
 
 // Installer signing rewrites executable files. Their presence and platform shape are checked against
 // the existing signed-sidecar gates; the immutable core inventory records stable staged resources.
-const signedPayloads = new Set([
-  `ffmpeg/${targetFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`,
-  `managed-node/${managedNodeFolder}/${platform === 'win32' ? 'node.exe' : 'bin/node'}`,
-  ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
-])
+const signedPayloads = new Set(signedPayloadPaths(platform, arch))
 const allCoreFiles = await inventoryCoreFiles(resourcesRoot)
 const coreFiles = allCoreFiles.filter((file) => !signedPayloads.has(file.path))
 const inventory = {

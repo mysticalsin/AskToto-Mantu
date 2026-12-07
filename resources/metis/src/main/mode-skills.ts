@@ -61,17 +61,11 @@ export function verifySkillRaw(
 }
 
 let skillsRootOverride: string | null = null
-let lockOverride: ModeSkillLock | null = null
 let overlayRoot: string | null = null
 const cache = new Map<string, LoadedSkill>()
 
 export function setModeSkillsRootForTests(root: string | null): void {
   skillsRootOverride = root
-  cache.clear()
-}
-
-export function setModeSkillsLockForTests(lock: ModeSkillLock | null): void {
-  lockOverride = lock
   cache.clear()
 }
 
@@ -82,10 +76,6 @@ export function setModeSkillsOverlayRoot(root: string | null): void {
 
 export function clearModeSkillsCacheForTests(): void {
   cache.clear()
-}
-
-export function getModeSkillsOverlayRoot(): string | null {
-  return overlayRoot
 }
 
 function findRepoRoot(startDir: string): string {
@@ -117,7 +107,7 @@ export function resolveSkillsRoot(): string {
 }
 
 function lock(): ModeSkillLock {
-  return lockOverride ?? modeSkillLock()
+  return modeSkillLock()
 }
 
 function readOverlayLock(): ModeSkillLock {

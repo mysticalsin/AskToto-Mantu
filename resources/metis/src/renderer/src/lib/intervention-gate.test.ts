@@ -115,6 +115,41 @@ describe('InterventionGate', () => {
     )
   })
 
+  it('malformed rules resolve and a non-boolean flag does not generate', async () => {
+    const g = gate()
+    const missing = await g.decide('question', { shouldGenerate: true } as never)
+    expect(missing.decision.status).toBe('existing-rules')
+    expect(missing.decision.shouldGenerate).toBe(true)
+    expect(missing.decision.reason).toBe('unknown')
+
+    const junkFlag = await g.decide('question', { shouldGenerate: 'yes', reason: 'question-detected' } as never)
+    expect(junkFlag.decision.shouldGenerate).toBe(false)
+    expect(junkFlag.decision.status).toBe('existing-rules')
+
+    const empty = await g.decide('question', {} as never)
+    expect(empty.decision.shouldGenerate).toBe(false)
+    expect(empty.decision.reason).toBe('unknown')
+
+    const extra = await g.decide(
+      'question',
+      { shouldGenerate: true, reason: 'question-detected', extra: 1 } as never
+    )
+    expect(extra.decision.shouldGenerate).toBe(true)
+    expect(extra.decision.reason).toBe('question-detected')
+
+    const long = await g.decide('question', { shouldGenerate: false, reason: 'a'.repeat(10_000) } as never)
+    expect(long.decision.shouldGenerate).toBe(false)
+    expect(long.decision.reason).toBe('a'.repeat(64))
+
+    const absent = await g.decide('question', null as never)
+    expect(absent.decision.shouldGenerate).toBe(false)
+    expect(absent.decision.reason).toBe('unknown')
+
+    const kept = await g.decide('question', { shouldGenerate: true, reason: 'not a code' })
+    expect(kept.decision.shouldGenerate).toBe(true)
+    expect(kept.decision.reason).toBe('not a code')
+  })
+
   it('a throwing report sink never breaks a decision', async () => {
     const g = gate(() => {
       throw new Error('synthetic sink failure')

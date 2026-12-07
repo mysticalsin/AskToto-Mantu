@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { RELEASE_PACKAGE_PROFILE, formatStep, leanReleasePlan, parseLeanReleaseArgs } from './lean-release-plan.mjs'
+import {
+  RELEASE_PACKAGE_PROFILE,
+  formatStep,
+  leanReleasePlan,
+  parseLeanReleaseArgs,
+  qaSignIdentityFor
+} from './lean-release-plan.mjs'
 
 type Step = { name: string; command?: string; args?: string[]; env?: Record<string, string>; collect?: unknown }
 
@@ -84,6 +90,52 @@ describe('lean is the release profile (G11)', () => {
     const plain = text(plan({ target: 'mac', arch: 'arm64' }).steps).join('\n')
     expect(plain).not.toContain('qa-identity')
     expect(plain).not.toContain('METIS_QA_IDENTITY')
+  })
+
+  it('signs a QA identity build with the named local identity only when asked, and never any other build', () => {
+    const IDENTITY = 'Placeholder QA Identity'
+    const packStep = (options: Record<string, unknown>) => {
+      const steps = plan(options).steps
+      return steps[indexOf(text(steps), 'electron-builder')]
+    }
+    expect(packStep({ target: 'mac', arch: 'arm64', qaIdentity: true }).env?.ASKTOTO_MAC_SIGN_IDENTITY).toBeUndefined()
+    expect(
+      packStep({ target: 'mac', arch: 'arm64', qaIdentity: true, qaSignIdentity: IDENTITY }).env
+        ?.ASKTOTO_MAC_SIGN_IDENTITY
+    ).toBe(IDENTITY)
+    // A distributable build ignores the opt-in even when it is passed, and blanks one exported in the shell.
+    for (const options of [
+      { target: 'mac', arch: 'arm64', qaSignIdentity: IDENTITY },
+      { target: 'mac', arch: 'x64', qaSignIdentity: IDENTITY }
+    ]) {
+      expect(packStep(options).env?.ASKTOTO_MAC_SIGN_IDENTITY).toBe('')
+    }
+    expect(
+      packStep({ target: 'win', arch: 'x64', qaSignIdentity: IDENTITY }).env?.ASKTOTO_MAC_SIGN_IDENTITY
+    ).toBeUndefined()
+  })
+
+  it('never prints the signing identity name in a step log line', () => {
+    const steps = plan({
+      target: 'mac',
+      arch: 'arm64',
+      qaIdentity: true,
+      qaSignIdentity: 'Placeholder QA Identity'
+    }).steps
+    const lines = text(steps).join('\n')
+    expect(lines).not.toContain('Placeholder QA Identity')
+    expect(lines).toContain('ASKTOTO_MAC_SIGN_IDENTITY=<set>')
+    const plain = text(plan({ target: 'mac', arch: 'arm64' }).steps).join('\n')
+    expect(plain).not.toContain('SIGN_IDENTITY') // the blank guard is not logged either
+  })
+
+  it('accepts only a plain identity name for the QA signature', () => {
+    const qa = { target: 'mac', qaIdentity: true }
+    expect(qaSignIdentityFor('  ', qa)).toBeNull()
+    expect(qaSignIdentityFor(undefined, qa)).toBeNull()
+    expect(qaSignIdentityFor('Placeholder QA Identity', qa)).toBe('Placeholder QA Identity')
+    expect(() => qaSignIdentityFor('--deep /bin/sh', qa)).toThrow(/plain keychain identity/)
+    expect(() => qaSignIdentityFor('a;rm -rf /', qa)).toThrow(/plain keychain identity/)
   })
 
   it('names each macOS installer by architecture so both can ship side by side', () => {

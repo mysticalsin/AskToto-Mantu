@@ -57,9 +57,15 @@ function seededMarkerPath(): string {
   return join(app.getPath('userData'), '.cloudflare-key-seeded')
 }
 
-/** Absolute path of the packaged encrypted blob (ciphertext only — see the file header). */
+/** Absolute path of the packaged (or local dev) encrypted blob (ciphertext only — see the file header). */
 function bundlePath(): string {
-  return join(process.resourcesPath, 'cloudflare-embed', 'key.json')
+  const packaged = join(process.resourcesPath, 'cloudflare-embed', 'key.json')
+  if (existsSync(packaged)) return packaged
+  if (app.isPackaged === false && typeof app.getAppPath === 'function') {
+    const devBlob = join(app.getAppPath(), 'build', 'cloudflare-embed', 'key.json')
+    if (existsSync(devBlob)) return devBlob
+  }
+  return packaged
 }
 
 /**
@@ -183,6 +189,21 @@ export function importEmbeddedCloudflareKey(): void {
  * A keyless build (the normal case) answers false, so the restore affordance never appears where there is
  * nothing to restore.
  */
+let cachedEmbeddedCredential: EmbeddedCloudflareCredential | null | undefined
+
+/**
+ * In-memory reader for the shipped enterprise Cloudflare credential (`resources/cloudflare-embed/key.json`).
+ * Memoized after the first decrypt so enterprise features (such as `@cf/cloudflare/clairic` OCR) use
+ * the single org Cloudflare account even on existing profiles or when the user selects another chat provider.
+ * Never writes plaintext to disk or logs.
+ */
+export function getEmbeddedCloudflareCredential(): EmbeddedCloudflareCredential | null {
+  if (cachedEmbeddedCredential === undefined) {
+    cachedEmbeddedCredential = readEmbeddedCredential()
+  }
+  return cachedEmbeddedCredential
+}
+
 export function embeddedCloudflareKeyAvailable(): boolean {
   return readEmbeddedCredential() !== null
 }

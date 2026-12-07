@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
+import { DEFAULT_DICTATION_SETTINGS } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { displayAccelerator, isWindows } from '../../lib/keys'
 import { SHORTCUT_LABELS } from '../../lib/shortcut-labels'
@@ -36,7 +37,6 @@ const SHORTCUT_GROUPS: Record<HotkeyAction, ShortcutGroup> = {
   settings: 'General',
   home: 'General',
   'toggle-listen': 'General',
-  'metis-command': 'General',
   capture: 'General',
   factcheck: 'General',
   whatnext: 'General',
@@ -310,7 +310,10 @@ export function Shortcuts({
   }
 
   const groups: ShortcutGroup[] = ['General', 'Window']
-  const voiceChord = (settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS).holdChord[isWindows ? 'win' : 'mac']
+  const voice = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
+  const chordKey = isWindows ? 'win' : 'mac'
+  const dictationChord = (voice.dictation ?? DEFAULT_DICTATION_SETTINGS).chord[chordKey]
+  const voiceChord = voice.holdChord[chordKey]
 
   return (
     <div className="flex flex-col gap-4">
@@ -340,7 +343,7 @@ export function Shortcuts({
         if (actions.length === 0) return null
         return (
           <div key={group} className="flex flex-col gap-1">
-            <div className="cl-eyebrow mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+            <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
               {group}
             </div>
             {actions.map((action) => {
@@ -392,20 +395,32 @@ export function Shortcuts({
           </div>
         )
       })}
-      <div className="flex flex-col gap-1" data-voice-shortcut-row>
-        <div className="cl-eyebrow mb-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+      <div className="flex flex-col gap-1">
+        <div className="cl-eyebrow mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
           Hold
         </div>
-        <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]">
+        <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]" data-dictation-shortcut-row>
           <span className="flex min-w-[140px] items-center gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
             <Mic size={14} className="shrink-0" />
-            Voice actions
+            Speak to Text (Dictation)
           </span>
           <div className="flex flex-1 items-center gap-2">
-            <ChordChips tokens={voiceChord} platform={isWindows ? 'win32' : 'darwin'} />
+            <ChordChips tokens={dictationChord} platform={isWindows ? 'win32' : 'darwin'} />
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
           </div>
         </div>
+        {voice.enabled === true && (
+          <div className="flex items-center justify-between gap-3 px-1 py-1.5 text-[13px]" data-voice-shortcut-row>
+            <span className="flex min-w-[140px] items-center gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+              <Mic size={14} className="shrink-0" />
+              Voice actions
+            </span>
+            <div className="flex flex-1 items-center gap-2">
+              <ChordChips tokens={voiceChord} platform={isWindows ? 'win32' : 'darwin'} />
+              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )

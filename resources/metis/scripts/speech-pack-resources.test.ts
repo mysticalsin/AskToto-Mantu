@@ -23,4 +23,12 @@ describe('speech-pack installer resources', () => {
     expect(config).toMatch(/from: build\/speech-pack-profile\.json\s+to: speech-pack-profile\.json/)
     expect(config).toMatch(/from: resources\/speech-pack-fixtures\/en\.wav\s+to: speech-pack-fixtures\/en\.wav/)
   })
+  // PK-Q: the full profile must pack the speech model, or the first Listen reports a damaged install.
+  it('packs the speech model into the app resources in the full profile', () => {
+    const config = readFileSync(join(root, 'electron-builder.yml'), 'utf8')
+    expect(config).toMatch(/- from: resources\/models\s+to: models/)
+    expect(config).toMatch(/- from: resources\/asr\s+to: asr/)
+    const windows = readFileSync(join(root, 'electron-builder.win.yml'), 'utf8')
+    expect(windows).toMatch(/extends: \.\/electron-builder\.yml/)
+  })
 })

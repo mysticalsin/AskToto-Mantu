@@ -2,6 +2,8 @@ import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { RendererView } from '@shared/renderer-view'
 import { isWindows } from './keys'
 
+export { setPinned } from './overlay-pin'
+
 /** Command-Comma on macOS (Control-Comma on Windows): the platform's Settings shortcut, no other modifier. */
 export function isSettingsShortcut(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing'>,
@@ -52,7 +54,8 @@ export function useSettingsWindowMode(view: RendererView): void {
   const prevViewRef = useRef(view)
   useEffect(() => {
     if (view === 'settings') void window.toto.windowMode('settings')
-    else if (prevViewRef.current === 'settings') void window.toto.windowMode('bar')
+    // Leaving Settings for History or another surface keeps the window open; only a plain close lets it rest.
+    else if (prevViewRef.current === 'settings') void window.toto.windowMode(view === 'answer' ? 'bar' : 'surface')
     prevViewRef.current = view
   }, [view])
 }

@@ -1,38 +1,18 @@
-import { memo, useState } from 'react'
+import { memo } from 'react'
 import { PeekContent, usePeekView, type PeekBridges } from './peek/PeekContent'
 import { peekAriaLabel, type PeekView } from './peek/peek-model'
-import { totoMembers } from './voice/use-bridge-state'
-
-type OpenHome = () => Promise<boolean>
-
-/** The overlay's one Home capability (G51), or undefined where the bridge is missing (tests, an older preload). */
-export function liveOpenHome(): OpenHome | undefined {
-  const openHome = totoMembers().openHome
-  return typeof openHome === 'function' ? (openHome as OpenHome) : undefined
-}
-
-/** A click that opens Home, and reveals the bar instead when main says Home cannot open yet (onboarding not done). */
-export function openHomeOrReveal(openHome: OpenHome, onReveal: () => void): () => void {
-  return () =>
-    void openHome()
-      .then((opened) => {
-        if (!opened) onReveal()
-      })
-      .catch(onReveal)
-}
 
 /**
  * Auto-hide rest surface. Hide: invisible 1–8px hairline (cursor watch is the sensor).
  * Island: visible top-center peek capsule (hug-width OK) with the G52 read-only status row.
- * Right edge uses RightEdgeSidecar.
+ * Right edge uses RightEdgeSidecar. A click reveals the overlay. History lives inside it.
  */
 export const OverlayPeek = memo(function OverlayPeek({
   onReveal,
   stealth,
   rest = 'island',
   listening = 'off',
-  bridges,
-  openHome
+  bridges
 }: {
   /** Reveal on hover/click/focus. Hide relies on main-process cursor watch, not this pad. */
   onReveal: () => void
@@ -44,8 +24,6 @@ export const OverlayPeek = memo(function OverlayPeek({
   listening?: 'off' | 'on' | 'degraded'
   /** Tests pass bridges; the app reads `window.toto`. */
   bridges?: PeekBridges
-  /** Click on the Island peek opens Home (G51). Tests pass it; the app reads `window.toto.openHome`. */
-  openHome?: OpenHome
 }): JSX.Element {
   if (rest === 'hide') {
     return (
@@ -61,9 +39,7 @@ export const OverlayPeek = memo(function OverlayPeek({
       </div>
     )
   }
-  return (
-    <IslandPeek onReveal={onReveal} stealth={stealth} listening={listening} bridges={bridges} openHome={openHome} />
-  )
+  return <IslandPeek onReveal={onReveal} stealth={stealth} listening={listening} bridges={bridges} />
 })
 
 function IslandPeek(props: {
@@ -71,47 +47,35 @@ function IslandPeek(props: {
   stealth: boolean
   listening: 'off' | 'on' | 'degraded'
   bridges?: PeekBridges
-  openHome?: OpenHome
 }): JSX.Element {
   const { view, reducedMotion } = usePeekView(props.listening !== 'off', props.listening === 'degraded', props.bridges)
-  const [bridge] = useState(() => props.openHome ?? liveOpenHome())
-  const openHome = bridge ? openHomeOrReveal(bridge, props.onReveal) : undefined
   return (
-    <OverlayPeekBody
-      view={view}
-      reducedMotion={reducedMotion}
-      onReveal={props.onReveal}
-      onOpenHome={openHome}
-      stealth={props.stealth}
-    />
+    <OverlayPeekBody view={view} reducedMotion={reducedMotion} onReveal={props.onReveal} stealth={props.stealth} />
   )
 }
 
 /**
- * The Island capsule itself: one button labelled with the peek's full sentence. Hover and focus reveal the bar; a
- * click opens Home when the Home bridge is there (G51), and otherwise reveals the bar as before.
+ * The Island capsule itself: one button labelled with the peek's full sentence. Hover, focus and click reveal the bar.
  */
 export function OverlayPeekBody({
   view,
   reducedMotion,
   onReveal,
-  onOpenHome,
   stealth
 }: {
   view: PeekView
   reducedMotion: boolean
   onReveal: () => void
-  onOpenHome?: () => void
   stealth: boolean
 }): JSX.Element {
-  const label = peekAriaLabel(view, Date.now(), onOpenHome ? 'home' : 'show')
+  const label = peekAriaLabel(view, Date.now())
   return (
     <div className="flex w-full justify-center">
       <button
         type="button"
         data-hug-width
         onPointerEnter={onReveal}
-        onClick={onOpenHome ?? onReveal}
+        onClick={onReveal}
         onFocus={onReveal}
         title={label}
         aria-label={label}

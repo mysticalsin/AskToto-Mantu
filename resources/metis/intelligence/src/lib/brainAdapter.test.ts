@@ -700,3 +700,90 @@ describe('brainToDashboard: deal decisions', () => {
     expect(withDecisions({}, { decisionsUnavailable: true }).decisionsUnavailable).toBe(true)
   })
 })
+
+describe('dismissed suggestions never reach the dashboard (FRI-02)', () => {
+  const suppressed = <T>(value: T) => ({ state: 'extracted', value, suppressed: true })
+  const dismissedFixture = (): BrainRead => {
+    const base = structuredClone(FIXTURE)
+    const deal = base.deals.find((d) => d.name === 'Acme Platform Deal')!
+    deal.win_likelihood_band_provenance = suppressed('good')
+    deal.amount = suppressed({ value: 5, currency: 'EUR' })
+    deal.close_date = suppressed('2026-12-31')
+    return base
+  }
+
+  it('leaves a suppressed value out of field_state, the pending amount and the pending date', () => {
+    const d = brainToDashboard(dismissedFixture()).deals.find((x) => x.display_name === 'Acme Platform Deal')!
+    expect(d.field_state).toEqual({ stage: 'pinned' })
+    expect(d.amount).toBeNull()
+    expect(d.amount_pending).toBeNull()
+    expect(d.close_date).toBeNull()
+    expect(d.close_date_pending).toBeNull()
+  })
+
+  it('without the suppressed marker, an extracted band still reaches the dashboard', () => {
+    const base = dismissedFixture()
+    const deal = base.deals.find((x) => x.name === 'Acme Platform Deal')!
+    deal.win_likelihood_band_provenance = { state: 'extracted', value: 'good' }
+    const d = brainToDashboard(base).deals.find((x) => x.display_name === 'Acme Platform Deal')!
+    expect(d.field_state).toMatchObject({ win_likelihood_band: 'extracted' })
+  })
+})
+
+describe('brainToDashboard — per-meeting transcript and note signal', () => {
+  type Signal = { wordCount?: number; note?: string; hasTranscript?: boolean }
+
+  it('copies a feedback note onto that meeting and does not invent a word count', () => {
+    const m2 = dashboard.meetings_feed.find((m) => m.file === 'm2.md') as Signal
+    expect(m2.note).toContain('multi-year')
+    expect(m2.wordCount).toBeUndefined()
+  })
+
+  it('marks a quoted meeting as a transcript without guessing its length', () => {
+    const m1 = dashboard.meetings_feed.find((m) => m.file === 'm1.md') as Signal
+    expect(m1.hasTranscript).toBe(true)
+    expect(m1.wordCount).toBeUndefined()
+    expect(m1.note ?? '').toBe('')
+  })
+
+  it('copies an existing call-metric word count and ignores a content-free meeting', () => {
+    const [first] = FIXTURE.meetings ?? []
+    const data = brainToDashboard({
+      ...FIXTURE,
+      accounts: [],
+      people: [],
+      deals: [],
+      graph: {
+        nodes: [
+          { id: 'meeting:m1-md', type: 'meeting', label: 'Acme Kickoff Call' },
+          { id: 'meeting:empty-md', type: 'meeting', label: 'Empty transcript' }
+        ],
+        edges: []
+      },
+      index: {
+        warnings: [],
+        ingested: {
+          'm1.md': { at: 1, ok: true },
+          'empty.md': { at: 2, ok: true }
+        }
+      },
+      meetings: [
+        { ...first, call_metrics: { words_you: 200, words_others: 160 } },
+        {
+          source_file: 'empty.md',
+          date: '2026-01-02',
+          title24: 'Empty transcript',
+          sentiment: 'mixed',
+          topics: [],
+          account: null
+        }
+      ]
+    } as BrainRead)
+    const counted = data.meetings_feed.find((m) => m.file === 'm1.md') as Signal
+    const empty = data.meetings_feed.find((m) => m.file === 'empty.md') as Signal
+    expect(counted.wordCount).toBe(360)
+    expect(empty.wordCount).toBeUndefined()
+    expect(empty.note).toBeUndefined()
+    expect(empty.hasTranscript).toBeUndefined()
+  })
+})

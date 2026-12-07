@@ -14,9 +14,11 @@ import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './featur
 import { join } from 'node:path'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
+import { mapWithConcurrency } from './infra/concurrency'
 import type { FileClass } from './infra/storage/gateway'
 import { getSettings } from './store'
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import { coachPastFromRecall, isUnreadableRecallRow } from '@shared/coach-recall'
 import {
   RECALL_SEARCH_MAX_CHARS,
   RECALL_SEARCH_MAX_TERMS,
@@ -24,21 +26,99 @@ import {
   type RecallSearchResult
 } from '@shared/recall-search'
 import { ByteBudgetCache, READ_CACHE_MAX_BYTES } from './history-read-cache'
+import { measuredDurationMs } from '@shared/meeting-duration'
+import { classifyMeetingMode } from '@shared/meeting-mode'
+import { askSearchText, attachmentTopics, parseAskDocument } from './features/history-merge/ask-document'
+import { migrateAsksIfInstalled } from './features/history-merge/install'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
 // document kinds in one place: History, search, recap editing, and erasure must never disagree about
 // whether that privacy-preserving meeting exists.
-const MEETING_DOCUMENT_TYPES = new Set(['meeting-transcript', 'meeting-summary'])
+const MEETING_DOCUMENT_TYPES = new Set(['meeting-transcript', 'meeting-summary', 'ask'])
 
 export function isMeetingDocumentType(type: string | undefined): boolean {
   return !type || MEETING_DOCUMENT_TYPES.has(type)
+}
+
+/** Ask open view. Null when this is not an ask, so a meeting transcript stays on the speech decoder. */
+export function askRecallRead(text: string, fallbackTitle: string): { title: string; recap: string } | null {
+  const fields = frontmatter(text)
+  if (fields.type !== 'ask') return null
+  const turns = parseAskDocument(text)?.turns ?? []
+  const recap = turns.map((turn) => `${turn.role}: ${turn.text}`).join('\n')
+  return { title: fields.title || fallbackTitle, recap }
+}
+
+/** Asks skip the speech projector. Meeting transcripts still go through it. */
+export function projectSavedMeetingText(text: string): Promise<string> {
+  if (frontmatter(text).type === 'ask') return Promise.resolve(text)
+  return publicMeetingTextAsync(text)
 }
 
 export async function meetingFiles(folder: string, signal?: AbortSignal): Promise<string[]> {
   const listing = await storageAt(folder).list('', { signal })
   if (listing.status !== 'ok') return []
   return listing.names.filter((name) => name.endsWith('.md') && name !== 'README.md' && name !== 'index.md')
+}
+
+/** File names in the meetings folder. Does not migrate asks, read bodies, or run the speech projector.
+ *  A failure to resolve the folder throws, so a chat open is refused instead of looking like an empty history. */
+export async function listMeetingFileNames(): Promise<string[]> {
+  return meetingFiles(resolveMeetingsFolder(getSettings()))
+}
+
+/** File names plus the classified mode. Does not migrate asks and does not run the speech projector.
+ *  One unreadable file contributes an empty mode. A failure to resolve the folder throws. */
+export async function listMeetingFolderFiles(): Promise<{ file: string; mode: string }[]> {
+  const folder = resolveMeetingsFolder(getSettings())
+  const names = await meetingFiles(folder)
+  if (names.length === 0) return []
+  const gateway = storageAt(folder)
+  const classes = await classifyAll(gateway, names)
+  const rows = await mapWithConcurrency(names, 16, async (file) => ({
+    file,
+    mode: await readStoredMode(folder, file, classes.get(file))
+  }))
+  return rows.map((row, i) => row ?? { file: names[i] as string, mode: '' })
+}
+
+function classifyStoredModeText(text: string): string {
+  const fields = frontmatter(text)
+  const classified = classifyMeetingMode({
+    mode: fields.mode,
+    title: fields.title,
+    label: fields.call_type
+  })
+  if (classified.source === 'none') return ''
+  return classified.mode.length <= 64 ? classified.mode : ''
+}
+
+async function readStoredMode(folder: string, file: string, fileClass?: FileClass): Promise<string> {
+  try {
+    // Never hydrate cloud-only OneDrive/iCloud placeholders or open non-regular files (FIFO/socket).
+    if (fileClass && (fileClass.status !== 'ok' || ('isRegular' in fileClass && !fileClass.isRegular))) return ''
+    const path = join(folder, file)
+    if (fileClass && 'version' in fileClass) {
+      const hit = cachedRead(path)
+      // Ask documents cache stripped search text without frontmatter; only reuse cached text with intact frontmatter.
+      if (
+        hit &&
+        hit.mtimeMs === fileClass.version.mtimeMs &&
+        hit.size === fileClass.version.size &&
+        hit.read?.text.startsWith('---')
+      ) {
+        return classifyStoredModeText(hit.read.text)
+      }
+    }
+    const raw = await storageAt(folder).read(file)
+    if (raw.status !== 'ok') return ''
+    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, path)
+    if (!decoded.ok || !decoded.text) return ''
+    return classifyStoredModeText(decoded.text)
+  } catch {
+    return ''
+  }
 }
 
 /** A History row. `notDownloaded` marks a file whose bytes are not on this device (a cloud-only
@@ -49,6 +129,21 @@ export type HistoryRow = MeetingSummary
 interface Read {
   sum: HistoryRow
   text: string
+  /** Lazily populated and cached alongside `text` so Recall search avoids repeated frontmatter stripping and lowercasing. */
+  searchBody?: string
+  searchBodyLower?: string
+  searchTitleLower?: string
+}
+
+/** Allocation-free substring occurrence count (avoids creating temporary arrays via `split(term)`). */
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0
+  let pos = 0
+  while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+    count += 1
+    pos += needle.length
+  }
+  return count
 }
 
 /** A MeetingSummary stub for a REAL encrypted meeting that failed to decrypt on this device (foreign
@@ -106,6 +201,7 @@ function lockedStub(file: string, label = 'Locked'): LockedMeetingSummary | null
 // share-lock, a transient error) is deliberately never cached (see UNREADABLE below).
 interface CacheEntry {
   mtimeMs: number
+  ctimeMs?: number
   size: number
   read: Read | null
 }
@@ -190,14 +286,14 @@ async function readMeeting(
     readCache.delete(path)
     return unavailableRow(file)
   }
-  const { mtimeMs, size } = fileClass.version
+  const { mtimeMs, ctimeMs, size } = fileClass.version
   const notLocal = (): Read | null => {
     readCache.delete(path)
     return notDownloadedRow(file)
   }
   if (fileClass.status !== 'ok') return notLocal()
   const hit = cachedRead(path)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.read
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) return hit.read
   const read = await readMeetingUncached(folder, file, signal)
   if (read === NOT_LOCAL) return notLocal()
   if (read === UNREADABLE) {
@@ -208,7 +304,7 @@ async function readMeeting(
     return unavailableRow(file)
   }
   const verdict = read === UNPROJECTABLE ? unprojectableRow(file) : read
-  cacheRead(path, { mtimeMs, size, read: verdict })
+  cacheRead(path, { mtimeMs, ctimeMs, size, read: verdict })
   return verdict
 }
 
@@ -222,9 +318,9 @@ export async function readMeetings(
   const gateway = storageAt(folder)
   const classes = await classifyAll({ ...gateway, classify: (paths) => gateway.classify(paths, { signal }) }, files)
   if (signal?.aborted) return []
-  const read = await Promise.all(files.map((f) => readMeeting(folder, f, classes.get(f), signal)))
+  const read = await mapWithConcurrency(files, 16, (f) => readMeeting(folder, f, classes.get(f), signal))
   // Reads cut short by a superseding search answer 'Unavailable'; those rows are not a listing.
-  return signal?.aborted ? [] : read
+  return signal?.aborted ? [] : read.map((r) => r ?? null)
 }
 
 /** The gateway says this file's bytes are not on this device (or would not arrive in time). */
@@ -254,10 +350,16 @@ async function readMeetingUncached(
       return stub ? { text: '', sum: stub } : null
     }
     let text: string
-    try {
-      text = await publicMeetingTextAsync(decoded.text)
-    } catch (error) {
-      return isTransientProjectionError(error) ? UNREADABLE : UNPROJECTABLE
+    // An ask is a saved chat, not a meeting transcript. A pasted speech-frame marker must not make
+    // History refuse the file. Meeting transcripts still go through the projector.
+    if (frontmatter(decoded.text).type === 'ask') {
+      text = decoded.text
+    } else {
+      try {
+        text = await publicMeetingTextAsync(decoded.text)
+      } catch (error) {
+        return isTransientProjectionError(error) ? UNREADABLE : UNPROJECTABLE
+      }
     }
     if (!text) {
       // decodeSaved returns '' both for "not a meeting file" and for a REAL meeting encrypted at rest
@@ -270,18 +372,24 @@ async function readMeetingUncached(
     }
     const fm = frontmatter(text)
     if (!isMeetingDocumentType(fm.type)) return null
-    const topics = (fm.topics || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
+    const topics =
+      fm.type === 'ask'
+        ? attachmentTopics(text)
+        : (fm.topics || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
     return {
-      text,
+      text: fm.type === 'ask' ? askSearchText(text) : text,
       sum: {
         file,
         title: fm.title || file.replace(/\.md$/, ''),
         date: fm.date || '',
-        mode: fm.mode || 'general',
+        mode: classifyMeetingMode({ mode: fm.mode, title: fm.title, label: fm.call_type }).mode,
         durationMin: Number(fm.duration_min || 0),
+        ...(measuredDurationMs(fm.duration_ms === undefined ? undefined : Number(fm.duration_ms)) !== undefined
+          ? { durationMs: measuredDurationMs(Number(fm.duration_ms)) }
+          : {}),
         participants: (fm.participants || '')
           .split(',')
           .map((s) => s.trim())
@@ -292,12 +400,14 @@ async function readMeetingUncached(
       }
     }
   } catch {
-    return null
+    // Transient decode/allocation/truncation throw: never poison readCache with null so next listing retries.
+    return UNREADABLE
   }
 }
 
 /** Newest-first list of saved meetings. */
 export async function listMeetings(): Promise<HistoryRow[]> {
+  await migrateAsksIfInstalled().catch(() => undefined)
   const folder = resolveMeetingsFolder(getSettings())
   const read = await readMeetings(folder, await meetingFiles(folder))
   return read
@@ -319,6 +429,7 @@ export function parseSearchTerms(query: string): string[] {
 
 /** Keyword search across saved meetings; returns the best scored hits with a snippet, and how many matched. */
 export async function searchMeetings(query: string, signal?: AbortSignal): Promise<RecallSearchResult> {
+  await migrateAsksIfInstalled().catch(() => undefined)
   const folder = resolveMeetingsFolder(getSettings())
   const terms = parseSearchTerms(query)
   if (!terms.length) return { hits: [], total: 0 }
@@ -327,15 +438,20 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
   for (const r of read) {
     if (!r) continue
     const { sum, text } = r
+    // A locked, not-downloaded, or unavailable row has an empty body and a status title
+    // ("Locked — acme"). The title bonus would publish that label as if it were recall text.
+    if (isUnreadableRecallRow(sum)) continue
     // Strip the frontmatter block before scoring/snippeting so boilerplate keys (type, source,
     // status, etc.) don't manufacture hits or snippets for terms that never appear in the actual
     // recap/transcript body (mirrors the delimiter the frontmatter() helper already uses).
-    const body = stripMeetingFrontmatter(text)
-    const lc = body.toLowerCase()
+    // Memoized on the cached Read object so repeated keystrokes skip stripping and lowercasing.
+    const body = (r.searchBody ??= stripMeetingFrontmatter(text))
+    const lc = (r.searchBodyLower ??= body.toLowerCase())
+    const titleLc = (r.searchTitleLower ??= sum.title.toLowerCase())
     let score = 0
     for (const t of terms) {
-      const inTitle = sum.title.toLowerCase().includes(t) ? 3 : 0
-      const count = lc.split(t).length - 1
+      const inTitle = titleLc.includes(t) ? 3 : 0
+      const count = countOccurrences(lc, t)
       score += inTitle + count
     }
     if (score === 0) continue
@@ -348,7 +464,10 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
       .slice(start, start + 200)
       .replace(/\s+/g, ' ')
       .trim()
-    hits.push({ ...sum, snippet, score })
+    const hit = { ...sum, snippet, score }
+    // A title-only hit whose label is a stub is not a prior, even if the row was not flagged.
+    if (!snippet && coachPastFromRecall({ hits: [hit] }) === null) continue
+    hits.push(hit)
   }
   return { hits: hits.sort((a, b) => b.score - a.score).slice(0, RECALL_SEARCH_RESULT_CAP), total: hits.length }
 }

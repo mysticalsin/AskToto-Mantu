@@ -13,22 +13,38 @@ import {
 } from '@shared/voice/chord-recorder'
 
 const CHIP =
-  'inline-flex items-center rounded border border-[var(--cl-border)] bg-[var(--cl-card)] px-1.5 text-[11px] font-medium text-[color:var(--cl-foreground)]'
+  'inline-flex items-center rounded border border-[var(--cl-border)] bg-[var(--cl-card)] px-1.5 ' +
+  'text-[11px] font-medium text-[color:var(--cl-foreground)]'
 const TEXT_BUTTON =
-  'no-drag cl-focus rounded-md px-2 py-1 text-[11px] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50'
+  'no-drag cl-focus rounded-md px-2 py-1 text-[11px] hover:bg-white/[0.06] ' +
+  'disabled:cursor-not-allowed disabled:opacity-50'
+const RECORD_FIELD =
+  'no-drag cl-input font-ui w-auto max-w-full cursor-pointer select-none whitespace-nowrap ' +
+  'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] px-2 py-1 text-[12px] ' +
+  'text-[color:var(--cl-primary)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors'
 
 /** The held keys as chips ("Right ⌘"). Read-only; also used by the Keyboard shortcuts list. */
 export function ChordChips({
   tokens,
   platform,
-  id
+  id,
+  nowrap = false
 }: {
   tokens: readonly VoiceChordToken[]
   platform: ChordRecorderPlatform
   id?: string
+  /** One line for the Speech shortcut. The keyboard list keeps a wrapping row. */
+  nowrap?: boolean
 }): JSX.Element {
   return (
-    <span id={id} className="flex flex-wrap items-center gap-0.5">
+    <span
+      id={id}
+      className={
+        nowrap
+          ? 'flex shrink-0 flex-nowrap items-center gap-0.5 whitespace-nowrap'
+          : 'flex flex-wrap items-center gap-0.5'
+      }
+    >
       {chordChips(tokens, platform).map((chip) => (
         <span key={chip} className={CHIP}>
           {chip}
@@ -55,7 +71,9 @@ export function HoldChordRecorder({
   platform,
   disabled = false,
   onCommit,
-  onRecordingChange
+  onRecordingChange,
+  label = 'Speech to text',
+  idleHint = 'Hold the shortcut, speak, then let go.'
 }: {
   tokens: readonly VoiceChordToken[]
   defaultTokens: readonly VoiceChordToken[]
@@ -63,6 +81,9 @@ export function HoldChordRecorder({
   disabled?: boolean
   onCommit: (tokens: VoiceChordToken[]) => void
   onRecordingChange?: (recording: boolean) => void
+  /** The row's name; the voice hold's by default, the dictation chord passes its own. */
+  label?: string
+  idleHint?: string
 }): JSX.Element {
   const [recording, setRecording] = useState(false)
   const [live, setLive] = useState<VoiceChordToken[]>([])
@@ -175,60 +196,69 @@ export function HoldChordRecorder({
   const notes = chordNotes(tokens, platform)
   const isDefault = canonicalChord(tokens).join() === canonicalChord(defaultTokens).join()
   const spoken = chordSpoken(tokens, platform)
+  const shown = live.length > 0 ? chordChips(live, platform).join(' ') : 'Recording…'
 
   return (
     <div className="flex min-w-0 flex-col gap-1" data-voice-chord-recorder={recording ? 'recording' : 'idle'}>
-      <div className="flex items-start justify-between gap-3 px-1 py-2">
-        <div className="min-w-0 flex-1">
-          <div className="text-[13px] text-[color:var(--cl-foreground)]">Hold to talk</div>
-          <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            {recording ? 'Hold the keys you want, then let go.' : 'Hold the shortcut, speak, then let go.'}
-          </div>
+      <div className="min-w-0 px-1 pt-2">
+        <div className="text-[13px] text-[color:var(--cl-foreground)]">{label}</div>
+        <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+          {recording ? 'Hold the keys you want, then let go.' : idleHint}
         </div>
-        {recording ? (
-          <div className="flex min-w-0 shrink-0 flex-col items-end gap-1">
-            <input
-              ref={inputRef}
-              type="text"
-              readOnly
-              value={live.length > 0 ? chordChips(live, platform).join(' ') : 'Recording…'}
-              onKeyDown={onKeyDown}
-              onKeyUp={onKeyUp}
-              onBlur={() => active.current && stop(false)}
-              aria-label="Hold to talk shortcut"
-              aria-describedby={noteId}
-              title="Hold the keys you want, then let go"
-              className="no-drag cl-input font-ui w-[168px] cursor-pointer select-none border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] px-2 py-1 text-[12px] text-[color:var(--cl-primary)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors"
-            />
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Esc cancels · Tab moves on</span>
-          </div>
-        ) : (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <ChordChips tokens={tokens} platform={platform} id={chipsId} />
+      </div>
+      {recording ? (
+        <div className="flex min-w-0 flex-col items-start gap-1 px-1">
+          <input
+            ref={inputRef}
+            type="text"
+            readOnly
+            size={Math.max(shown.length, 12)}
+            value={shown}
+            onKeyDown={onKeyDown}
+            onKeyUp={onKeyUp}
+            onBlur={() => active.current && stop(false)}
+            aria-label={`${label} shortcut`}
+            aria-describedby={noteId}
+            title="Hold the keys you want, then let go"
+            className={RECORD_FIELD}
+          />
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Esc cancels · Tab moves on</span>
+        </div>
+      ) : (
+        <div
+          data-shortcut-line="controls"
+          className={
+            'flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1'
+          }
+        >
+          <ChordChips nowrap tokens={tokens} platform={platform} id={chipsId} />
+          <button
+            ref={triggerRef}
+            type="button"
+            disabled={disabled}
+            onClick={start}
+            aria-describedby={chipsId}
+            aria-label={`Change ${label.toLowerCase()} shortcut, now ${spoken}`}
+            className={`${TEXT_BUTTON} shrink-0 whitespace-nowrap text-[color:var(--cl-primary)]`}
+          >
+            Change
+          </button>
+          {!isDefault && (
             <button
-              ref={triggerRef}
               type="button"
               disabled={disabled}
-              onClick={start}
-              aria-describedby={chipsId}
-              aria-label={`Change hold to talk shortcut, now ${spoken}`}
-              className={`${TEXT_BUTTON} text-[color:var(--cl-primary)]`}
+              onClick={() => onCommit(canonicalChord(defaultTokens))}
+              className={[
+                TEXT_BUTTON,
+                'shrink-0 whitespace-nowrap text-[color:var(--cl-muted-foreground)]',
+                'hover:text-[color:var(--cl-foreground)]'
+              ].join(' ')}
             >
-              Change…
+              Restore default
             </button>
-            {!isDefault && (
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={() => onCommit(canonicalChord(defaultTokens))}
-                className={`${TEXT_BUTTON} text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]`}
-              >
-                Restore default
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {/* Always mounted so a refusal is announced when it appears. */}
       <div id={noteId} aria-live="polite" className="px-1">
         {feedback && (

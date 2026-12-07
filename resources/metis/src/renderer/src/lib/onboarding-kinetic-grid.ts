@@ -3,6 +3,8 @@
  * Pure: no canvas, no DOM. Host and tests both import from here.
  */
 
+import { ONBOARDING_SCENES, type OnboardingScene } from './onboarding-flow'
+
 export const KINETIC_COLORS = {
   bg: '#05010a',
   bgDeep: '#1A0033',
@@ -23,20 +25,14 @@ export const KINETIC_RIPPLE_SPEED = 220
 export const KINETIC_RIPPLE_WAVELENGTH = 48
 export const KINETIC_RIPPLE_LIFE = 1.15
 
-export const KINETIC_GRID_SCENES = [
-  'problem',
-  'reveal',
-  'signin',
-  'appearance',
-  'setup',
-  'personalize',
-  'license',
-  'ready'
-] as const
+export type KineticGridScene = Exclude<OnboardingScene, 'hero'>
 
-export type KineticGridScene = (typeof KINETIC_GRID_SCENES)[number]
+/** Every scene after the lady beat, derived from the one scene list so no later scene misses the bed
+ *  (Coach and the role interview once shipped on the bare stage). Never on hero. No skip scene. */
+export const KINETIC_GRID_SCENES: readonly KineticGridScene[] = ONBOARDING_SCENES.filter(
+  (scene): scene is KineticGridScene => scene !== 'hero'
+)
 
-/** After the lady beat. Never on hero. There is no skip scene. */
 export function shouldMountKineticGrid(scene: string): boolean {
   return (KINETIC_GRID_SCENES as readonly string[]).includes(scene)
 }

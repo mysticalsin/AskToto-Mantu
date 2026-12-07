@@ -1,27 +1,29 @@
 /**
- * Frame budget for the Bar's resting decorative orb (C30, idle CPU).
+ * Frame budget for the orbs (60 fps smooth visible cadence, 0 fps when hidden).
  *
- * The installed 2.12.0 soak measured ~35% of one core with no meeting. Profiling the idle overlay over CDP
- * attributed it to two sources: the thinking-orb canvas loop painting on every vsync (120 per second on a
- * ProMotion panel) and the stealth rim's opacity breathe making the compositor produce a frame on every vsync.
- * Each overlay frame costs about 2.7 ms of CPU (GPU process plus renderer), because the whole transparent
- * window is recomposited, so the cost scales with frames per second, not with how much of the orb changes.
+ * Visible orbs (Bar Circle, Sparkle/Jarvis, and the selected Settings preview) paint at a locked 60 fps cap
+ * on both macOS and Windows, whether the floating overlay has focus or the user is working in another app.
+ * On 60 Hz displays this paints on every vsync with zero timers; on 120 Hz ProMotion panels it paints on
+ * every second vsync with zero `setTimeout` jitter.
  *
- * The orb's motion is a function of wall-clock time (thinking-orbs draws `draw(ctx, size, t)`), so painting
- * fewer frames keeps its shape, speed and path and only lowers the cadence. The rest state is budgeted:
- * 60 fps while the overlay has focus or the pointer (the cadence the motion was tuned on, a 60 Hz display),
- * 30 fps while the user is working in another app. Every non-rest state (listening, working, searching,
- * connecting) keeps painting on every vsync, exactly as before.
+ * Hidden, parked, off-screen, reduced-motion, and unselected picker orbs are already stopped at 0 fps
+ * (0 rAF, 0 timers) by `createOrbLoopController` in `orb-motion.ts`.
  *
- * Between budgeted frames the loop sleeps on a timer instead of waking for every vsync just to skip it, which
- * alone cost about 4% of a core at 120 Hz. The timer only hands back to requestAnimationFrame, so painting
- * stays vsync-aligned, and timers freeze with rAF when the page is hidden.
+ * For lower custom budgets (e.g. caller-supplied rates below 60 fps), the loop sleeps on a timer between
+ * budgeted frames instead of waking for skipped vsyncs, then hands back to requestAnimationFrame so painting
+ * stays vsync-aligned.
  */
+
+import { IDLE_ORB_OFF_ENV, idleOrbCadenceOff, type IdleOrbSources } from '@shared/perf-idle-orb'
 
 /** Resting orb cadence while the overlay has the user's focus or pointer. */
 export const REST_ORB_FPS_ENGAGED = 60
-/** Resting orb cadence while the user works in another app (the overlay is only in peripheral view). */
-export const REST_ORB_FPS_AMBIENT = 30
+/** Resting orb cadence while the user works in another app (always-on-top overlay stays smooth). */
+export const REST_ORB_FPS_AMBIENT = 60
+/** Visible resting orb cadence (Bar Circle, Sparkle/Jarvis, selected Settings preview). */
+export const REST_ORB_FPS_IDLE = 60
+/** Ceiling for every orb state. A 120 Hz panel paints every other vsync. */
+export const ORB_FPS_MAX = 60
 /** A frame that arrives up to this early still counts as on time (half a 120 Hz vsync). */
 export const FRAME_SLACK_MS = 4
 /** The timer wakes just before the frame is due, so the rAF it hands to lands on the first due vsync. */
@@ -29,21 +31,52 @@ export const TIMER_LEAD_MS = 1
 /** Sleeps shorter than one 60 Hz vsync go straight to requestAnimationFrame: a timer would not save a wakeup. */
 export const MIN_TIMER_WAIT_MS = 17
 
-/** Frames per second for the resting orb, or null (every vsync) for any state that is animating for a reason. */
-export function orbFrameBudget(input: { resting: boolean; engaged: boolean }): number | null {
-  if (!input.resting) return null
-  return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
+/** Page and process sources for the kill switch. Tests pass a source object and skip this read. */
+export function readIdleOrbSources(): IdleOrbSources {
+  const host = globalThis as {
+    process?: { env?: Record<string, string | undefined>; argv?: readonly string[] }
+    metisPerf?: { idleOrbOff?: boolean }
+  }
+  return {
+    envValue: host.process?.env?.[IDLE_ORB_OFF_ENV],
+    argv: host.process?.argv,
+    bridged: host.metisPerf?.idleOrbOff === true
+  }
 }
 
-/** True when a frame at `now` is due under `fps` (null: every frame is due). */
+/** Frames per second for a visible orb. Hidden and reduced-motion orbs stop via createOrbLoopController. */
+export function orbFrameBudget(input: { resting: boolean; engaged: boolean }, sources?: IdleOrbSources): number {
+  if (!input.resting) return ORB_FPS_MAX
+  const live = sources ?? readIdleOrbSources()
+  if (idleOrbCadenceOff(live)) return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
+  return REST_ORB_FPS_IDLE
+}
+
+/**
+ * Jarvis frame budget. Every visible state runs at the smooth 60 fps ceiling; hidden, off-screen,
+ * reduced-motion, and unselected preview orbs are stopped at 0 fps by createOrbLoopController.
+ */
+export function jarvisLoopFps(state: string, sources?: IdleOrbSources): number {
+  if (state !== 'idle') return ORB_FPS_MAX
+  const live = sources ?? readIdleOrbSources()
+  if (idleOrbCadenceOff(live)) return ORB_FPS_MAX
+  return REST_ORB_FPS_IDLE
+}
+
+/** True when a frame at `now` is due under `fps` (null: every frame is due; 0: none are). */
 export function frameDue(now: number, lastPaintAt: number, fps: number | null): boolean {
   if (fps == null) return true
+  if (fps <= 0) return false
   return now - lastPaintAt >= 1000 / fps - FRAME_SLACK_MS
 }
 
-/** Milliseconds to sleep before asking for the next animation frame; 0 means ask now. */
+/**
+ * Milliseconds to sleep before asking for the next animation frame; 0 means ask now.
+ * Non-positive fps never sleeps into a frame.
+ */
 export function frameWaitMs(now: number, lastPaintAt: number, fps: number | null): number {
   if (fps == null) return 0
+  if (fps <= 0) return 0
   const wait = lastPaintAt + 1000 / fps - FRAME_SLACK_MS - TIMER_LEAD_MS - now
   return wait >= MIN_TIMER_WAIT_MS ? wait : 0
 }
@@ -81,7 +114,10 @@ export function createFrameLoop(
   let lastPaintAt = Number.NEGATIVE_INFINITY
 
   const schedule = (): void => {
-    const wait = frameWaitMs(deps.now(), lastPaintAt, fps())
+    const budget = fps()
+    // 0 fps is a hard stop: no rAF and no timer, so the GPU process is not asked to composite.
+    if (budget !== null && budget <= 0) return
+    const wait = frameWaitMs(deps.now(), lastPaintAt, budget)
     if (wait > 0) {
       timer = deps.setTimer(() => {
         timer = null

@@ -79,8 +79,8 @@ describe('voice actions boundary: the activation is main-only and the meeting pi
     expect(readModuleSource(__dirname, '../../renderer/src/main').text).toContain('installVoiceTurnCapture()')
   })
 
-  it('release builds default to Preview: the release flag is a single literal false until the owner flips it', () => {
+  it('release builds ship voice actions ON: the release flag is a single literal true', () => {
     const settings = readModuleSource(__dirname, '../../shared/voice-actions-settings').text
-    expect(settings).toMatch(/export const VOICE_ACTIONS_RELEASE_DEFAULT_ON = false\r?\n/)
+    expect(settings).toMatch(/export const VOICE_ACTIONS_RELEASE_DEFAULT_ON = true\r?\n/)
   })
 })

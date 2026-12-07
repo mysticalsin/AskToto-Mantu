@@ -35,6 +35,8 @@ describe('App toggleListen (Q14)', () => {
 
   it('arms the Start watchdog with the notice channel the cloud-consent refusals already use', () => {
     expect(APP).toMatch(/useStartWatchdog\(/)
-    expect(toggleListenBlock()).toMatch(/notify: setOperatorGateNotice/)
+    // the same notice channel, wrapped so a refused start remembers its entry point (lib/use-rights-start)
+    expect(toggleListenBlock()).toMatch(/notify: rightsStart\.refuseTo\('listen'\)/)
+    expect(APP).toMatch(/useRightsStart\(operatorGateNotice, setOperatorGateNotice\)/)
   })
 })

@@ -86,7 +86,7 @@ export function registerPermissionHelperIpc(deps: {
   const helper = createPermissionHelper({
     platform,
     paneUrl: deps.paneUrl,
-    openPane: (url) => void shell.openExternal(url),
+    openPane: (url) => void shell.openExternal(url).catch(() => undefined),
     readStatus: (kind) => readHelperStatus(kind, platform),
     poll: startPermissionHelperPoll,
     delay: afterPermissionHelperDelay,

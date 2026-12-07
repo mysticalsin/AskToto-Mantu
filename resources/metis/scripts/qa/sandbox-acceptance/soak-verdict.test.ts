@@ -341,6 +341,7 @@ describe('sampler', () => {
       [103, 'other']
     ])
     expect(isChordHelperCommand('metis-keywatch.exe --interval-ms 40')).toBe(true)
+    expect(isChordHelperCommand('powershell.exe -NoProfile -File C:\\r\\win-ax\\metis-keywatch.ps1 40 4321')).toBe(true)
     expect(isChordHelperCommand('metis-mac-helper supervise watch-modifiers')).toBe(false)
   })
 

@@ -23,7 +23,7 @@ function fakeIpc(responses: Record<string, unknown> = {}) {
   }
 }
 
-const status = (revision: number, state = 'listening') => ({ revision, state, message: null, enabled: true })
+const status = (revision: number, state = 'listening') => ({ revision, state, message: null, enabled: true, shortcut: 'running' })
 
 describe('dictation status preload bridge (G30)', () => {
   it('delivers valid pushes and drops malformed or extra-field ones', () => {

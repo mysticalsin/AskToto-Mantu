@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 
 const source = readModuleSource(__dirname, './index').text
-const listenSource = readModuleSource(__dirname, '../renderer/src/lib/listen').text
+const listenSource = [
+  readModuleSource(__dirname, '../renderer/src/lib/listen-stop-controller').text,
+  readModuleSource(__dirname, '../renderer/src/lib/listen').text
+].join('\n')
+const meetingPhaseWiring = readModuleSource(__dirname, './lifecycle/meeting-phase-wiring').text
 
 function declarationIn(sourceText: string, name: string): string {
   const start = sourceText.indexOf('function ' + name + '(')
@@ -69,11 +73,18 @@ function hasDirectStatement(scope: string, statement: string): boolean {
   return new RegExp('^' + escapeRegExp(indent) + escapeRegExp(statement) + '[\\t ]*;?[\\t ]*$', 'm').test(code)
 }
 
-function replaceInFailAdmittedCapture(sourceText: string, needle: string): string {
-  const start = sourceText.indexOf('const failAdmittedCapture = useCallback(')
+function failAdmittedCaptureRange(sourceText: string): { start: number; end: number } {
+  const start = sourceText.indexOf('const failAdmittedCapture = (')
   if (start < 0) throw new Error('Missing failAdmittedCapture callback for in-memory mutation')
-  const end = sourceText.indexOf('failAdmittedCaptureRef.current = failAdmittedCapture', start)
-  if (end < 0) throw new Error('Missing forward failAdmittedCapture ref boundary for in-memory mutation')
+  const refAt = sourceText.indexOf('failAdmittedCaptureRef.current = failAdmittedCapture', start)
+  if (refAt < 0) throw new Error('Missing forward failAdmittedCapture ref boundary for in-memory mutation')
+  const pauseAt = sourceText.indexOf('\n  const pause = (): void => {', start)
+  if (pauseAt < 0 || pauseAt > refAt) throw new Error('Missing pause boundary after failAdmittedCapture')
+  return { start, end: pauseAt }
+}
+
+function replaceInFailAdmittedCapture(sourceText: string, needle: string): string {
+  const { start, end } = failAdmittedCaptureRange(sourceText)
   const callback = sourceText.slice(start, end)
   return sourceText.slice(0, start) + replaceOnce(callback, needle, '') + sourceText.slice(end)
 }
@@ -84,7 +95,7 @@ function assertHiddenToggleShortcutContract(sourceText: string): void {
   const hiddenToggle = boundedBody(
     shortcut,
     /if \(action === 'toggle-listen' && !listeningActive && !w\.isVisible\(\)\) \{\s*/,
-    /\n[\t ]*\}[\t ]*\n[\t ]*if \(!w\.isVisible\(\) \|\| islandResting\)/
+    /\n[\t ]*\}[\t ]*\n[\t ]*if \(!w\.isVisible\(\) \|\| islandResting\(\)\)/
   )
   const routeAfterShow = boundedBody(
     hiddenToggle,
@@ -125,7 +136,7 @@ function assertHiddenToggleShortcutContract(sourceText: string): void {
     'if (timeout) clearTimeout(timeout)',
     "w.removeListener('show', routeAfterShow)",
     "w.removeListener('restore', routeAfterShow)",
-    'if (listeningActive) return',
+    'if (isMeetingListening()) return',
     'const frame = currentMainActivationFrame()',
     'if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return',
     'w.webContents.send(IPC.hotkey, action)'
@@ -149,10 +160,10 @@ function assertMainInputShutdownBindings(mainSource: string): void {
   )
   expectOrdered(shutdownBinding, ["hardStopInputSession('shutdown')", 'inputSessionAuthority.shutdown()'])
 
-  const transition = declarationIn(mainSource, 'acceptLiveSpeakerTransition')
+  const transition = declarationIn(meetingPhaseWiring, 'acceptLiveSpeakerTransition')
   expectOrdered(transition, [
-    'if (change.on && (inputSessionAuthority.isClosing || !inputPowerLifecycleHooksReady)) return false',
-    "hardStopMeetingCapture('owner-replaced')"
+    'if (change.on && (deps.isClosing() || !deps.powerHooksReady())) return false',
+    "deps.hardStopMeetingCapture('owner-replaced')"
   ])
   // The meeting-start activation handlers are covered behaviorally in ipc/meeting-mic-ipc.test.ts.
   expect(mainSource).toContain('activation: meetingStartActivationAuthority')
@@ -161,11 +172,8 @@ function assertMainInputShutdownBindings(mainSource: string): void {
 }
 
 function failAdmittedCaptureBody(listenSourceText: string): string {
-  return boundedBody(
-    listenSourceText,
-    /const failAdmittedCapture = useCallback\(/,
-    /failAdmittedCaptureRef\.current\s*=\s*failAdmittedCapture/
-  )
+  const { start, end } = failAdmittedCaptureRange(listenSourceText)
+  return listenSourceText.slice(start + 'const failAdmittedCapture = ('.length, end)
 }
 
 function meetingRevocationBody(listenSourceText: string): string {
@@ -281,7 +289,9 @@ describe('input-session lifecycle revocation wiring', () => {
     expect(lifecycleHookCall).toBeGreaterThan(commandControlInit)
     expect(bootWorkCall).toBeGreaterThan(lifecycleHookCall)
     expect(source).toContain('isCaptureLifecycleReady: () => inputPowerLifecycleHooksReady')
-    expect(source).toContain('inputSessionAuthority.isClosing || !inputPowerLifecycleHooksReady')
+    expect(source).toContain('isClosing: () => inputSessionAuthority.isClosing')
+    expect(source).toContain('powerHooksReady: () => inputPowerLifecycleHooksReady')
+    expect(meetingPhaseWiring).toContain('if (change.on && (deps.isClosing() || !deps.powerHooksReady())) return false')
     const hardStop = declaration('hardStopInputSession')
     expect(hardStop).toContain('inputSessionLifecycleController.hardStopInputSession(reason)')
     expect(declaration('hardStopMeetingCapture')).toContain(
@@ -315,14 +325,19 @@ describe('input-session lifecycle revocation wiring', () => {
     expectRejectedSource(replaceOnce(source, mintThenSend, sendThenMint), assertHiddenToggleShortcutContract)
   })
 
-  it('revokes unused meeting-start grants on each accepted Listen stop path', () => {
-    const transition = declaration('acceptLiveSpeakerTransition')
-    expect(transition).toMatch(
-      /if \(change\.on === legacyListeningActive\) return false[\s\S]*?\} else \{\s*meetingStartActivationAuthority\.revokeAll\(\)/
-    )
-    expect(transition).toMatch(
-      /if \(activeLiveSpeakerStartedAt !== startedAt\) return false\s*meetingStartActivationAuthority\.revokeAll\(\)/
-    )
+  it('revokes unused meeting-start grants only after an accepted Listen stop', () => {
+    const release = declarationIn(meetingPhaseWiring, 'releaseAcceptedMeeting')
+    expectOrdered(release, [
+      'if (!deps.releaseMeeting(startedAt)) return false',
+      'deps.revokeMeetingStartGrants()',
+      "deps.revokeMeetingMicGrants(startedAt, 'user-stop')"
+    ])
+    const transition = declarationIn(meetingPhaseWiring, 'acceptLiveSpeakerTransition')
+    expect(transition).toContain('return releaseAcceptedMeeting(deps, null)')
+    const mismatch = 'if (!deps.hasMeetingReservation() || deps.meetingStartedAt() !== startedAt) return false'
+    const keyedRelease = 'return releaseAcceptedMeeting(deps, startedAt)'
+    expect(transition.indexOf(mismatch)).toBeGreaterThanOrEqual(0)
+    expect(transition.indexOf(mismatch)).toBeLessThan(transition.indexOf(keyedRelease))
   })
 
   it('keeps main input-shutdown wiring and admission fences', () => {

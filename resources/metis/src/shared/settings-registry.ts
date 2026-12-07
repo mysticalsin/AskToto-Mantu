@@ -10,16 +10,14 @@ import { z } from 'zod'
 import { BaseSettingsSchema, DEFAULT_SETTINGS } from './ipc'
 import { CLOUD_SPEECH_FEATURE } from './broker-speech-settings'
 import { BRAIN_RETENTION_FEATURE } from './brain-retention-settings'
-import { HOME_WINDOW_FEATURE } from './home-window-settings'
 import { OPERATOR_REPORTING_FEATURE } from './operator-reporting-settings'
 import { PROACTIVE_CONTROLS_FEATURE } from './proactive-settings'
 import { SCREEN_OBSERVATION_FEATURE } from './screen-observation-settings'
 import { QUIET_MODE_FEATURE } from './quiet-mode-settings'
-import { MEETING_PARTICIPANT_FEATURE } from './meeting-participant-settings'
+import { LIVE_COACH_FEATURE } from './live-coach-settings'
+import { MEETING_AUDIO_FEATURE } from './meeting-audio-settings'
 import { LIVE_TRANSLATION_FEATURE } from './live-translation-settings'
 import type { SettingsFeatureModule } from './settings-feature-module'
-import { SPOKEN_REPLIES_FEATURE } from './spoken-replies-settings'
-import { SUGGESTIONS_FEATURE } from './suggestions-settings'
 import { VOICE_ACTIONS_FEATURE } from './voice-actions-settings'
 
 export type SettingKind = 'boolean' | 'number' | 'string' | 'enum' | 'array' | 'record' | 'object' | 'union' | 'unknown'
@@ -48,13 +46,11 @@ export const SETTINGS_FEATURE_MODULES: readonly SettingsFeatureModule[] = [
   PROACTIVE_CONTROLS_FEATURE,
   SCREEN_OBSERVATION_FEATURE,
   QUIET_MODE_FEATURE,
-  SPOKEN_REPLIES_FEATURE,
-  SUGGESTIONS_FEATURE,
   VOICE_ACTIONS_FEATURE,
   LIVE_TRANSLATION_FEATURE,
-  HOME_WINDOW_FEATURE,
-  MEETING_PARTICIPANT_FEATURE,
-  BRAIN_RETENTION_FEATURE
+  BRAIN_RETENTION_FEATURE,
+  LIVE_COACH_FEATURE,
+  MEETING_AUDIO_FEATURE
 ]
 
 const ACRONYMS = new Set(['asr', 'stt', 'llm', 'mcp', 'url', 'id', 'ai', 'cf', 'api', 'cli', 'ui', 'sso', 'jti', 'ocr'])

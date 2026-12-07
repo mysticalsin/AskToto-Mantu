@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getSettings, setSettings } from '../store'
+import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
   brainBackfillProgress,
@@ -25,9 +25,8 @@ vi.mock('./opportunity-pass', () => ({ runOpportunityPass: async (_port: unknown
 
 vi.mock('electron')
 
-// Same disk-free stand-in the other ingest suites use: mirrors the real localBaseReady's two
-// settings-driven checks (localLlm.enabled, the org allowlist) and skips its binary-on-disk /
-// model-downloaded checks, which no test environment here can satisfy.
+// Local AI is forced off. This suite injects a synthetic cloud key the way the other ingest suites do,
+// so a job still has a provider to run against. The local mocks stay so a stray local check cannot throw.
 const localBaseReadyMock = vi.hoisted(() =>
   vi.fn((s: { localLlm: { enabled: boolean } }, allowed: string[] | null) => {
     if (!s.localLlm.enabled) return false
@@ -55,8 +54,8 @@ vi.mock('../llm/local-runtime', async (importOriginal) => ({
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-const refreshDustCliSessionMock = vi.hoisted(() => vi.fn())
-vi.mock('../dustcli', () => ({ refreshDustCliSession: refreshDustCliSessionMock }))
+const refreshDustOAuthSessionMock = vi.hoisted(() => vi.fn())
+vi.mock('../dust-oauth', () => ({ refreshDustOAuthSession: refreshDustOAuthSessionMock }))
 
 // The model reply names a person so the entity merge of the deleted meeting is observable.
 const ALICE_JSON = '{"call_type":{"category":"sales","confidence":0.9},"people":[{"name":"Alice Example"}]}'
@@ -121,13 +120,13 @@ describe('T35: a deleted meeting is never written back by a job already running 
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: false, vision: true },
+        useFor: { suggest: true, summary: false },
         fallback: true
       }
     })
     held.length = 0
     createStreamMock.mockReset()
-    refreshDustCliSessionMock.mockReset()
+    refreshDustOAuthSessionMock.mockReset()
     localRuntimeStateMock.mockReturnValue('stopped')
     activeStreamsMock.mockReturnValue(0)
     localBaseReadyMock.mockClear()
@@ -136,7 +135,8 @@ describe('T35: a deleted meeting is never written back by a job already running 
       if (allowed && !allowed.includes('local')) return false
       return true
     })
-    allowProviders(['local'])
+    allowProviders(['anthropic'])
+    setApiKey('anthropic', 'synthetic-test-key')
   })
 
   afterEach(async () => {
@@ -191,25 +191,30 @@ describe('T35: a deleted meeting is never written back by a job already running 
   })
 
   it('a job still queued behind another extraction never starts for a deleted meeting', async () => {
-    writeMeeting('a.md')
-    const b = writeMeeting('b.md')
+    const names = ['a.md', 'b.md', 'c.md', 'd.md']
+    for (const name of names) writeMeeting(name)
     createStreamMock.mockImplementation(holdStream)
-    expect(await startBackfill()).toEqual({ queued: 2 })
-    // The local route runs one extraction at a time: a.md is in flight, b.md waits in the queue.
-    await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-
-    rmSync(b)
-    await exciseDeletedMeeting(getSettings(), 'b.md')
-    for (let i = 0; i < 2; i++) {
+    // Cloud extraction runs three at a time, so the fourth meeting stays queued.
+    expect(await startBackfill()).toEqual({ queued: 4 })
+    await vi.waitFor(() => expect(held).toHaveLength(3), { timeout: 10_000 })
+    const running = names.filter((name) =>
+      createStreamMock.mock.calls.some((call) => JSON.stringify(call).includes(`Acme renewal call (${name})`))
+    )
+    expect(running).toHaveLength(3)
+    const queued = names.find((name) => !running.includes(name))
+    expect(queued).toBeTruthy()
+    rmSync(join(meetingsFolder, queued!))
+    await exciseDeletedMeeting(getSettings(), queued!)
+    for (let i = 0; i < 3; i++) {
       await settle(100)
       releaseHeld(ALICE_JSON)
     }
     await waitForIdle()
 
-    expect(createStreamMock).toHaveBeenCalledTimes(1)
-    expect(readIndex(getSettings()).ingested['b.md']).toBeUndefined()
-    expect(readMeetingExtraction(getSettings(), extractionSlug('b.md'))).toBeNull()
-    expect(readIndex(getSettings()).ingested['a.md']?.ok).toBe(true)
+    expect(createStreamMock).toHaveBeenCalledTimes(3)
+    expect(readIndex(getSettings()).ingested[queued!]).toBeUndefined()
+    expect(readMeetingExtraction(getSettings(), extractionSlug(queued!))).toBeNull()
+    for (const name of running) expect(readIndex(getSettings()).ingested[name]?.ok).toBe(true)
   })
 
   it('a re-ingest asked for during the extraction is dropped with the deleted meeting', async () => {

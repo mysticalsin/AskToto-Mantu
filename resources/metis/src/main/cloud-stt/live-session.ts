@@ -1,8 +1,8 @@
 /**
  * Live WebSocket STT session (Métis 1.9.1 enterprise-live).
  *
- * Opens authorized Nova-3 (AI Gateway) and/or Soniox WS using adapter URL/start builders +
- * credentials from the main-side keystore/env. Streams PCM16 frames; normalizes finals and maps
+ * Opens authorized Nova-3 (AI Gateway) using adapter URL builders and credentials from the
+ * main-side keystore/env. Streams PCM16 frames; normalizes finals and maps
  * them to Listen lines (mic profile / remote diarization clusters).
  *
  * CLOUD_ONLY callers must not fall back to local Whisper/Parakeet when this fails — surface the
@@ -11,9 +11,7 @@
 import WebSocket from 'ws'
 import {
   buildNova3GatewayWsUrl,
-  buildSonioxStartConfig,
   normalizeNova3ResultsMessage,
-  normalizeSonioxMessage,
   type CloudSttScope
 } from './adapter'
 import {
@@ -46,7 +44,6 @@ export type CloudSttLiveStartOpts = {
   cloudflareBaseUrl?: string | null
   cloudflareAccountId?: string | null
   gatewayId?: string | null
-  sonioxApiKey?: string | null
   /** Trusted enterprise profile flag: a managed profile never opens the direct Cloudflare token path. */
   managedProfile?: boolean
   /** Managed host policy; null/undefined preserves the un-managed no-policy behavior. */
@@ -89,6 +86,8 @@ export type CloudSttLiveStopResult = { timedOut: boolean }
 const MAX_OUTBOUND_BUFFERED_PCM_BYTES = 1024 * 1024
 // Backoff before each reconnect attempt of a dropped track (Q03/D2-4): 1 s, 3 s, then 9 s.
 const TRACK_RECONNECT_DELAYS_MS: readonly number[] = [1_000, 3_000, 9_000]
+// PCM that arrives while a track socket is down. Newest 2s only: a long outage must not grow without bound.
+const RECONNECT_HOLD_SAMPLES = 16_000 * 2
 const OUTBOUND_QUEUE_OVERFLOW_ERROR =
   'Cloud STT transcription stopped because the network send queue exceeded its limit.'
 
@@ -133,6 +132,9 @@ export class CloudSttLiveSession {
     CloudSttLineSpeaker,
     { timer: ReturnType<typeof setTimeout>; resolve: (fired: boolean) => void }
   >()
+  /** Per-channel PCM copied while that track's socket was not OPEN. */
+  private heldPcm = new Map<CloudSttLineSpeaker, Float32Array[]>()
+  private heldSamples = new Map<CloudSttLineSpeaker, number>()
 
   constructor(opts: CloudSttLiveStartOpts, handlers: CloudSttLiveHandlers) {
     this.opts = opts
@@ -156,8 +158,7 @@ export class CloudSttLiveSession {
       cloudflareToken: this.opts.cloudflareToken,
       cloudflareBaseUrl: this.opts.cloudflareBaseUrl,
       cloudflareAccountId: this.opts.cloudflareAccountId,
-      gatewayId: this.opts.gatewayId,
-      sonioxApiKey: this.opts.sonioxApiKey
+      gatewayId: this.opts.gatewayId
     })
     if (!resolved.ok) {
       return { ok: false, error: resolved.error, code: resolved.code }
@@ -188,9 +189,73 @@ export class CloudSttLiveSession {
 
   pushFloat32(channel: CloudSttLineSpeaker, samples: Float32Array): void {
     if (this.closed || this.closing) return
+    if (!samples.length || samples.length > 16_000 * 30) return
+    const track = this.tracks.get(channel)
+    if (!track?.open || track.ws.readyState !== this.Ws.OPEN) {
+      if (track) this.holdWhileDown(channel, samples)
+      return
+    }
+    this.flushHeld(track)
+    if (this.closed || this.closing) return
+    if (this.heldPcm.has(channel)) {
+      this.holdWhileDown(channel, samples)
+      return
+    }
+    if (!this.writePcm(track, channel, samples) && !this.closed && !this.closing) {
+      this.holdWhileDown(channel, samples, true)
+    }
+  }
+
+  /** Copy `samples` (the caller may reuse the buffer) and keep only the newest 2s for this channel. */
+  private holdWhileDown(channel: CloudSttLineSpeaker, samples: Float32Array, front = false): void {
+    const chunks = this.heldPcm.get(channel) ?? []
+    const copy = new Float32Array(samples)
+    if (front) chunks.unshift(copy)
+    else chunks.push(copy)
+    let count = (this.heldSamples.get(channel) ?? 0) + samples.length
+    while (chunks.length > 1 && count - chunks[0]!.length >= RECONNECT_HOLD_SAMPLES) {
+      count -= chunks.shift()!.length
+    }
+    if (count > RECONNECT_HOLD_SAMPLES) {
+      const drop = count - RECONNECT_HOLD_SAMPLES
+      chunks[0] = chunks[0]!.slice(drop)
+      count = RECONNECT_HOLD_SAMPLES
+    }
+    this.heldPcm.set(channel, chunks)
+    this.heldSamples.set(channel, count)
+  }
+
+  private takeHeld(channel: CloudSttLineSpeaker): Float32Array | null {
+    const chunks = this.heldPcm.get(channel)
+    this.heldPcm.delete(channel)
+    this.heldSamples.delete(channel)
+    if (!chunks?.length) return null
+    if (chunks.length === 1) return chunks[0]!
+    const out = new Float32Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
+    let at = 0
+    for (const chunk of chunks) {
+      out.set(chunk, at)
+      at += chunk.length
+    }
+    return out
+  }
+
+  private flushHeld(track: TrackSession): void {
+    const held = this.takeHeld(track.channel)
+    if (!held?.length) return
+    if (this.writePcm(track, track.channel, held)) return
+    if (!this.closed && !this.closing) this.holdWhileDown(track.channel, held, true)
+  }
+
+  /** Replay held PCM once the provider handshake for this track is done. */
+  private flushOpenTrack(channel: CloudSttLineSpeaker): void {
+    if (this.closed || this.closing) return
     const track = this.tracks.get(channel)
     if (!track?.open || track.ws.readyState !== this.Ws.OPEN) return
-    if (!samples.length || samples.length > 16_000 * 30) return
+    this.flushHeld(track)
+  }
+
+  private writePcm(track: TrackSession, channel: CloudSttLineSpeaker, samples: Float32Array): boolean {
     const bufferedAmount = track.ws.bufferedAmount
     const prospectivePcmBytes = samples.byteLength / 2
     if (
@@ -199,16 +264,23 @@ export class CloudSttLiveSession {
       bufferedAmount + prospectivePcmBytes > MAX_OUTBOUND_BUFFERED_PCM_BYTES
     ) {
       this.stopForOutboundQueueOverflow()
-      return
+      return false
     }
     const pcm = float32ToPcm16le(samples)
     try {
       track.ws.send(pcm)
       this.firstPartial.audioSent()
+      return true
     } catch {
-      if (this.closed || this.closing) return
+      if (this.closed || this.closing) return false
       this.reportTrackTransportFailure(track, `Cloud STT audio could not be sent (${channel}).`)
+      return false
     }
+  }
+
+  private clearHeld(): void {
+    this.heldPcm.clear()
+    this.heldSamples.clear()
   }
 
   close(): void {
@@ -216,6 +288,7 @@ export class CloudSttLiveSession {
     this.closed = true
     this.closing = false
     this.clearReconnectTimers()
+    this.clearHeld()
     this.clearGracefulCloseTimer()
     const tracks = [...this.tracks.values()]
     this.tracks.clear()
@@ -236,10 +309,9 @@ export class CloudSttLiveSession {
   }
 
   /**
-   * Stop accepting PCM, ask the provider to flush its tail, and only then close sockets.
-   * Soniox documents an empty final frame plus `finished:true`; Deepgram/Nova documents
-   * `CloseStream` followed by its final response and connection close. A bounded timeout
-   * prevents a broken provider connection from keeping capture shutdown alive indefinitely.
+   * Stop accepting PCM, ask Nova to flush its tail, and only then close sockets.
+   * Deepgram/Nova documents CloseStream followed by its final response and connection close.
+   * A bounded timeout prevents a broken provider connection from keeping shutdown alive.
    */
   closeGracefully(timeoutMs = 5_000): Promise<CloudSttLiveStopResult> {
     if (this.closed) return Promise.resolve({ timedOut: this.outboundQueueOverflow })
@@ -269,10 +341,17 @@ export class CloudSttLiveSession {
     )
 
     for (const track of tracks) {
+      if (track.ws.readyState !== this.Ws.OPEN) continue
+      const waiting = this.heldSamples.get(track.channel) ?? 0
+      const buffered = track.ws.bufferedAmount
+      const room = MAX_OUTBOUND_BUFFERED_PCM_BYTES - waiting * 2
+      if (Number.isFinite(buffered) && buffered >= 0 && buffered <= room) this.flushHeld(track)
+    }
+    this.clearHeld()
+    for (const track of tracks) {
       if (track.ws.readyState === this.Ws.OPEN) {
         try {
-          if (this.creds?.provider === 'soniox') track.ws.send('')
-          else track.ws.send(JSON.stringify({ type: 'CloseStream' }))
+          track.ws.send(JSON.stringify({ type: 'CloseStream' }))
         } catch {
           // Sending the protocol end-frame failed, so a bare transport close cannot honestly certify
           // that the final provider transcript was delivered.
@@ -304,46 +383,26 @@ export class CloudSttLiveSession {
     const creds = this.creds
     if (!creds) throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
 
-    if (creds.provider === 'cloudflare-nova3') {
-      const url = buildNova3GatewayWsUrl({
-        accountId: creds.accountId,
-        gatewayId: creds.gatewayId,
-        asrLanguage: this.opts.asrLanguage,
-        pinnedLang: this.opts.pinnedLang,
-        diarize,
-        interimResults: true,
-        encoding: 'linear16',
-        sampleRate: 16000
-      })
-      if (!url) throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
-      this.assertEgressAllowed(url)
-      const ws = new this.Ws(url, {
-        // gateway.ai.cloudflare.com reserves Authorization for an upstream provider credential. This
-        // Workers AI socket is authenticated to AI Gateway itself, so use its dedicated header.
-        headers: { 'cf-aig-authorization': `Bearer ${creds.token}` }
-      })
-      await this.attachWs(channel, ws, diarize, 'nova')
-      return
-    }
-
-    this.assertEgressAllowed(creds.wsUrl)
-    const ws = new this.Ws(creds.wsUrl)
-    await this.attachWs(channel, ws, diarize, 'soniox')
-    const start = buildSonioxStartConfig({
+    if (creds.provider !== 'cloudflare-nova3') throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
+    const url = buildNova3GatewayWsUrl({
+      accountId: creds.accountId,
+      gatewayId: creds.gatewayId,
       asrLanguage: this.opts.asrLanguage,
       pinnedLang: this.opts.pinnedLang,
-      enableSpeakerDiarization: diarize
+      diarize,
+      interimResults: true,
+      encoding: 'linear16',
+      sampleRate: 16000
     })
-    ws.send(
-      JSON.stringify({
-        api_key: creds.apiKey,
-        audio_format: 'pcm_s16le',
-        sample_rate: 16000,
-        num_channels: 1,
-        language_hints: start.language_hints,
-        enable_speaker_diarization: start.enable_speaker_diarization
-      })
-    )
+    if (!url) throw new Error(CLOUD_STT_CREDENTIALS_MISSING)
+    this.assertEgressAllowed(url)
+    const ws = new this.Ws(url, {
+      // gateway.ai.cloudflare.com reserves Authorization for an upstream provider credential. This
+      // Workers AI socket is authenticated to AI Gateway itself, so use its dedicated header.
+      headers: { 'cf-aig-authorization': `Bearer ${creds.token}` }
+    })
+    await this.attachWs(channel, ws, diarize, 'nova')
+    this.flushOpenTrack(channel)
   }
 
   private assertEgressAllowed(url: string): void {
@@ -361,7 +420,8 @@ export class CloudSttLiveSession {
     channel: CloudSttLineSpeaker,
     ws: WebSocket,
     diarize: boolean,
-    kind: 'nova' | 'soniox'
+    kind: 'nova',
+    beforeReady?: () => void
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const track: TrackSession = {
@@ -391,6 +451,13 @@ export class CloudSttLiveSession {
 
       ws.once('open', () => {
         opened = true
+        try { beforeReady?.() } catch (error) {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          reject(error instanceof Error ? error : new Error('Cloud STT start config failed'))
+          return
+        }
         track.open = true
         if (!settled) {
           settled = true
@@ -400,7 +467,7 @@ export class CloudSttLiveSession {
       })
 
       ws.on('message', (data: WebSocket.RawData) => {
-        void this.onMessage(channel, kind, data)
+        void this.onMessage(channel, data)
       })
 
       ws.once('error', (err: Error) => {
@@ -466,6 +533,8 @@ export class CloudSttLiveSession {
         if (error instanceof CloudSttEgressError) break
       }
     }
+    this.heldPcm.delete(channel)
+    this.heldSamples.delete(channel)
     this.handlers.onError?.(`Cloud STT could not reconnect (${channel}).`, { channel, recovering: false })
   }
 
@@ -488,7 +557,7 @@ export class CloudSttLiveSession {
     }
   }
 
-  private onMessage(channel: CloudSttLineSpeaker, kind: 'nova' | 'soniox', data: WebSocket.RawData): void {
+  private onMessage(channel: CloudSttLineSpeaker, data: WebSocket.RawData): void {
     if (this.closed) return
     const text =
       typeof data === 'string'
@@ -509,28 +578,7 @@ export class CloudSttLiveSession {
     const seq = ++this.msgSeq
     const scope = this.scope(channel)
     try {
-      if (kind === 'nova') {
-        const norm = normalizeNova3ResultsMessage(parsed as Parameters<typeof normalizeNova3ResultsMessage>[0], {
-          scope,
-          messageSequence: seq
-        })
-        if (norm.interimText || norm.finals.length) this.firstPartial.textSeen()
-        if (norm.interimText) this.handlers.onInterim?.(channel, norm.interimText)
-        for (const line of mapCloudFinalsToLines(norm.finals, channel, {
-          profile: this.opts.profile
-        })) {
-          this.handlers.onFinal(line)
-        }
-        // Deepgram's CloseStream response ends with completion Metadata followed by close. A final Results
-        // message can belong to an earlier utterance, so only the Metadata proves the provider flushed the
-        // stream; the close handler resolves the track after that proof arrives.
-        if (this.closing && novaTerminalEvidence(parsed)) {
-          const track = this.tracks.get(channel)
-          if (track) track.terminalReceived = true
-        }
-        return
-      }
-      const norm = normalizeSonioxMessage(parsed as Parameters<typeof normalizeSonioxMessage>[0], {
+      const norm = normalizeNova3ResultsMessage(parsed as Parameters<typeof normalizeNova3ResultsMessage>[0], {
         scope,
         messageSequence: seq
       })
@@ -541,17 +589,14 @@ export class CloudSttLiveSession {
       })) {
         this.handlers.onFinal(line)
       }
-      if (this.closing && norm.finished) {
+      // Deepgram's CloseStream response ends with completion Metadata followed by close. A final Results
+      // message can belong to an earlier utterance, so only the Metadata proves the provider flushed the
+      // stream; the close handler resolves the track after that proof arrives.
+      if (this.closing && novaTerminalEvidence(parsed)) {
         const track = this.tracks.get(channel)
-        if (track) {
-          track.terminalReceived = true
-          try {
-            track.ws.close()
-          } catch {
-            /* ignore */
-          }
-        }
+        if (track) track.terminalReceived = true
       }
+      return
     } catch (e) {
       mainLog.warn('[cloud-stt] normalize skipped', e instanceof Error ? e.message : e)
       // A provider error frame during the end-of-stream handshake is not a clean terminal response.
@@ -577,6 +622,7 @@ export class CloudSttLiveSession {
     this.closed = true
     this.closing = false
     this.clearReconnectTimers()
+    this.clearHeld()
     this.clearGracefulCloseTimer()
     const tracks = [...this.tracks.values()]
     this.tracks.clear()
@@ -598,6 +644,7 @@ export class CloudSttLiveSession {
     this.closing = false
     this.outboundQueueOverflow = true
     this.clearReconnectTimers()
+    this.clearHeld()
     this.clearGracefulCloseTimer()
     const tracks = [...this.tracks.values()]
     this.tracks.clear()
@@ -613,8 +660,9 @@ export class CloudSttLiveSession {
       }
     }
     this.finishGracefulClose({ timedOut: true })
-    this.signalClosed()
-    this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
+    try {
+      this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
+    } finally { this.signalClosed() }
   }
 
   private finishGracefulClose(result: CloudSttLiveStopResult): void {

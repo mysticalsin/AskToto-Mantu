@@ -3,11 +3,11 @@
  * Time-to-first-caption scheduling bench (docs/asr/QUALITY.md).
  *
  * Does not load Whisper weights. Measures the capture-path budget: speech-onset → first partial
- * emit (1200ms) + a stub decode. Best quality must not sit behind the 6s monologue cap.
+ * emit (640ms) + a stub decode. Best quality must not sit behind the 6s monologue cap.
  *
  * Usage: node scripts/bench-asr-ttfc.mjs
  */
-const FIRST_PARTIAL_MS = 1200
+const FIRST_PARTIAL_MS = 640
 const LIVE_WINDOW_CAP_MS = 6000
 const stubDecodeMs = Number(process.env.ASR_STUB_DECODE_MS || 400)
 

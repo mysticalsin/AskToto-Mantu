@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { app } from 'electron'
+import { recordExhausted, resetAllProviderHealth } from './llm/provider-health'
 
 vi.mock('electron')
 
@@ -39,6 +40,9 @@ import {
   graphifySourceDir,
   pickBackend,
   purgeGraphArtifacts,
+  pruneGraphData,
+  pruneDeletedMeetingFromGraph,
+  renderNativeGraphHtml,
   buildGraph,
   graphifyStatus
 } from './graphify'
@@ -347,5 +351,88 @@ describe('a graph build that outlives a purge (T34)', () => {
     const status = await build
     expect(existsSync(join(userData, 'graph', 'graph.json'))).toBe(false)
     expect(status.hasGraph).toBe(false)
+  })
+})
+
+describe('pickBackend skips usage-capped CLI providers', () => {
+  beforeEach(() => {
+    resetAllProviderHealth()
+    store.settings = { graphifyBackend: 'auto' } as Settings
+    store.keys = { anthropic: 'sk-ant-live' }
+    store.allowed = null
+  })
+  afterEach(() => {
+    resetAllProviderHealth()
+  })
+
+  it('skips claude-cli when usage-capped and falls through to stored Anthropic key', async () => {
+    recordExhausted('claude-cli', 'usage-cap', { resetAt: Date.now() + 3600_000, message: 'Usage limit reached' })
+    expect(await pickBackend()).toEqual({ backend: 'claude', apiKey: 'sk-ant-live' })
+  })
+})
+
+describe('pruneGraphData and pruneDeletedMeetingFromGraph', () => {
+  let userData: string
+
+  beforeEach(() => {
+    userData = mkdtempSync(join(tmpdir(), 'asktoto-graphprune-'))
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      name === 'userData' ? userData : `/tmp/asktoto-${name}`
+    )
+  })
+  afterEach(() => {
+    const sandbox = process.env.ASKTOTO_TEST_SANDBOX_ROOT ?? '/tmp/asktoto-test-fallback'
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      join(sandbox, name === 'userData' ? 'userdata' : name)
+    )
+    rmSync(userData, { recursive: true, force: true })
+  })
+
+  it('strips the deleted meeting, matching source_file nodes, and newly isolated multi-hop concepts while keeping surviving meetings', () => {
+    const multiHop = {
+      nodes: [
+        { id: 'meeting:a-md', label: 'Alpha', file_type: 'document', source_file: '/notes/a.md' },
+        { id: 'meeting:b-md', label: 'Bravo', file_type: 'document', source_file: '/notes/b.md' },
+        { id: 'account:zeta', label: 'Zeta', file_type: 'concept' },
+        { id: 'sector:retail', label: 'retail', file_type: 'concept' },
+        { id: 'account:acme', label: 'Acme', file_type: 'concept' },
+        { id: 'sector:banking', label: 'banking', file_type: 'concept' }
+      ],
+      links: [
+        { source: 'account:zeta', target: 'meeting:a-md', relation: 'discussed-in' },
+        { source: 'account:zeta', target: 'sector:retail', relation: 'in-sector' },
+        { source: 'account:acme', target: 'meeting:a-md', relation: 'discussed-in' },
+        { source: 'account:acme', target: 'meeting:b-md', relation: 'discussed-in' },
+        { source: 'account:acme', target: 'sector:banking', relation: 'in-sector' }
+      ]
+    }
+    const { graph: pruned } = pruneGraphData(multiHop, 'a.md')
+    expect(pruned.nodes.map((n) => n.id)).toEqual(['meeting:b-md', 'account:acme', 'sector:banking'])
+    expect(pruned.links).toEqual([
+      { source: 'account:acme', target: 'meeting:b-md', relation: 'discussed-in' },
+      { source: 'account:acme', target: 'sector:banking', relation: 'in-sector' }
+    ])
+  })
+
+  it('updates graph.json and graph.html on disk, deletes runner manifest, and purges when empty', async () => {
+    const dir = join(userData, 'graph')
+    mkdirSync(join(dir, 'graphify-out'), { recursive: true })
+    const jsonPath = join(dir, 'graph.json')
+    const htmlPath = join(dir, 'graph.html')
+    writeFileSync(jsonPath, JSON.stringify(graph), 'utf8')
+    writeFileSync(htmlPath, renderNativeGraphHtml(graph), 'utf8')
+    writeFileSync(join(dir, 'graphify-out', 'manifest.json'), '{"2026-06-01_bnp.md":{}}', 'utf8')
+
+    await pruneDeletedMeetingFromGraph('2026-06-01_bnp.md')
+    expect(existsSync(join(dir, 'graphify-out'))).toBe(false)
+    expect(existsSync(jsonPath)).toBe(true)
+    const afterFirst = JSON.parse(readFileSync(jsonPath, 'utf8'))
+    expect(afterFirst.nodes.map((n: { id: string }) => n.id)).toEqual(['owens_note', 'cyber'])
+    expect(readFileSync(htmlPath, 'utf8')).toContain('Owens-Corning extension')
+    expect(readFileSync(htmlPath, 'utf8')).not.toContain('2026-06-01_bnp.md')
+
+    await pruneDeletedMeetingFromGraph('2026-06-02_owens.md')
+    expect(existsSync(jsonPath)).toBe(false)
+    expect(existsSync(htmlPath)).toBe(false)
   })
 })

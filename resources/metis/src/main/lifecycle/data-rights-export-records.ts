@@ -1,3 +1,4 @@
+import type { DictationHistoryList } from '@shared/dictation-library'
 import type { DictionaryList } from '@shared/dictation-memory'
 import type { UserMemoryList } from '@shared/user-memory'
 import { sourceIdOf, type ExtraRecord } from '../features/data-rights/data-export'
@@ -18,6 +19,7 @@ export interface ExportRecordSources {
   >
   userMemory(): Promise<UserMemoryList>
   dictionary(): Promise<DictionaryList>
+  dictationHistory(): Promise<DictationHistoryList>
   brainEntities(): Promise<ExportedEntity[]>
 }
 
@@ -68,6 +70,18 @@ export async function collectExtraRecords(sources: ExportRecordSources): Promise
         origin: 'user-typed',
         modifiedAt: entry.updatedAtMs,
         text: JSON.stringify({ heard: entry.heard, preferred: entry.preferred, count: entry.count })
+      })
+
+  const history = await settled(sources.dictationHistory)
+  if (history?.status === 'ok')
+    for (const entry of history.entries)
+      out.push({
+        store: 'dictation-memory',
+        name: entry.id,
+        sourceId: sourceIdOf(entry.id),
+        origin: 'user-typed',
+        modifiedAt: entry.atMs,
+        text: JSON.stringify({ kind: 'history', text: entry.text })
       })
 
   for (const entity of (await settled(sources.brainEntities)) ?? [])

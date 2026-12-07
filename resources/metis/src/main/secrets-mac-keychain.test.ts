@@ -7,6 +7,18 @@ import type { SecurityRunner } from './infra/process/mac-keychain-key'
 
 vi.mock('electron')
 
+/** Default is a production package. QA fallback tests set this true before the secrets import. */
+const qaBuild = vi.hoisted(() => ({ identity: false }))
+
+function useQaIdentity(): void {
+  vi.doMock('./qa-identity', () => ({
+    QA_IDENTITY_BUILD: qaBuild.identity,
+    installQaFaultHook(): void {
+      /* keychain tests never raise the QA fault */
+    }
+  }))
+}
+
 /** An in-memory stand-in for /usr/bin/security. The real Keychain is never touched. */
 function fakeKeychain(
   opts: { failEverything?: boolean; failAdd?: boolean; corruptAdd?: boolean; failDelete?: boolean } = {}
@@ -85,12 +97,14 @@ describe('secrets — macOS master key in the login Keychain', () => {
   }
 
   beforeEach(async () => {
+    qaBuild.identity = false
     vi.resetModules()
+    useQaIdentity()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-secrets-kc-test-'))
     keyFile = join(userData, 'secret-key.bin')
     Object.defineProperty(process, 'platform', { value: 'darwin' })
-    // index.ts's darwin default: both variables.
-    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    // Packaged darwin sets the keychain flag only. The local keystore is not the default.
+    delete process.env.ASKTOTO_LOCAL_KEYSTORE
     process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
     await setSecurityRunnerForTests(refuseRealKeychain)
     await configureElectron()
@@ -101,6 +115,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
     delete process.env.ASKTOTO_LOCAL_KEYSTORE
     delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
     ;(electron.app as unknown as { isPackaged?: boolean }).isPackaged = undefined
+    qaBuild.identity = false
     vi.restoreAllMocks()
     rmSync(userData, { recursive: true, force: true })
   })
@@ -136,6 +151,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
       blob = encryptSecret('before')
     }
     vi.resetModules()
+    useQaIdentity()
     await setSecurityRunnerForTests(fakeKeychain().runner)
     await configureElectron()
     const { decryptSecret } = await import('./secrets')
@@ -175,6 +191,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
     encryptSecret('seed') // migrates
     writeFileSync(keyFile, key) // a stale identical copy reappears (restored backup)
     vi.resetModules()
+    useQaIdentity()
     await setSecurityRunnerForTests(kc.runner)
     await configureElectron()
     const again = await import('./secrets')
@@ -214,31 +231,75 @@ describe('secrets — macOS master key in the login Keychain', () => {
     expect(kc.calls.some((c) => c.args[0] === '-i')).toBe(false)
   })
 
-  it('falls back to the file backend, unchanged, when `security` fails', async () => {
+  it('refuses a raw file fallback in production when `security` fails', async () => {
     const kc = fakeKeychain({ failEverything: true })
     await setSecurityRunnerForTests(kc.runner)
-    const { encryptSecret, decryptSecret, masterKeyLocation } = await import('./secrets')
+    const { encryptSecret, FileKeystoreRefusedError } = await import('./secrets')
+
+    expect(() => encryptSecret('fallback')).toThrow(FileKeystoreRefusedError)
+    expect(existsSync(keyFile)).toBe(false)
+    const probes = kc.calls.length
+    expect(() => encryptSecret('again')).toThrow(FileKeystoreRefusedError)
+    expect(kc.calls.length).toBe(probes)
+  })
+
+  it('a QA-identity build keeps the raw file fallback when `security` fails', async () => {
+    qaBuild.identity = true
+    vi.resetModules()
+    useQaIdentity()
+    await configureElectron()
+    const kc = fakeKeychain({ failEverything: true })
+    await setSecurityRunnerForTests(kc.runner)
+    const { encryptSecret, decryptSecret, masterKeyLocation, resetSecretKeyCache } = await import('./secrets')
+    const { mainLog } = await import('./logger')
+    const warn = vi.spyOn(mainLog, 'warn').mockImplementation(() => undefined)
 
     expect(decryptSecret(encryptSecret('fallback'))).toBe('fallback')
     expect(readFileSync(keyFile)).toHaveLength(32)
     expect(masterKeyLocation()).toBe('file')
-    // One failed probe, then no more waits this run.
-    const probes = kc.calls.length
-    encryptSecret('again')
-    expect(kc.calls.length).toBe(probes)
+    expect(warn.mock.calls.map((call) => String(call[0]))).toContain(
+      '[secrets] using unprotected local file keystore (dev/QA only)'
+    )
+    resetSecretKeyCache()
+    qaBuild.identity = false
   })
 
-  it('an explicit ASKTOTO_LOCAL_KEYSTORE (no darwin-default marker) never calls security', async () => {
-    delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
+  it('a production build ignores ASKTOTO_LOCAL_KEYSTORE=1 and keeps the Keychain master key', async () => {
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
+    const kc = fakeKeychain()
+    await setSecurityRunnerForTests(kc.runner)
+    const { encryptSecret, decryptSecret, localKeystoreEnabled, masterKeyLocation } = await import('./secrets')
+
+    expect(localKeystoreEnabled()).toBe(false)
+    expect(decryptSecret(encryptSecret('kept'))).toBe('kept')
+    expect(masterKeyLocation()).toBe('keychain')
+    expect(existsSync(keyFile)).toBe(false)
+    expect(kc.calls.length).toBeGreaterThan(0)
+  })
+
+  it('a QA-identity build honours ASKTOTO_LOCAL_KEYSTORE=1 and never calls security', async () => {
+    qaBuild.identity = true
+    vi.resetModules()
+    useQaIdentity()
+    await configureElectron()
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
     const kc = fakeKeychain()
     await setSecurityRunnerForTests(kc.runner)
     const { encryptSecret, decryptSecret, masterKeyLocation, fileKeyState } = await import('./secrets')
+    const { mainLog } = await import('./logger')
+    const warn = vi.spyOn(mainLog, 'warn').mockImplementation(() => undefined)
 
     expect(decryptSecret(encryptSecret('qa'))).toBe('qa')
     expect(masterKeyLocation()).toBe('file')
     expect(fileKeyState()).toBe('available')
     expect(kc.calls).toHaveLength(0)
     expect(readFileSync(keyFile)).toHaveLength(32)
+    expect(warn.mock.calls.map((call) => String(call[0]))).toContain(
+      '[secrets] using unprotected local file keystore (dev/QA only)'
+    )
+    qaBuild.identity = false
   })
 
   it('does nothing on Windows or Linux, or when unpackaged', async () => {
@@ -250,6 +311,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
       }
     ]) {
       vi.resetModules()
+      useQaIdentity()
       rmSync(userData, { recursive: true, force: true })
       mkdirSync(userData, { recursive: true })
       Object.defineProperty(process, 'platform', { value: 'darwin' })
@@ -316,6 +378,7 @@ describe('secrets — macOS master key in the login Keychain', () => {
     encryptSecret('seed')
     const stored = only(kc)
     vi.resetModules()
+    useQaIdentity()
     await setSecurityRunnerForTests(fakeKeychain({ failEverything: true }).runner)
     await configureElectron()
     const again = await import('./secrets')

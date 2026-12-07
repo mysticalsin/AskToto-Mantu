@@ -6,9 +6,20 @@
 export const OVERLAY_PLACEMENTS = ['top-center', 'right-edge'] as const
 export type OverlayPlacement = (typeof OVERLAY_PLACEMENTS)[number]
 
+/** Chat overlay Appearance. Right edge stays the coach dock, not a chat position. */
+export const CHAT_OVERLAY_PLACEMENTS = ['top-center'] as const
+
 /** Legacy profiles and malformed values keep the established top-center behavior. */
 export function parseOverlayPlacement(value: unknown): OverlayPlacement {
   return value === 'right-edge' ? 'right-edge' : 'top-center'
+}
+
+/** The one placement the chat uses. Settings offers no other; the right edge is kept for the Coach. */
+export const CHAT_PLACEMENT = 'top-center' satisfies OverlayPlacement
+
+/** A saved right edge reads back as top center. Anything else needs no change. */
+export function migrateOverlayPlacement(raw: Record<string, unknown>): 'top-center' | undefined {
+  return raw.overlayPlacement === 'right-edge' ? CHAT_PLACEMENT : undefined
 }
 
 /**

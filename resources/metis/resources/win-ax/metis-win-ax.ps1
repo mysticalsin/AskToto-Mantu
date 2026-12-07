@@ -1,23 +1,9 @@
-# metis-win-ax.ps1 (G24): Windows focus snapshot and compare-and-insert through UI Automation and SendInput.
-#
-# Launched by src/main/win-ax-helper.ts as the pinned System32 powershell.exe with -File and ONE argv word
-# (ax-focus-snapshot | ax-insert). The dictated text and every other parameter of ax-insert arrive on STDIN as JSON,
-# never on the command line (a command line is readable by any local process). Output is ONE JSON line on stdout with
-# the same shape the macOS helper writes (see src/main/mac-ax-helper.ts). The text of a field is never output: only
-# its SHA-256 and length. A password field is never read at all.
-#
-# ax-insert order: validate the request, re-resolve the focused element NOW, refuse a secure field first, compare
-# pid / top-level window / runtime id / value hash / selection, refuse a target in a higher integrity level (UIPI would
-# drop the input), wait for Ctrl/Alt/Win to be released, re-resolve and re-compare as the last step before the first
-# key, then send UTF-16 code units as KEYEVENTF_UNICODE (no clipboard, never Enter), re-checking the foreground window
-# between chunks, then read the value back. Anything that cannot be read back is reported "unverified".
-#
-# Safety bar (same as the reviewed macOS helper): the target is bound by process id + process start time (> 0) + the
-# element's own top-level window handle + UI Automation runtime id; password fields (IsPassword or a password-like
-# label) are refused first and never read; text the sink changed or typed into a terminal/unknown host is never
-# "verified"; "attempted" is true as soon as the OS accepted any input, so a later refusal is never a "nothing
-# happened" receipt; the clipboard is never used; a watchdog answers from a preset JSON line and exits before the
-# caller's kill, so nothing hangs and nothing is typed after the answer.
+# metis-win-ax.ps1 (G24): Windows focus snapshot and compare-and-insert. Pinned powershell -File, one argv word
+# (ax-focus-snapshot | ax-insert | serve). serve answers one stdin line and exits when stdin closes. Text arrives as
+# JSON on stdin, never argv. One JSON line out; field text is never printed. Password fields are refused before any
+# read. Terminals never paste and are never verified. Never-paste leaves the clipboard untouched. A guarded Ctrl+V
+# runs only when paste is allowed and the target is not a terminal or secure. Slow hosts wait longer; a busy paste
+# is not restored over. A non-terminal read-only TextPattern is not editable. Unreadable edits stay unverified.
 
 param([Parameter(Position = 0)][string]$Command = '')
 
@@ -27,7 +13,7 @@ $script:SentAny = $false
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $MaxValueChars = 1000000
 $MaxTextChars = 8000
-# Internal deadlines, below the TypeScript kill (win-ax-helper.ts) which also covers PowerShell start and Add-Type.
+$OpaqueHash = '0000000000000000000000000000000000000000000000000000000000000000'
 $SnapshotBudgetMs = 7000
 $InsertBudgetMs = 14000
 $script:WatchdogArmed = $false
@@ -52,10 +38,12 @@ function Emit-Snapshot($status, $s) {
   Emit $o
 }
 
-function Emit-Insert($outcome, $reason, $method, $terminal, $sanitized, $textHash, $textLength) {
+function Emit-Insert(
+  $outcome, $reason, $method, $terminal, $sanitized, $textHash, $textLength, $clipboard = 'not_used'
+) {
   Emit ([ordered]@{
       outcome = $outcome; reason = $reason; method = $method; terminal = [bool]$terminal; sanitized = [bool]$sanitized
-      textHash = $textHash; textLength = [int]$textLength; clipboard = 'not_used'; attempted = [bool]$script:SentAny
+      textHash = $textHash; textLength = [int]$textLength; clipboard = $clipboard; attempted = [bool]$script:SentAny
     })
 }
 
@@ -88,13 +76,15 @@ function Get-InertText([string]$text, [bool]$trimTrailing) {
   return $result
 }
 
-if ($Command -ne 'ax-focus-snapshot' -and $Command -ne 'ax-insert') {
+if ($Command -ne 'ax-focus-snapshot' -and $Command -ne 'ax-insert' -and $Command -ne 'serve') {
   Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0
   exit 2
 }
 $isInsert = ($Command -eq 'ax-insert')
+$serving = ($Command -eq 'serve')
 
 function Fail-Unsupported() {
+  if ($serving) { exit 2 }
   if ($isInsert) { Emit-Insert 'unsupported' 'unsupported' 'none' $false $false $null 0 } else { Emit-Snapshot 'no_focus' $null }
   exit 0
 }
@@ -126,16 +116,114 @@ public static class MetisWin {
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr buf, int len, out int ret);
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint n);
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+  [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+  [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr h);
+  [DllImport("user32.dll")] static extern bool CloseClipboard();
+  [DllImport("user32.dll")] static extern bool EmptyClipboard();
+  [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint fmt, IntPtr mem);
+  [DllImport("user32.dll")] static extern IntPtr GetClipboardData(uint fmt);
+  [DllImport("user32.dll")] static extern uint EnumClipboardFormats(uint fmt);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr mem);
+  [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr mem);
+  [DllImport("kernel32.dll")] static extern UIntPtr GlobalSize(IntPtr mem);
+  [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr mem);
+  static uint[] clipFmts;
+  static byte[][] clipData;
+  static bool OpenClip() {
+    for (int i = 0; i < 8; i++) {
+      if (OpenClipboard(IntPtr.Zero)) return true;
+      System.Threading.Thread.Sleep(20);
+    }
+    return false;
+  }
+  static IntPtr CopyMem(byte[] data) {
+    IntPtr mem = GlobalAlloc(0x0042, (UIntPtr)data.Length);
+    if (mem == IntPtr.Zero) return IntPtr.Zero;
+    IntPtr locked = GlobalLock(mem);
+    if (locked == IntPtr.Zero) { GlobalFree(mem); return IntPtr.Zero; }
+    Marshal.Copy(data, 0, locked, data.Length);
+    GlobalUnlock(mem);
+    return mem;
+  }
+  public static bool SaveClip() {
+    clipFmts = null; clipData = null;
+    if (!OpenClip()) return false;
+    try {
+      var fmts = new System.Collections.Generic.List<uint>();
+      var datas = new System.Collections.Generic.List<byte[]>();
+      uint fmt = 0; int n = 0; bool skip = false;
+      while ((fmt = EnumClipboardFormats(fmt)) != 0) {
+        n++;
+        if (n > 24) { skip = true; break; }
+        IntPtr h = GetClipboardData(fmt);
+        ulong sz = h == IntPtr.Zero ? 0UL : GlobalSize(h).ToUInt64();
+        IntPtr p = (h == IntPtr.Zero || sz == 0 || sz > 1048576) ? IntPtr.Zero : GlobalLock(h);
+        if (p == IntPtr.Zero) { skip = true; break; }
+        try {
+          byte[] data = new byte[(int)sz];
+          Marshal.Copy(p, data, 0, (int)sz);
+          fmts.Add(fmt); datas.Add(data);
+        } finally { GlobalUnlock(h); }
+      }
+      if (skip) return false;
+      clipFmts = fmts.ToArray(); clipData = datas.ToArray();
+      return true;
+    } catch { clipFmts = null; clipData = null; return false; }
+    finally { CloseClipboard(); }
+  }
+  public static bool WriteClipText(string text) {
+    if (!OpenClip()) return false;
+    try {
+      if (!EmptyClipboard()) return false;
+      byte[] bytes = Encoding.Unicode.GetBytes((text ?? "") + "\0");
+      IntPtr mem = CopyMem(bytes);
+      if (mem == IntPtr.Zero) return false;
+      if (SetClipboardData(13, mem) == IntPtr.Zero) { GlobalFree(mem); return false; }
+      return true;
+    } finally { CloseClipboard(); }
+  }
+  public static void RestoreClip() {
+    if (clipFmts == null || clipData == null) throw new System.InvalidOperationException("none");
+    if (!OpenClip()) throw new System.InvalidOperationException("open");
+    try {
+      if (!EmptyClipboard()) throw new System.InvalidOperationException("empty");
+      for (int i = 0; i < clipFmts.Length && i < clipData.Length; i++) {
+        IntPtr mem = CopyMem(clipData[i]);
+        if (mem == IntPtr.Zero || SetClipboardData(clipFmts[i], mem) == IntPtr.Zero) {
+          if (mem != IntPtr.Zero) GlobalFree(mem);
+          throw new System.InvalidOperationException("set");
+        }
+      }
+    } finally { CloseClipboard(); }
+  }
+  // Ctrl then V, then key-up. Unicode typing keeps a zero virtual key. Enter is not a chord.
+  public static uint SendCtrlV() {
+    ushort ctrl = 0x11; ushort vkey = 0x56;
+    ushort[] vks = new ushort[] { ctrl, vkey, vkey, ctrl };
+    uint[] fl = new uint[] { 0u, 0u, 0x0002u, 0x0002u };
+    INPUT[] inputs = new INPUT[4];
+    for (int i = 0; i < 4; i++) {
+      INPUT input = new INPUT();
+      input.type = 1;
+      input.U.ki.wScan = 0;
+      input.U.ki.dwFlags = fl[i];
+      input.U.ki.wVk=vks[i];
+      inputs[i] = input;
+    }
+    return SendInput(4u, inputs, Marshal.SizeOf(typeof(INPUT)));
+  }
 
   public static IntPtr RootOf(IntPtr h) { return GetAncestor(h, 2); }
-  // Watchdog: if the script has not answered by the deadline, write the preset JSON line (once) and exit 0. The line
-  // is replaced by an "attempted, unverified" one just before input is sent. ClaimOutput() makes the answer exclusive.
   static int claimed = 0;
   static string timeoutJson = null;
   static System.Threading.Timer timer;
   public static bool ClaimOutput() { return System.Threading.Interlocked.Exchange(ref claimed, 1) == 0; }
   public static void SetTimeoutJson(string json) { timeoutJson = json; }
+  public static void Disarm() { System.Threading.Timer t = timer; timer = null; if (t != null) t.Dispose(); }
   public static void Arm(int ms, string json) {
+    Disarm();
+    System.Threading.Interlocked.Exchange(ref claimed, 0);
     timeoutJson = json;
     timer = new System.Threading.Timer(delegate(object state) {
       if (System.Threading.Interlocked.Exchange(ref claimed, 1) != 0) return;
@@ -148,13 +236,10 @@ public static class MetisWin {
   }
   public static string ClassName(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetClassName(h, sb, 256); return sb.ToString(); }
   public static bool ModifiersDown() {
-    // Ctrl, Alt (Menu), left/right Windows. Shift does not change a Unicode packet.
     int[] keys = new int[] { 0x11, 0x12, 0x5B, 0x5C };
     foreach (int k in keys) { if ((GetAsyncKeyState(k) & 0x8000) != 0) return true; }
     return false;
   }
-  // The mandatory integrity RID of a process (0x1000 low, 0x2000 medium, 0x3000 high, 0x4000 system), or -1 when it
-  // cannot be opened (which is what an elevated or protected process looks like to a medium-integrity caller).
   public static int IntegrityRid(uint pid) {
     IntPtr h = OpenProcess(0x1000, false, pid);
     if (h == IntPtr.Zero) return -1;
@@ -177,8 +262,6 @@ public static class MetisWin {
       } finally { CloseHandle(token); }
     } finally { CloseHandle(h); }
   }
-  // Sends the UTF-16 code units as KEYEVENTF_UNICODE down/up pairs. Returns how many INPUT records the OS accepted
-  // (2 per unit); fewer than asked means the OS blocked some of it (UIPI, another thread's input hook).
   public static uint SendUnits(string units) {
     INPUT[] inputs = new INPUT[units.Length * 2];
     for (int i = 0; i < units.Length; i++) {
@@ -197,8 +280,10 @@ public static class MetisWin {
 "@
 } catch { Fail-Unsupported }
 
-[MetisWin]::Arm($(if ($isInsert) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsert) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
-$script:WatchdogArmed = $true
+if (-not $serving) {
+  [MetisWin]::Arm($(if ($isInsert) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsert) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
+  $script:WatchdogArmed = $true
+}
 
 $TerminalProcesses = @('windowsterminal', 'wt', 'openconsole', 'conhost', 'cmd', 'powershell', 'powershell_ise', 'pwsh', 'wsl', 'wslhost', 'bash', 'ssh', 'putty', 'kitty', 'mobaxterm', 'securecrt', 'hyper', 'termius', 'terminus', 'wezterm-gui', 'alacritty', 'mintty', 'conemu', 'conemu64', 'tabby', 'fluent-terminal')
 $TerminalClasses = @('CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass', 'PseudoConsoleWindow', 'mintty', 'VirtualConsoleClass', 'org.wezfurlong.wezterm')
@@ -207,9 +292,7 @@ $TerminalElementClasses = @('TermControl', 'TerminalControl')
 # console host that serves it. These are the only window classes and provider images allowed to differ by pid.
 $ConsoleHostImages = @{ 'ConsoleWindowClass' = @('conhost', 'openconsole'); 'CASCADIA_HOSTING_WINDOW_CLASS' = @('windowsterminal') }
 
-# Terminal path = inert text, trailing blanks trimmed, no readback ("unverified"), never Return. Unknown hosts (no process
-# name, no window class, or anything that throws while classifying) and embedded terminals (an element whose name,
-# automation id or class says terminal/console/shell/xterm) take it too: it is the fail-closed choice.
+# Terminal path = inert text, no readback, never paste. Unknown hosts and embedded terminals fail closed onto it.
 function Test-Terminal($procName, $cls, $info) {
   try {
     if ([string]::IsNullOrEmpty($procName) -or [string]::IsNullOrEmpty($cls)) { return $true }
@@ -222,9 +305,7 @@ function Test-Terminal($procName, $cls, $info) {
   } catch { return $true }
 }
 
-# The console-host pair: the focused element's process differs from the foreground window owner only when the window is a
-# console host class, the element's image is that class's console host, both start times are known, and one process is
-# the direct parent of the other (and started first). Anything else is not a pair (fail closed).
+# Console-host pair only: known class, matching provider image, known start times, and a direct parent. Else not a pair.
 function Test-ConsoleHostPair($fg, [int]$ownerPid, [int]$elementPid) {
   try {
     $cls = [MetisWin]::ClassName($fg)
@@ -255,8 +336,7 @@ function Get-Token($element) {
   return $runtime
 }
 
-# The top-level window that owns the element itself: the first ancestor with a window handle, then its root. Zero when
-# it cannot be determined (the caller fails closed).
+# Top-level window that owns the element. Zero when it cannot be determined (the caller fails closed).
 function Get-RootHwnd($element) {
   try {
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
@@ -278,13 +358,21 @@ function Get-Pattern($element, $pattern) {
 
 # The field's text and selection through TextPattern (preferred: offsets are coherent) or ValuePattern. Never output.
 function Read-Field($element) {
-  $r = @{ text = $null; selection = $null; tooLarge = $false; readOnly = $false; hasValue = $false; hasText = $false }
+  $r = @{
+    text = $null; selection = $null; tooLarge = $false; readOnly = $false; hasValue = $false; hasText = $false
+    textOnly = $false; rangeReadOnly = $false
+  }
   $tp = Get-Pattern $element ([System.Windows.Automation.TextPattern]::Pattern)
   $vp = Get-Pattern $element ([System.Windows.Automation.ValuePattern]::Pattern)
   if ($null -ne $vp) { $r.hasValue = $true; $r.readOnly = [bool]$vp.Current.IsReadOnly }
   try {
     if ($null -ne $tp) {
       $r.hasText = $true
+      $r.textOnly = -not $r.hasValue
+      try {
+        $flag = $tp.DocumentRange.GetAttributeValue([System.Windows.Automation.Text.TextPattern]::IsReadOnlyAttribute)
+        if ($flag -is [bool]) { $r.rangeReadOnly = [bool]$flag }
+      } catch { }
       $text = $tp.DocumentRange.GetText($MaxValueChars + 1)
       if ($text.Length -gt $MaxValueChars) { $r.tooLarge = $true; return $r }
       $r.text = $text
@@ -303,6 +391,21 @@ function Read-Field($element) {
     }
   } catch { $r.text = $null; $r.selection = $null }
   return $r
+}
+
+function Test-UiaFlag($element, [string]$propertyName) {
+  try {
+    $prop = [System.Windows.Automation.AutomationElement]::$propertyName
+    if ($null -eq $prop) { return $false }
+    return [bool]$element.GetCurrentPropertyValue($prop)
+  } catch { return $false }
+}
+
+function Test-AriaEditable($element) {
+  try {
+    $aria = [string]$element.GetCurrentPropertyValue([System.Windows.Automation.AutomationElement]::AriaRoleProperty)
+    return ($aria -eq 'textbox' -or $aria -eq 'searchbox' -or $aria -eq 'combobox')
+  } catch { return $false }
 }
 
 # One look at the focused element. Returns @{ kind = ok | no_focus | permission; ...fields; text = internal only }.
@@ -351,7 +454,8 @@ function Resolve-Focus() {
     role = $role; subrole = $null; token = $token
     secure = [bool]$info.IsPassword
     editable = $false; terminal = [bool]$terminal
-    valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; text = $null
+    valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; text = $null; opaque = $false
+    rangeReadOnly = $false
   }
   # A field that names itself a password is secure even when the app does not set IsPassword.
   if (-not $s.secure -and $role -eq 'Edit') {
@@ -367,15 +471,28 @@ function Resolve-Focus() {
     $s.valueHash = Sha256Hex $f.text
     $s.valueLength = [int]$f.text.Length
   }
+  $s.rangeReadOnly = [bool]($f.textOnly -and $f.rangeReadOnly)
+  $readOnly = [bool](($f.hasValue -and $f.readOnly) -or ($s.rangeReadOnly -and -not $s.terminal))
   $kindEditable = ($role -eq 'Edit' -or $role -eq 'Document' -or $role -eq 'ComboBox')
-  if ($info.IsEnabled -and $info.IsKeyboardFocusable) {
-    $s.editable = ($f.hasValue -and -not $f.readOnly) -or (-not $f.hasValue -and $f.hasText -and $kindEditable)
+  $valueAvail = Test-UiaFlag $element 'IsValuePatternAvailableProperty'
+  $textAvail = Test-UiaFlag $element 'IsTextPatternAvailableProperty'
+  $textEditAvail = Test-UiaFlag $element 'IsTextEditPatternAvailableProperty'
+  $ariaEditable = Test-AriaEditable $element
+  $reach = $kindEditable -or $valueAvail -or $textAvail -or $textEditAvail -or $ariaEditable -or [bool]$f.hasText
+  if ($info.IsEnabled -and $info.IsKeyboardFocusable -and -not $readOnly -and $reach) { $s.editable = $true }
+  if ($s.editable -and -not $s.valueTooLarge -and $null -ne $s.text -and $null -eq $s.selection) {
+    $s.selection = @{ location = [int]$s.valueLength; length = 0 }
+  }
+  if ($s.editable -and -not $s.valueTooLarge -and ($null -eq $s.valueHash -or $null -eq $s.selection)) {
+    $s.opaque = $true
+    $s.valueHash = $OpaqueHash
+    $s.valueLength = 0
+    $s.selection = @{ location = 0; length = 0 }
+    $s.text = $null
   }
   return $s
 }
 
-# Between chunks: same process, same foreground window, same focused element, still not a password field, no modifier
-# held. Anything else stops the typing (what was already typed stays "attempted").
 function Test-StillBound() {
   try {
     if ([MetisWin]::GetForegroundWindow() -ne $fgNow) { return $false }
@@ -385,24 +502,139 @@ function Test-StillBound() {
     $i = $el.Current
     if ($i.IsPassword) { return $false }
     if ([int]$i.ProcessId -ne $reqPid) { return $false }
+    $procNow = [System.Diagnostics.Process]::GetProcessById($reqPid)
+    $started = [long]([DateTimeOffset]$procNow.StartTime).ToUnixTimeMilliseconds()
+    if ($started -ne $reqStart) { return $false }
     return ((Get-Token $el) -eq [string]$req.token)
   } catch { return $false }
 }
 
+function Get-PasteSettleMs([string]$name) {
+  $n = $name.ToLowerInvariant().Trim()
+  if ($n.StartsWith('win:')) { $n = $n.Substring(4) }
+  if ($n.EndsWith('.exe')) { $n = $n.Substring(0, $n.Length - 4) }
+  $slow = @(
+    'winword', 'excel', 'powerpnt', 'outlook', 'onenote', 'msaccess', 'mspub', 'visio', 'winproj', 'olk',
+    'ms-teams', 'teams', 'msteams', 'chrome', 'msedge', 'msedgewebview2', 'brave', 'opera', 'vivaldi',
+    'chromium', 'electron'
+  )
+  if ($slow -contains $n) { return 600 }
+  return 120
+}
+function Test-PasteBusy() {
+  try {
+    $el = [System.Windows.Automation.AutomationElement]::FocusedElement
+    if ($null -eq $el) { return $false }
+    $acc = Get-Pattern $el ([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
+    if ($null -ne $acc -and (([int]$acc.Current.State) -band 0x800) -ne 0) { return $true }
+  } catch { }
+  return $false
+}
+function Wait-PasteSettle([string]$bundleId) {
+  $settleAt = [DateTime]::UtcNow.AddMilliseconds((Get-PasteSettleMs $bundleId))
+  $capAt = $settleAt.AddMilliseconds(1500)
+  $busy = $false
+  do { Start-Sleep -Milliseconds 40; $busy = Test-PasteBusy } while (
+    (([DateTime]::UtcNow -lt $settleAt) -or $busy) -and ([DateTime]::UtcNow -lt $capAt))
+  return $busy
+}
+function Get-ClipDisposition([uint32]$seqAfterWrite, [bool]$hold) {
+  if ([MetisWin]::GetClipboardSequenceNumber() -ne $seqAfterWrite) { return 'kept_newer' }
+  if ($hold) { return 'left_unrestored' }
+  try { [MetisWin]::RestoreClip(); return 'restored' } catch { return 'left_unrestored' }
+}
+
+function Invoke-GuardedPaste([string]$text, [bool]$sanitized, [string]$textHash, [bool]$canRead, [string]$expected) {
+  if ($first.ContainsKey('rangeReadOnly') -and $first.rangeReadOnly) {
+    Emit-Insert 'unsupported' 'unsupported' 'none' $false $false $null 0; return $true
+  }
+  # Terminals, secure fields, and "never paste" never reach the clipboard.
+  if ((-not $terminal) -and (-not $first.secure) -and $allowPaste) {
+    $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
+    while ([MetisWin]::ModifiersDown() -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
+    if ([MetisWin]::ModifiersDown()) {
+      Emit-Insert 'refused' 'target_changed' 'none' $false $sanitized $null 0
+      return $true
+    }
+    if (-not (Test-StillBound)) {
+      Emit-Insert 'refused' 'target_changed' 'none' $false $sanitized $null 0
+      return $true
+    }
+    $watch = '{"outcome":"unverified","reason":null,"method":"paste","terminal":false,'
+    $watch += '"sanitized":false,"textHash":null,"textLength":0,"clipboard":"left_unrestored","attempted":true}'
+    [MetisWin]::SetTimeoutJson($watch)
+    $seqSeen = [MetisWin]::GetClipboardSequenceNumber()
+    $saved = $false
+    try { $saved = [MetisWin]::SaveClip() } catch { $saved = $false }
+    if (-not $saved -or [MetisWin]::GetClipboardSequenceNumber() -ne $seqSeen) { return $false }
+    if (-not (Test-StillBound)) {
+      Emit-Insert 'refused' 'target_changed' 'none' $false $sanitized $null 0
+      return $true
+    }
+    $wrote = $false
+    try { $wrote = [MetisWin]::WriteClipText($text) } catch { $wrote = $false }
+    $seqAfterWrite = [MetisWin]::GetClipboardSequenceNumber()
+    if (-not $wrote) {
+      $clip = Get-ClipDisposition $seqAfterWrite $false
+      Emit-Insert 'unsupported' 'unsupported' 'none' $false $sanitized $null 0 $clip
+      return $true
+    }
+    if (-not (Test-StillBound)) {
+      $clip = Get-ClipDisposition $seqAfterWrite $false
+      Emit-Insert 'refused' 'target_changed' 'none' $false $sanitized $null 0 $clip
+      return $true
+    }
+    if ([MetisWin]::GetClipboardSequenceNumber() -ne $seqAfterWrite) {
+      Emit-Insert 'refused' 'target_changed' 'none' $false $sanitized $null 0 'kept_newer'
+      return $true
+    }
+    $accepted = [MetisWin]::SendCtrlV()
+    if ($accepted -gt 0) { $script:SentAny = $true }
+    $busy = Wait-PasteSettle ([string]$first.bundleId)
+    $clip = Get-ClipDisposition $seqAfterWrite $busy
+    if (-not $script:SentAny) {
+      Emit-Insert 'refused' 'permission' 'none' $false $sanitized $null 0 $clip
+      return $true
+    }
+    $proved = $false
+    if ($canRead -and $expected.Length -gt 0) {
+      $until = [DateTime]::UtcNow.AddMilliseconds(600)
+      do {
+        Start-Sleep -Milliseconds 60
+        $now = Resolve-Focus
+        $same = $now.kind -eq 'ok' -and -not $now.opaque -and -not $now.secure
+        $same = $same -and $now.pid -eq $reqPid -and $now.processStartMs -eq $reqStart
+        $same = $same -and $now.windowId -eq $req.windowId -and $now.token -eq $req.token
+        if ($same -and $null -ne $now.text -and $now.valueHash -eq (Sha256Hex $expected)) { $proved = $true; break }
+      } while ([DateTime]::UtcNow -lt $until)
+    }
+    $outcome = $(if ($proved) { 'verified' } else { 'unverified' })
+    Emit-Insert $outcome $null 'paste' $false $sanitized $textHash $text.Length $clip
+    return $true
+  }
+  Emit-Insert 'unsupported' 'unsupported' 'none' ([bool]$terminal) $false $null 0
+  return $true
+}
+
+function Invoke-Ax($axCommand, $raw) {
+$isInsert = ($axCommand -eq 'ax-insert')
+$script:SentAny = $false
 try {
   if (-not $isInsert) {
     $s = Resolve-Focus
     if ($s.kind -eq 'permission') { Emit-Snapshot 'permission' $null }
     elseif ($s.kind -ne 'ok') { Emit-Snapshot 'no_focus' $null }
     else { Emit-Snapshot 'ok' $s }
-    exit 0
+    return
   }
 
   # ---- ax-insert -------------------------------------------------------------------------------------------------
-  $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
-  $raw = $reader.ReadToEnd()
+  if ($null -eq $raw) {
+    $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
+    $raw = $reader.ReadToEnd()
+  }
   $req = $null
-  if ($raw.Length -gt 262144) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; exit 0 }
+  if ($raw.Length -gt 262144) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; return }
   try { $req = $raw | ConvertFrom-Json } catch { }
   $valid = $false
   if ($null -ne $req) {
@@ -420,7 +652,15 @@ try {
       $valid = $reqPid -gt 0 -and $reqStart -gt 0 -and $reqLen -ge 0 -and $reqLoc -ge 0 -and $reqSelLen -ge 0 -and ($reqLoc + $reqSelLen) -le $reqLen
     } catch { $valid = $false }
   }
-  if (-not $valid) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; exit 0 }
+  if (-not $valid) { Emit-Insert 'refused' 'invalid_request' 'none' $false $false $null 0; return }
+  $allowPaste = $false
+  $preferPaste = $false
+  $allowProp = $req.PSObject.Properties['allowPaste']
+  if ($null -ne $allowProp -and $allowProp.Value -is [bool]) { $allowPaste = [bool]$allowProp.Value }
+  $preferProp = $req.PSObject.Properties['preferPaste']
+  if ($allowPaste -and $null -ne $preferProp -and $preferProp.Value -is [bool]) {
+    $preferPaste = [bool]$preferProp.Value
+  }
 
   function Compare-Target($s) {
     # Secure first, then identity, then content. Returns $null when the target is exactly what was bound.
@@ -439,18 +679,18 @@ try {
   if ($null -ne $refusal) {
     $outcome = $(if ($refusal -eq 'unsupported') { 'unsupported' } else { 'refused' })
     Emit-Insert $outcome $refusal 'none' ($first.ContainsKey('terminal') -and $first.terminal) $false $null 0
-    exit 0
+    return
   }
   $terminal = [bool]$first.terminal
   $text = Get-InertText ([string]$req.text) $terminal
   $sanitized = ($text -ne [string]$req.text)
-  if ($text.Length -eq 0) { Emit-Insert 'refused' 'invalid_request' 'none' $terminal $sanitized $null 0; exit 0 }
+  if ($text.Length -eq 0) { Emit-Insert 'refused' 'invalid_request' 'none' $terminal $sanitized $null 0; return }
   $textHash = Sha256Hex $text
 
   # Ctrl/Alt/Win still down (the dictation chord) would turn Unicode packets into shortcuts: wait briefly, then refuse.
   $deadline = [DateTime]::UtcNow.AddMilliseconds(1500)
   while ([MetisWin]::ModifiersDown() -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
-  if ([MetisWin]::ModifiersDown()) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
+  if ([MetisWin]::ModifiersDown()) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
 
   # The last look before the first key: same checks again on a fresh resolve.
   $last = Resolve-Focus
@@ -459,11 +699,29 @@ try {
   if ($null -ne $refusal) {
     $outcome = $(if ($refusal -eq 'unsupported') { 'unsupported' } else { 'refused' })
     Emit-Insert $outcome $refusal 'none' $terminal $sanitized $null 0
-    exit 0
+    return
   }
   $fgNow = [MetisWin]::GetForegroundWindow()
-  if (('w' + $fgNow.ToInt64().ToString()) -ne $req.windowId) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
-  $expected = $first.text.Substring(0, $reqLoc) + $text + $first.text.Substring($reqLoc + $reqSelLen)
+  if (('w' + $fgNow.ToInt64().ToString()) -ne $req.windowId) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
+  $expected = $null
+  if (-not $first.opaque) {
+    if ($null -eq $first.text) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
+    try {
+      $head = $first.text.Substring(0, $reqLoc)
+      $tail = $first.text.Substring($reqLoc + $reqSelLen)
+      $expected = $head + $text + $tail
+    } catch { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
+  }
+  if ($first.rangeReadOnly -and -not $terminal) {
+    Emit-Insert 'unsupported' 'unsupported' 'none' $false $false $null 0
+    return
+  }
+  $mayPaste = ((-not $terminal) -and (-not $first.secure) -and $allowPaste)
+  if ($mayPaste -and ($preferPaste -or $first.opaque)) {
+    $canRead = ((-not $first.opaque) -and (-not $sanitized) -and ($null -ne $expected))
+    $pasted = Invoke-GuardedPaste $text $sanitized $textHash $canRead ([string]$expected)
+    if ($pasted) { return }
+  }
 
   # Chunks of at most 32 UTF-16 units, never splitting a surrogate pair; the foreground window is re-checked between them.
   $pos = 0; $complete = $true; $acceptedAny = $false; $stopped = $false
@@ -482,14 +740,23 @@ try {
   }
   if (-not $acceptedAny) {
     # Nothing was typed: the target moved before the first key, or the OS (UIPI, an input hook) blocked it.
-    if ($stopped) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; exit 0 }
+    if ($stopped) { Emit-Insert 'refused' 'target_changed' 'none' $terminal $sanitized $null 0; return }
+    if ($mayPaste) {
+      $canRead = ((-not $first.opaque) -and (-not $sanitized) -and ($null -ne $expected))
+      $pasted = Invoke-GuardedPaste $text $sanitized $textHash $canRead ([string]$expected)
+      if ($pasted) { return }
+    }
     Emit-Insert 'refused' 'permission' 'none' $terminal $sanitized $null 0
-    exit 0
+    return
   }
-  if (-not $complete) { Emit-Insert 'unverified' $null 'ax' $terminal $sanitized $textHash $text.Length; exit 0 }
-  if ($terminal) { Emit-Insert 'unverified' $null 'ax' $true $sanitized $textHash $text.Length; exit 0 }
+  if (-not $complete) { Emit-Insert 'unverified' $null 'ax' $terminal $sanitized $textHash $text.Length; return }
+  if ($terminal) { Emit-Insert 'unverified' $null 'ax' $true $sanitized $textHash $text.Length; return }
   # Text the sink changed is not the dictation: it is never verified, so it is never read back either.
-  if ($sanitized) { Emit-Insert 'unverified' $null 'ax' $false $true $textHash $text.Length; exit 0 }
+  if ($sanitized) { Emit-Insert 'unverified' $null 'ax' $false $true $textHash $text.Length; return }
+  if ($first.opaque -or $null -eq $expected) {
+    Emit-Insert 'unverified' $null 'ax' $false $sanitized $textHash $text.Length
+    return
+  }
 
   # Read the value back (the app may need a moment to process the queued input).
   $verified = $false
@@ -500,10 +767,32 @@ try {
     if ($now.kind -eq 'ok' -and -not $now.secure -and $now.pid -eq $reqPid -and $now.processStartMs -eq $reqStart -and $now.windowId -eq $req.windowId -and $now.token -eq $req.token -and $null -ne $now.text -and $now.valueHash -eq (Sha256Hex $expected)) { $verified = $true; break }
   } while ([DateTime]::UtcNow -lt $until)
   Emit-Insert $(if ($verified) { 'verified' } else { 'unverified' }) $null 'ax' $false $sanitized $textHash $text.Length
-  exit 0
+  return
 } catch {
   if ($isInsert -and $script:SentAny) { Emit-Insert 'unverified' $null 'ax' $false $false $null 0 }
   elseif ($isInsert) { Emit-Insert 'unsupported' 'unsupported' 'none' $false $false $null 0 }
   else { Emit-Snapshot 'no_focus' $null }
+  return
+}
+}
+
+if ($serving) {
+  $in = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), $utf8, $false)
+  while ($true) {
+    $line = $in.ReadLine()
+    if ($null -eq $line) { break }
+    $m = [regex]::Match($line, '^(ax-focus-snapshot|ax-insert|ping)(?: (.*))?$')
+    if (-not $m.Success) { continue }
+    $word = $m.Groups[1].Value
+    if ($word -eq 'ping') { Emit ([ordered]@{ pong = $true }); continue }
+    $isInsertNow = ($word -eq 'ax-insert')
+    [MetisWin]::Arm($(if ($isInsertNow) { $InsertBudgetMs } else { $SnapshotBudgetMs }), $(if ($isInsertNow) { '{"outcome":"refused","reason":"target_changed","method":"none","terminal":false,"sanitized":false,"textHash":null,"textLength":0,"clipboard":"not_used","attempted":false}' } else { '{"status":"no_focus","secure":false,"editable":false,"terminal":false,"valueTooLarge":false}' }))
+    $script:WatchdogArmed = $true
+    Invoke-Ax $word ([string]$m.Groups[2].Value)
+    [MetisWin]::Disarm()
+    $script:WatchdogArmed = $false
+  }
   exit 0
 }
+Invoke-Ax $Command $null
+exit 0

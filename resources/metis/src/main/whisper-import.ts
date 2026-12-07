@@ -21,8 +21,14 @@ import { mainLog } from './logger'
 import { getSettings, setSettings } from './store'
 import { asrModelRoot, isHighTierAsrModelReady } from './asr-model-download'
 import { ensureWhisperFloorAssets, resolveWhisperModelsRoot } from './asr-bundled-ensure'
-import { assertLegacyRuntimeClosure } from './features/components/speech-pack/package-runtime-state'
+import {
+  assertLegacyRuntimeClosure,
+  legacyRuntimeClosureAvailable
+} from './features/components/speech-pack/package-runtime-state'
 import { isSilentChunk } from './silence-gate'
+import { resolveAsrVocabulary } from './asr-vocabulary'
+import { whisperSherpaTranscribe } from './parakeet'
+import { bestInstalledWhisperTier, ensureBestWhisperForDevice } from './whisper-device-provisioner'
 
 /** resources/models — or userData/asr-models when the floor was fetched after install. */
 function modelsDir(): Promise<string> {
@@ -263,7 +269,12 @@ export async function stopWhisperHost(): Promise<void> {
   await requestHostStop()
 }
 
-async function transcribeRemote(samples: Float32Array, language?: string, task?: string): Promise<string> {
+async function transcribeRemote(
+  samples: Float32Array,
+  language?: string,
+  task?: string,
+  vocabulary?: readonly string[]
+): Promise<string> {
   const child = await ensureHost()
   const id = nextRequestId++
   // Copy into an owned, transfer-safe buffer: `samples` may be a view over a decoder buffer the caller
@@ -273,10 +284,22 @@ async function transcribeRemote(samples: Float32Array, language?: string, task?:
     const timer = setTimeout(() => {
       pending.delete(id)
       reject(new Error('Whisper transcription timed out.'))
+      if (host === child) {
+        void requestHostStop().catch((err) => {
+          mainLog.warn('[whisper-host] timed-out helper stop failed:', err)
+        })
+      }
     }, HOST_REQUEST_TIMEOUT_MS)
     pending.set(id, { resolve, reject, timer })
     try {
-      child.postMessage({ type: 'transcribe', id, pcm, ...(language ? { language } : {}), ...(task ? { task } : {}) })
+      child.postMessage({
+        type: 'transcribe',
+        id,
+        pcm,
+        ...(language ? { language } : {}),
+        ...(task ? { task } : {}),
+        ...(vocabulary && vocabulary.length > 0 ? { vocabulary: [...vocabulary] } : {})
+      })
     } catch (e) {
       pending.delete(id)
       clearTimeout(timer)
@@ -411,25 +434,25 @@ let probePinned = false
 /** Runs before each early window decodes. Caller (index.ts) supplies `probe` — whisper-import.ts stays
  *  decoupled from parakeet.ts; the probe is wired in as a plain callback, so this is testable with a
  *  fake probe instead of a loaded Parakeet model. */
-export async function probeLanguage(samples: Float32Array, probe?: LanguageProbe): Promise<void> {
-  if (!probe || userLanguage !== 'auto' || probePinned) return
+export async function probeLanguage(samples: Float32Array, probe?: LanguageProbe): Promise<string | undefined> {
+  if (!probe || userLanguage !== 'auto' || probePinned) return undefined
   // Burst-then-cadence, mirroring listen.ts's shouldProbeLanguageWindow (the MQA-012 live-path fix, ported
   // here for MQA-106). PROBE_WINDOW_BUDGET is an OPENING burst, not a permanent retirement: a >= cutoff
   // would stop probing forever once the budget is spent on short openers the PROBE_MIN_WORDS gate discards,
   // and every un-pinned window after that decodes English by construction (see nextDecodeOptions), silently
   // transcribing the rest of a non-English import as English. After the burst, keep probing on the steady
   // PROBE_EVERY cadence until a window finally lands a pin.
-  if (windowCount > PROBE_WINDOW_BUDGET && windowCount % PROBE_EVERY !== 0) return
+  if (windowCount > PROBE_WINDOW_BUDGET && windowCount % PROBE_EVERY !== 0) return undefined
   let text: string
   try {
     text = await probe(samples)
   } catch (e) {
     mainLog.warn(`[whisper-import] language probe failed, keeping auto: ${e instanceof Error ? e.message : String(e)}`)
-    return
+    return undefined
   }
   // A near-empty window can only mislead: "Hello" alone reads as English regardless of the meeting's
   // real language. Wait for a window with substance before trusting the detection.
-  if (text.trim().split(/\s+/).filter(Boolean).length < PROBE_MIN_WORDS) return
+  if (text.trim().split(/\s+/).filter(Boolean).length < PROBE_MIN_WORDS) return text
   const detected = detectLanguage(text).lang
   if (detected) {
     activeLang = detected // pin immediately: this window already decodes with the right language
@@ -437,6 +460,7 @@ export async function probeLanguage(samples: Float32Array, probe?: LanguageProbe
     switchRun = null // text-side follow is retired once the probe owns the pin (see nextDecodeOptions)
     mainLog.info(`[whisper-import] language probe pinned '${detected}' at window ${windowCount}`)
   }
+  return text
 }
 
 // Parakeet-driven switch detection: once probePinned, whisper always decodes pinned (see
@@ -499,16 +523,31 @@ export function finalizeDecodedText(rawText: string): string {
 export async function whisperImportTranscribe(
   samples: Float32Array,
   language: string,
-  probe?: LanguageProbe
+  probe?: LanguageProbe,
+  options?: { vocabulary?: readonly string[] }
 ): Promise<string> {
   // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
   if (isSilentChunk(samples)) return ''
+  // Prefer a verified sherpa-onnx Whisper tier when present, or auto-provision one on lean builds
+  // where the legacy transformers.js runtime closure is absent.
+  const installedSherpa = await bestInstalledWhisperTier().catch(() => null)
+  const sherpaTier =
+    installedSherpa ?? (!(await legacyRuntimeClosureAvailable()) ? await ensureBestWhisperForDevice() : null)
+  if (sherpaTier) {
+    const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+    const rawText = await whisperSherpaTranscribe(samples, sherpaTier.files, { language, vocabulary })
+    return finalizeDecodedText(rawText)
+  }
   await assertLegacyRuntimeClosure('asr')
   await ensureWhisperFloorAssets()
   applyInitLanguage(language)
-  await probeLanguage(samples, probe)
+  const probeText = await probeLanguage(samples, probe)
+  // Still un-pinned after the probe answered: an un-pinned Whisper decode is English by construction, so this
+  // window is answered with the probe's own (language-agnostic) text instead. Only a missing probe decodes.
+  if (probeText !== undefined && !probePinned && userLanguage === 'auto') return finalizeDecodedText(probeText)
   await reprobeForSwitch(samples, probe)
   const opts = nextDecodeOptions()
-  const rawText = await transcribeRemote(samples, opts.language, opts.task)
+  const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+  const rawText = await transcribeRemote(samples, opts.language, opts.task, vocabulary)
   return finalizeDecodedText(rawText)
 }

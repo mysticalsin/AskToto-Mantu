@@ -12,6 +12,7 @@ import {
   type ProviderId
 } from '@shared/providers'
 import { getApiKey, getAllowedProviders } from '../store'
+import { cappedNotice } from '../llm/capped-notice'
 import { localBaseReady } from '../llm/local-routing'
 import { getState as localRuntimeState } from '../llm/local-runtime'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
@@ -45,6 +46,7 @@ function pickConfiguredApiCandidate(
     if (allowed && !allowed.includes(p)) continue
     const def = PROVIDERS[p]
     if (!def) continue
+    if (cappedNotice(p, def.label)) continue
     const key = getApiKey(p)
     const operatorTransport = !key && def.kind !== 'cli' && funded.includes(p) ? transport : null
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport

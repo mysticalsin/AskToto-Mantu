@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isFencedBlock } from './CodeBlock'
+import { isFencedBlock, safeHighlight, visibleText } from './CodeBlock'
 
 // Regression test: a single-line fenced ``` block with no language used to render as an inline pill
 // because the old heuristic (`lang !== '' || text.includes('\n')`) has no way to tell a bare one-line
@@ -24,5 +24,23 @@ describe('isFencedBlock — fenced-vs-inline code signal', () => {
     // Multi-line or language-tagged content with NO data-block (shouldn't normally happen, but the
     // helper must not fall back to guessing from content) is still classified as inline.
     expect(isFencedBlock({ className: 'language-bash', children: 'ls -la\npwd' })).toBe(false)
+  })
+})
+
+// R6: a code answer drew an empty block (a shiki pre with no text) with the code flattened into the prose above it.
+describe('safeHighlight never yields an empty block', () => {
+  const code = 'def f(s):\n    return s[::-1]'
+  it('keeps highlighted html that carries the code', () => {
+    const html = '<pre class="shiki"><code><span class="line"><span style="color:#f97583">def</span><span> f(s):</span></span>\n<span class="line"><span>    return s[::-1]</span></span></code></pre>'
+    expect(safeHighlight(() => html, code)).toBe(html)
+  })
+  it('falls back to plain code for an html shell with no text, a throw, or different text', () => {
+    expect(safeHighlight(() => '<pre class="shiki"><code></code></pre>', code)).toBe('')
+    expect(safeHighlight(() => { throw new Error('no grammar') }, code)).toBe('')
+    expect(safeHighlight(() => '<pre><code><span>other</span></code></pre>', code)).toBe('')
+    expect(safeHighlight(() => '<script>x</script>', code)).toBe('')
+  })
+  it('reads entities back to the code text', () => {
+    expect(visibleText('<span>a &lt; b &amp;&amp; c</span>')).toBe('a < b && c')
   })
 })

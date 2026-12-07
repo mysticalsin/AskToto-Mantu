@@ -24,7 +24,7 @@ export const QUIET_MODE_STEPS = Object.freeze([
 ])
 
 /** src/shared/quiet-mode-settings.ts QUIET_OUTPUT_CHANNELS (quiet-mode.test.ts reads that file to catch drift). */
-export const QUIET_CHANNELS = Object.freeze(['toast', 'sound', 'spokenReply', 'proactiveSuggestion', 'autoAnswerCard'])
+export const QUIET_CHANNELS = Object.freeze(['toast', 'sound', 'proactiveSuggestion', 'autoAnswerCard'])
 const ACTIONS = Object.freeze(['allow', 'defer', 'drop'])
 
 /** The question typed in the direct-request step. A report that contains it is withheld (run-acceptance checks). */

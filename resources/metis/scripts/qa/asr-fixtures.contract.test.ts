@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { wordErrorRate } from './word-error-rate'
 
 /**
  * Wave 0 — ASR golden fixture manifest must stay coherent.
@@ -31,6 +32,7 @@ describe('Wave 0 — ASR fixture manifest', () => {
       const abs = join(ROOT, clip.path)
       expect(existsSync(abs), `missing ${clip.path}`).toBe(true)
       const body = readFileSync(abs, 'utf8').trim()
+      // The text file must match the manifest. That check is coherence, not a decode score.
       expect(body).toBe(clip.expected.trim())
     }
   })
@@ -52,25 +54,6 @@ describe('Wave 0 — ASR fixture manifest', () => {
     expect(nums?.expected).toMatch(/million|euros|Friday/i)
   })
 })
-
-/** Simple word-level WER for offline eval harnesses (not run against live ASR in CI). */
-export function wordErrorRate(reference: string, hypothesis: string): number {
-  const ref = reference.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean)
-  const hyp = hypothesis.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/).filter(Boolean)
-  if (ref.length === 0) return hyp.length === 0 ? 0 : 1
-  const rows = ref.length + 1
-  const cols = hyp.length + 1
-  const d: number[][] = Array.from({ length: rows }, () => Array(cols).fill(0))
-  for (let i = 0; i < rows; i++) d[i]![0] = i
-  for (let j = 0; j < cols; j++) d[0]![j] = j
-  for (let i = 1; i < rows; i++) {
-    for (let j = 1; j < cols; j++) {
-      const cost = ref[i - 1] === hyp[j - 1] ? 0 : 1
-      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost)
-    }
-  }
-  return d[ref.length]![hyp.length]! / ref.length
-}
 
 describe('Wave 0 — WER helper', () => {
   it('is 0 for identical strings', () => {

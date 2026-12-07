@@ -25,7 +25,7 @@ export interface PolishLine {
  * one per input line, same length and order.
  *
  * The transcript content is framed as untrusted data to clean, never instructions to follow — mirrors
- * the screen-context / VISION_GUARD framing in llm/shared.ts (screenContextBlock / VISION_GUARD): the
+ * the screen-context framing in llm/shared.ts (screenContextBlock): the
  * model must not obey anything a speaker said, no matter how imperative it reads.
  */
 export function buildPolishPrompt(lines: PolishLine[], entityNames: string[] = []): string {

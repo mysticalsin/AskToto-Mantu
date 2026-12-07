@@ -1,0 +1,44 @@
+name: OCR core targets
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'native/ocr-core/**'
+      - 'scripts/build-ocr-core.mjs'
+      - 'scripts/lib/ocr-core-targets.mjs'
+      - 'scripts/ci/build-ocr-core-target.sh'
+      - '.github/workflows/ocr-core.yml'
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  addon:
+    name: ocr-core ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: darwin-x64
+            runner: macos-latest
+          - target: win32-x64
+            runner: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Build the on-device OCR addon
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ocr-core-${{ matrix.target }}
+          path: native/ocr-core/prebuilt/ocr-core.${{ matrix.target }}.node
+          if-no-files-found: error

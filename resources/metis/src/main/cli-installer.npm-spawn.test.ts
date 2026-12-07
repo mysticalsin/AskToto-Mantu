@@ -57,7 +57,7 @@ describe('MQA-287 — managed Dust npm spawn never uses PATH npm or the shebang 
     const spec = npmInstallProductionSpawn()
     expect(spec.command).toBe(join(bin, 'node'))
     expect(spec.args[0]).toBe(join(cli, 'npm-cli.js'))
-    expect(spec.args.slice(1)).toEqual(['install', '--omit=dev', '--no-fund', '--no-audit'])
+    expect(spec.args.slice(1)).toEqual(['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'])
     expect(spec.command).not.toMatch(/npm$/)
   })
 

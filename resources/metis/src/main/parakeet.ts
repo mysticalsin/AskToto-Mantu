@@ -3,12 +3,20 @@
  * parakeet-asr-host.ts so model construction and decode cannot stall Electron's
  * main loop or collide with another native ONNX runtime on Windows.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { utilityProcess, type UtilityProcess } from 'electron'
+import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
 import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
+import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
+import {
+  currentAsrLanguagePin,
+  peekAsrVocabulary,
+  readAsrVocabularyForDecode
+} from './asr-vocabulary-snapshot'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
+import type { WhisperSherpaModelFiles } from './parakeet-decode-config'
 import {
   ASR_ASSETS_MISSING,
   PARAKEET_MODEL_NAME,
@@ -17,15 +25,19 @@ import {
   parakeetModelMetadataReady,
   resolveParakeetDir
 } from './asr-bundled-ensure'
+export { carefulFrenchRequest, importParakeetLanguage, majorityTranscriptLanguage } from './french-decode-hint'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
 // The child serializes decode, so bound audio admitted across both its message queue and the parent.
 // Two worst-case windows leave one queued behind one active without allowing an unbounded PCM backlog.
 const MAX_QUEUED_PCM_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
+/** Live windows cannot spend this. One dictation of a full 30s window still fits while they are full. */
+const DICTATION_RESERVE_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT
 const MAX_PENDING_REQUESTS = 16
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
 const DEFAULT_EXIT_TIMEOUT_MS = 5_000
+export const PARAKEET_IDLE_UNLOAD_MS = 90_000
 
 interface ModelFiles {
   encoder: string
@@ -34,10 +46,28 @@ interface ModelFiles {
   tokens: string
 }
 
+export interface WhisperSherpaFiles {
+  encoder: string
+  decoder: string
+  tokens: string
+}
+
+type AnyHostFiles = ModelFiles | WhisperSherpaModelFiles
+
+function isWhisperHostFiles(files: AnyHostFiles): files is WhisperSherpaModelFiles {
+  return 'kind' in files && files.kind === 'whisper'
+}
+
+function hostModelKey(files: AnyHostFiles): string {
+  if (isWhisperHostFiles(files)) return `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
+  return 'parakeet'
+}
+
 interface HostResponse {
   type?: string
   id?: string
   text?: string
+  embedding?: ArrayBuffer
   message?: string
 }
 
@@ -51,11 +81,13 @@ interface HostGeneration {
   number: number
   child: UtilityProcess
   state: 'active' | 'releasing' | 'blocked'
+  modelKey: string | null
   pending: Map<string, PendingRequest>
   termination: Promise<void> | null
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
   exitTimer: NodeJS.Timeout | null
+  idleTimer: NodeJS.Timeout | null
 }
 
 /** A bounded-capacity rejection. Callers may retry the same immutable audio window later. */
@@ -75,7 +107,9 @@ let nextGeneration = 1
 let nextRequest = 1
 let admittedPcmBytes = 0
 let admittedRequests = 0
+let dictationReserveBytes = 0
 let operationRevision = 0
+const priorityScope = new AsyncLocalStorage<'dictation' | 'live'>()
 
 function modelDir(): Promise<string> {
   return resolveParakeetDir()
@@ -94,19 +128,60 @@ function assertCurrentOperation(revision: number): void {
   if (revision !== operationRevision) throw new Error('Parakeet processing was cancelled.')
 }
 
-async function admitted<T>(bytes: number, run: (revision: number) => Promise<T>): Promise<T> {
-  if (admittedRequests >= MAX_PENDING_REQUESTS || admittedPcmBytes + bytes > MAX_QUEUED_PCM_BYTES) {
-    throw new ParakeetBusyError()
-  }
+async function admitted<T>(
+  bytes: number,
+  run: (revision: number) => Promise<T>,
+  priority: 'dictation' | 'live' = 'live'
+): Promise<T> {
+  if (admittedRequests >= MAX_PENDING_REQUESTS) throw new ParakeetBusyError()
+  const sharedFits = admittedPcmBytes + bytes <= MAX_QUEUED_PCM_BYTES
+  const useReserve = !sharedFits && priority === 'dictation'
+  if (useReserve && dictationReserveBytes + bytes > DICTATION_RESERVE_BYTES) throw new ParakeetBusyError()
+  if (!sharedFits && !useReserve) throw new ParakeetBusyError()
   const revision = operationRevision
+  if (current) clearIdleTimer(current)
   admittedRequests++
-  admittedPcmBytes += bytes
+  if (useReserve) dictationReserveBytes += bytes
+  else admittedPcmBytes += bytes
   try {
-    return await run(revision)
+    return await priorityScope.run(priority, () => run(revision))
   } finally {
-    admittedPcmBytes -= bytes
+    if (useReserve) dictationReserveBytes -= bytes
+    else admittedPcmBytes -= bytes
     admittedRequests--
+    if (admittedRequests === 0 && current?.state === 'active' && current.pending.size === 0) {
+      armIdleTimer(current)
+    }
   }
+}
+
+function clearIdleTimer(generation: HostGeneration): void {
+  if (!generation.idleTimer) return
+  clearTimeout(generation.idleTimer)
+  generation.idleTimer = null
+}
+
+function armIdleTimer(generation: HostGeneration): void {
+  clearIdleTimer(generation)
+  if (generation.state !== 'active' || generation.pending.size > 0 || admittedRequests > 0 || current !== generation) {
+    return
+  }
+  const timer = setTimeout(() => {
+    generation.idleTimer = null
+    if (
+      generation.state !== 'active' ||
+      generation.pending.size > 0 ||
+      admittedRequests > 0 ||
+      current !== generation
+    ) {
+      return
+    }
+    void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
+      mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
+    })
+  }, PARAKEET_IDLE_UNLOAD_MS)
+  timer.unref?.()
+  generation.idleTimer = timer
 }
 
 function asError(error: unknown): Error {
@@ -122,6 +197,7 @@ function failPending(generation: HostGeneration, error: Error): void {
 }
 
 function finishTermination(generation: HostGeneration): void {
+  clearIdleTimer(generation)
   if (generation.exitTimer) clearTimeout(generation.exitTimer)
   generation.exitTimer = null
   if (current === generation) current = null
@@ -133,6 +209,7 @@ function finishTermination(generation: HostGeneration): void {
 }
 
 function handleExit(generation: HostGeneration, code: number | null): void {
+  clearIdleTimer(generation)
   if (generation.state === 'active') {
     failPending(generation, new Error(`The Parakeet helper exited unexpectedly (code ${code ?? 'unknown'}).`))
     if (current === generation) current = null
@@ -151,11 +228,13 @@ function spawnGeneration(): HostGeneration {
     number,
     child,
     state: 'active',
+    modelKey: null,
     pending: new Map(),
     termination: null,
     resolveTermination: null,
     rejectTermination: null,
-    exitTimer: null
+    exitTimer: null,
+    idleTimer: null
   }
   child.stderr?.on('data', (chunk: Buffer) => mainLog.warn('[parakeet-host]', chunk.toString('utf8').trim()))
   child.stdout?.on('data', () => {})
@@ -168,6 +247,7 @@ function spawnGeneration(): HostGeneration {
     clearTimeout(pending.timer)
     if (response.type === 'result') pending.resolve(response)
     else pending.reject(new Error(response.message || 'Parakeet processing failed.'))
+    if (generation.pending.size === 0 && admittedRequests === 0) armIdleTimer(generation)
   })
   child.on('exit', (code) => handleExit(generation, code))
   current = generation
@@ -204,6 +284,7 @@ async function activeGeneration(
 }
 
 function terminateGeneration(generation: HostGeneration, pendingError: Error): Promise<void> {
+  clearIdleTimer(generation)
   if (generation.termination) return generation.termination
   generation.state = 'releasing'
   failPending(generation, pendingError)
@@ -235,19 +316,39 @@ function terminateGeneration(generation: HostGeneration, pendingError: Error): P
 async function requestHost(
   request:
     | { type: 'probe' }
-    | { type: 'warmup'; files: ModelFiles }
-    | { type: 'transcribe'; files: ModelFiles; pcm: ArrayBuffer },
+    | { type: 'speaker-warmup'; model: string }
+    | { type: 'speaker-embed'; model: string; pcm: ArrayBuffer }
+    | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string }
+    | {
+        type: 'transcribe'
+        files: AnyHostFiles
+        pcm: ArrayBuffer
+        vocabulary?: string[]
+        language?: string
+      },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
   let requestForHost = request
+  const isAux =
+    request.type === 'probe' || request.type === 'speaker-warmup' || request.type === 'speaker-embed'
+  const isWhisper = !isAux && isWhisperHostFiles(request.files)
+  const desiredKey = isAux ? null : hostModelKey(request.files)
+  // Switching between Parakeet and Sherpa Whisper (or across Whisper tiers) recycles the helper so
+  // only one large native recognizer is ever resident in memory.
+  if (desiredKey && current?.state === 'active' && current.modelKey !== null && current.modelKey !== desiredKey) {
+    await terminateGeneration(current, new Error('Switching ASR model in helper.'))
+    assertCurrentOperation(revision)
+  }
   const prepareBeforeSpawn =
-    request.type === 'probe'
+    isAux || isWhisper
       ? undefined
       : async (): Promise<void> => {
           const dir = await modelDir()
           assertCurrentOperation(revision)
-          requestForHost = { ...request, files: modelFiles(dir) }
+          if (request.type === 'warmup' || request.type === 'transcribe') {
+            requestForHost = { ...request, files: modelFiles(dir) }
+          }
         }
   let generation = await activeGeneration(prepareBeforeSpawn, revision)
   assertCurrentOperation(revision)
@@ -257,7 +358,9 @@ async function requestHost(
     generation = await activeGeneration(prepareBeforeSpawn, revision)
     assertCurrentOperation(revision)
   }
+  if (desiredKey && generation.modelKey === null) generation.modelKey = desiredKey
   if (generation.pending.size >= MAX_PENDING_REQUESTS) throw new ParakeetBusyError()
+  clearIdleTimer(generation)
   const id = `g${generation.number}:r${nextRequest++}`
   return new Promise<HostResponse>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -270,7 +373,12 @@ async function requestHost(
     }, DEFAULT_REQUEST_TIMEOUT_MS)
     generation.pending.set(id, { resolve, reject, timer })
     try {
-      generation.child.postMessage({ ...requestForHost, id })
+      const priority = priorityScope.getStore()
+      generation.child.postMessage({
+        ...requestForHost,
+        id,
+        ...(priority === 'dictation' ? { priority: 'dictation' } : {})
+      })
     } catch (error) {
       generation.pending.delete(id)
       clearTimeout(timer)
@@ -293,6 +401,16 @@ export async function parakeetModelReady(): Promise<boolean> {
   return parakeetModelMetadataReady()
 }
 
+let lastHostFault: string | null = null
+
+/**
+ * The last sherpa helper fault recorded by an explicit probe. Reading it never forks a helper.
+ * Idle status uses this so opening Audio cannot load the unpacked sherpa runtime.
+ */
+export function peekParakeetHostFault(): string | null {
+  return lastHostFault
+}
+
 /** Probe native addon availability in the helper without constructing model weights. */
 export async function parakeetAddonError(): Promise<string | null> {
   try {
@@ -301,9 +419,11 @@ export async function parakeetAddonError(): Promise<string | null> {
       assertCurrentOperation(revision)
       await requestHost({ type: 'probe' }, revision)
     })
+    lastHostFault = null
     return null
   } catch (error) {
-    return asError(error).message
+    lastHostFault = asError(error).message
+    return lastHostFault
   }
 }
 
@@ -331,15 +451,39 @@ export async function ensureParakeetModel(onProgress?: (pct: number) => void): P
     try {
       const encoderInfo = await stat(files.encoder)
       assertCurrentOperation(revision)
-      if (encoderInfo.size > 1_024) await requestHost({ type: 'warmup', files }, revision)
+      if (encoderInfo.size > 1_024) {
+        // Same terms the next window decodes, so the helper loads the biased recognizer once.
+        const vocabulary = await readAsrVocabularyForDecode()
+        assertCurrentOperation(revision)
+        await requestHost(
+          { type: 'warmup', files, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+          revision
+        )
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
   })
 }
 
+function windowFrenchHint(pinned: string | undefined): 'fr' | null {
+  if (typeof pinned === 'string' && pinned.trim()) {
+    return resolveFrenchLanguageHint({ session: pinned, detected: pinned })
+  }
+  let osLocale: string | null = null
+  try {
+    osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
+  } catch {
+    osLocale = null
+  }
+  return resolveFrenchLanguageHint({ session: currentAsrLanguagePin(), osLocale })
+}
+
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
-export async function parakeetTranscribe(samples: Float32Array): Promise<string> {
+export async function parakeetTranscribe(
+  samples: Float32Array,
+  options?: { vocabulary?: readonly string[]; priority?: 'dictation' | 'live'; language?: string }
+): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
   if (!(samples instanceof Float32Array)) throw new Error('Parakeet PCM must be Float32 samples.')
@@ -353,6 +497,7 @@ export async function parakeetTranscribe(samples: Float32Array): Promise<string>
   // The caller still owns this view and may detach or resize its buffer while decode is pending.
   // Capture the admitted amount once; accounting must never reread mutable caller-owned metadata.
   const admittedBytes = samples.byteLength
+  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
   return admitted(admittedBytes, async (revision) => {
     // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
     // parked in an await queue that would retain their original audio indefinitely.
@@ -362,9 +507,58 @@ export async function parakeetTranscribe(samples: Float32Array): Promise<string>
     const dir = await modelDir()
     assertCurrentOperation(revision)
     const files = modelFiles(dir)
-    const response = await requestHost({ type: 'transcribe', files, pcm }, revision)
+    const peeked = peekAsrVocabulary(options?.vocabulary)
+    const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+    assertCurrentOperation(revision)
+    const language = windowFrenchHint(options?.language)
+    const response = await requestHost(
+      {
+        type: 'transcribe',
+        files,
+        pcm,
+        ...(vocabulary.length > 0 ? { vocabulary } : {}),
+        ...(language ? { language } : {})
+      },
+      revision
+    )
     return String(response.text ?? '').trim()
-  })
+  }, priority)
+}
+
+/** Transcribe one mono 16kHz Float32 PCM window using a verified sherpa-onnx Whisper model in the isolated helper. */
+export async function whisperSherpaTranscribe(
+  samples: Float32Array,
+  files: WhisperSherpaFiles,
+  options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
+): Promise<string> {
+  if (!(samples instanceof Float32Array)) throw new Error('Whisper PCM must be Float32 samples.')
+  if (samples.length > MAX_SAMPLES) throw new Error('Whisper PCM is too large.')
+  for (const sample of samples) {
+    if (!Number.isFinite(sample)) throw new Error('Whisper PCM samples must be finite.')
+  }
+  if (samples.length > 0 && isSilentChunk(samples, SILENCE_RMS_THRESHOLD, SAMPLE_RATE)) return ''
+  const admittedBytes = samples.byteLength
+  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
+  return admitted(admittedBytes, async (revision) => {
+    const pcm = new Float32Array(samples).buffer
+    await assertPackagedParakeetRuntime()
+    assertCurrentOperation(revision)
+    const peeked = peekAsrVocabulary(options?.vocabulary)
+    const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+    assertCurrentOperation(revision)
+    const language = typeof options?.language === 'string' && options.language.trim() ? options.language : undefined
+    const response = await requestHost(
+      {
+        type: 'transcribe',
+        files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+        pcm,
+        ...(vocabulary.length > 0 ? { vocabulary } : {}),
+        ...(language ? { language } : {})
+      },
+      revision
+    )
+    return String(response.text ?? '').trim()
+  }, priority)
 }
 
 /** Kill the exact helper generation and resolve only after Electron reports its exit. */
@@ -381,10 +575,27 @@ export async function parakeetRelease(): Promise<void> {
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1
+  if (current) clearIdleTimer(current)
   try {
     current?.child.kill()
   } catch (error) {
     mainLog.warn('[parakeet] quit-time kill failed:', asError(error).message)
+  }
+}
+
+/** Delegate for lean packages to run CAM++ speaker embeddings inside the isolated sherpa-onnx ASR host. */
+export const parakeetSpeakerEmbeddingDelegate = {
+  warmup: async (model: string): Promise<void> => {
+    await assertPackagedParakeetRuntime()
+    await requestHost({ type: 'speaker-warmup', model })
+  },
+  embed: async (model: string, pcm: ArrayBuffer): Promise<ArrayBuffer> => {
+    await assertPackagedParakeetRuntime()
+    const response = await requestHost({ type: 'speaker-embed', model, pcm })
+    if (!(response.embedding instanceof ArrayBuffer)) {
+      throw new Error('Speaker helper returned no embedding.')
+    }
+    return response.embedding
   }
 }
 

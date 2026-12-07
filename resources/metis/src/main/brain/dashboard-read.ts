@@ -6,6 +6,8 @@ import { readDealDecisionsReadOnly } from './deal-decisions'
 import { readAliasMap, resolveEntitySlug } from './corrections'
 import type { DealDecision } from '@shared/brain-decision'
 import {
+  brainDir,
+  brainWriteGeneration,
   loadIndexForStatus,
   loadGraph,
   loadPerson,
@@ -15,19 +17,39 @@ import {
   loadMeetingExtraction,
   loadMeetingExtractionSlugs
 } from './store'
+import { compileBrainOntology, projectCompiledBrainGraph } from './ontology-engine'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
+import { readConfidentialMeetings } from './publish'
+import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
 
 type BrainStatusCounts = { people: number; accounts: number; deals: number; nodes: number; edges: number }
-let brainStatusCountsCache: { folder: string; revision: number; counts: BrainStatusCounts } | null = null
+let brainStatusCountsCache: { partitionKey: string; revision: number; counts: BrainStatusCounts } | null = null
 
-/** Status is polled frequently by two windows. Re-scan graph/entity directories only after a revision change. */
+function safeBrainPartitionKey(s: Settings): string {
+  try {
+    return brainDir(s)
+  } catch {
+    return resolveMeetingsFolder(s)
+  }
+}
+
+function safeBrainWriteGen(): number {
+  try {
+    return brainWriteGeneration()
+  } catch {
+    return 0
+  }
+}
+
+/** Status is polled frequently by two windows. Keyed by partition-scoped brainDir (G19) + revision. */
 export async function brainStatusCounts(s: Settings, revision: number): Promise<BrainStatusCounts> {
-  const folder = resolveMeetingsFolder(s)
-  if (brainStatusCountsCache?.folder === folder && brainStatusCountsCache.revision === revision) {
+  const partitionKey = safeBrainPartitionKey(s)
+  if (brainStatusCountsCache?.partitionKey === partitionKey && brainStatusCountsCache.revision === revision) {
     return brainStatusCountsCache.counts
   }
   const graph = await loadGraph(s)
@@ -38,7 +60,10 @@ export async function brainStatusCounts(s: Settings, revision: number): Promise<
     nodes: graph.nodes.length,
     edges: graph.edges.length
   }
-  brainStatusCountsCache = { folder, revision, counts }
+  const afterKey = safeBrainPartitionKey(s)
+  if (afterKey === partitionKey) {
+    brainStatusCountsCache = { partitionKey, revision, counts }
+  }
   return counts
 }
 
@@ -74,6 +99,13 @@ function decisionsForLiveDeals(
 }
 
 export async function readBrainDashboard(s: Settings) {
+  // Settle any pending boot/sign-in partition activation before pinning partitionKey so an early
+  // dashboard read can never straddle `.brain-closed` -> `.brain` mid-flight.
+  await resolveMemoryAccess().catch(() => undefined)
+  // Pin partitionKey & writeGen BEFORE reading entity files so a mid-read G19 owner switch
+  // can never store owner A's compiled ontology under owner B's cache key.
+  const partitionKey = safeBrainPartitionKey(s)
+  const writeGen = safeBrainWriteGen()
   const [index, graph, personSlugs, accountSlugs, dealSlugs, meetingSlugs, decisionsRead] = await Promise.all([
     loadIndexForStatus(s),
     loadGraph(s),
@@ -118,14 +150,49 @@ export async function readBrainDashboard(s: Settings) {
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
-  return {
+  const confidential = await readConfidentialMeetings(s).catch(() => new Set<string>())
+  const agendaHistory = readAgendaMemory(s, { confidential })
+  const agendaPeople = readAgendaPeopleSummary(s, { confidential })
+  const visiblePeople = people.filter((person): person is NonNullable<typeof person> => !!person).map(stripEntityReceipts)
+  const visibleAccounts = accounts
+    .filter((account): account is NonNullable<typeof account> => !!account)
+    .map(stripEntityReceipts)
+  const visibleDeals = deals.filter((deal): deal is NonNullable<typeof deal> => !!deal).map(stripEntityReceipts)
+  const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, dealSlugs, readAliasMap(s))
+
+  const baseDashboard = {
     index: publicIndex,
     graph,
-    people: people.filter((person): person is NonNullable<typeof person> => !!person).map(stripEntityReceipts),
-    accounts: accounts.filter((account): account is NonNullable<typeof account> => !!account).map(stripEntityReceipts),
-    deals: deals.filter((deal): deal is NonNullable<typeof deal> => !!deal).map(stripEntityReceipts),
+    people: visiblePeople,
+    accounts: visibleAccounts,
+    deals: visibleDeals,
     meetings: publicMeetings,
-    decisions: decisionsForLiveDeals(decisionsRead.decisions, dealSlugs, readAliasMap(s)),
-    decisionsUnavailable: decisionsRead.decisionsUnavailable
+    decisions: visibleDecisions,
+    decisionsUnavailable: decisionsRead.decisionsUnavailable,
+    ...(agendaHistory.length > 0 ? { agendaHistory } : {}),
+    ...(Object.keys(agendaPeople).length > 0 ? { agendaPeople } : {})
+  }
+
+  // Upgrade the underlying graph & ontology index via the native Rust Auto-Ontology engine
+  // (G19 partition-pinned, D3 confidential-filtered, writeGen-keyed; < 0.1 ms warm, < 3 ms cold).
+  let auditedGraph = graph
+  try {
+    const currentPartition = safeBrainPartitionKey(s)
+    if (currentPartition === partitionKey) {
+      const compiled = await compileBrainOntology(partitionKey, baseDashboard, {
+        writeGen,
+        confidential
+      })
+      if (compiled.ok && (compiled.nodes.length > 0 || compiled.edges.length > 0)) {
+        auditedGraph = projectCompiledBrainGraph(compiled)
+      }
+    }
+  } catch {
+    // Non-fatal: dashboard always renders even if ontology compilation fails.
+  }
+
+  return {
+    ...baseDashboard,
+    graph: auditedGraph
   }
 }

@@ -66,6 +66,7 @@ describe('team-transcript ingest', () => {
         dust: 'DUST_API_KEY',
         'claude-cli': '',
         'codex-cli': '',
+        'gemini-cli': '',
         gemini: 'GEMINI_API_KEY',
         cloudflare: 'CLOUDFLARE_API_KEY',
         local: '',

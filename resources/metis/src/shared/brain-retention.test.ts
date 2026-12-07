@@ -324,12 +324,19 @@ describe('CallType classification (D9)', () => {
   it('maps the existing app modes; generic modes are left undecided', () => {
     expect(classifyCallDeterministic({ mode: 'interview' })).toMatchObject({ category: 'recruiting', source: 'mode' })
     expect(classifyCallDeterministic({ mode: 'recruiting' })?.category).toBe('recruiting')
-    expect(classifyCallDeterministic({ mode: 'negotiation' })).toMatchObject({
+    expect(classifyCallDeterministic({ mode: 'negotiation' })).toEqual({
       category: 'sales',
-      subtype: 'negotiation'
+      source: 'mode',
+      confidence: 0.9
     })
-    expect(classifyCallDeterministic({ mode: 'cold-call' })?.category).toBe('sales')
-    expect(classifyCallDeterministic({ mode: 'support' })).toMatchObject({ category: 'delivery', subtype: 'support' })
+    expect(classifyCallDeterministic({ mode: 'cold-call' })).toEqual({
+      category: 'sales',
+      subtype: 'discovery',
+      source: 'mode',
+      confidence: 0.9
+    })
+    expect(classifyCallDeterministic({ mode: 'support' })).toBeNull()
+    expect(classifyCallDeterministic({ mode: 'presentation' })).toBeNull()
     expect(classifyCallDeterministic({ mode: 'meeting' })).toBeNull()
     expect(classifyCallDeterministic({ mode: 'general' })).toBeNull()
   })
@@ -352,11 +359,24 @@ describe('CallType classification (D9)', () => {
     ).toMatchObject({ category: 'internal', source: 'calendar' })
     expect(
       classifyCallDeterministic({
-        title: 'Sprint kickoff - Acme',
-        attendees: 'a@mantu.com, c@acme.example',
+        mode: 'general',
+        title: 'Sync',
+        attendees: 'a@mantu.com',
         ownDomains: own
       })
-    ).toMatchObject({ category: 'delivery', source: 'calendar' })
+    ).toMatchObject({ category: 'internal', source: 'calendar' })
+    expect(
+      classifyCallDeterministic({ mode: 'sales', attendees: 'a@mantu.com', ownDomains: own })
+    ).toEqual({ category: 'sales', source: 'mode', confidence: 0.9 })
+    const kickoff = classifyCallDeterministic({
+      title: 'Sprint kickoff - Acme',
+      attendees: 'a@mantu.com, c@acme.example',
+      ownDomains: own
+    })
+    expect(kickoff).toMatchObject({ category: 'delivery', source: 'calendar' })
+    expect(resolveCallType(kickoff, { category: 'sales', source: 'model', confidence: 0.99 }).category).toBe(
+      'delivery'
+    )
     expect(classifyCallDeterministic({ title: 'Entretien candidat', attendees: 'c@gmail.com' })).toMatchObject({
       category: 'recruiting'
     })

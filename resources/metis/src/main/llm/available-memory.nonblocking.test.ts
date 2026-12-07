@@ -14,9 +14,15 @@ const VM_STAT_32GB = [
 
 const child = vi.hoisted(() => ({
   execFile: vi.fn(),
-  execFileSync: vi.fn(() => { throw new Error('execFileSync on the main thread') }),
-  spawnSync: vi.fn(() => { throw new Error('spawnSync on the main thread') }),
-  execSync: vi.fn(() => { throw new Error('execSync on the main thread') })
+  execFileSync: vi.fn(() => {
+    throw new Error('execFileSync on the main thread')
+  }),
+  spawnSync: vi.fn(() => {
+    throw new Error('spawnSync on the main thread')
+  }),
+  execSync: vi.fn(() => {
+    throw new Error('execSync on the main thread')
+  })
 }))
 
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -29,14 +35,16 @@ vi.mock('node:os', async (importOriginal) => ({
 }))
 
 import { availableMemoryGB, refreshVmStatReading } from './available-memory'
-import { startAvailableMemorySampler } from '../infra/scheduler/memory-sampler'
+import { MEMORY_SAMPLER_IDLE_MS, startAvailableMemorySampler } from '../infra/scheduler/memory-sampler'
 
 afterEach(() => vi.useRealTimers())
 
 describe('availableMemoryGB() never blocks the main thread on vm_stat (M2-0430, M2-0422 class)', () => {
   it('answers synchronously from a background reading and never calls a sync spawn', async () => {
     const stalled: Array<(error: Error | null, stdout: string) => void> = []
-    child.execFile.mockImplementation((_file, _args, _opts, callback) => { stalled.push(callback) })
+    child.execFile.mockImplementation((_file, _args, _opts, callback) => {
+      stalled.push(callback)
+    })
 
     // No reading yet: the answer is freemem() (errs small) and vm_stat has only been started, not awaited.
     expect(availableMemoryGB('darwin')).toBeCloseTo(0.45)
@@ -58,13 +66,16 @@ describe('availableMemoryGB() never blocks the main thread on vm_stat (M2-0430, 
     expect(child.execSync).not.toHaveBeenCalled()
   })
 
-  it('the boot sampler refreshes every 10 s on darwin, and a failed run falls back to freemem()', async () => {
+  it('the boot sampler backs off to idle cadence (>= 60 s) on darwin, and a failed run falls back to freemem()', async () => {
     vi.useFakeTimers()
     child.execFile.mockReset()
     child.execFile.mockImplementation((_file, _args, _opts, callback) => callback(new Error('timeout'), ''))
+    expect(MEMORY_SAMPLER_IDLE_MS).toBeGreaterThanOrEqual(60_000)
     const stop = startAvailableMemorySampler('darwin')
     expect(child.execFile).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(10_000)
+    expect(child.execFile).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(MEMORY_SAMPLER_IDLE_MS - 10_000)
     expect(child.execFile).toHaveBeenCalledTimes(2)
     stop()
     // The earlier 32 GB reading was dropped by the failed run rather than trusted while stale.

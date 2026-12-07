@@ -130,7 +130,7 @@ export function describeImportProgress(job: ImportProgressSnapshot): ImportProgr
       if (percent === null || percent === 0) {
         return {
           active: true,
-          detail: 'Loading the transcription engine. This can take a moment.',
+          detail: 'Preparing on-device engine',
           label: 'Preparing on-device engine…',
           percent: null,
           valueText: 'Preparing on-device engine',

@@ -15,8 +15,7 @@
  *      (electron-builder `extraResources`, the same packaging mechanism `embedded-cloudflare-key.ts`'s
  *      blob rides). Content: `{ "algorithm": "ed25519", "publicKey": "<base64url>" }` — exactly the
  *      shape `GET /license/pubkey` returns, so an operator can literally copy that response's body
- *      into this file (or run `license-server`'s `npm run generate-lease-keypair` and paste its printed
- *      public key). Absent in a plain dev checkout and in any build that hasn't wired real licensing up
+ *      into this file. Absent in a plain dev checkout and in any build that hasn't wired real licensing up
  *      yet — see `embeddedLicenseLeasePubkeyAvailable()` below.
  *
  *   2. `DEV_LEASE_PUBLIC_KEY` below — a placeholder key pair generated once for this repository, purely
@@ -40,7 +39,7 @@ import { mainLog } from './logger'
 export const LICENSE_LEASE_ALGORITHM = 'ed25519'
 
 // Dev/test-only placeholder Ed25519 public key (raw 32 bytes, base64url — the JWK `x` value, same
-// encoding `GET /license/pubkey` and `publicKeyToRaw()` in license-server/lib/lease.mjs use). Generated
+// encoding `GET /license/pubkey` uses). Generated
 // once via `node -e "console.log(require('node:crypto').generateKeyPairSync('ed25519').publicKey.export({format:'jwk'}).x)"`.
 // See the file header above for why this is safe to ship unencrypted and NOT safe to treat as a real
 // production trust anchor.

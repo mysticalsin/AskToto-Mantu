@@ -11,8 +11,9 @@ import { sleep, waitFor } from '../lib/app-driver.mjs'
 import { isDraftMeetingFile, isSavedMeetingFile, listMeetingFiles } from './lib.mjs'
 
 const START_LABEL = 'Start listening'
-const LIVE_LABEL = /Stop and end meeting|End meeting/
-const STOP_LABEL = 'Stop and end meeting'
+const END_MEETING_LABEL = 'End meeting & get summary'
+const LIVE_LABEL = END_MEETING_LABEL
+const STOP_LABEL = END_MEETING_LABEL
 
 /** aria-labels of the buttons currently in the overlay: labels only, never page text. */
 export const buttonLabels = (page) =>
@@ -95,7 +96,7 @@ export async function observeTranscriptDraft(session, { speech, waitSeconds = 15
   }
 }
 
-/** Click Stop and wait for the saved meeting file (the transcript is saved when the drain completes, before any recap). */
+/** End the meeting and wait for the saved file (the transcript is saved when the drain completes, before any recap). */
 export async function stopAndSave(session, { waitSeconds = 180 } = {}) {
   const page = await session.connect()
   const folder = session.layout.meetingsFolder

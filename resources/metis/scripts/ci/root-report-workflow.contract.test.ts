@@ -97,9 +97,10 @@ describe('cross-platform quality matrix and post-root Linux architecture gates',
 })
 
 describe('root Vitest report handoff workflow', () => {
-  it('keeps npm test as the sole mode-lock, root, proxy, Operator and meeting-bot pipeline', () => {
+  it('chains teams-presence after meeting-bot in npm test', () => {
     expect(project.scripts.test).toBe(
-      'node scripts/lock-mode-skills.mjs --check && vitest run && npm run test:proxy && npm run test:operator && npm run test:meeting-bot'
+      'node scripts/lock-mode-skills.mjs --check && vitest run && npm run test:proxy && npm run test:operator' +
+        ' && npm run test:meeting-bot && npm run test:teams-presence && npm run test:teams-app'
     )
   })
 
@@ -191,8 +192,7 @@ describe('original strict skip audit after pipeline failure', () => {
     allowed
   }) => {
     const gate = expectFailureAuditConnection(workflow)
-    // The asserted expression uses only the shared boolean/equality subset of Actions expressions.
-    // Evaluate that actual workflow gate; this does not simulate or qualify an Actions runner.
+    // The asserted expression uses only the shared Actions boolean/equality subset. Do not simulate a runner.
     const audit = namedStep(qualityJob(), 'Audit declared skips from root report')
     const actual = audit.match(/^ {8}if: \$\{\{ (.+) \}\}$/m)![1]
     expect(actual).toBe(gate)

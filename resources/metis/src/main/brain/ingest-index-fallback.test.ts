@@ -100,7 +100,8 @@ describe('brain ingest — local last-resort index fallback', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: false, vision: true }, // summary OFF: exercise the cloud-waterfall branch, not the exclusive-local one
+        // summary OFF: exercise the cloud-waterfall branch, not the exclusive-local one
+        useFor: { suggest: true, summary: false },
         fallback: true
       }
     })

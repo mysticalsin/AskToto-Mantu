@@ -93,6 +93,12 @@ describe('MQA-293 desktop licence handshake with the Operator Worker', () => {
       {},
       { store, now, providerFetch: providerFetch as typeof fetch }
     )
+    if (kind === 'screenshot') {
+      expect(response.status).toBe(400)
+      expect(providerFetch).not.toHaveBeenCalled()
+      expect(await response.text()).not.toContain(screenshot)
+      return
+    }
     expect(response.status).toBe(200)
     const frames = (await response.text())
       .split('\n')
@@ -108,12 +114,8 @@ describe('MQA-293 desktop licence handshake with the Operator Worker', () => {
     expect(upstreamHeaders.get('authorization')).toBe('Bearer synthetic-upstream-key')
     expect(upstreamHeaders.has(OPERATOR_LICENSE_HEADER)).toBe(false)
     const upstreamBody = JSON.parse(String(providerFetch.mock.calls[0]?.[1]?.body))
-    if (kind === 'screenshot') {
-      expect(upstreamBody.messages.at(-1).content).toContainEqual({
-        type: 'image_url',
-        image_url: { url: `data:image/png;base64,${screenshot}` }
-      })
-    } else expect(JSON.stringify(upstreamBody)).not.toContain('image_url')
+    expect(JSON.stringify(upstreamBody)).not.toContain('image_url')
+    expect(JSON.stringify(upstreamBody)).not.toContain(screenshot)
     const asks = await store.listAsks(10)
     expect(asks).toHaveLength(1)
     expect(asks[0]).toMatchObject({ device_id: deviceId, input_tokens: 9, output_tokens: 8 })

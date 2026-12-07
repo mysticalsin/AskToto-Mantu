@@ -4,14 +4,14 @@ import { registerConversationsIpc } from './conversations-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
 import { harness, turn } from '../features/conversations/__fixtures__/conversation-harness'
 
-function setup(options: { signedIn?: boolean; refuse?: boolean } = {}) {
+function setup(options: { signedIn?: boolean; refuse?: boolean; refuseReason?: 'wrong-window' | 'signed-out' } = {}) {
   const h = harness()
   const service = h.newService()
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
   const surfaces: Array<{ surface: string; requireOwner: boolean; allowedFrames: string }> = []
   const authorizeSender = ((_event: unknown, o: { surface: string; requireOwner: boolean; allowedFrames: string }) => {
     surfaces.push(o)
-    if (options.refuse) throw new SenderRefusal('wrong-window', o.surface)
+    if (options.refuse) throw new SenderRefusal(options.refuseReason ?? 'wrong-window', o.surface)
     return null
   }) as unknown as AuthorizeSender
   registerConversationsIpc({
@@ -37,6 +37,16 @@ describe('conversations IPC (G49)', () => {
     const list = vi.spyOn(t.service, 'list')
     await expect(t.call(CONVERSATION_IPC.list)).rejects.toBeInstanceOf(SenderRefusal)
     expect(list).not.toHaveBeenCalled()
+  })
+
+  it('yields a typed signed-out when the sender has no owner session, and does not open the chat', async () => {
+    const t = setup({ refuse: true, refuseReason: 'signed-out' })
+    const open = vi.spyOn(t.service, 'open')
+    expect(await t.call(CONVERSATION_IPC.open, { assistantId: 'sys-general' })).toEqual({
+      ok: false,
+      reason: 'signed-out'
+    })
+    expect(open).not.toHaveBeenCalled()
   })
 
   it('answers signed-out when the person is not signed in', async () => {

@@ -3,9 +3,9 @@
 The current desktop target is Electron for Windows and macOS, with the required native helpers.
 This map answers "where do I fix X, and how does the fix reach users?"
 
-There is **no per-OS fork of the Electron source** — Windows and macOS share `src/**` and differ only by
-runtime checks and per-platform packaging overlays. The legacy SwiftUI app sources under `native-app/`
-remain in the repository; a separate native app is not an active delivery target.
+There is **no per-OS fork of the Electron source**. Windows and macOS share `src/**` and differ only by
+runtime checks and per-platform packaging overlays. The legacy SwiftUI app is removed. `native/` is the
+macOS helper that ships inside the Electron app.
 
 ---
 
@@ -18,15 +18,14 @@ remain in the repository; a separate native app is not an active delivery target
   keystore, the PowerShell foreground watcher, `resources/llama/win`, and the win `sharp`/sherpa native
   packages. Runtime branch points use `isWindows` / `process.platform === 'win32'`.
 - **Build scripts (`package.json`):** `dist:win`, `release:build:win`, `predist:win`, `installers:win`.
-- **Dispatch / auto-update:** Mantu PCs get Métis and its updates through **Intune** (feature
-  `specs/002-windows-intune-delivery`); the managed policy sets `disableAutoUpdate`. The build ships no feed of its
-  own (`publish` is a `REPLACE-WITH` placeholder) until a Mantu-hosted generic feed exists. Portable + APPX/Store
-  never auto-update.
+- **Dispatch / auto-update:** `release/latest.yml` → `electron-updater` (NSIS). Portable + APPX/Store do
+  not auto-update via this feed.
 
 ## 2. Métis for macOS — Electron `.dmg`
 
-- **Build config:** `electron-builder.yml` (mac section). Universal (arm64 + x64), with V8 bytecode
-  **OFF** for the universal build (`ASKTOTO_MAC_UNIVERSAL=1`; see BUG-LEDGER MQA-207 / MQA-240).
+- **Build config:** `electron-builder.yml` (mac section). Universal (arm64 + x64) keeps V8 bytecode
+  **OFF** (`ASKTOTO_MAC_UNIVERSAL=1`; see BUG-LEDGER MQA-207 / MQA-240). Electron 43 also keeps it off
+  for a single-architecture lean arm64 build: electron-vite 5's cache wedges `snapshot_deserialize_main`.
 - **macOS-only code / resources:** `native/mac-helper/` (the shipped Swift sidecar: `watch-frontmost`,
   `ocr`, `transcribe`) → `resources/mac-helper`; `resources/llama/mac`; ScreenCaptureKit loopback +
   Apple Speech paths. Runtime branch points use `process.platform === 'darwin'`.
@@ -35,22 +34,12 @@ remain in the repository; a separate native app is not an active delivery target
 - **Dispatch / auto-update:** `release/latest-mac.yml` (`.zip` / `.dmg`) → `electron-updater`. MAS uses
   the App Store, not this feed.
 
-## 3. Legacy native app sources — Swift / SwiftUI
-
-- **Location:** `native-app/` — `App/` (SwiftUI shell) + `MetisKit/` (Swift package with the tested
-  logic). Separate product, `appId com.mantu.metis.native`; Apple Intelligence (Foundation Models), App
-  Intents, SwiftData. These sources are distinct from the active Electron application and its helpers.
-- **Build / test:** `xcodegen generate` (`native-app/project.yml`) → Xcode; the core builds and tests via
-  `swift build` / `swift test` (runs on Linux/CI too, since Apple-only frameworks are `canImport`-guarded).
-- **Delivery:** no separate native-app release is part of the current desktop target. Its CI checks
-  do not establish Electron package acceptance.
-
 ## Shared across the Electron products
 
 `src/main` (the trust boundary), `src/preload`, `src/renderer`, `src/shared`. Platform differences are
 runtime checks, never separate source trees. Orthogonal services that are **not** part of any app build:
-`intelligence/` (dashboard bundle), `cloudflare-proxy/` (the Worker), `license-server/` (standalone Node
-service).
+`intelligence/` (dashboard bundle) and `cloudflare-proxy/` (the Worker). Operator seat licences stay in
+`operator/`.
 
 ---
 
@@ -63,17 +52,13 @@ flowchart LR
   bump["Bump package.json version"] --> tag["Tag v&lt;version&gt;"]
   tag --> ci[".github/workflows/release.yml: build + sign mac and win"]
   ci --> verify["check-update-metadata.mjs: asset set + latest*.yml SHA/size parity"]
-  verify --> publish["Publish to a Mantu-hosted feed (not set up yet)"]
+  verify --> publish["Publish to mysticalsin/Metis-Releases (mirrored to Forgejo via scripts/push-both.sh)"]
   publish --> feed["Installed apps poll latest.yml / latest-mac.yml"]
 ```
 
-- Historical: the original developer published to their own `Metis-Releases` GitHub repo. Métis no longer points
-  there (feature 002); `release/` stays gitignored build output.
+- The public **update feed** is the `mysticalsin/Metis-Releases` GitHub repo (the "update folder"), not a
+  tracked `release/` directory — `release/` is gitignored build output.
 - Enterprise fleets can point at a private generic feed via managed-config `updateFeedUrl`.
-
-### Legacy native macOS sources (Swift)
-
-There is no active separate-app submission target. These sources do not use the `Metis-Releases` feeds.
 
 ---
 
@@ -134,5 +119,4 @@ There is no active separate-app submission target. These sources do not use the 
 
 - Settings panel bug → section code in `src/renderer/src/features/settings/**`, shared primitives in
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
-- Legacy native source maintenance → `native-app/App/**` (UI) or `native-app/MetisKit/**` (logic).
 - "How does it ship" → Windows: the Intune package (feature 002); a self-updating channel needs a Mantu-hosted feed first.

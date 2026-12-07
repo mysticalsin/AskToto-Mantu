@@ -11,7 +11,6 @@
  */
 
 import type { McpConnection, McpConnectionKind } from '@shared/ipc'
-import { pickClickupCreateTask } from './clickupPush'
 
 export const WRITE_INTENTS = ['crm-note', 'outlook-draft', 'outlook-event', 'next-steps'] as const
 export type WriteIntent = (typeof WRITE_INTENTS)[number]
@@ -30,7 +29,7 @@ export type WriteTarget =
   | {
       ready: false
       intent: WriteIntent
-      connector: 'outlook' | 'bidstack' | 'plane' | 'clickup'
+      connector: 'outlook' | 'bidstack'
       label: string
       /** Honest CTA. */
       action: string
@@ -46,10 +45,6 @@ export function isWriteToolName(name: string): boolean {
 }
 
 export function pickWriteTool(tools: string[], intent: WriteIntent): string | undefined {
-  if (intent === 'next-steps') {
-    const createTask = pickClickupCreateTask(tools)
-    if (createTask) return createTask
-  }
   const ranked = tools.filter(isWriteToolName)
   if (!ranked.length) return undefined
   const prefer =
@@ -67,9 +62,6 @@ export function resolveWriteTargets(input: {
   outlookCanWrite: boolean
 }): WriteTarget[] {
   const bidstack = input.connections.find((c) => c.kind === 'bidstack')
-  const plane = input.connections.find((c) => c.kind === 'plane')
-  const clickup = input.connections.find((c) => c.kind === 'clickup')
-
   const crm: WriteTarget = (() => {
     if (!bidstack?.connected) {
       return {
@@ -155,38 +147,5 @@ export function resolveWriteTargets(input: {
           action: 'Create calendar event with no attendees (no invites)'
         }
 
-  const nextFrom = (conn: McpConnection | undefined, kind: 'plane' | 'clickup', label: string): WriteTarget => {
-    if (!conn?.connected) {
-      return {
-        ready: false,
-        intent: 'next-steps',
-        connector: kind,
-        label,
-        action: `Connect ${label}`,
-        reason: 'connect'
-      }
-    }
-    const tool = pickWriteTool(conn.tools ?? [], 'next-steps')
-    if (!tool) {
-      return {
-        ready: false,
-        intent: 'next-steps',
-        connector: kind,
-        label,
-        action: `Connected, no write tool on this key`,
-        reason: 'no-write-tool'
-      }
-    }
-    return {
-      ready: true,
-      intent: 'next-steps',
-      via: 'mcp',
-      connectionId: kind,
-      toolName: tool,
-      label,
-      action: `Create ${label} item (review first, never auto-send)`
-    }
-  }
-
-  return [crm, outlookDraft, outlookEvent, nextFrom(plane, 'plane', 'Plane'), nextFrom(clickup, 'clickup', 'ClickUp')]
+  return [crm, outlookDraft, outlookEvent]
 }

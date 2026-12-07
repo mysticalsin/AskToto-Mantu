@@ -1,4 +1,5 @@
 import type { AccountEntity, DealEntity, PersonEntity, ProvenantField } from '@shared/brain'
+import { isDismissedSuggestion, mirrorProvenant } from '@shared/provenance-dismiss'
 import { commitmentKey } from './entity-values'
 
 /**
@@ -53,7 +54,8 @@ export function retractField<T>(
   if (field.source_file !== file)
     return superseded.length === field.superseded.length ? field : { ...field, superseded }
   t.fields += 1
-  const [next, ...rest] = superseded
+  // A dismissed older value is never promoted while another one remains; with none left the field stays suppressed.
+  const next = superseded.find((e) => !e.dismissed) ?? superseded[0]
   if (!next) return undefined
   return {
     value: next.value,
@@ -61,7 +63,9 @@ export function retractField<T>(
     date: next.date,
     confidence: next.confidence ?? 'INFERRED',
     state: next.source_file === '' ? 'pinned' : 'extracted',
-    superseded: rest
+    superseded: superseded.filter((e) => e !== next),
+    ...(field.dismissed ? { dismissed: field.dismissed } : {}),
+    ...(next.dismissed ? { suppressed: true as const } : {})
   }
 }
 
@@ -109,11 +113,11 @@ export function retractPerson(source: PersonEntity, file: string, t: RetractTall
   p.commitments = dropCommitments(p.commitments ?? [], file, t)
   if (p.role_provenance) {
     p.role_provenance = retractField(p.role_provenance, file, t)
-    p.role = p.role_provenance ? p.role_provenance.value : null
+    p.role = p.role_provenance ? mirrorProvenant<string | null>(p.role_provenance, null) : null
   }
   if (p.org_provenance) {
     p.org_provenance = retractField(p.org_provenance, file, t)
-    p.account = p.org_provenance ? p.org_provenance.value : null
+    p.account = p.org_provenance ? mirrorProvenant<string | null>(p.org_provenance, null) : null
   }
   return verdict(p, total(t) > before, isHuman(p.role_provenance) || isHuman(p.org_provenance))
 }
@@ -126,7 +130,7 @@ export function retractAccount(source: AccountEntity, file: string, t: RetractTa
   a.loss_reasons = dropRows(a.loss_reasons, (r) => r.meeting !== file, t)
   if (a.sector_provenance) {
     a.sector_provenance = retractField(a.sector_provenance, file, t)
-    a.sector = a.sector_provenance ? a.sector_provenance.value : 'other'
+    a.sector = a.sector_provenance ? mirrorProvenant(a.sector_provenance, 'other') : 'other'
     a.sector_confidence = a.sector_provenance ? a.sector_provenance.confidence : 'INFERRED'
   }
   return verdict(a, total(t) > before, isHuman(a.sector_provenance))
@@ -144,16 +148,18 @@ export function retractDeal(source: DealEntity, file: string, t: RetractTally): 
   d.commitments = dropCommitments(d.commitments, file, t)
   if (d.stage_provenance) {
     d.stage_provenance = retractField(d.stage_provenance, file, t)
-    d.stage = d.stage_provenance ? d.stage_provenance.value : ''
+    d.stage = d.stage_provenance ? mirrorProvenant(d.stage_provenance, '') : ''
   }
   if (d.win_likelihood_band_provenance) {
     d.win_likelihood_band_provenance = retractField(d.win_likelihood_band_provenance, file, t)
-    d.win_likelihood_band = d.win_likelihood_band_provenance ? d.win_likelihood_band_provenance.value : null
-    d.band_evidence = d.win_likelihood_band_provenance?.quote ?? ''
+    const bandHidden = isDismissedSuggestion(d.win_likelihood_band_provenance)
+    const band = d.win_likelihood_band_provenance
+    d.win_likelihood_band = band && !bandHidden ? band.value : null
+    d.band_evidence = bandHidden ? '' : (d.win_likelihood_band_provenance?.quote ?? '')
   }
   if (d.velocity_provenance) {
     d.velocity_provenance = retractField(d.velocity_provenance, file, t)
-    d.velocity = d.velocity_provenance ? d.velocity_provenance.value : { ...NO_VELOCITY }
+    d.velocity = d.velocity_provenance ? mirrorProvenant(d.velocity_provenance, { ...NO_VELOCITY }) : { ...NO_VELOCITY }
   }
   d.amount = retractField(d.amount, file, t)
   d.close_date = retractField(d.close_date, file, t)
@@ -170,9 +176,9 @@ const human = <T>(f: ProvenantField<T> | undefined): ProvenantField<T> | undefin
 export function reducePersonToHuman(source: PersonEntity): PersonEntity {
   const p: PersonEntity = { ...structuredClone(source), meetings: [], quotes: [], stance_trail: [], commitments: [] }
   p.role_provenance = human(p.role_provenance)
-  p.role = p.role_provenance ? p.role_provenance.value : null
+  p.role = p.role_provenance ? mirrorProvenant<string | null>(p.role_provenance, null) : null
   p.org_provenance = human(p.org_provenance)
-  p.account = p.org_provenance ? p.org_provenance.value : null
+  p.account = p.org_provenance ? mirrorProvenant<string | null>(p.org_provenance, null) : null
   return p
 }
 
@@ -186,7 +192,7 @@ export function reduceAccountToHuman(source: AccountEntity): AccountEntity {
     deals: []
   }
   a.sector_provenance = human(a.sector_provenance)
-  a.sector = a.sector_provenance ? a.sector_provenance.value : 'other'
+  a.sector = a.sector_provenance ? mirrorProvenant(a.sector_provenance, 'other') : 'other'
   a.sector_confidence = a.sector_provenance ? a.sector_provenance.confidence : 'INFERRED'
   return a
 }
@@ -203,11 +209,11 @@ export function reduceDealToHuman(source: DealEntity): DealEntity {
     band_evidence: ''
   }
   d.stage_provenance = human(d.stage_provenance)
-  d.stage = d.stage_provenance ? d.stage_provenance.value : ''
+  d.stage = d.stage_provenance ? mirrorProvenant(d.stage_provenance, '') : ''
   d.win_likelihood_band_provenance = human(d.win_likelihood_band_provenance)
   d.win_likelihood_band = d.win_likelihood_band_provenance ? d.win_likelihood_band_provenance.value : null
   d.velocity_provenance = human(d.velocity_provenance)
-  d.velocity = d.velocity_provenance ? d.velocity_provenance.value : { ...NO_VELOCITY }
+  d.velocity = d.velocity_provenance ? mirrorProvenant(d.velocity_provenance, { ...NO_VELOCITY }) : { ...NO_VELOCITY }
   d.amount = human(d.amount)
   d.close_date = human(d.close_date)
   if (!d.amount) delete d.amount
