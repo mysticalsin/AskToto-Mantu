@@ -27,7 +27,7 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { useFileBackend, encryptSecret, prepareFileKeyForWrite } from '../secrets'
+import { usesMasterKeyBackend, encryptSecret, prepareFileKeyForWrite } from '../secrets'
 import { mainLog } from '../logger'
 import type { CredentialId } from '@shared/credential-inventory'
 import { clearCredentialReadRefusal } from '../credential-read-denial'
@@ -85,7 +85,7 @@ function writeSecretFile(p: string, plaintext: string, label: string): void {
   // only copy. No-op on a profile that has no file key. Mirrors store.ts's setApiKey.
   prepareFileKeyForWrite()
   let blob: Buffer
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(plaintext)])
   } else {
     if (!safeStorage.isEncryptionAvailable()) {

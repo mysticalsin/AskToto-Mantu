@@ -31,7 +31,7 @@ import {
   prepareFileKeyForWrite,
   providerEnvironmentVariable,
   archiveMasterKeyForRecovery,
-  useFileBackend
+  usesMasterKeyBackend
 } from './secrets'
 import { writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
@@ -260,9 +260,8 @@ function tryParseSettingsBuffer(buf: Buffer): Record<string, unknown> | null {
     }
   }
   if (buf.length >= ENC_MARKER_V1.length && buf.subarray(0, ENC_MARKER_V1.length).equals(ENC_MARKER_V1)) {
-    // Only touch safeStorage (the Keychain) when the file backend is NOT in force — see readUserRaw's
-    // comment for why a keystore-forced build must never probe it here.
-    if (useFileBackend() || !safeStorage.isEncryptionAvailable()) return null
+    // Only touch safeStorage (the Keychain) when the master-key backend is NOT in force.
+    if (usesMasterKeyBackend() || !safeStorage.isEncryptionAvailable()) return null
     try {
       return JSON.parse(safeStorage.decryptString(buf.subarray(ENC_MARKER_V1.length)))
     } catch {
@@ -369,12 +368,12 @@ function readUserRawDecoded(): Record<string, unknown> | null {
     // Only touch safeStorage (the Keychain) when the file backend is NOT in force. On a keystore-forced
     // build, reading a legacy V1 blob would re-open the very Keychain prompt we route around at boot — so
     // treat it as unreadable and serve conservative defaults without caching it as fresh, never prompting.
-    if (useFileBackend()) {
+    if (usesMasterKeyBackend()) {
       const recovered = tryRecoveredSettings()
       if (recovered) return recovered
       preserveUnreadableSettings(
         buf,
-        'settings.json (legacy V1) is unreadable — file backend is forced, so the Keychain is not probed'
+        'settings.json (legacy V1) is unreadable: master-key backend is active, so safeStorage is not probed'
       )
       return null
     }
@@ -390,7 +389,7 @@ function readUserRawDecoded(): Record<string, unknown> | null {
     const parsed = tryParseSettingsBuffer(buf)
     if (parsed) {
       // Best-effort migration: write the current backend format so subsequent reads don't need safeStorage.
-      if (useFileBackend()) {
+      if (usesMasterKeyBackend()) {
         try {
           writeFileDurableSync(settingsPath(), serializeUserRaw(parsed), 0o600, settingsDurableIo)
         } catch {
@@ -425,7 +424,7 @@ const readUserRaw = (): Record<string, unknown> | null =>
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
   const json = JSON.stringify(obj, null, 2)
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     return Buffer.concat([ENC_MARKER_V2, encryptSecret(json)])
   }
   try {
@@ -909,8 +908,8 @@ export function setApiKey(provider: ProviderId, key: string): void {
     return
   }
   let blob: Buffer
-  if (useFileBackend()) {
-    // AES-GCM file backend — always available, never touches the keychain.
+  if (usesMasterKeyBackend()) {
+    // AES-GCM master-key backend: file keystore (dev/QA) or macOS login-Keychain master key (packaged darwin).
     prepareFileKeyForWrite()
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
   } else {
@@ -1114,7 +1113,7 @@ export function getApiKey(provider: ProviderId): string {
     const buf = readFileSync(keyPath(provider))
     if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
       const legacy = buf.subarray(6).toString('utf8')
-      const canSeal = !!legacy && (useFileBackend() || safeStorage.isEncryptionAvailable())
+      const canSeal = !!legacy && (usesMasterKeyBackend() || safeStorage.isEncryptionAvailable())
       try {
         if (!canSeal) throw new Error('plain-key')
         setApiKey(provider, legacy)
@@ -1168,7 +1167,7 @@ export function setDustRefreshToken(token: string): void {
     return
   }
   let blob: Buffer
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     prepareFileKeyForWrite()
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
   } else {
@@ -1244,7 +1243,7 @@ export function setSonioxApiKey(key: string): void {
     return
   }
   let blob: Buffer
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     prepareFileKeyForWrite()
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
   } else {

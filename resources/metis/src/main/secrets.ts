@@ -193,11 +193,15 @@ export function useFileBackend(): boolean {
     return true
   }
   // Production never selects the raw file backend, even when OS credential storage is unavailable.
+  // When macOS login-Keychain master-key mode is active, do not probe safeStorage here (on an ad-hoc
+  // signed macOS build safeStorage triggers a hidden SecurityAgent password prompt during boot).
   if (isProductionKeystoreBuild()) {
-    try {
-      if (!safeStorage.isEncryptionAvailable()) warnKeystoreOnce('prod-refused')
-    } catch {
-      warnKeystoreOnce('prod-refused')
+    if (!macKeychainKeyMode()) {
+      try {
+        if (!safeStorage.isEncryptionAvailable()) warnKeystoreOnce('prod-refused')
+      } catch {
+        warnKeystoreOnce('prod-refused')
+      }
     }
     return false
   }
