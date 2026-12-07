@@ -70,13 +70,32 @@ export const RECORDING_CONSENT_COPY: Record<ConsentNoticeLocale, RecordingConsen
   }
 }
 
+const LANGUAGE_TOKEN_TO_LOCALE: Readonly<Record<string, ConsentNoticeLocale>> = {
+  en: 'en',
+  english: 'en',
+  fr: 'fr',
+  french: 'fr',
+  francais: 'fr',
+  es: 'es',
+  spanish: 'es',
+  espanol: 'es',
+  pt: 'pt',
+  portuguese: 'pt',
+  portugues: 'pt'
+}
+
 function parseSupportedLocale(raw?: string | null): ConsentNoticeLocale | null {
   if (!raw || typeof raw !== 'string') return null
-  const trimmed = raw.trim().toLowerCase()
-  if (!trimmed || trimmed === 'auto') return null
-  const base = trimmed.split(/[-_]/)[0]
-  if (base === 'en' || base === 'fr' || base === 'es' || base === 'pt') return base
-  return null
+  const normalized = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+  if (!normalized || normalized === 'auto') return null
+  const direct = LANGUAGE_TOKEN_TO_LOCALE[normalized]
+  if (direct) return direct
+  const base = normalized.split(/[-_\s(]/)[0]
+  return LANGUAGE_TOKEN_TO_LOCALE[base] ?? null
 }
 
 /**

@@ -7,12 +7,19 @@ import {
 } from './recording-consent-notice'
 
 describe('recording-consent-notice', () => {
-  it('resolves English first plus the user local language for FR, ES, and PT', () => {
+  it('resolves English first plus the user local language for FR, ES, and PT (BCP-47 and Settings display names)', () => {
     expect(resolveConsentLocales('en')).toEqual(['en'])
+    expect(resolveConsentLocales('English')).toEqual(['en'])
     expect(resolveConsentLocales('fr')).toEqual(['en', 'fr'])
     expect(resolveConsentLocales('fr-CA')).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales('French')).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales('Français')).toEqual(['en', 'fr'])
     expect(resolveConsentLocales('es')).toEqual(['en', 'es'])
+    expect(resolveConsentLocales('Spanish')).toEqual(['en', 'es'])
+    expect(resolveConsentLocales('Español')).toEqual(['en', 'es'])
     expect(resolveConsentLocales('pt-BR')).toEqual(['en', 'pt'])
+    expect(resolveConsentLocales('Portuguese')).toEqual(['en', 'pt'])
+    expect(resolveConsentLocales('Português')).toEqual(['en', 'pt'])
     expect(resolveConsentLocales('auto', 'fr-FR')).toEqual(['en', 'fr'])
     expect(resolveConsentLocales('auto', 'en-US')).toEqual(['en'])
   })
