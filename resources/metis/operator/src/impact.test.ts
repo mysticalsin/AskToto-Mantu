@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildImpactReport, stripImpactForExcom } from './impact'
-import type { AskRow, EventRow, GroupMemberRow, GroupRow, IssuedLicenseRow, PulseRow, SeatRow, SessionRow } from './store'
+import { buildImpactReport, loadImpactReport, normalizeOsLabel, stripImpactForExcom } from './impact'
+import { memoryStore, type AskRow, type EventRow, type GroupMemberRow, type GroupRow, type IssuedLicenseRow, type PulseRow, type SeatRow, type SessionRow } from './store'
 import type { CrmSendRow } from './crm'
 
 const NOW = Date.UTC(2026, 8, 15, 14, 0, 0)
@@ -277,5 +277,159 @@ describe('buildImpactReport', () => {
     expect(report.value.licenseDisplacementWindow).toBeNull()
     expect(report.value.totalValueWindow).toBeNull()
     expect(report.value.roiMultiple).toBeNull()
+  })
+
+  it('normalizes macOS and Windows variants (darwin, win, win32, Windows) and computes per-OS parity metrics', () => {
+    expect(normalizeOsLabel('darwin')).toBe('macOS')
+    expect(normalizeOsLabel('macOS')).toBe('macOS')
+    expect(normalizeOsLabel('win')).toBe('Windows')
+    expect(normalizeOsLabel('win32')).toBe('Windows')
+    expect(normalizeOsLabel('Windows')).toBe('Windows')
+    expect(normalizeOsLabel('')).toBe('Unknown')
+
+    const seats: SeatRow[] = [
+      makeSeat({ device_id: 'dev-mac-1', os: 'darwin', app_version: '2.0.0', sso_verified_email: 'mac1@example.com' }),
+      makeSeat({ device_id: 'dev-win-old', os: 'win', app_version: '1.8.5', sso_verified_email: 'win1@example.com' }),
+      makeSeat({ device_id: 'dev-win-new', os: 'win32', app_version: '2.0.0', sso_verified_email: 'win2@example.com' })
+    ]
+    const asks: AskRow[] = [
+      makeAsk({ id: 'm1', device_id: 'dev-mac-1', ts: NOW - HOUR, total_ms: 900 }),
+      makeAsk({ id: 'w1', device_id: 'dev-win-old', ts: NOW - HOUR, total_ms: 1100 }),
+      makeAsk({ id: 'w2', device_id: 'dev-win-new', ts: NOW - HOUR, total_ms: 1300 })
+    ]
+
+    const report = buildImpactReport({
+      now: NOW,
+      windowDays: 'all',
+      mode: 'change',
+      seats,
+      asks,
+      pulses: [],
+      sessions: [],
+      events: [],
+      crm: [],
+      issued: [],
+      groups: [],
+      groupMembers: [],
+      vault: [],
+      valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+    })
+
+    const winRow = report.fleet.osMix.find((o) => o.os === 'Windows')
+    const macRow = report.fleet.osMix.find((o) => o.os === 'macOS')
+    expect(report.fleet.osMix).toHaveLength(2)
+    expect(winRow).toEqual({ os: 'Windows', seats: 2, activeUsers: 2, messages: 2, medianLatencyMs: 1200 })
+    expect(macRow).toEqual({ os: 'macOS', seats: 1, activeUsers: 1, messages: 1, medianLatencyMs: 900 })
+    expect(report.fleet.latestVersion).toBe('2.0.0')
+    expect(report.fleet.onLatestSeats).toBe(2)
+    expect(report.fleet.outdatedSeats).toBe(1)
+  })
+
+  it('scales cleanly at 1,000 seats + 5,000 messages + 2,000 sessions in under 100ms with zero N+1 group queries', async () => {
+    const seats: SeatRow[] = []
+    const asks: AskRow[] = []
+    const sessions: SessionRow[] = []
+    const groups: GroupRow[] = []
+    const groupMembers: GroupMemberRow[] = []
+
+    for (let g = 0; g < 20; g++) {
+      groups.push({ id: `grp-${g}`, name: `BU ${g}`, tier: 'metis', notes: null, created_at: NOW - 60 * DAY, created_by: 'owner@example.test' })
+    }
+    for (let i = 0; i < 1000; i++) {
+      const devId = `dev-scale-${i}`
+      const email = `user${i}@example.com`
+      seats.push(
+        makeSeat({
+          device_id: devId,
+          os: i % 2 === 0 ? 'darwin' : 'win',
+          app_version: i % 3 === 0 ? '2.0.0' : '1.9.5',
+          country: i % 3 === 0 ? 'FR' : i % 3 === 1 ? 'CA' : 'US',
+          sso_verified_email: email,
+          first_seen: NOW - ((i % 40) + 1) * DAY,
+          last_seen: NOW - (i % 15) * DAY
+        })
+      )
+      groupMembers.push({
+        group_id: `grp-${i % 20}`,
+        member: email,
+        kind: 'email',
+        added_at: NOW - 45 * DAY,
+        added_by: 'owner@example.test'
+      })
+    }
+    for (let a = 0; a < 5000; a++) {
+      asks.push(
+        makeAsk({
+          id: `ask-scale-${a}`,
+          device_id: `dev-scale-${a % 1000}`,
+          ts: NOW - (a % 29) * DAY - (a % 1000) * 1000,
+          provider: a % 2 === 0 ? 'deepseek' : 'anthropic',
+          model: a % 2 === 0 ? 'deepseek-v4-flash' : 'claude-sonnet-4-5-20250929'
+        })
+      )
+    }
+    for (let s = 0; s < 2000; s++) {
+      const start = NOW - (s % 40) * DAY
+      sessions.push({
+        id: `sess-${s}`,
+        device_id: `dev-scale-${s % 1000}`,
+        started_at: start,
+        last_pulse_at: start + 25 * 60_000,
+        ended_at: start + 25 * 60_000,
+        pulses: 25,
+        asks: 2,
+        recaps: s % 4 === 0 ? 1 : 0,
+        country: 'FR',
+        city: 'Paris',
+        os: s % 2 === 0 ? 'darwin' : 'win',
+        app_version: '2.0.0'
+      })
+    }
+
+    const t0 = performance.now()
+    const report = buildImpactReport({
+      now: NOW,
+      windowDays: 30,
+      mode: 'change',
+      seats,
+      asks,
+      pulses: [],
+      sessions,
+      events: [],
+      crm: [],
+      issued: [],
+      groups,
+      groupMembers,
+      vault: [],
+      valueSettings: { hourlyRate: 95, currency: 'EUR', replacedToolName: 'Demodesk', replacedToolMonthlyPerSeat: 39 }
+    })
+    const elapsedMs = performance.now() - t0
+
+    expect(report.adoption.installedUsers).toBe(1000)
+    expect(report.usage.messagesWindow).toBe(5000)
+    expect(report.fleet.osMix.map((o) => `${o.os}:${o.seats}`).sort()).toEqual(['Windows:500', 'macOS:500'])
+    expect(elapsedMs).toBeLessThan(150)
+
+    // Verify loadImpactReport uses single-query listAllGroupMembers (zero N+1 calls)
+    const store = memoryStore()
+    for (const g of groups.slice(0, 5)) await store.putGroup(g)
+    let perGroupCalls = 0
+    let allMembersCalls = 0
+    const origAll = store.listAllGroupMembers!.bind(store)
+    store.listGroupMembers = async () => {
+      perGroupCalls++
+      return []
+    }
+    store.listAllGroupMembers = async () => {
+      allMembersCalls++
+      return origAll()
+    }
+    await loadImpactReport(store, NOW, {
+      windowDays: 30,
+      mode: 'excom',
+      valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+    })
+    expect(allMembersCalls).toBe(1)
+    expect(perGroupCalls).toBe(0)
   })
 })

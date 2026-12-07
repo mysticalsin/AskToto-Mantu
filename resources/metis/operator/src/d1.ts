@@ -1079,6 +1079,10 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         .all<GroupMemberRow>()
       return r.results
     },
+    async listAllGroupMembers() {
+      const r = await db.prepare('SELECT * FROM group_members ORDER BY added_at ASC').all<GroupMemberRow>()
+      return r.results
+    },
     async putGroupMember(row) {
       await db
         .prepare(

@@ -813,11 +813,11 @@ export async function buildDashboard(
   modelPolicy: DashboardModelPolicyInput = NO_MODEL_POLICY,
   enrollment: DashboardEnrollment = NO_ENROLLMENT
 ): Promise<DashboardPayload> {
-  const [seatsRaw, asksRaw, pulsesAll, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage, groups] =
+  const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage, groups, allMembers] =
     await Promise.all([
       store.listSeats(),
       store.listAsks(2000),
-      store.listPulses(now - 60 * DAY),
+      store.listPulses(now - 7 * DAY),
       store.listProposals(100),
       store.listAudit(80),
       store.listCrm(200),
@@ -826,11 +826,11 @@ export async function buildDashboard(
       store.listVaultMeta(),
       store.listIssuedLicenses(200),
       store.listSessions({ since: now - 60 * DAY, limit: 2000 }),
-      store.listGroups()
+      store.listGroups(),
+      store.listAllGroupMembers ? store.listAllGroupMembers() : Promise.resolve(null)
     ])
-  const groupMemberLists = await Promise.all(groups.map((g) => store.listGroupMembers(g.id)))
-  const groupMembers = groupMemberLists.flat()
-  const pulses = pulsesAll.filter((p) => p.ts >= now - 7 * DAY)
+  const groupMembers =
+    allMembers ?? (await Promise.all(groups.map((g) => store.listGroupMembers(g.id)))).flat()
   const asks = asksRaw.map(projectAskTelemetry)
   const crm = crmRaw.map(normalizeCrmRow)
   const storedEvents = storedEventsRaw.map(projectEventTelemetry)
@@ -1268,7 +1268,7 @@ export async function buildDashboard(
       mode: 'change',
       seats: seatsRaw,
       asks,
-      pulses: pulsesAll,
+      pulses,
       sessions: sessionsPage.rows,
       events: storedEvents,
       crm,

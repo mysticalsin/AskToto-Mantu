@@ -341,7 +341,10 @@ function renderFleetVersions(fleet: ImpactFleetSummary): string {
     return '<div class="empty">No deployed desktop seats reported yet.</div>'
   }
   const osChips = fleet.osMix
-    .map((o) => `<span class="imp-q-chip"><b>${esc(o.os)}</b> ${o.seats} seats (${o.activeUsers} active)</span>`)
+    .map((o) => {
+      const lat = o.medianLatencyMs != null ? ` · ${fmtMs(o.medianLatencyMs)} med` : ''
+      return `<span class="imp-q-chip" data-impact-os="${esc(o.os)}"><b>${esc(o.os)}</b> ${o.seats} seats · ${o.activeUsers} active · ${fmtInt(o.messages)} msgs${esc(lat)}</span>`
+    })
     .join('')
   const rows = fleet.versions
     .map(

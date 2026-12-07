@@ -475,6 +475,8 @@ export interface OperatorStore {
   putGroup(row: GroupRow): Promise<void>
   deleteGroup(id: string): Promise<void>
   listGroupMembers(groupId: string): Promise<GroupMemberRow[]>
+  /** Single-query read of every group membership row (avoids N+1 on dashboard/impact loads). */
+  listAllGroupMembers?(): Promise<GroupMemberRow[]>
   putGroupMember(row: GroupMemberRow): Promise<void>
   deleteGroupMember(groupId: string, member: string): Promise<void>
   listTiers(): Promise<TierRow[]>
@@ -968,6 +970,9 @@ export function memoryStore(): OperatorStore {
     },
     async listGroupMembers(groupId) {
       return [...groupMembers.values()].filter((m) => m.group_id === groupId).sort((a, b) => a.added_at - b.added_at)
+    },
+    async listAllGroupMembers() {
+      return [...groupMembers.values()].sort((a, b) => a.added_at - b.added_at)
     },
     async putGroupMember(row) {
       groupMembers.set(`${row.group_id}\0${row.member}`, row)
