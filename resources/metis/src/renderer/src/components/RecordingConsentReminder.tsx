@@ -228,7 +228,7 @@ export function RecordingConsentReminder({
             {stoppedNotice.lines.map((line) => (
               <div key={line.locale} className="text-[12px] font-medium leading-snug text-[color:var(--color-ink)]">
                 {stoppedNotice.lines.length > 1 ? (
-                  <span className="mr-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+                  <span className="mr-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
                     {line.heading}
                   </span>
                 ) : null}
@@ -400,7 +400,7 @@ export function RecordingConsentReminder({
       {!failed ? (
         <div className="mt-2 rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] leading-relaxed text-[color:var(--color-ink-2)]">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
               MÉTIS BY MANTU · Recording &amp; Consent Notice
             </span>
             <button
@@ -411,7 +411,7 @@ export function RecordingConsentReminder({
                   setTimeout(() => setCopiedNotice(false), 2000)
                 })
               }}
-              className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink)] hover:bg-white/10"
+              className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink)] hover:bg-white/10"
             >
               {copiedNotice ? <Check size={11} /> : <Copy size={11} />}
               {copiedNotice ? 'Copied' : 'Copy notice'}
@@ -421,7 +421,7 @@ export function RecordingConsentReminder({
             {consentNotice.sections.map((sec, idx) => (
               <div key={sec.locale} className={idx > 0 ? 'border-t border-white/10 pt-2' : ''}>
                 {consentNotice.sections.length > 1 ? (
-                  <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-accent-2)]">
+                  <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-accent-2)]">
                     {sec.heading}
                   </div>
                 ) : null}

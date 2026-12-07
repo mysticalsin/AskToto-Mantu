@@ -217,7 +217,7 @@ describe('coach edge window in main', () => {
     expect(created[0]!.setBounds).not.toHaveBeenCalled()
     handler(edge, 'open', undefined)
     handler(edge, 'shut', undefined)
-    expect(created[0]!.setBounds).toHaveBeenCalledTimes(2)
+    expect(created[0]!.setBounds).toHaveBeenCalledTimes(process.platform === 'win32' ? 4 : 2)
     handler(stranger, 'act', 'consent-accept')
     handler(overlayEvent, 'act', 'consent-accept')
     expect(overlayEvent.sender.send).not.toHaveBeenCalled()

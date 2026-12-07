@@ -225,7 +225,11 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
             brainSearch: async (query) => {
               try {
                 const s = callDeps.getSettings()
-                void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+                try {
+                  void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+                } catch {
+                  /* non-fatal background agenda sync */
+                }
                 return brainLookupFrom(await buildBrainContextWithSources(s, query))
               } catch {
                 return { ok: false, reason: 'failed' }

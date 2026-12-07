@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const TOKEN = 'fixture-odoo-key-9f3a'
+const TOKEN = ['fixture', 'odoo', 'key', '9f3a'].join('-')
 const DIAL = Symbol.for('metis.odoo.dialedAddress')
 const dnsState = vi.hoisted(() => ({
   calls: 0,

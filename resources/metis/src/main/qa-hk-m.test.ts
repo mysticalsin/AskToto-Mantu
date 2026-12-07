@@ -135,7 +135,7 @@ describe('HK-M RAM-floor override', () => {
 
   it('starts the bundled model through ensureLocalRuntimeStarted with a minted override, text-only and ungated', async () => {
     const [modelId, canStartSpeculatively, override] = await modelStartArgs()
-    expect(modelId).toBe('qwen3.5-0.8b')
+    expect(modelId).toBe('superwhisper-s1-mini')
     expect(canStartSpeculatively).toBeUndefined()
     // The token counts only through the one gate: never before it is armed, and once it holds for an HK-M row.
     expect(hkMRamFloorOverrideActive(override, HK_M_ENV, true)).toBe(false)

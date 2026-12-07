@@ -2,6 +2,11 @@ import { cloneElement, createElement, isValidElement, type ReactElement, type Re
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
+vi.mock('../../lib/keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/keys')>()),
+  isWindows: false
+}))
+
 import { AudioTab } from './AudioTab'
 
 const hooks = vi.hoisted(() => ({

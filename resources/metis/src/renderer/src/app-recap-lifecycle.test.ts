@@ -2305,6 +2305,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     lastTurnAtRef: ref(0),
     reduceRightEdgeDismissalLock: (current: unknown) => current,
     rightEdgeDismissalLockRef: ref(null),
+    objectionStopFiredRef: ref(false),
+    setConsentObjectionStopped: vi.fn(),
+    screenAskRef: ref(true),
     window: {
       ...ctx.window,
       toto: {

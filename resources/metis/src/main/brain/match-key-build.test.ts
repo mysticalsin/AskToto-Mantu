@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -72,9 +73,16 @@ describe('match-key build and prewarm', () => {
   })
 
   it('a cold build does not hold the event loop, and still finds the entity', async () => {
-    for (let i = 0; i < 1500; i++) {
-      const slug = `person-${String(i).padStart(4, '0')}-name`
-      await writePerson(s, slug, person(slug))
+    const dir = personDir(s)
+    mkdirSync(dir, { recursive: true })
+    for (let start = 0; start < 1500; start += 64) {
+      const end = Math.min(start + 64, 1500)
+      const batch: Promise<void>[] = []
+      for (let i = start; i < end; i++) {
+        const slug = `person-${String(i).padStart(4, '0')}-name`
+        batch.push(writeFile(join(dir, `${slug}.json`), JSON.stringify(person(slug))))
+      }
+      await Promise.all(batch)
     }
     resetMatchKeyCacheForTests()
     // The event loop must get to turn between the first and the last entity read: a build that read them all in one
@@ -93,7 +101,7 @@ describe('match-key build and prewarm', () => {
     expect(block).toContain('person 0042 name')
     expect(calls.person).toBe(1500)
     expect(calls.lastTurn - calls.firstTurn).toBeGreaterThan(20)
-  })
+  }, 60_000)
 
   it('prewarm builds every kind once, so the first ask reads no match keys at all', async () => {
     for (const slug of ['maria-silva', 'tom-becker']) await writePerson(s, slug, person(slug))

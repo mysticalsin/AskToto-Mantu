@@ -22,6 +22,8 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['asr-models', 'speech model packs'],
   ['speech-packs', 'speech model packs'],
   ['models', 'downloaded VAD model packs (Silero VAD ONNX), no owner content'],
+  ['voxtral-audio', 'downloaded Voxtral speech model packs, no owner content'],
+  ['whisper-sherpa', 'downloaded Whisper speech model packs, no owner content'],
   ['managed-node', 'managed Node install'],
   ['managed-cli', 'managed CLI installs'],
   ['skills-overrides', 'mode skill overlay shipped with the app'],

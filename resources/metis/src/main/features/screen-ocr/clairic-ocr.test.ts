@@ -32,9 +32,9 @@ describe('Cloudflare @cf/cloudflare/clairic System One multimodal OCR', () => {
     })
 
     expect(
-      resolveClairicEndpoint('https://metis-cloudflare-proxy.mantu.workers.dev/v1')
+      resolveClairicEndpoint('https://metis-cloudflare-proxy.example.workers.dev/v1')
     ).toEqual({
-      url: 'https://metis-cloudflare-proxy.mantu.workers.dev/v1/clairic',
+      url: 'https://metis-cloudflare-proxy.example.workers.dev/v1/clairic',
       mode: 'proxy'
     })
 

@@ -12,6 +12,11 @@ import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@sh
 import { readModuleSource } from '../../../../test-helpers/module-source'
 import { installRendererDom } from '../../components/AiConnectCard.dom.test'
 import { AiConnectCard } from '../../components/AiConnectCard'
+vi.mock('../../lib/keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/keys')>()),
+  isWindows: false
+}))
+
 import { ApiKeyOne } from './ApiKeyOne'
 
 const FALLBACK = 'If it reaches its usage limit, Métis switches to your other login, then to company AI.'

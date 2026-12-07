@@ -47,8 +47,8 @@ vi.mock('node:fs', async (original) => {
   }
 })
 
-const COMPACT = 'qwen3.5-0.8b'
-const LARGE = 'qwen3.5-4b'
+const COMPACT = 'superwhisper-s1-mini'
+const LARGE = 'mistral-voxtral-4b'
 const WEIGHTS = Buffer.from('synthetic pinned GGUF')
 const PROJECTOR = Buffer.from('synthetic pinned projector')
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')

@@ -61,7 +61,7 @@ describe('the Métis command hotkey opens Ask', () => {
   })
 
   it('documents the retired chord as Ask, with no Settings row', () => {
-    const readme = readFileSync(join(__dirname, '../../README.md'), 'utf8')
+    const readme = readFileSync(join(__dirname, '../../README.md'), 'utf8').replace(/\r\n/g, '\n')
     const lines = readme.split('\n')
     const chord = lines.find((line) => line.includes('⌘⇧M'))
     expect(chord).toContain('Ask')

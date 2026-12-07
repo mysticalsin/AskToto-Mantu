@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { it } from 'vitest'
 import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Markdown } from './Markdown'
 
 const para = 'The **Q3 renewal** is at risk because the buyer asked for a 12% discount; see [the call](https://example.com/call) and `pricing.md`.\n\n- Next step: send the revised quote\n- Owner: Maria (due Friday)\n\n'
@@ -23,5 +25,5 @@ it('markdown render cost (SSR, no DOM commit)', () => {
   const t0 = performance.now()
   for (let i = 1; i <= steps; i++) renderToStaticMarkup(<Markdown>{md.slice(0, Math.floor((md.length * i) / steps))}</Markdown>)
   out['markdown_2KB_stream_30_renders_total_ms'] = Math.round(performance.now() - t0)
-  writeFileSync(process.env.PERF_OUT || '/Users/tony/Developer/Metis/_relay/goal-loop/perf-work/md.json', JSON.stringify(out, null, 1))
+  writeFileSync(process.env.PERF_OUT || join(tmpdir(), 'metis-md-perf.json'), JSON.stringify(out, null, 1))
 })

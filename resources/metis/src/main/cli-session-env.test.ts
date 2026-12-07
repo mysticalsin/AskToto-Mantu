@@ -28,16 +28,15 @@ const dirs: string[] = []
 function fakeClaude(): string {
   const dir = mkdtempSync(join(tmpdir(), 'metis-cli-fake-'))
   dirs.push(dir)
-  const bin = join(dir, 'fake-claude')
+  const bin = join(dir, 'fake-claude.mjs')
   writeFileSync(
     bin,
     [
-      '#!/bin/sh',
-      'if [ -n "$HOME" ] && [ -n "$USER" ]; then',
-      '  echo \'{"loggedIn":true}\'',
-      'else',
-      '  echo \'{"loggedIn":false}\'',
-      'fi',
+      'if (process.env.HOME && process.env.USER) {',
+      '  console.log(\'{"loggedIn":true}\')',
+      '} else {',
+      '  console.log(\'{"loggedIn":false}\')',
+      '}',
       ''
     ].join('\n')
   )
@@ -61,7 +60,7 @@ describe('claude status child env', () => {
     vi.stubEnv('PATH', '/usr/bin:/bin')
     vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-should-not-leak')
     const env = cliEnv('claude-cli')
-    const { stdout } = await exec(fakeClaude(), [], { env, timeout: 5_000 })
+    const { stdout } = await exec(process.execPath, [fakeClaude()], { env, timeout: 5_000 })
     expect(stdout.trim()).toBe('{"loggedIn":true}')
     expect(env.HOME).toBe(home)
     expect(env.USER).toBe('fixture-user')
@@ -71,18 +70,24 @@ describe('claude status child env', () => {
   })
 
   it('a Finder PATH gains ~/.local/bin, Homebrew, and /usr/local/bin without a shell', () => {
+    const previous = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     const home = '/Users/example-owner'
     vi.stubEnv('HOME', home)
     vi.stubEnv('USER', 'example-owner')
     vi.stubEnv('PATH', '/usr/bin:/bin')
-    const env = cliEnv('claude-cli')
-    expect(env.PATH?.split(':').slice(0, 3)).toEqual([
-      `${home}/.local/bin`,
-      '/opt/homebrew/bin',
-      '/usr/local/bin'
-    ])
-    expect(env.PATH).toContain('/usr/bin:/bin')
-    expect(env.PATH).not.toContain('shell')
+    try {
+      const env = cliEnv('claude-cli')
+      expect(env.PATH?.split(':').slice(0, 3)).toEqual([
+        `${home}/.local/bin`,
+        '/opt/homebrew/bin',
+        '/usr/local/bin'
+      ])
+      expect(env.PATH).toContain('/usr/bin:/bin')
+      expect(env.PATH).not.toContain('shell')
+    } finally {
+      Object.defineProperty(process, 'platform', { value: previous, configurable: true })
+    }
   })
 
   it('does not prepend those bins on Windows', () => {
@@ -102,11 +107,17 @@ describe('claude status child env', () => {
   })
 
   it('a home path with a colon is not inserted into PATH', () => {
+    const previous = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     vi.stubEnv('HOME', '/Users/evil:/tmp')
     vi.stubEnv('USER', 'example-owner')
     vi.stubEnv('PATH', '/usr/bin:/bin')
-    const env = cliEnv('claude-cli')
-    expect(env.PATH?.split(':')).not.toContain('/Users/evil')
-    expect(env.PATH?.startsWith('/opt/homebrew/bin:/usr/local/bin:')).toBe(true)
+    try {
+      const env = cliEnv('claude-cli')
+      expect(env.PATH?.split(':')).not.toContain('/Users/evil')
+      expect(env.PATH?.startsWith('/opt/homebrew/bin:/usr/local/bin:')).toBe(true)
+    } finally {
+      Object.defineProperty(process, 'platform', { value: previous, configurable: true })
+    }
   })
 })

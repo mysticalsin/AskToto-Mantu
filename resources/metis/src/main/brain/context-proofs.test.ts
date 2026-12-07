@@ -28,7 +28,7 @@ describe('dispatch-time proofs read their files together and still answer the sa
     configureMeetingSpeechReadLimitBytes(1024 * 1024)
     folder = mkdtempSync(join(tmpdir(), 'asktoto-proofs-'))
     s = { meetingsFolder: folder } as Settings
-    rootId = sha(realpathSync(folder))
+    rootId = sha(realpathSync.native(folder))
     const ingested: Record<string, { at: number; ok: boolean; sourceRootId: string; sourceDigest: string }> = {}
     for (const file of files) {
       writeFileSync(join(folder, file), `body ${file}`)

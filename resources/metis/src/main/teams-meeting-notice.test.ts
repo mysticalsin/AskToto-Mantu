@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -507,24 +507,23 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
 
   it('a disk write failure after a successful post still returns posted and does not post twice', async () => {
     const { d, calls, toldDir } = deps([NOW_EVENT])
-    // Windows cannot revoke a directory write bit. Where it can, refuse the real write; elsewhere reject the writer.
-    const store = await import('./features/connectors/account-store')
-    const spy =
-      process.platform === 'win32'
-        ? vi.spyOn(store, 'writeJsonAtomic').mockRejectedValue(new Error('disk'))
-        : undefined
-    if (spy === undefined) chmodSync(toldDir, 0o555)
-    try {
-      expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
-      expect(d.log).toHaveBeenCalledWith('[teams-notice] told-store-write-failed')
-      expect(posts(calls)).toBe(1)
-      expect(() => toldText(toldDir)).toThrow()
-      expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
-      expect(posts(calls)).toBe(1)
-    } finally {
-      spy?.mockRestore()
-      if (spy === undefined) chmodSync(toldDir, 0o700)
-    }
+    // Replace the directory with a regular file after the post succeeds so persisting the told store fails
+    // on every OS (including Windows, where chmodSync cannot revoke a directory write bit).
+    const baseFetch = d.fetch
+    d.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await baseFetch(input, init)
+      if (String(input).includes('/messages')) {
+        rmSync(toldDir, { recursive: true, force: true })
+        writeFileSync(toldDir, 'blocked')
+      }
+      return response
+    }) as unknown as typeof fetch
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(d.log).toHaveBeenCalledWith('[teams-notice] told-store-write-failed')
+    expect(posts(calls)).toBe(1)
+    expect(() => toldText(toldDir)).toThrow()
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(1)
   })
 
   it('drops expired hashes, ignores a future time, and still honours a live one', async () => {

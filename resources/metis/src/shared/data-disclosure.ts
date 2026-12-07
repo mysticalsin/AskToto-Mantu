@@ -244,6 +244,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/live-coach/brief-cache-store']
   },
   {
+    id: 'general-answer-cache',
+    kind: 'personal',
+    title: 'Cached general answers',
+    reads: 'General questions you ask and their answers, reused locally without calling the AI model again.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Expired entries are pruned automatically; kept up to the cache cap until cleared.',
+    howToDelete: 'Clear the answer cache in Settings, or Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['general-answer-cache'],
+    evidence: ['src/main/features/answer-cache/general-answer-cache-store']
+  },
+  {
     id: 'onboarding-interview',
     kind: 'personal',
     title: 'Onboarding interview',
@@ -490,6 +504,21 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/teams-meeting-presence']
   },
   {
+    id: 'teams-transcripts-synced',
+    kind: 'app-component',
+    title: 'Teams transcript sync memory',
+    reads:
+      'One-way hashes of Teams meeting transcripts already imported, with sync timestamps, so they are not imported twice.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Up to 1,000 recent sync hashes kept until overwritten or erased.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-transcripts-synced.json'],
+    evidence: ['src/main/teams-transcript-sync']
+  },
+  {
     id: 'cli-login-memory',
     kind: 'app-component',
     title: 'CLI login memory',
@@ -522,7 +551,10 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     userDataEntries: [
       'asr-models',
       'local-llm',
+      'models',
       'speech-packs',
+      'voxtral-audio',
+      'whisper-sherpa',
       'managed-node',
       'managed-cli',
       'vcredist',
@@ -536,6 +568,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
+      'src/main/voxtral-provisioner',
+      'src/main/whisper-device-provisioner',
       'src/main/llm/local-models',
       'src/main/managed-node',
       'src/main/cli-installer',
@@ -555,6 +589,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Erase in Settings › Meetings › Your data removes queued reports from this Mac.',
     userDataEntries: ['feedback-outbox'],
     evidence: ['src/main/features/feedback/outbox']
+  },
+  {
+    id: 'feedback-tickets',
+    kind: 'personal',
+    title: 'Feedback tickets',
+    reads: 'Redacted feedback ticket records and approved task manifests created when you send a report.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail: 'A ticket summary and redacted bundle are shared only when you send the drafted email.',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes local feedback tickets from this Mac.',
+    userDataEntries: ['feedback-tickets'],
+    evidence: ['src/main/features/feedback/ticket-email-dispatch', 'src/main/features/feedback/approve-ticket']
   }
 ]
 

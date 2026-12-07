@@ -1028,7 +1028,7 @@ export function syncAgendaMemoryIfDue(
   opts?: { force?: boolean; nowMs?: number }
 ): Promise<number> {
   const nowMs = opts?.nowMs ?? Date.now()
-  const dir = brainDir(s)
+  let dir: string; try { dir = brainDir(s) } catch { return Promise.resolve(0) }
   const inflight = inflightSyncByDir.get(dir)
   if (inflight) return inflight
   const last = lastSyncByDir.get(dir) ?? 0

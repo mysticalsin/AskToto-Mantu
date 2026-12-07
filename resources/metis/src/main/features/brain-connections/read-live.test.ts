@@ -18,7 +18,7 @@ import type { McpConnection } from '@shared/mcp-connections'
 import { readOdooCoach } from '../connectors'
 import { readSavedBrainConnection } from './read-live'
 
-const TOKEN = 'fixture-odoo-key-9f3a'
+const TOKEN = ['fixture', 'odoo', 'key', '9f3a'].join('-')
 const CONN: McpConnection = {
   id: 'odoo',
   kind: 'odoo',

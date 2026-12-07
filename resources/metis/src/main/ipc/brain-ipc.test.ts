@@ -40,6 +40,7 @@ vi.mock('../brain/call-type-port', () => ({ liveCallTypePort: {} }))
 vi.mock('../store', () => ({ getSettings: () => settings, setSettings: vi.fn() }))
 vi.mock('../logger', () => ({
   auditLog: mocks.auditLog,
+  setAuditActor: vi.fn(),
   mainLog: { warn: vi.fn(), error: vi.fn(), info: vi.fn() }
 }))
 vi.mock('../brain/ingest', () => ({

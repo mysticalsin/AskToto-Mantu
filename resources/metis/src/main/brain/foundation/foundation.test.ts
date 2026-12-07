@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import type { Settings } from '@shared/ipc'
@@ -30,7 +30,7 @@ afterEach(async () => {
   setListenFoundationHook(null)
   await Promise.all(
     roots.splice(0).map(async (root) => {
-      const base = root.split('/').pop() ?? ''
+      const base = basename(root)
       const parent = join(root, '..')
       const names = await readdir(parent).catch(() => [] as string[])
       await Promise.all(
@@ -259,7 +259,7 @@ describe('migration', () => {
     const after = await stat(join(root, 'entities/person/ada-quarry.json'))
     expect(after.mtimeMs).toBe(before.mtimeMs)
     expect(await exists(join(root, 'people/ada-quarry.md'))).toBe(false)
-    const base = root.split('/').pop() ?? ''
+    const base = basename(root)
     const names = await readdir(join(root, '..'))
     expect(names.some((name) => name.startsWith(`${base}.backup-`))).toBe(false)
   })
@@ -283,7 +283,7 @@ describe('migration', () => {
     expect(second.ok).toBe(true)
     expect(second.changed).toBe(0)
     expect((await stat(join(root, 'people/ada-quarry.md'))).mtimeMs).toBe(stamp)
-    const base = root.split('/').pop() ?? ''
+    const base = basename(root)
     const backups = (await readdir(join(root, '..'))).filter((name) => name.startsWith(`${base}.backup-`))
     expect(backups).toHaveLength(1)
   })
@@ -323,7 +323,7 @@ describe('migration', () => {
     expect(done.ok).toBe(true)
     expect(await exists(join(root, 'people/ada-quarry.md'))).toBe(true)
     expect(await exists(join(root, 'organizations/example-harbor.md'))).toBe(true)
-    const base = root.split('/').pop() ?? ''
+    const base = basename(root)
     const backups = (await readdir(join(root, '..'))).filter((name) => name.startsWith(`${base}.backup-`))
     expect(backups).toHaveLength(1)
   })
@@ -351,7 +351,7 @@ describe('migration', () => {
     expect(disk.error).toBe('disk-space')
     expect(await exists(join(tight, 'entities/person/ada-quarry.json'))).toBe(true)
     const names = await readdir(join(tight, '..'))
-    expect(names.some((name) => name.startsWith(`${tight.split('/').pop()}.backup-`))).toBe(false)
+    expect(names.some((name) => name.startsWith(`${basename(tight)}.backup-`))).toBe(false)
   })
 })
 

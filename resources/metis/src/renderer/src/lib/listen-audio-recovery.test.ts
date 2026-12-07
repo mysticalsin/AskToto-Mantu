@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
+vi.mock('./keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./keys')>()),
+  get isWindows() {
+    return typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('win')
+  }
+}))
+
 import {
   acquireLoopback,
   createListenAudioRecovery,

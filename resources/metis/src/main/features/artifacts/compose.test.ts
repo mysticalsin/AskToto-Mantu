@@ -6,6 +6,9 @@ interface FakeWindow {
   isDestroyed(): boolean
   destroy(): void
   on(event: string, fn: () => void): void
+  once: ReturnType<typeof vi.fn>
+  removeListener: ReturnType<typeof vi.fn>
+  show: ReturnType<typeof vi.fn>
   setContentProtection: ReturnType<typeof vi.fn>
   setTitle: ReturnType<typeof vi.fn>
   webContents: {
@@ -30,6 +33,9 @@ vi.mock('electron', () => ({
       on: (event: string, fn: () => void) => {
         listeners.set(event, fn)
       },
+      once: vi.fn(),
+      removeListener: vi.fn(),
+      show: vi.fn(),
       setContentProtection: vi.fn(),
       setTitle: vi.fn(),
       webContents: { setWindowOpenHandler: vi.fn(), on: vi.fn(), loadURL: vi.fn(() => Promise.resolve()) }

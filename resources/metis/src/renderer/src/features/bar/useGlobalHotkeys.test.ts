@@ -3,6 +3,11 @@ import { mountComponent } from '../../test-helpers/hook-runtime'
 import { IDLE_SESSION } from '../../lib/meeting-session'
 import { useGlobalHotkeys } from './useGlobalHotkeys'
 
+vi.mock('../../lib/keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/keys')>()),
+  isWindows: false
+}))
+
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )

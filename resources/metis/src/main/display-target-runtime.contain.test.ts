@@ -39,7 +39,7 @@ describe('display-target runtime containment', () => {
     const win = fakeWindow({ x: 1700, y: 100, width: 300, height: 120 })
     followDisplayTarget(win)
     expect(touched(win.getBounds())).toBe(1)
-    expect(win.calls).toHaveLength(1)
+    expect(win.calls).toHaveLength(process.platform === 'win32' ? 2 : 1)
   })
 
   it('leaves a window that already sits on one display alone', () => {

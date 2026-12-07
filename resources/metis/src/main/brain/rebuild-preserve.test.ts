@@ -268,6 +268,7 @@ describe('rebuild preserves unreadable indexes', () => {
     ;(app as typeof app & { isPackaged?: boolean }).isPackaged = true
     await writeSaved(primary, indexJson(), true)
     const expected = sha256(readFileSync(primary))
+    ;(app as typeof app & { isPackaged?: boolean }).isPackaged = false
     process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
 
     const error = (() => {

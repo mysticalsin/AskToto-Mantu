@@ -111,7 +111,7 @@ async function seedLegacyWindowsProfile(): Promise<Buffer> {
 describe('windows keystore — the forced local keystore is darwin-only', () => {
   // index.ts boots Electron on import (BrowserWindow, globalShortcut, crashReporter), so its wiring is
   // pinned via the raw source text — the same structural-proof pattern as c-main-fixes.contract.test.ts.
-  const source = readSource(join(__dirname, 'index.ts'), 'utf8')
+  const source = readSource(join(__dirname, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
   const secrets = readModuleSource(__dirname, './secrets').text
 
   it('defaults the local keystore only for an isolated userData profile, not every macOS launch', () => {

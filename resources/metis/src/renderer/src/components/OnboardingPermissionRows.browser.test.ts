@@ -182,7 +182,14 @@ describe('C26 — onboarding permission rows ask only from their own Continue', 
     screen: RowsState['screen'],
     platform: 'MacIntel' | 'Win32' = 'MacIntel'
   ): Promise<void> {
-    await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
+    await page.route('https://metis.test/', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html; charset=utf-8',
+        body: '<!doctype html><html><body><div id="root"></div></body></html>'
+      })
+    )
+    await page.goto('https://metis.test/', { waitUntil: 'domcontentloaded' })
     // Pin the platform before the bundle evaluates lib/keys' isWindows, so both run on any host.
     await page.evaluate(
       ({ mic, scr, plat }) => {

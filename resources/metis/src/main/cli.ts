@@ -260,18 +260,18 @@ export async function resolveBin(bin: string): Promise<string | null> {
   }
 
   const shell = await resolveLoginShell()
-  try {
-    const { stdout } = await execFileAsync(shell, ['-lc', RESOLVE_BIN_SCRIPT], {
-      env: withCliSearchPath(childEnv({ [RESOLVE_BIN_VAR]: bin })),
-      timeout: 8_000
-    })
-    const resolved = stdout.trim() || null
-    // Only cache positive hits; null (not-found) must not be cached so that a subsequent
-    // in-app install is picked up immediately without requiring an app restart.
-    // Drop a WindowsApps-shaped path if a test stubs darwin onto a Windows fixture.
-    if (resolved && !isWindowsDesktopAlias(resolved)) return cacheResolved(bin, resolved)
-  } catch {
-    /* fall through to the user-bin + managed-CLI probes */
+  const env = withCliSearchPath(childEnv({ [RESOLVE_BIN_VAR]: bin }))
+  // On Linux hosts without /bin/zsh, retry /bin/sh if the fallback shell returns ENOENT.
+  // Only cache positive hits; null must not be cached so an in-app install is seen immediately.
+  for (const candidateShell of shell === '/bin/zsh' ? [shell, '/bin/sh'] : [shell]) {
+    try {
+      const { stdout } = await execFileAsync(candidateShell, ['-lc', RESOLVE_BIN_SCRIPT], { env, timeout: 8_000 })
+      const resolved = stdout.trim() || null
+      if (resolved && !isWindowsDesktopAlias(resolved)) return cacheResolved(bin, resolved)
+      break
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') break
+    }
   }
   for (const candidate of posixUserBinCandidates(bin)) {
     if (pathLooksLikeCliBin(candidate)) return cacheResolved(bin, candidate)

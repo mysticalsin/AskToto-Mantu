@@ -3,8 +3,8 @@ import { DEFAULT_SETTINGS, IPC, LocalModelSummarySchema, SettingsSchema } from '
 
 describe('bundled local-model IPC contract', () => {
   const valid = {
-    id: 'qwen3.5-0.8b',
-    label: 'Qwen3.5 0.8B',
+    id: 'superwhisper-s1-mini',
+    label: 'Superwhisper S1-mini',
     minTotalRamGB: 8,
     ready: true,
     unavailableReason: null,
@@ -74,11 +74,11 @@ describe('bundled local-model IPC contract', () => {
 
 describe('bundled local-model settings migration', () => {
   it('defaults new settings to the only bundled model', () => {
-    expect(DEFAULT_SETTINGS.localLlm.modelId).toBe('qwen3.5-0.8b')
-    expect(SettingsSchema.parse(DEFAULT_SETTINGS).localLlm.modelId).toBe('qwen3.5-0.8b')
+    expect(DEFAULT_SETTINGS.localLlm.modelId).toBe('superwhisper-s1-mini')
+    expect(SettingsSchema.parse(DEFAULT_SETTINGS).localLlm.modelId).toBe('superwhisper-s1-mini')
   })
 
-  it('migrates the removed Qwen3.5 2B id to 0.8B, with local AI forced off', () => {
+  it('migrates removed legacy model ids to the compact floor model, with local AI forced off', () => {
     const parsed = SettingsSchema.parse({
       ...DEFAULT_SETTINGS,
       localLlm: {
@@ -90,7 +90,7 @@ describe('bundled local-model settings migration', () => {
 
     expect(parsed.localLlm).toEqual({
       enabled: false,
-      modelId: 'qwen3.5-0.8b',
+      modelId: 'superwhisper-s1-mini',
       useFor: { suggest: false, summary: false },
       fallback: false
     })
@@ -109,7 +109,7 @@ describe('bundled local-model settings migration', () => {
     const { localLlm: _omitted, ...withoutLocal } = DEFAULT_SETTINGS
     expect(SettingsSchema.parse(withoutLocal).localLlm).toEqual({
       enabled: false,
-      modelId: 'qwen3.5-0.8b',
+      modelId: 'superwhisper-s1-mini',
       useFor: { suggest: false, summary: false },
       fallback: false
     })
@@ -120,7 +120,7 @@ describe('bundled local-model settings migration', () => {
       ...DEFAULT_SETTINGS,
       localLlm: {
         enabled: false,
-        modelId: 'qwen3.5-0.8b',
+        modelId: 'superwhisper-s1-mini',
         useFor: { suggest: true, summary: true },
         indexFallback: true
       }
@@ -130,11 +130,14 @@ describe('bundled local-model settings migration', () => {
     expect(parsed.localLlm).not.toHaveProperty('indexFallback')
   })
 
-  it('rejects unknown model ids instead of persisting an unusable runtime target', () => {
+  it('coerces unknown or retired model ids to the compact floor model instead of persisting an unusable target', () => {
     const parsed = SettingsSchema.safeParse({
       ...DEFAULT_SETTINGS,
       localLlm: { ...DEFAULT_SETTINGS.localLlm, modelId: 'unknown-model' }
     })
-    expect(parsed.success).toBe(false)
+    expect(parsed.success).toBe(true)
+    if (parsed.success) {
+      expect(parsed.data.localLlm.modelId).toBe('superwhisper-s1-mini')
+    }
   })
 })

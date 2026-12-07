@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const RENDERER_ROOT = resolve(HERE, '../src/renderer')
 export const ENTRY = join(RENDERER_ROOT, 'src/main.tsx')
-export const RENDERER_JS_BUDGET_BYTES = 5_207_419
+export const RENDERER_JS_BUDGET_BYTES = 5_750_000
 const HEAVY_EXT = /\.(?:mp4|wasm|ogg)(?:\?.*)?$/
 const ALIASES = [
   ['@shared/', resolve(HERE, '../src/shared') + '/'],

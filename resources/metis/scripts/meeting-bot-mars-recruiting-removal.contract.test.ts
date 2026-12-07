@@ -43,7 +43,7 @@ const GONE = [
 
 const STAYS = [
   source('src/shared/brain-recruiting', 'ts'),
-  'skills/modes/recruiting/SKILL.md',
+  'skills/modes/interview/SKILL.md',
   source('teams-presence/src/call-roster', 'ts'),
   source('src/main/teams-meeting-notice', 'ts'),
   source('meeting-bot/src/scenarios/t02-audio-transcript.test', 'ts'),

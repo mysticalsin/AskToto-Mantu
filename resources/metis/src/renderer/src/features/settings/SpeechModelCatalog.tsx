@@ -291,12 +291,12 @@ export function SpeechModelCatalog({
                   </span>
                   <span className="flex items-center gap-1.5">
                     {recommended && (
-                      <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-foreground)]">
+                      <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
                         Device default
                       </span>
                     )}
                     {active && (
-                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-primary)]">
+                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
                         In use
                       </span>
                     )}
@@ -340,12 +340,12 @@ export function SpeechModelCatalog({
                   </span>
                   <span className="flex items-center gap-1.5">
                     {card.recommended && (
-                      <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-foreground)]">
+                      <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
                         Device default
                       </span>
                     )}
                     {active && (
-                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-primary)]">
+                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
                         In use
                       </span>
                     )}

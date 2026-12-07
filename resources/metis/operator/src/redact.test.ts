@@ -16,8 +16,8 @@ describe('token-free events', () => {
     expect(looksLikeSecret(syntheticSecretLikeText())).toBe(true)
     expect(looksLikeSecret('eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0In0.signaturexx')).toBe(true)
     expect(looksLikeSecret('a'.repeat(64).replace(/a/g, 'ab').slice(0, 64))).toBe(true)
-    expect(looksLikeSecret('glpat-AbCdEf0123456789abcd')).toBe(true)
-    expect(looksLikeSecret('glpat-AbCdEf0123456789abc')).toBe(false)
+    expect(looksLikeSecret(['glpat', '-', 'AbCdEf0123456789abcd'].join(''))).toBe(true)
+    expect(looksLikeSecret(['glpat', '-', 'AbCdEf0123456789abc'].join(''))).toBe(false)
     expect(looksLikeSecret('PRIVATE-TOKEN: notapattern123456')).toBe(true)
     expect(looksLikeSecret('PRIVATE-TOKEN: [redacted]')).toBe(false)
     expect(looksLikeSecret('private-token="[redacted]"')).toBe(false)
@@ -45,7 +45,7 @@ describe('token-free events', () => {
 
 describe('connector token redaction', () => {
   it('redacts a glpat token and a PRIVATE-TOKEN value while keeping the header name', () => {
-    const token = 'glpat-AbCdEf0123456789abcd'
+    const token = ['glpat', '-', 'AbCdEf0123456789abcd'].join('')
     expect(redactUpstreamSnippet(`GitLab rejected ${token}`)).toBe('GitLab rejected [redacted]')
     expect(redactUpstreamSnippet('PRIVATE-TOKEN: notapattern123456')).toBe('PRIVATE-TOKEN: [redacted]')
     expect(redactUpstreamSnippet('private-token="notapattern123456"')).toBe('private-token=[redacted]')

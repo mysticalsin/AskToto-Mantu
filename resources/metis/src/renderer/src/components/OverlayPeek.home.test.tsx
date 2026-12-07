@@ -17,15 +17,19 @@ const IDLE = peekView({
 
 /** The Island peek reveals the overlay. History is inside that overlay; there is no second window. */
 describe('notch peek reveals the overlay', () => {
-  it('click, hover and focus reveal the bar, including when motion is reduced', () => {
+  it('click and keyboard focus reveal the bar without hover hijacking the satellite circle, including when motion is reduced', () => {
     const onReveal = vi.fn()
     const element = OverlayPeekBody({ view: IDLE, reducedMotion: true, onReveal, stealth: false })
     const button = (element.props as { children: JSX.Element }).children
-    const props = button.props as { onClick: () => void; onPointerEnter: () => void; onFocus: () => void }
+    const props = button.props as {
+      onClick: () => void
+      onPointerEnter?: () => void
+      onFocus: (e: { currentTarget: { matches: (sel: string) => boolean } }) => void
+    }
+    expect(props.onPointerEnter).toBeUndefined()
     props.onClick()
-    props.onPointerEnter()
-    props.onFocus()
-    expect(onReveal).toHaveBeenCalledTimes(3)
+    props.onFocus({ currentTarget: { matches: () => true } })
+    expect(onReveal).toHaveBeenCalledTimes(2)
   })
 
   it('the accessible name says the click shows Metis', () => {

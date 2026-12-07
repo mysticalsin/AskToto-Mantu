@@ -19,7 +19,7 @@ function productionSources(dir: string): string[] {
 }
 
 const sources = productionSources(srcRoot).map((file) => ({
-  file: relative(repoRoot, file),
+  file: relative(repoRoot, file).replace(/\\/g, '/'),
   text: readFileSync(file, 'utf8')
 }))
 
@@ -47,12 +47,12 @@ describe('Teams auto-join disposition (D-18)', () => {
 
   it('no source file calls a Teams join or calling API', () => {
     const pattern =
-      /\/communications\/calls|\/communications\/onlineMeetings|joinMeeting|Calls\.JoinGroupCall|Calls\.InitiateGroupCall|OnlineMeetings\.ReadWrite/
+      /\/communications\/calls|\/communications\/onlineMeetings|\bjoinMeeting\b|Calls\.JoinGroupCall|Calls\.InitiateGroupCall|OnlineMeetings\.ReadWrite/
     expect(offenders(pattern)).toEqual([])
   })
 
   it('main process never opens a meeting join URL programmatically', () => {
-    const mainPrefix = join('src', 'main') + '/'
+    const mainPrefix = 'src/main/'
     const hits = sources
       .filter((s) => s.file.startsWith(mainPrefix))
       .filter((s) =>

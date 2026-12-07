@@ -6,8 +6,11 @@
 import { describe, expect, it } from 'vitest'
 import { OVERLAY_LEAVE_PARK_MS, decideCursorWatch, overlayWatchStep, pointInRect } from './cursor-watch'
 import {
+  HOVER_ISLAND_WIDTH_MAX_PX,
   MANTU_BRAND_PURPLE,
   OVERLAY_HIDE_PARK,
+  OVERLAY_ISLAND_PEEK,
+  OVERLAY_PEEK_WIDTH_PAD,
   OVERLAY_TRANSPARENT_BACKGROUND,
   TEAMS_MEETING_CHROME_Y,
   ULTRON_PURPLE_HAIRLINE,
@@ -222,7 +225,8 @@ describe('MQA-289 — leftover 880×133 at Y=39 is a fat trigger; park stays Y=0
     expect(isFatHoverTrigger(hide, TOTOS_MAC.workArea.y)).toBe(false)
     const island = parkAfterExclusiveOnboarding('island', TOTOS_MAC, 8)
     expect(island.y).toBe(0)
-    expect(island.width).toBeLessThan(200)
+    expect(island.width).toBe(OVERLAY_ISLAND_PEEK.width + OVERLAY_PEEK_WIDTH_PAD)
+    expect(island.width).toBeLessThanOrEqual(HOVER_ISLAND_WIDTH_MAX_PX)
     const rest = hoverWatchRestRect('hide', TOTOS_MAC)
     expect(rest.y).toBe(0)
     // Owner decision OD-23 (M2-0431): the notch area only, not the whole menu bar.

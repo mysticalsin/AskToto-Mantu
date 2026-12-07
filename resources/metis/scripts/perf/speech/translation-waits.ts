@@ -12,13 +12,26 @@ export async function translationWaits(linesPerMin: number, count?: number): Pro
   vi.useFakeTimers()
   vi.setSystemTime(0)
   const waits: number[] = []
-  const arrivals: number[] = []
+  const arrivals = new Map<string, number>()
   const channels = createTranslationChannels({
     readTarget: () => 'fr',
-    translate() {
-      waits.push(Math.max(0, Date.now() - (arrivals[waits.length] ?? Date.now())))
+    translate(request) {
+      const now = Date.now()
+      const items = request.lines ?? [{ utteranceId: request.utteranceId }]
+      for (const item of items) {
+        const arrivedAt = arrivals.get(item.utteranceId) ?? now
+        waits.push(Math.max(0, now - arrivedAt))
+      }
       return new Promise((resolveWait) => {
-        setTimeout(() => resolveWait({ kind: 'ok', text: 'ok', lowConfidence: false }), 800)
+        setTimeout(
+          () =>
+            resolveWait(
+              request.lines
+                ? { kind: 'lines', lines: request.lines.map(() => ({ text: 'ok', lowConfidence: false })) }
+                : { kind: 'ok', text: 'ok', lowConfidence: false }
+            ),
+          800
+        )
       })
     },
     push: { segment() {}, retract() {}, reset() {}, status() {} },
@@ -31,10 +44,11 @@ export async function translationWaits(linesPerMin: number, count?: number): Pro
     for (let i = 0; i < n; i++) {
       const delta = i * gap - Date.now()
       if (delta > 0) await vi.advanceTimersByTimeAsync(delta)
-      arrivals.push(Date.now())
+      const utteranceId = `u${i}`
+      arrivals.set(utteranceId, Date.now())
       channels.onUtterance(frame, 1, {
         scope,
-        utteranceId: `u${i}`,
+        utteranceId,
         revision: 1,
         state: 'final',
         text: `line ${i}`,

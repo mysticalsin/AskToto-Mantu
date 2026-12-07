@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+vi.mock('./keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./keys')>()),
+  isWindows: false
+}))
+
 import { runLoopbackSelfTest } from './loopback-self-test'
 
 /**

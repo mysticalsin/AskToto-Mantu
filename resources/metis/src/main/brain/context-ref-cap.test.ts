@@ -33,7 +33,7 @@ describe('brain context source cap', () => {
     resetMatchKeyCacheForTests()
     folder = mkdtempSync(join(tmpdir(), 'asktoto-refcap-'))
     s = { meetingsFolder: folder } as Settings
-    const rootId = sha(realpathSync(folder))
+    const rootId = sha(realpathSync.native(folder))
     const ingested: Record<string, { at: number; ok: boolean; sourceRootId: string; sourceDigest: string }> = {}
     const meetingsOf = (from: number) =>
       Array.from({ length: 30 }, (_, k) => {
@@ -72,7 +72,7 @@ describe('brain context source cap', () => {
   })
 
   it('a later entity that alone exceeds the cap is left out rather than half-proved', async () => {
-    const rootId = sha(realpathSync(folder))
+    const rootId = sha(realpathSync.native(folder))
     const index = readIndex(s)
     const ingested = { ...index.ingested }
     const many = Array.from({ length: 70 }, (_, k) => {

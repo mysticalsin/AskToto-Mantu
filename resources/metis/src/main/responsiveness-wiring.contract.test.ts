@@ -30,7 +30,11 @@ describe('ask seams in index.ts', () => {
     expect(body).toMatch(
       /if \(!gotToken\) \{\r?\n\s*ttftMs = Date\.now\(\) - startedAt\r?\n(?:.*\r?\n)*?\s*askTiming\.firstVisible\(req\.id\)/
     )
-    expect(indexSrc.match(/askTiming\.firstVisible\(/g)).toHaveLength(1)
+    expect(body.match(/askTiming\.firstVisible\(/g)).toHaveLength(1)
+    // Beyond paint(), only the two non-streaming fast paths (general answer cache hit + OCR screen fallback) emit visible answers.
+    expect(indexSrc.match(/askTiming\.firstVisible\(/g)).toHaveLength(3)
+    expect(indexSrc).toMatch(/tryAnswerFromGeneralCache\([\s\S]{0,400}firstVisible: \(askId\) => askTiming\.firstVisible\(askId\)/)
+    expect(indexSrc).toMatch(/const tryOcrScreenFallback = \(\): boolean => \{[\s\S]{0,300}askTiming\.firstVisible\(req\.id\)/)
   })
 
   it('cancels through the timed helper instead of calling abort by hand', () => {

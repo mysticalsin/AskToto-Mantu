@@ -13,7 +13,9 @@ describe('Settings › Privacy › Background observation (R111, D-19)', () => {
 
   it('is rendered in the Privacy tab', () => {
     const root = readModuleSource(__dirname, './SettingsRoot').text
-    const privacy = root.slice(root.indexOf("tab === 'privacy'"), root.indexOf("tab === 'about'"))
+    const privacyStart = root.indexOf("tab === 'privacy'")
+    expect(privacyStart).toBeGreaterThan(-1)
+    const privacy = root.slice(privacyStart, root.indexOf("tab === 'about'", privacyStart))
     expect(privacy).toContain('<PrivacyObservationSections />')
     const sections = readModuleSource(__dirname, './PrivacyObservationSections').text
     expect(sections).toContain('<AmbientObservationSection />')

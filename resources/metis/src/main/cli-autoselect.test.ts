@@ -21,15 +21,29 @@ let argvLog: string
 function fakeCli(name: 'claude' | 'codex', status: 'in' | 'out' | 'capped' | 'absent'): void {
   if (status === 'absent') return
   const body: Record<string, string> = {
-    in: name === 'claude' ? `echo '{"loggedIn":true,"authMethod":"claude.ai"}'` : 'echo "Logged in using an account"',
-    out: name === 'claude' ? `echo '{"loggedIn":false}'` : 'echo "Not logged in"; exit 1',
+    in:
+      name === 'claude'
+        ? `console.log('{"loggedIn":true,"authMethod":"claude.ai"}')`
+        : `console.log('Logged in using an account')`,
+    out:
+      name === 'claude'
+        ? `console.log('{"loggedIn":false}')`
+        : `console.log('Not logged in'); process.exit(1)`,
     capped:
       name === 'claude'
-        ? `echo '{"loggedIn":true}'; echo "Weekly usage limit reached" >&2`
-        : 'echo "Logged in using an account. Weekly usage limit reached"'
+        ? `console.log('{"loggedIn":true}'); console.error('Weekly usage limit reached')`
+        : `console.log('Logged in using an account. Weekly usage limit reached')`
   }
-  const path = join(dir, name)
-  writeFileSync(path, `#!/bin/sh\necho "${name} $*" >> "${argvLog}"\n${body[status]}\n`)
+  const path = join(dir, `${name}.mjs`)
+  writeFileSync(
+    path,
+    [
+      `import { appendFileSync } from 'node:fs'`,
+      `appendFileSync(${JSON.stringify(argvLog)}, ${JSON.stringify(name)} + ' ' + process.argv.slice(2).join(' ') + '\\n')`,
+      body[status],
+      ''
+    ].join('\n')
+  )
   chmodSync(path, 0o755)
 }
 
@@ -37,10 +51,10 @@ function fakeCli(name: 'claude' | 'codex', status: 'in' | 'out' | 'capped' | 'ab
 function probeFor(id: CliProviderId): Promise<CliSessionVerdict> {
   if (id !== 'claude-cli' && id !== 'codex-cli') return Promise.resolve('missing') // Gemini and Cursor are not installed here
   const name = id === 'claude-cli' ? 'claude' : 'codex'
-  const bin = join(dir, name)
+  const bin = join(dir, `${name}.mjs`)
   if (!existsSync(bin)) return Promise.resolve('missing')
   const args = id === 'claude-cli' ? ['auth', 'status'] : ['login', 'status']
-  return run(bin, args).then(
+  return run(process.execPath, [bin, ...args]).then(
     (r) => classifyCliStatusOutput(id, r.stdout, r.stderr),
     (e: { stdout?: string; stderr?: string }) =>
       classifyCliStatusOutput(id, e.stdout ?? '', e.stderr ?? '', { failed: true })
@@ -128,7 +142,7 @@ describe('P0 #2: the signed-in CLI answers Ask with no setup', () => {
     fakeCli('claude', 'in')
     fakeCli('codex', 'in')
     await harness().go()
-    const lines = readFileSync(argvLog, 'utf8').trim().split('\n').sort()
+    const lines = readFileSync(argvLog, 'utf8').trim().split(/\r?\n/).sort()
     expect(lines).toEqual(['claude auth status', 'codex login status'])
   })
 

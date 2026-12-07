@@ -1,4 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+// Pin a standard workstation budget so adaptiveDeviceBudget() uses the default 6s idle cadence
+// even on 2-core / 4-core CI runners (ubuntu-latest / windows-latest).
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return {
+    ...actual,
+    cpus: () => Array.from({ length: 10 }, () => ({ model: 'test-cpu', speed: 2400, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } })),
+    totalmem: () => 32 * 1024 ** 3
+  }
+})
+
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
 import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
 import { createScreenPreprocess, type ScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'

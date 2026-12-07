@@ -209,9 +209,6 @@
   background: var(--color-ink-3);
 }
 /* Stealth indicator is rendered inside the WebGL2 liquid-morph silhouette (no rectangular border). */
-.overlay-peek--stealth {
-  filter: drop-shadow(0 0 6px var(--color-accent-glow));
-}
 .overlay-peek--stealth .overlay-peek__grip > span {
   background: rgba(219, 190, 255, 0.85);
 }

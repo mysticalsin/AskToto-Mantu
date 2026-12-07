@@ -222,15 +222,17 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['brain-policy-client.ts::brain-policy-cache.json', store('brain-policy-cache.json')],
   ['operator-enrollment-runtime.ts::managed-config.json', store('managed-config.json')],
   ['operator-queue.ts::operator-queue.json', store('operator-queue.json')],
-  ['speaker-id.ts::package.json', skip(MANIFEST)],
   ['speaker-id.ts::voiceprints.bin', store('voiceprints.bin')],
   ['speaker-id.ts::voiceprints.json', store('voiceprints.json')],
+  ['speaker-model-ensure.ts::package.json', skip(MANIFEST)],
+  ['speaker-segmentation-ensure.ts::package.json', skip(MANIFEST)],
   ['speech-desktop-boundary.ts::managed-config.json', store('managed-config.json')],
   ['speech-pack-bootstrap.ts::component-offload-receipts.json', store('component-offload-receipts.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-acks.json', store('desktop-action-acks.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
   ['teams-meeting-notice.ts::teams-notice-told.json', store('teams-notice-told.json')],
   ['teams-meeting-presence.ts::teams-presence-active.json', store('teams-presence-active.json')],
+  ['teams-transcript-sync.ts::teams-transcripts-synced.json', store('teams-transcripts-synced.json')],
   ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
   [
     'lifecycle/startup-reason.ts::metis-startup-reason.json',
@@ -249,6 +251,27 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/feedback/outbox.ts::${id}.bin', store('feedback-outbox')],
   ['features/feedback/outbox.ts::${item.payload.reportId}.bin', store('feedback-outbox')],
   ['features/feedback/outbox.ts::feedback-outbox', store('feedback-outbox')],
+  ['features/feedback/approve-ticket.ts::${ticketId}.json', store('feedback-tickets')],
+  ['features/feedback/approve-ticket.ts::${ticketId}.task.json', store('feedback-tickets')],
+  ['features/feedback/approve-ticket.ts::feedback-tickets', store('feedback-tickets')],
+  ['features/feedback/ticket-email-dispatch.ts::${ticketId}.json', store('feedback-tickets')],
+  ['features/feedback/ticket-email-dispatch.ts::feedback-tickets', store('feedback-tickets')],
+  [
+    'features/feedback/ticket-email-dispatch.ts::ticket.json',
+    skip('an exported ticket file written to the user Downloads bundle and email draft')
+  ],
+  [
+    'features/feedback/ticket-email-dispatch.ts::report.json',
+    skip('an exported redacted report written to the user Downloads bundle')
+  ],
+  [
+    'features/feedback/ticket-email-dispatch.ts::diagnostics.log',
+    skip('an exported redacted diagnostics log written to the user Downloads bundle')
+  ],
+  [
+    'features/feedback/ticket-email-dispatch.ts::Metis-Diagnostics-${ticketId}.log',
+    skip('an exported redacted diagnostics log attached to the email draft in Downloads')
+  ],
   [
     'ipc/feedback-ipc.ts::report.json',
     skip('a member name inside the in-memory feedback archive, not a file on disk')

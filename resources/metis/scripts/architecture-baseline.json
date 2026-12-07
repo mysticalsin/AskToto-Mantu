@@ -60,7 +60,7 @@
     "src/main/brain/agenda-memory.ts": 1058,
     "src/main/brain/corrections.ts": 1608,
     "src/main/brain/ingest.ts": 2820,
-    "src/main/brain/ontology-engine.ts": 1774,
+    "src/main/brain/ontology-engine.ts": 1684,
     "src/main/brain/publish.ts": 953,
     "src/main/brain/store.ts": 1222,
     "src/main/cli.ts": 1649,

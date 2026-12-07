@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { userInfo } from 'node:os'
 import {
   LOGIN_SHELL_FALLBACK,
@@ -15,7 +15,7 @@ import {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...actual, readFile: vi.fn(actual.readFile) }
+  return { ...actual, readFile: vi.fn(actual.readFile), stat: vi.fn(actual.stat) }
 })
 
 const REAL_PLATFORM = process.platform
@@ -293,12 +293,28 @@ describe('resolveLoginShell', () => {
 
   it('reads the shells file once through the shared cache', async () => {
     clearLoginShellCacheForTests()
-    const mocked = vi.mocked(readFile)
-    mocked.mockClear()
-    await resolveLoginShell({ SHELL: '/tmp/evil' })
-    await resolveLoginShell({ SHELL: '/tmp/evil' })
-    const reads = mocked.mock.calls.filter((call) => call[0] === LOGIN_SHELLS_FILE)
-    expect(reads).toHaveLength(1)
+    const mockedRead = vi.mocked(readFile)
+    const mockedStat = vi.mocked(stat)
+    mockedRead.mockClear()
+    mockedStat.mockClear()
+    mockedStat.mockImplementation(async (target) => {
+      if (target === '/etc') return { mode: 0o040755, isFile: () => false } as Awaited<ReturnType<typeof stat>>
+      if (target === LOGIN_SHELLS_FILE) return { mode: 0o100644, isFile: () => true } as Awaited<ReturnType<typeof stat>>
+      return undefined as unknown as Awaited<ReturnType<typeof stat>>
+    })
+    mockedRead.mockImplementation(async (target) => {
+      if (target === LOGIN_SHELLS_FILE) return '/bin/bash\n/bin/zsh\n'
+      return ''
+    })
+    try {
+      await resolveLoginShell({ SHELL: '/tmp/evil' })
+      await resolveLoginShell({ SHELL: '/tmp/evil' })
+      const reads = mockedRead.mock.calls.filter((call) => call[0] === LOGIN_SHELLS_FILE)
+      expect(reads).toHaveLength(1)
+    } finally {
+      mockedStat.mockReset()
+      mockedRead.mockReset()
+    }
   })
 })
 

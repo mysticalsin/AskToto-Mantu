@@ -96,7 +96,12 @@ describe('Dust CLI and the local keystore', () => {
     execFileMock.mockImplementation((...args: unknown[]) => {
       commands.push(String(args[0]))
       const cb = args.at(-1) as (err: null, stdout: string, stderr: string) => void
-      const account = JSON.stringify(args[1])
+      const argv = Array.isArray(args[1]) ? (args[1] as string[]) : []
+      const encIndex = argv.indexOf('-EncodedCommand')
+      const account =
+        encIndex >= 0 && argv[encIndex + 1]
+          ? Buffer.from(argv[encIndex + 1], 'base64').toString('utf16le')
+          : JSON.stringify(argv)
       const stdout = account.includes('access_token')
         ? 'synthetic-token'
         : account.includes('workspace_sid')
@@ -124,7 +129,12 @@ describe('Dust CLI and the local keystore', () => {
     execFileMock.mockClear()
     execFileMock.mockImplementation((...args: unknown[]) => {
       const cb = args.at(-1) as (err: Error | null, stdout?: string, stderr?: string) => void
-      const account = JSON.stringify(args[1])
+      const argv = Array.isArray(args[1]) ? (args[1] as string[]) : []
+      const encIndex = argv.indexOf('-EncodedCommand')
+      const account =
+        encIndex >= 0 && argv[encIndex + 1]
+          ? Buffer.from(argv[encIndex + 1], 'base64').toString('utf16le')
+          : JSON.stringify(argv)
       if (account.includes('access_token')) cb(null, 'synthetic-token', '')
       else cb(Object.assign(new Error('missing'), { status: 44 }))
     })

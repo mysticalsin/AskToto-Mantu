@@ -23,7 +23,7 @@ describe('G20: main wires the credential lifecycle at the real boundaries', () =
   })
 
   it('runs sign-out cleanup from the one place every session end passes through', () => {
-    const body = sliceFrom(index, 'function revokePrivilegedSurface(): void {', 900)
+    const body = sliceFrom(index, 'function revokePrivilegedSurface(): void {', 1500)
     expect(body).toMatch(/credentialLifecycle\.onSessionCleared\(\)/)
     expect(index).toMatch(
       /setSessionClearedHandler\(commandControl\.wrapLifecycleListener\('auth_session_cleared', revokePrivilegedSurface\)\)/

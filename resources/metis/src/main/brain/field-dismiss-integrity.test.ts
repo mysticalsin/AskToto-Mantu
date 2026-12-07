@@ -265,7 +265,7 @@ describe('field dismiss review round', () => {
       await ingest(meeting('other-stage'), '2026-06-02', 'm2.md')
       writeFileSync(join(folder, 'm1.md'), md('2026-06-01').replace('---\n\n', 'confidential: true\n---\n\n'))
       await retractMeeting(s, 'm1.md', { reason: 'confidential' })
-      const leaks = brainFiles(s).filter((f) => !f.path.includes('/meetings/') && f.text.includes(SECRET))
+      const leaks = brainFiles(s).filter((f) => !f.path.replace(/\\/g, '/').includes('/meetings/') && f.text.includes(SECRET))
       expect(leaks.map((f) => f.path)).toEqual([])
     })
 

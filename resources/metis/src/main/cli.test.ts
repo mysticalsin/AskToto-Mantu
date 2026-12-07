@@ -95,6 +95,12 @@ async function tick(turns = 3): Promise<void> {
   for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
+async function waitForSpawn(maxTurns = 300): Promise<void> {
+  for (let i = 0; i < maxTurns && h.spawnImpl.mock.calls.length === 0; i++) {
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
 /** A fake ChildProcess: real Readable streams (so readline's createInterface behaves exactly as it
  *  does against a real spawn) wrapped in a real EventEmitter. Mirrors cli-win.test.ts's fakeChild. */
 function fakeChild(): {
@@ -500,7 +506,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
         idleMs: 1000,
         handlers: { onDelta, onDone: vi.fn(), onError }
       })
-      await tick(80)
+      await waitForSpawn()
       expect(h.spawnImpl).toHaveBeenCalled()
       vi.advanceTimersByTime(1000)
       expect(onError).toHaveBeenCalledTimes(1)
@@ -630,6 +636,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
     // Fake ONLY the watchdog's own timer family — readline/PassThrough delivery keeps running on real
     // nextTick/setImmediate, so lines can be fed in between clock advances.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    binProbe.hit = false
     clearBinCache()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
@@ -640,6 +647,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
     fsp.rm.mockResolvedValue(undefined)
   })
   afterEach(() => {
+    binProbe.hit = null
     vi.useRealTimers()
     Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true })
   })
@@ -661,7 +669,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
       idleMs: 45_000,
       handlers: { onDelta, onDone, onError }
     })
-    await tick(6)
+    await waitForSpawn()
     expect(h.spawnImpl).toHaveBeenCalled()
 
     // 132s of a 45s budget, with the CLI reporting progress the whole way — the shape of a real
@@ -693,7 +701,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
       idleMs: 45_000,
       handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError }
     })
-    await tick(6)
+    await waitForSpawn()
     expect(h.spawnImpl).toHaveBeenCalled()
 
     stdout.write('still working on it\n')
@@ -965,13 +973,17 @@ describe('connectCliSession — Settings Connect never auto-sends a billed turn'
 describe('posixUserBinCandidates', () => {
   it('points at ~/.local/bin, ~/.hermes/node/bin, and Homebrew for GUI PATH gaps', () => {
     const prev = process.env.HOME
-    process.env.HOME = '/Users/example-owner'
-    expect(posixUserBinCandidates('claude')).toEqual([
-      '/Users/example-owner/.local/bin/claude',
-      '/Users/example-owner/.hermes/node/bin/claude',
-      '/opt/homebrew/bin/claude',
-      '/usr/local/bin/claude'
-    ])
-    process.env.HOME = prev
+    try {
+      process.env.HOME = '/Users/example-owner'
+      expect(posixUserBinCandidates('claude')).toEqual([
+        '/Users/example-owner/.local/bin/claude',
+        '/Users/example-owner/.hermes/node/bin/claude',
+        '/opt/homebrew/bin/claude',
+        '/usr/local/bin/claude'
+      ])
+    } finally {
+      if (prev === undefined) delete process.env.HOME
+      else process.env.HOME = prev
+    }
   })
 })

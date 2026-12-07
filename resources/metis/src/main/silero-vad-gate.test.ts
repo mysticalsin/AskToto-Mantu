@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -243,17 +244,19 @@ describe('silero-vad-gate', () => {
   })
 
   it('resolves silero_vad.onnx under baseDir or resourcesPath', () => {
+    const resModel = join('/app/Contents/Resources', 'models', 'vad', 'silero_vad.onnx')
     const hit = resolveSileroVadModelPath('/repo/metis', {
-      existsSync: (candidate) => candidate === '/app/Contents/Resources/models/vad/silero_vad.onnx',
+      existsSync: (candidate) => candidate === resModel,
       resourcesPath: '/app/Contents/Resources'
     })
-    expect(hit).toBe('/app/Contents/Resources/models/vad/silero_vad.onnx')
+    expect(hit).toBe(resModel)
 
+    const localModel = join('/repo/metis', 'resources', 'models', 'vad', 'silero_vad.onnx')
     const local = resolveSileroVadModelPath('/repo/metis', {
-      existsSync: (candidate) => candidate === '/repo/metis/resources/models/vad/silero_vad.onnx',
+      existsSync: (candidate) => candidate === localModel,
       resourcesPath: '/app/Contents/Resources'
     })
-    expect(local).toBe('/repo/metis/resources/models/vad/silero_vad.onnx')
+    expect(local).toBe(localModel)
   })
 
   it('MQA-237: always calls vad.front(false) so Electron never creates N-API external buffers', () => {
@@ -293,6 +296,7 @@ describe('silero-vad-gate', () => {
     const prevUserData = process.env.ASKTOTO_USERDATA
     process.env.ASKTOTO_USERDATA = '/tmp/metis-userdata'
     try {
+      const encoderModel = join('/user/speech-packs/parakeet/1', 'silero_vad.onnx')
       const besideEncoder = (
         resolveSileroVadModelPath as (
           baseDir?: string,
@@ -303,11 +307,12 @@ describe('silero-vad-gate', () => {
           }
         ) => string | null
       )('/repo/metis', {
-        existsSync: (candidate) => candidate === '/user/speech-packs/parakeet/1/silero_vad.onnx',
+        existsSync: (candidate) => candidate === encoderModel,
         extraDirs: ['/user/speech-packs/parakeet/1']
       })
-      expect(besideEncoder).toBe('/user/speech-packs/parakeet/1/silero_vad.onnx')
+      expect(besideEncoder).toBe(encoderModel)
 
+      const vadSubdirModel = join('/user/speech-packs/parakeet/1', 'vad', 'silero_vad.onnx')
       const vadSubdir = (
         resolveSileroVadModelPath as (
           baseDir?: string,
@@ -318,15 +323,16 @@ describe('silero-vad-gate', () => {
           }
         ) => string | null
       )('/repo/metis', {
-        existsSync: (candidate) => candidate === '/user/speech-packs/parakeet/1/vad/silero_vad.onnx',
+        existsSync: (candidate) => candidate === vadSubdirModel,
         extraDirs: ['/user/speech-packs/parakeet/1']
       })
-      expect(vadSubdir).toBe('/user/speech-packs/parakeet/1/vad/silero_vad.onnx')
+      expect(vadSubdir).toBe(vadSubdirModel)
 
+      const userDataModel = join('/tmp/metis-userdata', 'models', 'vad', 'silero_vad.onnx')
       const fromUserData = resolveSileroVadModelPath('/repo/metis', {
-        existsSync: (candidate) => candidate === '/tmp/metis-userdata/models/vad/silero_vad.onnx'
+        existsSync: (candidate) => candidate === userDataModel
       })
-      expect(fromUserData).toBe('/tmp/metis-userdata/models/vad/silero_vad.onnx')
+      expect(fromUserData).toBe(userDataModel)
     } finally {
       if (prevUserData === undefined) delete process.env.ASKTOTO_USERDATA
       else process.env.ASKTOTO_USERDATA = prevUserData

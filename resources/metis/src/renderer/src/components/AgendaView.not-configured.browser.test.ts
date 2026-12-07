@@ -23,6 +23,7 @@ import { AgendaView } from ${modulePath('components/AgendaView.tsx')}
 
 const calls = { calendar: 0, signIn: 0 }
 window.toto = {
+  getSettings: async () => ({ microsoftAuth: 'active' }),
   calendarToday: async () => {
     calls.calendar += 1
     return { ok: false, needsConsent: true }

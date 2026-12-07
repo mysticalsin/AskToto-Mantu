@@ -2,10 +2,10 @@
  * Ask hot-path latency harness (benchmark only, never imported by production code).
  * Prints a JSON table to stdout; asserts nothing about speed. Run: npx vitest run src/main/perf/ask-hotpath.perf.test.ts
  */
-import { describe, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { PersonEntitySchema, AccountEntitySchema, DealEntitySchema } from '@shared/brain'
@@ -228,6 +228,22 @@ describe('ask hot path latency', () => {
   })
 
   it('print', () => {
-    writeFileSync(process.env.PERF_OUT || '/Users/tony/Developer/Metis/_relay/goal-loop/perf-work/results.json', JSON.stringify(out, null, 1))
+    const payload = JSON.stringify(out, null, 1)
+    if (process.env.PERF_OUT) {
+      mkdirSync(dirname(process.env.PERF_OUT), { recursive: true })
+      writeFileSync(process.env.PERF_OUT, payload)
+      return
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'ask-hotpath-perf-'))
+    try {
+      const dest = join(dir, 'results.json')
+      writeFileSync(dest, payload)
+      expect(JSON.parse(readFileSync(dest, 'utf8'))).toMatchObject({
+        redact_20KB_ms: expect.any(Number),
+        plan_ask_ms: expect.any(Number)
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

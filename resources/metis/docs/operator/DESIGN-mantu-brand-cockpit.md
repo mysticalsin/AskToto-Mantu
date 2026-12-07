@@ -58,4 +58,4 @@ This upgrade brings full Mantu Group visual identity across both Light and Dark 
 3. **Playwright Visual & Aspect-Ratio Verification (Light + Dark + ExCom):**
    - Assert Mantu SVG logo rendered bounding box has `width / height` ratio within `0.95..1.05` (exact 1:1 square aspect ratio, zero distortion) on both light and dark surfaces.
    - Capture full-page screenshots of `#impact` (Light, Dark, ExCom Mode), `#overview` (Light + Dark), and `#realtime` (Dark) and visually inspect every image before deploying.
-4. **Live Deploy & Smoke Test:** Deploy to Cloudflare (`metis-operator.tony-walteur.workers.dev`), check `wrangler versions view` secrets/vars, and pass `smoke.mjs`.
+4. **Live Deploy & Smoke Test:** Deploy to Cloudflare (`metis-operator.example.workers.dev`), check `wrangler versions view` secrets/vars, and pass `smoke.mjs`.

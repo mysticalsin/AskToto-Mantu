@@ -969,7 +969,7 @@ describe('resource census representative profile', () => {
       routingMode: 'local',
       localLlm: {
         enabled: true,
-        modelId: 'qwen3.5-0.8b',
+        modelId: 'superwhisper-s1-mini',
         useFor: { suggest: true, summary: true },
         fallback: true
       }
@@ -1005,7 +1005,7 @@ describe('resource census representative profile', () => {
         profileKind: 'representative-synthetic',
         meetingCount: 59,
         layout: 'bar',
-        localLlm: { enabled: true, modelId: 'qwen3.5-0.8b' },
+        localLlm: { enabled: true, modelId: 'superwhisper-s1-mini' },
         brain: { enabled: true },
         datalessMeetings: 0
       })
