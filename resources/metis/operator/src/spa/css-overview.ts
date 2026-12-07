@@ -12,10 +12,41 @@ export const OVERVIEW_CSS = `
 }
 .ov-pair > .card { min-width: 0; }
 .geo-map-card { padding-bottom: 12px; }
+.geo-map-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap;
+}
+.geo-map-head .eyebrow { margin: 0; }
+.geo-map-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.geo-map-meta { color: var(--ink2); font: 500 11px var(--mono); }
+.geo-map-reset { padding: 3px 8px; font-size: 11px; }
+.geo-map-reset[hidden] { display: none; }
+.geo-map-hint { margin-top: 6px; font-size: 11px; }
 .geo-map-card .corner-map-svg {
   width: 100%; height: auto; aspect-ratio: 520 / 300;
-  margin: 4px 0 0; border-radius: var(--radius-control);
+  margin: 8px 0 0; border-radius: var(--radius-control);
   background: var(--map-ocean);
+}
+.corner-map-svg path[data-iso].is-active { cursor: pointer; transition: opacity 0.14s ease; }
+.corner-map-svg path[data-iso].is-active:hover { opacity: 0.85; }
+.corner-map-svg path[data-iso].is-selected { stroke: var(--ink); stroke-width: 1.4px; }
+.corner-user-pin { cursor: pointer; }
+.corner-user-halo {
+  fill: color-mix(in srgb, var(--live) 28%, transparent);
+  stroke: var(--live); stroke-width: 1px;
+}
+.corner-user-dot {
+  fill: var(--live); stroke: var(--surface); stroke-width: 1.4px;
+}
+.ov-impact-strip {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; padding: 14px 18px;
+}
+.ov-impact-strip .eyebrow { margin: 0 0 4px; }
+.ov-impact-cta {
+  display: inline-flex; align-items: center; text-decoration: none;
+  padding: 8px 14px; border-radius: var(--radius-control);
+  font-size: 12px; font-weight: 600; white-space: nowrap;
 }
 .works-path {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));

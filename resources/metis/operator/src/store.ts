@@ -400,6 +400,7 @@ export interface OperatorStore {
   rateBucketCount?(): number
   upsertSeat(row: SeatRow): Promise<void>
   updateSeatApproval(deviceId: string, approval: string): Promise<boolean>
+  deleteSeat?(deviceId: string): Promise<boolean>
   getSeat(deviceId: string): Promise<SeatRow | null>
   /** True only when this device inserted or updated its own Ask id. */
   insertAsk(row: AskRow): Promise<boolean>
@@ -456,6 +457,7 @@ export interface OperatorStore {
   /** Atomically bind an active verified licence to one device, preserving admin revocation. */
   bindIssuedLicense(jti: string, keyHash: string, deviceId: string, now: number): Promise<boolean>
   revokeIssuedLicense(jti: string, now: number): Promise<boolean>
+  deleteIssuedLicense?(jti: string): Promise<boolean>
 
   // Sessions (operator/src/sessions.ts owns the pure 2-minute-gap math this wraps with I/O).
   touchSession(
@@ -720,6 +722,13 @@ export function memoryStore(): OperatorStore {
       seats.set(deviceId, { ...prev, approval })
       return true
     },
+    async deleteSeat(deviceId) {
+      if (!seats.has(deviceId)) return false
+      seats.delete(deviceId)
+      for (const [id, s] of sessions) if (s.device_id === deviceId) sessions.delete(id)
+      for (let i = pulses.length - 1; i >= 0; i--) if (pulses[i].device_id === deviceId) pulses.splice(i, 1)
+      return true
+    },
     async getSeat(deviceId) {
       return seats.get(deviceId) ?? null
     },
@@ -908,6 +917,14 @@ export function memoryStore(): OperatorStore {
       const row = issued.get(jti)
       if (!row) return false
       issued.set(jti, { ...row, revoked: 1, activated_at: row.activated_at ?? now })
+      return true
+    },
+    async deleteIssuedLicense(jti) {
+      if (!issued.has(jti)) return false
+      issued.delete(jti)
+      for (const [id, seat] of seats) {
+        if (seat.license_jti === jti) seats.set(id, { ...seat, license_jti: null })
+      }
       return true
     },
     async touchSession(deviceId, ts, kind, geo, seatMeta) {

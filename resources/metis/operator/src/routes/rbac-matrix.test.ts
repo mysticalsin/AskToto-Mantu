@@ -117,7 +117,9 @@ const RBAC_MATRIX: Row[] = [
   { method: 'POST', path: `/v1/admin/feedback/${UUID}/decision`, role: 'owner', body: {} },
   { method: 'POST', path: `/v1/admin/feedback/${UUID}/ticket`, role: 'owner', body: {} },
   // Impact & ExCom executive dashboard (zero message content; ?mode=excom strips PII)
-  { method: 'GET', path: '/v1/admin/impact.json', role: 'admin' }
+  { method: 'GET', path: '/v1/admin/impact.json', role: 'admin' },
+  { method: 'DELETE', path: `/v1/admin/licenses/issued/${KID}`, role: 'admin' },
+  { method: 'DELETE', path: `/v1/admin/seats/${UUID}`, role: 'admin' }
 ]
 
 function env(overrides: Partial<Env> = {}): Env {

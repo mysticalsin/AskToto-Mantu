@@ -138,6 +138,11 @@ export const IMPACT_CSS = `
 .imp-trend-stats b { color: var(--ink); }
 
 .imp-table-wrap { overflow-x: auto; }
+.imp-map-wrap { margin: 4px 0 12px; }
+.imp-map-wrap .corner-map-svg {
+  width: 100%; height: auto; aspect-ratio: 520 / 300;
+  border-radius: var(--radius-control); background: var(--map-ocean);
+}
 .imp-table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .imp-table-wrap th {
   text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-2);

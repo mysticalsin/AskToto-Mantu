@@ -268,6 +268,8 @@ export interface ImpactReport {
   }
   groups: ImpactGroupRow[]
   countries: ImpactCountryRow[]
+  /** Aggregated city-level seat coordinates for the ExCom-safe user footprint map (zero PII). */
+  mapDots: { country: string; city: string | null; lat: number; lon: number; count: number }[]
   /** Breakdown across all already-deployed desktop app versions and OS platforms (zero PII). */
   fleet: ImpactFleetSummary
   /** Empty in `excom` mode so zero individual PII leaves the server or renders on screen. */
@@ -1579,6 +1581,20 @@ export function buildImpactReport(input: BuildImpactInput): ImpactReport {
     },
     groups,
     countries,
+    mapDots: (() => {
+      const grouped = new Map<string, { country: string; city: string | null; lat: number; lon: number; count: number }>()
+      for (const s of seats) {
+        if (s.lat == null || s.lon == null || !s.country) continue
+        const country = s.country.trim().toUpperCase()
+        if (!country) continue
+        const city = (s.city || '').trim() || null
+        const key = `${country}:${city ?? ''}:${s.lat.toFixed(2)}:${s.lon.toFixed(2)}`
+        const prev = grouped.get(key)
+        if (prev) prev.count++
+        else grouped.set(key, { country, city, lat: s.lat, lon: s.lon, count: 1 })
+      }
+      return [...grouped.values()].sort((a, b) => b.count - a.count)
+    })(),
     fleet,
     users: mode === 'excom' ? [] : userRows
   }

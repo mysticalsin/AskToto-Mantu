@@ -271,6 +271,22 @@ describe('renderCornerMapSvg', () => {
     expect(svg).toContain('data-iso=')
     expect(svg).not.toContain('data-pin')
   })
+
+  it('renders grouped visible user location pins when dots are provided', () => {
+    const svg = renderCornerMapSvg({
+      countries: [{ iso: 'CA', count: 3 }],
+      dots: [
+        { country: 'CA', city: 'Longueuil', lat: 45.515, lon: -73.468 },
+        { country: 'CA', city: 'Longueuil', lat: 45.515, lon: -73.468 },
+        { country: 'CA', city: 'Montreal', lat: 45.501, lon: -73.567 }
+      ]
+    })
+    expect((svg.match(/data-user-pin/g) || []).length).toBe(2)
+    expect(svg).toContain('data-city="Longueuil"')
+    expect(svg).toContain('data-count="2"')
+    expect(svg).toContain('data-city="Montreal"')
+    expect(svg).toContain('data-count="1"')
+  })
 })
 
 describe('countryPillsFromPoints', () => {

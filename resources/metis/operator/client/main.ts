@@ -83,6 +83,7 @@ function reinitPage(page: string): void {
   if (page === 'overview') {
     initVolumeTabs()
     initVolumeSearch()
+    initLicenseActions()
   }
   if (page === 'realtime') {
     initGeoCountryFilter()

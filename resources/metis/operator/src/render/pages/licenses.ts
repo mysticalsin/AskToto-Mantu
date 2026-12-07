@@ -52,19 +52,24 @@ function renderLicenseGenerate(data: DashboardPayload): string {
     .map((r) => {
       const active = !r.revoked && r.exp * 1000 > Date.now()
       const status = r.revoked ? 'revoked' : active ? 'active' : 'expired'
+      const jti = esc(r.jti)
+      const actionBtn = active
+        ? `<button class="danger" type="button" data-license-revoke="${jti}">Revoke</button>`
+        : `<button class="tool" type="button" data-issued-delete="${jti}">Remove</button>`
       return `<tr data-license-status="${status}">
         <td class="muted" data-license-last4="${esc(r.last4)}">··${esc(r.last4)}</td>
         <td class="muted">${r.days}d</td>
         <td class="muted">${esc(when(r.exp * 1000))}</td>
         <td data-license-source="${r.source.kind}">${sourceCell(r.source)}</td>
         <td>${r.revoked ? '<span class="pill">revoked</span>' : active ? '<span class="pill up">active</span>' : '<span class="muted">expired</span>'}</td>
+        <td>${actionBtn}</td>
       </tr>`
     })
     .join('')
   return `${renderLicenseGenerateForm()}
     ${
       issued
-        ? `<table data-issued-licenses><thead><tr><th>Last4</th><th>Duration</th><th>Expires</th><th>Source</th><th></th></tr></thead><tbody>${issued}</tbody></table>`
+        ? `<table data-issued-licenses><thead><tr><th>Last4</th><th>Duration</th><th>Expires</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${issued}</tbody></table>`
         : '<div class="empty">No Operator licenses generated yet.</div>'
     }`
 }
@@ -79,8 +84,8 @@ function renderLicensesTable(data: DashboardPayload): string {
       const id = esc(r.device)
       const act =
         r.approval === 'approved'
-          ? `<button class="danger" data-license-revoke="${id}">Revoke</button>`
-          : `<button class="primary" data-license-approve="${id}">Approve</button>`
+          ? `<button class="danger" type="button" data-license-revoke="${id}">Revoke</button>`
+          : `<button class="primary" type="button" data-license-approve="${id}">Approve</button> <button class="tool" type="button" data-seat-delete="${id}">Remove</button>`
       // A token-enrolled seat has not proven who it is, so any e-mail the device claims is marked as such.
       const emailCell =
         r.source.kind === 'token' && r.email

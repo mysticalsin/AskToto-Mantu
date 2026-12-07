@@ -181,6 +181,48 @@ function bindSectionControls(section: HTMLElement): void {
       applyRosterFilters(section)
     })
   }
+
+  // Interactive tooltips on the Impact User Footprint Map
+  var mapCard = section.querySelector<HTMLElement>('[data-impact-geo-map]')
+  if (mapCard) {
+    var tip = document.querySelector<HTMLDivElement>('.rt-map-tooltip')
+    var showTip = function (text: string, ev: MouseEvent): void {
+      if (!tip || !document.body.contains(tip)) {
+        tip = document.createElement('div')
+        tip.className = 'rt-map-tooltip'
+        tip.setAttribute('role', 'tooltip')
+        document.body.appendChild(tip)
+      }
+      tip.textContent = text
+      tip.hidden = false
+      tip.style.left = Math.min(window.innerWidth - 240, Math.max(8, Math.round(ev.clientX + 12))) + 'px'
+      tip.style.top = Math.min(window.innerHeight - 48, Math.max(8, Math.round(ev.clientY + 12))) + 'px'
+    }
+    var hideTip = function (): void {
+      if (tip) tip.hidden = true
+    }
+    mapCard.querySelectorAll<SVGElement>('[data-user-pin]').forEach(function (pin) {
+      var city = pin.getAttribute('data-city') || ''
+      var country = pin.getAttribute('data-country') || ''
+      var count = pin.getAttribute('data-count') || '0'
+      var label = city && city !== country ? city + ', ' + country : country || city
+      var text = label + ' · ' + count + (count === '1' ? ' user' : ' users')
+      pin.addEventListener('mousemove', function (ev) {
+        showTip(text, ev as MouseEvent)
+      })
+      pin.addEventListener('mouseleave', hideTip)
+      pin.addEventListener('blur', hideTip)
+    })
+    mapCard.querySelectorAll<SVGElement>('.corner-map-svg path[data-iso][data-count]').forEach(function (p) {
+      var country = p.getAttribute('data-country') || p.getAttribute('data-iso') || ''
+      var count = p.getAttribute('data-count') || '0'
+      var text = country + ' · ' + count + (count === '1' ? ' user' : ' users')
+      p.addEventListener('mousemove', function (ev) {
+        showTip(text, ev as MouseEvent)
+      })
+      p.addEventListener('mouseleave', hideTip)
+    })
+  }
 }
 
 export function initImpact(section: HTMLElement, data: DashboardPayload | null): void {

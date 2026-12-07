@@ -23,13 +23,17 @@ function showPinTooltip(pin: HTMLElement, ev: MouseEvent): void {
   var country = pin.getAttribute('data-country') || ''
   var city = pin.getAttribute('data-city') || ''
   var seats = pin.getAttribute('data-seats') || '0'
+  var noun = seats === '1' ? 'device' : 'devices'
   var places = city || country
-  tip.textContent = country && city && city !== country
-    ? country + ' · ' + seats + ' devices · ' + places
-    : (city || country) + ' · ' + seats + ' devices'
+  tip.textContent =
+    country && city && city !== country
+      ? country + ' · ' + seats + ' ' + noun + ' · ' + places
+      : (city || country) + ' · ' + seats + ' ' + noun
   tip.hidden = false
-  tip.style.left = Math.round(ev.clientX + 12) + 'px'
-  tip.style.top = Math.round(ev.clientY + 12) + 'px'
+  var x = Math.min(window.innerWidth - 260, Math.max(8, Math.round(ev.clientX + 12)))
+  var y = Math.min(window.innerHeight - 48, Math.max(8, Math.round(ev.clientY + 12)))
+  tip.style.left = x + 'px'
+  tip.style.top = y + 'px'
 }
 
 function hidePinTooltip(): void {

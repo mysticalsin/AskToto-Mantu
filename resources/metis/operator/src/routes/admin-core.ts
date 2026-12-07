@@ -602,4 +602,30 @@ export function registerAdminCoreRoutes(): void {
     handler: async (_request, ctx, match) =>
       licenseOrSeatAction(ctx, param(match, 'id'), match.params.action as 'approve' | 'revoke')
   })
+  defineRoute<AdminCtx>({
+    method: 'DELETE',
+    pattern: /^\/v1\/admin\/licenses\/issued\/(?<jti>[^/]+)$/,
+    auth: 'admin',
+    handler: async (_request, ctx, match) => {
+      const jti = param(match, 'jti')
+      if (!ctx.store.deleteIssuedLicense) return json({ ok: false, error: 'unsupported' }, 501)
+      const ok = await ctx.store.deleteIssuedLicense(jti)
+      if (!ok) return json({ ok: false, error: 'license not found' }, 404)
+      await auditLog(ctx, 'delete-license', null, jti)
+      return json({ ok: true, jti, deleted: true })
+    }
+  })
+  defineRoute<AdminCtx>({
+    method: 'DELETE',
+    pattern: /^\/v1\/admin\/seats\/(?<id>[^/]+)$/,
+    auth: 'admin',
+    handler: async (_request, ctx, match) => {
+      const id = param(match, 'id')
+      if (!ctx.store.deleteSeat) return json({ ok: false, error: 'unsupported' }, 501)
+      const ok = await ctx.store.deleteSeat(id)
+      if (!ok) return json({ ok: false, error: 'seat not found' }, 404)
+      await auditLog(ctx, 'delete-seat', null, id)
+      return json({ ok: true, deviceId: id, deleted: true })
+    }
+  })
 }

@@ -4,7 +4,7 @@
  * Shared between Worker SSR and the browser SPA client. Zero inline `style=` attributes, zero
  * em dashes, zero message content, and zero individual PII when `privacyMode === 'excom-aggregated'`.
  */
-import { sparklineLine } from '../../charts'
+import { choroplethMini, sparklineLine } from '../../charts'
 import type { DashboardPayload } from '../../dashboard'
 import type {
   AdoptionStage,
@@ -702,8 +702,23 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
         <p class="eyebrow">Business Unit / Group Scorecard</p>
         ${renderGroupTable(report.groups)}
       </article>
-      <article class="card">
-        <p class="eyebrow">Country Rollup</p>
+      <article class="card" data-impact-geo-map>
+        <p class="eyebrow">Geographic Footprint & User Map</p>
+        <div class="imp-map-wrap">
+          ${choroplethMini(
+            report.countries
+              .filter((c) => c.country !== 'Unknown')
+              .map((c) => ({ iso: c.country, devices: c.installed })),
+            'imp-choro',
+            (report.mapDots || []).map((d) => ({
+              lat: d.lat,
+              lon: d.lon,
+              city: d.city,
+              country: d.country,
+              count: d.count
+            }))
+          )}
+        </div>
         ${renderCountryTable(report.countries)}
       </article>
     </div>

@@ -881,9 +881,11 @@ export async function buildDashboard(
 
   const todayAsks = asks.filter((a) => a.ts >= now - DAY)
   const weekAsks = asks.filter((a) => a.ts >= now - 7 * DAY)
+  const roiAsks = weekAsks.length ? weekAsks : asks
   const sliceToday = aggregateCacheSlice(todayAsks.map(askLine))
   const costToday = costForAsks(todayAsks)
   const cost7d = costForAsks(weekAsks)
+  const costAllTime = costForAsks(asks)
 
   const tokens: TokenPoint[] = hourStarts.map((t) => {
     let read = 0
@@ -1175,8 +1177,14 @@ export async function buildDashboard(
         const n = recapMeetings(storedEvents).length
         return n ? `${n} recaps · estimate` : 'no recaps ingested'
       })(),
-      value: costToday ?? cost7d ?? 'not reported',
-      valueSub: costToday ? 'asks today · list price' : cost7d ? 'asks 7d · list price' : 'D1 asks · not reported',
+      value: costToday ?? cost7d ?? costAllTime ?? 'not reported',
+      valueSub: costToday
+        ? 'asks today · list price'
+        : cost7d
+          ? 'asks 7d · list price'
+          : costAllTime
+            ? 'asks all-time · list price'
+            : 'D1 asks · not reported',
       valueMinor:
         valueSettings.hourlyRate == null
           ? null
@@ -1186,8 +1194,8 @@ export async function buildDashboard(
       currency: valueSettings.currency,
       hourlyRate: valueSettings.hourlyRate,
       source: 'd1.asks+d1.seats',
-      portalCf: portalPathSpend(weekAsks, 'portal-cf'),
-      portalDirect: portalPathSpend(weekAsks, 'portal-direct')
+      portalCf: portalPathSpend(roiAsks, 'portal-cf'),
+      portalDirect: portalPathSpend(roiAsks, 'portal-direct')
     },
     gateway: {
       rows: (() => {
@@ -1252,8 +1260,8 @@ export async function buildDashboard(
       d1Name: cloudflare.d1Name && !looksLikeSecret(cloudflare.d1Name) ? cloudflare.d1Name : null,
       d1Id: cloudflare.d1Id && !looksLikeSecret(cloudflare.d1Id) ? cloudflare.d1Id : null
     },
-    geo: realtimeGeoRows(seats, sessions),
-    geoRegions: geoRegionRows(seats),
+    geo: realtimeGeoRows(seats, sessions.length ? sessions : sessionsPage.rows),
+    geoRegions: geoRegionRows(seats, sessions.length ? sessions : sessionsPage.rows),
     questions: buildQuestionsPayload(weekAsks),
     enrollment,
     modelPolicy: {
