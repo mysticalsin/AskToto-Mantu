@@ -118,6 +118,9 @@
     },
     "sharp": "^0.35.5",
     "fast-uri": "^3.1.6",
+    "cross-spawn": "^7.1.2",
+    "tar": "^8.1.4",
+    "ws": "^8.23.1",
     "zod": "$zod"
   },
   "dependencies": {
@@ -134,7 +137,7 @@
     "openai": "^6.45.0",
     "sherpa-onnx-node": "^1.13.3",
     "undici": "^7.30.1",
-    "ws": "^8.21.3",
+    "ws": "^8.23.1",
     "zod": "^4.6.6"
   },
   "devDependencies": {

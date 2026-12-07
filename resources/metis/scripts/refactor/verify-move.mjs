@@ -128,20 +128,50 @@ function matchMoves(removedFiles, addedFiles) {
   const pairs = []
   const orderProblems = []
   const usedAddedIndexes = new Set()
+  const addedByLength = new Map()
+  for (let index = 0; index < addedFiles.length; index += 1) {
+    const len = addedFiles[index].tokens.length
+    let bucket = addedByLength.get(len)
+    if (!bucket) {
+      bucket = []
+      addedByLength.set(len, bucket)
+    }
+    bucket.push(index)
+  }
+  const multisetCache = new WeakMap()
+  const cachedMultiset = (tokens) => {
+    let map = multisetCache.get(tokens)
+    if (!map) {
+      map = tokenMultisetFromTokens(tokens)
+      multisetCache.set(tokens, map)
+    }
+    return map
+  }
+  const sameCachedMultiset = (leftTokens, rightTokens) => {
+    if (leftTokens.length !== rightTokens.length) return false
+    const left = cachedMultiset(leftTokens)
+    const right = cachedMultiset(rightTokens)
+    if (left.size !== right.size) return false
+    for (const [token, count] of left) {
+      if (right.get(token) !== count) return false
+    }
+    return true
+  }
   for (const removedFile of removedFiles) {
-    const exactIndex = addedFiles.findIndex((addedFile, index) => {
-      return !usedAddedIndexes.has(index) && sameTokenSequence(removedFile.tokens, addedFile.tokens)
+    const candidates = addedByLength.get(removedFile.tokens.length) ?? []
+    const exactIndex = candidates.find((index) => {
+      return !usedAddedIndexes.has(index) && sameTokenSequence(removedFile.tokens, addedFiles[index].tokens)
     })
-    if (exactIndex >= 0) {
+    if (exactIndex !== undefined) {
       usedAddedIndexes.add(exactIndex)
       pairs.push({ oldPath: removedFile.path, newPath: addedFiles[exactIndex].path, tokens: removedFile.tokens.length })
       continue
     }
 
-    const reorderedIndex = addedFiles.findIndex((addedFile, index) => {
-      return !usedAddedIndexes.has(index) && sameTokenMultiset(removedFile.tokens, addedFile.tokens)
+    const reorderedIndex = candidates.find((index) => {
+      return !usedAddedIndexes.has(index) && sameCachedMultiset(removedFile.tokens, addedFiles[index].tokens)
     })
-    if (reorderedIndex >= 0) {
+    if (reorderedIndex !== undefined) {
       usedAddedIndexes.add(reorderedIndex)
       orderProblems.push({ removedPath: removedFile.path, addedPath: addedFiles[reorderedIndex].path })
       continue

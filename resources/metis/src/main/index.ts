@@ -824,6 +824,7 @@ import { registerMeetingMicIpc } from './ipc/meeting-mic-ipc'
 import { registerBrainIpc } from './ipc/brain-ipc'
 import { OPERATOR_STATUS_SIGNED_OUT, registerOperatorReportingIpc } from './ipc/operator-reporting-ipc'
 import { registerRecallIpc } from './ipc/recall-ipc'
+import { registerTeamsIpc } from './ipc/teams-ipc'
 import { createExportService } from './features/export/export-service'
 import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
 import { registerHistoryIpc } from './ipc/history-ipc'
@@ -7122,25 +7123,16 @@ function registerIpc(): void {
     backfillSpeakerNames
   })
 
-  ipcMain.handle(IPC.teamsPullTranscripts, async (e, days: unknown) => {
-    assertMainWindow(e)
-    if (getSettings().microsoftAuth === 'skipped') {
-      return { ok: false, imported: 0, skipped: 0, checked: 0, needsSignIn: true, error: SIGN_IN_TO_ENABLE }
-    }
-    if (!requireAuth()) {
-      return {
-        ok: false,
-        imported: 0,
-        skipped: 0,
-        checked: 0,
-        needsSignIn: true,
-        error: 'Sign in with your Mantu account first.'
-      }
-    }
-    if (denyIfLimited('graph-calendar')) {
-      return { ok: false, imported: 0, skipped: 0, checked: 0, error: RATE_LIMIT_USER_MESSAGE }
-    }
-    return pullTeamsTranscripts({ days: typeof days === 'number' && Number.isFinite(days) ? days : 30 })
+  registerTeamsIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    denyIfLimited,
+    getSettings,
+    signInToEnableMessage: SIGN_IN_TO_ENABLE,
+    rateLimitMessage: RATE_LIMIT_USER_MESSAGE,
+    pullTeamsTranscripts,
+    postTeamsRecordingStoppedNotice
   })
   openFeedbackReporter = registerSupportIpc({
     ipcMain,
@@ -9051,14 +9043,6 @@ function registerIpc(): void {
         )
       }
     }
-  })
-  ipcMain.handle(IPC.consentNotifyStopped, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false }
-    const s = getSettings()
-    const lang = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
-    const outcome = await postTeamsRecordingStoppedNotice(lang)
-    return { ok: outcome === 'posted' || outcome === 'no-session' }
   })
   // --- Window management ---
   registerOverlayAirIpc({ ipcMain, assertMainWindow,

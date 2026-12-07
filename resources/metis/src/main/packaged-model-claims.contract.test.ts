@@ -1,3 +1,4 @@
+// Ledger refs: MQA-146, MQA-243
 /**
  * packaged-model-claims.contract.test.ts — verifies zero Qwen anywhere in source/builder
  * and ensures every registered local model uses immutable 40-char commit-pinned HuggingFace URLs

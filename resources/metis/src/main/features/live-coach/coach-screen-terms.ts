@@ -6,7 +6,7 @@
  * go into the on-device query and nowhere else: not the coach prompt, a connection, company intel, a log or the audit.
  * The ring is read only while coaching is allowed and both the coach and background screen context are on.
  */
-import { screenTerms } from '../screen-ocr/screen-terms'
+import { screenTerms } from '../screen-ocr'
 
 export const COACH_SCREEN_TERMS_MAX = 6
 export const COACH_SCREEN_MAX_AGE_MS = 60_000

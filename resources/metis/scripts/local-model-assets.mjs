@@ -8,8 +8,8 @@ export const LOCAL_MODEL_ID = 'superwhisper-s1-mini'
 export const LOCAL_MODEL_DIR = join(REPO_ROOT, 'resources', 'local-llm', 'models', LOCAL_MODEL_ID)
 export const LOCAL_MODEL_LICENSE = Object.freeze({
   path: join(REPO_ROOT, 'resources', 'local-llm', 'LICENSE.APACHE-2.0.txt'),
-  bytes: 11_344,
-  sha256: '2410613f992aef11cab1ca584d5732068b6038da37bd140092f09f61dd1c31bd'
+  bytes: 11_495,
+  sha256: '86d2429060cbdb102bc21de7eae9cb672b78d62177315bad137df815012ed31c'
 })
 
 // Build-time supply-chain manifest. The upstream revision, byte length, and SHA-256 are all immutable
