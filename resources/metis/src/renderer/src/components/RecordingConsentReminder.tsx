@@ -397,7 +397,7 @@ export function RecordingConsentReminder({
           </div>
         )}
       </div>
-      {preCapture ? (
+      {!failed ? (
         <div className="mt-2 rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] leading-relaxed text-[color:var(--color-ink-2)]">
           <div className="mb-1.5 flex items-center justify-between gap-2">
             <span className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
