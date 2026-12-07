@@ -58,8 +58,9 @@ describe('Calendar Teams notice', () => {
     expect(hint).not.toContain('Off by default')
     expect(hint).toBe(
       'On by default. When you start Listen in a Teams meeting from your calendar, ' +
-        `Métis posts this one line in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" ` +
-        'Once per meeting. Needs the ChatMessage.Send permission for the Métis app.'
+        `Métis posts in that meeting's chat, as you: "${TEAMS_NOTICE_TEXT}" and asks anyone who objects to reply "no". ` +
+        'A refusal from another participant stops Listen. Once per meeting. ' +
+        'Needs the ChatMessage.Send and Chat.Read permissions for the Métis app.'
     )
     const open = switchOpen(html)
     expect(open).toContain('role="switch"')

@@ -147,11 +147,11 @@ describe('BAR-PILL contract', () => {
 
   it('hide and island rest sizes and hover math stay put', () => {
     expect(geometry).toMatch(/export const OVERLAY_HIDE_PARK = \{ width: 8, height: 2 \}/)
-    expect(geometry).toMatch(/export const OVERLAY_ISLAND_PEEK = \{ width: 132, height: 15 \}/)
+    expect(geometry).toMatch(/export const OVERLAY_ISLAND_PEEK = \{ width: 216, height: 34 \}/)
     expect(css).toMatch(/\.overlay-hide-target \{[\s\S]*?width:\s*8px/)
     expect(css).toMatch(/\.overlay-hide-target \{[\s\S]*?height:\s*2px/)
-    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?width:\s*132px/)
-    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?height:\s*15px/)
+    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?width:\s*216px/)
+    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?height:\s*34px/)
     expect(peek).toMatch(/overlay-hide-target/)
     expect(watch).toMatch(/decideCursorWatch/)
     expect(watch).toMatch(/overlayUsesHover/)

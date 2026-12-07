@@ -23,8 +23,9 @@
  *
  * The tick stays on the main process and only hashes. Pixel OCR runs in the platform helper, off this thread.
  */
+import { cpus, totalmem } from 'node:os'
 import type { ForegroundInfo, ForegroundWatcher } from './foreground-watcher'
-import { staticScreenHoldMs } from '../shared/device-budget'
+import { adaptiveDeviceBudget, marketedRamGB, staticScreenHoldMs } from '../shared/device-budget'
 import { createCaptureBackoff, isPermissionTypeCaptureFailure } from './capture-backoff'
 import { fnv1a, tilesChanged, type FramePrint } from './features/screen-ocr/frame-fingerprint'
 import type { NormalizedBox } from './features/screen-ocr/picture-regions'
@@ -279,6 +280,12 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
   let heldSpeakerScores: readonly { name: string; score: number }[] = []
   const platform = deps.platform ?? process.platform
   const reader = createConstantReader({ now })
+  // Compute hardware OCR budget once per process instead of allocating os.cpus() on every screen tick.
+  const hwBudget = adaptiveDeviceBudget(cpus().length, marketedRamGB(totalmem()))
+  const adaptiveOcrOverrides =
+    hwBudget.tier === 'ultra-low-end' || hwBudget.tier === 'low-end'
+      ? { cpuPausePercent: hwBudget.ocrCpuPausePercent, idleIntervalMs: hwBudget.ocrIdleIntervalMs }
+      : null
 
   const ocrAvailable = (): boolean => !!(deps.readScreen || deps.extractScreenText)
   const captureAllowed = (): boolean => !deps.screenCaptureGranted || deps.screenCaptureGranted()
@@ -471,7 +478,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const decision = nextReadCadence({
       ...gates,
       cpuPercent: cpu,
-      screenChanging: lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS
+      screenChanging: lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS,
+      ...(adaptiveOcrOverrides ?? {})
     })
     if (decision.paused) {
       held = true
@@ -716,7 +724,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       batterySaver: gates.batterySaver,
       listenHeadroomLow: gates.listenHeadroomLow,
       cpuPercent: lastCpu,
-      screenChanging: changing
+      screenChanging: changing,
+      ...(adaptiveOcrOverrides ?? {})
     })
     // The hash stays on the idle wait. The score tick does not, or a held ring never reaches three samples.
     if (interval === HASH_INTERVAL_MS && heldTeamsLive()) return CHANGING_INTERVAL_MS

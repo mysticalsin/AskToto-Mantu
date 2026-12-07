@@ -159,10 +159,19 @@ pub fn normalize_name(raw: &str) -> String {
             'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
             'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü' => 'u',
             'Ý' | 'ý' | 'ÿ' => 'y',
-            c => c.to_ascii_lowercase(),
+            'Ł' | 'ł' => 'l',
+            'Ş' | 'ş' => 's',
+            'Ğ' | 'ğ' => 'g',
+            'İ' | 'ı' => 'i',
+            c => c,
         };
         if lower.is_ascii_alphanumeric() {
-            out.push(lower);
+            out.push(lower.to_ascii_lowercase());
+            prev_space = false;
+        } else if lower.is_alphanumeric() {
+            for lc in lower.to_lowercase() {
+                out.push(lc);
+            }
             prev_space = false;
         } else if !prev_space {
             out.push(' ');

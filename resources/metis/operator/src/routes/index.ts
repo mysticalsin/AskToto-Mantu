@@ -21,6 +21,7 @@ import { registerAdminSpeechEvidenceRoutes } from './admin-speech-evidence'
 import { registerEnrollAdminRoutes } from './enroll-admin'
 import { registerMetersRoutes } from './meters'
 import { registerFeedbackRoutes } from './feedback'
+import { registerImpactRoutes } from './impact'
 
 registerAdminCoreRoutes()
 registerLiveRoutes()
@@ -40,3 +41,4 @@ registerAdminSpeechEvidenceRoutes()
 registerEnrollAdminRoutes()
 registerMetersRoutes()
 registerFeedbackRoutes()
+registerImpactRoutes()

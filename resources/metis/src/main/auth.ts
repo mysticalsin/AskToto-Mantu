@@ -6,11 +6,12 @@ import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
 import { auditSubjectId, redactedSignInDenial } from './auth-audit-id'
 import { auditLog, mainLog, setAuditActor } from './logger'
-import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
+import { usesMasterKeyBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
+  embeddedAzure,
   leaseEnforced,
   lkgWriteAllowed,
   managedRankFields,
@@ -31,6 +32,7 @@ import {
   type AuthSession
 } from './auth-session-policy'
 import { SignInCancelled, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { openSsoUrlInForeground } from './auth-browser-focus'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { interactiveSignIn } from './auth-interactive'
 import { purgeUnvalidated, removeOtherAccounts, type PurgeDeps } from './auth-account-purge'
@@ -79,13 +81,14 @@ function readUserManagedRaw(): string | null {
   }
 }
 
-/** Env, then a usable admin triple, then Keychain, then Settings, then sticky LKG. */
+/** Env, then a usable admin triple, then the build-time default, then Keychain, then Settings, then sticky LKG. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
     env: { clientId: process.env.AZURE_CLIENT_ID, tenantId: process.env.AZURE_TENANT_ID,
       allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN },
     ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
+    embedded: embeddedAzure(),
     keychain: readKeychainAzure,
     settings: readSettingsAzure(),
     sticky,
@@ -222,33 +225,31 @@ export function makeCachePlugin(): ICachePlugin {
       try {
         const buf = readFileSync(msalCachePath())
         cacheFileRead = true
-        if (useFileBackend()) {
+        if (usesMasterKeyBackend()) {
           try {
             json = decryptSecret(buf)
           } catch {
-            /* not AES-GCM format — try safeStorage below */
+            /* not AES-GCM format: try safeStorage below when allowed */
           }
         }
-        // Fallback / migration: try safeStorage (old installs or prod reads on prod path). Skipped when
-        // the file backend is in force, so an old safeStorage-wrapped token can't re-open the Keychain
-        // prompt we route around on an un-notarized build — the user just re-authenticates once instead.
-        if (json === null && !useFileBackend() && safeStorage.isEncryptionAvailable()) {
+        // Fallback / migration: try safeStorage (old installs or Windows DPAPI prod path). Skipped when
+        // the master-key backend (file keystore or macOS Keychain master key) is in force so an old
+        // safeStorage-wrapped token cannot re-open a signature-bound Keychain prompt on an unsigned build.
+        if (json === null && !usesMasterKeyBackend() && safeStorage.isEncryptionAvailable()) {
           try {
             json = safeStorage.decryptString(buf)
           } catch {
             /* not a safeStorage blob either */
           }
-          // If we read it via safeStorage while in file-backend mode, migrate now (best-effort)
-          if (json !== null && useFileBackend()) writeSecretFileAtomically(msalCachePath(), encryptSecret(json), true)
         }
         // Reverse migration (mirrors loadSession): the cache may have been written by a build that
-        // FORCED the file keystore on a platform that no longer does. Without this the Graph token
+        // used the master-key backend on a platform that now uses safeStorage. Without this the Graph token
         // cache is dropped on upgrade and the user must re-authenticate interactively.
-        if (json === null && !useFileBackend()) {
+        if (json === null && !usesMasterKeyBackend()) {
           try {
             json = decryptSecret(buf)
           } catch {
-            /* not AES-GCM either, or the file key is unrecoverable */
+            /* not AES-GCM either, or the key is unrecoverable */
           }
         }
       } catch {
@@ -261,7 +262,7 @@ export function makeCachePlugin(): ICachePlugin {
       try {
         const json = ctx.tokenCache.serialize()
         if (!cacheFileRead && !tokenCacheHasEntries(json)) return
-        const blob = useFileBackend()
+        const blob = usesMasterKeyBackend()
           ? encryptSecret(json)
           : safeStorage.isEncryptionAvailable()
             ? safeStorage.encryptString(json)
@@ -481,6 +482,12 @@ async function revalidateSession(): Promise<void> {
   if (result === 'revoked') {
     clearSession()
     auditLog('auth.refresh_failed', {})
+  } else if (result === 'valid') {
+    // Entra confirmed the refresh token is still valid: extend the local session timestamp
+    // in place so active users stay signed in across app restarts without re-authenticating.
+    const refreshed: Session = { ...owner, at: Date.now() }
+    session = refreshed
+    persistSessionBlob(refreshed)
   }
 }
 
@@ -535,31 +542,28 @@ function loadSession(): void {
     const buf = readFileSync(sessionPath())
     let json: string | null = null
 
-    // Try the file backend (covers dev + new prod installs).
-    if (useFileBackend()) {
+    // Try the master-key backend first (dev/QA file keystore AND packaged macOS login-Keychain master key).
+    if (usesMasterKeyBackend()) {
       try {
         json = decryptSecret(buf)
       } catch {
-        /* not AES-GCM format — try safeStorage below */
+        /* not AES-GCM format: try safeStorage below only when master-key mode is off */
       }
     }
-    // Fallback / migration: try safeStorage only when this build did not explicitly opt out of
-    // Keychain. The unsigned package sets ASKTOTO_LOCAL_KEYSTORE so an old auth-session.bin can never
-    // place a hidden Keychain dialog in front of onboarding; it is treated as an expired local cache.
-    if (json === null && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable()) {
+    // Fallback / migration: try safeStorage only when master-key backend is NOT in force (e.g. Windows DPAPI).
+    // Skipping safeStorage when ASKTOTO_LOCAL_KEYSTORE=1 or ASKTOTO_MAC_KEYCHAIN_KEY=1 avoids hidden Keychain
+    // dialogs on unsigned/ad-hoc macOS builds.
+    if (json === null && !usesMasterKeyBackend() && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable()) {
       try {
         json = safeStorage.decryptString(buf)
       } catch {
         /* not a safeStorage blob */
       }
-      // Migrate to file backend if we're now in file-backend mode (best-effort).
-      if (json !== null && useFileBackend()) writeSecretFileAtomically(sessionPath(), encryptSecret(json), true)
     }
-    // Reverse migration: this file may have been written by a build that FORCED the file keystore on a
-    // platform that no longer does (Windows, once the forced local keystore became darwin-only). Without
-    // this the AES-GCM blob is never even tried and every upgrading user is silently signed out. Only
-    // runs when the file backend is off, so a keystore-forced build still never probes the Keychain here.
-    if (json === null && !useFileBackend()) {
+    // Reverse migration: this file may have been written by a build that used the file/master-key backend
+    // on a platform that now uses safeStorage (Windows DPAPI). Without this the AES-GCM blob is never tried
+    // and every upgrading user is silently signed out.
+    if (json === null && !usesMasterKeyBackend()) {
       try {
         json = decryptSecret(buf)
       } catch {
@@ -584,6 +588,28 @@ function loadSession(): void {
   }
 }
 
+function persistSessionBlob(s: Session): void {
+  // Always persist using the active encrypted backend:
+  // - dev/QA file keystore or packaged macOS login-Keychain master key (`usesMasterKeyBackend()`)
+  // - Windows DPAPI / OS safeStorage otherwise
+  try {
+    const json = JSON.stringify(s)
+    const blob = usesMasterKeyBackend()
+      ? encryptSecret(json)
+      : safeStorage.isEncryptionAvailable()
+        ? safeStorage.encryptString(json)
+        : null
+    if (blob) writeSecretFileAtomically(sessionPath(), blob)
+  } catch (e) {
+    // Session persisted to memory only: sign-in still works for this run, but log the class/reason
+    // without logging session contents (email/name/tokens).
+    mainLog.warn(
+      '[auth] failed to persist session to disk (in-memory only this run):',
+      e instanceof Error ? e.message : String(e)
+    )
+  }
+}
+
 function saveSession(s: Session): void {
   // Replacing an authenticated session is also an owner boundary. Tear down any meeting or
   // interactive microphone capture bound to the previous session before advancing its generation.
@@ -600,26 +626,7 @@ function saveSession(s: Session): void {
   suspendedSpeechAuthProfilePath = null
   loaded = true
   loadedForUserData = app.getPath('userData')
-  // Always persist — the file backend (dev) or safeStorage (prod) guarantees encryption at rest.
-  // Without encryption neither was written before; we continue to prefer safeStorage in prod for
-  // defence-in-depth, but the file backend removes the "must have keychain" blocker for dev/CI.
-  try {
-    const json = JSON.stringify(s)
-    const blob = useFileBackend()
-      ? encryptSecret(json)
-      : safeStorage.isEncryptionAvailable()
-        ? safeStorage.encryptString(json)
-        : null
-    if (blob) writeSecretFileAtomically(sessionPath(), blob)
-  } catch (e) {
-    // Session persisted to memory only — sign-in still works for this run, but will silently sign
-    // the user out on next launch with no trace unless we log it. Never log session contents
-    // (email/name/tokens) — reason/class only.
-    mainLog.warn(
-      '[auth] failed to persist session to disk (in-memory only this run):',
-      e instanceof Error ? e.message : String(e)
-    )
-  }
+  persistSessionBlob(s)
 }
 
 export function authStatus(): AuthStatus {
@@ -704,7 +711,7 @@ const purgeDeps: PurgeDeps = {
   wipeCache: () => rmSync(msalCachePath(), { force: true })
 }
 
-export async function signIn(): Promise<SignInResult> {
+export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise<SignInResult> {
   const ranked = rankCurrentAzure()
   const cfg = ranked?.config ?? null
   if (!cfg || !ranked) {
@@ -733,7 +740,17 @@ export async function signIn(): Promise<SignInResult> {
     // PCA is wired to the encrypted on-disk token cache (makePca): the Graph token survives for calendar reads.
     const pca = await makePca(cfg)
     // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
-    const result = await interactiveSignIn(pca, SIGN_IN_SCOPES, (url) => shell.openExternal(url), undefined, {
+    // Yield the always-on-top overlay and explicitly activate the default browser so SSO opens in the foreground.
+    const result = await interactiveSignIn(
+      pca,
+      SIGN_IN_SCOPES,
+      (url) =>
+        openSsoUrlInForeground(url, {
+          openExternal: (target, openOpts) => shell.openExternal(target, openOpts),
+          beforeOpenBrowser: opts?.beforeOpenBrowser
+        }),
+      undefined,
+      {
       isValidatedAccount: (username) =>
         purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
       purge: (account) => purgeUnvalidated(pca, account, purgeDeps),

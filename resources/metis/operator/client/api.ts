@@ -29,7 +29,7 @@ export function looksLikeAccessHtml(text: string): boolean {
   return t.indexOf('<!doctype') >= 0 || t.indexOf('<html') >= 0 || t.indexOf('cf-access') >= 0
 }
 
-export async function api(path: string, body?: unknown): Promise<any> {
+export async function api(path: string, body?: unknown, method?: string): Promise<any> {
   await ensureSession()
   var r: Response
   var headers: Record<string, string> = { accept: 'application/json' }
@@ -37,7 +37,7 @@ export async function api(path: string, body?: unknown): Promise<any> {
   if (sessionBearer) headers.authorization = 'Bearer ' + sessionBearer
   try {
     r = await fetch(path, {
-      method: body ? 'POST' : 'GET',
+      method: method || (body ? 'POST' : 'GET'),
       credentials: 'include',
       headers: headers,
       body: body ? JSON.stringify(body) : undefined

@@ -22,19 +22,26 @@ import {
 } from './fleet'
 import { looksLikeSecret, safeChips, type SafeChip } from './redact'
 import { projectAskTelemetry, projectEventTelemetry } from './privacy'
+import { buildImpactReport, type ImpactReport } from './impact'
+import { GOVERNANCE_GROUPS, governanceSortIndex, matchGovernanceGroup } from './governance-groups'
+import { resolveSeatGroup } from './groups-resolve'
 import { geoRegionRows, realtimeGeoRows, type GeoRegionRow, type RealtimeGeoRow } from './realtime-geo'
 import { readIntegrationExtra } from './connectors/data'
-import type {
-  AskRow,
-  EventRow,
-  IntegrationRow,
-  IssuedLicenseRow,
-  OperatorStore,
-  ProposalRow,
-  PulseRow,
-  SeatRow,
-  SessionRow,
-  VaultKeyMeta
+import {
+  defaultTiers,
+  type AskRow,
+  type EventRow,
+  type GroupMemberRow,
+  type GroupRow,
+  type IntegrationRow,
+  type IssuedLicenseRow,
+  type OperatorStore,
+  type ProposalRow,
+  type PulseRow,
+  type SeatRow,
+  type SessionRow,
+  type TierRow,
+  type VaultKeyMeta
 } from './store'
 
 export const ONLINE_MS = 2 * 60 * 1000
@@ -261,6 +268,49 @@ export interface DashboardPayload {
   modelPolicy: DashboardModelPolicy
   /** O05: the Settings > Enrolment panel. Never carries a token secret or hash. */
   enrollment: DashboardEnrollment
+  /** Governance groups, members, tiers, and unassigned valid seats for the Groups console. */
+  groups: DashboardGroups
+  /** ExCom Value, Cost & Change Management snapshot (30d default; zero message content). */
+  impact: ImpactReport
+}
+
+export interface DashboardGroupRow {
+  id: string
+  name: string
+  tier: string
+  notes: string | null
+  governance: boolean
+  pillar: 'Commercial' | 'Talent' | 'Executive' | 'Operations' | 'Custom'
+  members: { member: string; kind: 'email' | 'device' }[]
+  memberCount: number
+  licensesIssued: number
+  licensesActive: number
+  seatsTotal: number
+  seatsLive: number
+  lastActiveAt: number | null
+}
+
+export interface DashboardGroups {
+  rows: DashboardGroupRow[]
+  missingGovernance: string[]
+  tiers: { id: string; label: string; entitlements: string[] }[]
+  unassignedSeats: {
+    device: string
+    hostname: string | null
+    email: string | null
+    os: string
+    appVersion: string
+    live: boolean
+    approval: SeatApproval
+  }[]
+  totals: {
+    governanceCount: number
+    governanceExpected: number
+    members: number
+    seatsAssigned: number
+    seatsLive: number
+    unassignedSeats: number
+  }
 }
 
 /** The Settings > Enrolment slice. Computed by the route (it needs `env` for the SSO status), same convention
@@ -783,9 +833,16 @@ function sanitizeVaultMeta(v: VaultKeyMeta): VaultKeyMeta {
 export interface DashboardValueSettings {
   hourlyRate: number | null
   currency: string
+  replacedToolName?: string | null
+  replacedToolMonthlyPerSeat?: number | null
 }
 
-const NO_VALUE_SETTINGS: DashboardValueSettings = { hourlyRate: null, currency: 'USD' }
+const NO_VALUE_SETTINGS: DashboardValueSettings = {
+  hourlyRate: null,
+  currency: 'USD',
+  replacedToolName: null,
+  replacedToolMonthlyPerSeat: null
+}
 
 export async function buildDashboard(
   store: OperatorStore,
@@ -803,7 +860,7 @@ export async function buildDashboard(
   modelPolicy: DashboardModelPolicyInput = NO_MODEL_POLICY,
   enrollment: DashboardEnrollment = NO_ENROLLMENT
 ): Promise<DashboardPayload> {
-  const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage] =
+  const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage, groups, allMembers, storedTiers] =
     await Promise.all([
       store.listSeats(),
       store.listAsks(2000),
@@ -815,13 +872,19 @@ export async function buildDashboard(
       store.listEvents(80),
       store.listVaultMeta(),
       store.listIssuedLicenses(200),
-      store.listSessions({ since: now - 7 * DAY, limit: 1000 })
+      store.listSessions({ since: now - 60 * DAY, limit: 2000 }),
+      store.listGroups(),
+      store.listAllGroupMembers ? store.listAllGroupMembers() : Promise.resolve(null),
+      store.listTiers()
     ])
+  const tiers = storedTiers.length ? storedTiers : defaultTiers(now)
+  const groupMembers =
+    allMembers ?? (await Promise.all(groups.map((g) => store.listGroupMembers(g.id)))).flat()
   const asks = asksRaw.map(projectAskTelemetry)
   const crm = crmRaw.map(normalizeCrmRow)
   const storedEvents = storedEventsRaw.map(projectEventTelemetry)
   const seats = seatsRaw.filter(isRealSeat)
-  const sessions = sessionsPage.rows
+  const sessions = sessionsPage.rows.filter((s) => s.started_at >= now - 7 * DAY)
   const activeJti = new Set(issued.filter((l) => issuedLicenseActive(l, now)).map((l) => l.jti))
   const licenseLabel = (s: SeatRow): string | null => {
     const label = seatLicenseLabel(s, issued, now)
@@ -867,9 +930,11 @@ export async function buildDashboard(
 
   const todayAsks = asks.filter((a) => a.ts >= now - DAY)
   const weekAsks = asks.filter((a) => a.ts >= now - 7 * DAY)
+  const roiAsks = weekAsks.length ? weekAsks : asks
   const sliceToday = aggregateCacheSlice(todayAsks.map(askLine))
   const costToday = costForAsks(todayAsks)
   const cost7d = costForAsks(weekAsks)
+  const costAllTime = costForAsks(asks)
 
   const tokens: TokenPoint[] = hourStarts.map((t) => {
     let read = 0
@@ -1161,8 +1226,14 @@ export async function buildDashboard(
         const n = recapMeetings(storedEvents).length
         return n ? `${n} recaps · estimate` : 'no recaps ingested'
       })(),
-      value: costToday ?? cost7d ?? 'not reported',
-      valueSub: costToday ? 'asks today · list price' : cost7d ? 'asks 7d · list price' : 'D1 asks · not reported',
+      value: costToday ?? cost7d ?? costAllTime ?? 'not reported',
+      valueSub: costToday
+        ? 'asks today · list price'
+        : cost7d
+          ? 'asks 7d · list price'
+          : costAllTime
+            ? 'asks all-time · list price'
+            : 'D1 asks · not reported',
       valueMinor:
         valueSettings.hourlyRate == null
           ? null
@@ -1172,8 +1243,8 @@ export async function buildDashboard(
       currency: valueSettings.currency,
       hourlyRate: valueSettings.hourlyRate,
       source: 'd1.asks+d1.seats',
-      portalCf: portalPathSpend(weekAsks, 'portal-cf'),
-      portalDirect: portalPathSpend(weekAsks, 'portal-direct')
+      portalCf: portalPathSpend(roiAsks, 'portal-cf'),
+      portalDirect: portalPathSpend(roiAsks, 'portal-direct')
     },
     gateway: {
       rows: (() => {
@@ -1238,8 +1309,8 @@ export async function buildDashboard(
       d1Name: cloudflare.d1Name && !looksLikeSecret(cloudflare.d1Name) ? cloudflare.d1Name : null,
       d1Id: cloudflare.d1Id && !looksLikeSecret(cloudflare.d1Id) ? cloudflare.d1Id : null
     },
-    geo: realtimeGeoRows(seats, sessions),
-    geoRegions: geoRegionRows(seats),
+    geo: realtimeGeoRows(seats, sessions.length ? sessions : sessionsPage.rows),
+    geoRegions: geoRegionRows(seats, sessions.length ? sessions : sessionsPage.rows),
     questions: buildQuestionsPayload(weekAsks),
     enrollment,
     modelPolicy: {
@@ -1247,6 +1318,160 @@ export async function buildDashboard(
       history: audit
         .filter((a) => a.action.startsWith('model-policy.'))
         .map((a) => ({ ts: a.ts, actor: a.actor, action: a.action, detail: a.detail }))
+    },
+    groups: buildGroupsPayload({ groups, groupMembers, seats, issued, tiers, now }),
+    impact: buildImpactReport({
+      now,
+      windowDays: 30,
+      mode: 'change',
+      seats: seatsRaw,
+      asks,
+      pulses,
+      sessions: sessionsPage.rows,
+      events: storedEvents,
+      crm,
+      issued,
+      groups,
+      groupMembers,
+      vault,
+      valueSettings: {
+        hourlyRate: valueSettings.hourlyRate,
+        currency: valueSettings.currency,
+        replacedToolName: valueSettings.replacedToolName ?? null,
+        replacedToolMonthlyPerSeat: valueSettings.replacedToolMonthlyPerSeat ?? null
+      }
+    })
+  }
+}
+
+function buildGroupsPayload(input: {
+  groups: GroupRow[]
+  groupMembers: GroupMemberRow[]
+  seats: SeatRow[]
+  issued: IssuedLicenseRow[]
+  tiers: TierRow[]
+  now: number
+}): DashboardGroups {
+  const { groups, groupMembers, seats, issued, tiers, now } = input
+  const issuedByJti = new Map(issued.map((l) => [l.jti, l]))
+  const membersByGroup = new Map<string, GroupMemberRow[]>()
+  for (const m of groupMembers) {
+    const arr = membersByGroup.get(m.group_id) ?? []
+    arr.push(m)
+    membersByGroup.set(m.group_id, arr)
+  }
+
+  const licAgg = new Map<string, { issued: number; active: number }>()
+  for (const lic of issued) {
+    if (!lic.group_id) continue
+    const agg = licAgg.get(lic.group_id) ?? { issued: 0, active: 0 }
+    agg.issued += 1
+    if (issuedLicenseActive(lic, now)) agg.active += 1
+    licAgg.set(lic.group_id, agg)
+  }
+
+  const seatsByGroup = new Map<string, { total: number; live: number; lastActiveAt: number | null }>()
+  const assignedDeviceIds = new Set<string>()
+  const groupIds = new Set(groups.map((g) => g.id))
+
+  for (const seat of seats) {
+    let resolvedGroupId: string | null = null
+    const jti = parseLicenseId(seat.license_jti)
+    if (jti) {
+      const lic = issuedByJti.get(jti) ?? null
+      const viaLic = resolveSeatGroup(seat, lic, now)
+      if (viaLic && groupIds.has(viaLic.groupId)) resolvedGroupId = viaLic.groupId
+    }
+    if (!resolvedGroupId) {
+      const email = (seat.sso_verified_email || seat.sso_email || '').trim().toLowerCase()
+      const emailMatch = email
+        ? groupMembers.find((m) => m.kind === 'email' && m.member.trim().toLowerCase() === email && groupIds.has(m.group_id))
+        : undefined
+      const deviceMatch = groupMembers.find((m) => m.kind === 'device' && m.member === seat.device_id && groupIds.has(m.group_id))
+      resolvedGroupId = (emailMatch ?? deviceMatch)?.group_id ?? null
+    }
+    if (!resolvedGroupId) continue
+    assignedDeviceIds.add(seat.device_id)
+    const agg = seatsByGroup.get(resolvedGroupId) ?? { total: 0, live: 0, lastActiveAt: null }
+    agg.total += 1
+    if (now - seat.last_seen < ONLINE_MS) agg.live += 1
+    if (agg.lastActiveAt == null || seat.last_seen > agg.lastActiveAt) agg.lastActiveAt = seat.last_seen
+    seatsByGroup.set(resolvedGroupId, agg)
+  }
+
+  const sortedGroups = groups.slice().sort((a, b) => {
+    const diff = governanceSortIndex(a.name) - governanceSortIndex(b.name)
+    return diff !== 0 ? diff : a.name.localeCompare(b.name)
+  })
+
+  const rows: DashboardGroupRow[] = sortedGroups.map((g) => {
+    const gov = matchGovernanceGroup(g.name)
+    const members = (membersByGroup.get(g.id) ?? []).map((m) => ({
+      member: m.member,
+      kind: m.kind
+    }))
+    const lic = licAgg.get(g.id) ?? { issued: 0, active: 0 }
+    const seatAgg = seatsByGroup.get(g.id) ?? { total: 0, live: 0, lastActiveAt: null }
+    return {
+      id: g.id,
+      name: g.name,
+      tier: g.tier,
+      notes: g.notes ?? gov?.notes ?? null,
+      governance: Boolean(gov),
+      pillar: gov?.pillar ?? 'Custom',
+      members,
+      memberCount: members.length,
+      licensesIssued: lic.issued,
+      licensesActive: lic.active,
+      seatsTotal: seatAgg.total,
+      seatsLive: seatAgg.live,
+      lastActiveAt: seatAgg.lastActiveAt
+    }
+  })
+
+  const presentGov = new Set(rows.filter((r) => r.governance).map((r) => matchGovernanceGroup(r.name)?.id ?? ''))
+  const missingGovernance = GOVERNANCE_GROUPS.filter((g) => !presentGov.has(g.id)).map((g) => g.name)
+
+  const unassignedSeats = seats
+    .filter((s) => !assignedDeviceIds.has(s.device_id))
+    .slice()
+    .sort((a, b) => b.last_seen - a.last_seen)
+    .map((s) => {
+      const who = displayProfile(s)
+      return {
+        device: s.device_id,
+        hostname: who.hostname,
+        email: who.email,
+        os: s.os,
+        appVersion: s.app_version,
+        live: now - s.last_seen < ONLINE_MS,
+        approval: approvalOf(s)
+      }
+    })
+
+  const tierRows = tiers.map((t) => {
+    let entitlements: string[] = []
+    try {
+      const parsed = JSON.parse(t.entitlements_json) as unknown
+      if (Array.isArray(parsed)) entitlements = parsed.filter((x): x is string => typeof x === 'string')
+    } catch {
+      /* ignore malformed JSON */
+    }
+    return { id: t.id, label: t.label, entitlements }
+  })
+
+  return {
+    rows,
+    missingGovernance,
+    tiers: tierRows,
+    unassignedSeats,
+    totals: {
+      governanceCount: rows.filter((r) => r.governance).length,
+      governanceExpected: GOVERNANCE_GROUPS.length,
+      members: groupMembers.length,
+      seatsAssigned: assignedDeviceIds.size,
+      seatsLive: rows.reduce((sum, r) => sum + r.seatsLive, 0),
+      unassignedSeats: unassignedSeats.length
     }
   }
 }

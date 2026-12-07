@@ -13,12 +13,14 @@ import { renderKeys } from '../src/render/pages/keys'
 import { renderLicenses } from '../src/render/pages/licenses'
 import { renderNotifications } from '../src/render/pages/notifications'
 import { renderOverview } from '../src/render/pages/overview'
+import { renderImpact } from '../src/render/pages/impact'
 import { renderRealtime } from '../src/render/pages/realtime'
 import { renderSessions } from '../src/render/pages/sessions'
 import { renderSettings } from '../src/render/pages/settings'
 import { api } from './api'
 import { initFeedback } from './pages/feedback'
 import { initRouter } from './router'
+import { bindBklitCharts } from './bklit-interact'
 import { initTheme } from './theme'
 import { initGeoCountryFilter, paintShoeyMap } from './map'
 import { initRealtimeMap, paintRealtimeMapTheme } from './realtime-map'
@@ -44,6 +46,7 @@ import { PAGE_INIT } from './pages/index'
 
 var PAGES = [
   'overview',
+  'impact',
   'realtime',
   'events',
   'sessions',
@@ -58,6 +61,7 @@ var PAGES = [
 
 var PAGE_RENDERERS: Record<string, (data: DashboardPayload, ctx: { now: number; theme: 'light' | 'dark' | 'system' }) => string> = {
   overview: renderOverview,
+  impact: renderImpact,
   realtime: renderRealtime,
   events: renderEvents,
   sessions: renderSessions,
@@ -80,6 +84,7 @@ function reinitPage(page: string): void {
   if (page === 'overview') {
     initVolumeTabs()
     initVolumeSearch()
+    initLicenseActions()
   }
   if (page === 'realtime') {
     initGeoCountryFilter()
@@ -133,6 +138,7 @@ export async function rerender(page: string): Promise<void> {
   section.innerHTML = renderer(data as DashboardPayload, { now: Date.now(), theme: theme })
   reinitPage(page)
   bindMotion(section)
+  bindBklitCharts(section)
   PAGE_INIT[page]?.(section, data as DashboardPayload)
 }
 
@@ -182,6 +188,7 @@ export function currentPage(): string {
   initCloudflareConnectResult()
   startLivePolling()
   bindMotion(document.body)
+  bindBklitCharts(document.body)
   // First paint is already server-rendered (no freshly fetched DashboardPayload yet, hence
   // `null`); each page's own init still runs once on its already-rendered `[data-page]` section
   // so it starts interactive rather than only working after a later rerender().

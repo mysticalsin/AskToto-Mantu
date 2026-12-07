@@ -32,7 +32,7 @@ The Bar control is Jakub Antalik's thinking-orb on Métis dark glass, not a WebG
 - **Materials.** Real `thinking-orbs` 2D canvas. Monochrome. No WebGL glitter. No Fit Studio glow core / bloom / specular kiss on this control. No invented particle constellation. No filled disc behind the ring.
 - **Moods.** Idle `solving`. Listen `listening` (waveform; no second red disc on this circle). Think `working`. Fact-check `searching`. Connecting `connecting`. Priority: connecting > listening > fact-check > think > idle. No painted "Solving" word.
 - **Same circle.** Minimize (Bar only) is this circle, not a second disc. Windows: same circle, top-center, no Mac-only look.
-- **Out of scope.** Island/Hide park sizes stay frozen (Hide 8×2, Island peek 132×15). Hide/Island wake on the
+- **Out of scope.** Hide park size stays frozen (Hide 8×2). Island / Pill rest uses the liquid-morph Dynamic Island (`OVERLAY_ISLAND_PEEK` 216×34, see `docs/design/LIQUID-ISLAND-PILL.md`). Hide/Island wake on the
 top-center zone.
 
 Do/don'ts and tests: `docs/design/BAR-PILL.md`. Quality hats: `docs/design/QUALITY.md`.
@@ -64,7 +64,7 @@ hits. Cap is `HOVER_ISLAND_HEIGHT_MAX_PX` === `TEAMS_UNDER_ISLAND_Y` (40), exclu
 slab, not `HOVER_HIT_BAND_MAX_PX` 44, not an 80–120px pad. Only that top-center zone reveals at Y≈0–12 **and** Y≈39.
 Teams mute / camera / share sit **under** the island (Y≈40 and `TEAMS_MEETING_CHROME_Y` 48) and must not hit. Cursor
 watch (`hoverWatchRestRect`) hit-tests this always-on strip. The parked **hide window** is not this strip. The idle
-Island peek stays the small top-center rest (`OVERLAY_ISLAND_PEEK` 132×15). Hide rest paint stays 8×2. A hidden
+Island peek stays the compact top-center liquid-morph island (`OVERLAY_ISLAND_PEEK` 216×34, strictly under Y=40). Hide rest paint stays 8×2. A hidden
 LSUIElement window uses `showInactive` on reveal.
 - **Hide park (invisible).** 1–8px fully transparent hairline (or click-through). Not a 44px tint, not a 103px stub, not a 560-wide glass chip. Apple Hide is gone until the pointer enters the island. `clampHeight` / `BAR_MIN_HEIGHT` 44 must not grow this rest after a display move — stay 8×2 on every display. Ultron CGWindowList **8×2 at y=39** with opaque Mantu purple `#3A0B6B` is FAIL. Hide rest is transparent at `bounds.y`, or window opacity 0 / off-screen rest, so no purple hairline under the menu bar. Hover watch still uses `hoverWatchRestRect`.
 - **Display move (required).** `registerScreenListeners` must re-park hide/island with `parkOverlayAfterHideSpring` / `parkedHoverReanchor`. Do not treat a hide rest at `bounds.y` as off-screen against `workArea.y` (~39) and slide it. Do not `clampHeight` a parked hide. Window `minWidth`/`minHeight` is 1 so darwin does not report 8×44.

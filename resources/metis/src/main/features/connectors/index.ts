@@ -33,3 +33,5 @@ export type {
 export { createOdooPinnedFetch } from './odoo-pinned-fetch'
 export { readOdooCoach } from './odoo-jsonrpc-search'
 export type { OdooCoachDeps, OdooCoachResult } from './odoo-jsonrpc-search'
+export { ODOO_JSONRPC_WRITE_TOOLS, writeOdooMeeting } from './odoo-jsonrpc-write'
+export type { OdooJsonRpcWriteTool, OdooWriteDeps } from './odoo-jsonrpc-write'

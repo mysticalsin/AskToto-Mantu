@@ -297,6 +297,8 @@ export type AuditEvent =
   | 'answer.feedback'
   | 'provider.request'
   | 'ask.instant'
+  | 'ask.cache.hit'
+  | 'ask.cache.store'
   | 'provider.failed'
   | 'provider.retry'
   | 'provider.failover'

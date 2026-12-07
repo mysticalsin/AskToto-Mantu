@@ -61,25 +61,27 @@ export function resolveWriteTargets(input: {
   outlookSignedIn: boolean
   outlookCanWrite: boolean
 }): WriteTarget[] {
-  const bidstack = input.connections.find((c) => c.kind === 'bidstack')
+  const crmConn =
+    input.connections.find((c) => c.kind === 'odoo' && c.connected) ??
+    input.connections.find((c) => c.kind === 'bidstack')
   const crm: WriteTarget = (() => {
-    if (!bidstack?.connected) {
+    if (!crmConn?.connected) {
       return {
         ready: false,
         intent: 'crm-note',
         connector: 'bidstack',
-        label: 'Polo Pre-Sales',
-        action: 'Connect Polo Pre-Sales',
+        label: crmConn?.label || 'Polo Pre-Sales',
+        action: `Connect ${crmConn?.label || 'Polo Pre-Sales'}`,
         reason: 'connect'
       }
     }
-    const tool = pickWriteTool(bidstack.tools ?? [], 'crm-note')
+    const tool = pickWriteTool(crmConn.tools ?? [], 'crm-note')
     if (!tool) {
       return {
         ready: false,
         intent: 'crm-note',
         connector: 'bidstack',
-        label: 'Polo Pre-Sales',
+        label: crmConn.label || 'Polo Pre-Sales',
         action: 'Connected, no write tool on this key',
         reason: 'no-write-tool'
       }
@@ -88,9 +90,9 @@ export function resolveWriteTargets(input: {
       ready: true,
       intent: 'crm-note',
       via: 'mcp',
-      connectionId: 'bidstack',
+      connectionId: crmConn.kind,
       toolName: tool,
-      label: 'Polo Pre-Sales',
+      label: crmConn.label || 'Polo Pre-Sales',
       action: 'Create CRM note (review first, never auto-send)'
     }
   })()

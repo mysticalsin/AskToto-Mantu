@@ -15,7 +15,7 @@ import {
   noteCredentialReadDenied,
   noteCredentialReadUnavailable
 } from './credential-read-denial'
-import { decryptSecret, localKeystoreEnabled } from './secrets'
+import { decryptSecret, localKeystoreEnabled, usesMasterKeyBackend } from './secrets'
 
 export interface SealedCredentialOptions {
   /** Format marker that prefixes the AES-GCM form of this credential family. */
@@ -55,7 +55,7 @@ export function openSealedCredential(buf: Buffer, options: SealedCredentialOptio
       return note(error)
     }
   }
-  if ((options.honourLocalKeystore ?? true) && localKeystoreEnabled()) {
+  if ((options.honourLocalKeystore ?? true) && (localKeystoreEnabled() || usesMasterKeyBackend())) {
     noteCredentialReadUnavailable(credential, 'keychain-locked', scope)
     return EMPTY
   }

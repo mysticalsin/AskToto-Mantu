@@ -5,11 +5,12 @@
  * css-pages-shared.ts) and the page now opens with pageHeader() (plan law 6: one sentence under
  * every title).
  */
-import { choroplethMini, sparklineLine } from '../../charts'
+import { bklitLiveLineChart } from '../../bklit-charts'
+import { choroplethMini } from '../../charts'
 import type { ConsoleEvent, DashboardPayload, ProfileRow } from '../../dashboard'
 import { looksLikeSecret } from '../../redact'
 import { formatAvgDuration, geoCountryRollup } from '../../realtime-geo'
-import { esc, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
+import { esc, mantuMarkSvg, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
 import { approvalPill, field, geoBar, kpiCard, MISSING, percentBar } from './_shared'
 
 function renderLicenseGenerateForm(): string {
@@ -37,11 +38,12 @@ function renderLicenseGenerateForm(): string {
 
 function renderInstallWorks(data: DashboardPayload): string {
   const pending = data.licenses.rows.filter((r) => r.approval !== 'approved')
+  const shownPending = pending.slice(0, 5)
   const vaulted = data.keys.vault.some((v) => v.status === 'active')
   const approved = data.roi.approved
   const seats = data.profiles.length
-  const body = pending.length
-    ? `<table data-pending-seats><thead><tr><th>Computer</th><th>SSO email</th><th>License</th><th>Approval</th><th></th></tr></thead><tbody>${pending
+  const body = shownPending.length
+    ? `<table data-pending-seats><thead><tr><th>Computer</th><th>SSO email</th><th>License</th><th>Approval</th><th></th></tr></thead><tbody>${shownPending
         .map((r) => {
           const id = esc(r.device)
           return `<tr data-device="${id}" data-approval="${esc(r.approval)}">
@@ -52,11 +54,15 @@ function renderInstallWorks(data: DashboardPayload): string {
             <td>${
               r.approval === 'approved'
                 ? ''
-                : `<button class="primary" data-license-approve="${id}">Approve</button>`
+                : `<button class="primary" type="button" data-license-approve="${id}">Approve</button> <button class="tool" type="button" data-seat-delete="${id}">Remove</button>`
             }</td>
           </tr>`
         })
-        .join('')}</tbody></table>`
+        .join('')}</tbody></table>${
+        pending.length > shownPending.length
+          ? `<a class="tool overview-events-link" href="#licenses">Manage all ${pending.length} pending seats in Licenses</a>`
+          : ''
+      }`
     : '<div class="empty">No seats waiting. A new heartbeat lands pending until the owner approves it.</div>'
   return `<article class="card works" data-install-works>
     <p class="eyebrow">Install → works</p>
@@ -103,21 +109,25 @@ function renderGeoCorner(data: DashboardPayload): string {
   const cityRows = cities
     .map(
       (r) =>
-        `<tr data-geo-city="${esc(r.city)}" data-q="${esc(`${r.city} ${r.country}`.toLowerCase())}"><td>${geoBar(r.count, maxCity)}${esc(r.city)}</td><td class="muted">${esc(r.country)}</td><td>${r.count}</td><td class="muted">${r.unique_sessions}</td><td class="muted">${formatAvgDuration(r.avg_duration)}</td></tr>`
+        `<tr data-geo-city="${esc(r.city)}" data-q="${esc(`${r.city} ${r.country}`.toLowerCase())}"><td>${geoBar(r.count, maxCity)}<span class="geo-label">${esc(r.city)}</span></td><td class="muted">${esc(r.country)}</td><td>${r.count}</td><td class="muted">${r.unique_sessions}</td><td class="muted">${formatAvgDuration(r.avg_duration)}</td></tr>`
     )
     .join('')
   const regionRows = regions
     .map(
       (r) =>
-        `<tr data-q="${esc(`${r.region} ${r.country}`.toLowerCase())}"><td>${geoBar(r.count, maxRegion)}${esc(r.region)}</td><td class="muted">${esc(r.country)}</td><td>${r.count}</td><td class="muted">${r.unique_sessions}</td><td class="muted">${formatAvgDuration(r.avg_duration)}</td></tr>`
+        `<tr data-q="${esc(`${r.region} ${r.country}`.toLowerCase())}"><td>${geoBar(r.count, maxRegion)}<span class="geo-label">${esc(r.region)}</span></td><td class="muted">${esc(r.country)}</td><td>${r.count}</td><td class="muted">${r.unique_sessions}</td><td class="muted">${formatAvgDuration(r.avg_duration)}</td></tr>`
     )
     .join('')
   const countryRows = countries
     .map(
       (r) =>
-        `<tr data-q="${esc(r.country.toLowerCase())}"><td>${geoBar(r.count, maxCountry)}${esc(r.country)}</td><td>${r.count}</td><td class="muted">${r.unique_sessions}</td><td class="muted">${formatAvgDuration(r.avg_duration)}</td></tr>`
+        `<tr data-q="${esc(r.country.toLowerCase())}"><td>${geoBar(r.count, maxCountry)}<span class="geo-label">${esc(r.country)}</span></td><td>${r.count}</td><td class="muted">${r.unique_sessions}</td><td class="muted">${formatAvgDuration(r.avg_duration)}</td></tr>`
     )
     .join('')
+  const mappedDevices = data.map.countries.reduce((acc, c) => acc + c.devices, 0)
+  const mapSummary = mappedDevices
+    ? `${data.map.countries.length} ${data.map.countries.length === 1 ? 'country' : 'countries'} · ${cities.length} ${cities.length === 1 ? 'city' : 'cities'} · ${mappedDevices} ${mappedDevices === 1 ? 'user device' : 'user devices'}`
+    : 'No mapped seats yet'
   return `<div class="ov-pair" data-geo-corner>
     <article class="card pad-b10">
       <p class="eyebrow">Places</p>
@@ -150,8 +160,15 @@ function renderGeoCorner(data: DashboardPayload): string {
       </div>
     </article>
     <article class="card geo-map-card" data-geo-widget>
-      <p class="eyebrow">Map</p>
-      ${choroplethMini(data.map.countries)}
+      <div class="geo-map-head">
+        <p class="eyebrow">Map</p>
+        <div class="geo-map-actions">
+          <span class="geo-map-meta">${esc(mapSummary)}</span>
+          <button type="button" class="tool geo-map-reset" data-geo-clear-filter hidden>Clear filter</button>
+        </div>
+      </div>
+      ${choroplethMini(data.map.countries, 'stat-choro', data.map.dots)}
+      <div class="sub muted geo-map-hint">Hover a user pin or country for counts. Click a country to filter Places.</div>
     </article>
   </div>`
 }
@@ -272,6 +289,23 @@ function renderTopLists(data: DashboardPayload): string {
   </div>`
 }
 
+function renderImpactBanner(data: DashboardPayload): string {
+  const imp = data.impact
+  if (!imp) return ''
+  const osSplit = imp.fleet.osMix.map((o) => `${o.os}: ${o.seats}`).join(' · ')
+  const summary = `${imp.adoption.provisionedUsers} installed · ${imp.adoption.licensedUsers} licensed · ${imp.usage.messagesWindow} msgs (30d)${osSplit ? ` · ${osSplit}` : ''}`
+  return `<article class="card ov-impact-strip" data-overview-impact-link>
+    <div class="ov-impact-lead">
+      <span class="ov-impact-brand" data-mantu-logo>${mantuMarkSvg({ className: 'mantu-mark-svg', label: 'Mantu Group' })}</span>
+      <div>
+        <p class="eyebrow">Mantu ExCom Impact & Change Management</p>
+        <div class="sub">${esc(summary)}</div>
+      </div>
+    </div>
+    <a class="ov-impact-cta" href="#impact">Open Impact & ExCom</a>
+  </article>`
+}
+
 export function renderOverview(data: DashboardPayload, _ctx: RenderCtx): string {
   const k = data.kpis
   const liveSeats = data.profiles.filter((p) => p.live)
@@ -279,12 +313,13 @@ export function renderOverview(data: DashboardPayload, _ctx: RenderCtx): string 
   const portalDirect = portalSpendCard(data.roi.portalDirect, 'DeepSeek platform')
   return `${pageHeader({ title: 'Overview', subtitle: "What's happening across the fleet right now." })}
     <div class="kpis glance" data-overview-kpis>
-      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: sparklineLine(k.liveSeries) })}
+      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: bklitLiveLineChart(k.liveSeries, { id: 'ov-live', unitLabel: 'heartbeats', ariaLabel: 'Live heartbeats over last 24 hours' }) })}
       ${kpiCard({ title: 'Time saved', value: data.roi.timeSaved, sub: data.roi.timeSavedSub, spark: '' })}
       ${kpiCard({ title: 'Value', value: data.roi.value, sub: data.roi.valueSub, spark: '' })}
       ${kpiCard({ title: 'Portal CF', value: portalCf.value, sub: portalCf.sub, spark: '' })}
       ${kpiCard({ title: 'Portal direct', value: portalDirect.value, sub: portalDirect.sub, spark: '' })}
     </div>
+    ${renderImpactBanner(data)}
     ${renderTopLists(data)}
     ${renderGeoCorner(data)}
     <article class="card activity-feed pad-b10" data-overview-activity>

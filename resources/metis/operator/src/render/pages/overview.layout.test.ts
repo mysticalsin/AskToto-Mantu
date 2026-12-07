@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser } from 'playwright'
 import { fixtureDashboard } from '../fixture'
-import { SPA_CSS } from '../../spa/manifest'
+import { SPA_CSS, SPA_JS } from '../../spa/manifest'
 import { renderOverview } from './overview'
 import { renderRealtime } from './realtime'
 
@@ -90,6 +90,42 @@ describe('Overview responsive layout', () => {
     }))
     expect(layout.minWidth).not.toBe('720px')
     expect(layout.viewportOverflow).toBe(false)
+    await page.close()
+  }, 30_000)
+
+  it('wires Overview Devices/OS tabs, Places tabs, search, and interactive user map pins', async () => {
+    const data = await fixtureDashboard()
+    const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    await page.route('**/v1/admin/live.json', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ liveSeats: 0, notices: 0 }) })
+    )
+    await page.route('**/session', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, session: 's' }) })
+    )
+    await page.setContent(
+      `<!doctype html><html><head><style>${SPA_CSS}</style></head><body><main class="wrap"><section data-page="overview">${renderOverview(data, CTX)}</section></main><script>${SPA_JS}</script></body></html>`
+    )
+    await page.waitForSelector('[data-page="overview"] [data-user-pin]')
+
+    // Switch Devices -> OS tab
+    await page.click('[data-device-tab="os"]')
+    expect(await page.isVisible('[data-device-pane="os"]')).toBe(true)
+    expect(await page.isVisible('[data-device-pane="devices"]')).toBe(false)
+
+    // Switch Places -> Cities tab
+    await page.click('[data-geo-tab="cities"]')
+    expect(await page.isVisible('[data-geo-pane="cities"]')).toBe(true)
+
+    // Click a user pin on the map -> activates filter + shows Clear filter button
+    await page.click('[data-page="overview"] [data-user-pin]')
+    expect(await page.isVisible('[data-geo-clear-filter]')).toBe(true)
+
+    // Click Clear filter -> resets filter
+    await page.click('[data-geo-clear-filter]')
+    expect(await page.isVisible('[data-geo-clear-filter]')).toBe(false)
+    expect(errors).toEqual([])
     await page.close()
   }, 30_000)
 })

@@ -108,6 +108,22 @@ export interface TeamsNoticeDeps {
    * read to decide whether a meeting is happening. Omit it to read the calendar.
    */
   knownEvents?: () => readonly CalendarEventLite[] | null | undefined
+  /** The chat was told (now or earlier) at `at`: the caller watches replies from then on. */
+  onTold?: (told: TeamsNoticeTold) => void
+}
+
+export interface TeamsNoticeTold {
+  threadId: string
+  at: number
+}
+
+// The chat told by the current tell() call; read once by tellTeamsMeetingChat.
+let lastTold: TeamsNoticeTold | null = null
+
+let toldListener: ((told: TeamsNoticeTold) => void) | null = null
+/** Main wiring: called with the meeting chat once the room has been asked for consent. */
+export function setTeamsNoticeToldListener(listener: ((told: TeamsNoticeTold) => void) | null): void {
+  toldListener = listener
 }
 
 interface CalendarEventLite {
@@ -139,6 +155,53 @@ export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: n
   return urls.size === 1 ? [...urls][0] : null
 }
 
+/**
+ * Why no current meeting was found, as counts only (no subject, link or attendee): rows read, rows with a join
+ * link, distinct links in the window, and the start of the nearest linked row in minutes from now.
+ */
+export function calendarRowsSummary(events: readonly CalendarEventLite[], now: number): string {
+  let withJoin = 0
+  let cancelled = 0
+  let nearest: number | null = null
+  for (const ev of events) {
+    if (ev?.isCancelled) cancelled++
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (typeof joinUrl !== 'string' || !joinUrl) continue
+    withJoin++
+    const start = utcMs(ev.start?.dateTime)
+    if (Number.isFinite(start) && (nearest === null || Math.abs(start - now) < Math.abs(nearest - now))) nearest = start
+  }
+  const current = new Set<string>()
+  for (const ev of events) {
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) continue
+    const start = utcMs(ev.start?.dateTime)
+    const end = utcMs(ev.end?.dateTime)
+    if (start - EARLY_START_MS <= now && now < end) current.add(joinUrl)
+  }
+  const nearestMin = nearest === null ? 'none' : String(Math.round((nearest - now) / 60_000))
+  return `rows=${events.length} cancelled=${cancelled} withJoin=${withJoin} current=${current.size} nearestStartMin=${nearestMin}`
+}
+
+/** Field names only (never values) of the rows, and what onlineMeeting looked like: missing, null or no joinUrl. */
+export function calendarRowsShape(events: readonly unknown[]): string {
+  const keys = new Set<string>()
+  let missing = 0
+  let nul = 0
+  let noJoin = 0
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue
+    for (const k of Object.keys(ev)) if (!k.startsWith('@odata')) keys.add(k)
+    if (!('onlineMeeting' in ev)) missing++
+    else {
+      const om = (ev as { onlineMeeting?: unknown }).onlineMeeting
+      if (om === null) nul++
+      else if (!om || typeof om !== 'object' || typeof (om as { joinUrl?: unknown }).joinUrl !== 'string') noJoin++
+    }
+  }
+  return `onlineMeeting:missing=${missing},null=${nul},noJoinUrl=${noJoin} keys=${[...keys].sort().join(',')}`
+}
+
 /** A classic Teams join link carries the meeting chat's thread id (`19:meeting_…@thread.v2`) in its path. */
 export function threadIdFromJoinUrl(joinUrl: string): string | null {
   const match = /\/l\/meetup-join\/([^/?#]+)/.exec(joinUrl)
@@ -163,16 +226,20 @@ const defaultDeps: TeamsNoticeDeps = {
   },
   fetch: (input, init) => fetch(input, init),
   log: (message) => mainLog.info(message),
-  notify: (line) => {
-    // Static BrowserWindow: a dynamic import() throws under the bytecode build.
-    try {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (win.isDestroyed()) continue
-        win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
-      }
-    } catch {
-      // A display failure never changes the outcome.
+  onTold: (told) => toldListener?.(told),
+  notify: (line) => showTeamsNoticeLine(line)
+}
+
+/** Shows one line on the overlay's notice strip. Never throws. */
+export function showTeamsNoticeLine(line: string): void {
+  // Static BrowserWindow: a dynamic import() throws under the bytecode build.
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      win.webContents.send(COMMAND_CONFIRM_IPC.notice, { code: 'teams_notice', copy: line })
     }
+  } catch {
+    // A display failure never changes the outcome.
   }
 }
 
@@ -339,23 +406,36 @@ async function findThreadId(
   const end = new Date(now + EARLY_START_MS).toISOString()
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-    '&$select=start,end,isCancelled,onlineMeeting&$top=50'
+    // Same fields as the Agenda's query (calendar.ts EVENT_SELECT), which does get onlineMeeting back.
+    '&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled' +
+    '&$orderby=start/dateTime&$top=50'
   let joinUrl: string | null
   try {
     const res = await deps.fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal
     })
-    if (!res.ok) return 'no-teams-meeting'
+    if (!res.ok) {
+      deps.log(`[teams-notice] calendar:http_${res.status}`)
+      return 'no-teams-meeting'
+    }
     const data = (await res.json()) as { value?: CalendarEventLite[] }
-    joinUrl = currentTeamsJoinUrl(data.value || [], now)
-  } catch {
+    const rows = data.value || []
+    joinUrl = currentTeamsJoinUrl(rows, now)
+    if (!joinUrl) {
+      deps.log(`[teams-notice] calendar:no_current ${calendarRowsSummary(rows, now)} ${calendarRowsShape(rows)}`)
+    }
+  } catch (error) {
+    deps.log(`[teams-notice] calendar:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-teams-meeting'
   }
   if (!joinUrl) return 'no-teams-meeting'
   try {
-    return await threadFromJoin(deps, joinUrl, signal)
-  } catch {
+    const found = await threadFromJoin(deps, joinUrl, signal)
+    if (found === 'no-chat') deps.log('[teams-notice] chat:unresolved')
+    return found
+  } catch (error) {
+    deps.log(`[teams-notice] chat:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-chat'
   }
 }
@@ -388,7 +468,10 @@ async function resolveMeeting(
     }
   }
   const token = await deps.getToken(CALENDAR_SCOPES)
-  if (!token) return 'no-teams-meeting'
+  if (!token) {
+    deps.log('[teams-notice] calendar:no_token')
+    return 'no-teams-meeting'
+  }
   return findThreadId(deps, token, signal)
 }
 
@@ -445,8 +528,18 @@ export async function tellTeamsMeetingChat(
       return 'posted'
     }
   }
+  lastTold = null
   const outcome = await tell(enabled, deps)
   if (outcome !== 'off') deps.log(`[teams-notice] ${outcome}`)
+  const told = lastTold as TeamsNoticeTold | null
+  lastTold = null
+  if ((outcome === 'posted' || outcome === 'already-told') && told) {
+    try {
+      deps.onTold?.(told)
+    } catch {
+      // Watching replies never changes the outcome.
+    }
+  }
   if (outcome !== 'off' && outcome !== 'no-teams-meeting') {
     // A message posted as the user must not look the same whether the room was told or not: say which.
     try {
@@ -471,7 +564,11 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
   const threadId = found.threadId
   const now = deps.now()
   const hash = threadHash(threadId)
-  if (telling.has(hash) || memoryFresh(hash, now)) return 'already-told'
+  if (memoryFresh(hash, now)) {
+    lastTold = { threadId, at: toldAt.get(hash) ?? now }
+    return 'already-told'
+  }
+  if (telling.has(hash)) return 'already-told'
   let owned = ''
   let dir = ''
   let loaded: Awaited<ReturnType<typeof loadTold>> | null = null
@@ -488,6 +585,7 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
     if (known) {
       if (loaded.dirty) await persistTold(dir, loaded.rows, deps.log)
       remember(hash, known.at)
+      lastTold = { threadId, at: known.at }
       return 'already-told'
     }
   }
@@ -507,10 +605,14 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
       signal,
       teamsNoticeCardMessage(logo.toString('base64'))
     )
-    if (card.ok) return rememberPosted(dir, store.rows, hash, now, deps.log, 'card')
+    if (card.ok) {
+      lastTold = { threadId, at: now }
+      return rememberPosted(dir, store.rows, hash, now, deps.log, 'card')
+    }
     if (!teamsNoticeTextFallback(card.status)) return 'failed'
     const text = await postChatMessage(deps, token, threadId, signal, teamsNoticeTextMessage())
     if (!text.ok) return 'failed'
+    lastTold = { threadId, at: now }
     return rememberPosted(dir, store.rows, hash, now, deps.log, 'text')
   } catch {
     return 'failed'

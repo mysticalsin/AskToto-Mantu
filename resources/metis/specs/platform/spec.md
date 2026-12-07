@@ -55,7 +55,9 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-12**: Privileged actions MUST require a signed-in Microsoft (Entra) session when SSO is configured or
   when sign-in is forced (`requireAuth` in managed-config or the environment). A packaged build with no SSO
   configuration MUST wall the app unless the machine-wide policy sets `allowNoSso` (the per-user file cannot).
-  The tenant id MUST be a single-tenant GUID.
+  The tenant id MUST be a single-tenant GUID. SSO config ranks: environment, machine-wide managed-config, build-time
+  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; never committed),
+  Keychain, Settings, sticky last-known-good.
 - **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,
   whatever `licenseGateEnabled` a setting or managed-config holds.
 - **PLATFORM-FR-14**: The installed app (Windows NSIS, macOS dmg/zip) MUST check for updates at
@@ -110,6 +112,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-18 | A verified update is ready and a meeting is running | The user chooses Install and relaunch | Nothing relaunches and no install receipt is written | test `src/main/updater.lifecycle.test.ts` |
 | PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
+| PLATFORM-AC-21 | A build set the `METIS_SSO_*` triple, no runtime SSO source | SSO config is resolved | The build-time triple is used; env or machine policy override it; Keychain and Settings do not | test `src/main/auth-config.embedded.test.ts` |
 
 ## Out of scope
 

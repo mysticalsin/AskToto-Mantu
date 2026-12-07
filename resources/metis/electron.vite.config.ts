@@ -59,6 +59,13 @@ function qaHookModuleSideEffects(id: string): boolean {
   return !/[\\/](qa-hooks|qa-hk-m|qa-voice-hooks|qa-capture-source|act1-dom-probe)\.[cm]?[jt]s$/.test(id)
 }
 const FEEDBACK_EMAIL = process.env.METIS_FEEDBACK_EMAIL?.trim() || ''
+// Build-time default Entra triple (src/main/auth-config.ts embeddedAzure). Values come from the build env only;
+// they are never committed. Empty when unset, which leaves the packaged app walled until runtime config exists.
+const EMBEDDED_AZURE = {
+  clientId: process.env.METIS_SSO_CLIENT_ID?.trim() || '',
+  tenantId: process.env.METIS_SSO_TENANT_ID?.trim() || '',
+  allowedDomain: (process.env.METIS_SSO_ALLOWED_DOMAIN?.trim() || '').replace(/^@/, '')
+}
 const PACKAGE_PROFILE = process.env.METIS_PACKAGE_PROFILE ?? 'full'
 if (PACKAGE_PROFILE !== 'full' && PACKAGE_PROFILE !== 'lean') {
   throw new Error(`METIS_PACKAGE_PROFILE must be exactly "full" or "lean"; received ${JSON.stringify(PACKAGE_PROFILE)}`)
@@ -75,7 +82,8 @@ const fullConfig: UserConfig = {
   main: {
     define: {
       __METIS_QA_IDENTITY__: JSON.stringify(QA_IDENTITY),
-      __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE)
+      __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE),
+      __METIS_EMBEDDED_AZURE__: JSON.stringify(EMBEDDED_AZURE)
     },
     plugins: [stripStaleMainBytecode()],
     // Renderer/preload stay minified JS (a sandboxed preload and a Chromium renderer can't load bytecode).

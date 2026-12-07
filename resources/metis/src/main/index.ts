@@ -21,6 +21,11 @@ import {
   systemPreferences
 } from 'electron'
 import { join, dirname, resolve } from 'node:path'
+import { applyLowSpecChromiumSwitches } from './low-spec-switches'
+import {
+  applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
+  refineLiveSavedSpeakersWithPyAnnote as refineLiveSavedSpeakersWithPyAnnoteWithDeps
+} from './speaker-post-stop-refine'
 import {
   readFileSync,
   existsSync,
@@ -147,7 +152,7 @@ import {
 } from './store'
 import { keyTailMap } from './api-key-tails'
 import { detectAndFetchModels } from './api-key-detect'
-import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
+import { decryptSecret, encryptSecret, encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
 import { NO_SCREEN_TEXT_MESSAGE, settleScreenAsk } from './features/screen-ocr/empty-screen'
@@ -234,7 +239,9 @@ import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { createSpeakerId, ensureSegmentationModel, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
+import { getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
 import {
   releaseSpeakerEmbedding,
   killSpeakerEmbeddingHostForQuit,
@@ -351,10 +358,14 @@ let liveSpeakerStartedAtHighWater = 0
 const liveSpeakerReceipts = new Map<number, LiveSpeakerReceipt>()
 const importSpeakerOwners = new Map<string, ImportSpeakerOwner>()
 
+const liveThemSpool = createLiveSpeakerSpool()
+let liveSegmentationWarmed = false
+
 function warnSpeakerFailure(message: string, error: unknown): void {
   mainLog.warn(`[speaker-id] ${message}`, error instanceof Error ? error.message : String(error))
 }
 function disposeSpeakerKey(key: string): void {
+  if (typeof liveThemSpool !== 'undefined') liveThemSpool.clear(key)
   try {
     speakerIdInstance?.disposeSession(key)
   } catch (error) {
@@ -388,11 +399,51 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   }
 
   const savedFile = receipt.savedFile
+  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
+  // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
+  // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
+  void applyLocalSpeakerNameResolution(savedFile)
+    .then(() => {
+      if (spooledRemote && speakerIdProcessingEnabled()) {
+        return refineLiveSavedSpeakersWithPyAnnote(savedFile, spooledRemote)
+      }
+      return 0
+    })
+    .catch((error) => {
+      warnSpeakerFailure('local speaker name/diarization refinement failed', error)
+    })
   void backfillSpeakerNames(savedFile, snapshot ?? undefined)
     .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
     .catch((error) => {
       warnSpeakerFailure('post-save speaker backfill failed', error)
     })
+}
+
+const speakerPostStopDeps = () => ({
+  speakerIdProcessingEnabled,
+  getSettings,
+  safeMeetingBasename,
+  getSpeakerId,
+  recallRead,
+  getActiveMeetingContext,
+  requireAuth,
+  authStatus,
+  updateMeetingTranscript,
+  auditLog,
+  enqueueIngest,
+  resolveMeetingsFolder,
+  releaseSpeakerEmbedding
+})
+
+function refineLiveSavedSpeakersWithPyAnnote(
+  file: string,
+  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
+): Promise<number> {
+  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(), file, spooled)
+}
+
+function applyLocalSpeakerNameResolution(file: string): Promise<number> {
+  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(), file)
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -490,6 +541,8 @@ function beginImportSpeakers(attempt: ImportSpeakerAttempt): boolean {
   try {
     if (!getSpeakerId().createSession(key)) return false
     importSpeakerOwners.set(attempt.jobId, { attemptId: attempt.attemptId, key })
+    // Warm PyAnnote 3.0 segmentation ONNX (5.99 MB) quietly in background while ASR runs (0 ms live lag).
+    void ensureSegmentationModel().catch(() => {})
     return true
   } catch (error) {
     warnSpeakerFailure('import session admission failed', error)
@@ -530,6 +583,7 @@ function applySpeakerIdPolicy(enabled: boolean): boolean {
   if (!enabled) {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
+    if (typeof liveThemSpool !== 'undefined') liveThemSpool.clear()
     speakerIdInstance?.discardSession()
   }
   return enabled
@@ -575,6 +629,15 @@ async function labelThemAudio(
   owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
+  if (owner === 'live') {
+    if (typeof liveThemSpool !== 'undefined') liveThemSpool.append(key, samples)
+    if (typeof liveSegmentationWarmed !== 'undefined' && !liveSegmentationWarmed) {
+      liveSegmentationWarmed = true
+      if (typeof ensureSegmentationModel === 'function') {
+        void ensureSegmentationModel().catch(() => undefined)
+      }
+    }
+  }
   try {
     const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
     return speakerIdProcessingEnabled() ? label : null
@@ -629,7 +692,8 @@ import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
-import { tellTeamsMeetingChat } from './teams-meeting-notice'
+import { setTeamsNoticeToldListener, showTeamsNoticeLine, tellTeamsMeetingChat } from './teams-meeting-notice'
+import { configureConsentWatch, startConsentWatch, stopConsentWatch } from './teams-chat-consent'
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
@@ -962,6 +1026,14 @@ import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
 import { answerInstantly } from './instant-answer-ask'
+import { createSsoOverlayHandoff } from './auth-browser-focus'
+import {
+  createGeneralAnswerCache,
+  recordGeneralAnswerToCache,
+  resolveGeneralCacheCandidate,
+  tryAnswerFromGeneralCache
+} from './features/answer-cache'
+import { GENERAL_CACHE_MAX_ANSWER_CHARS } from '@shared/general-answer-cache'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -1154,6 +1226,7 @@ crashReporter.start({ uploadToServer: false })
 // Belt-and-braces with the per-meeting powerSaveBlocker below: keep Chromium itself from ever
 // deprioritizing the (hidden) renderer that hosts the transcription worker. Must run before app ready.
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
+applyLowSpecChromiumSwitches(app.commandLine)
 // QA-identity builds only (compiled out of shipping bytes): a profile WAV may feed Chromium's fake mic. Before ready.
 if (QA_IDENTITY_BUILD) installQaCaptureSource(app, auditLog)
 
@@ -2297,6 +2370,17 @@ function initializeImportJobs(): void {
     beginSpeakers: beginImportSpeakers,
     speakerFor: async (samples, attempt) =>
       (await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import'))?.name ?? null,
+    diarizeFullAudio: async (pcm, attempt) => {
+      const key = captureImportSpeakerKey(attempt)
+      if (!key || !speakerIdProcessingEnabled()) return null
+      try {
+        const refined = await getSpeakerId().diarizeAudio(pcm, { owner: 'import', sessionKey: key })
+        return speakerIdProcessingEnabled() && refined ? refined.segments : null
+      } catch (error) {
+        warnSpeakerFailure('import full-audio diarization failed', error)
+        return null
+      }
+    },
     finalizeSpeakers: finalizeImportSpeakers,
     disposeSpeakers: disposeImportSpeakers,
     // Polish is skipped on import: sequential batches of 8 with a 120s idle made one meeting take
@@ -3919,9 +4003,21 @@ function tickOverlayCursorWatch(): void {
   // A quick menu-bar crossing therefore flashed the whole bar open. Measure continuous native
   // hover before latching it; a leave resets this below. Already-visible reentry stays immediate. OD-23 dwell.
   if (step.action === 'restore' && (islandResting() || !windowVisible)) {
+    // On the interactive top-center Liquid-Morph Pill, hovering the right satellite record circle must
+    // never auto-expand the full bar so the user can calmly click the circle to start/stop recording.
+    if (
+      islandResting() &&
+      placement !== 'right-edge' &&
+      layout === 'island' &&
+      cursor.x >= bounds.x + Math.round(bounds.width * 0.7) &&
+      cursor.x <= bounds.x + bounds.width + 8
+    ) {
+      overlayCursorWatchEnteredAt = null
+      return
+    }
     const now = performance.now()
     overlayCursorWatchEnteredAt ??= now
-    if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement)) return
+    if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement, layout)) return
   }
   overlayCursorWatchEnteredAt = null
   overlayCursorWatchHovering = step.osHoverSeen
@@ -4944,6 +5040,9 @@ function refreshScreenPreprocess(): void {
   screenPreprocess.refresh()
 }
 
+/** Active general-question answer cache handle so sign-out and G82 erasure can drop in-memory entries immediately. */
+let activeGeneralAnswerCache: { dropMemory(): void } | null = null
+
 /** Revoke every privileged surface that outlives one IPC call at a session boundary. */
 function revokePrivilegedSurface(): void {
   hardStopInputSession('auth-revoked')
@@ -4953,6 +5052,7 @@ function revokePrivilegedSurface(): void {
   closeIntelligenceWindow() // account-scoped state belongs to the session being cleared or replaced
   revokeCoachSurface() // coach window and its session; no coach IPC until the next sign-in
   abortAllAskStreams(streams) // askCancel is auth-gated, so a running answer would outlive the sign-out
+  activeGeneralAnswerCache?.dropMemory() // drop hot in-memory general answer cache on sign-out
   reconcileMemoryAccess() // G19: the owner's memory partition ends with the session
   credentialLifecycle.onSessionCleared() // G20: the inventory's sign-out cleanup, on every way a session ends
 }
@@ -5570,9 +5670,11 @@ async function backfillSpeakerNames(
     auditLog('transcript.speakers_backfilled', { named })
     // Re-run extraction now that the transcript names real speakers (shared/brain.ts attributes commitments by name).
     await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
-    void scheduleRebuild().catch((e) =>
-      mainLog.warn('[graphify] rebuild after speaker backfill failed:', e instanceof Error ? e.message : e)
-    )
+    if (typeof scheduleRebuild === 'function') {
+      void scheduleRebuild().catch((e) =>
+        mainLog.warn('[graphify] rebuild after speaker backfill failed:', e instanceof Error ? e.message : e)
+      )
+    }
     return { ok: true, named }
   } catch (e) {
     mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
@@ -5650,7 +5752,8 @@ function registerIpc(): void {
     assertMainWindow,
     currentInputSessionContext,
     privateView: privateViewOn,
-    translationProviderDeps: transcriptProviderDeps
+    translationProviderDeps: transcriptProviderDeps,
+    answerCache: { dropMemory: () => activeGeneralAnswerCache?.dropMemory() }
   })
   contextGrants = composeContextGrants({
     ipcMain,
@@ -6901,7 +7004,13 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
-    const status = await authSignIn()
+    const ssoHandoff = createSsoOverlayHandoff(() => win, windowPolicy('overlay').relativeLevel ?? 0)
+    let status: Awaited<ReturnType<typeof authSignIn>>
+    try {
+      status = await authSignIn({ beforeOpenBrowser: ssoHandoff.beforeOpenBrowser })
+    } finally {
+      ssoHandoff.restoreOverlay()
+    }
     if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
     // The session is already saved. Account-switch cleanup still runs before enrolment, but a
     // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
@@ -6923,12 +7032,12 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignOut, async (e) => {
     assertMainWindow(e)
-    await teamsMeetingPresence.finishExit()
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
     setSettings({ microsoftAuth: 'signedOut' })
     if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
+    await teamsMeetingPresence.finishExit()
     await importJobs?.cancelAll()
     if (ssoGateExclusiveLive() && overlayWindowTransparent) {
       replaceTransparentOverlayWithExclusiveOnboarding()
@@ -7296,6 +7405,28 @@ function registerIpc(): void {
     observe: (event) => conversation.observeAsk(event),
     quietAction: quietActionForAsk
   })
+  const generalAnswerCache = createGeneralAnswerCache(
+    app.getPath('userData'),
+    {
+      currentOwnerKey: () => ownerSessionLifecycle.current()?.currentOwnerKey() ?? null,
+      currentTenantKey: () => ownerSessionLifecycle.current()?.currentTenantKey() ?? null
+    },
+    {
+      seal: encryptSecret,
+      open: decryptSecret
+    }
+  )
+  activeGeneralAnswerCache = generalAnswerCache
+  ipcMain.handle(IPC.answerCacheStats, async (e) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { entries: 0, hits: 0, estimatedTokensSaved: 0 }
+    return generalAnswerCache.stats()
+  })
+  ipcMain.handle(IPC.answerCacheClear, async (e) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return
+    await generalAnswerCache.clear()
+  })
   conversation.bindAskTurns(askTurns)
   ipcMain.handle(IPC.askStart, async (e, raw) => {
     assertMainWindow(e)
@@ -7431,6 +7562,7 @@ function registerIpc(): void {
       // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
       // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
       // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
+      let brainMatchedForCache = false
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
         let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
@@ -7442,6 +7574,7 @@ function registerIpc(): void {
             // No source proof here: a ready envelope is re-proved (records and sources) at every provider dispatch,
             // and a failed proof there omits the context exactly as an unavailable envelope does.
             const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            if (hit.matched) brainMatchedForCache = true
             return createBrainContextEnvelope(owner, hit)
           })()
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
@@ -7651,6 +7784,43 @@ function registerIpc(): void {
         }
       }
       if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+      // General-question answer cache (0 LLM tokens): runs only after screen/brain/meeting gates prove
+      // this is a standalone general question with zero private or live context attached.
+      const cacheFlags = {
+        listeningActive,
+        hasBrainContext: brainMatchedForCache || Boolean(req.brainContext),
+        hasResearchContext: Boolean(req.researchContext),
+        hasScreenContext: screenGrounded || Boolean(req.screenContext) || Boolean(req.visionImage)
+      }
+      const cacheLookupKey = resolveGeneralCacheCandidate(req, s, cacheFlags)
+      const cacheWriteKey = resolveGeneralCacheCandidate(req, s, cacheFlags, { ignoreBypass: true })
+      if (
+        await tryAnswerFromGeneralCache(req, turn, s, cacheLookupKey, {
+          cache: generalAnswerCache,
+          audit: (event, detail) => auditLog(event, detail),
+          firstVisible: (askId) => askTiming.firstVisible(askId),
+          recordOperatorHit: ({ id: askId, ttftMs, totalMs, savedTokens, prompt: askPrompt }) => {
+            void recordOperatorAsk(s, {
+              id: askId,
+              mode: req.mode,
+              provider: 'local',
+              model: 'general-answer-cache',
+              ttftMs,
+              totalMs,
+              inputTokens: 0,
+              outputTokens: 0,
+              cacheRead: savedTokens,
+              cacheStatus: 'hit',
+              outcome: 'answered',
+              questionType: classifyQuestionType(askPrompt, { vision: false }),
+              vision: false,
+              pathTag: 'seat-local'
+            })
+          }
+        })
+      ) {
+        return
+      }
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -8043,6 +8213,8 @@ function registerIpc(): void {
         // this one onDelta, so the guarantee holds for cloud, CLI, Dust, a custom endpoint and on-device
         // alike, instead of being re-implemented per strategy and drifting.
         const think = new ThinkStripper()
+        const cacheAnswerChunks: string[] = []
+        let cacheAnswerChars = 0
         // Every visible token goes through here. `gotToken` tracks VISIBLE output, not raw deltas:
         // a model part-way through a think block has not answered yet, so it must not stop the
         // empty-answer failover or report a TTFT it has not earned. The provider stall watchdog still
@@ -8057,6 +8229,10 @@ function registerIpc(): void {
             recordSuccess(provider)
           }
           gotToken = true
+          if (cacheWriteKey && cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS) {
+            cacheAnswerChunks.push(text)
+            cacheAnswerChars += text.length
+          }
           turn.send(IPC.streamDelta, { id: req.id, text })
         }
         // Transport errors and explicit incomplete terminals share the same retry policy.
@@ -8327,6 +8503,18 @@ function registerIpc(): void {
                 pathTag: pathTagForSeatProvider(provider, viaOperator)
               })
               turn.send(IPC.streamDone, { id: req.id, ...u })
+              if (
+                cacheWriteKey &&
+                cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS &&
+                !req.brainContext &&
+                !req.researchContext &&
+                !req.screenContext
+              ) {
+                void recordGeneralAnswerToCache(cacheWriteKey, req.prompt, cacheAnswerChunks.join(''), u, {
+                  cache: generalAnswerCache,
+                  audit: (event, detail) => auditLog(event, detail)
+                })
+              }
               // Act 5 trial hook (MQA-281): the ONE seam that fires on a real, successfully-delivered
               // result (gotToken is guaranteed true above) — never on install/launch. Cheap no-op unless
               // this is the very first qualifying (suggest/summary/recap) result this install has ever
@@ -8790,6 +8978,17 @@ function registerIpc(): void {
     onStartRequested: meetingAutoStart.noteStartRequested
   })
   registerMeetingAttendeesIpc({ ipcMain, assertMainWindow, requireAuth })
+  // A refusal typed in the Teams chat after the consent question stops Listen (MEETINGS-FR-25).
+  configureConsentWatch({
+    isRecording: isMeetingListening,
+    stopRecording: () => {
+      if (isMeetingListening()) sendHotkey('toggle-listen')
+    },
+    notify: showTeamsNoticeLine
+  })
+  setTeamsNoticeToldListener((told) => {
+    if (isMeetingListening()) startConsentWatch(told.threadId, told.at)
+  })
   registerMeetingPhaseIpc({
     ipcMain,
     assertMainWindow,
@@ -8821,6 +9020,7 @@ function registerIpc(): void {
     },
     noteListeningStopped: () => {
       noteMeetingListening(false)
+      stopConsentWatch()
       void teamsMeetingPresence.onStop()
     },
     onMeetingStart: () => {

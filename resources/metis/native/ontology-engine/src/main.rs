@@ -6,9 +6,14 @@
 //!   Bounded line reader (16 MiB cap), UTF-8 error recovery, FIFO/LRU single-entry eviction.
 //! - `--op <compile|query|export_yaml> [--input <file>]`: One-shot CLI mode (reads file or stdin).
 
+mod hindsight;
 mod json;
 mod ontology;
 
+use hindsight::{
+    build_hindsight_bank, mental_models_to_json, recall_hindsight, recall_to_json,
+    retain_memory_unit, HindsightBank, MemoryNetwork,
+};
 use json::{parse_json, to_json_string, Json};
 use ontology::{
     compile_ontology, compiled_to_json, export_ossie_yaml, parse_compile_input, query_ontology,
@@ -22,8 +27,13 @@ use std::io::{self, BufRead, Read, Write};
 const MAX_PARTITIONS_IN_RAM: usize = 8;
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024; // 16 MiB cap against hostile OOM lines
 
+struct PartitionEntry {
+    ontology: CompiledOntology,
+    hindsight: HindsightBank,
+}
+
 struct PartitionStore {
-    map: HashMap<String, CompiledOntology>,
+    map: HashMap<String, PartitionEntry>,
     order: VecDeque<String>,
 }
 
@@ -35,7 +45,7 @@ impl PartitionStore {
         }
     }
 
-    fn insert(&mut self, key: String, val: CompiledOntology) {
+    fn insert(&mut self, key: String, entry: PartitionEntry) {
         if self.map.contains_key(&key) {
             self.order.retain(|k| k != &key);
         } else if self.map.len() >= MAX_PARTITIONS_IN_RAM {
@@ -44,11 +54,15 @@ impl PartitionStore {
             }
         }
         self.order.push_back(key.clone());
-        self.map.insert(key, val);
+        self.map.insert(key, entry);
     }
 
-    fn get(&self, key: &str) -> Option<&CompiledOntology> {
+    fn get(&self, key: &str) -> Option<&PartitionEntry> {
         self.map.get(key)
+    }
+
+    fn get_mut(&mut self, key: &str) -> Option<&mut PartitionEntry> {
+        self.map.get_mut(key)
     }
 
     fn remove(&mut self, key: &str) {
@@ -64,6 +78,13 @@ impl PartitionStore {
     fn len(&self) -> usize {
         self.map.len()
     }
+}
+
+fn compile_partition_entry(payload: &Json) -> PartitionEntry {
+    let (revision, nodes, edges, readings, threshold) = parse_compile_input(payload);
+    let ontology = compile_ontology(revision, nodes, edges, readings.clone(), threshold);
+    let hindsight = build_hindsight_bank(&ontology, &readings);
+    PartitionEntry { ontology, hindsight }
 }
 
 fn error_json(id: Option<&Json>, msg: &str) -> String {
@@ -111,10 +132,14 @@ fn handle_request(req: &Json, store: &mut PartitionStore) -> String {
                 return error_json(id, "partitionKey is required");
             }
             let payload = req.get("payload").unwrap_or(req);
-            let (revision, nodes, edges, readings, threshold) = parse_compile_input(payload);
-            let compiled = compile_ontology(revision, nodes, edges, readings, threshold);
-            let resp = compiled_to_json(&compiled);
-            store.insert(partition, compiled);
+            let entry = compile_partition_entry(payload);
+            let mut resp = compiled_to_json(&entry.ontology);
+            if let Json::Obj(ref mut map) = resp {
+                map.insert("hindsightUnits".into(), Json::Num(entry.hindsight.units.len() as f64));
+                map.insert("hindsightBuildMs".into(), Json::Num(entry.hindsight.build_ms));
+                map.insert("causalLinks".into(), Json::Num(entry.hindsight.causal_links.len() as f64));
+            }
+            store.insert(partition, entry);
             attach_id(resp, id)
         }
         "query" => {
@@ -123,35 +148,110 @@ fn handle_request(req: &Json, store: &mut PartitionStore) -> String {
             }
             let query_text = req.get_str("query");
             let max_paths = req.get_usize("maxPaths", 12);
-            if let Some(compiled) = store.get(&partition) {
-                let res = query_ontology(compiled, &query_text, max_paths);
+            if let Some(entry) = store.get(&partition) {
+                let res = query_ontology(&entry.ontology, &query_text, max_paths);
                 attach_id(query_to_json(&res), id)
             } else if let Some(payload) = req.get("payload") {
-                let (revision, nodes, edges, readings, threshold) = parse_compile_input(payload);
-                let compiled = compile_ontology(revision, nodes, edges, readings, threshold);
-                let res = query_ontology(&compiled, &query_text, max_paths);
-                store.insert(partition, compiled);
+                let entry = compile_partition_entry(payload);
+                let res = query_ontology(&entry.ontology, &query_text, max_paths);
+                store.insert(partition, entry);
                 attach_id(query_to_json(&res), id)
             } else {
                 error_json(id, "ontology partition not compiled yet")
+            }
+        }
+        "hindsight_recall" => {
+            if partition.is_empty() {
+                return error_json(id, "partitionKey is required");
+            }
+            let query_text = req.get_str("query");
+            let max_results = req.get_usize("maxResults", 10);
+            let ref_date = req.get_str("referenceDate");
+            let ref_opt = if ref_date.is_empty() { None } else { Some(ref_date.as_str()) };
+            if let Some(entry) = store.get(&partition) {
+                let res = recall_hindsight(&entry.hindsight, &entry.ontology, &query_text, max_results, ref_opt);
+                attach_id(recall_to_json(&res), id)
+            } else if let Some(payload) = req.get("payload") {
+                let entry = compile_partition_entry(payload);
+                let res = recall_hindsight(&entry.hindsight, &entry.ontology, &query_text, max_results, ref_opt);
+                store.insert(partition, entry);
+                attach_id(recall_to_json(&res), id)
+            } else {
+                error_json(id, "hindsight partition not compiled yet")
+            }
+        }
+        "hindsight_mental_models" => {
+            if partition.is_empty() {
+                return error_json(id, "partitionKey is required");
+            }
+            let limit = req.get_usize("limit", 12);
+            if let Some(entry) = store.get(&partition) {
+                attach_id(mental_models_to_json(&entry.hindsight, limit), id)
+            } else if let Some(payload) = req.get("payload") {
+                let entry = compile_partition_entry(payload);
+                let resp = mental_models_to_json(&entry.hindsight, limit);
+                store.insert(partition, entry);
+                attach_id(resp, id)
+            } else {
+                error_json(id, "hindsight partition not compiled yet")
+            }
+        }
+        "hindsight_retain" => {
+            if partition.is_empty() {
+                return error_json(id, "partitionKey is required");
+            }
+            let text = req.get_str("text");
+            if text.trim().is_empty() {
+                return error_json(id, "text is required");
+            }
+            let net_str = req.get_str("network");
+            let network = match net_str.as_str() {
+                "experience" => MemoryNetwork::Experience,
+                "observation" => MemoryNetwork::Observation,
+                "mental_model" => MemoryNetwork::MentalModel,
+                _ => MemoryNetwork::World,
+            };
+            let subject_id = req.get_str("subjectId");
+            let subject_label = req.get_str("subjectLabel");
+            let attribute_key = req.get_str("attributeKey");
+            let date_str = req.get_str("date");
+            let source_file = req.get_str("sourceFile");
+            if let Some(entry) = store.get_mut(&partition) {
+                let idx = retain_memory_unit(
+                    &mut entry.hindsight,
+                    network,
+                    if subject_id.is_empty() { "general".into() } else { subject_id },
+                    if subject_label.is_empty() { "General".into() } else { subject_label },
+                    if attribute_key.is_empty() { "note".into() } else { attribute_key },
+                    text,
+                    date_str,
+                    source_file,
+                );
+                let mut m = BTreeMap::new();
+                m.insert("ok".into(), Json::Bool(true));
+                m.insert("engine".into(), Json::Str("rust-hindsight-engine".into()));
+                m.insert("unitIndex".into(), Json::Num(idx as f64));
+                m.insert("totalUnits".into(), Json::Num(entry.hindsight.units.len() as f64));
+                attach_id(Json::Obj(m), id)
+            } else {
+                error_json(id, "hindsight partition not compiled yet")
             }
         }
         "export_yaml" => {
             if partition.is_empty() {
                 return error_json(id, "partitionKey is required");
             }
-            if let Some(compiled) = store.get(&partition) {
-                let yaml = export_ossie_yaml(compiled);
+            if let Some(entry) = store.get(&partition) {
+                let yaml = export_ossie_yaml(&entry.ontology);
                 let mut m = BTreeMap::new();
                 m.insert("ok".into(), Json::Bool(true));
                 m.insert("engine".into(), Json::Str("rust-ontology-engine".into()));
                 m.insert("yaml".into(), Json::Str(yaml));
                 attach_id(Json::Obj(m), id)
             } else if let Some(payload) = req.get("payload") {
-                let (revision, nodes, edges, readings, threshold) = parse_compile_input(payload);
-                let compiled = compile_ontology(revision, nodes, edges, readings, threshold);
-                let yaml = export_ossie_yaml(&compiled);
-                store.insert(partition, compiled);
+                let entry = compile_partition_entry(payload);
+                let yaml = export_ossie_yaml(&entry.ontology);
+                store.insert(partition, entry);
                 let mut m = BTreeMap::new();
                 m.insert("ok".into(), Json::Bool(true));
                 m.insert("engine".into(), Json::Str("rust-ontology-engine".into()));

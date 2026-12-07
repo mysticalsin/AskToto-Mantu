@@ -11,7 +11,7 @@ export const BRAIN_CONNECTOR_IPC = {
   customConnect: 'brain:customConnect'
 } as const
 
-export const READ_ONLY_MCP_KINDS = ['odoo', 'hubspot', 'spotlight-ref', 'custom'] as const
+export const READ_ONLY_MCP_KINDS = ['hubspot', 'spotlight-ref', 'custom'] as const
 export type ReadOnlyMcpKind = (typeof READ_ONLY_MCP_KINDS)[number]
 
 const SHELLS = new Set([

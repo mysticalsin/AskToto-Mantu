@@ -25,17 +25,29 @@ export type SettingsReducedMotion = 'system' | 'reduce'
 export interface OperatorSettingsValue {
   hourlyRate: number | null
   currency: SettingsCurrency
+  replacedToolName: string | null
+  replacedToolMonthlyPerSeat: number | null
   dailyTokenBudgetPerSeat: number | null
   density: SettingsDensity
   reducedMotion: SettingsReducedMotion
 }
 
-export const SETTINGS_KEYS = ['hourlyRate', 'currency', 'dailyTokenBudgetPerSeat', 'density', 'reducedMotion'] as const
+export const SETTINGS_KEYS = [
+  'hourlyRate',
+  'currency',
+  'replacedToolName',
+  'replacedToolMonthlyPerSeat',
+  'dailyTokenBudgetPerSeat',
+  'density',
+  'reducedMotion'
+] as const
 export type SettingsKey = (typeof SETTINGS_KEYS)[number]
 
 export const DEFAULT_OPERATOR_SETTINGS: OperatorSettingsValue = {
   hourlyRate: null,
   currency: 'USD',
+  replacedToolName: null,
+  replacedToolMonthlyPerSeat: null,
   dailyTokenBudgetPerSeat: null,
   density: 'comfortable',
   reducedMotion: 'system'
@@ -80,6 +92,18 @@ export function validateSettingValue(
       return INVALID
     case 'currency':
       return raw === 'CAD' || raw === 'EUR' || raw === 'USD' || raw === 'GBP' || raw === 'CHF' ? raw : INVALID
+    case 'replacedToolName': {
+      if (raw === null) return null
+      if (typeof raw !== 'string') return INVALID
+      const trimmed = raw.trim()
+      if (!trimmed) return null
+      if (trimmed.length > 60) return INVALID
+      return trimmed
+    }
+    case 'replacedToolMonthlyPerSeat':
+      if (raw === null) return null
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 5000) return raw
+      return INVALID
     case 'dailyTokenBudgetPerSeat':
       if (raw === null) return null
       if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 50_000_000) return raw

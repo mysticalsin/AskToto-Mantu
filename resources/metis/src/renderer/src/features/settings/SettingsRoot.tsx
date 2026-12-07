@@ -691,6 +691,26 @@ export function Settings({
                           above to be on.
                         </div>
                       </ToggleRow>
+                      <ToggleRow
+                        label="Cache general answers (0 LLM tokens)"
+                        on={settings.generalAnswerCache}
+                        onChange={(v) => reportedPatch({ generalAnswerCache: v })}
+                        disabled={settings.managedKeys.includes('generalAnswerCache')}
+                      >
+                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                          <span>
+                            On by default. Reuses encrypted on-device answers for repeated general questions without
+                            calling the LLM. Never caches meetings, screen asks, files, personal context, or live data.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void window.toto.answerCacheClear?.()}
+                            className="focus-ring rounded-md border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]"
+                          >
+                            Clear cache
+                          </button>
+                        </div>
+                      </ToggleRow>
                       <UserMemorySection />
                     </Section>
                     <Section

@@ -4,6 +4,7 @@ export const NAV_SECTIONS = [
     label: 'Analytics',
     items: [
       { id: 'overview', label: 'Overview' },
+      { id: 'impact', label: 'Impact & ExCom' },
       { id: 'realtime', label: 'Realtime' },
       { id: 'events', label: 'Events' },
       { id: 'sessions', label: 'Sessions' }
@@ -34,6 +35,7 @@ export const NAV_SECTIONS = [
 
 export type NavId =
   | 'overview'
+  | 'impact'
   | 'realtime'
   | 'events'
   | 'sessions'

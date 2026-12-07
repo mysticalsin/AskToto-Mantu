@@ -34,6 +34,7 @@ export interface ProductionDataRightsParts {
   assistants: Pick<AssistantService, 'list'>
   userMemory: Pick<UserMemory, 'list'>
   dictionary: Pick<DictationMemory, 'dictionaryList' | 'historyList'>
+  answerCache?: { dropMemory(): void }
 }
 
 /** The G58 export receipt log shares its file with every other export: the path comes from the inventory row. */
@@ -123,6 +124,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),
+    clearAnswerCache: () => parts.answerCache?.dropMemory(),
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
     clearMainLog: () => clearMainLogFile(),
     rotatedMainLogPresent: () => mainLogRotatedPresent(),

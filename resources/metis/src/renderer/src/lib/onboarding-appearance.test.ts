@@ -506,7 +506,7 @@ describe('onboarding appearance — scene hop sits after the demo', () => {
 describe('onboarding appearance — overlay park and Island hover stay out', () => {
   it('does not edit Hide 8x2, Island peek, or overlay park leftover', () => {
     expect(geometry).toMatch(/export const OVERLAY_HIDE_PARK = \{ width: 8, height: 2 \}/)
-    expect(geometry).toMatch(/export const OVERLAY_ISLAND_PEEK = \{ width: 132, height: 15 \}/)
+    expect(geometry).toMatch(/export const OVERLAY_ISLAND_PEEK = \{ width: 216, height: 34 \}/)
     expect(design).toMatch(/Onboarding appearance \(Tony ask\)/)
     expect(appearanceLib).not.toMatch(/restoreParkAfterShow|OVERLAY_HIDE_PARK|hoverWatchRestRect/)
     expect(component).not.toMatch(/src\/main\/island/)

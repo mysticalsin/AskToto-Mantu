@@ -25,9 +25,9 @@ export function isCrushedSettingsBounds(win: { width: number; height: number }):
   return win.width < SETTINGS_WINDOW_MIN.width || win.height < SETTINGS_WINDOW_MIN.height
 }
 
-/** Hide 8×2 or Island ~142×19. Settings must never keep these. */
+/** Hide 8×2 or Liquid-Morph Island ~226×38 (legacy 142×19). Settings must never keep these. */
 export function isHideOrIslandParkSize(win: { width: number; height: number }): boolean {
-  return (win.width <= 8 && win.height <= 8) || (win.width <= 150 && win.height <= 24)
+  return (win.width <= 8 && win.height <= 8) || (win.width <= 240 && win.height <= 42)
 }
 
 export function settingsOpenRejectsPark(win: { width: number; height: number }): boolean {

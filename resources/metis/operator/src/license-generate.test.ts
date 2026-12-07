@@ -283,4 +283,55 @@ describe('Operator generate license', () => {
     expect(row?.license).toBe(`licensed · ${lic.last4}`)
     expect(row?.keysAuthorized).toBe(true)
   })
+
+  it('removes an issued license and unbinds its seat, and deletes a stale seat cleanly', async () => {
+    store = memoryStore()
+    const minted = await handleRequest(
+      new Request('https://operator.test/v1/admin/licenses/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ days: 7 })
+      }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
+    const lic = (await minted.json()) as { license: string; jti: string; last4: string }
+    await signed(
+      '/v1/heartbeat',
+      { os: 'darwin', appVersion: '2.0.0', hostname: 'Stale-Mac.local', licenseLast4: lic.last4, licenseId: lic.jti },
+      'stale-device-001',
+      'hb-stale-1',
+      NOW,
+      lic.license
+    )
+    expect((await store.getSeat('stale-device-001'))?.license_jti).toBe(lic.jti)
+
+    const delLic = await handleRequest(
+      new Request(`https://operator.test/v1/admin/licenses/issued/${lic.jti}`, { method: 'DELETE' }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
+    expect(delLic.status).toBe(200)
+    expect(await store.getIssuedLicense(lic.jti)).toBeNull()
+    expect((await store.getSeat('stale-device-001'))?.license_jti).toBeNull()
+
+    const delSeat = await handleRequest(
+      new Request('https://operator.test/v1/admin/seats/stale-device-001', { method: 'DELETE' }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
+    expect(delSeat.status).toBe(200)
+    expect(await store.getSeat('stale-device-001')).toBeNull()
+
+    const missing = await handleRequest(
+      new Request('https://operator.test/v1/admin/seats/does-not-exist', { method: 'DELETE' }),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
+    expect(missing.status).toBe(404)
+  })
 })

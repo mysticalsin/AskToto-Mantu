@@ -35,6 +35,7 @@ export type DataStoreId =
   | 'user-memory'
   | 'live-coach-consent'
   | 'live-coach-brief'
+  | 'general-answer-cache'
   | 'onboarding-interview'
   | 'conversations'
   | 'conversation-workspace'
@@ -382,6 +383,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['live-coach-brief'],
     owner: 'features/live-coach/brief-cache-store.ts',
     partitionPaths: ['live-coach-brief/{pid}.bin']
+  }),
+  row({
+    id: 'general-answer-cache',
+    label: 'Cached general answers (zero-token reuse)',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 4,
+    recreatedBy: ['general question answer cache'],
+    names: ['general-answer-cache'],
+    owner: 'features/answer-cache/general-answer-cache-store.ts',
+    partitionPaths: ['general-answer-cache/{pid}.bin']
   }),
   row({
     id: 'context-snapshots',

@@ -49,6 +49,7 @@ export function OdooConnectionCard({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const conn = settings.mcpConnections.find((row) => row.id === 'odoo')
+  const [mode, setMode] = useState<'mcp' | 'jsonrpc'>(conn?.odooDatabase ? 'jsonrpc' : 'mcp')
   const [baseUrl, setBaseUrl] = useState(conn?.endpointUrl || '')
   const [database, setDatabase] = useState(conn?.odooDatabase || '')
   const [login, setLogin] = useState(conn?.odooLogin || '')
@@ -56,12 +57,43 @@ export function OdooConnectionCard({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const connected = conn?.connected === true
+  const toolCount = conn?.tools?.length ?? 0
 
   const connect = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
     setError(null)
     try {
+      if (mode === 'mcp') {
+        const result = await window.toto.mcpSaveConnection({
+          connectionId: 'odoo',
+          label: 'Odoo',
+          endpointUrl: baseUrl.trim(),
+          apiKey: apiKey.trim(),
+          extraHeaders: {}
+        })
+        if (!result?.ok) {
+          setError(safeError(result?.error, apiKey.trim()))
+          return
+        }
+        setApiKey('')
+        await patch({
+          mcpConnections: [
+            ...settings.mcpConnections.filter((row) => row.id !== 'odoo'),
+            {
+              id: 'odoo',
+              kind: 'odoo',
+              label: 'Odoo',
+              endpointUrl: baseUrl.trim(),
+              connected: true,
+              tools: result.tools ?? [],
+              extraHeaders: {},
+              lastSyncAt: Date.now()
+            }
+          ]
+        })
+        return
+      }
       const result = await window.toto.brainOdooConnect({
         baseUrl: baseUrl.trim(),
         database: database.trim(),
@@ -125,9 +157,12 @@ export function OdooConnectionCard({
             Odoo
           </div>
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Gives the coach customers and past activity. Read only. The API key stays on this Mac.
+            Connect via Odoo MCP or JSON-RPC to push call recaps to Odoo CRM. Post-call push only appears while connected.
           </p>
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">{lastSyncLabel(conn?.lastSyncAt)}</p>
+          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+            {lastSyncLabel(conn?.lastSyncAt)}
+            {connected && toolCount > 0 ? ` · ${toolCount} tool${toolCount === 1 ? '' : 's'}` : ''}
+          </p>
         </div>
         {connected ? <span className={activePillStyle}>Connected</span> : null}
       </div>
@@ -137,9 +172,29 @@ export function OdooConnectionCard({
         </button>
       ) : (
         <div className="flex flex-col gap-2">
-          {field('Server URL', baseUrl, setBaseUrl)}
-          {field('Database', database, setDatabase)}
-          {field('Login', login, setLogin)}
+          <div className="flex items-center gap-1" role="group" aria-label="Odoo connection mode">
+            <button
+              type="button"
+              onClick={() => setMode('mcp')}
+              className={mode === 'mcp' ? primaryBtnStyle : secondary}
+            >
+              MCP Server
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('jsonrpc')}
+              className={mode === 'jsonrpc' ? primaryBtnStyle : secondary}
+            >
+              JSON-RPC API
+            </button>
+          </div>
+          {field(mode === 'mcp' ? 'Odoo MCP endpoint URL (https://…)' : 'Server URL', baseUrl, setBaseUrl)}
+          {mode === 'jsonrpc' ? (
+            <>
+              {field('Database', database, setDatabase)}
+              {field('Login', login, setLogin)}
+            </>
+          ) : null}
           {field('API key', apiKey, setApiKey, 'password')}
           <button type="button" className={primaryBtnStyle} disabled={busy} onClick={() => void connect()}>
             {busy ? 'Connecting…' : 'Connect'}
