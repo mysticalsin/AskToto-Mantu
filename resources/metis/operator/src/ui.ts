@@ -71,7 +71,8 @@ export function renderConsole(
   return `<!doctype html>
 <html lang="en"${htmlThemeAttr}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Métis Operator</title>
+<title>Métis Operator | Mantu Group</title>
+<link rel="icon" type="image/svg+xml" href="/assets/mantu-mark.svg">
 <link rel="stylesheet" href="${SPA_CSS_PATH}"${nonceAttr}>
 </head>
 <body>

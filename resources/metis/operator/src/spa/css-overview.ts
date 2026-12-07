@@ -39,15 +39,34 @@ export const OVERVIEW_CSS = `
   fill: var(--live); stroke: var(--surface); stroke-width: 1.4px;
 }
 .ov-impact-strip {
+  position: relative; overflow: hidden;
   display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; flex-wrap: wrap; padding: 14px 18px;
+  gap: 14px; flex-wrap: wrap; padding: 15px 18px;
+  background: var(--mantu-stage-bg);
+  border: 1px solid var(--mantu-stage-border);
+  color: var(--mantu-stage-ink);
 }
-.ov-impact-strip .eyebrow { margin: 0 0 4px; }
+.ov-impact-strip::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: var(--mantu-stripe); pointer-events: none;
+}
+.ov-impact-lead { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ov-impact-brand {
+  width: 32px; height: 32px; aspect-ratio: 1 / 1; border-radius: 9px; padding: 3px;
+  background: var(--mantu-logo-bg); border: 1px solid var(--mantu-logo-border);
+  display: grid; place-items: center; flex: none;
+}
+.ov-impact-strip .eyebrow { margin: 0 0 3px; color: var(--mantu-yellow); letter-spacing: 0.1em; }
+.ov-impact-strip .sub { color: var(--mantu-stage-muted); font-size: 12.5px; }
 .ov-impact-cta {
   display: inline-flex; align-items: center; text-decoration: none;
-  padding: 8px 14px; border-radius: var(--radius-control);
-  font-size: 12px; font-weight: 600; white-space: nowrap;
+  padding: 9px 16px; border-radius: var(--radius-pill);
+  background: var(--mantu-pill-bg); color: var(--mantu-pill-ink);
+  font: 700 12px/1 var(--font-body); white-space: nowrap;
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--mantu-yellow) 45%, transparent);
+  transition: transform 150ms var(--ease-spring), filter 150ms var(--ease-color);
 }
+.ov-impact-cta:hover { filter: brightness(1.05); transform: translateY(-1px); }
 .works-path {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px; margin: 8px 0 16px; padding: 0; list-style: none;

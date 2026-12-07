@@ -29,7 +29,7 @@ import type {
   ImpactUserRow,
   ImpactWindowDays
 } from '../../impact'
-import { esc, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
+import { esc, mantuMarkSvg, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
 import { percentBar } from './_shared'
 
 const NONE = '-'
@@ -639,12 +639,41 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
     </div>
 
     <article class="card imp-hero-banner" data-impact-banner>
+      <div class="imp-hero-watermark-wrap" aria-hidden="true">${mantuMarkSvg({ className: 'imp-hero-watermark', tone: 'watermark' })}</div>
       <div class="imp-banner-top">
-        <span class="imp-privacy-badge" data-privacy-badge>Zero message content${isExcom ? ' · Zero PII (ExCom Safe)' : ' · Metadata & counts only'}</span>
-        <span class="muted imp-window-tag">Window: ${esc(winDisplay)}</span>
+        <div class="imp-brand-lockup">
+          <span class="imp-brand-tile" data-mantu-logo>${mantuMarkSvg({ className: 'mantu-mark-svg', label: 'Mantu Group' })}</span>
+          <span class="imp-brand-eyebrow">Mantu Group · Métis ExCom Cockpit</span>
+        </div>
+        <div class="imp-banner-meta">
+          <span class="imp-privacy-badge" data-privacy-badge>Zero message content${isExcom ? ' · Zero PII (ExCom Safe)' : ' · Metadata & counts only'}</span>
+          <span class="imp-window-tag">Window: ${esc(winDisplay)}</span>
+        </div>
       </div>
       <h2 class="imp-headline">${esc(report.summary.headline)}</h2>
       <p class="imp-subline">${esc(report.summary.subline)}</p>
+      <div class="imp-hero-ribbon" data-impact-hero-ribbon>
+        <div class="imp-hero-stat">
+          <small>Fleet Adoption</small>
+          <strong>${esc(fmtPct(a.adoptionRatePct))}</strong>
+          <span>${fmtInt(a.activeInWindow)} / ${fmtInt(a.provisionedUsers)} active</span>
+        </div>
+        <div class="imp-hero-stat">
+          <small>Messages (${esc(winShort)})</small>
+          <strong>${fmtInt(u.messagesWindow)}</strong>
+          <span>${u.messagesPerActiveUser != null ? `${u.messagesPerActiveUser} / active user` : 'Zero content logged'}</span>
+        </div>
+        <div class="imp-hero-stat">
+          <small>AI Spend</small>
+          <strong>${esc(fmtUsd(c.totalSpendUsd))}</strong>
+          <span>${esc(fmtUsd(c.costPerActiveUserUsd))} / active user</span>
+        </div>
+        <div class="imp-hero-stat imp-hero-stat-accent">
+          <small>Business Value</small>
+          <strong>${esc(heroValueMain)}</strong>
+          <span>${v.roiMultiple != null ? `${v.roiMultiple}x ROI` : `${v.hoursSavedWindow}h saved`}</span>
+        </div>
+      </div>
     </article>
 
     <div class="imp-kpis" data-impact-kpis>
@@ -679,7 +708,7 @@ export function renderImpactContent(report: ImpactReport, ctx: RenderCtx): strin
         <div class="imp-meter-bar">${percentBar(c.meteringCoveragePct ?? 0, 'imp-meter-fill')}</div>
       </article>
       <article class="card kpi imp-kpi-value">
-        <div class="kpi-top"><h3>Business Value & ROI</h3>${v.roiMultiple != null ? `<span class="pill up">${v.roiMultiple}x ROI</span>` : '<span class="pill">estimate</span>'}</div>
+        <div class="kpi-top"><h3>Business Value & ROI</h3>${v.roiMultiple != null ? `<span class="imp-roi-pill">${v.roiMultiple}x ROI</span>` : '<span class="pill">estimate</span>'}</div>
         <div class="n">${esc(heroValueMain)}</div>
         <div class="sub">${esc(heroValueSub)}</div>
         <div class="imp-kpi-foot">${v.annualizedTotalValue != null ? `${esc(fmtMoney(v.annualizedTotalValue, v.currency))} annualized value` : 'Configure hourly rate or replaced tool below'}</div>

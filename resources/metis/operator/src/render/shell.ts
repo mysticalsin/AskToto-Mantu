@@ -13,6 +13,7 @@
  */
 import type { RenderCtx } from './index'
 import { esc } from './index'
+import { mantuMarkSvg } from './brand'
 import { iconSvg, NAV_ICON_PATHS } from './icons'
 import { NAV_SECTIONS, type NavId } from '../nav'
 
@@ -135,8 +136,13 @@ export function shell(
   <button type="button" class="rail-backdrop" id="rail-backdrop" data-open="0" aria-label="Close menu" tabindex="-1"></button>
   <aside class="rail hide-scrollbar" id="rail">
     <div class="rail-brand">
-      <span class="rail-logo" aria-hidden="true">M</span>
-      <div class="rail-pill" data-rail-pill>${iconSvg(NAV_ICON_PATHS['building-2'], { class: 'tool-ic' })}<span>Métis Operator</span></div>
+      <span class="rail-logo" data-mantu-logo>${mantuMarkSvg({ className: 'mantu-mark-svg', label: 'Mantu Group' })}</span>
+      <div class="rail-pill" data-rail-pill>
+        <div class="rail-brand-copy">
+          <span class="rail-brand-title">Métis Operator</span>
+          <small class="rail-brand-sub">Mantu Group</small>
+        </div>
+      </div>
     </div>
     <div class="live-indicator" data-live-indicator data-state="live">
       <i class="live-dot" aria-hidden="true"></i>
@@ -158,6 +164,7 @@ export function shell(
   <div class="main">
     <header class="mobile-bar">
       <button type="button" class="rail-toggle" id="rail-toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="rail">${iconSvg(NAV_ICON_PATHS.menu, { class: 'tool-ic' })}</button>
+      <span class="mobile-brand-mark" aria-hidden="true">${mantuMarkSvg({ className: 'mantu-mark-svg' })}</span>
       <h2 id="page-title">${esc(opts.title)}</h2>
       <i class="live-dot-mini" data-live-dot data-state="live" aria-hidden="true"></i>
     </header>

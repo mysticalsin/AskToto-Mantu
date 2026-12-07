@@ -4,19 +4,19 @@
  * full light + dark theme parity, and reduced-motion support).
  */
 export const BKLIT_CSS = `
-/* Shared glassmorphic chart tooltip */
+/* Shared glassmorphic chart tooltip (Mantu Deep Plum instrument readout) */
 .bk-tooltip {
   position: fixed;
   z-index: 95;
   pointer-events: none;
   max-width: 300px;
-  padding: 7px 11px;
-  border-radius: 9px;
-  font: 500 11.5px/1.4 var(--font-body);
-  color: var(--ink);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(10px);
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--hair));
+  padding: 8px 12px;
+  border-radius: 10px;
+  font: 600 11.5px/1.4 var(--font-body);
+  color: var(--mantu-tip-ink);
+  background: var(--mantu-tip-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--mantu-tip-border);
   box-shadow: var(--shadow);
   transition: opacity 0.1s ease;
 }
@@ -113,7 +113,7 @@ export const BKLIT_CSS = `
 .bk-wf-col:hover { opacity: 0.88; }
 .bk-wf-col.kind-gain .bk-wf-bar { fill: var(--ok); }
 .bk-wf-col.kind-loss .bk-wf-bar { fill: var(--danger); }
-.bk-wf-col.kind-total .bk-wf-bar { fill: var(--accent); }
+.bk-wf-col.kind-total .bk-wf-bar { fill: var(--accent-fill); }
 .bk-wf-val { fill: var(--ink); font: 700 11px var(--mono); }
 .bk-wf-lbl { fill: var(--ink2); font: 600 10.5px var(--font-body); }
 

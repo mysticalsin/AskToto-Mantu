@@ -124,6 +124,51 @@ describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
       await page.screenshot({ path: process.env.METIS_IMPACT_SHOT, fullPage: true })
     }
 
+    // 1a. Mantu published vector mark aspect-ratio check (1:1 square) on Light & Dark surfaces
+    const checkLogoRatio = async () =>
+      page.evaluate(() => {
+        const svgs = Array.from(document.querySelectorAll<SVGSVGElement>('[data-mantu-logo] svg.mantu-mark-svg'))
+        const visible = svgs
+          .map((el) => {
+            const r = el.getBoundingClientRect()
+            return { w: r.width, h: r.height, ratio: r.height > 0 ? r.width / r.height : 0, viewBox: el.getAttribute('viewBox') }
+          })
+          .filter((r) => r.w > 0 && r.h > 0)
+        return visible
+      })
+    const lightLogos = await checkLogoRatio()
+    expect(lightLogos.length).toBeGreaterThanOrEqual(2)
+    for (const logo of lightLogos) {
+      expect(logo.viewBox).toBe('0 0 424 424')
+      expect(logo.ratio).toBeGreaterThanOrEqual(0.95)
+      expect(logo.ratio).toBeLessThanOrEqual(1.05)
+    }
+
+    // Switch to Dark theme, verify Mantu Deep Plum theme + logo ratio, and capture optional Dark screenshot
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      document.querySelectorAll('[data-theme-choice]').forEach((b) => {
+        b.setAttribute('aria-pressed', b.getAttribute('data-theme-choice') === 'dark' ? 'true' : 'false')
+      })
+    })
+    await page.waitForTimeout(200)
+    const darkCheck = await page.evaluate(() => ({
+      bg: getComputedStyle(document.body).backgroundColor,
+      overflow: document.documentElement.scrollWidth > window.innerWidth
+    }))
+    expect(darkCheck.overflow).toBe(false)
+    expect(darkCheck.bg).not.toBe('rgb(248, 246, 253)')
+    const darkLogos = await checkLogoRatio()
+    expect(darkLogos.length).toBeGreaterThanOrEqual(2)
+    for (const logo of darkLogos) {
+      expect(logo.ratio).toBeGreaterThanOrEqual(0.95)
+      expect(logo.ratio).toBeLessThanOrEqual(1.05)
+    }
+    if (process.env.METIS_IMPACT_DARK_SHOT) {
+      await page.screenshot({ path: process.env.METIS_IMPACT_DARK_SHOT, fullPage: true })
+    }
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+
     // 1b. Interactive Bklit behaviors: Ring hover swaps center readout, Funnel spotlight, Heatmap legend filter
     await page.hover('[data-bk-ring-leg="0"]')
     expect(await page.textContent('[data-bk-ring-center-lbl]')).toBe('Licensed seats')
@@ -159,6 +204,7 @@ describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
       return {
         bodyClass: document.body.classList.contains('excom-present'),
         railDisplay: getComputedStyle(document.querySelector('.rail')!).display,
+        mainWidth: document.querySelector('.main')!.getBoundingClientRect().width,
         rosterCount: document.querySelectorAll('[data-impact-roster]').length,
         badge: document.querySelector('[data-privacy-badge]')?.textContent || '',
         bodyText: document.querySelector('[data-page="impact"]')?.textContent || ''
@@ -166,8 +212,12 @@ describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
     })
     expect(excomState.bodyClass).toBe(true)
     expect(excomState.railDisplay).toBe('none')
+    expect(excomState.mainWidth).toBeGreaterThanOrEqual(1000)
     expect(excomState.rosterCount).toBe(0)
     expect(excomState.badge).toContain('Zero PII (ExCom Safe)')
+    if (process.env.METIS_IMPACT_EXCOM_SHOT) {
+      await page.screenshot({ path: process.env.METIS_IMPACT_EXCOM_SHOT, fullPage: true })
+    }
     for (const u of data.impact.users) {
       if (u.email) expect(excomState.bodyText).not.toContain(u.email)
     }

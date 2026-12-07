@@ -10,7 +10,7 @@ import { choroplethMini } from '../../charts'
 import type { ConsoleEvent, DashboardPayload, ProfileRow } from '../../dashboard'
 import { looksLikeSecret } from '../../redact'
 import { formatAvgDuration, geoCountryRollup } from '../../realtime-geo'
-import { esc, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
+import { esc, mantuMarkSvg, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
 import { approvalPill, field, geoBar, kpiCard, MISSING, percentBar } from './_shared'
 
 function renderLicenseGenerateForm(): string {
@@ -295,11 +295,14 @@ function renderImpactBanner(data: DashboardPayload): string {
   const osSplit = imp.fleet.osMix.map((o) => `${o.os}: ${o.seats}`).join(' · ')
   const summary = `${imp.adoption.provisionedUsers} installed · ${imp.adoption.licensedUsers} licensed · ${imp.usage.messagesWindow} msgs (30d)${osSplit ? ` · ${osSplit}` : ''}`
   return `<article class="card ov-impact-strip" data-overview-impact-link>
-    <div>
-      <p class="eyebrow">ExCom Impact & Change Management</p>
-      <div class="sub muted">${esc(summary)}</div>
+    <div class="ov-impact-lead">
+      <span class="ov-impact-brand" data-mantu-logo>${mantuMarkSvg({ className: 'mantu-mark-svg', label: 'Mantu Group' })}</span>
+      <div>
+        <p class="eyebrow">Mantu ExCom Impact & Change Management</p>
+        <div class="sub">${esc(summary)}</div>
+      </div>
     </div>
-    <a class="primary ov-impact-cta" href="#impact">Open Impact & ExCom</a>
+    <a class="ov-impact-cta" href="#impact">Open Impact & ExCom</a>
   </article>`
 }
 
