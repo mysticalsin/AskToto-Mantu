@@ -39,7 +39,7 @@ const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
 const NOTICE = 'Métis is recording this call.'
 const NOTICE_HTML =
-  '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis"> ' + NOTICE
+  '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu"> ' + NOTICE
 const LOGO = fileURLToPath(new URL('../../build/teams-notice-logo.png', import.meta.url))
 const threadHash = (id: string): string => createHash('sha256').update(id).digest('hex')
 const temps: string[] = []

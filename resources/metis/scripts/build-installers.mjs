@@ -11,9 +11,18 @@ import { join } from 'node:path'
 import { platform, tmpdir } from 'node:os'
 
 const VALID = new Set(['current', 'mac', 'win', 'all'])
-const target = process.argv[2] || 'current'
+const cliArgs = process.argv.slice(2)
+const positional = cliArgs.filter((arg) => !arg.startsWith('-'))
+const target = positional[0] || 'current'
+const useFullProfile =
+  cliArgs.includes('--full') || process.env.METIS_PACKAGE_PROFILE === 'full'
+const archFlag = cliArgs.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length)
 if (!VALID.has(target)) {
-  console.error('Usage: node scripts/build-installers.mjs [current|mac|win|all]')
+  console.error('Usage: node scripts/build-installers.mjs [current|mac|win|all] [--full] [--arch=arm64|x64]')
+  process.exit(2)
+}
+if (archFlag && archFlag !== 'arm64' && archFlag !== 'x64') {
+  console.error('Usage: --arch must be arm64 or x64')
   process.exit(2)
 }
 
@@ -92,116 +101,128 @@ if (target === 'all' && platform() !== 'darwin' && platform() !== 'win32') {
   process.exit(2)
 }
 
-// Do this before clearing output or downloading models. Main-process bytecode and native launch
-// checks require the target host; the GitHub release workflow builds both platforms on their hosts.
-for (const t of requestedTargets) run('node', ['scripts/check-build-host.mjs', t])
-if (requestedTargets.includes('win') && verifyWindowsSignature && !process.env.WIN_CSC_EXPECTED_SUBJECT?.trim()) {
-  console.error('Signed Windows installers require WIN_CSC_EXPECTED_SUBJECT to verify the publisher identity.')
-  process.exit(2)
-}
-
-if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true })
-
-run('node', ['scripts/check-no-dynamic-import.mjs'])
-run('node', ['scripts/embed-cloudflare-key.mjs'])
-run('node', ['scripts/check-cloudflare-key-valid.mjs'])
-run('node', ['scripts/embed-operator-enroll-token.mjs'])
-if (requestedTargets.includes('mac')) run('node', ['scripts/check-xcode-tools.mjs'])
-for (const target of requestedTargets) {
-  for (const arch of target === 'mac' ? ['arm64', 'x64'] : ['x64']) {
-    run('node', ['scripts/check-ffmpeg-sidecar.mjs', target, arch])
+// Default to the compact lean profile: models and optional runtimes download on demand with user consent
+// instead of shipping a ~1.5 GB universal offline DMG. Pass --full (or METIS_PACKAGE_PROFILE=full) for
+// the legacy bundled offline universal installer.
+if (!useFullProfile) {
+  for (const t of requestedTargets) run('node', ['scripts/check-build-host.mjs', t])
+  for (const t of requestedTargets) {
+    const resolvedArch = t === 'win' ? 'x64' : archFlag || (process.arch === 'x64' ? 'x64' : 'arm64')
+    run('node', ['scripts/lean-release.mjs', t, resolvedArch])
   }
-}
-if (requestedTargets.includes('mac')) run('node', ['scripts/provision-mac-natives.mjs'])
-for (const target of requestedTargets) {
-  for (const arch of target === 'mac' ? ['arm64', 'x64'] : ['x64']) {
-    run('node', ['scripts/check-sherpa-platform.mjs', target, arch])
+  printInstallHelp(artifactFiles())
+} else {
+  // Do this before clearing output or downloading models. Main-process bytecode and native launch
+  // checks require the target host; the GitHub release workflow builds both platforms on their hosts.
+  for (const t of requestedTargets) run('node', ['scripts/check-build-host.mjs', t])
+  if (requestedTargets.includes('win') && verifyWindowsSignature && !process.env.WIN_CSC_EXPECTED_SUBJECT?.trim()) {
+    console.error('Signed Windows installers require WIN_CSC_EXPECTED_SUBJECT to verify the publisher identity.')
+    process.exit(2)
   }
-}
-if (requestedTargets.includes('mac')) run('node', ['scripts/provision-electron-dist.mjs'])
-for (const target of requestedTargets) run('node', ['scripts/fetch-llama-server.mjs', target])
-for (const target of requestedTargets) run('node', ['scripts/check-llama-sidecar.mjs', target])
-for (const target of requestedTargets) run('node', ['scripts/fetch-managed-node.mjs', target])
-// metis-mac-helper Swift sidecar — must exist before a mac package or electron-builder only WARNS about
-// the missing extraResources dir and ships a silently degraded app (no Vision OCR, no frontmost watcher).
-if (requestedTargets.includes('mac')) {
-  run('node', ['scripts/build-mac-helper.mjs'])
-  run('node', ['scripts/check-mac-helper.mjs', 'mac'])
-}
-run('node', ['scripts/fetch-local-model.mjs'])
-run('node', ['scripts/check-local-model.mjs'])
-run('node', ['scripts/fetch-speaker-model.mjs'])
-run('node', ['scripts/fetch-models.mjs'])
-run('npm', ['run', 'build:intelligence'])
-run(
-  'npm',
-  ['run', 'build'],
-  requestedTargets.includes('mac')
-    ? {
-        env: { ...process.env, ASKTOTO_MAC_UNIVERSAL: '1' }
-      }
-    : {}
-)
 
-for (const t of requestedTargets) {
-  if (t === 'mac') {
-    const args = withOutputDir([
-      'electron-builder',
-      '--mac',
-      '--universal',
-      '-c.npmRebuild=false',
-      '-c.electronDist=resources/electron-dist',
-      '--publish',
-      'never'
-    ])
-    const options = { env: { ...process.env, ASKTOTO_MAC_ARCHES: 'arm64,x64' } }
-    if (process.env.ASKTOTO_SIGN_INSTALLER !== '1') {
-      args.push('-c.mac.identity=null')
-      options.env.ASKTOTO_ADHOC_SIGN = '1'
+  if (existsSync(outDir)) rmSync(outDir, { recursive: true, force: true })
+
+  run('node', ['scripts/check-no-dynamic-import.mjs'])
+  run('node', ['scripts/embed-cloudflare-key.mjs'])
+  run('node', ['scripts/check-cloudflare-key-valid.mjs'])
+  run('node', ['scripts/embed-operator-enroll-token.mjs'])
+  if (requestedTargets.includes('mac')) run('node', ['scripts/check-xcode-tools.mjs'])
+  for (const target of requestedTargets) {
+    for (const arch of target === 'mac' ? ['arm64', 'x64'] : ['x64']) {
+      run('node', ['scripts/check-ffmpeg-sidecar.mjs', target, arch])
     }
-    run('npx', args, options)
-    const appDir = join(outDir, 'mac-universal', 'Metis.app')
-    run('node', [
-      'scripts/check-packaged-runtime.mjs',
-      'mac',
-      join(appDir, 'Contents', 'Resources'),
-      '--arches=arm64,x64',
-      '--macho-arches=arm64,x64',
-      '--post-sign'
-    ])
-    run('node', ['scripts/check-update-metadata.mjs', join(outDir, 'latest-mac.yml')])
-    run('node', [
-      'scripts/verify-signing.mjs',
-      outDir,
-      ...(process.env.ASKTOTO_SIGN_INSTALLER === '1' ? ['--require-notarized'] : [])
-    ])
-    run('node', ['scripts/check-packaged-launch.mjs', appDir], {
-      env: { ...process.env, ASKTOTO_MAC_LAUNCH_GATE: '1' }
-    })
   }
-  if (t === 'win') {
-    run(
-      'npx',
-      withOutputDir([
+  if (requestedTargets.includes('mac')) run('node', ['scripts/provision-mac-natives.mjs'])
+  for (const target of requestedTargets) {
+    for (const arch of target === 'mac' ? ['arm64', 'x64'] : ['x64']) {
+      run('node', ['scripts/check-sherpa-platform.mjs', target, arch])
+    }
+  }
+  if (requestedTargets.includes('mac')) run('node', ['scripts/provision-electron-dist.mjs'])
+  for (const target of requestedTargets) run('node', ['scripts/fetch-llama-server.mjs', target])
+  for (const target of requestedTargets) run('node', ['scripts/check-llama-sidecar.mjs', target])
+  for (const target of requestedTargets) run('node', ['scripts/fetch-managed-node.mjs', target])
+  // metis-mac-helper Swift sidecar: must exist before a mac package or electron-builder only WARNS about
+  // the missing extraResources dir and ships a silently degraded app (no Vision OCR, no frontmost watcher).
+  if (requestedTargets.includes('mac')) {
+    run('node', ['scripts/build-mac-helper.mjs'])
+    run('node', ['scripts/check-mac-helper.mjs', 'mac'])
+  }
+  run('node', ['scripts/fetch-local-model.mjs'])
+  run('node', ['scripts/check-local-model.mjs'])
+  run('node', ['scripts/fetch-speaker-model.mjs'])
+  run('node', ['scripts/fetch-models.mjs'])
+  run('npm', ['run', 'build:intelligence'])
+  run(
+    'npm',
+    ['run', 'build'],
+    requestedTargets.includes('mac')
+      ? {
+          env: { ...process.env, ASKTOTO_MAC_UNIVERSAL: '1' }
+        }
+      : {}
+  )
+
+  for (const t of requestedTargets) {
+    if (t === 'mac') {
+      const args = withOutputDir([
         'electron-builder',
-        '--config',
-        'electron-builder.win.yml',
-        '--win',
-        '--x64',
+        '--mac',
+        '--universal',
+        '-c.npmRebuild=false',
+        '-c.electronDist=resources/electron-dist',
         '--publish',
         'never'
       ])
-    )
-    run('node', ['scripts/check-packaged-runtime.mjs', 'win', join(outDir, 'win-unpacked', 'resources'), '--post-sign'])
-    run('node', ['scripts/check-update-metadata.mjs', join(outDir, 'latest.yml')])
-    if (verifyWindowsSignature) run('node', ['scripts/verify-signing.mjs', outDir])
-    const executable = join(outDir, 'win-unpacked', 'Metis.exe')
-    run('node', ['scripts/check-packaged-launch.mjs', executable])
-    run('node', ['scripts/check-packaged-asr.mjs', executable])
+      const options = { env: { ...process.env, ASKTOTO_MAC_ARCHES: 'arm64,x64' } }
+      if (process.env.ASKTOTO_SIGN_INSTALLER !== '1') {
+        args.push('-c.mac.identity=null')
+        options.env.ASKTOTO_ADHOC_SIGN = '1'
+      }
+      run('npx', args, options)
+      const appDir = join(outDir, 'mac-universal', 'Metis.app')
+      run('node', [
+        'scripts/check-packaged-runtime.mjs',
+        'mac',
+        join(appDir, 'Contents', 'Resources'),
+        '--arches=arm64,x64',
+        '--macho-arches=arm64,x64',
+        '--post-sign'
+      ])
+      run('node', ['scripts/check-update-metadata.mjs', join(outDir, 'latest-mac.yml')])
+      run('node', [
+        'scripts/verify-signing.mjs',
+        outDir,
+        ...(process.env.ASKTOTO_SIGN_INSTALLER === '1' ? ['--require-notarized'] : [])
+      ])
+      run('node', ['scripts/check-packaged-launch.mjs', appDir], {
+        env: { ...process.env, ASKTOTO_MAC_LAUNCH_GATE: '1' }
+      })
+    }
+    if (t === 'win') {
+      run(
+        'npx',
+        withOutputDir([
+          'electron-builder',
+          '--config',
+          'electron-builder.win.yml',
+          '--win',
+          '--x64',
+          '--publish',
+          'never'
+        ])
+      )
+      run('node', ['scripts/check-packaged-runtime.mjs', 'win', join(outDir, 'win-unpacked', 'resources'), '--post-sign'])
+      run('node', ['scripts/check-update-metadata.mjs', join(outDir, 'latest.yml')])
+      if (verifyWindowsSignature) run('node', ['scripts/verify-signing.mjs', outDir])
+      const executable = join(outDir, 'win-unpacked', 'Metis.exe')
+      run('node', ['scripts/check-packaged-launch.mjs', executable])
+      run('node', ['scripts/check-packaged-asr.mjs', executable])
+    }
   }
-}
 
-run('node', ['scripts/check-embedded-cloudflare-key.mjs', outDir])
-run('node', ['scripts/check-embedded-operator-enroll.mjs', outDir])
-run('node', ['scripts/check-release.mjs'], { env: { ...process.env, ASKTOTO_ARTIFACTS_DIR: outDir } })
-printInstallHelp(artifactFiles())
+  run('node', ['scripts/check-embedded-cloudflare-key.mjs', outDir])
+  run('node', ['scripts/check-embedded-operator-enroll.mjs', outDir])
+  run('node', ['scripts/check-release.mjs'], { env: { ...process.env, ASKTOTO_ARTIFACTS_DIR: outDir } })
+  printInstallHelp(artifactFiles())
+}

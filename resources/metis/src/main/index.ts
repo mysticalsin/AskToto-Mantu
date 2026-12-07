@@ -890,6 +890,7 @@ import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
+import { pullTeamsTranscripts } from './teams-transcript-sync'
 import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
 import {
   parakeetModelReady,
@@ -7119,6 +7120,27 @@ function registerIpc(): void {
     exporter,
     downloadsPath: () => app.getPath('downloads'),
     backfillSpeakerNames
+  })
+
+  ipcMain.handle(IPC.teamsPullTranscripts, async (e, days: unknown) => {
+    assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') {
+      return { ok: false, imported: 0, skipped: 0, checked: 0, needsSignIn: true, error: SIGN_IN_TO_ENABLE }
+    }
+    if (!requireAuth()) {
+      return {
+        ok: false,
+        imported: 0,
+        skipped: 0,
+        checked: 0,
+        needsSignIn: true,
+        error: 'Sign in with your Mantu account first.'
+      }
+    }
+    if (denyIfLimited('graph-calendar')) {
+      return { ok: false, imported: 0, skipped: 0, checked: 0, error: RATE_LIMIT_USER_MESSAGE }
+    }
+    return pullTeamsTranscripts({ days: typeof days === 'number' && Number.isFinite(days) ? days : 30 })
   })
   openFeedbackReporter = registerSupportIpc({
     ipcMain,

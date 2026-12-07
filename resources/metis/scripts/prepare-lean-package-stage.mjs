@@ -122,11 +122,17 @@ await copyTree('resources/ffmpeg/manifest.json', 'ffmpeg/manifest.json')
 await copyTree('resources/ffmpeg/LICENSE.LGPL-2.1.txt', 'ffmpeg/LICENSE.LGPL-2.1.txt')
 await copyTree('resources/ffmpeg/LICENSE.LGPL-3.0.txt', 'ffmpeg/LICENSE.LGPL-3.0.txt')
 await copyTree('resources/ffmpeg/LICENSE.GPL-3.0.txt', 'ffmpeg/LICENSE.GPL-3.0.txt')
+const stagedManagedNodeDir = join(resourcesRoot, 'managed-node', managedNodeFolder)
 await copyContainedTree(
   join(ROOT, 'resources', 'managed-node', managedNodeFolder),
-  join(resourcesRoot, 'managed-node', managedNodeFolder),
+  stagedManagedNodeDir,
   { allowSymlinkTargetsWithin: join(ROOT, 'resources', 'managed-node', managedNodeFolder) }
 )
+// Prune build-time C++ headers and docs from the staged portable Node runtime (~65 MB unpacked on macOS).
+// Keep LICENSE, .node-version, bin/, and lib/ so runtime execution and legal notices remain intact.
+for (const unusedNodeEntry of ['include', 'share', 'CHANGELOG.md', 'README.md']) {
+  await rm(join(stagedManagedNodeDir, unusedNodeEntry), { recursive: true, force: true })
+}
 if (platform === 'darwin') {
   await copyTree('resources/mac-helper', 'mac-helper')
 } else {

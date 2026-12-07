@@ -331,6 +331,8 @@ const api = {
   signIn: (): Promise<SignInResult> => ipcRenderer.invoke(IPC.authSignIn),
   signOut: (): Promise<void> => ipcRenderer.invoke(IPC.authSignOut),
   calendarToday: (tz: string): Promise<CalendarTodayResult> => ipcRenderer.invoke(IPC.calendarToday, tz),
+  teamsPullTranscripts: (days?: number): Promise<import('@shared/ipc').TeamsTranscriptPullResult> =>
+    ipcRenderer.invoke(IPC.teamsPullTranscripts, days),
   onExternalPreBrief: (cb: (payload: ExternalPreBriefPayload) => void): Unsub => sub(IPC.externalPreBrief, cb),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),

@@ -226,6 +226,7 @@ export type AuditEvent =
   | 'auth.signout'
   | 'auth.expired'
   | 'teams.notice.posted'
+  | 'teams.transcripts.pulled'
   // Teams call roster handed to the desktop: a count only, never a display name.
   | 'teams.presence.roster'
   | 'auth.refresh_failed'

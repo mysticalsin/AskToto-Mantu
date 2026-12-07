@@ -23,7 +23,7 @@ export function escapeTeamsNoticeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPE[ch] ?? ch)
 }
 
-const TEAMS_NOTICE_IMG = '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis">'
+const TEAMS_NOTICE_IMG = '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu">'
 
 /** The logo tag, a space, then the escaped sentence. The image id is hostedContents temporaryId "1". */
 export function teamsNoticeHtml(text: string): string {

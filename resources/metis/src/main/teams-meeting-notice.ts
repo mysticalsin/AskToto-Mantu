@@ -114,6 +114,10 @@ export interface TeamsNoticeDeps {
    * read to decide whether a meeting is happening. Omit it to read the calendar.
    */
   knownEvents?: () => readonly CalendarEventLite[] | null | undefined
+  /** Test seam: opt into the production bilingual consent payload with custom deps. */
+  bilingualConsent?: boolean
+  userLanguage?: string | null
+  systemLocale?: string | null
 }
 
 interface CalendarEventLite {
@@ -625,10 +629,10 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
     owned = hash
     telling.add(hash)
     const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
-    const useBilingualConsent = deps === defaultDeps
-    let userLanguage: string | null = null
-    let systemLocale: string | null = null
-    if (useBilingualConsent) {
+    const useBilingualConsent = deps === defaultDeps || deps.bilingualConsent === true
+    let userLanguage: string | null = deps.userLanguage ?? null
+    let systemLocale: string | null = deps.systemLocale ?? null
+    if (useBilingualConsent && deps === defaultDeps) {
       try {
         const { getSettings } = require('./store') as typeof import('./store')
         const s = getSettings()

@@ -160,6 +160,7 @@ export const IPC = {
   authSignIn: 'auth:signIn',
   authSignOut: 'auth:signOut',
   calendarToday: 'calendar:today',
+  teamsPullTranscripts: 'teams:pullTranscripts',
   externalPreBrief: 'calendar:external-pre-brief',
   parakeetStatus: 'parakeet:status',
   parakeetEnsure: 'parakeet:ensure',
@@ -1854,6 +1855,25 @@ export interface CalendarEvent {
   attendeeList?: CalendarAttendee[]
   /** True when Graph marks the event private or confidential (skipped by external pre-brief). */
   isPrivate?: boolean
+}
+
+/** One centralized Microsoft Teams transcript pulled into Métis. */
+export interface TeamsTranscriptPullItem {
+  title: string
+  file: string
+  startedAt: number
+}
+
+/** Result of pulling Microsoft Teams meeting transcripts into Métis via Microsoft Graph. */
+export interface TeamsTranscriptPullResult {
+  ok: boolean
+  imported: number
+  skipped: number
+  checked: number
+  meetings?: TeamsTranscriptPullItem[]
+  needsSignIn?: boolean
+  needsConsent?: boolean
+  error?: string
 }
 
 /** Result of pulling today's Outlook/M365 agenda. needsConsent → prompt a one-click connect (sign-in). */
