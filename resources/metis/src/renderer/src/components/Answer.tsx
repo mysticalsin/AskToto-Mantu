@@ -261,6 +261,8 @@ export const Answer = memo(function Answer({
   modeId,
   provider,
   instant,
+  cached,
+  savedTokens,
   awaitingFirst,
   onRetry,
   onOpenSettings,
@@ -292,6 +294,10 @@ export const Answer = memo(function Answer({
   provider?: ProviderId
   /** Computed on this device. No byline: an instant answer is never credited to a provider. */
   instant?: boolean
+  /** Served from the local general-question cache at 0 LLM tokens. */
+  cached?: boolean
+  /** Estimated LLM tokens saved on this cache hit. */
+  savedTokens?: number
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
   onRetry?: () => void
@@ -442,7 +448,14 @@ export const Answer = memo(function Answer({
   // previous answer on screen until the new request's first chunk lands, so from the second ask of a session
   // onward `thinking` is false and an attribution rendered only there is never seen again — precisely when a
   // silent failover has re-routed the ask to a provider other than the one Settings still shows as active.
-  const who = instant ? undefined : provider === 'dust' ? 'your Dust agent' : provider ? PROVIDERS[provider]?.label : undefined
+  const who =
+    instant || cached
+      ? undefined
+      : provider === 'dust'
+        ? 'your Dust agent'
+        : provider
+          ? PROVIDERS[provider]?.label
+          : undefined
   // Byline on the answer itself: names the brain that actually produced this text, so a failover away from
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
   // answer still says who is working on it. An instant answer has no byline and never names a provider.
@@ -450,7 +463,7 @@ export const Answer = memo(function Answer({
   const stopped = completion === 'stopped' && !streaming && !error
   const partial = completion === 'incomplete' && !streaming && !error
   const attribution =
-    who || stopped || partial || (streaming && instant) ? (
+    who || cached || stopped || partial || (streaming && instant) ? (
       <div
         role={stopped ? 'status' : undefined}
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
@@ -463,6 +476,28 @@ export const Answer = memo(function Answer({
           ) : (
             'Partial answer.'
           )
+        ) : cached ? (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
+            <span
+              title={
+                savedTokens && savedTokens > 0
+                  ? `Reused local general answer (~${savedTokens.toLocaleString()} LLM tokens saved)`
+                  : 'Reused local general answer (0 LLM tokens)'
+              }
+            >
+              Cached · 0 LLM tokens
+            </span>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+              >
+                Ask fresh
+              </button>
+            )}
+          </>
         ) : (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />

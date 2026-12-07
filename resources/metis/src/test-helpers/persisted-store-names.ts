@@ -137,6 +137,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
   ['features/live-coach/consent-store.ts::${partitionId}.bin', store('live-coach')],
   ['features/live-coach/brief-cache-store.ts::${partitionId}.bin', store('live-coach-brief')],
+  ['features/answer-cache/general-answer-cache-store.ts::${partitionId}.bin', store('general-answer-cache')],
   [
     'lifecycle/removed-store-drop.ts::m365-research.json',
     skip('removed Microsoft 365 research state, deleted on load')

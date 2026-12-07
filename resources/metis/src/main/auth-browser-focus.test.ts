@@ -1,0 +1,45 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createSsoOverlayHandoff, openSsoUrlInForeground, type SsoOverlayWindow } from './auth-browser-focus'
+
+describe('SSO foreground browser handoff', () => {
+  it('yields screen-saver alwaysOnTop + blurs overlay BEFORE calling openExternal with activate:true, then restores on finish', async () => {
+    const order: string[] = []
+    const win: SsoOverlayWindow = {
+      isDestroyed: () => false,
+      setAlwaysOnTop: vi.fn((flag, level) => order.push(`aot:${flag}:${level ?? ''}`)),
+      blur: vi.fn(() => order.push('blur')),
+      show: vi.fn(() => order.push('show')),
+      focus: vi.fn(() => order.push('focus'))
+    }
+    const openExternal = vi.fn(async (_url: string, opts?: { activate?: boolean }) => {
+      order.push(`open:${opts?.activate === true}`)
+    })
+
+    const handoff = createSsoOverlayHandoff(() => win, 1)
+    try {
+      await openSsoUrlInForeground('https://login.microsoftonline.com/authorize', {
+        openExternal,
+        beforeOpenBrowser: handoff.beforeOpenBrowser
+      })
+    } finally {
+      handoff.restoreOverlay()
+    }
+
+    expect(order).toEqual(['aot:false:', 'blur', 'open:true', 'aot:true:screen-saver', 'show', 'focus'])
+    expect(openExternal).toHaveBeenCalledWith('https://login.microsoftonline.com/authorize', { activate: true })
+  })
+
+  it('does not touch the window if beforeOpenBrowser was never invoked (e.g. sign-in rejected early)', () => {
+    const setAlwaysOnTop = vi.fn()
+    const win: SsoOverlayWindow = {
+      isDestroyed: () => false,
+      setAlwaysOnTop,
+      blur: vi.fn(),
+      show: vi.fn(),
+      focus: vi.fn()
+    }
+    const handoff = createSsoOverlayHandoff(() => win)
+    handoff.restoreOverlay()
+    expect(setAlwaysOnTop).not.toHaveBeenCalled()
+  })
+})

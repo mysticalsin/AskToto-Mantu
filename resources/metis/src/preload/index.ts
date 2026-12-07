@@ -418,6 +418,9 @@ const api = {
   // "New chat": resets main-owned conversation state (server-side Dust conversation + follow-up-memory
   // idle clock). Callers clear the renderer-side history refs themselves.
   resetAskContext: (): Promise<void> => ipcRenderer.invoke(IPC.askResetContext),
+  answerCacheStats: (): Promise<import('@shared/ipc').GeneralAnswerCacheStats> =>
+    ipcRenderer.invoke(IPC.answerCacheStats),
+  answerCacheClear: (): Promise<void> => ipcRenderer.invoke(IPC.answerCacheClear),
   capture: (scope?: unknown): Promise<CaptureResult> => ipcRenderer.invoke(IPC.captureScreen, scope),
   prewarmCapture: (): Promise<void> => ipcRenderer.invoke(IPC.prewarmCapture),
   // Fast-path for a screen-ask: main's fresh on-device description of the screen, or null to capture first.

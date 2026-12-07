@@ -31,6 +31,7 @@ import {
   type AuthSession
 } from './auth-session-policy'
 import { SignInCancelled, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { openSsoUrlInForeground } from './auth-browser-focus'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { interactiveSignIn } from './auth-interactive'
 import { purgeUnvalidated, removeOtherAccounts, type PurgeDeps } from './auth-account-purge'
@@ -704,7 +705,7 @@ const purgeDeps: PurgeDeps = {
   wipeCache: () => rmSync(msalCachePath(), { force: true })
 }
 
-export async function signIn(): Promise<SignInResult> {
+export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise<SignInResult> {
   const ranked = rankCurrentAzure()
   const cfg = ranked?.config ?? null
   if (!cfg || !ranked) {
@@ -733,7 +734,17 @@ export async function signIn(): Promise<SignInResult> {
     // PCA is wired to the encrypted on-disk token cache (makePca): the Graph token survives for calendar reads.
     const pca = await makePca(cfg)
     // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
-    const result = await interactiveSignIn(pca, SIGN_IN_SCOPES, (url) => shell.openExternal(url), undefined, {
+    // Yield the always-on-top overlay and explicitly activate the default browser so SSO opens in the foreground.
+    const result = await interactiveSignIn(
+      pca,
+      SIGN_IN_SCOPES,
+      (url) =>
+        openSsoUrlInForeground(url, {
+          openExternal: (target, openOpts) => shell.openExternal(target, openOpts),
+          beforeOpenBrowser: opts?.beforeOpenBrowser
+        }),
+      undefined,
+      {
       isValidatedAccount: (username) =>
         purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
       purge: (account) => purgeUnvalidated(pca, account, purgeDeps),

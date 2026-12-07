@@ -395,6 +395,8 @@ export function useAsk(): {
               provider: m.provider,
               tier: m.tier,
               instant: m.instant,
+              cached: m.cached,
+              savedTokens: m.savedTokens,
               // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
               // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
               ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})
@@ -547,7 +549,10 @@ export function useAsk(): {
   // One deliberate exception to "exactly": main's fresh-question boundary (IPC.askStart) re-evaluates at
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
-  const retry = useCallback((): string => (lastReqRef.current ? run(lastReqRef.current, 'retry') : ''), [run])
+  const retry = useCallback(
+    (): string => (lastReqRef.current ? run({ ...lastReqRef.current, bypassCache: true }, 'retry') : ''),
+    [run]
+  )
 
   // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
   // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main

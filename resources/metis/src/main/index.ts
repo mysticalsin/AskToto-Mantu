@@ -152,7 +152,7 @@ import {
 } from './store'
 import { keyTailMap } from './api-key-tails'
 import { detectAndFetchModels } from './api-key-detect'
-import { encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
+import { decryptSecret, encryptSecret, encryptionView, localKeystoreEnabled, noteUserDataLocalKeystore } from './secrets'
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
 import { NO_SCREEN_TEXT_MESSAGE, settleScreenAsk } from './features/screen-ocr/empty-screen'
@@ -1025,6 +1025,14 @@ import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
 import { answerInstantly } from './instant-answer-ask'
+import { createSsoOverlayHandoff } from './auth-browser-focus'
+import {
+  createGeneralAnswerCache,
+  recordGeneralAnswerToCache,
+  resolveGeneralCacheCandidate,
+  tryAnswerFromGeneralCache
+} from './features/answer-cache'
+import { GENERAL_CACHE_MAX_ANSWER_CHARS } from '@shared/general-answer-cache'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
@@ -5031,6 +5039,9 @@ function refreshScreenPreprocess(): void {
   screenPreprocess.refresh()
 }
 
+/** Active general-question answer cache handle so sign-out and G82 erasure can drop in-memory entries immediately. */
+let activeGeneralAnswerCache: { dropMemory(): void } | null = null
+
 /** Revoke every privileged surface that outlives one IPC call at a session boundary. */
 function revokePrivilegedSurface(): void {
   hardStopInputSession('auth-revoked')
@@ -5040,6 +5051,7 @@ function revokePrivilegedSurface(): void {
   closeIntelligenceWindow() // account-scoped state belongs to the session being cleared or replaced
   revokeCoachSurface() // coach window and its session; no coach IPC until the next sign-in
   abortAllAskStreams(streams) // askCancel is auth-gated, so a running answer would outlive the sign-out
+  activeGeneralAnswerCache?.dropMemory() // drop hot in-memory general answer cache on sign-out
   reconcileMemoryAccess() // G19: the owner's memory partition ends with the session
   credentialLifecycle.onSessionCleared() // G20: the inventory's sign-out cleanup, on every way a session ends
 }
@@ -5739,7 +5751,8 @@ function registerIpc(): void {
     assertMainWindow,
     currentInputSessionContext,
     privateView: privateViewOn,
-    translationProviderDeps: transcriptProviderDeps
+    translationProviderDeps: transcriptProviderDeps,
+    answerCache: { dropMemory: () => activeGeneralAnswerCache?.dropMemory() }
   })
   contextGrants = composeContextGrants({
     ipcMain,
@@ -6990,7 +7003,13 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
-    const status = await authSignIn()
+    const ssoHandoff = createSsoOverlayHandoff(() => win, windowPolicy('overlay').relativeLevel ?? 0)
+    let status: Awaited<ReturnType<typeof authSignIn>>
+    try {
+      status = await authSignIn({ beforeOpenBrowser: ssoHandoff.beforeOpenBrowser })
+    } finally {
+      ssoHandoff.restoreOverlay()
+    }
     if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
     // The session is already saved. Account-switch cleanup still runs before enrolment, but a
     // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
@@ -7385,6 +7404,28 @@ function registerIpc(): void {
     observe: (event) => conversation.observeAsk(event),
     quietAction: quietActionForAsk
   })
+  const generalAnswerCache = createGeneralAnswerCache(
+    app.getPath('userData'),
+    {
+      currentOwnerKey: () => ownerSessionLifecycle.current()?.currentOwnerKey() ?? null,
+      currentTenantKey: () => ownerSessionLifecycle.current()?.currentTenantKey() ?? null
+    },
+    {
+      seal: encryptSecret,
+      open: decryptSecret
+    }
+  )
+  activeGeneralAnswerCache = generalAnswerCache
+  ipcMain.handle(IPC.answerCacheStats, async (e) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { entries: 0, hits: 0, estimatedTokensSaved: 0 }
+    return generalAnswerCache.stats()
+  })
+  ipcMain.handle(IPC.answerCacheClear, async (e) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return
+    await generalAnswerCache.clear()
+  })
   conversation.bindAskTurns(askTurns)
   ipcMain.handle(IPC.askStart, async (e, raw) => {
     assertMainWindow(e)
@@ -7520,6 +7561,7 @@ function registerIpc(): void {
       // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
       // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
       // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
+      let brainMatchedForCache = false
       if (req.mode === 'answer' && req.kind !== 'factcheck') {
         let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
@@ -7531,6 +7573,7 @@ function registerIpc(): void {
             // No source proof here: a ready envelope is re-proved (records and sources) at every provider dispatch,
             // and a failed proof there omits the context exactly as an unavailable envelope does.
             const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
+            if (hit.matched) brainMatchedForCache = true
             return createBrainContextEnvelope(owner, hit)
           })()
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
@@ -7740,6 +7783,43 @@ function registerIpc(): void {
         }
       }
       if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+      // General-question answer cache (0 LLM tokens): runs only after screen/brain/meeting gates prove
+      // this is a standalone general question with zero private or live context attached.
+      const cacheFlags = {
+        listeningActive,
+        hasBrainContext: brainMatchedForCache || Boolean(req.brainContext),
+        hasResearchContext: Boolean(req.researchContext),
+        hasScreenContext: screenGrounded || Boolean(req.screenContext) || Boolean(req.visionImage)
+      }
+      const cacheLookupKey = resolveGeneralCacheCandidate(req, s, cacheFlags)
+      const cacheWriteKey = resolveGeneralCacheCandidate(req, s, cacheFlags, { ignoreBypass: true })
+      if (
+        await tryAnswerFromGeneralCache(req, turn, s, cacheLookupKey, {
+          cache: generalAnswerCache,
+          audit: (event, detail) => auditLog(event, detail),
+          firstVisible: (askId) => askTiming.firstVisible(askId),
+          recordOperatorHit: ({ id: askId, ttftMs, totalMs, savedTokens, prompt: askPrompt }) => {
+            void recordOperatorAsk(s, {
+              id: askId,
+              mode: req.mode,
+              provider: 'local',
+              model: 'general-answer-cache',
+              ttftMs,
+              totalMs,
+              inputTokens: 0,
+              outputTokens: 0,
+              cacheRead: savedTokens,
+              cacheStatus: 'hit',
+              outcome: 'answered',
+              questionType: classifyQuestionType(askPrompt, { vision: false }),
+              vision: false,
+              pathTag: 'seat-local'
+            })
+          }
+        })
+      ) {
+        return
+      }
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -8132,6 +8212,8 @@ function registerIpc(): void {
         // this one onDelta, so the guarantee holds for cloud, CLI, Dust, a custom endpoint and on-device
         // alike, instead of being re-implemented per strategy and drifting.
         const think = new ThinkStripper()
+        const cacheAnswerChunks: string[] = []
+        let cacheAnswerChars = 0
         // Every visible token goes through here. `gotToken` tracks VISIBLE output, not raw deltas:
         // a model part-way through a think block has not answered yet, so it must not stop the
         // empty-answer failover or report a TTFT it has not earned. The provider stall watchdog still
@@ -8146,6 +8228,10 @@ function registerIpc(): void {
             recordSuccess(provider)
           }
           gotToken = true
+          if (cacheWriteKey && cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS) {
+            cacheAnswerChunks.push(text)
+            cacheAnswerChars += text.length
+          }
           turn.send(IPC.streamDelta, { id: req.id, text })
         }
         // Transport errors and explicit incomplete terminals share the same retry policy.
@@ -8416,6 +8502,18 @@ function registerIpc(): void {
                 pathTag: pathTagForSeatProvider(provider, viaOperator)
               })
               turn.send(IPC.streamDone, { id: req.id, ...u })
+              if (
+                cacheWriteKey &&
+                cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS &&
+                !req.brainContext &&
+                !req.researchContext &&
+                !req.screenContext
+              ) {
+                void recordGeneralAnswerToCache(cacheWriteKey, req.prompt, cacheAnswerChunks.join(''), u, {
+                  cache: generalAnswerCache,
+                  audit: (event, detail) => auditLog(event, detail)
+                })
+              }
               // Act 5 trial hook (MQA-281): the ONE seam that fires on a real, successfully-delivered
               // result (gotToken is guaranteed true above) — never on install/launch. Cheap no-op unless
               // this is the very first qualifying (suggest/summary/recap) result this install has ever

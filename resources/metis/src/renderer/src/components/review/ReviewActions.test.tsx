@@ -222,7 +222,7 @@ describe('quiet streaming summary', () => {
 describe('CRM copy uses the connector label', () => {
   const meta = { title: 'Pilot note', date: '2026-04-02T15:00:00.000Z' }
 
-  it('does not hardcode a product name, and the visible name is the connector label', () => {
+  it('hides CRM push when disconnected and uses the connector label when connected', () => {
     const src = readModuleSource(__dirname, '../Review').text
     expect(src).not.toContain('Polo Pre-Sales')
     const disconnected = renderReview({
@@ -231,7 +231,8 @@ describe('CRM copy uses the connector label', () => {
       meetingMeta: meta,
       mcpConnections: [harbor({ connected: false })]
     })
-    expect(disconnected).toContain('Connect Harbor Desk in Settings')
+    expect(disconnected).not.toContain('Push to CRM')
+    expect(disconnected).not.toContain('Connect Harbor Desk in Settings')
     expect(disconnected).not.toContain('Polo Pre-Sales')
     markCrmPushed({ title: meta.title, date: meta.date, summary: SUMMARY })
     const pushed = renderReview({
