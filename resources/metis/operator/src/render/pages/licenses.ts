@@ -109,7 +109,11 @@ function renderLicensesTable(data: DashboardPayload): string {
 }
 
 export function renderLicenses(data: DashboardPayload, _ctx: RenderCtx): string {
-  return `${pageHeader({ title: 'Licenses', subtitle: 'A seat may use vault keys and connectors when it is approved or holds an active license. Revoke always wins.' })}
+  return `${pageHeader({
+    title: 'Licenses',
+    subtitle: 'A seat may use vault keys and connectors when it is approved or holds an active license. Revoke always wins.',
+    action: `<div class="row"><button class="tool" type="button" data-seats-rescan>Rescan valid seats</button><button class="danger" type="button" data-seats-reset>Reset seats</button></div>`
+  })}
     <article class="card pad-b10">
       <p class="eyebrow">Generate license</p>
       ${renderLicenseGenerate(data)}

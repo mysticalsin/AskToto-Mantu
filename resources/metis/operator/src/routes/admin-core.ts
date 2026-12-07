@@ -14,6 +14,7 @@ import { html, json, newCspNonce } from '../http'
 import type { D1DatabaseLike } from '../d1'
 import { listKeysJson, revokeVaultKey, rotateVaultKey, writeVaultKey } from '../keys'
 import { LICENSES_EMPTY, parseApproval } from '../fleet'
+import { rescanFleetSeats } from '../seat-rescan'
 import { mintOperatorLicense } from '../licenses/generate'
 import { renderConsole } from '../ui'
 import { defineRoute } from './registry'
@@ -613,6 +614,24 @@ export function registerAdminCoreRoutes(): void {
       if (!ok) return json({ ok: false, error: 'license not found' }, 404)
       await auditLog(ctx, 'delete-license', null, jti)
       return json({ ok: true, jti, deleted: true })
+    }
+  })
+  defineRoute<AdminCtx>({
+    method: 'POST',
+    pattern: '/v1/admin/seats/rescan',
+    auth: 'admin',
+    handler: async (request, ctx) => {
+      const body = (await request.json().catch(() => ({}))) as { mode?: unknown; staleDays?: unknown }
+      const mode = body.mode === 'reset' ? 'reset' : 'rescan'
+      const staleDays = typeof body.staleDays === 'number' ? body.staleDays : undefined
+      const summary = await rescanFleetSeats(ctx.store, ctx.now, { mode, staleDays })
+      await auditLog(
+        ctx,
+        mode === 'reset' ? 'seats-reset' : 'seats-rescan',
+        null,
+        `scanned=${summary.scanned} valid=${summary.valid} removed=${summary.removed} reconciled=${summary.reconciled}`
+      )
+      return json({ ok: true, ...summary })
     }
   })
   defineRoute<AdminCtx>({

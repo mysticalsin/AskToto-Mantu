@@ -318,6 +318,16 @@ function macKeychainKeyMode(): boolean {
   return macKeychainSelected()
 }
 
+/**
+ * True when AES-GCM `encryptSecret`/`decryptSecret` is the active persistence backend:
+ * either the local file keystore (dev/QA) OR the macOS login-Keychain master key (packaged darwin).
+ * Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY=1 specifically to avoid Chromium's signature-bound
+ * safeStorage on ad-hoc signed builds so sessions and tokens survive app restarts cleanly.
+ */
+export function usesMasterKeyBackend(): boolean {
+  return useFileBackend() || macKeychainKeyMode()
+}
+
 function keychainItem(): MasterKeyItem {
   return { service: masterKeyService(QA_IDENTITY_BUILD), account: masterKeyAccount(app.getPath('userData')) }
 }
