@@ -1,0 +1,169 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromium, type Browser } from 'playwright'
+import { handleRequest, type Env } from '../../index'
+import { renderConsole } from '../../ui'
+import { SPA_CSS, SPA_JS } from '../../spa/manifest'
+import { fixtureDashboard, fixtureRows, FIXTURE_NOW, seedStore } from '../fixture'
+import { memoryStore } from '../../store'
+import { TEST_ADMIN_EMAILS, TEST_INGEST_SECRET, TEST_PROMPT_KEY, TEST_TEAM_DOMAIN } from '../../test-fixtures'
+
+let browser: Browser
+
+beforeAll(async () => {
+  browser = await chromium.launch({ headless: true })
+})
+afterAll(async () => {
+  await browser?.close()
+}, 30_000)
+
+describe('Impact & ExCom browser E2E (Playwright Chromium)', () => {
+  it('renders cleanly at desktop and mobile, switches 7d/30d/90d, toggles ExCom Mode (zero PII + hidden rail), and filters roster with zero console errors', async () => {
+    const store = memoryStore()
+    await seedStore(store, fixtureRows(FIXTURE_NOW))
+    const data = await fixtureDashboard()
+    const env: Env = {
+      OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
+      OPERATOR_PROMPT_KEY: TEST_PROMPT_KEY,
+      ADMIN_EMAILS: TEST_ADMIN_EMAILS,
+      OWNER_EMAILS: 'owner@example.test',
+      TEAM_DOMAIN: TEST_TEAM_DOMAIN,
+      OPERATOR_SKILL_PRIVATE_KEY: ''
+    }
+    const adminCtx = { access: { getIdentity: async () => ({ email: 'owner@example.test' }) } }
+
+    const page = await browser.newPage({ viewport: { width: 1360, height: 900 } })
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => pageErrors.push(String(err)))
+
+    // Route every request straight to the real Worker handler + real SPA bundle
+    await page.route('**/*', async (route) => {
+      const url = route.request().url()
+      if (!url.startsWith('https://operator.test/')) return route.abort()
+      const path = new URL(url).pathname
+      if (path === '/impact' || path === '/') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: renderConsole(data, { theme: 'light' })
+        })
+      }
+      if (path.endsWith('.css')) {
+        return route.fulfill({ status: 200, contentType: 'text/css', body: SPA_CSS })
+      }
+      if (path.endsWith('.js')) {
+        return route.fulfill({ status: 200, contentType: 'application/javascript', body: SPA_JS })
+      }
+      if (path.startsWith('/assets/flags/') || path.startsWith('/assets/logos/')) {
+        return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+      }
+      if (path === '/v1/admin/feedback.json') {
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, status: 'new', newCount: 0, reports: [] })
+        })
+      }
+      if (path.startsWith('/assets/fonts/')) {
+        return route.fulfill({ status: 200, contentType: 'font/woff2', body: Buffer.alloc(0) })
+      }
+      const req = new Request(url, {
+        method: route.request().method(),
+        headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' },
+        body: route.request().postData() ?? undefined
+      })
+      const res = await handleRequest(req, env, adminCtx, { store, now: FIXTURE_NOW })
+      const body = await res.text()
+      const headers: Record<string, string> = {}
+      res.headers.forEach((v, k) => {
+        headers[k] = v
+      })
+      return route.fulfill({ status: res.status, headers, body })
+    })
+
+    await page.goto('https://operator.test/impact#impact', { waitUntil: 'load' })
+    await page.waitForSelector('[data-page="impact"]:not([hidden])')
+
+    // 1. Desktop layout & zero overflow
+    const desktop = await page.evaluate(() => {
+      const sec = document.querySelector<HTMLElement>('[data-page="impact"]')!
+      const kpis = sec.querySelectorAll('[data-impact-kpis] .kpi')
+      const rosterRows = sec.querySelectorAll('[data-roster-row]')
+      return {
+        visible: !sec.hidden,
+        kpiCount: kpis.length,
+        rosterCount: rosterRows.length,
+        hasFunnel: !!sec.querySelector('[data-impact-funnel]'),
+        hasTrendSvg: !!sec.querySelector('.imp-trend-svg'),
+        hasGroups: !!sec.querySelector('[data-impact-groups]'),
+        overflow: document.documentElement.scrollWidth > window.innerWidth,
+        railVisible: getComputedStyle(document.querySelector('.rail')!).display !== 'none'
+      }
+    })
+    expect(desktop.visible).toBe(true)
+    expect(desktop.kpiCount).toBe(6)
+    expect(desktop.rosterCount).toBeGreaterThan(0)
+    expect(desktop.hasFunnel).toBe(true)
+    expect(desktop.hasTrendSvg).toBe(true)
+    expect(desktop.hasGroups).toBe(true)
+    expect(desktop.overflow).toBe(false)
+    expect(desktop.railVisible).toBe(true)
+
+    // 2. Roster cohort filter + search works interactively
+    await page.click('[data-roster-filter="champion"]')
+    const champVisible = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-roster-row]'))
+      const shown = rows.filter((r) => !r.hidden)
+      return { allMatch: shown.every((r) => r.getAttribute('data-cohort') === 'champion'), shownCount: shown.length }
+    })
+    expect(champVisible.allMatch).toBe(true)
+
+    // 3. Switch window to 7d (live API fetch + re-render)
+    await page.click('[data-impact-window="7"]')
+    await page.waitForSelector('[data-impact-root][data-impact-days="7"]')
+
+    // 4. 1-Click ExCom Mode -> hides side rail, removes roster, zero PII on screen
+    await page.click('[data-impact-mode="excom"]')
+    await page.waitForSelector('[data-impact-root][data-impact-privacy="excom-aggregated"]')
+    const excomState = await page.evaluate(() => {
+      return {
+        bodyClass: document.body.classList.contains('excom-present'),
+        railDisplay: getComputedStyle(document.querySelector('.rail')!).display,
+        rosterCount: document.querySelectorAll('[data-impact-roster]').length,
+        badge: document.querySelector('[data-privacy-badge]')?.textContent || '',
+        bodyText: document.querySelector('[data-page="impact"]')?.textContent || ''
+      }
+    })
+    expect(excomState.bodyClass).toBe(true)
+    expect(excomState.railDisplay).toBe('none')
+    expect(excomState.rosterCount).toBe(0)
+    expect(excomState.badge).toContain('Zero PII (ExCom Safe)')
+    for (const u of data.impact.users) {
+      if (u.email) expect(excomState.bodyText).not.toContain(u.email)
+    }
+
+    // 5. Switch back to Change Management -> rail returns, roster returns
+    await page.click('[data-impact-mode="change"]')
+    await page.waitForSelector('[data-impact-roster]')
+    const backState = await page.evaluate(() => ({
+      bodyClass: document.body.classList.contains('excom-present'),
+      rosterCount: document.querySelectorAll('[data-roster-row]').length
+    }))
+    expect(backState.bodyClass).toBe(false)
+    expect(backState.rosterCount).toBeGreaterThan(0)
+
+    // 6. Mobile viewport check (390px) -> zero horizontal overflow
+    await page.setViewportSize({ width: 390, height: 844 })
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    )
+    expect(mobileOverflow).toBe(false)
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+    await page.close()
+  }, 25_000)
+})

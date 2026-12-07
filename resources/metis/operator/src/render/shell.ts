@@ -18,6 +18,7 @@ import { NAV_SECTIONS, type NavId } from '../nav'
 
 const NAV_ICON_BY_ID: Record<NavId, string> = {
   overview: 'wallpaper',
+  impact: 'trending-up',
   realtime: 'earth',
   events: 'chart-no-axes-gantt',
   sessions: 'users',

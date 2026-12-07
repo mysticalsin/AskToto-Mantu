@@ -13,6 +13,7 @@ import { renderKeys } from '../src/render/pages/keys'
 import { renderLicenses } from '../src/render/pages/licenses'
 import { renderNotifications } from '../src/render/pages/notifications'
 import { renderOverview } from '../src/render/pages/overview'
+import { renderImpact } from '../src/render/pages/impact'
 import { renderRealtime } from '../src/render/pages/realtime'
 import { renderSessions } from '../src/render/pages/sessions'
 import { renderSettings } from '../src/render/pages/settings'
@@ -44,6 +45,7 @@ import { PAGE_INIT } from './pages/index'
 
 var PAGES = [
   'overview',
+  'impact',
   'realtime',
   'events',
   'sessions',
@@ -58,6 +60,7 @@ var PAGES = [
 
 var PAGE_RENDERERS: Record<string, (data: DashboardPayload, ctx: { now: number; theme: 'light' | 'dark' | 'system' }) => string> = {
   overview: renderOverview,
+  impact: renderImpact,
   realtime: renderRealtime,
   events: renderEvents,
   sessions: renderSessions,

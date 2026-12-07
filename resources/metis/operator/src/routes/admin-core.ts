@@ -31,10 +31,20 @@ import { readOperatorSettings } from './settings-store'
 import { enrollPanelPayload } from './enroll-admin'
 import { projectAskTelemetry } from '../privacy'
 
-/** The stored hourly rate and currency feed the Value tile; without a stored rate valueMinor stays null. */
-async function valueSettings(ctx: AdminCtx): Promise<{ hourlyRate: number | null; currency: string }> {
+/** The stored hourly rate, currency, and optional license-displacement benchmark feed Value and Impact. */
+async function valueSettings(ctx: AdminCtx): Promise<{
+  hourlyRate: number | null
+  currency: string
+  replacedToolName: string | null
+  replacedToolMonthlyPerSeat: number | null
+}> {
   const { values } = await readOperatorSettings(ctx.env.DB)
-  return { hourlyRate: values.hourlyRate, currency: values.currency }
+  return {
+    hourlyRate: values.hourlyRate,
+    currency: values.currency,
+    replacedToolName: values.replacedToolName,
+    replacedToolMonthlyPerSeat: values.replacedToolMonthlyPerSeat
+  }
 }
 
 /** M2-0412: the fleet model policy slice for the Models page, same "route computes it, buildDashboard

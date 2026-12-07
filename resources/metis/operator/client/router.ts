@@ -20,6 +20,7 @@ function railActionFor(page: string): 'generate' | 'connector' | 'search' {
 
 export const titles: Record<string, string> = {
   overview: 'Overview',
+  impact: 'Impact & ExCom',
   realtime: 'Realtime',
   events: 'Events',
   sessions: 'Sessions',
@@ -82,6 +83,9 @@ export function route(to?: string): void {
     paintShoeyMap()
   }
   if (id === 'events') applyEventsFilter()
+  if (id !== 'impact' && document.body && document.body.classList) {
+    document.body.classList.remove('excom-present')
+  }
 }
 
 /** Wires the hash router: initial pathname-to-hash redirect, hashchange listener, first route. */

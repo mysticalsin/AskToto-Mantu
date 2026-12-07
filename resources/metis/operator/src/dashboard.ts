@@ -22,6 +22,7 @@ import {
 } from './fleet'
 import { looksLikeSecret, safeChips, type SafeChip } from './redact'
 import { projectAskTelemetry, projectEventTelemetry } from './privacy'
+import { buildImpactReport, type ImpactReport } from './impact'
 import { geoRegionRows, realtimeGeoRows, type GeoRegionRow, type RealtimeGeoRow } from './realtime-geo'
 import { readIntegrationExtra } from './connectors/data'
 import type {
@@ -261,6 +262,8 @@ export interface DashboardPayload {
   modelPolicy: DashboardModelPolicy
   /** O05: the Settings > Enrolment panel. Never carries a token secret or hash. */
   enrollment: DashboardEnrollment
+  /** ExCom Value, Cost & Change Management snapshot (30d default; zero message content). */
+  impact: ImpactReport
 }
 
 /** The Settings > Enrolment slice. Computed by the route (it needs `env` for the SSO status), same convention
@@ -783,9 +786,16 @@ function sanitizeVaultMeta(v: VaultKeyMeta): VaultKeyMeta {
 export interface DashboardValueSettings {
   hourlyRate: number | null
   currency: string
+  replacedToolName?: string | null
+  replacedToolMonthlyPerSeat?: number | null
 }
 
-const NO_VALUE_SETTINGS: DashboardValueSettings = { hourlyRate: null, currency: 'USD' }
+const NO_VALUE_SETTINGS: DashboardValueSettings = {
+  hourlyRate: null,
+  currency: 'USD',
+  replacedToolName: null,
+  replacedToolMonthlyPerSeat: null
+}
 
 export async function buildDashboard(
   store: OperatorStore,
@@ -803,11 +813,11 @@ export async function buildDashboard(
   modelPolicy: DashboardModelPolicyInput = NO_MODEL_POLICY,
   enrollment: DashboardEnrollment = NO_ENROLLMENT
 ): Promise<DashboardPayload> {
-  const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage] =
+  const [seatsRaw, asksRaw, pulsesAll, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage, groups] =
     await Promise.all([
       store.listSeats(),
       store.listAsks(2000),
-      store.listPulses(now - 7 * DAY),
+      store.listPulses(now - 60 * DAY),
       store.listProposals(100),
       store.listAudit(80),
       store.listCrm(200),
@@ -815,13 +825,17 @@ export async function buildDashboard(
       store.listEvents(80),
       store.listVaultMeta(),
       store.listIssuedLicenses(200),
-      store.listSessions({ since: now - 7 * DAY, limit: 1000 })
+      store.listSessions({ since: now - 60 * DAY, limit: 2000 }),
+      store.listGroups()
     ])
+  const groupMemberLists = await Promise.all(groups.map((g) => store.listGroupMembers(g.id)))
+  const groupMembers = groupMemberLists.flat()
+  const pulses = pulsesAll.filter((p) => p.ts >= now - 7 * DAY)
   const asks = asksRaw.map(projectAskTelemetry)
   const crm = crmRaw.map(normalizeCrmRow)
   const storedEvents = storedEventsRaw.map(projectEventTelemetry)
   const seats = seatsRaw.filter(isRealSeat)
-  const sessions = sessionsPage.rows
+  const sessions = sessionsPage.rows.filter((s) => s.started_at >= now - 7 * DAY)
   const activeJti = new Set(issued.filter((l) => issuedLicenseActive(l, now)).map((l) => l.jti))
   const licenseLabel = (s: SeatRow): string | null => {
     const label = seatLicenseLabel(s, issued, now)
@@ -1247,7 +1261,28 @@ export async function buildDashboard(
       history: audit
         .filter((a) => a.action.startsWith('model-policy.'))
         .map((a) => ({ ts: a.ts, actor: a.actor, action: a.action, detail: a.detail }))
-    }
+    },
+    impact: buildImpactReport({
+      now,
+      windowDays: 30,
+      mode: 'change',
+      seats: seatsRaw,
+      asks,
+      pulses: pulsesAll,
+      sessions: sessionsPage.rows,
+      events: storedEvents,
+      crm,
+      issued,
+      groups,
+      groupMembers,
+      vault,
+      valueSettings: {
+        hourlyRate: valueSettings.hourlyRate,
+        currency: valueSettings.currency,
+        replacedToolName: valueSettings.replacedToolName ?? null,
+        replacedToolMonthlyPerSeat: valueSettings.replacedToolMonthlyPerSeat ?? null
+      }
+    })
   }
 }
 

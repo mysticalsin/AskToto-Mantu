@@ -8,6 +8,8 @@
 export const NAV_ICON_PATHS: Record<string, string> = {
   wallpaper:
     '<rect width="18" height="12" x="3" y="3" rx="2"/><path d="M7 21h10"/><path d="M12 17v4"/><path d="M3 7h18"/>',
+  'trending-up':
+    '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
   earth:
     '<path d="M21.54 15H17a2 2 0 0 0-2 2v4.54"/><path d="M7 3.34V5a3 3 0 0 0 3 3a2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17"/><path d="M11 21.95V18a2 2 0 0 0-2-2a2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05"/><circle cx="12" cy="12" r="10"/>',
   'chart-no-axes-gantt': '<path d="M8 6h10"/><path d="M6 12h9"/><path d="M11 18h7"/>',

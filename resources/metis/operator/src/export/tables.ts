@@ -16,6 +16,7 @@
 import { approvalOf, isRealSeat } from '../fleet'
 import { looksLikeSecret } from '../redact'
 import { issuedLicenseActive } from '../fleet'
+import { loadImpactReport, normalizeWindowDays, type ImpactGroupRow, type ImpactUserRow } from '../impact'
 import { projectAskTelemetry, projectEventTelemetry } from '../privacy'
 import type { AskRow, AuditRow, EventRow, IssuedLicenseRow, OperatorStore, SeatRow, SessionRow } from '../store'
 
@@ -27,7 +28,17 @@ export interface ExportColumn {
   type: ExportColumnType
 }
 
-export const EXPORT_TABLES = ['audit', 'events', 'sessions', 'asks', 'licenses', 'integrations', 'seats'] as const
+export const EXPORT_TABLES = [
+  'audit',
+  'events',
+  'sessions',
+  'asks',
+  'licenses',
+  'integrations',
+  'seats',
+  'impact_groups',
+  'impact_users'
+] as const
 export type ExportTable = (typeof EXPORT_TABLES)[number]
 
 export function isExportTable(value: unknown): value is ExportTable {
@@ -44,6 +55,8 @@ export interface ExportFilters {
   country?: string
   os?: string
   status?: string
+  /** Window length (7 | 30 | 90) for impact_* tables. */
+  days?: number
   /** "Now" for a table whose derived column needs it (`licenses`' active/expired status). The route
    *  handler passes `ctx.now`; omitting it falls back to the wall clock, which is fine outside tests. */
   now?: number
@@ -421,6 +434,115 @@ async function* seatsRows(store: OperatorStore, filters: ExportFilters): AsyncGe
 }
 
 // ---------------------------------------------------------------------------
+// impact_groups (ExCom-safe aggregated BU/group scorecard: zero PII, zero content)
+// ---------------------------------------------------------------------------
+
+function projectImpactGroup(row: ImpactGroupRow): ExportRow {
+  return {
+    group_name: row.groupName,
+    tier: row.tier,
+    provisioned: row.provisioned,
+    installed: row.installed,
+    active_users: row.activeUsers,
+    adoption_pct: row.adoptionPct,
+    habitual_users: row.habitualUsers,
+    habitual_pct: row.habitualPct,
+    champions: row.champions,
+    messages: row.messages,
+    messages_per_active_user: row.messagesPerActiveUser,
+    recaps: row.recaps,
+    crm_landed: row.crmLanded,
+    hours_saved: row.hoursSaved,
+    spend_usd: row.spendUsd,
+    cost_per_active_user_usd: row.costPerActiveUserUsd
+  }
+}
+
+const IMPACT_GROUPS_COLUMNS: ExportColumn[] = [
+  { key: 'group_name', header: 'Group', type: 'string' },
+  { key: 'tier', header: 'Tier', type: 'string' },
+  { key: 'provisioned', header: 'Provisioned', type: 'number' },
+  { key: 'installed', header: 'Installed', type: 'number' },
+  { key: 'active_users', header: 'Active users', type: 'number' },
+  { key: 'adoption_pct', header: 'Adoption (%)', type: 'number' },
+  { key: 'habitual_users', header: 'Habitual users', type: 'number' },
+  { key: 'habitual_pct', header: 'Habitual (%)', type: 'number' },
+  { key: 'champions', header: 'Champions', type: 'number' },
+  { key: 'messages', header: 'Messages (no content)', type: 'number' },
+  { key: 'messages_per_active_user', header: 'Msgs / active user', type: 'number' },
+  { key: 'recaps', header: 'Recaps', type: 'number' },
+  { key: 'crm_landed', header: 'CRM landed', type: 'number' },
+  { key: 'hours_saved', header: 'Hours saved', type: 'number' },
+  { key: 'spend_usd', header: 'Est. spend (USD)', type: 'number' },
+  { key: 'cost_per_active_user_usd', header: 'Cost / active user (USD)', type: 'number' }
+]
+
+async function* impactGroupsRows(store: OperatorStore, filters: ExportFilters): AsyncGenerator<ExportRow[]> {
+  const report = await loadImpactReport(store, filters.now ?? Date.now(), {
+    windowDays: normalizeWindowDays(filters.days),
+    mode: 'excom',
+    valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+  })
+  const rows = report.groups.filter((g) => matchesQuery(filters.q, [g.groupName, g.tier]))
+  yield* fromBoundedArray(rows.slice(0, MAX_ROWS), projectImpactGroup)
+}
+
+// ---------------------------------------------------------------------------
+// impact_users (Change-Management adoption roster: zero message content)
+// ---------------------------------------------------------------------------
+
+function projectImpactUser(row: ImpactUserRow): ExportRow {
+  return {
+    user: safe(row.displayName),
+    email: safe(row.email),
+    group_name: row.groupName,
+    tier: row.tier,
+    country: row.country,
+    stage: row.stage,
+    licensed: row.licensed ? 'yes' : 'no',
+    messages_7d: row.messages7d,
+    messages_window: row.messagesWindow,
+    active_days_window: row.activeDaysWindow,
+    recaps: row.recapsWindow,
+    crm_landed: row.crmSuccessWindow,
+    spend_usd: row.spendUsd,
+    last_active: row.lastActiveTs,
+    next_action: row.nextAction
+  }
+}
+
+const IMPACT_USERS_COLUMNS: ExportColumn[] = [
+  { key: 'user', header: 'User', type: 'string' },
+  { key: 'email', header: 'Email', type: 'string' },
+  { key: 'group_name', header: 'Group', type: 'string' },
+  { key: 'tier', header: 'Tier', type: 'string' },
+  { key: 'country', header: 'Country', type: 'string' },
+  { key: 'stage', header: 'Adoption stage', type: 'string' },
+  { key: 'licensed', header: 'Licensed', type: 'string' },
+  { key: 'messages_7d', header: 'Messages (7d)', type: 'number' },
+  { key: 'messages_window', header: 'Messages (window)', type: 'number' },
+  { key: 'active_days_window', header: 'Active days', type: 'number' },
+  { key: 'recaps', header: 'Recaps', type: 'number' },
+  { key: 'crm_landed', header: 'CRM landed', type: 'number' },
+  { key: 'spend_usd', header: 'Est. spend (USD)', type: 'number' },
+  { key: 'last_active', header: 'Last active', type: 'date' },
+  { key: 'next_action', header: 'Enablement action', type: 'string' }
+]
+
+async function* impactUsersRows(store: OperatorStore, filters: ExportFilters): AsyncGenerator<ExportRow[]> {
+  const report = await loadImpactReport(store, filters.now ?? Date.now(), {
+    windowDays: normalizeWindowDays(filters.days),
+    mode: 'change',
+    valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+  })
+  let rows = report.users
+  if (filters.country) rows = rows.filter((r) => (r.country || '').toUpperCase() === filters.country!.toUpperCase())
+  if (filters.status) rows = rows.filter((r) => r.stage === filters.status)
+  rows = rows.filter((r) => matchesQuery(filters.q, [r.displayName, r.email, r.groupName, r.country, r.stage]))
+  yield* fromBoundedArray(rows.slice(0, MAX_ROWS), projectImpactUser)
+}
+
+// ---------------------------------------------------------------------------
 
 const TABLE_DEFS: Record<ExportTable, ExportTableDef> = {
   audit: { table: 'audit', columns: AUDIT_COLUMNS, rows: auditRows },
@@ -429,7 +551,9 @@ const TABLE_DEFS: Record<ExportTable, ExportTableDef> = {
   asks: { table: 'asks', columns: ASKS_COLUMNS, rows: asksRows },
   licenses: { table: 'licenses', columns: LICENSES_COLUMNS, rows: licensesRows },
   integrations: { table: 'integrations', columns: INTEGRATIONS_COLUMNS, rows: integrationsRows },
-  seats: { table: 'seats', columns: SEATS_COLUMNS, rows: seatsRows }
+  seats: { table: 'seats', columns: SEATS_COLUMNS, rows: seatsRows },
+  impact_groups: { table: 'impact_groups', columns: IMPACT_GROUPS_COLUMNS, rows: impactGroupsRows },
+  impact_users: { table: 'impact_users', columns: IMPACT_USERS_COLUMNS, rows: impactUsersRows }
 }
 
 export function exportTableDef(table: ExportTable): ExportTableDef {
@@ -449,6 +573,7 @@ export function filtersFromSearchParams(params: URLSearchParams): ExportFilters 
   const country = params.get('country')?.trim()
   const os = params.get('os')?.trim()
   const status = params.get('status')?.trim()
+  const days = params.get('days')
   const filters: ExportFilters = {}
   if (since != null && since !== '' && Number.isFinite(Number(since))) filters.since = Number(since)
   if (until != null && until !== '' && Number.isFinite(Number(until))) filters.until = Number(until)
@@ -459,5 +584,6 @@ export function filtersFromSearchParams(params: URLSearchParams): ExportFilters 
   if (country) filters.country = country
   if (os) filters.os = os
   if (status) filters.status = status
+  if (days != null && days !== '' && Number.isFinite(Number(days))) filters.days = Number(days)
   return filters
 }
