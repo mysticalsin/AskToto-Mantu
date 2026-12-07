@@ -344,6 +344,10 @@ masDev:
   entitlementsInherit: build/entitlements.mas.inherit.plist
 dmg:
   title: Métis ${version}
+  # A plain background, not electron-builder's default image: dmgbuild writes an alias to a background image,
+  # and its mac_alias cannot encode the 64-bit file IDs current macOS volumes hand out (dmgbuild/mac_alias#22,
+  # "struct.error: 'I' format requires 0 <= number <= 4294967295"), which failed the Azure macOS-15 build.
+  backgroundColor: '#ffffff'
   # ULFO (Apple LZFSE, native since macOS 10.11; Métis requires macOS 14.4+) produces a smaller DMG
   # and mounts/extracts significantly faster than legacy UDZO.
   format: ULFO
