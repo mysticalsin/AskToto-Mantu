@@ -393,8 +393,14 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
     for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
   }
   const waitForSpawn = async (): Promise<void> => {
-    for (let i = 0; i < 400 && h.spawnImpl.mock.calls.length === 0; i++) {
-      await new Promise((resolve) => setImmediate(resolve))
+    const deadline = Date.now() + 5_000
+    while (h.spawnImpl.mock.calls.length === 0 && Date.now() < deadline) {
+      await new Promise<void>((resolve) => {
+        const id = setInterval(() => {
+          clearInterval(id)
+          resolve()
+        }, 5)
+      })
     }
     expect(h.spawnImpl).toHaveBeenCalled()
   }

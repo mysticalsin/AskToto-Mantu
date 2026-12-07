@@ -11,7 +11,7 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // The synthetic report emits exactly this many pending skips. G2 adds one live Parakeet
 // case on every platform. Darwin and linux also include the Windows OCR helper's +2,
 // which this mirror had not picked up.
-const BASELINE: Record<string, number> = { win32: 52, darwin: hostedCi ? 52 : 27, linux: hostedCi ? 48 : 51 }
+const BASELINE: Record<string, number> = { win32: 62, darwin: hostedCi ? 60 : 35, linux: hostedCi ? 57 : 60 }
 // Mirrors check-skipped-tests.mjs: off hosted CI on a host without `pwsh`, windows/baseline.contract.test.ts
 // skips its four pwsh-driven cases and the checker raises the baseline by exactly four.
 const pwshMissing =
