@@ -165,12 +165,23 @@ function catalogIds(body: string, key: string): string[] {
   return ids
 }
 
+function normalizeKeySecret(raw: string): string {
+  let key = raw.replace(/[\r\n\u200B-\u200D\uFEFF]/g, '').trim()
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    key = key.slice(1, -1).trim()
+  }
+  if (/^bearer\s+/i.test(key)) {
+    key = key.replace(/^bearer\s+/i, '').trim()
+  }
+  return key
+}
+
 /**
  * Check the key with no prompt. The key travels only in a header.
  * Callers must not log the returned error before it has been through scrubKey.
  */
 export async function probeApiKey(input: ProbeInput): Promise<ProbeResult> {
-  const key = input.key.trim()
+  const key = normalizeKeySecret(input.key)
   const def = PROVIDERS[input.provider]
   if (!def || def.kind === 'cli' || def.kind === 'local') {
     return { ok: false, error: 'This provider does not use a pasted API key.' }

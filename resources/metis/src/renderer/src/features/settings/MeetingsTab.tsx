@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
-import { AlertCircle, Check, CircleCheck, FolderCog, FolderOpen, X } from 'lucide-react'
+import { AlertCircle, Check, CircleCheck, CloudDownload, FolderCog, FolderOpen, Loader2, X } from 'lucide-react'
 import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contracts/settings-os-state'
 import { encryptionAtRestCopy } from '@shared/encryption-at-rest-copy'
-import type { PublicSettings } from '@shared/ipc'
+import type { PublicSettings, TeamsTranscriptPullResult } from '@shared/ipc'
 import { isWindows } from '../../lib/keys'
 import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ManagedChip } from '../../ui/ManagedChip'
@@ -52,6 +52,8 @@ export function MeetingsTab({
   // HIG (Settings): a refused folder is explained next to its control and the last valid folder stays.
   const [folderPickErr, setFolderPickErr] = useState<string | null>(null)
   const [teamFolderErr, setTeamFolderErr] = useState<string | null>(null)
+  const [teamsPullBusy, setTeamsPullBusy] = useState(false)
+  const [teamsPullResult, setTeamsPullResult] = useState<TeamsTranscriptPullResult | null>(null)
   const teamFolderErrId = useId()
   // After a successful change: old meetings are not moved, listed or cleaned up any more (multi-folder
   // management is a later release), so say so instead of leaving it to be discovered.
@@ -61,6 +63,39 @@ export function MeetingsTab({
   // `patch({})` re-reads the settings snapshot after main changed a folder. It is a refresh, not a save, so it
   // goes around the reporting wrapper: its failure is not "couldn't save this change".
   const refreshSettings = (): void => void unreportedPatch(patch)({}).catch(() => undefined)
+  const runPullTeamsTranscripts = async (signInFirst = false): Promise<void> => {
+    if (teamsPullBusy) return
+    setTeamsPullBusy(true)
+    setTeamsPullResult(null)
+    try {
+      if (signInFirst) {
+        const auth = await window.toto.signIn().catch(() => ({ ok: false, error: 'Sign-in failed.' }))
+        if (!auth.ok) {
+          setTeamsPullResult({
+            ok: false,
+            imported: 0,
+            skipped: 0,
+            checked: 0,
+            needsSignIn: true,
+            error: auth.error || 'Sign-in failed.'
+          })
+          return
+        }
+      }
+      const res = await window.toto.teamsPullTranscripts(30)
+      setTeamsPullResult(res)
+    } catch {
+      setTeamsPullResult({
+        ok: false,
+        imported: 0,
+        skipped: 0,
+        checked: 0,
+        error: 'Could not pull Teams transcripts right now. Try again.'
+      })
+    } finally {
+      setTeamsPullBusy(false)
+    }
+  }
   const { osState, refreshOsState } = useSettingsOsState()
   const loginItem = loginItemView(settings.launchAtLogin, settings.loginItemOpenAtLogin, osState?.loginItem)
   return (
@@ -146,6 +181,87 @@ export function MeetingsTab({
                 <AlertCircle size={12} className="shrink-0" aria-hidden="true" />
               )}{' '}
               {folderOpen.text}
+            </div>
+          )}
+        </div>
+        {/* Pull Microsoft Teams transcripts: one-click sync into Métis meetings folder + Mantu Intelligence. */}
+        <div className="cl-card mt-2 px-3 py-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <CloudDownload size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+              <span className="truncate text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                Microsoft Teams transcripts
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={teamsPullBusy}
+              onClick={() => void runPullTeamsTranscripts(false)}
+              className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cl-primary)] px-2.5 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-60"
+            >
+              {teamsPullBusy ? (
+                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <CloudDownload size={12} aria-hidden="true" />
+              )}
+              {teamsPullBusy ? 'Pulling...' : 'Pull Teams transcripts'}
+            </button>
+          </div>
+          <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+            Centralize your recent Microsoft Teams meeting transcripts (last 30 days) directly into Métis so they appear
+            in History and Mantu Intelligence. Already pulled transcripts are skipped automatically.
+          </p>
+          {teamsPullResult && (
+            <div
+              role={teamsPullResult.ok ? 'status' : 'alert'}
+              className={`mt-2 rounded-lg px-2.5 py-2 text-[11px] leading-snug ${
+                teamsPullResult.ok
+                  ? 'bg-white/[0.04] text-[color:var(--cl-foreground)]'
+                  : 'bg-white/[0.04] text-[color:var(--cl-muted-foreground)]'
+              }`}
+            >
+              {teamsPullResult.ok ? (
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-1.5 text-[color:var(--cl-success)]">
+                    <CircleCheck size={12} className="shrink-0" aria-hidden="true" />
+                    <span>
+                      {teamsPullResult.imported > 0
+                        ? `Centralized ${teamsPullResult.imported} Teams transcript${teamsPullResult.imported === 1 ? '' : 's'} into Métis${
+                            teamsPullResult.skipped > 0 ? ` (${teamsPullResult.skipped} already synced)` : ''
+                          }.`
+                        : teamsPullResult.skipped > 0
+                          ? `All ${teamsPullResult.skipped} recent Teams transcript${teamsPullResult.skipped === 1 ? '' : 's'} are already in Métis.`
+                          : `Checked ${teamsPullResult.checked} recent Teams meeting${teamsPullResult.checked === 1 ? '' : 's'}. No new transcripts available yet.`}
+                    </span>
+                  </div>
+                  {teamsPullResult.meetings && teamsPullResult.meetings.length > 0 && (
+                    <ul className="ml-4 list-disc text-[11px] text-[color:var(--cl-muted-foreground)]">
+                      {teamsPullResult.meetings.slice(0, 3).map((m) => (
+                        <li key={m.file} className="truncate">
+                          {m.title}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-start gap-1.5">
+                    <AlertCircle size={12} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" aria-hidden="true" />
+                    <span>{teamsPullResult.error || 'Could not pull Teams transcripts.'}</span>
+                  </span>
+                  {teamsPullResult.needsSignIn && (
+                    <button
+                      type="button"
+                      disabled={teamsPullBusy}
+                      onClick={() => void runPullTeamsTranscripts(true)}
+                      className="no-drag cl-focus rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-medium text-[color:var(--cl-foreground)] hover:bg-white/[0.14]"
+                    >
+                      Sign in and pull
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

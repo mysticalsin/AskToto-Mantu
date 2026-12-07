@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
-import { Mic, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { Check, Copy, Mic, ShieldOff, X } from 'lucide-react'
 import { bannerClaimsListening, consentBannerTitle, deriveListenPhase } from '@shared/listen-phase'
+import { formatRecordingConsentNotice, formatRecordingStoppedNotice } from '@shared/recording-consent-notice'
 import {
   AUTO_DISMISS_MS,
   PRE_CAPTURE_CONSENT_BODY,
@@ -41,6 +42,13 @@ export interface RecordingConsentReminderProps {
   /** Reports whether the banner is currently on-screen, so the parent can size the window to fit it
    *  only while it is actually visible (it auto-dismisses, or stays for the whole session). */
   onOpenChange?: (open: boolean) => void
+  /** User's Métis language selection (English is always shown first, plus local FR/ES/PT if selected). */
+  language?: string | null
+  /** True ONLY after recording has successfully stopped due to a participant objection. */
+  objectionStopped?: boolean
+  onDismissObjectionStopped?: () => void
+  /** Immediate stop trigger when a participant objects to recording. */
+  onObjectionStop?: () => void
 }
 
 export function RecordingConsentReminder({
@@ -57,8 +65,22 @@ export function RecordingConsentReminder({
   onOpenSettings,
   onReminderSeen,
   onOpenChange,
-  startFailed = false
+  startFailed = false,
+  language,
+  objectionStopped = false,
+  onDismissObjectionStopped,
+  onObjectionStop
 }: RecordingConsentReminderProps): JSX.Element | null {
+  const [copiedNotice, setCopiedNotice] = useState(false)
+  const systemLocale = typeof navigator !== 'undefined' ? navigator.language : null
+  const consentNotice = useMemo(
+    () => formatRecordingConsentNotice(language, systemLocale),
+    [language, systemLocale]
+  )
+  const stoppedNotice = useMemo(
+    () => formatRecordingStoppedNotice(language, systemLocale),
+    [language, systemLocale]
+  )
   const admittedFlag = admitted ?? listening
   const capturingFlag = capturing ?? admittedFlag
   const failed = startFailed && !listening && !requested
@@ -191,6 +213,44 @@ export function RecordingConsentReminder({
     if (action === 'decline') onDecline()
     else onCancel()
   }
+  if (objectionStopped && !activelyRecording) {
+    return (
+      <div
+        role="alert"
+        aria-live="assertive"
+        className="fade-up glass-strong rounded-[14px] border border-[var(--color-hair-soft)] px-3.5 py-2.5"
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--color-danger-soft)]">
+            <ShieldOff size={14} className="text-[var(--color-danger)]" />
+          </div>
+          <div className="min-w-0 flex-1 space-y-1">
+            {stoppedNotice.lines.map((line) => (
+              <div key={line.locale} className="text-[12px] font-medium leading-snug text-[color:var(--color-ink)]">
+                {stoppedNotice.lines.length > 1 ? (
+                  <span className="mr-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+                    {line.heading}
+                  </span>
+                ) : null}
+                {line.text}
+              </div>
+            ))}
+          </div>
+          {onDismissObjectionStopped ? (
+            <button
+              type="button"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onClick={onDismissObjectionStopped}
+              className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+            >
+              <X size={14} />
+            </button>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
   if (!open) return null
   if (collapsed && requireIndicator && activelyRecording && !preCapture && !failed) {
     return (
@@ -292,27 +352,88 @@ export function RecordingConsentReminder({
             </button>
           </div>
         ) : requireIndicator ? (
-          <button
-            type="button"
-            aria-label="Collapse"
-            title="Collapse"
-            onClick={collapseRequiredIndicator}
-            className="no-drag focus-ring rounded-full px-2.5 py-1 text-[11px] text-[color:var(--color-ink)] hover:bg-white/10"
-          >
-            Collapse
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onObjectionStop ? (
+              <button
+                type="button"
+                onClick={onObjectionStop}
+                title="Stop recording immediately because a participant objected"
+                className="no-drag focus-ring rounded-full border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-danger)] hover:brightness-110"
+              >
+                Objection? Stop
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label="Collapse"
+              title="Collapse"
+              onClick={collapseRequiredIndicator}
+              className="no-drag focus-ring rounded-full px-2.5 py-1 text-[11px] text-[color:var(--color-ink)] hover:bg-white/10"
+            >
+              Collapse
+            </button>
+          </div>
         ) : (
-          <button
-            type="button"
-            aria-label="Dismiss"
-            title="Dismiss"
-            onClick={dismissListeningReminder}
-            className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
-          >
-            <X size={14} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activelyRecording && onObjectionStop ? (
+              <button
+                type="button"
+                onClick={onObjectionStop}
+                title="Stop recording immediately because a participant objected"
+                className="no-drag focus-ring rounded-full border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-danger)] hover:brightness-110"
+              >
+                Objection? Stop
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-label="Dismiss"
+              title="Dismiss"
+              onClick={dismissListeningReminder}
+              className="no-drag focus-ring grid h-[30px] w-[30px] shrink-0 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+            >
+              <X size={14} />
+            </button>
+          </div>
         )}
       </div>
+      {!failed ? (
+        <div className="mt-2 rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] leading-relaxed text-[color:var(--color-ink-2)]">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+              MÉTIS BY MANTU · Recording &amp; Consent Notice
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(consentNotice.text).then(() => {
+                  setCopiedNotice(true)
+                  setTimeout(() => setCopiedNotice(false), 2000)
+                })
+              }}
+              className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink)] hover:bg-white/10"
+            >
+              {copiedNotice ? <Check size={11} /> : <Copy size={11} />}
+              {copiedNotice ? 'Copied' : 'Copy notice'}
+            </button>
+          </div>
+          <div className="scroll-thin max-h-36 space-y-2 overflow-y-auto pr-1">
+            {consentNotice.sections.map((sec, idx) => (
+              <div key={sec.locale} className={idx > 0 ? 'border-t border-white/10 pt-2' : ''}>
+                {consentNotice.sections.length > 1 ? (
+                  <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-accent-2)]">
+                    {sec.heading}
+                  </div>
+                ) : null}
+                <p className="m-0 font-semibold text-[color:var(--color-ink)]">{sec.lead}</p>
+                <p className="m-0 mt-0.5">{sec.body}</p>
+                <p className="m-0 mt-0.5">{sec.consentPrompt}</p>
+                <p className="m-0 mt-0.5 font-medium text-[color:var(--color-ink)]">{sec.stopPromise}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

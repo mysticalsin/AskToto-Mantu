@@ -27,16 +27,21 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function plan(host: string, target: string) {
+async function plan(host: string, target: string, extraArgs: string[] = []) {
   mocks.host = host
-  process.argv = [process.execPath, 'scripts/build-installers.mjs', target]
+  process.argv = [process.execPath, 'scripts/build-installers.mjs', target, ...extraArgs]
   await import('./build-installers.mjs')
   return mocks.spawn.mock.calls.map((call) => [call[0], ...call[1]].join(' ').replace(/\\/g, '/'))
 }
 
 describe('MQA-302 local installer verification parity', () => {
-  it('provisions managed Dust Node and speaker models before packaging a Mac build', async () => {
-    const commands = await plan('darwin', 'mac')
+  it('defaults to the compact lean installer profile with on-demand model downloads', async () => {
+    const commands = await plan('darwin', 'mac', ['--arch=arm64'])
+    expect(commands).toEqual(['node scripts/check-build-host.mjs mac', 'node scripts/lean-release.mjs mac arm64'])
+  })
+
+  it('provisions managed Dust Node and speaker models before packaging a full Mac build', async () => {
+    const commands = await plan('darwin', 'mac', ['--full'])
     const pack = commands.findIndex((command) => command.startsWith('npx electron-builder'))
     expect(commands[0]).toBe('node scripts/check-build-host.mjs mac')
     for (const prerequisite of ['fetch-managed-node.mjs mac', 'fetch-speaker-model.mjs']) {
@@ -59,8 +64,8 @@ describe('MQA-302 local installer verification parity', () => {
     expect(commands.indexOf('node scripts/embed-operator-enroll-token.mjs')).toBeLessThan(pack)
   })
 
-  it('launches and transcribes through the actual Windows output before reporting success', async () => {
-    const commands = await plan('win32', 'win')
+  it('launches and transcribes through the actual full Windows output before reporting success', async () => {
+    const commands = await plan('win32', 'win', ['--full'])
     expect(commands[0]).toBe('node scripts/check-build-host.mjs win')
     expect(commands).toContain('node scripts/fetch-managed-node.mjs win')
     expect(commands).toContain('node scripts/fetch-speaker-model.mjs')
@@ -70,11 +75,11 @@ describe('MQA-302 local installer verification parity', () => {
     expect(commands).not.toContain('node scripts/verify-signing.mjs fixture-installers')
   })
 
-  it('verifies certificate identity when local Windows signing is configured', async () => {
+  it('verifies certificate identity when local full Windows signing is configured', async () => {
     vi.stubEnv('WIN_CSC_LINK', 'fixture-certificate')
     vi.stubEnv('WIN_CSC_KEY_PASSWORD', 'fixture-password')
     vi.stubEnv('WIN_CSC_EXPECTED_SUBJECT', 'Metis Signing Fixture')
-    const commands = await plan('win32', 'win')
+    const commands = await plan('win32', 'win', ['--full'])
     expect(commands).toContain('node scripts/verify-signing.mjs fixture-installers')
   })
 })

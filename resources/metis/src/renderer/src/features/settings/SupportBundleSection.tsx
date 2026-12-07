@@ -121,9 +121,19 @@ export function UpdatesSection(): JSX.Element {
     check()
   }, [check])
 
-  // Stream the progress percentage and the failure message the whole time this section is open, so a download
-  // already running in the background (auto-update) shows its bar here too. Neither event changes the phase.
+  // Stream update availability, download progress, and failure messages the whole time this section is open,
+  // so a background check or download already running shows its Install update button and bar here immediately.
   useEffect(() => {
+    const offAvailable = window.toto.onUpdateAvailable?.((d) => {
+      if (!d?.version) return
+      setResult((prev) => ({
+        ok: true,
+        current: prev?.current || '',
+        latest: d.version,
+        available: true,
+        url: prev && 'url' in prev ? prev.url : undefined
+      }))
+    })
     const offProgress = window.toto.onUpdateProgress((d) => {
       setPercent(Math.max(0, Math.min(100, Math.round(d?.percent ?? 0))))
     })
@@ -131,6 +141,7 @@ export function UpdatesSection(): JSX.Element {
       setDownloadError(d?.message ?? 'The update download failed. Open the download page to install manually.')
     })
     return () => {
+      offAvailable?.()
       offProgress()
       offError()
     }
@@ -169,13 +180,21 @@ export function UpdatesSection(): JSX.Element {
         ) : null}
 
         {view.primary === 'download' && (
-          <button
-            onClick={startDownload}
-            disabled={starting}
-            className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90 disabled:opacity-60"
-          >
-            {starting ? 'Starting download…' : <>Download &amp; install version {view.version}</>}
-          </button>
+          <div className="flex flex-col items-center gap-1.5">
+            {view.version ? (
+              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                Métis has a new update (v{view.version})
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={startDownload}
+              disabled={starting}
+              className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-4 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90 disabled:opacity-60"
+            >
+              {starting ? 'Starting update…' : 'Install update'}
+            </button>
+          </div>
         )}
 
         {view.primary === 'progress' && (
@@ -195,12 +214,20 @@ export function UpdatesSection(): JSX.Element {
         )}
 
         {view.primary === 'install' && (
-          <button
-            onClick={() => void window.toto.installUpdate()}
-            className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
-          >
-            Install and relaunch
-          </button>
+          <div className="flex flex-col items-center gap-1.5">
+            {view.version ? (
+              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                Métis v{view.version} is ready
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void window.toto.installUpdate()}
+              className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-4 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
+            >
+              Install update
+            </button>
+          </div>
         )}
 
         {lifecycle.phase === 'install-deferred' && (
@@ -228,14 +255,20 @@ export function UpdatesSection(): JSX.Element {
             {view.link === 'fallback' ? 'Open the download page instead' : 'Or open the download page'}
           </a>
         )}
-        {showError && downloadError && <span className="text-[11px] text-[var(--color-danger)]">{downloadError}</span>}
+        {showError && downloadError && (
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{downloadError}</span>
+        )}
 
         {view.upToDate && (
           <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
             You&apos;re on the latest version.
           </span>
         )}
-        {result && !result.ok && <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>}
+        {result && !result.ok && result.error && (
+          <span className="rounded-lg border border-[var(--cl-border)] bg-white/[0.03] px-3 py-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            {result.error}
+          </span>
+        )}
         <TextButton onClick={check} disabled={checking}>
           {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
         </TextButton>

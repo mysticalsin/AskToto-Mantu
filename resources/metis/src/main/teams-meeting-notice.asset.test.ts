@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('electron')
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => null) }))
 vi.mock('./logger', () => ({
   auditLog: vi.fn(),
@@ -12,16 +13,19 @@ vi.mock('./logger', () => ({
 }))
 
 import { readModuleSource } from '../test-helpers/module-source'
-import { TEAMS_NOTICE_HTML, TEAMS_NOTICE_MESSAGE } from '@shared/teams-chat-notice'
 import { auditLog } from './logger'
-import { type TeamsNoticeDeps, resetTeamsNoticeMemory, tellTeamsMeetingChat } from './teams-meeting-notice'
+import {
+  type TeamsNoticeDeps,
+  postTeamsRecordingStoppedNotice,
+  resetTeamsNoticeMemory,
+  tellTeamsMeetingChat
+} from './teams-meeting-notice'
 
 const NOW = Date.parse('2026-11-24T10:05:00Z')
 const TOLD_FILE = 'teams-notice-told.json'
 const THREAD = '19:meeting_abc123@thread.v2'
 const NOTICE = 'Métis is recording this call.'
-const MESSAGE = TEAMS_NOTICE_MESSAGE
-const NOTICE_HTML = TEAMS_NOTICE_HTML
+const NOTICE_HTML = '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu"> ' + NOTICE
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const LOGO = join(ROOT, 'build', 'teams-notice-logo.png')
@@ -122,8 +126,10 @@ describe('Teams notice logo asset', () => {
     const width = bytes.readUInt32BE(16)
     const height = bytes.readUInt32BE(20)
     expect(width).toBeGreaterThanOrEqual(48)
-    expect(width).toBeLessThanOrEqual(64)
-    expect(height).toBe(width)
+    expect(width).toBeLessThanOrEqual(160)
+    expect(height).toBeGreaterThanOrEqual(32)
+    expect(height).toBeLessThanOrEqual(96)
+    expect(width).toBeGreaterThan(height)
   })
 
   it('is listed for the full package and the lean package', () => {
@@ -145,8 +151,8 @@ describe('Teams notice logo asset', () => {
     expect(main).not.toContain('readFileSync')
     expect(main).not.toContain('existsSync')
     expect(main).not.toContain('await import(')
-    expect(shared).toContain('escapeTeamsNoticeHtml(title)')
-    expect(shared).toContain('content: TEAMS_NOTICE_HTML')
+    expect(shared).toContain('escapeTeamsNoticeHtml(text)')
+    expect(shared).toContain('teamsNoticeHtml(TEAMS_NOTICE_TEXT)')
   })
 })
 
@@ -175,7 +181,7 @@ describe('Teams notice card and plain-text fallback', () => {
       expect(outcome).toBe('posted')
       expect(posts).toHaveLength(2)
       expect(posts[1].url).toBe(posts[0].url)
-      expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: MESSAGE } })
+      expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: NOTICE } })
       expect(posts[1].init?.signal).toBe(posts[0].init?.signal)
       expect(posts[0].init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
       expect(posts[1].init?.headers).toMatchObject({ 'Content-Type': 'application/json' })
@@ -219,7 +225,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const lines: string[] = []
     d.notify = (line) => lines.push(line)
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
-    expect(bodyOf(postsOf(calls)[1]).body.content).toBe(MESSAGE)
+    expect(bodyOf(postsOf(calls)[1]).body.content).toBe(NOTICE)
     expect(lines).toEqual([expect.stringContaining(NOTICE)])
     expect(lines[0]).not.toContain('taking notes')
     const logged = JSON.stringify((d.log as ReturnType<typeof vi.fn>).mock.calls)
@@ -230,7 +236,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const { d, calls, toldDir } = scripted([NOW_EVENT], [400, 403])
     expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
     expect(postsOf(calls)).toHaveLength(2)
-    expect(bodyOf(postsOf(calls)[1]).body).toEqual({ contentType: 'text', content: MESSAGE })
+    expect(bodyOf(postsOf(calls)[1]).body).toEqual({ contentType: 'text', content: NOTICE })
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
     expect(() => readFileSync(join(toldDir, TOLD_FILE), 'utf8')).toThrow()
     const again = scripted([NOW_EVENT], [201])
@@ -286,7 +292,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const posts = postsOf(calls)
     expect(posts).toHaveLength(2)
     expect(bodyOf(posts[0]).body.contentType).toBe('html')
-    expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: MESSAGE } })
+    expect(bodyOf(posts[1])).toEqual({ body: { contentType: 'text', content: NOTICE } })
     expect(bodyOf(posts[1]).hostedContents).toBeUndefined()
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
@@ -399,5 +405,27 @@ describe('Teams notice card and plain-text fallback', () => {
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
     const again = deps([NOW_EVENT])
     expect(await tellTeamsMeetingChat(true, again.d)).toBe('posted')
+  })
+
+  it('posts bilingual English-first consent and stopped notices with the Mantu logo via Graph hostedContents', async () => {
+    const { d, calls } = scripted([NOW_EVENT], [201, 201])
+    d.bilingualConsent = true
+    d.userLanguage = 'French'
+    d.systemLocale = 'en-US'
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const firstPost = bodyOf(postsOf(calls)[0])
+    expect(firstPost.body.contentType).toBe('html')
+    expect(firstPost.body.content).toContain('<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu">')
+    expect(firstPost.body.content).toContain('MÉTIS BY MANTU')
+    expect(firstPost.body.content).toContain('I do not consent')
+    expect(firstPost.body.content).toContain('Je ne consens pas')
+    expect(firstPost.hostedContents?.[0].contentBytes).toBe(readFileSync(LOGO).toString('base64'))
+
+    expect(await postTeamsRecordingStoppedNotice('French', d)).toBe('posted')
+    const stoppedPost = bodyOf(postsOf(calls)[1])
+    expect(stoppedPost.body.contentType).toBe('html')
+    expect(stoppedPost.body.content).toContain('Métis has stopped recording because a participant did not consent.')
+    expect(stoppedPost.body.content).toContain("Métis a arrêté l&#39;enregistrement")
+    expect(stoppedPost.hostedContents?.[0].contentBytes).toBe(readFileSync(LOGO).toString('base64'))
   })
 })

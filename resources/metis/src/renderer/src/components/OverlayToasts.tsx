@@ -70,6 +70,12 @@ export interface OverlayToastsProps {
   onOpenSpeechSettings?: () => void
   /** Crash card: open the report draft. The card itself never sends. */
   onOpenReport?: () => void
+  /** User's Métis language selection for English-first bilingual recording consent notices. */
+  consentLanguage?: string | null
+  /** True ONLY after recording has fully stopped due to a participant objection. */
+  consentObjectionStopped?: boolean
+  onDismissConsentObjectionStopped?: () => void
+  onConsentObjectionStop?: () => void
 }
 
 const DICTATION_CAPTURE = new Set(['starting', 'listening', 'thinking', 'inserting'])
@@ -327,6 +333,10 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           props.onDismissConsent()
           props.onAckConsentReminder()
         }}
+        language={props.consentLanguage}
+        objectionStopped={props.consentObjectionStopped}
+        onDismissObjectionStopped={props.onDismissConsentObjectionStopped}
+        onObjectionStop={props.onConsentObjectionStop}
       />
       {restartNotice && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">

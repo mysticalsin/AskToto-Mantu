@@ -16,6 +16,8 @@
  *   - Host display names are sanitized against bidi/control/mention/URL injection.
  *   - Bounded 15s network timeouts and redacted error reporting (API keys never appear in logs or returns).
  */
+import { formatRecordingConsentNotice } from '@shared/recording-consent-notice'
+
 export type MeetingPlatform =
   | 'teams'
   | 'zoom'
@@ -132,11 +134,11 @@ export function buildDemodeskConsentPackage(hostName: string, language?: string 
   language: ConsentLang
 } {
   const lang = normalizeConsentLang(language)
-  const host = sanitizeBotHostName(hostName)
+  sanitizeBotHostName(hostName)
   return {
     botName: METIS_BOT_DISPLAY_NAME,
     spokenPrompt: SPOKEN_CONSENT[lang],
-    chatMessage: CHAT_CONSENT[lang](host),
+    chatMessage: formatRecordingConsentNotice(language).text,
     language: lang
   }
 }

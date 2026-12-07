@@ -331,6 +331,8 @@ const api = {
   signIn: (): Promise<SignInResult> => ipcRenderer.invoke(IPC.authSignIn),
   signOut: (): Promise<void> => ipcRenderer.invoke(IPC.authSignOut),
   calendarToday: (tz: string): Promise<CalendarTodayResult> => ipcRenderer.invoke(IPC.calendarToday, tz),
+  teamsPullTranscripts: (days?: number): Promise<import('@shared/ipc').TeamsTranscriptPullResult> =>
+    ipcRenderer.invoke(IPC.teamsPullTranscripts, days),
   onExternalPreBrief: (cb: (payload: ExternalPreBriefPayload) => void): Unsub => sub(IPC.externalPreBrief, cb),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),
@@ -709,6 +711,9 @@ const api = {
   downloadUpdate: (): Promise<UpdateDownloadStart> => ipcRenderer.invoke(IPC.updateDownload),
   // Manual releases-feed check for Settings → About → Updates (works on every build, incl. unsigned mac).
   checkForUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.updateCheck),
+  onConsentObjection: (cb: (d: { locale: string; phrase: string; source: string }) => void): Unsub =>
+    sub(IPC.consentObjection, cb),
+  notifyConsentRecordingStopped: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.consentNotifyStopped),
 
   openMailDraft: (input: { subject: string; body: string }): Promise<{ truncated: boolean }> =>
     ipcRenderer.invoke(IPC.openMailDraft, input),

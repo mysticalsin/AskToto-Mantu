@@ -18,7 +18,10 @@ export function createMcpPushTransport(
   }
 ): McpTransport {
   return async (toolName, args) => {
-    const key = conn.id === 'pipedream' ? await resolvePipedreamBearerToken() : getMcpApiKey(conn.id)
+    const usesPipedreamOAuth =
+      conn.id === 'pipedream' ||
+      (conn.kind === 'odoo' && /^https:\/\/(?:remote\.)?mcp\.pipedream\.net(?:\/|$)/i.test(conn.endpointUrl))
+    const key = usesPipedreamOAuth ? await resolvePipedreamBearerToken() : getMcpApiKey(conn.id)
     if (conn.kind === 'odoo' && conn.odooDatabase?.trim() && conn.odooLogin?.trim()) {
       return writeOdooMeeting(conn, toolName, args, { fetch, apiKey: key })
     }
