@@ -1,3 +1,8 @@
+import {
+  formatRecordingConsentNotice,
+  formatRecordingStoppedNotice
+} from './recording-consent-notice'
+
 /**
  * The sentence Métis posts in a Teams meeting chat, as the signed-in user, when Settings > Calendar >
  * "Tell the Teams meeting chat" is on. Shared so Settings shows exactly the words that will be posted.
@@ -52,6 +57,66 @@ export function teamsNoticeCardMessage(contentBytes: string): TeamsNoticeCardMes
 
 export function teamsNoticeTextMessage(): { body: { contentType: 'text'; content: string } } {
   return { body: { contentType: 'text', content: TEAMS_NOTICE_TEXT } }
+}
+
+/** Bilingual (English first + user's selected local language) recording consent card for Teams meeting chat. */
+export function teamsConsentCardMessage(
+  contentBytes: string,
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): TeamsNoticeCardMessage {
+  const formatted = formatRecordingConsentNotice(userLanguage, systemLocale)
+  return {
+    body: {
+      contentType: 'html',
+      content: `<p>${TEAMS_NOTICE_IMG} <strong>MÉTIS BY MANTU</strong></p>${formatted.html}`
+    },
+    hostedContents: [
+      {
+        '@microsoft.graph.temporaryId': '1',
+        contentBytes,
+        contentType: 'image/png'
+      }
+    ]
+  }
+}
+
+export function teamsConsentTextMessage(
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): { body: { contentType: 'text'; content: string } } {
+  const formatted = formatRecordingConsentNotice(userLanguage, systemLocale)
+  return { body: { contentType: 'text', content: formatted.text } }
+}
+
+/** Bilingual recording-stopped notification posted ONLY after recording has successfully stopped. */
+export function teamsStoppedCardMessage(
+  contentBytes: string,
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): TeamsNoticeCardMessage {
+  const formatted = formatRecordingStoppedNotice(userLanguage, systemLocale)
+  return {
+    body: {
+      contentType: 'html',
+      content: `<p>${TEAMS_NOTICE_IMG} <strong>MÉTIS BY MANTU</strong></p>${formatted.html}`
+    },
+    hostedContents: [
+      {
+        '@microsoft.graph.temporaryId': '1',
+        contentBytes,
+        contentType: 'image/png'
+      }
+    ]
+  }
+}
+
+export function teamsStoppedTextMessage(
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): { body: { contentType: 'text'; content: string } } {
+  const formatted = formatRecordingStoppedNotice(userLanguage, systemLocale)
+  return { body: { contentType: 'text', content: formatted.text } }
 }
 
 /** What the person is told about the attempt, one sentence per outcome (the `off` outcome posts and says nothing). */

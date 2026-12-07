@@ -692,7 +692,11 @@ import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
-import { tellTeamsMeetingChat } from './teams-meeting-notice'
+import {
+  postTeamsRecordingStoppedNotice,
+  stopTeamsObjectionWatch,
+  tellTeamsMeetingChat
+} from './teams-meeting-notice'
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
@@ -9008,6 +9012,7 @@ function registerIpc(): void {
     },
     noteListeningStopped: () => {
       noteMeetingListening(false)
+      stopTeamsObjectionWatch()
       void teamsMeetingPresence.onStop()
     },
     onMeetingStart: () => {
@@ -9024,6 +9029,14 @@ function registerIpc(): void {
         )
       }
     }
+  })
+  ipcMain.handle(IPC.consentNotifyStopped, async (e) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false }
+    const s = getSettings()
+    const lang = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
+    const outcome = await postTeamsRecordingStoppedNotice(lang)
+    return { ok: outcome === 'posted' || outcome === 'no-session' }
   })
   // --- Window management ---
   registerOverlayAirIpc({ ipcMain, assertMainWindow,

@@ -56,10 +56,56 @@ export function OdooConnectionCard({
   const [apiKey, setApiKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [connectingPlugAndPlay, setConnectingPlugAndPlay] = useState(false)
   const connected = conn?.connected === true
   const toolCount = conn?.tools?.length ?? 0
+  const connectedViaOAuth =
+    connected && /^https:\/\/(?:remote\.)?mcp\.pipedream\.net(?:\/|$)/i.test(conn?.endpointUrl || '')
 
-  const connect = async (): Promise<void> => {
+  const connectOneClick = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    setConnectingPlugAndPlay(true)
+    setError(null)
+    try {
+      const result = await window.toto.pipedreamConnectApp({ appSlug: 'odoo' })
+      if (!result?.ok) {
+        setError(safeError(result?.error, ''))
+        return
+      }
+      const nextTools = (result.tools ?? []).filter((name) => name.toLowerCase().includes('odoo'))
+      const odooEntry = {
+        id: 'odoo',
+        kind: 'odoo' as const,
+        label: 'Odoo',
+        endpointUrl: result.connection?.endpointUrl || 'https://mcp.pipedream.net/v2',
+        connected: true,
+        tools: nextTools.length > 0 ? nextTools : (result.tools ?? []),
+        extraHeaders: { 'x-pd-app-slug': 'odoo' },
+        pipedreamApps: ['odoo'],
+        lastSyncAt: Date.now()
+      }
+      const updated = [
+        ...settings.mcpConnections.filter((row) => row.id !== 'odoo' && row.id !== 'pipedream'),
+        ...(result.connection ? [result.connection] : []),
+        odooEntry
+      ]
+      await patch({ mcpConnections: updated })
+    } catch {
+      setError(FAILED)
+    } finally {
+      setConnectingPlugAndPlay(false)
+      setBusy(false)
+    }
+  }
+
+  const cancelOneClick = (): void => {
+    void window.toto.pipedreamCancelConnect?.()
+    setConnectingPlugAndPlay(false)
+    setBusy(false)
+  }
+
+  const connectManual = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
     setError(null)
@@ -134,6 +180,9 @@ export function OdooConnectionCard({
     setBusy(true)
     setError(null)
     try {
+      if (connectedViaOAuth) {
+        await window.toto.pipedreamDisconnectApp({ appSlug: 'odoo' }).catch(() => undefined)
+      }
       const result = await window.toto.mcpDisconnect({ connectionId: 'odoo' })
       if (!result?.ok) setError(safeError(result?.error, apiKey))
       await patch({
@@ -149,15 +198,15 @@ export function OdooConnectionCard({
   }
 
   return (
-    <div data-connection-row="odoo" className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] p-3">
+    <div data-connection-row="odoo" className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-border)] p-3">
       <div className="flex items-center justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
             <Database size={12} aria-hidden />
             Odoo
           </div>
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Connect via Odoo MCP or JSON-RPC to push call recaps to Odoo CRM. Post-call push only appears while connected.
+            One-click MCP connection to Odoo CRM. Post-call push appears automatically once connected.
           </p>
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
             {lastSyncLabel(conn?.lastSyncAt)}
@@ -167,38 +216,78 @@ export function OdooConnectionCard({
         {connected ? <span className={activePillStyle}>Connected</span> : null}
       </div>
       {connected ? (
-        <button type="button" className={secondary} disabled={busy} onClick={() => void disconnectOdoo()}>
-          Disconnect
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {connectedViaOAuth ? (
+            <button
+              type="button"
+              className={secondary}
+              disabled={busy}
+              onClick={() => void window.toto.pipedreamOpenAccount({ appSlug: 'odoo' })}
+            >
+              Manage Odoo account
+            </button>
+          ) : null}
+          <button type="button" className={secondary} disabled={busy} onClick={() => void disconnectOdoo()}>
+            Disconnect
+          </button>
+        </div>
       ) : (
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-1" role="group" aria-label="Odoo connection mode">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setMode('mcp')}
-              className={mode === 'mcp' ? primaryBtnStyle : secondary}
+              className={primaryBtnStyle}
+              disabled={busy}
+              onClick={() => void connectOneClick()}
             >
-              MCP Server
+              <PlugZap size={13} aria-hidden />
+              {connectingPlugAndPlay ? 'Connecting to Odoo…' : 'Connect Odoo'}
             </button>
-            <button
-              type="button"
-              onClick={() => setMode('jsonrpc')}
-              className={mode === 'jsonrpc' ? primaryBtnStyle : secondary}
-            >
-              JSON-RPC API
-            </button>
+            {connectingPlugAndPlay ? (
+              <button type="button" className={secondary} onClick={cancelOneClick}>
+                Cancel
+              </button>
+            ) : null}
           </div>
-          {field(mode === 'mcp' ? 'Odoo MCP endpoint URL (https://…)' : 'Server URL', baseUrl, setBaseUrl)}
-          {mode === 'jsonrpc' ? (
-            <>
-              {field('Database', database, setDatabase)}
-              {field('Login', login, setLogin)}
-            </>
+          {connectingPlugAndPlay ? (
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Finish signing in to Odoo in your browser. Métis connects automatically once approved.
+            </p>
           ) : null}
-          {field('API key', apiKey, setApiKey, 'password')}
-          <button type="button" className={primaryBtnStyle} disabled={busy} onClick={() => void connect()}>
-            {busy ? 'Connecting…' : 'Connect'}
-          </button>
+          <details className="pt-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+            <summary className="no-drag cl-focus w-fit cursor-pointer select-none text-[11px] font-medium text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]">
+              Advanced: Custom MCP URL or JSON-RPC
+            </summary>
+            <div className="mt-2 flex flex-col gap-2 rounded-[8px] border border-[var(--cl-border)]/70 bg-white/[0.02] p-2.5">
+              <div className="flex items-center gap-1" role="group" aria-label="Odoo connection mode">
+                <button
+                  type="button"
+                  onClick={() => setMode('mcp')}
+                  className={mode === 'mcp' ? primaryBtnStyle : secondary}
+                >
+                  MCP Server
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('jsonrpc')}
+                  className={mode === 'jsonrpc' ? primaryBtnStyle : secondary}
+                >
+                  JSON-RPC API
+                </button>
+              </div>
+              {field(mode === 'mcp' ? 'Odoo MCP endpoint URL (https://…)' : 'Server URL', baseUrl, setBaseUrl)}
+              {mode === 'jsonrpc' ? (
+                <>
+                  {field('Database', database, setDatabase)}
+                  {field('Login', login, setLogin)}
+                </>
+              ) : null}
+              {field('API key', apiKey, setApiKey, 'password')}
+              <button type="button" className={primaryBtnStyle} disabled={busy} onClick={() => void connectManual()}>
+                {busy && !connectingPlugAndPlay ? 'Connecting…' : 'Connect'}
+              </button>
+            </div>
+          </details>
         </div>
       )}
       {error ? (

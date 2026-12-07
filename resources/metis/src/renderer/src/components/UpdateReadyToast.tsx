@@ -57,10 +57,10 @@ export function UpdateReadyToast({
           </div>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-              Update available{version ? ` · v${version}` : ''}
+              Métis has a new update{version ? ` · v${version}` : ''}
             </div>
             <div className="flex items-center gap-1.5 text-[11px] leading-snug text-[color:var(--color-ink-2)]">
-              <span className="truncate">Download now and restart whenever you are ready.</span>
+              <span className="truncate">Install now and restart whenever you are ready.</span>
               {trimmed && (
                 <button
                   type="button"
@@ -81,7 +81,7 @@ export function UpdateReadyToast({
                 onClick={onDownload}
                 className="no-drag focus-ring h-[30px] shrink-0 rounded-full border border-white/10 bg-[var(--color-accent)] px-3.5 text-[12px] font-semibold text-white shadow-[0_2px_12px_var(--color-accent-glow)] transition-[filter] duration-[var(--duration-hover)] hover:brightness-110"
               >
-                Download update
+                Install update
               </button>
             )}
             <button
@@ -142,11 +142,11 @@ export function UpdateReadyToast({
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            Update ready{version ? ` · v${version}` : ''}
+            Métis has a new update{version ? ` · v${version}` : ''}
           </div>
           <div className="flex items-center gap-1.5 text-[11px] leading-snug text-[color:var(--color-ink-2)]">
             <span className="truncate">
-              {deferred ? UPDATE_DEFERRED_COPY : 'Your meetings are kept. Restart when you are ready.'}
+              {deferred ? UPDATE_DEFERRED_COPY : 'Ready to install. Your meetings are kept.'}
             </span>
             {trimmed && (
               <button
@@ -167,7 +167,7 @@ export function UpdateReadyToast({
             onClick={onRestart}
             className="no-drag focus-ring h-[30px] shrink-0 rounded-full border border-white/10 bg-[var(--color-accent)] px-3.5 text-[12px] font-semibold text-white shadow-[0_2px_12px_var(--color-accent-glow)] transition-[filter] duration-[var(--duration-hover)] hover:brightness-110"
           >
-            Install and relaunch
+            Install update
           </button>
           <button
             type="button"

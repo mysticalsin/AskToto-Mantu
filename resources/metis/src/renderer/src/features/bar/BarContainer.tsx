@@ -80,7 +80,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     body, captureAccel, mode, onSetMode,
     hasAnswer, clearAnswer, ctxCapturedAt, onToggleThinking,
     onBarMinimize, canMinimize, onToggleStealth, onTogglePanel, stealthLocked,
-    canTogglePanel,
+    canTogglePanel, consentObjectionStopped, onDismissConsentObjectionStopped, onConsentObjectionStop,
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
   const [speakingToWrite, setSpeakingToWrite] = useState<BarSpeakToWriteState>('idle')
@@ -242,6 +242,14 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           requestReporter('crash')
           if (typeof openSettings === 'function') openSettings('about')
         }}
+        consentLanguage={
+          (settings?.outputLanguage && settings.outputLanguage !== 'auto'
+            ? settings.outputLanguage
+            : settings?.asrLanguage) || null
+        }
+        consentObjectionStopped={consentObjectionStopped === true}
+        onDismissConsentObjectionStopped={onDismissConsentObjectionStopped}
+        onConsentObjectionStop={onConsentObjectionStop}
       />
       )}
       {externalPreBrief}

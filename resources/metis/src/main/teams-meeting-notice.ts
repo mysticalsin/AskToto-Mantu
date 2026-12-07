@@ -3,12 +3,18 @@ import { readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BrowserWindow } from 'electron'
+import { IPC } from '@shared/ipc'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
+import { detectConsentObjection, type ConsentNoticeLocale } from '@shared/recording-consent-notice'
 import {
   TEAMS_NOTICE_LINES,
   TEAMS_NOTICE_TEXT,
+  teamsConsentCardMessage,
+  teamsConsentTextMessage,
   teamsNoticeCardMessage,
-  teamsNoticeTextMessage
+  teamsNoticeTextMessage,
+  teamsStoppedCardMessage,
+  teamsStoppedTextMessage
 } from '@shared/teams-chat-notice'
 import { getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
@@ -190,11 +196,130 @@ interface ToldRow {
 // sha256(thread id) to time, capped, and the hashes being told right now (two quick Listens).
 const toldAt = new Map<string, number>()
 const telling = new Set<string>()
+const CHAT_READ_SCOPES = ['Chat.Read']
+const OBJECTION_POLL_MS = 3_000
+
+interface ActiveTeamsConsentSession {
+  threadId: string
+  postedAtMs: number
+  userLanguage: string | null
+  systemLocale: string | null
+  objectionTriggered: boolean
+}
+
+let activeConsentSession: ActiveTeamsConsentSession | null = null
+let objectionPollTimer: ReturnType<typeof setInterval> | null = null
+
+function stripHtmlTags(raw: string): string {
+  return raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function broadcastConsentObjection(locale: ConsentNoticeLocale, phrase: string): void {
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue
+      win.webContents.send(IPC.consentObjection, { locale, phrase, source: 'teams-chat' })
+    }
+  } catch {
+    /* best effort */
+  }
+}
+
+export function stopTeamsObjectionWatch(): void {
+  if (objectionPollTimer) {
+    clearInterval(objectionPollTimer)
+    objectionPollTimer = null
+  }
+}
+
+function startTeamsObjectionWatch(session: ActiveTeamsConsentSession, deps: TeamsNoticeDeps): void {
+  stopTeamsObjectionWatch()
+  activeConsentSession = session
+  const poll = async (): Promise<void> => {
+    if (!activeConsentSession || activeConsentSession.threadId !== session.threadId) return
+    if (activeConsentSession.objectionTriggered) return
+    try {
+      const token = await deps.getToken(CHAT_READ_SCOPES)
+      if (!token) return
+      const res = await deps.fetch(
+        `${GRAPH}/chats/${encodeURIComponent(session.threadId)}/messages?$top=10`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(CHAIN_TIMEOUT_MS)
+        }
+      )
+      if (!res.ok) return
+      const data = (await res.json()) as {
+        value?: Array<{ createdDateTime?: string; body?: { content?: string } }>
+      }
+      for (const msg of data.value ?? []) {
+        const createdMs = msg.createdDateTime ? Date.parse(msg.createdDateTime) : Number.NaN
+        if (Number.isFinite(createdMs) && createdMs < session.postedAtMs - 2_000) continue
+        const text = stripHtmlTags(msg.body?.content ?? '')
+        const match = detectConsentObjection(text)
+        if (match.objected && match.locale && match.matchedPhrase) {
+          activeConsentSession.objectionTriggered = true
+          stopTeamsObjectionWatch()
+          deps.log(`[teams-notice] consent objection detected (${match.locale})`)
+          broadcastConsentObjection(match.locale, match.matchedPhrase)
+          return
+        }
+      }
+    } catch {
+      /* transient poll errors never interrupt recording */
+    }
+  }
+  objectionPollTimer = setInterval(() => {
+    void poll()
+  }, OBJECTION_POLL_MS)
+}
+
+/**
+ * Post the bilingual recording-stopped notification to the active Teams meeting chat.
+ * Must be called ONLY after recording has successfully stopped.
+ */
+export async function postTeamsRecordingStoppedNotice(
+  userLanguage?: string | null,
+  deps: TeamsNoticeDeps = defaultDeps
+): Promise<'posted' | 'no-session' | 'no-token' | 'failed'> {
+  stopTeamsObjectionWatch()
+  const session = activeConsentSession
+  activeConsentSession = null
+  if (!session) return 'no-session'
+  const token = await deps.getToken(POST_SCOPES)
+  if (!token) return 'no-token'
+  const lang = userLanguage ?? session.userLanguage
+  const sysLocale = session.systemLocale
+  const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
+  try {
+    const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
+    const card = await postChatMessage(
+      deps,
+      token,
+      session.threadId,
+      signal,
+      teamsStoppedCardMessage(logo.toString('base64'), lang, sysLocale)
+    )
+    if (card.ok) {
+      auditLog('teams.notice.posted', { variant: 'card', stopped: true })
+      return 'posted'
+    }
+    if (!teamsNoticeTextFallback(card.status)) return 'failed'
+    const text = await postChatMessage(deps, token, session.threadId, signal, teamsStoppedTextMessage(lang, sysLocale))
+    if (!text.ok) return 'failed'
+    auditLog('teams.notice.posted', { variant: 'text', stopped: true })
+    return 'posted'
+  } catch {
+    return 'failed'
+  }
+}
 
 /** Test seam: forget the in-memory told set. The on-disk record stays. */
 export function resetTeamsNoticeMemory(): void {
   toldAt.clear()
   telling.clear()
+  stopTeamsObjectionWatch()
+  activeConsentSession = null
 }
 
 function threadHash(threadId: string): string {
@@ -500,17 +625,43 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
     owned = hash
     telling.add(hash)
     const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
-    const card = await postChatMessage(
-      deps,
-      token,
-      threadId,
-      signal,
-      teamsNoticeCardMessage(logo.toString('base64'))
-    )
-    if (card.ok) return rememberPosted(dir, store.rows, hash, now, deps.log, 'card')
+    const useBilingualConsent = deps === defaultDeps
+    let userLanguage: string | null = null
+    let systemLocale: string | null = null
+    if (useBilingualConsent) {
+      try {
+        const { getSettings } = require('./store') as typeof import('./store')
+        const s = getSettings()
+        userLanguage = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
+      } catch {
+        userLanguage = null
+      }
+      try {
+        const { app } = require('electron') as typeof import('electron')
+        systemLocale = app.getLocale()
+      } catch {
+        systemLocale = null
+      }
+    }
+    const cardPayload = useBilingualConsent
+      ? teamsConsentCardMessage(logo.toString('base64'), userLanguage, systemLocale)
+      : teamsNoticeCardMessage(logo.toString('base64'))
+    const card = await postChatMessage(deps, token, threadId, signal, cardPayload)
+    if (card.ok) {
+      if (useBilingualConsent) {
+        startTeamsObjectionWatch({ threadId, postedAtMs: now, userLanguage, systemLocale, objectionTriggered: false }, deps)
+      }
+      return rememberPosted(dir, store.rows, hash, now, deps.log, 'card')
+    }
     if (!teamsNoticeTextFallback(card.status)) return 'failed'
-    const text = await postChatMessage(deps, token, threadId, signal, teamsNoticeTextMessage())
+    const textPayload = useBilingualConsent
+      ? teamsConsentTextMessage(userLanguage, systemLocale)
+      : teamsNoticeTextMessage()
+    const text = await postChatMessage(deps, token, threadId, signal, textPayload)
     if (!text.ok) return 'failed'
+    if (useBilingualConsent) {
+      startTeamsObjectionWatch({ threadId, postedAtMs: now, userLanguage, systemLocale, objectionTriggered: false }, deps)
+    }
     return rememberPosted(dir, store.rows, hash, now, deps.log, 'text')
   } catch {
     return 'failed'

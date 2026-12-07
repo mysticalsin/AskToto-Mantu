@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest'
+import {
+  detectConsentObjection,
+  formatRecordingConsentNotice,
+  formatRecordingStoppedNotice,
+  resolveConsentLocales
+} from './recording-consent-notice'
+
+describe('recording-consent-notice', () => {
+  it('resolves English first plus the user local language for FR, ES, and PT', () => {
+    expect(resolveConsentLocales('en')).toEqual(['en'])
+    expect(resolveConsentLocales('fr')).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales('fr-CA')).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales('es')).toEqual(['en', 'es'])
+    expect(resolveConsentLocales('pt-BR')).toEqual(['en', 'pt'])
+    expect(resolveConsentLocales('auto', 'fr-FR')).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales('auto', 'en-US')).toEqual(['en'])
+  })
+
+  it('formats the exact approved bilingual recording notification with English first', () => {
+    const fr = formatRecordingConsentNotice('fr')
+    expect(fr.locales).toEqual(['en', 'fr'])
+    expect(fr.text.indexOf("Métis is Mantu's AI Notetaker.")).toBeLessThan(
+      fr.text.indexOf("Métis est l'assistant de prise de notes IA de Mantu.")
+    )
+    expect(fr.text).toContain('"I do not consent"')
+    expect(fr.text).toContain('« Je ne consens pas »')
+    expect(fr.text).toContain('If even one participant objects, Métis will immediately stop recording.')
+    expect(fr.text).toContain("Si un seul participant s'y oppose, Métis interrompra immédiatement l'enregistrement.")
+
+    const es = formatRecordingConsentNotice('es')
+    expect(es.text).toContain('« No doy mi consentimiento »')
+    expect(es.text).toContain('Si un solo participante se opone, Métis detendrá inmediatamente la grabación.')
+
+    const pt = formatRecordingConsentNotice('pt-BR')
+    expect(pt.text).toContain('"Não dou meu consentimento"')
+    expect(pt.text).toContain('Se apenas um participante se opuser, o Métis interromperá imediatamente a gravação.')
+  })
+
+  it('formats the exact approved recording-stopped notification in English plus local language', () => {
+    const fr = formatRecordingStoppedNotice('fr')
+    expect(fr.text).toContain('Métis has stopped recording because a participant did not consent.')
+    expect(fr.text).toContain("Métis a arrêté l'enregistrement, car un participant n'a pas donné son consentement.")
+
+    const es = formatRecordingStoppedNotice('es')
+    expect(es.text).toContain('Métis ha detenido la grabación porque un participante no dio su consentimiento.')
+
+    const pt = formatRecordingStoppedNotice('pt')
+    expect(pt.text).toContain('O Métis interrompeu a gravação porque um participante não consentiu.')
+  })
+
+  it('detects participant objections across all four supported languages regardless of diacritics or quotes', () => {
+    expect(detectConsentObjection('I do not consent')).toMatchObject({ objected: true, locale: 'en' })
+    expect(detectConsentObjection('Sorry, I do not consent to recording.')).toMatchObject({
+      objected: true,
+      locale: 'en'
+    })
+    expect(detectConsentObjection('« Je ne consens pas »')).toMatchObject({ objected: true, locale: 'fr' })
+    expect(detectConsentObjection('No doy mi consentimiento')).toMatchObject({ objected: true, locale: 'es' })
+    expect(detectConsentObjection('Não dou meu consentimento')).toMatchObject({ objected: true, locale: 'pt' })
+    expect(detectConsentObjection('nao dou meu consentimento!')).toMatchObject({ objected: true, locale: 'pt' })
+  })
+
+  it('does not self-trigger on the posted consent notification or stopped notification text', () => {
+    for (const lang of ['en', 'fr', 'es', 'pt']) {
+      expect(detectConsentObjection(formatRecordingConsentNotice(lang).text)).toEqual({ objected: false })
+      expect(detectConsentObjection(formatRecordingStoppedNotice(lang).text)).toEqual({ objected: false })
+    }
+    expect(detectConsentObjection('Great meeting everyone, let us review the timeline.')).toEqual({ objected: false })
+  })
+})

@@ -709,6 +709,9 @@ const api = {
   downloadUpdate: (): Promise<UpdateDownloadStart> => ipcRenderer.invoke(IPC.updateDownload),
   // Manual releases-feed check for Settings → About → Updates (works on every build, incl. unsigned mac).
   checkForUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke(IPC.updateCheck),
+  onConsentObjection: (cb: (d: { locale: string; phrase: string; source: string }) => void): Unsub =>
+    sub(IPC.consentObjection, cb),
+  notifyConsentRecordingStopped: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.consentNotifyStopped),
 
   openMailDraft: (input: { subject: string; body: string }): Promise<{ truncated: boolean }> =>
     ipcRenderer.invoke(IPC.openMailDraft, input),

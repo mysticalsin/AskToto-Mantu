@@ -169,13 +169,21 @@ export function UpdatesSection(): JSX.Element {
         ) : null}
 
         {view.primary === 'download' && (
-          <button
-            onClick={startDownload}
-            disabled={starting}
-            className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90 disabled:opacity-60"
-          >
-            {starting ? 'Starting download…' : <>Download &amp; install version {view.version}</>}
-          </button>
+          <div className="flex flex-col items-center gap-1.5">
+            {view.version ? (
+              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                Métis has a new update (v{view.version})
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={startDownload}
+              disabled={starting}
+              className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-4 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90 disabled:opacity-60"
+            >
+              {starting ? 'Starting update…' : 'Install update'}
+            </button>
+          </div>
         )}
 
         {view.primary === 'progress' && (
@@ -195,12 +203,20 @@ export function UpdatesSection(): JSX.Element {
         )}
 
         {view.primary === 'install' && (
-          <button
-            onClick={() => void window.toto.installUpdate()}
-            className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
-          >
-            Install and relaunch
-          </button>
+          <div className="flex flex-col items-center gap-1.5">
+            {view.version ? (
+              <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                Métis v{view.version} is ready
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => void window.toto.installUpdate()}
+              className="no-drag focus-ring rounded-full bg-[color:var(--cl-primary)] px-4 py-1.5 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-colors hover:opacity-90"
+            >
+              Install update
+            </button>
+          </div>
         )}
 
         {lifecycle.phase === 'install-deferred' && (
@@ -228,14 +244,20 @@ export function UpdatesSection(): JSX.Element {
             {view.link === 'fallback' ? 'Open the download page instead' : 'Or open the download page'}
           </a>
         )}
-        {showError && downloadError && <span className="text-[11px] text-[var(--color-danger)]">{downloadError}</span>}
+        {showError && downloadError && (
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{downloadError}</span>
+        )}
 
         {view.upToDate && (
           <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
             You&apos;re on the latest version.
           </span>
         )}
-        {result && !result.ok && <span className="text-[12px] text-[var(--color-danger)]">{result.error}</span>}
+        {result && !result.ok && result.error && (
+          <span className="rounded-lg border border-[var(--cl-border)] bg-white/[0.03] px-3 py-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            {result.error}
+          </span>
+        )}
         <TextButton onClick={check} disabled={checking}>
           {checking ? <AgentStatus kind="searching" size="inline" caption /> : 'Check for updates'}
         </TextButton>

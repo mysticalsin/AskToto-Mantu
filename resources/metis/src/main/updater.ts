@@ -195,26 +195,39 @@ export function parseLatestRelease(payload: unknown, current: string): UpdateChe
     return { ok: false, current, error: 'The release feed returned no version tag.' }
   }
   const latest = tag.trim().replace(/^v/i, '')
+  const available = isNewerVersion(latest, current)
+  const url = typeof htmlUrl === 'string' && /^https:\/\//i.test(htmlUrl) ? htmlUrl : RELEASES_PAGE
+  if (!available) {
+    return {
+      ok: true,
+      current,
+      latest,
+      available: false,
+      url
+    }
+  }
   if (!latestReleaseHasApprovedInstallers(payload, latest, process.platform)) {
     return {
       ok: false,
       current,
-      error: "The newest version isn't ready for this computer yet. Check again later."
+      error: `Version ${latest} is being prepared for this computer. Check back soon.`
     }
   }
   return {
     ok: true,
     current,
     latest,
-    available: isNewerVersion(latest, current),
+    available: true,
     // Only ever open an https URL the feed itself provided; anything else falls back to the fixed page.
-    url: typeof htmlUrl === 'string' && /^https:\/\//i.test(htmlUrl) ? htmlUrl : RELEASES_PAGE
+    url
   }
 }
 
 /** One on-demand check against the public releases feed. Never throws — every failure comes back as a
  *  short human-readable `error` for the Settings row. Uses Electron's net.fetch (honors the system
  *  proxy/PAC; plain fetch() in the main process does not — the exact bug behind commit 2a565de). */
+let currentGetWin: (() => BrowserWindow | null) | null = null
+
 export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
   const current = app.getVersion()
   // Answer from the channel's own rule BEFORE touching the network: this runs on every About open, so an
@@ -241,7 +254,18 @@ export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
           resp.status === 404 ? 'No published release found yet.' : `The release feed answered HTTP ${resp.status}.`
       }
     }
-    return parseLatestRelease(await resp.json(), current)
+    const payload = await resp.json()
+    const parsed = parseLatestRelease(payload, current)
+    if (parsed.ok && parsed.available && parsed.latest) {
+      const rawBody = (payload as { body?: unknown } | null)?.body
+      const notes = typeof rawBody === 'string' ? rawBody.trim() || undefined : undefined
+      try {
+        currentGetWin?.()?.webContents.send(IPC.updateAvailable, { version: parsed.latest, notes })
+      } catch {
+        /* best-effort popup notification */
+      }
+    }
+    return parsed
   } catch {
     return { ok: false, current, error: 'Could not reach the update feed. Check your connection and try again.' }
   } finally {
@@ -639,6 +663,7 @@ const isNotFound = (e: unknown): boolean =>
  *  module-level `win` — the update-downloaded toast would then be dead for the rest of the process life.
  *  Reading through the getter at send time always sees the live window. */
 export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partial<UpdaterDeps>): void {
+  currentGetWin = getWin
   activeDeps = { ...defaultUpdaterDeps(), ...deps }
   const blocked = blockedUpdateChannel()
   if (blocked) {

@@ -381,6 +381,8 @@ export const IPC = {
   updateInstall: 'update:install',
   updateDownload: 'update:download', // Settings "Update now" — kick the in-app download (progress/downloaded then stream back)
   updateCheck: 'update:check', // manual Settings-driven check against the public releases feed
+  consentObjection: 'consent:objection',
+  consentNotifyStopped: 'consent:notifyStopped',
   recapPdf: 'recap:pdf',
   openMailDraft: 'mail:openDraft',
   mcpTestConnection: 'mcp:testConnection',
