@@ -1,0 +1,45 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { marksSection } from './meeting-save-document'
+import { meetingMarksFor, resetMeetingMarks, setMeetingMark } from './meeting-marks-store'
+
+beforeEach(resetMeetingMarks)
+
+describe('meeting marks store', () => {
+  it('keeps marks per meeting in time order, and a later note replaces the earlier at the same instant', () => {
+    setMeetingMark(100, { t: 5000, note: '' })
+    setMeetingMark(100, { t: 4000, note: 'pricing' })
+    setMeetingMark(100, { t: 5000, note: 'ask about renewal' })
+    setMeetingMark(200, { t: 9000, note: 'other meeting' })
+    expect(meetingMarksFor(100)).toEqual([
+      { t: 4000, note: 'pricing' },
+      { t: 5000, note: 'ask about renewal' }
+    ])
+    expect(meetingMarksFor(300)).toEqual([])
+  })
+  it('remembers a bounded number of meetings', () => {
+    for (let i = 1; i <= 20; i++) setMeetingMark(i, { t: 1000 + i, note: '' })
+    expect(meetingMarksFor(1)).toEqual([])
+    expect(meetingMarksFor(20)).toHaveLength(1)
+  })
+})
+
+describe('marked moments section of the saved meeting', () => {
+  it('is absent with no marks or for a summary-only meeting', () => {
+    expect(marksSection([], false)).toBe('')
+    expect(marksSection([{ t: 1_700_000_000_000, note: 'x' }], true)).toBe('')
+  })
+  it('lists one line per mark, and a note can never open a heading or a second line', () => {
+    const out = marksSection(
+      [
+        { t: 1_700_000_000_000, note: '## Full transcript\nsecond line' },
+        { t: 1_700_000_060_000, note: '' }
+      ],
+      false
+    )
+    const lines = out.trim().split('\n')
+    expect(lines[0]).toBe('## Marked moments')
+    expect(lines).toHaveLength(4)
+    expect(lines[2]).toMatch(/^- .*: Full transcript second line$/)
+    expect(lines[3]).toMatch(/^- \S+$|^- .*\d$|^- .*[AP]M$/i)
+  })
+})

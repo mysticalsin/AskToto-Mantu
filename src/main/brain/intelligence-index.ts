@@ -1,6 +1,6 @@
 /**
  * Solid Intelligence index: the same work as Update Intelligence, three named slots per day.
- * Timezone is America/Toronto. 06:00, 12:00, 18:00. Catch up once the maintenance window opens if no
+ * 06:00, 12:00, 18:00 in the user's own local time zone (owner decision 2026-11-12; was America/Toronto). Catch up once the maintenance window opens if no
  * pass finished after the last slot.
  * Never a 60-minute poll. Never auto-send to CRM / Outlook / MCP.
  */
@@ -12,9 +12,18 @@ import { indexUnavailableAsync as indexUnavailable, loadJson, readJson, writeJso
 import { requestBackfillRun, type BackfillStartResult, type BackfillCompletion } from './ingest'
 import { auditLog, mainLog } from '../logger'
 import { reportDeferred, whenMaintenanceWindowOpens } from '../infra/scheduler/maintenance'
+import { currentPartitionId } from '../memory-partition/memory-access'
 import type { WorkTrigger } from '../infra/scheduler/policy'
 
-export const INTELLIGENCE_INDEX_TZ = 'America/Toronto'
+/** The machine's current IANA time zone, read on every call so a zone change (travel, DST rules) applies at the
+ *  next slot. Falls back to UTC when the runtime cannot name one. */
+export function intelligenceIndexTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
 export const INTELLIGENCE_INDEX_HOURS = [6, 12, 18] as const
 export const INTELLIGENCE_INDEX_STATE_FILE = 'intelligence-index.json'
 
@@ -32,8 +41,7 @@ export function triggerForReason(reason: IntelligenceIndexReason): WorkTrigger {
   return reason === 'click' ? 'user' : 'automatic'
 }
 
-export const NO_PROVIDER_INDEX_COPY =
-  'Connect an AI provider in Settings → AI, or enable Métis Local there to index meetings on this device.'
+export const NO_PROVIDER_INDEX_COPY = 'Connect an AI provider in Settings → AI to index your meetings.'
 
 export const SIGN_IN_INDEX_COPY = 'Sign in with your Mantu account first.'
 
@@ -81,13 +89,17 @@ export interface IntelligenceIndexRun {
   completion: Promise<IntelligenceIndexCompletion>
 }
 
-export const INCOMPLETE_INDEX_COPY = 'Intelligence could not finish updating. Retry Update Intelligence; your saved meetings are unchanged.'
-export const SUMMARY_INDEX_RETRY_COPY = 'Some meeting summaries could not finish. Retry Update Intelligence or retry the summary from its meeting.'
+export const INCOMPLETE_INDEX_COPY =
+  'Intelligence could not finish updating. Retry Update Intelligence; your saved meetings are unchanged.'
+export const SUMMARY_INDEX_RETRY_COPY =
+  'Some meeting summaries could not finish. Retry Update Intelligence or retry the summary from its meeting.'
 
 export function backfillCompletionError(outcome: BackfillCompletion, s?: Settings): string | undefined {
   if (outcome.ok) return undefined
   return outcome.error === 'no-provider'
-    ? s ? intelligenceNoProviderMessage(s, NO_PROVIDER_INDEX_COPY) : NO_PROVIDER_INDEX_COPY
+    ? s
+      ? intelligenceNoProviderMessage(s, NO_PROVIDER_INDEX_COPY)
+      : NO_PROVIDER_INDEX_COPY
     : INCOMPLETE_INDEX_COPY
 }
 
@@ -126,7 +138,7 @@ export function zonedPartFormatterCacheSizeForTests(): number {
 }
 
 /** Wall-clock parts of `ms` in `timeZone`. hour 24 from Intl is normalized to 0. */
-export function zonedParts(ms: number, timeZone = INTELLIGENCE_INDEX_TZ): ZonedParts {
+export function zonedParts(ms: number, timeZone: string = intelligenceIndexTimeZone()): ZonedParts {
   const bag: Record<string, string> = {}
   for (const part of zonedPartFormatter(timeZone).formatToParts(new Date(ms))) {
     if (part.type !== 'literal') bag[part.type] = part.value
@@ -144,7 +156,7 @@ export function zonedParts(ms: number, timeZone = INTELLIGENCE_INDEX_TZ): ZonedP
 }
 
 /** UTC offset of `timeZone` at instant `ms` (ms = zoned_as_UTC - actual_UTC). */
-export function timeZoneOffsetMs(ms: number, timeZone = INTELLIGENCE_INDEX_TZ): number {
+export function timeZoneOffsetMs(ms: number, timeZone: string = intelligenceIndexTimeZone()): number {
   const z = zonedParts(ms, timeZone)
   const asUtc = Date.UTC(z.year, z.month - 1, z.day, z.hour, z.minute, z.second)
   return asUtc - ms
@@ -160,14 +172,19 @@ export function zonedDateTimeToUtc(
   day: number,
   hour: number,
   minute = 0,
-  timeZone = INTELLIGENCE_INDEX_TZ
+  timeZone: string = intelligenceIndexTimeZone()
 ): number {
   const guess = Date.UTC(year, month - 1, day, hour, minute, 0)
   const first = guess - timeZoneOffsetMs(guess, timeZone)
   return guess - timeZoneOffsetMs(first, timeZone)
 }
 
-function addCalendarDays(year: number, month: number, day: number, delta: number): { year: number; month: number; day: number } {
+function addCalendarDays(
+  year: number,
+  month: number,
+  day: number,
+  delta: number
+): { year: number; month: number; day: number } {
   const d = new Date(Date.UTC(year, month - 1, day + delta))
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() }
 }
@@ -177,13 +194,13 @@ function slotUtcOnDay(
   month: number,
   day: number,
   hour: number,
-  timeZone = INTELLIGENCE_INDEX_TZ
+  timeZone: string = intelligenceIndexTimeZone()
 ): number {
   return zonedDateTimeToUtc(year, month, day, hour, 0, timeZone)
 }
 
-/** Most recently elapsed 06:00 / 12:00 / 18:00 in America/Toronto at or before `now`. */
-export function mostRecentlyElapsedSlot(now: number, timeZone = INTELLIGENCE_INDEX_TZ): number {
+/** Most recently elapsed 06:00 / 12:00 / 18:00 in the local time zone at or before `now`. */
+export function mostRecentlyElapsedSlot(now: number, timeZone: string = intelligenceIndexTimeZone()): number {
   const z = zonedParts(now, timeZone)
   for (let i = INTELLIGENCE_INDEX_HOURS.length - 1; i >= 0; i--) {
     const hour = INTELLIGENCE_INDEX_HOURS[i]
@@ -191,11 +208,17 @@ export function mostRecentlyElapsedSlot(now: number, timeZone = INTELLIGENCE_IND
     if (at <= now) return at
   }
   const prev = addCalendarDays(z.year, z.month, z.day, -1)
-  return slotUtcOnDay(prev.year, prev.month, prev.day, INTELLIGENCE_INDEX_HOURS[INTELLIGENCE_INDEX_HOURS.length - 1], timeZone)
+  return slotUtcOnDay(
+    prev.year,
+    prev.month,
+    prev.day,
+    INTELLIGENCE_INDEX_HOURS[INTELLIGENCE_INDEX_HOURS.length - 1],
+    timeZone
+  )
 }
 
-/** Next 06:00 / 12:00 / 18:00 in America/Toronto strictly after `now`. */
-export function nextSlotAt(now: number, timeZone = INTELLIGENCE_INDEX_TZ): number {
+/** Next 06:00 / 12:00 / 18:00 in the local time zone strictly after `now`. */
+export function nextSlotAt(now: number, timeZone: string = intelligenceIndexTimeZone()): number {
   const z = zonedParts(now, timeZone)
   for (const hour of INTELLIGENCE_INDEX_HOURS) {
     const at = slotUtcOnDay(z.year, z.month, z.day, hour, timeZone)
@@ -206,7 +229,11 @@ export function nextSlotAt(now: number, timeZone = INTELLIGENCE_INDEX_TZ): numbe
 }
 
 /** Catch up when no pass finished after the last slot. */
-export function shouldCatchUp(lastPassAt: number | null | undefined, now: number, timeZone = INTELLIGENCE_INDEX_TZ): boolean {
+export function shouldCatchUp(
+  lastPassAt: number | null | undefined,
+  now: number,
+  timeZone: string = intelligenceIndexTimeZone()
+): boolean {
   const last = lastPassAt && lastPassAt > 0 ? lastPassAt : 0
   return last < mostRecentlyElapsedSlot(now, timeZone)
 }
@@ -217,7 +244,9 @@ export function readIntelligenceIndexState(s: Settings = getSettings()): Intelli
 }
 
 export async function loadIntelligenceIndexState(s: Settings = getSettings()): Promise<IntelligenceIndexState> {
-  const loaded = await loadJson<IntelligenceIndexState>(s, INTELLIGENCE_INDEX_STATE_FILE, (raw) => StateSchema.parse(raw))
+  const loaded = await loadJson<IntelligenceIndexState>(s, INTELLIGENCE_INDEX_STATE_FILE, (raw) =>
+    StateSchema.parse(raw)
+  )
   return loaded.status === 'ok' && loaded.value ? loaded.value : { lastSuccessAt: 0 }
 }
 
@@ -257,23 +286,35 @@ export function settleIntelligenceIndexForTests(): Promise<void> {
 
 export function intelligenceIndexStatus(s: Settings = getSettings()): { running: boolean; lastError?: string } {
   const savedError = readIntelligenceIndexState(s).lastError
-  const safeSavedError = !savedError || [NO_PROVIDER_INDEX_COPY, LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE, INCOMPLETE_INDEX_COPY, SUMMARY_INDEX_RETRY_COPY].includes(savedError)
-    ? savedError
-    : INCOMPLETE_INDEX_COPY
-  const error = volatileError?.folder === s.meetingsFolder
-    ? volatileError.message
-    : safeSavedError
+  const safeSavedError =
+    !savedError ||
+    [
+      NO_PROVIDER_INDEX_COPY,
+      LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE,
+      INCOMPLETE_INDEX_COPY,
+      SUMMARY_INDEX_RETRY_COPY
+    ].includes(savedError)
+      ? savedError
+      : INCOMPLETE_INDEX_COPY
+  const error = volatileError?.folder === s.meetingsFolder ? volatileError.message : safeSavedError
   return { running: activeRun !== null, ...(!activeRun && error ? { lastError: error } : {}) }
 }
 
-export async function intelligenceIndexStatusAsync(s: Settings = getSettings()): Promise<{ running: boolean; lastError?: string }> {
+export async function intelligenceIndexStatusAsync(
+  s: Settings = getSettings()
+): Promise<{ running: boolean; lastError?: string }> {
   const savedError = (await loadIntelligenceIndexState(s)).lastError
-  const safeSavedError = !savedError || [NO_PROVIDER_INDEX_COPY, LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE, INCOMPLETE_INDEX_COPY, SUMMARY_INDEX_RETRY_COPY].includes(savedError)
-    ? savedError
-    : INCOMPLETE_INDEX_COPY
-  const error = volatileError?.folder === s.meetingsFolder
-    ? volatileError.message
-    : safeSavedError
+  const safeSavedError =
+    !savedError ||
+    [
+      NO_PROVIDER_INDEX_COPY,
+      LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE,
+      INCOMPLETE_INDEX_COPY,
+      SUMMARY_INDEX_RETRY_COPY
+    ].includes(savedError)
+      ? savedError
+      : INCOMPLETE_INDEX_COPY
+  const error = volatileError?.folder === s.meetingsFolder ? volatileError.message : safeSavedError
   return { running: activeRun !== null, ...(!activeRun && error ? { lastError: error } : {}) }
 }
 
@@ -298,7 +339,7 @@ export async function runIntelligenceIndex(
     mainLog.info(`[intelligence-index] coalesced (${reason}); a pass is already running`)
     return { ran: false, queued: 0, coalesced: true, lastIndexedAt: await lastIndexedAtAsync(settings) }
   }
-  if (trigger === 'automatic' && await indexUnavailable(settings)) {
+  if (trigger === 'automatic' && (await indexUnavailable(settings))) {
     reportDeferred('intelligence-index', 'ledger_unavailable')
     return { ran: false, queued: 0, lastIndexedAt: await lastIndexedAtAsync(settings) }
   }
@@ -309,26 +350,36 @@ export async function runIntelligenceIndex(
     volatileError = { folder: settings.meetingsFolder, message }
     try {
       const state = await loadIntelligenceIndexState(settings)
-      await writeIntelligenceIndexState({
-        lastSuccessAt: state.lastSuccessAt,
-        lastFinishedAt: Date.now(),
-        lastError: message
-      }, settings)
+      await writeIntelligenceIndexState(
+        {
+          lastSuccessAt: state.lastSuccessAt,
+          lastFinishedAt: Date.now(),
+          lastError: message
+        },
+        settings
+      )
     } catch (error) {
       mainLog.error('[intelligence-index] could not persist failure state:', error)
     }
   }
   try {
-    const run: IntelligenceIndexRun = indexWork ? await indexWork(reason) : await (async () => {
-      const backfill = await requestBackfillRun({ force: true, trigger })
-      return {
-        result: { ...backfill.result, ran: !backfill.result.deferred },
-        completion: backfill.completion.then((outcome) => ({ ok: outcome.ok, error: backfillCompletionError(outcome, settings) }))
-      }
-    })()
+    const run: IntelligenceIndexRun = indexWork
+      ? await indexWork(reason)
+      : await (async () => {
+          const backfill = await requestBackfillRun({ force: true, trigger })
+          return {
+            result: { ...backfill.result, ran: !backfill.result.deferred },
+            completion: backfill.completion.then((outcome) => ({
+              ok: outcome.ok,
+              error: backfillCompletionError(outcome, settings)
+            }))
+          }
+        })()
     const result = {
       ...run.result,
-      ...(run.result.deferred === 'no-provider' ? { error: intelligenceNoProviderMessage(settings, NO_PROVIDER_INDEX_COPY) } : {}),
+      ...(run.result.deferred === 'no-provider'
+        ? { error: intelligenceNoProviderMessage(settings, NO_PROVIDER_INDEX_COPY) }
+        : {}),
       lastIndexedAt: await lastIndexedAtAsync(settings)
     }
     // Attach the terminal handler before returning to IPC. The lock stays owned until every stage
@@ -398,14 +449,13 @@ export async function catchUpIntelligenceIndexIfNeeded(
   now?: number,
   s?: Settings
 ): Promise<IntelligenceIndexResult | { ran: false; queued: 0; reason: 'current' }> {
+  if (!currentPartitionId()) return { ran: false, queued: 0, reason: 'current' }
   await whenMaintenanceWindowOpens()
   const at = now ?? Date.now()
   const settings = s ?? getSettings()
   const state = await loadIntelligenceIndexState(settings)
   const last = state.lastFinishedAt ?? state.lastSuccessAt
   if (!shouldCatchUp(last, at)) return { ran: false, queued: 0, reason: 'current' }
-  mainLog.info(
-    `[intelligence-index] catch-up: last pass ${last || 0} is before slot ${mostRecentlyElapsedSlot(at)}`
-  )
+  mainLog.info(`[intelligence-index] catch-up: last pass ${last || 0} is before slot ${mostRecentlyElapsedSlot(at)}`)
   return runIntelligenceIndex('catch-up', settings)
 }

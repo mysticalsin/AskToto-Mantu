@@ -9,23 +9,6 @@ function read(rel: string): string {
 }
 
 describe('AUDIT-20 — HTTP security headers land on the real surfaces', () => {
-  it('license-server Express applies nosniff, frame-deny, and HSTS-on-HTTPS', () => {
-    const src = read('license-server/lib/app.mjs')
-    expect(src).toMatch(/function securityHeaders\(/)
-    expect(src).toMatch(/app\.use\(securityHeaders\)/)
-    expect(src).toMatch(/X-Content-Type-Options['"], 'nosniff'/)
-    expect(src).toMatch(/X-Frame-Options['"], 'DENY'/)
-    expect(src).toMatch(/Strict-Transport-Security/)
-    expect(src).toMatch(/requestIsHttps\(/)
-  })
-
-  it('Caddy TLS site sets the same three headers', () => {
-    const caddy = read('license-server/deploy/Caddyfile')
-    expect(caddy).toMatch(/X-Content-Type-Options nosniff/)
-    expect(caddy).toMatch(/X-Frame-Options DENY/)
-    expect(caddy).toMatch(/Strict-Transport-Security/)
-  })
-
   it('Worker jsonResponse and the streamed upstream Response share securityHeaders()', () => {
     const src = read('cloudflare-proxy/src/index.ts')
     expect(src).toMatch(/function securityHeaders\(/)

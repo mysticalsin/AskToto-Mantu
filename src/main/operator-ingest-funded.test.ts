@@ -2,8 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
-import { enqueueOperatorItem, loadQueueState } from './operator-queue'
+import { enqueueOperatorItem, loadQueueState, purgeOperatorQueue } from './operator-queue'
+import { configureOperatorReportingPolicy } from './operator-reporting-policy'
 import { nextAskRoute } from '@shared/ask-routing'
+import { readModuleSource } from '../test-helpers/module-source'
 
 vi.mock('electron', () => ({ app: { getVersion: () => '1.8.2', getPath: () => '/tmp' } }))
 const durableMachineId = vi.hoisted(() => vi.fn((): string | null => 'machine-test'))
@@ -46,7 +48,8 @@ import {
   recordOperatorAsk,
   setOperatorFetchForTests,
   setOperatorFundedProvidersForTests,
-  setOperatorQueueDirForTests
+  setOperatorQueueDirForTests,
+  stopOperatorRuntime
 } from './operator-ingest'
 
 describe('heartbeat fundedProviders — IDs only, never secrets', () => {
@@ -64,6 +67,7 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     setOperatorQueueDirForTests(queueDir)
   })
   afterEach(() => {
+    configureOperatorReportingPolicy(null)
     setOperatorQueueDirForTests(null)
     rmSync(queueDir, { recursive: true, force: true })
   })
@@ -212,6 +216,20 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     expect(JSON.stringify(t)).not.toMatch(/sk-ant|sk-|ANTHROPIC/)
   })
 
+  it('returns no ask transport when IT has turned reporting off', () => {
+    configureOperatorReportingPolicy({ readAdmin: () => '{"operatorReporting":false}' })
+    expect(
+      operatorAskTransport({
+        operatorUrl: 'https://operator.test',
+        operatorIngestSecret: 'ingest-secret'
+      })
+    ).toBeNull()
+    const text = readModuleSource(__dirname, './operator-ingest').text
+    const start = text.indexOf('export function operatorAskTransport')
+    const end = text.indexOf('export async function confirmOperatorLicenseConnection')
+    expect(text.slice(start, end)).toMatch(/if \(!operatorReportingAllowed\(\)\) return null/)
+  })
+
   it('uses the pasted licence to connect without requiring a separate shared secret', () => {
     const token = 'METIS-OP-1.abcdef0123456789.100.200.abcdefghijklmnopqrstuv'
     expect(operatorAskTransport({ operatorUrl: 'https://operator.test', operatorLicenseToken: token })).toEqual({
@@ -225,6 +243,24 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
         operatorIngestSecret: 'old-shared-secret'
       })?.secret
     ).toBe(token)
+  })
+
+  it('refuses to activate a licence when the Operator address is explicitly cleared (no request)', async () => {
+    let called = false
+    setOperatorFetchForTests(async () => {
+      called = true
+      return new Response('{}')
+    })
+    const prior = process.env.METIS_OPERATOR_URL
+    process.env.METIS_OPERATOR_URL = ''
+    try {
+      const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: 'METIS-OP-1.test' })
+      expect(result).toEqual({ ok: false, error: 'Set a valid Métis service address before activating.' })
+    } finally {
+      if (prior === undefined) delete process.env.METIS_OPERATOR_URL
+      else process.env.METIS_OPERATOR_URL = prior
+    }
+    expect(called).toBe(false)
   })
 
   it('confirms a licence immediately without changing local grants before the caller saves it', async () => {
@@ -244,7 +280,10 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
       )
     })
     const token = 'METIS-OP-1.abcdef0123456789.100.200.abcdefghijklmnopqrstuv'
-    const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: token })
+    const result = await confirmOperatorLicenseConnection({
+      operatorUrl: 'https://operator.example.test',
+      operatorLicenseToken: token
+    })
     expect(result.ok).toBe(true)
     expect(requestHeaders?.get('x-metis-license')).toBe(token)
     expect(metadata.setSettings).not.toHaveBeenCalled()
@@ -261,7 +300,10 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     )
     setOperatorFetchForTests(network)
 
-    const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: 'METIS-OP-1.test' })
+    const result = await confirmOperatorLicenseConnection({
+      operatorUrl: 'https://operator.example.test',
+      operatorLicenseToken: 'METIS-OP-1.test'
+    })
 
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(/device identity.*data folder.*writable/i)
@@ -277,8 +319,120 @@ describe('heartbeat fundedProviders — IDs only, never secrets', () => {
     setOperatorFetchForTests(
       async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
     )
-    const result = await confirmOperatorLicenseConnection({ operatorLicenseToken: 'METIS-OP-1.test' })
+    const result = await confirmOperatorLicenseConnection({
+      operatorUrl: 'https://operator.example.test',
+      operatorLicenseToken: 'METIS-OP-1.test'
+    })
     expect(result.ok).toBe(false)
     expect(result.error).toMatch(error as RegExp)
   })
+
+  it('overlapping heartbeats send each due outbox item once', async () => {
+    const at = Date.now() - 5_000
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'due-a', ts: 1 } }, { retryAfterMs: 0 }, at)
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'due-b', ts: 2 } }, { retryAfterMs: 0 }, at + 1)
+    const gate = openGate()
+    const started: string[] = []
+    setOperatorFetchForTests(async (input, init) => {
+      const url = String(input)
+      const body = JSON.parse(String(init?.body ?? '{}')) as { id?: unknown }
+      if (url.includes('/v1/ingest')) {
+        started.push(String(body.id))
+        await gate.wait
+      }
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const settings = { operatorUrl: 'https://operator.test', operatorIngestSecret: 'ingest-secret' }
+    const first = operatorHeartbeat(settings)
+    const second = operatorHeartbeat(settings)
+    try {
+      await vi.waitFor(() => expect(started.length).toBeGreaterThan(0))
+      await Promise.resolve()
+      expect(started).toEqual(['due-a'])
+      gate.open()
+      const beats = await Promise.all([first, second])
+      expect(beats.map((beat) => beat.ok)).toEqual([true, true])
+      expect(started).toEqual(['due-a', 'due-b'])
+      expect(loadQueueState(queueDir).items).toEqual([])
+    } finally {
+      gate.open()
+      await Promise.allSettled([first, second])
+    }
+  })
+
+  it('a kill switch during a heartbeat drain sends nothing further and leaves the purge empty', async () => {
+    const at = Date.now() - 5_000
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'due-a', ts: 1 } }, { retryAfterMs: 0 }, at)
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'due-b', ts: 2 } }, { retryAfterMs: 0 }, at + 1)
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'waiting', ts: 3 } }, undefined, Date.now())
+    const gate = openGate()
+    const started: string[] = []
+    setOperatorFetchForTests(async (input, init) => {
+      const url = String(input)
+      const body = JSON.parse(String(init?.body ?? '{}')) as { id?: unknown }
+      if (url.includes('/v1/ingest')) {
+        started.push(String(body.id))
+        await gate.wait
+      }
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const beat = operatorHeartbeat({ operatorUrl: 'https://operator.test', operatorIngestSecret: 'ingest-secret' })
+    try {
+      await vi.waitFor(() => expect(started).toEqual(['due-a']))
+      configureOperatorReportingPolicy({ readAdmin: () => '{"operatorReporting":false}' })
+      purgeOperatorQueue(queueDir)
+      gate.open()
+      await beat
+      expect(started).toEqual(['due-a'])
+      expect(loadQueueState(queueDir)).toEqual({ items: [], droppedSinceReport: 0 })
+    } finally {
+      gate.open()
+      configureOperatorReportingPolicy(null)
+      await Promise.allSettled([beat])
+    }
+  })
+
+  it('a runtime stop during a heartbeat drain does not send the rest of the outbox', async () => {
+    const at = Date.now() - 5_000
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'due-a', ts: 1 } }, { retryAfterMs: 0 }, at)
+    enqueueOperatorItem(queueDir, { path: '/v1/ingest', body: { id: 'due-b', ts: 2 } }, { retryAfterMs: 0 }, at + 1)
+    const gate = openGate()
+    const started: string[] = []
+    setOperatorFetchForTests(async (input, init) => {
+      const url = String(input)
+      const body = JSON.parse(String(init?.body ?? '{}')) as { id?: unknown }
+      if (url.includes('/v1/ingest')) {
+        started.push(String(body.id))
+        await gate.wait
+      }
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const beat = operatorHeartbeat({ operatorUrl: 'https://operator.test', operatorIngestSecret: 'ingest-secret' })
+    try {
+      await vi.waitFor(() => expect(started).toEqual(['due-a']))
+      stopOperatorRuntime()
+      gate.open()
+      await beat
+      expect(started).toEqual(['due-a'])
+      const left = loadQueueState(queueDir)
+      expect(left.items.map((item) => item.body.id)).toEqual(['due-a', 'due-b'])
+      expect(left.items[0]).toMatchObject({ attempts: 0 })
+    } finally {
+      gate.open()
+      await Promise.allSettled([beat])
+    }
+  })
 })
+
+function openGate(): { wait: Promise<void>; open: () => void } {
+  let opened = false
+  let finish!: () => void
+  const wait = new Promise<void>((resolve) => {
+    finish = () => {
+      if (opened) return
+      opened = true
+      resolve()
+    }
+  })
+  return { wait, open: finish }
+}

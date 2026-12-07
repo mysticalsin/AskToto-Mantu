@@ -14,8 +14,8 @@ import {
   reliabilityByOwner,
   stanceMix,
 } from '../lib/ledgerstats'
-import { winLossThemes } from '../lib/winloss'
 import { BarRow, Sparkline, StackedBar, StatTile, WeeklyBars } from '../components/charts'
+import { formatSavedMinutes, minutesSavedForFeed } from '../lib/meetingContent'
 
 interface Props {
   data: DashboardData
@@ -75,21 +75,13 @@ export function StatsView({ data }: Props) {
       .map(([category, count]) => ({ category, count, max }))
   }, [allClaims])
 
-  const winLoss = useMemo(() => winLossThemes(data), [data])
-
   const stanceByCategory = useMemo(() => stanceMix(allClaims), [allClaims])
 
   const outcomeDist = useMemo(() => outcomeDistribution(data.deals), [data.deals])
   const closedRate = useMemo(() => closingRate(data.deals), [data.deals])
   const bandDist = useMemo(() => bandDistribution(data.deals), [data.deals])
   const pipelineMax = Math.max(1, data.deals.length)
-  // Wave 6 — honest time-saved estimate (same axis as shared/time-saved.ts): ~13 min write-up avoided
-  // per ingested meeting when we lack per-meeting durations in the Intelligence feed. Label as estimate.
-  const timeSavedEstMin = data.status.meetings * 13
-  const timeSavedLabel =
-    timeSavedEstMin >= 60
-      ? `${(timeSavedEstMin / 60).toFixed(timeSavedEstMin % 60 === 0 ? 0 : 1)} h`
-      : `${timeSavedEstMin} min`
+  const timeSavedLabel = formatSavedMinutes(minutesSavedForFeed(data.meetings_feed))
 
   // momentum.ts's MeetingLike wants `account?: string`; the feed's account is `string | null` — normalize
   // null to undefined rather than widening the shared lib's type for one caller.
@@ -165,7 +157,7 @@ export function StatsView({ data }: Props) {
               : '—'
           }
         />
-        <StatTile label="Time saved (est.)" value={data.status.meetings === 0 ? '—' : timeSavedLabel} />
+        <StatTile label="Time saved (est.)" value={timeSavedLabel} />
         <StatTile label="Claims extracted" value={totalClaims} />
         <StatTile label="Coaching insights" value={data.coaching_insights.length} />
         <StatTile label="Recurring patterns (n≥2)" value={recurringInsights} />
@@ -177,13 +169,6 @@ export function StatsView({ data }: Props) {
           value={`${data.account_graph.nodes.length} · ${data.account_graph.edges.length}`}
         />
       </div>
-      {data.status.meetings > 0 && (
-        <p className="mt-2 text-xs text-white/45">
-          Time saved is an estimate (~13 min of write-up avoided per ingested meeting), not a measured clock.
-          Closing rate uses only human-set won/lost outcomes
-          {closedRate ? ` (n=${closedRate.closed})` : ' — needs ≥5 closed deals before a rate is shown'}.
-        </p>
-      )}
 
       {/* Pipeline */}
       <Section title="Pipeline">
@@ -219,59 +204,6 @@ export function StatsView({ data }: Props) {
               </div>
             </Card>
           </div>
-        )}
-      </Section>
-
-      {/* Win/loss themes: ONLY deals marked won or lost count (see lib/winloss.ts). */}
-      <Section title="Why deals are won or lost">
-        {winLoss.wonDeals + winLoss.lostDeals === 0 ? (
-          <Empty text="No deals marked won or lost yet. Mark outcomes in Métis to see why customers choose you or walk away." />
-        ) : (
-          <>
-            <p className="mb-3 text-xs text-white/45">
-              Only deals marked won or lost count ({winLoss.wonDeals} won, {winLoss.lostDeals} lost). Won deals show
-              their positive signals; lost deals show their objections. These are signals recorded on the deal, not proof
-              of cause.
-            </p>
-            <div className="grid gap-4 md:grid-cols-2">
-              {(
-                [
-                  { title: 'Why customers choose us', themes: winLoss.won, marked: winLoss.wonDeals, color: 'var(--color-band-positive)', none: 'No positive signals recorded on won deals yet.' },
-                  { title: 'Why they walk away', themes: winLoss.lost, marked: winLoss.lostDeals, color: 'var(--color-band-negative)', none: 'No objections recorded on lost deals yet.' },
-                ] as const
-              ).map((col) => {
-                const max = Math.max(1, ...col.themes.map((t) => t.deals))
-                return (
-                  <Card key={col.title}>
-                    <CardLabel>{col.title}</CardLabel>
-                    {col.themes.length === 0 ? (
-                      <Empty text={col.marked === 0 ? 'No deals marked yet.' : col.none} />
-                    ) : (
-                      <div className="space-y-4">
-                        {col.themes.map((t, i) => (
-                          <div key={t.category}>
-                            <BarRow
-                              label={categoryLabel[t.category]}
-                              value={t.deals}
-                              max={max}
-                              color={col.color}
-                              valueLabel={`${t.deals} deal${t.deals === 1 ? '' : 's'} · ${t.accounts} account${t.accounts === 1 ? '' : 's'}`}
-                              delay={i * 0.05}
-                            />
-                            <ul className="mt-1.5 space-y-0.5 pl-[9.5rem] text-[11px] italic text-white/45">
-                              {t.quotes.map((q) => (
-                                <li key={q}>“{q}”</li>
-                              ))}
-                            </ul>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
-                )
-              })}
-            </div>
-          </>
         )}
       </Section>
 

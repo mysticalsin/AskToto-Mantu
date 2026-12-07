@@ -8,6 +8,7 @@ export function Toggle({
   on,
   onChange,
   label,
+  ariaLabel,
   disabled = false,
   describedBy
 }: {
@@ -15,6 +16,8 @@ export function Toggle({
   on: boolean
   onChange: (v: boolean) => void
   label: string
+  /** Spoken name when it should say more than the visible label. */
+  ariaLabel?: string
   disabled?: boolean
   /** Id of a hint or error about this switch (for example, why the OS refused it). */
   describedBy?: string
@@ -25,7 +28,7 @@ export function Toggle({
       type="button"
       role="switch"
       aria-checked={on}
-      aria-label={label}
+      aria-label={ariaLabel ?? label}
       aria-describedby={describedBy}
       disabled={disabled}
       onClick={(e) => {
@@ -59,10 +62,11 @@ export function ToggleRow({
   disabled = false,
   icon: Icon,
   describedBy,
-  managedChip = disabled
+  managedChip = disabled,
+  ariaLabel
 }: {
   label: string
-  desc: string
+  desc?: string
   on: boolean
   onChange: (v: boolean) => void
   children?: ReactNode
@@ -71,6 +75,8 @@ export function ToggleRow({
   describedBy?: string
   /** Show "Managed by your organization". Defaults to `disabled`; pass false for a row that is dimmed for another reason. */
   managedChip?: boolean
+  /** Spoken name of the switch when the visible label is shared by several rows. */
+  ariaLabel?: string
 }): JSX.Element {
   const id = useId()
   const toggleId = `${id}-toggle`
@@ -98,7 +104,7 @@ export function ToggleRow({
         </div>
         {children}
       </div>
-      <Toggle id={toggleId} on={on} onChange={onChange} label={label} disabled={disabled} describedBy={describedBy} />
+      <Toggle id={toggleId} on={on} onChange={onChange} label={label} ariaLabel={ariaLabel} disabled={disabled} describedBy={describedBy} />
     </label>
   )
 }

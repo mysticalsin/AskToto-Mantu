@@ -1,4 +1,5 @@
 import { IPC } from '../shared/ipc'
+import type { WhisperDeviceTierState } from '../shared/whisper-device-tier'
 import {
   SpeechPackActionRequestSchema,
   SpeechPackActionResultSchema,
@@ -65,6 +66,53 @@ export function createSpeechPackBridge(transport: {
         const result = SpeechPackProgressSchema.safeParse(payload)
         if (result.success) callback(result.data)
       })
+    },
+    whisperTierState(): Promise<WhisperDeviceTierState> {
+      return transport.invoke(IPC.whisperTierState) as Promise<WhisperDeviceTierState>
+    },
+    whisperTierInstall(
+      options?: { target?: 'whisper' | 'voxtral' }
+    ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
+      const invokeInstall = options
+        ? transport.invoke(IPC.whisperTierInstall, options)
+        : transport.invoke(IPC.whisperTierInstall)
+      return invokeInstall as Promise<{
+        ok: boolean
+        state?: WhisperDeviceTierState
+        error?: string
+      }>
+    },
+    whisperTierRemove(
+      options?: { target?: 'whisper' | 'voxtral' }
+    ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
+      const invokeRemove = options
+        ? transport.invoke(IPC.whisperTierRemove, options)
+        : transport.invoke(IPC.whisperTierRemove)
+      return invokeRemove as Promise<{
+        ok: boolean
+        state?: WhisperDeviceTierState
+        error?: string
+      }>
+    },
+    whisperSherpaFeed(
+      samples: Float32Array,
+      speaker: string,
+      startedAt?: number,
+      partial?: boolean,
+      language?: string
+    ): Promise<
+      string | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
+    > {
+      return transport.invoke(IPC.whisperSherpaFeed, {
+        samples,
+        speaker,
+        startedAt,
+        ...(partial ? { partial: true } : {}),
+        ...(language ? { language } : {})
+      }) as Promise<
+        | string
+        | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
+      >
     }
   }
 }

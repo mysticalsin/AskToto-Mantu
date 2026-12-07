@@ -20,14 +20,14 @@
  *
  * setMcpRefreshToken/getMcpRefreshToken/clearMcpRefreshToken: a second, independent encrypted slot per
  * connectionId (key-mcp-<id>-refresh.bin) for connections whose credential is an OAuth token pair rather
- * than a pasted API key — today only ClickUp (see main/mcp/clickupOAuth.ts). No legacy fallback needed;
+ * than a pasted API key. No legacy fallback needed;
  * refresh tokens didn't exist before this module did.
  */
 
 import { app, safeStorage } from 'electron'
 import { existsSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { useFileBackend, encryptSecret, prepareFileKeyForWrite } from '../secrets'
+import { usesMasterKeyBackend, encryptSecret, prepareFileKeyForWrite } from '../secrets'
 import { mainLog } from '../logger'
 import type { CredentialId } from '@shared/credential-inventory'
 import { clearCredentialReadRefusal } from '../credential-read-denial'
@@ -85,7 +85,7 @@ function writeSecretFile(p: string, plaintext: string, label: string): void {
   // only copy. No-op on a profile that has no file key. Mirrors store.ts's setApiKey.
   prepareFileKeyForWrite()
   let blob: Buffer
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(plaintext)])
   } else {
     if (!safeStorage.isEncryptionAvailable()) {

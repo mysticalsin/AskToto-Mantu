@@ -13,6 +13,16 @@ import {
   unlockOnboardingAudio
 } from './onboarding-music'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const settings = readFileSync(join(__dirname, '../features/settings/SettingsRoot.tsx'), 'utf8')
@@ -83,7 +93,7 @@ describe('closing onboarding hard-stops the Goldberg Aria', () => {
     expect(finish.indexOf('haltAllOnboardingAudio()')).toBeLessThan(
       finish.indexOf('onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })')
     )
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
     expect(experience).toMatch(/return \(\) => \{\s*haltAllOnboardingAudio\(\)/)
     expect(experience).not.toMatch(/if \(!bedRef\.current && typeof Audio/)
 
@@ -168,7 +178,7 @@ describe('closing onboarding hard-stops the Goldberg Aria', () => {
     expect(v2.indexOf('lockOnboardingAudio()')).toBeGreaterThan(-1)
     expect(v2.indexOf('lockOnboardingAudio()')).toBeLessThan(v2.indexOf('onboardingDone: true'))
 
-    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const app = readAppSurface()
     expect(app).toMatch(/if \(settings\?\.onboardingDone\) lockOnboardingAudio\(\)/)
     expect(app).toMatch(/installOnboardingAudioLockHooks\(\)/)
 

@@ -10,7 +10,7 @@ import {
   SetAnchorRequestSchema
 } from '@shared/conversations'
 import type { ConversationService } from '../features/conversations'
-import type { AuthorizeSender, SenderEventLike } from './sender-auth'
+import { SenderRefusal, type AuthorizeSender, type SenderEventLike } from './sender-auth'
 
 export interface ConversationsIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -39,11 +39,18 @@ export function registerConversationsIpc(deps: ConversationsIpcDependencies): vo
     run: (input: In) => Promise<unknown>
   ): void => {
     ipcMain.handle(channel, async (event: IpcMainInvokeEvent, raw: unknown) => {
-      deps.authorizeSender(event as unknown as SenderEventLike, {
-        surface: `conversations.${surface}`,
-        requireOwner: true,
-        allowedFrames: 'main-window-top'
-      })
+      try {
+        deps.authorizeSender(event as unknown as SenderEventLike, {
+          surface: `conversations.${surface}`,
+          requireOwner: true,
+          allowedFrames: 'main-window-top'
+        })
+      } catch (error) {
+        // A missing owner session throws signed-out. Yield that as the typed refusal so chat load
+        // can settle (and the sign-in wall can show) instead of a rejected invoke that never does.
+        if (error instanceof SenderRefusal && error.reason === 'signed-out') return SIGNED_OUT
+        throw error
+      }
       if (!deps.requireAuth()) return SIGNED_OUT
       const parsed = schema.safeParse(raw)
       if (!parsed.success) return INVALID

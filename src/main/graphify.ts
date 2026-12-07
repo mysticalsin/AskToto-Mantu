@@ -1,13 +1,16 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFileSync, readdirSync, existsSync, statSync, rmSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync, renameSync } from 'node:fs'
 import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
+import { system32Path } from './windows-system-root'
 import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
+import { cappedNotice } from './llm/capped-notice'
 import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
-import { windowsUnderRoot } from './windows-system-root'
+import { brainDir } from './brain/brain-root'
+import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
 
 const exec = promisify(execFile)
@@ -25,9 +28,9 @@ const exec = promisify(execFile)
 // macOS/Linux GUI apps launch with a minimal PATH (no ~/.local/bin). Augment it so `graphify`, the
 // resolved python, and `claude` (for the claude-cli backend) are findable in packaged builds too.
 const IS_WIN = process.platform === 'win32'
-/** `where` on Windows (validated Windows directory + System32, so a planted SystemRoot or a cwd
- *  `where.exe` cannot be hijacked — consistent with cli.ts), `which` on macOS/Linux. */
-const locateCmd = (): string => (IS_WIN ? windowsUnderRoot(['System32', 'where.exe']) : 'which')
+/** `where` on Windows (validated System32 path so a planted where.exe in the cwd cannot be hijacked),
+ *  `which` on macOS/Linux. */
+const locateCmd = (): string => (IS_WIN ? system32Path('where.exe') : 'which')
 
 /** The python.org per-user Windows installer never places python.exe directly in
  *  %LOCALAPPDATA%\Programs\Python — only in a version-numbered subfolder underneath it (e.g.
@@ -203,10 +206,16 @@ export async function pickBackend(): Promise<{ backend: string; apiKey?: string 
   if (pref === 'openai') {
     return hasApiKey('openai') && ok('openai') ? { backend: 'openai', apiKey: getApiKey('openai') } : null
   }
-  // auto: local Claude Code → stored Claude key → stored OpenAI key
-  if (ok('claude-cli') && (await hasClaudeCli())) return { backend: 'claude-cli' }
-  if (hasApiKey('anthropic') && ok('anthropic')) return { backend: 'claude', apiKey: getApiKey('anthropic') }
-  if (hasApiKey('openai') && ok('openai')) return { backend: 'openai', apiKey: getApiKey('openai') }
+  // auto: local Claude Code -> stored Claude key -> stored OpenAI key (skipping usage-capped providers)
+  if (ok('claude-cli') && !cappedNotice('claude-cli', 'Claude Code · CLI') && (await hasClaudeCli())) {
+    return { backend: 'claude-cli' }
+  }
+  if (hasApiKey('anthropic') && ok('anthropic') && !cappedNotice('anthropic', 'Anthropic')) {
+    return { backend: 'claude', apiKey: getApiKey('anthropic') }
+  }
+  if (hasApiKey('openai') && ok('openai') && !cappedNotice('openai', 'OpenAI')) {
+    return { backend: 'openai', apiKey: getApiKey('openai') }
+  }
   return null
 }
 
@@ -218,6 +227,8 @@ let buildFenceCount = 0
 let buildFenceWait: Promise<void> | null = null
 let releaseBuildFenceWait: (() => void) | null = null
 let lastError: string | null = null
+// Bumped by every purge, read by the build in flight so it can discard what it wrote.
+let graphPurgeGeneration = 0
 
 export async function graphifyStatus(): Promise<GraphStatus> {
   const s = getSettings()
@@ -348,6 +359,7 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   // This must precede the asynchronous confidentiality check too: a transcript discard joins a build
   // already admitted by the debounce timer before it removes that build's source file.
   building = true
+  const generationAtStart = graphPurgeGeneration
   lastError = null
   try {
     // Confidentiality fail-closed: never feed a confidential meeting into the graph (QA #10).
@@ -358,9 +370,17 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
       const python = await detectPython()
       const picked = python ? await pickBackend() : null
       if (!python) {
-        lastError = 'graphify is not installed. Run: pip install graphifyy (or: uv tool install graphifyy).'
+        if (incremental && (await materializeNativeGraphFromBrain(getSettings()))) {
+          lastError = null
+        } else {
+          lastError = 'graphify is not installed. Run: pip install graphifyy (or: uv tool install graphifyy).'
+        }
       } else if (!picked) {
-        lastError = 'No extraction backend. Install Claude Code, or add a Claude/OpenAI key in Settings → AI.'
+        if (incremental && (await materializeNativeGraphFromBrain(getSettings()))) {
+          lastError = null
+        } else {
+          lastError = 'No extraction backend. Install Claude Code, or add a Claude/OpenAI key in Settings → AI.'
+        }
       } else {
         const notes = graphifySourceDir(getSettings())
         // Graph extraction is explicitly exempt from the CLI/Anthropic interactive guardrail (see
@@ -390,12 +410,24 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
         )
         const line = stdout.trim().split('\n').filter(Boolean).pop() || '{}'
         const res = JSON.parse(line) as { ok: boolean; error?: string }
-        if (!res.ok) lastError = res.error || 'Graph build failed.'
+        if (!res.ok) {
+          if (incremental && (await materializeNativeGraphFromBrain(getSettings()))) {
+            lastError = null
+          } else {
+            lastError = res.error || 'Graph build failed.'
+          }
+        }
       }
     }
   } catch (e) {
     lastError = e instanceof Error ? e.message : String(e)
   } finally {
+    // A purge that landed while the runner worked (a meeting delete, the retention sweep, Delete everything
+    // or an erasure) wins: the build read notes that are gone, so what it wrote is removed and not reported.
+    if (graphPurgeGeneration !== generationAtStart) {
+      purgeGraphArtifacts()
+      lastError = null
+    }
     building = false
   }
   return graphifyStatus()
@@ -404,7 +436,7 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
 // --- Debounced auto-rebuild (after each saved note) ----------------------------------------------
 
 let rebuildTimer: NodeJS.Timeout | null = null
-const REBUILD_DEBOUNCE_MS = 20_000
+const REBUILD_DEBOUNCE_MS = 2_500
 interface ScheduledRebuild {
   assertAdmission?: () => void
   settle: () => void
@@ -493,11 +525,571 @@ interface GNode {
   label: string
   file_type?: string
   source_file?: string
+  node_type?: string
+  community?: string
 }
 interface GLink {
   source: string
   target: string
   relation?: string
+  confidence?: string
+  source_file?: string
+}
+interface NativeGraphPayload {
+  source?: string
+  nodes: GNode[]
+  links: GLink[]
+  [key: string]: unknown
+}
+
+function writeAtomicUtf8(targetPath: string, content: string): void {
+  const dir = outDir()
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+  const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, content, 'utf8')
+  renameSync(tmp, targetPath)
+}
+
+function linkEndpointId(endpoint: unknown): string {
+  if (typeof endpoint === 'string') return endpoint
+  if (endpoint && typeof endpoint === 'object' && 'id' in endpoint) {
+    return String((endpoint as { id: unknown }).id ?? '')
+  }
+  return ''
+}
+
+function isDocumentNode(n?: GNode): boolean {
+  return !!n && (n.file_type === 'document' || n.file_type === 'paper')
+}
+
+/**
+ * Pure deterministic graph prune for one deleted meeting:
+ * removes the meeting document node (`meeting:<slug>`), every node/link whose `source_file`
+ * basename matches `safeName`, and every concept/entity node that is no longer reachable from
+ * any surviving document node (or isolated with degree 0 in a document-free graph).
+ */
+export function pruneGraphData<T extends { nodes: GNode[]; links: GLink[] }>(
+  graph: T,
+  safeName: string
+): { graph: T; removedNodes: number; removedLinks: number } {
+  const base = basename(safeName)
+  const meetingId = `meeting:${slugify(base)}`
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes : []
+  const links = Array.isArray(graph.links) ? graph.links : []
+  const hadDocs = nodes.some((n) => isDocumentNode(n))
+
+  const removedIds = new Set<string>()
+  for (const n of nodes) {
+    if (n.id === meetingId || (n.source_file && basename(n.source_file) === base)) {
+      removedIds.add(n.id)
+    }
+  }
+
+  const origById = new Map(nodes.map((n) => [n.id, n]))
+  const hadDirectDocLink = new Set<string>()
+  if (hadDocs) {
+    for (const l of links) {
+      const u = linkEndpointId(l.source)
+      const v = linkEndpointId(l.target)
+      const nu = origById.get(u)
+      const nv = origById.get(v)
+      if (!nu || !nv) continue
+      if (isDocumentNode(nu) && !isDocumentNode(nv)) hadDirectDocLink.add(v)
+      if (isDocumentNode(nv) && !isDocumentNode(nu)) hadDirectDocLink.add(u)
+    }
+  }
+
+  const filterLinks = (drop: Set<string>): GLink[] =>
+    links.filter((l) => {
+      if (l.source_file && basename(l.source_file) === base) return false
+      const u = linkEndpointId(l.source)
+      const v = linkEndpointId(l.target)
+      return !!u && !!v && !drop.has(u) && !drop.has(v)
+    })
+
+  let remainingLinks = filterLinks(removedIds)
+
+  // Drop any non-document node (person, deal, account, topic) that was directly linked to a
+  // deleted meeting document and now has zero remaining direct links to any surviving document.
+  // Indirect nodes (e.g. sector linked only via account) remain eligible for BFS reachability below.
+  if (hadDocs && removedIds.size > 0) {
+    const stillHasDirectDocLink = new Set<string>()
+    for (const l of remainingLinks) {
+      const u = linkEndpointId(l.source)
+      const v = linkEndpointId(l.target)
+      const nu = origById.get(u)
+      const nv = origById.get(v)
+      if (!nu || !nv) continue
+      if (isDocumentNode(nu) && !isDocumentNode(nv)) stillHasDirectDocLink.add(v)
+      if (isDocumentNode(nv) && !isDocumentNode(nu)) stillHasDirectDocLink.add(u)
+    }
+    let added = false
+    for (const id of hadDirectDocLink) {
+      if (!removedIds.has(id) && !stillHasDirectDocLink.has(id)) {
+        removedIds.add(id)
+        added = true
+      }
+    }
+    if (added) remainingLinks = filterLinks(removedIds)
+  }
+
+  const remainingNodes = nodes.filter((n) => !removedIds.has(n.id))
+  const byId = new Map(remainingNodes.map((n) => [n.id, n]))
+
+  // Build undirected adjacency over surviving nodes
+  const adj = new Map<string, Set<string>>()
+  for (const l of remainingLinks) {
+    const u = linkEndpointId(l.source)
+    const v = linkEndpointId(l.target)
+    if (!byId.has(u) || !byId.has(v)) continue
+    let su = adj.get(u)
+    if (!su) {
+      su = new Set()
+      adj.set(u, su)
+    }
+    su.add(v)
+    let sv = adj.get(v)
+    if (!sv) {
+      sv = new Set()
+      adj.set(v, sv)
+    }
+    sv.add(u)
+  }
+
+  let keptIds: Set<string>
+  if (hadDocs) {
+    keptIds = new Set<string>()
+    const queue: string[] = []
+    for (const n of remainingNodes) {
+      if (isDocumentNode(n)) {
+        keptIds.add(n.id)
+        queue.push(n.id)
+      }
+    }
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      const neighbors = adj.get(cur)
+      if (!neighbors) continue
+      for (const next of neighbors) {
+        if (!keptIds.has(next)) {
+          keptIds.add(next)
+          queue.push(next)
+        }
+      }
+    }
+  } else {
+    keptIds = new Set<string>()
+    for (const n of remainingNodes) {
+      if ((adj.get(n.id)?.size ?? 0) > 0) keptIds.add(n.id)
+    }
+  }
+
+  const nextNodes = remainingNodes.filter((n) => keptIds.has(n.id))
+  const nextLinks = remainingLinks.filter((l) => keptIds.has(linkEndpointId(l.source)) && keptIds.has(linkEndpointId(l.target)))
+  return {
+    graph: { ...graph, nodes: nextNodes, links: nextLinks },
+    removedNodes: nodes.length - nextNodes.length,
+    removedLinks: links.length - nextLinks.length
+  }
+}
+
+/** Self-contained offline interactive HTML5 canvas viewer for the knowledge graph. */
+export function renderNativeGraphHtml(graph: { nodes: GNode[]; links: GLink[] }): string {
+  const safeJson = JSON.stringify({ nodes: graph.nodes, links: graph.links }).replace(/</g, '\\u003c')
+  const csp =
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<title>Mantu Intelligence Knowledge Graph</title>
+<style>
+  :root {
+    --bg: hsl(222 28% 8%);
+    --panel: hsl(222 24% 12%);
+    --border: hsl(220 18% 22%);
+    --text: hsl(210 25% 94%);
+    --muted: hsl(215 16% 64%);
+    --meeting: hsl(212 92% 62%);
+    --person: hsl(156 68% 52%);
+    --account: hsl(34 94% 60%);
+    --deal: hsl(278 82% 68%);
+    --sector: hsl(190 78% 56%);
+    --topic: hsl(342 78% 64%);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow: hidden; }
+  .layout { display: grid; grid-template-columns: 280px 1fr; height: 100vh; }
+  .sidebar { background: var(--panel); border-right: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+  h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: 0.01em; }
+  .stats { font-size: 12px; color: var(--muted); }
+  input { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 13px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .inspector { border-top: 1px solid var(--border); padding-top: 12px; font-size: 12px; }
+  .inspector h2 { font-size: 13px; margin: 0 0 6px; }
+  .inspector ul { margin: 6px 0 0; padding-left: 16px; color: var(--muted); }
+  .inspector li { margin-bottom: 4px; }
+  canvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <h1>Knowledge Graph</h1>
+    <div class="stats" id="stats"></div>
+    <input id="search" type="search" placeholder="Filter nodes..." autocomplete="off">
+    <div class="legend">
+      <span><i class="dot" style="background:var(--meeting)"></i>Meeting</span>
+      <span><i class="dot" style="background:var(--person)"></i>Person</span>
+      <span><i class="dot" style="background:var(--account)"></i>Account</span>
+      <span><i class="dot" style="background:var(--deal)"></i>Deal</span>
+      <span><i class="dot" style="background:var(--sector)"></i>Sector</span>
+      <span><i class="dot" style="background:var(--topic)"></i>Topic</span>
+    </div>
+    <div class="inspector" id="inspector"><div class="stats">Click a node to inspect connections.</div></div>
+  </aside>
+  <canvas id="canvas"></canvas>
+</div>
+<script>
+const DATA = ${safeJson};
+const COLORS = {
+  meeting: 'hsl(212 92% 62%)',
+  person: 'hsl(156 68% 52%)',
+  account: 'hsl(34 94% 60%)',
+  deal: 'hsl(278 82% 68%)',
+  sector: 'hsl(190 78% 56%)',
+  topic: 'hsl(342 78% 64%)',
+  concept: 'hsl(190 78% 56%)'
+};
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const statsEl = document.getElementById('stats');
+const searchEl = document.getElementById('search');
+const inspectorEl = document.getElementById('inspector');
+
+const nodes = DATA.nodes.map((n, i) => {
+  const angle = (i / Math.max(1, DATA.nodes.length)) * Math.PI * 2;
+  const radius = 140 + (i % 5) * 42;
+  const kind = n.node_type || (n.file_type === 'document' ? 'meeting' : (n.id.includes(':') ? n.id.split(':')[0] : 'concept'));
+  return { ...n, kind, x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, vx: 0, vy: 0 };
+});
+const byId = new Map(nodes.map((n) => [n.id, n]));
+const links = DATA.links.map((l) => ({
+  source: byId.get(typeof l.source === 'string' ? l.source : l.source?.id),
+  target: byId.get(typeof l.target === 'string' ? l.target : l.target?.id),
+  relation: l.relation || 'related'
+})).filter((l) => l.source && l.target);
+
+statsEl.textContent = nodes.length + ' nodes · ' + links.length + ' links';
+
+let panX = 0, panY = 0, scale = 1, selected = null, filter = '', dragging = false, dragX = 0, dragY = 0;
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+for (let step = 0; step < 120; step++) {
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i], b = nodes[j];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d2 = Math.max(25, dx * dx + dy * dy);
+      const f = 1800 / d2;
+      const dist = Math.sqrt(d2);
+      a.vx -= (dx / dist) * f; a.vy -= (dy / dist) * f;
+      b.vx += (dx / dist) * f; b.vy += (dy / dist) * f;
+    }
+  }
+  for (const l of links) {
+    const dx = l.target.x - l.source.x, dy = l.target.y - l.source.y;
+    const dist = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+    const f = (dist - 110) * 0.03;
+    l.source.vx += (dx / dist) * f; l.source.vy += (dy / dist) * f;
+    l.target.vx -= (dx / dist) * f; l.target.vy -= (dy / dist) * f;
+  }
+  for (const n of nodes) {
+    n.vx = (n.vx - n.x * 0.008) * 0.82;
+    n.vy = (n.vy - n.y * 0.008) * 0.82;
+    n.x += n.vx; n.y += n.vy;
+  }
+}
+
+function toScreen(n) {
+  return { x: canvas.clientWidth / 2 + panX + n.x * scale, y: canvas.clientHeight / 2 + panY + n.y * scale };
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+  const query = filter.trim().toLowerCase();
+  const activeIds = selected ? new Set([selected.id]) : null;
+  if (selected) {
+    for (const l of links) {
+      if (l.source.id === selected.id) activeIds.add(l.target.id);
+      if (l.target.id === selected.id) activeIds.add(l.source.id);
+    }
+  }
+  ctx.lineWidth = 1;
+  for (const l of links) {
+    const a = toScreen(l.source), b = toScreen(l.target);
+    const dim = activeIds && (!activeIds.has(l.source.id) || !activeIds.has(l.target.id));
+    ctx.strokeStyle = dim ? 'hsla(215 18% 45% / 0.12)' : 'hsla(215 24% 68% / 0.38)';
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  ctx.font = '11px -apple-system, BlinkMacSystemFont, sans-serif';
+  for (const n of nodes) {
+    const p = toScreen(n);
+    const matches = !query || n.label.toLowerCase().includes(query) || n.kind.toLowerCase().includes(query);
+    const dim = !matches || (activeIds && !activeIds.has(n.id));
+    const r = n.kind === 'meeting' ? 8 : 6;
+    ctx.globalAlpha = dim ? 0.2 : 1;
+    ctx.fillStyle = COLORS[n.kind] || COLORS.concept;
+    ctx.beginPath(); ctx.arc(p.x, p.y, selected && selected.id === n.id ? r + 2 : r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'hsl(210 25% 92%)';
+    ctx.fillText(n.label.slice(0, 36), p.x + r + 5, p.y + 4);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function showInspector(node) {
+  if (!node) {
+    inspectorEl.innerHTML = '<div class="stats">Click a node to inspect connections.</div>';
+    return;
+  }
+  const connected = links
+    .filter((l) => l.source.id === node.id || l.target.id === node.id)
+    .map((l) => ({ other: l.source.id === node.id ? l.target : l.source, rel: l.relation }));
+  const h2 = document.createElement('h2');
+  h2.textContent = node.label;
+  const meta = document.createElement('div');
+  meta.className = 'stats';
+  meta.textContent = node.kind + (node.source_file ? ' · ' + node.source_file : '');
+  const ul = document.createElement('ul');
+  for (const item of connected) {
+    const li = document.createElement('li');
+    li.textContent = item.rel + ' -> ' + item.other.label;
+    ul.appendChild(li);
+  }
+  inspectorEl.replaceChildren(h2, meta, ul);
+}
+
+searchEl.addEventListener('input', () => { filter = searchEl.value; draw(); });
+canvas.addEventListener('mousedown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left, y = e.clientY - rect.top;
+  const hit = nodes.find((n) => {
+    const p = toScreen(n);
+    return Math.hypot(p.x - x, p.y - y) <= 12;
+  });
+  if (hit) { selected = hit; showInspector(hit); draw(); return; }
+  selected = null; showInspector(null); draw();
+  dragging = true; dragX = e.clientX; dragY = e.clientY;
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  panX += e.clientX - dragX; panY += e.clientY - dragY;
+  dragX = e.clientX; dragY = e.clientY;
+  draw();
+});
+window.addEventListener('mouseup', () => { dragging = false; });
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  scale = Math.max(0.3, Math.min(3, scale * (e.deltaY < 0 ? 1.1 : 0.9)));
+  draw();
+}, { passive: false });
+draw();
+</script>
+</body>
+</html>
+`
+}
+
+async function buildNativeGraphFromBrain(s: Settings): Promise<NativeGraphPayload> {
+  const brainGraph = readGraph(s)
+  const idx = readIndex(s)
+  const confidential = await readConfidentialMeetings(s)
+
+  // Map `meeting:<slug>` -> source file basename from index and stored extractions
+  const meetingFileByNodeId = new Map<string, string>()
+  for (const key of Object.keys(idx.ingested)) {
+    meetingFileByNodeId.set(`meeting:${slugify(key)}`, basename(key))
+  }
+  const topicsByMeetingId = new Map<string, string[]>()
+  for (const slug of listMeetingExtractions(s)) {
+    const x = readMeetingExtraction(s, slug)
+    if (!x) continue
+    const file = x.source_file ? basename(x.source_file) : ''
+    const nodeId = file ? `meeting:${slugify(file)}` : `meeting:${slug}`
+    if (file) meetingFileByNodeId.set(nodeId, file)
+    if (Array.isArray(x.topics) && x.topics.length > 0) {
+      topicsByMeetingId.set(nodeId, x.topics)
+    }
+  }
+
+  const excludedMeetings = new Set<string>()
+  const nodes: GNode[] = []
+  const nodeIds = new Set<string>()
+  const pushNode = (node: GNode): void => {
+    if (nodeIds.has(node.id)) return
+    nodeIds.add(node.id)
+    nodes.push(node)
+  }
+
+  for (const n of brainGraph.nodes) {
+    if (n.type === 'meeting') {
+      const file = meetingFileByNodeId.get(n.id) ?? n.label
+      if (confidential.has(basename(file))) {
+        excludedMeetings.add(n.id)
+        continue
+      }
+      pushNode({
+        id: n.id,
+        label: n.label,
+        file_type: 'document',
+        source_file: file,
+        node_type: 'meeting',
+        community: 'meeting'
+      })
+    } else {
+      pushNode({
+        id: n.id,
+        label: n.label,
+        file_type: 'concept',
+        node_type: n.type,
+        community: n.type
+      })
+    }
+  }
+
+  const links: GLink[] = []
+  const linkKeys = new Set<string>()
+  const pushLink = (link: GLink): void => {
+    const key = `${link.source}|${link.target}|${link.relation ?? ''}`
+    if (linkKeys.has(key)) return
+    linkKeys.add(key)
+    links.push(link)
+  }
+
+  for (const e of brainGraph.edges) {
+    if (excludedMeetings.has(e.from) || excludedMeetings.has(e.to)) continue
+    if (!nodeIds.has(e.from) || !nodeIds.has(e.to)) continue
+    pushLink({ source: e.from, target: e.to, relation: e.rel, confidence: e.confidence })
+  }
+
+  for (const [meetingId, topics] of topicsByMeetingId) {
+    if (excludedMeetings.has(meetingId) || !nodeIds.has(meetingId)) continue
+    for (const rawTopic of topics) {
+      const label = rawTopic.trim()
+      if (!label) continue
+      const topicId = `topic:${slugify(label)}`
+      pushNode({ id: topicId, label, file_type: 'concept', node_type: 'topic', community: 'topic' })
+      pushLink({ source: meetingId, target: topicId, relation: 'discusses', confidence: 'EXTRACTED' })
+    }
+  }
+
+  // Keep only nodes reachable from surviving non-confidential meeting documents
+  if (nodes.length === 0) return { source: 'metis-brain', nodes: [], links: [] }
+  const pruned = pruneGraphData({ source: 'metis-brain', nodes, links }, '__none__')
+  return pruned.graph
+}
+
+/**
+ * Materialize `userData/graph/graph.json` and interactive `userData/graph/graph.html` directly from
+ * `.brain/graph.json` (plus meeting extraction topics) with zero Python or external LLM dependency.
+ * Respects encryption/confidentiality guards and concurrent purge generations.
+ */
+export async function materializeNativeGraphFromBrain(s: Settings = getSettings()): Promise<boolean> {
+  if (graphifyRefusalReason(s)) return false
+  const gen = graphPurgeGeneration
+  if (await confidentialGraphRefusal(s)) return false
+  if (graphPurgeGeneration !== gen) return false
+  const payload = await buildNativeGraphFromBrain(s)
+  if (graphPurgeGeneration !== gen) return false
+  if (payload.nodes.length === 0) return false
+  writeAtomicUtf8(graphJsonPath(), JSON.stringify(payload, null, 2))
+  writeAtomicUtf8(graphHtmlPath(), renderNativeGraphHtml(payload))
+  if (graphPurgeGeneration !== gen) {
+    purgeGraphArtifacts()
+    return false
+  }
+  return true
+}
+
+/**
+ * Keep `userData/graph/graph.json` + `graph.html` synchronized with `.brain/graph.json` after
+ * every meeting ingest or edit. Preserves a richer external `graphify` build if one already
+ * includes all current meetings; otherwise writes the native brain graph immediately.
+ */
+export async function syncGraphFromBrain(s: Settings = getSettings()): Promise<boolean> {
+  if (graphifyRefusalReason(s)) return false
+  if (await confidentialGraphRefusal(s)) return false
+  const gp = graphJsonPath()
+  if (existsSync(gp)) {
+    try {
+      const existing = JSON.parse(readFileSync(gp, 'utf8')) as NativeGraphPayload
+      if (existing.source !== 'metis-brain' && Array.isArray(existing.nodes) && existing.nodes.length > 0) {
+        const brainGraph = readGraph(s)
+        const existingDocs = new Set(
+          existing.nodes
+            .filter((n) => isDocumentNode(n))
+            .map((n) => (n.source_file ? basename(n.source_file) : n.id))
+        )
+        const idx = readIndex(s)
+        const allRepresented = brainGraph.nodes
+          .filter((n) => n.type === 'meeting')
+          .every((n) => {
+            const match = Object.keys(idx.ingested).find((k) => `meeting:${slugify(k)}` === n.id)
+            return existingDocs.has(match ? basename(match) : n.id)
+          })
+        if (allRepresented) return false
+      }
+    } catch {
+      /* corrupt existing graph.json: overwrite cleanly from brain */
+    }
+  }
+  return materializeNativeGraphFromBrain(s)
+}
+
+/**
+ * Deterministically remove one deleted (or newly confidential) meeting from `userData/graph/graph.json`
+ * and regenerate `graph.html`, keeping every surviving meeting intact. Purges all graph artifacts when
+ * zero nodes remain, and removes `graphify-out/` so its manifest cannot leak the deleted meeting title.
+ */
+export async function pruneDeletedMeetingFromGraph(safeName: string, s: Settings = getSettings()): Promise<void> {
+  const base = basename(safeName)
+  if (!base) return
+  graphPurgeGeneration += 1
+  try {
+    if (existsSync(runnerOutDir())) rmSync(runnerOutDir(), { recursive: true, force: true })
+  } catch (e) {
+    console.warn('[graphify] pruneDeletedMeetingFromGraph: could not remove runner dir', e)
+  }
+  const gp = graphJsonPath()
+  if (!existsSync(gp)) return
+  try {
+    const parsed = JSON.parse(readFileSync(gp, 'utf8')) as NativeGraphPayload
+    const sourceGraph =
+      parsed.source === 'metis-brain' && existsSync(brainDir(s)) ? await buildNativeGraphFromBrain(s) : parsed
+    const { graph: next } = pruneGraphData(sourceGraph, base)
+    if (next.nodes.length === 0) {
+      purgeGraphArtifacts()
+      return
+    }
+    writeAtomicUtf8(gp, JSON.stringify(next, null, 2))
+    writeAtomicUtf8(graphHtmlPath(), renderNativeGraphHtml(next))
+  } catch (e) {
+    console.warn('[graphify] pruneDeletedMeetingFromGraph: could not prune graph, purging instead', e)
+    purgeGraphArtifacts()
+  }
 }
 
 /**
@@ -593,9 +1185,10 @@ export function graphHtml(): string | null {
  * graph.html renders them, manifest.json names them — leaking exactly the meeting content the
  * encryption is meant to protect. Best-effort: never throws (a failed unlink must not crash the
  * settings write that triggered it). Returns whether anything was actually removed, so a caller only
- * audit-logs `graph.purged` for a purge that really happened.
+ * audit-logs `graph.purged` for a purge that really happened. It also marks any build in flight as stale.
  */
 export function purgeGraphArtifacts(): boolean {
+  graphPurgeGeneration += 1
   let removed = false
   for (const p of [graphJsonPath(), graphHtmlPath(), runnerOutDir()]) {
     try {

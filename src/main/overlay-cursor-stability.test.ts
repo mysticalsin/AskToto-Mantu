@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { transformWithEsbuild } from 'vite'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { transitionOverlayChrome } from './features/overlay-state/overlay-state'
+import { chromeFlagsForLift } from './overlay-cursor-stability.lift.test'
 import * as cursorWatch from './island/cursor-watch'
 import {
   CURSOR_LEAVE_GRACE_PX,
@@ -15,26 +18,43 @@ import {
   overlayRestSize,
   recenterXForWidth,
   rightEdgeSidecarBounds,
+  hideParkWindowOpacity,
   shouldIgnoreResizeWhilePeekResting,
   topClamp,
   type DisplayMetrics,
   type Rect
 } from './island/geometry'
 import {
+  circleRestActive,
+  circleRestAt,
+  createUserAnchor,
+  isOrbFullyVisible,
+  resizeTopY,
+  resolveDragBounds
+} from './island/orb-placement'
+import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   isIncompleteAskReveal,
   overlayRevealedContentHeight,
   overlayUsesHover,
-  rememberBarContentHeight
+  rememberBarContentHeight,
+  BAR_IDLE_HEIGHT_PX
 } from '@shared/overlay-chrome'
+import { OVERLAY_REST_BACKGROUND } from '@shared/settings-bounds'
+import { createOrbDrag } from './island/orb-drag'
+import {
+  CIRCLE_REST_SHADOW_PAD_PX,
+  minimizedCircleRestBounds,
+  overlayOrbRestIsCircle,
+  overlayRestReportedHeight,
+  parseOverlayOrbStyle
+} from '@shared/overlay-orb'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { createRightEdgeSession } from './island/right-edge-session'
 import { RIGHT_EDGE_PINS, type RightEdgePin } from '@shared/right-edge-state'
 import { readerRect } from '@shared/right-edge-geometry'
 import { RE_BLUR_TOGGLE_GRACE_MS } from '@shared/right-edge-timing'
-
 const source = readFileSync(join(__dirname, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
-
 const DISPLAY: DisplayMetrics = {
   bounds: { x: 0, y: 0, width: 1800, height: 1169 },
   workArea: { x: 0, y: 39, width: 1800, height: 1130 },
@@ -49,10 +69,15 @@ const DISPLAY: DisplayMetrics = {
  * The default fixture is the established top-edge Hide; `rightEdge` runs the same handler for a
  * right-edge Hide parked as its reveal band (or revealed as its drawer). */
 function nativeHover(
-  options: { rightEdge?: { resting: boolean; latched?: boolean; unhoveredRevealAt?: number | null } } = {}
+  options: {
+    rightEdge?: { resting: boolean; latched?: boolean; unhoveredRevealAt?: number | null }
+    /** A top-center Bar the user dragged to `y` (the bar, or its Circle rest when `minimized`). */
+    bar?: { y: number; minimized: boolean; anchorY?: number; anchorDisplayId?: number }
+  } = {}
 ) {
   const display = DISPLAY
   const rightEdge = options.rightEdge
+  const bar = options.bar
   const placement = rightEdge ? 'right-edge' : 'top-center'
   const band = hoverWatchRestRect('hide', display, 'right-edge')
   const parked = rightEdge ? band : { x: 896, y: 0, width: 8, height: 2 }
@@ -60,6 +85,12 @@ function nativeHover(
     ? rightEdgeSidecarBounds(display, { open: true })
     : { x: 460, y: 39, width: 880, height: 120 }
   let bounds: Rect = rightEdge && !rightEdge.resting ? revealed : parked
+  if (bar)
+    bounds = bar.minimized ? { x: 874, y: bar.y, width: 51, height: 51 } : { x: 460, y: bar.y, width: 880, height: 120 }
+  let displayId = 1
+  let orbStyle = 'jakub'
+  let orbWork: Rect = DISPLAY.workArea
+  const orbDragCalls: string[] = []
   let cursor = { x: 900, y: 600 }
   let now = 0
   let parkPending = false
@@ -75,6 +106,8 @@ function nativeHover(
   const win = {
     isDestroyed: () => false,
     isVisible: () => true,
+    // Windows app mode (2026-11-18): the cursor watch stands down while the window is minimized.
+    isMinimized: () => false,
     getBounds: () => bounds,
     setBounds: (next: Rect) => {
       bounds = { ...next }
@@ -90,15 +123,19 @@ function nativeHover(
     }
   }
   const deps = {
-    ...cursorWatch,
+    ...cursorWatch, transitionOverlayChrome,
     win,
-    screen: { getDisplayMatching: () => display, getCursorScreenPoint: () => cursor },
+    screen: {
+      getDisplayMatching: () => ({ ...display, id: displayId }),
+      getAllDisplays: () => [{ ...display, id: displayId }],
+      getCursorScreenPoint: () => cursor
+    },
     performance: { now: () => now },
     overlayCursorWatchWanted: () => true,
     stopOverlayCursorWatch: () => {},
     healHideGhostSlab: () => false,
     getDisplayMetrics: () => display,
-    liveOverlayLayout: () => 'hide',
+    liveOverlayLayout: () => (bar ? 'bar' : 'hide'),
     resolvedOverlayPlacementForDisplay: () => placement,
     // The lifted native handler delegates the rest rectangle to index.ts so it can honor the selected
     // physical placement.
@@ -145,6 +182,26 @@ function nativeHover(
     rememberBarContentHeight,
     hoverRestTop,
     topClamp,
+    resizeTopY,
+    circleRestActive,
+    circleRestAt,
+    createUserAnchor,
+    resolveDragBounds,
+    DRAG_VISIBLE_MARGIN: 40,
+    createOrbDrag,
+    orbWorkArea: () => orbWork,
+    orbDragCalls,
+    BAR_IDLE_HEIGHT_PX,
+    OVERLAY_REST_BACKGROUND,
+    hideParkWindowOpacity,
+    isOrbFullyVisible,
+    CIRCLE_REST_SHADOW_PAD_PX,
+    minimizedCircleRestBounds,
+    overlayOrbRestIsCircle,
+    overlayRestReportedHeight,
+    parseOverlayOrbStyle,
+    getSettings: () => ({ overlayOrbStyle: orbStyle }),
+    getAllDisplaysForTest: () => [] as unknown[],
     recenterXForWidth,
     ISLAND_TOP_MARGIN: 8,
     RESIZE_EDGE_MARGIN: 8,
@@ -196,10 +253,20 @@ function nativeHover(
     '/**\n * Keep the overlay reachable',
     'function moveBy(dx, dy) {'
   )
+  const resizeTopForHandler = lift(
+    'function resizeTopFor(display: Electron.Display, layout: OverlayLayout, resting: boolean, height: number): number {',
+    'function resizeTo(height: number): void {',
+    'function resizeTopFor(display, layout, resting, height) {'
+  )
   const resizeHandler = lift(
     'function resizeTo(height: number): void {',
     '/** Collapse to / expand',
     'function resizeTo(height) {'
+  )
+  const windowModeHandler = lift(
+    'function setWindowMode(): void {',
+    'const reveals = createRevealTrace',
+    'function setWindowMode() {'
   )
   const pageRevealHandler = lift('function revealTopCenterHoverInPage(): void {', 'const revealController')
   // M2-0202 S3: the right-edge open rect (the Reader or the drawer), the show/hide toggle and the blur park.
@@ -214,24 +281,25 @@ function nativeHover(
     'function toggleOverlayVisibility(reason) {'
   )
   const blurHandler = lift('function parkRightEdgeReaderOnBlur(): void {', 'function currentRightEdgeSurface')
+  const chromeBoot = chromeFlagsForLift(
+    bar?.minimized ?? false, bar ? false : rightEdge ? rightEdge.resting : true, rightEdge?.latched === true
+  )
   const build = new Function(
     ...Object.keys(deps),
     `
-    let islandResting = ${rightEdge ? rightEdge.resting : true};
-    let settingsSurfaceOpen = false;
-    let isMinimized = false;
+    ${chromeBoot}
     let overlayCursorWatchHovering = false;
     let overlayCursorWatchHeldCursor = null;
     let overlayCursorWatchEnteredAt = null;
-    let overlayParkLatched = ${rightEdge?.latched === true};
     let rightEdgeUnhoveredRevealAt = ${rightEdge?.unhoveredRevealAt ?? null};
-    let currentWidth = 0;
-    let lastBarHeight = 120;
-    let userAnchorY = 0;
+    let currentWidth = ${bar ? bounds.width : 0};
+    let lastBarHeight = 120; const moveSizeLatch = { hold: (b) => b, release: () => {} };
+    const userAnchor = createUserAnchor(() => win, screen);
+    userAnchor.restore({ y: ${bar ? (bar.anchorY ?? bar.y) : 0}, displayId: ${bar?.anchorDisplayId ?? 1} });
+    ${resizeTopForHandler}
     let overlayCursorWatchTimer = 1;
     function restoreBarWidth() {
-      overlayParkLatched = false;
-      islandResting = false;
+      applyOverlayChrome({ type: 'reveal' });
       currentWidth = restoreWindow(${rightEdge ? "rightEdgeBounds('open', screen.getDisplayMatching(win.getBounds()))" : ''});
     }
     ${handler}
@@ -239,6 +307,11 @@ function nativeHover(
     ${layoutChangeHandler}
     ${moveHandler}
     ${resizeHandler}
+    ${windowModeHandler}
+    const orbDrag = createOrbDrag({ window: () => win, pad: 5, onSettled: () => {},
+      enabled: () => isMinimized() && overlayOrbRestIsCircle(liveOverlayLayout(),
+        parseOverlayOrbStyle(getSettings().overlayOrbStyle)), workAreas: () => [orbWorkArea()] });
+    for (const name of ['moved', 'resized', 'end']) { const real = orbDrag[name]; orbDrag[name] = () => { orbDragCalls.push(name); real() } }
     ${pageRevealHandler}
     ${boundsHandler}
     ${toggleHandler}
@@ -246,9 +319,13 @@ function nativeHover(
     // The reveal controller's restoreInteractiveLayout (a hotkey, tray or relaunch reveal) for this placement.
     function summon() { restoreBarWidth(); revealTopCenterHoverInPage(); }
     function reveal(reason) { noteReveal(reason); summon(); }
-    return { tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
+    function setMinimizedForTest(minimized, width) { minimizedFlag = minimized; currentWidth = width; }
+    return { endDrag: () => orbDrag.end(), setWindowMode, setMinimizedForTest, tick: tickOverlayCursorWatch, park: parkOverlayAfterHideSpring, layoutChangePark: parkOverlayForLayoutChange, moveBy, resizeTo, summon, toggle: toggleOverlayVisibility, blur: parkRightEdgeReaderOnBlur };
   `
   ) as (...args: unknown[]) => {
+    endDrag: () => void
+    setWindowMode: () => void
+    setMinimizedForTest: (minimized: boolean, width: number) => void
     tick: () => void
     park: (force?: boolean) => boolean
     layoutChangePark: () => void
@@ -258,7 +335,19 @@ function nativeHover(
     toggle: (reason: 'hotkey' | 'tray') => void
     blur: () => void
   }
-  const { tick, park, layoutChangePark, moveBy, resizeTo, summon, toggle, blur } = build(...Object.values(deps))
+  const {
+    endDrag,
+    setWindowMode,
+    setMinimizedForTest,
+    tick,
+    park,
+    layoutChangePark,
+    moveBy,
+    resizeTo,
+    summon,
+    toggle,
+    blur
+  } = build(...Object.values(deps))
   return {
     tick(at: number, y: number): void {
       now = at
@@ -318,6 +407,25 @@ function nativeHover(
       cursor = point
       summon()
     },
+    /** The Settings surface closes onto the Bar (setWindowMode), from the window as `place`d. */
+    setWindowMode,
+    endDrag,
+    /** Shrinks the work area the orb settles onto (a menu-bar strip or Dock reserve). */
+    setOrbWorkArea(rect: Rect): void {
+      orbWork = rect
+    },
+    orbDragCalls,
+    setOrbStyle(style: string): void {
+      orbStyle = style
+    },
+    place(rect: Rect): void {
+      bounds = rect
+    },
+    setDisplay(id: number): void {
+      displayId = id
+    },
+    /** What setMinimizedWidth sets before it calls resizeTo (the Circle rest or the full bar). */
+    setMinimized: setMinimizedForTest,
     /** The renderer's content-height report (windowResize). */
     resizeTo(height: number): void {
       resizeTo(height)
@@ -336,6 +444,101 @@ function nativeHover(
     })
   }
 }
+
+describe('a dragged Bar and its Circle rest keep the y the user chose', () => {
+  it('setMinimizedWidth(true/false) at y=600: collapse, the minimized height report and expand never move y', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: false } })
+    // collapse to the 51 circle (setMinimizedWidth: isMinimized, currentWidth = circle width, resizeTo(circle height))
+    hover.setMinimized(true, 51)
+    hover.resizeTo(51)
+    // the minimized renderer then reports 41 + 12 padding + 2: the Circle stays a 51 square, no second setBounds
+    hover.resizeTo(55)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 51, height: 51 })
+    expect(hover.state().setBoundsCalls).toHaveLength(1)
+    // expand back to the bar (setMinimizedWidth(false) then renderer settles)
+    hover.setMinimized(false, 880)
+    hover.resizeTo(120)
+    hover.resizeTo(144)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 880, height: 144 })
+    expect(hover.state().setBoundsCalls.every((b) => b.y === 600)).toBe(true)
+  })
+})
+
+describe('toasts and prompts in the Circle rest keep their own height; the circle stays pinned otherwise', () => {
+  it('a hugged 400x120 toast is 400x120, and the window is back to 51x51 when it closes', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: true } })
+    hover.setMinimized(true, 410) // IPC.windowResize: the toast's width report widens the minimized window
+    hover.resizeTo(120)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 410, height: 120 })
+    hover.setMinimized(true, 51) // the toast closed: the pill reports the circle width again
+    hover.resizeTo(55)
+    expect(hover.state().bounds).toMatchObject({ y: 600, width: 51, height: 51 })
+  })
+})
+
+describe('the Circle rest settles from the real orbDrag, on drag end or a resize outside a drag', () => {
+  // The work area starts at y=700, so an orb at y=600 is outside it and settling would move it.
+  const BELOW = { x: 0, y: 700, width: 1800, height: 400 }
+
+  it('a resize with no drag runs the real settle (resizeTo -> orbDrag.resized)', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: true } })
+    hover.setOrbWorkArea(BELOW)
+    hover.place({ x: 874, y: 600, width: 51, height: 60 })
+    hover.resizeTo(55)
+    expect(hover.orbDragCalls).toContain('resized')
+    expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
+  })
+
+  it('a resize during an active drag does not settle; the drag end does', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: true } })
+    hover.setOrbWorkArea(BELOW)
+    hover.moveBy(1, 0) // an active drag
+    hover.place({ x: 875, y: 600, width: 51, height: 60 })
+    hover.resizeTo(55)
+    expect(hover.state().bounds.y).toBe(600)
+    hover.endDrag()
+    expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
+  })
+})
+
+describe('the drag-end settle is gated on the Circle style', () => {
+  const BELOW = { x: 0, y: 700, width: 1800, height: 400 }
+  for (const [style, settles] of [
+    ['jakub', true],
+    ['obsidian', true],
+    ['bar', false]
+  ] as const) {
+    it(`style ${style}: the drag end ${settles ? 'settles' : 'leaves the window alone'}`, () => {
+      const hover = nativeHover({ bar: { y: 600, minimized: true } })
+      hover.setOrbStyle(style)
+      hover.setOrbWorkArea(BELOW)
+      hover.endDrag()
+      if (settles) expect(hover.state().bounds.y).toBeGreaterThanOrEqual(695)
+      else expect(hover.state().bounds.y).toBe(600)
+    })
+  }
+})
+
+describe('the y anchor has one source of truth', () => {
+  it('Settings close from a Bar dragged to y=600 writes y=600 in its first setBounds', () => {
+    const hover = nativeHover({ bar: { y: 600, minimized: false } })
+    hover.place({ x: 460, y: 47, width: 880, height: 800 }) // the Settings sheet sits at the top
+    hover.setMinimized(false, 880)
+    hover.setWindowMode()
+    expect(hover.state().setBoundsCalls[0]).toMatchObject({ y: 600 })
+  })
+
+  it('an anchor set on another display is ignored once the window is on a different one', () => {
+    // anchor 1300 on a tall external (display 2); the reconciler moved the window to the laptop (display 1)
+    const hover = nativeHover({ bar: { y: 300, minimized: false, anchorY: 1300, anchorDisplayId: 2 } })
+    hover.resizeTo(144)
+    expect(hover.state().bounds.y).not.toBe(1300)
+    expect(hover.state().bounds.y).toBeLessThan(700)
+    hover.setDisplay(2)
+    hover.resizeTo(150)
+    expect(hover.state().bounds.y).toBeGreaterThan(900) // on the display the anchor belongs to, it applies
+  })
+})
 
 describe('MQA-298 native overlay hover stability', () => {
   it('a brief menu-bar crossing never reveals or notifies the renderer', () => {
@@ -754,5 +957,76 @@ describe('right-edge Reader (M2-0202 S3, RE-P01 Reader rows)', () => {
     expect(hover.readerPending()).toBe(false)
     hover.tickAt(at + 24, away)
     expect(hover.state().parkPending).toBe(true)
+  })
+})
+
+describe('the drag end rides the windowMoveBy channel and settles the orb only then', () => {
+  /** The shipped handler, lifted and run: only the sender gate, the exclusive-onboarding check, the move and the settle are stubs. */
+  async function windowMoveBy(onboardingLive = false) {
+    const begin = sourceIndexOf(source, 'ipcMain.handle(IPC.windowMoveBy,')
+    const stop = sourceIndexOf(source, 'ipcMain.handle(IPC.windowHide', begin + 1)
+    expect(begin).toBeGreaterThan(-1)
+    expect(stop).toBeGreaterThan(begin)
+    const { code } = await transformWithEsbuild(source.slice(begin, stop), 'lifted', { loader: 'ts' })
+    const calls: string[] = []; const withLatch = `const moveSizeLatch={hold:(b)=>b,release(){}};${code}`
+    let handler: ((e: unknown, d: unknown) => void) | undefined
+    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'moveBy', 'orbDrag', withLatch)(
+      { handle: (_channel: string, fn: typeof handler) => (handler = fn) },
+      { windowMoveBy: 'window:moveBy' },
+      (e: unknown) => calls.push(`gate:${String(e)}`),
+      () => onboardingLive,
+      (dx: number, dy: number) => calls.push(`move:${dx},${dy}`),
+      { end: () => calls.push('end') }
+    )
+    return { send: (d: unknown) => handler?.('sender', d), calls }
+  }
+
+  it('a delta moves the window; the end flag settles instead of moving; both pass the sender gate first', async () => {
+    const h = await windowMoveBy()
+    h.send({ dx: 3, dy: -4 })
+    h.send({ dx: 0, dy: 0, end: true })
+    expect(h.calls).toEqual(['gate:sender', 'move:3,-4', 'gate:sender', 'end'])
+  })
+
+  it('a malformed payload does nothing, and nothing runs while the exclusive onboarding stage owns the display', async () => {
+    const h = await windowMoveBy()
+    h.send(undefined)
+    h.send({ dx: 'x', dy: 1 })
+    h.send({ dx: Infinity, dy: 1, end: true })
+    expect(h.calls.filter((c) => !c.startsWith('gate'))).toEqual([])
+    const locked = await windowMoveBy(true)
+    locked.send({ dx: 1, dy: 1 })
+    locked.send({ dx: 0, dy: 0, end: true })
+    expect(locked.calls.filter((c) => !c.startsWith('gate'))).toEqual([])
+  })
+})
+
+describe('the orb drag is wired into index.ts (the lifted callers above stub orbDrag)', () => {
+  const between = (from: string, to: string): string => {
+    const begin = sourceIndexOf(source, from)
+    expect(begin, from).toBeGreaterThan(-1)
+    const stop = sourceIndexOf(source, to, begin + 1)
+    expect(stop, to).toBeGreaterThan(begin)
+    return source.slice(begin, stop)
+  }
+
+  it('createWindow settles the orb when its own renderer dies or wedges, and only while that window is current', () => {
+    const create = between('function createWindow(', '\nfunction resizeTopFor(')
+    expect(create).toContain('orbDrag.endOnRendererLoss(win.webContents, () => win === self)')
+  })
+
+  it('setMinimizedWidth clears a lost drag end before it collapses or expands', () => {
+    expect(between('function setMinimizedWidth(', '\n}\n')).toContain('orbDrag.end()')
+  })
+
+  it('the drag is enabled only on the Circle rest', () => {
+    expect(between('const orbDrag = createOrbDrag({', '\nfunction moveBy(')).toContain(
+      'enabled: () => circleRestActive(isMinimized(), liveOverlayLayout(), getSettings().overlayOrbStyle)'
+    )
+  })
+
+  it('no timer settles the orb: only the drag end, a resize, or renderer loss do', () => {
+    expect(between('const orbDrag = createOrbDrag({', '\nfunction moveBy(')).not.toMatch(/setTimeout|setInterval/)
+    expect(source).not.toMatch(/scheduleOrbSettle|ORB_SETTLE_MS/)
   })
 })

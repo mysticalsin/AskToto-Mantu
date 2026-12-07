@@ -1,13 +1,6 @@
 import { createHash } from 'node:crypto'
 
-export type OperatorCrmStatus =
-  | 'pending'
-  | 'in_progress'
-  | 'in_review'
-  | 'submitted'
-  | 'success'
-  | 'failed'
-  | 'expired'
+export type OperatorCrmStatus = 'pending' | 'in_progress' | 'in_review' | 'submitted' | 'success' | 'failed' | 'expired'
 
 export interface OperatorCrmEvent {
   id: string
@@ -114,4 +107,52 @@ export function buildCrmIngestEvent(opts: {
     error: opts.ok ? undefined : opts.error,
     ts: opts.ts
   }
+}
+
+/** What one operator CRM retry reports once `processIds` returns. */
+export interface OperatorRetryOutcome {
+  id: string
+  title?: string
+  connector: string
+  meetingFile?: string
+  action?: string
+  latencyMs: number
+  /** `processIds` reported `busy`: the retry was not attempted now. */
+  busy?: boolean
+  /** The row's result, absent when nothing ran. */
+  one?: {
+    ok: boolean
+    deadLetter: boolean
+    attempts: number
+    skippedConfidential: boolean
+    result?: unknown
+    error?: string
+  }
+}
+
+/**
+ * The event that closes an operator retry's `in_progress` record, or null when none is due (a confidential skip,
+ * or nothing ran and nothing was busy). A busy retry was not attempted now: it is `pending` (queued, will retry
+ * on the next tick), so the `in_progress` record never stays open.
+ */
+export function operatorRetryEvent(o: OperatorRetryOutcome): OperatorCrmEvent | null {
+  const { one } = o
+  if (one?.skippedConfidential) return null
+  if (!one && !o.busy) return null
+  const common = { id: o.id, title: o.title, connector: o.connector, meetingFile: o.meetingFile, action: o.action }
+  if (!one)
+    return {
+      ...buildCrmIngestEvent({ ...common, ok: false, attempt: 1, latencyMs: o.latencyMs }),
+      status: 'pending',
+      error: undefined
+    }
+  return buildCrmIngestEvent({
+    ...common,
+    ok: one.ok,
+    deadLetter: one.deadLetter,
+    attempt: one.attempts || 1,
+    latencyMs: o.latencyMs,
+    result: one.result,
+    error: one.error
+  })
 }

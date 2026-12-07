@@ -19,7 +19,8 @@ import {
   winAxHelperClient,
   winAxHelperPresent,
   winAxInsertSpawnSpec,
-  winAxScriptPath
+  winAxScriptPath,
+  winAxServeSpawnSpec
 } from './win-ax-helper'
 import { inertText } from './features/dictation/dictation-insert-win'
 
@@ -35,6 +36,18 @@ const swiftSource = readFileSync(join(REPO_ROOT, 'native', 'mac-helper', 'main.s
 
 const locator = { platform: 'win32' as const, resourcesPath: 'C:\\synthetic\\resources', exists: () => true }
 const HASH = 'a'.repeat(64)
+const HASH_REQUEST = {
+  pid: 4242,
+  processStartMs: 1_700_000_000_000,
+  windowId: 'w100',
+  token: '42.100.4',
+  valueHash: HASH,
+  valueLength: 3,
+  selectionLocation: 3,
+  selectionLength: 0,
+  text: 'synthetic dictated sentence',
+  allowPaste: true
+}
 
 describe('win-ax-helper spawn specs (G24)', () => {
   it('runs the pinned System32 powershell with -File and exactly one argv word; the text is never argv', () => {
@@ -67,24 +80,17 @@ describe('win-ax-helper spawn specs (G24)', () => {
 describe('win-ax-helper client (G24)', () => {
   beforeEach(() => run.mockClear())
 
-  it('writes the insert request, text included, to stdin only', async () => {
-    const request = {
-      pid: 4242,
-      processStartMs: 1_700_000_000_000,
-      windowId: 'w100',
-      token: '42.100.4',
-      valueHash: HASH,
-      valueLength: 3,
-      selectionLocation: 3,
-      selectionLength: 0,
-      text: 'synthetic dictated sentence',
-      allowPaste: true
-    }
-    await winAxHelperClient.insert(request)
-    expect(run).toHaveBeenCalledTimes(1)
-    const [spec, , , input] = run.mock.calls[0] as unknown as [{ args: string[] } | null, unknown, number, string]
-    expect(JSON.parse(input)).toMatchObject({ text: 'synthetic dictated sentence', pid: 4242 })
-    expect(JSON.stringify(spec)).not.toContain('synthetic dictated')
+  it('uses the persistent serve form: one argv word, no per-step spawn, nothing launched without the script', async () => {
+    const serve = winAxServeSpawnSpec(locator)
+    expect(serve?.command).toBe(WINDOWS_POWERSHELL)
+    expect(serve?.args.slice(0, 5)).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File'])
+    expect(serve?.args.at(-1)).toBe('serve')
+    expect(serve?.args).toHaveLength(7)
+    expect(winAxServeSpawnSpec({ ...locator, platform: 'darwin' })).toBeNull()
+    // Off Windows there is no spec, so the client answers null and never spawns.
+    expect(await winAxHelperClient.snapshot()).toBeNull()
+    expect(await winAxHelperClient.insert({ ...HASH_REQUEST })).toBeNull()
+    expect(run).not.toHaveBeenCalled()
   })
 })
 
@@ -426,6 +432,30 @@ describe('the script reaches the macOS safety bar (G24 hardening)', () => {
       /Write-(Host|Output|Error|Warning|Verbose|Debug|Information)|Out-File|Start-Transcript|Add-Content|Set-Content|\[Console\]::Error|\$PSBoundParameters|\$MyInvocation\.Line/
     )
     expect(script).not.toMatch(/\$args\b/)
+  })
+})
+
+describe('the script serves one request line at a time (persistent helper)', () => {
+  it('has a serve word that compiles once, reads request lines from stdin and exits when stdin closes', () => {
+    expect(script).toContain("$Command -ne 'serve'")
+    expect(script).toMatch(/\^\(ax-focus-snapshot\|ax-insert\|ping\)/)
+    expect(script).toMatch(/\$line = \$in\.ReadLine\(\)\s*\n\s*if \(\$null -eq \$line\) \{ break \}/)
+    expect(script.match(/Add-Type -TypeDefinition/g)).toHaveLength(1)
+  })
+
+  it('re-arms the watchdog per request, resets SentAny per request, and never replays', () => {
+    const serve = script.slice(script.indexOf('if ($serving) {\n  $in ='))
+    expect(serve.indexOf('[MetisWin]::Arm(')).toBeLessThan(serve.indexOf('Invoke-Ax $word'))
+    expect(serve.indexOf('Invoke-Ax $word')).toBeLessThan(serve.indexOf('[MetisWin]::Disarm()'))
+    const invoke = script.slice(script.indexOf('function Invoke-Ax'), script.indexOf('if ($serving) {\n  $in ='))
+    expect(invoke).toContain('$script:SentAny = $false')
+    expect(invoke).not.toMatch(/\bexit\b/)
+    expect(script).toMatch(/public static void Arm\(int ms, string json\) \{\s*Disarm\(\);/)
+  })
+
+  it('answers the one-shot words through the same function, and a constrained host stops serving', () => {
+    expect(script).toMatch(/Invoke-Ax \$Command \$null/)
+    expect(script).toMatch(/function Fail-Unsupported\(\) \{\s*if \(\$serving\) \{ exit 2 \}/)
   })
 })
 

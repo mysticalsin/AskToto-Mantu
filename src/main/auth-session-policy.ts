@@ -11,7 +11,51 @@ export interface AuthSession {
 export const MAX_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000
 
 export function tenantMatches(tid: string, configuredTenantId: string): boolean {
+  if (typeof tid !== 'string' || typeof configuredTenantId !== 'string') return false
   return tid.trim().toLowerCase() === configuredTenantId.trim().toLowerCase()
+}
+
+/** The address must end with `@` plus the allowed domain. Both sides are compared lowercased. */
+export function emailOnAllowedDomain(email: string, allowedDomain: string): boolean {
+  if (typeof email !== 'string' || typeof allowedDomain !== 'string' || allowedDomain.length === 0) return false
+  return email.toLowerCase().endsWith(`@${allowedDomain.toLowerCase()}`)
+}
+
+/** Sign-in claims are untrusted. A non-string name or tid becomes empty so the gate can reject and purge. */
+export function signInIdentity(
+  username: unknown,
+  claims: { tid?: unknown; preferred_username?: unknown; email?: unknown }
+): { email: string; tid: string } {
+  const rawName = username || claims.preferred_username || claims.email || ''
+  const email = typeof rawName === 'string' ? rawName.toLowerCase() : ''
+  const tid = typeof claims.tid === 'string' ? claims.tid : ''
+  return { email, tid }
+}
+
+export interface SelfServeResetFacts {
+  hasSession: boolean
+  enforced: boolean
+  adminManaged: boolean
+  sticky: boolean
+  hasSelfServeFields: boolean
+}
+
+/** MQA-107: clear self-serve SSO only for a signed-out device that IT has not locked. */
+export function selfServeResetAllowed(facts: SelfServeResetFacts): boolean {
+  if (facts.hasSession || facts.enforced || facts.adminManaged || facts.sticky) return false
+  return facts.hasSelfServeFields
+}
+
+export interface SsoBootstrapFacts {
+  hasSession: boolean
+  enforced: boolean
+  sticky: boolean
+}
+
+/** MQA-066: Settings can store a tenant only while enforcement is on and nobody has signed in. */
+export function ssoBootstrapDecision(facts: SsoBootstrapFacts): boolean {
+  if (facts.hasSession || !facts.enforced) return false
+  return !facts.sticky
 }
 
 /** Legacy session expiry preserves its original timestamp and tenant/domain rules. */

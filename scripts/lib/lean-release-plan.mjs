@@ -43,21 +43,40 @@ export function parseLeanReleaseArgs(argv) {
   return { target, arch, qaIdentity, dryRun }
 }
 
+/** A keychain identity name for the QA build's local signature: plain words only, never a flag or a path. */
+const QA_SIGN_IDENTITY = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,79}$/
+
 /**
- * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string }} options
+ * Opt-in local signing for --qa-identity builds (env METIS_QA_SIGN_IDENTITY, read by scripts/lean-release.mjs):
+ * the named keychain identity signs the QA app instead of the ad-hoc default, so its designated requirement
+ * survives rebuilds and Screen Recording grants stay valid. Ignored, by design, for every other build.
+ * @returns {string|null}
+ */
+export function qaSignIdentityFor(name, { target, qaIdentity }) {
+  const identity = typeof name === 'string' ? name.trim() : ''
+  if (!identity || !qaIdentity || target !== 'mac') return null
+  if (!QA_SIGN_IDENTITY.test(identity)) throw new Error('METIS_QA_SIGN_IDENTITY must be a plain keychain identity name')
+  return identity
+}
+
+/**
+ * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string, qaSignIdentity?: string }} options
  * @returns {{ outputDir: string, appDir: string, steps: object[] }}
  */
-export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch }) {
+export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch, qaSignIdentity }) {
   parseLeanReleaseArgs([target, arch, ...(qaIdentity ? ['--qa-identity'] : [])])
   const mac = target === 'mac'
+  const signIdentity = qaSignIdentityFor(qaSignIdentity, { target, qaIdentity })
   const outputDir = posix.join(RELEASE_DIR, `lean-${target}-${arch}`)
   // electron-builder names the unpacked app directory by architecture: mac-arm64 for arm64, plain `mac` for x64.
   const appDir = mac ? posix.join(outputDir, arch === 'arm64' ? 'mac-arm64' : 'mac') : outputDir
   const profile = { METIS_PACKAGE_PROFILE: RELEASE_PACKAGE_PROFILE }
   const archPin = { ...profile, METIS_PACKAGE_ARCH: arch }
-  // V8 bytecode is architecture-bound (MQA-207). The one place an installer is built for an architecture other
-  // than the build host's, the build compiles without it, as the universal chains do, so it cannot ship a
-  // code cache the target CPU rejects.
+  // V8 bytecode is architecture-bound (MQA-207). Cross-arch builds set ASKTOTO_MAC_UNIVERSAL=1 so the
+  // vite config cannot ship one cache into the other CPU. Electron 43 also refuses bytecode on the host
+  // architecture: electron-vite 5's ELECTRON_RUN_AS_NODE cache wedges snapshot_deserialize_main. The
+  // config reads scripts/lib/bytecode-snapshot-policy.mjs, so a same-arch lean mac arm64 build is plain JS
+  // even when this flag is unset.
   const crossArch = arch !== hostArch
   const buildEnv = {
     ...profile,
@@ -123,6 +142,12 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       env: {
         ...archPin,
         ...(mac ? { ASKTOTO_ADHOC_SIGN: '1' } : {}),
+        // A shell-exported identity must never sign a distributable bundle: blank it unless this is the QA opt-in.
+        ...(signIdentity
+          ? { ASKTOTO_MAC_SIGN_IDENTITY: signIdentity }
+          : mac && !qaIdentity
+            ? { ASKTOTO_MAC_SIGN_IDENTITY: '' }
+            : {}),
         ...(qaIdentity ? { METIS_QA_IDENTITY: '1' } : {})
       }
     },
@@ -145,6 +170,9 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
 /** One readable line per step, with its environment, for logs and for tests that pin the order. */
 export function formatStep(step) {
   if (step.collect) return `collect ${step.collect.from} -> ${step.collect.to} /${step.collect.pattern}/`
-  const env = Object.entries(step.env ?? {}).map(([key, value]) => `${key}=${value}`)
+  // The signing identity name is the owner's keychain label: logged as <set>, and not at all when blank.
+  const env = Object.entries(step.env ?? {})
+    .filter(([key, value]) => key !== 'ASKTOTO_MAC_SIGN_IDENTITY' || value)
+    .map(([key, value]) => `${key}=${key === 'ASKTOTO_MAC_SIGN_IDENTITY' ? '<set>' : value}`)
   return [...env, step.command, ...step.args].join(' ')
 }

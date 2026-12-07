@@ -1,30 +1,41 @@
 import { app, shell, safeStorage } from 'electron'
-import { createServer } from 'node:http'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
-import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
-import type { PublicClientApplication } from '@azure/msal-node'
+import type { AccountInfo, ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
+import { auditSubjectId, redactedSignInDenial } from './auth-audit-id'
 import { auditLog, mainLog, setAuditActor } from './logger'
-import { useFileBackend, encryptSecret, decryptSecret } from './secrets'
+import { usesMasterKeyBackend, encryptSecret, decryptSecret } from './secrets'
+import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
+import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
-  azureFromManagedContent,
+  embeddedAzure,
   leaseEnforced,
+  lkgWriteAllowed,
+  managedRankFields,
+  rankAzureConfig,
   readSettingsAzure,
   resolveLeaseConfig,
-  usableAzureConfig,
-  type AzureConfig
+  type AzureConfig,
+  type RankedAzure
 } from './auth-config'
+import { readKeychainAzure, signInFailureText } from './auth-keychain'
 import {
   MAX_SESSION_AGE_MS,
   coarseSignInFailure,
   createSignInBackoffController,
-  expiryReasonAt,
+  emailOnAllowedDomain, expiryReasonAt, signInIdentity,
+  selfServeResetAllowed, ssoBootstrapDecision,
   tenantMatches,
   type AuthSession
 } from './auth-session-policy'
+import { SignInCancelled, beginSignIn, endSignIn, signInInFlight } from './auth-sign-in-attempt'
+import { openSsoUrlInForeground } from './auth-browser-focus'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
+import { interactiveSignIn } from './auth-interactive'
+import { purgeUnvalidated, removeOtherAccounts, type PurgeDeps } from './auth-account-purge'
 import { createSessionTenantResolver } from './auth-session-tenant'
 import { readSpeechAuthBoundary as readVerifiedSpeechAuthBoundary } from './auth-speech-boundary'
 import { isAdminManagedEnforced } from './auth-admin-policy'
@@ -50,42 +61,44 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  * Goal (per Tony): Métis can only be used by someone signed in with a Mantu Microsoft account, so usage is attributable and tied to the user's Dust identity. Sign-in is locked to the org tenant AND the allowed email domain.
  *
  * Activation needs an Entra app registration ("Mobile and desktop applications" platform, redirect
- * `http://localhost`). Provide via env / managed-config:
+ * `http://localhost`). Provide via env, managed-config, or Keychain service name:
  *   AZURE_CLIENT_ID        — Entra application (client) ID
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
  *
- * Until those are set, signIn() reports configured:false and the app proceeds (dev/single-user); validated identity is encrypted to survive restarts.
+ * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
+ * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
+ * ASKTOTO_ALLOW_NO_SSO=1 keep the single-user pass-through where signIn() reports configured:false. Validated identity is encrypted to survive restarts.
  */
 
 type Session = AuthSession
 
-function readManagedAzure(): Partial<AzureConfig> {
-  const admin = readTrustedAdminManaged()
-  if (admin) {
-    const azure = azureFromManagedContent(admin)
-    if (azure.clientId) return azure
-  }
+function readUserManagedRaw(): string | null {
   try {
-    return azureFromManagedContent(readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8'))
+    return readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8')
   } catch {
-    return {}
+    return null
   }
 }
 
-/** Resolve env, managed policy, Settings, then sticky-only LKG without mutating sticky state. */
-export function readConfig(): AzureConfig | null {
-  const env = usableAzureConfig({
-    clientId: process.env.AZURE_CLIENT_ID,
-    tenantId: process.env.AZURE_TENANT_ID,
-    allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
+/** Env, then a usable admin triple, then the build-time default, then Keychain, then Settings, then sticky LKG. */
+function rankCurrentAzure(): RankedAzure | null {
+  const sticky = isStickyConfigured()
+  return rankAzureConfig({
+    env: { clientId: process.env.AZURE_CLIENT_ID, tenantId: process.env.AZURE_TENANT_ID,
+      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN },
+    ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
+    embedded: embeddedAzure(),
+    keychain: readKeychainAzure,
+    settings: readSettingsAzure(),
+    sticky,
+    lkg: sticky ? readLkgConfig() : {}
   })
-  if (env) return env
-  const managed = usableAzureConfig(readManagedAzure())
-  if (managed) return managed
-  const settings = usableAzureConfig(readSettingsAzure())
-  if (settings) return settings
-  return isStickyConfigured() ? usableAzureConfig(readLkgConfig()) : null
+}
+
+/** Env, managed policy, Keychain, Settings, then sticky-only LKG. Does not mutate sticky state. */
+export function readConfig(): AzureConfig | null {
+  return rankCurrentAzure()?.config ?? null
 }
 
 function sessionPath(): string {
@@ -128,14 +141,12 @@ function isStickyConfigured(): boolean {
 }
 
 // ─── Last-known-good (LKG) sign-in config ─────────────────────────────────────
-// The LKG stores the exact public Azure identifiers from a successful sign-in for recovery after self-serve
-// Settings are cleared. Env, admin-managed, per-user managed, and Settings config all win first; LKG is used
-// only when sticky is set and clears with it on authenticated sign-out, so it cannot loosen managed policy.
+// LKG stores a managed or Settings sign-in. Env and Keychain are read again, so they are not stored.
 function lkgConfigPath(): string {
   return join(app.getPath('userData'), 'auth-lkg-config.json')
 }
 
-function writeLkgConfig(config: AzureConfig): void {
+function writeLkgConfig(config: AzureConfig): boolean {
   try {
     writeFileSync(
       lkgConfigPath(),
@@ -147,8 +158,14 @@ function writeLkgConfig(config: AzureConfig): void {
       { mode: 0o600 }
     )
   } catch {
-    /* best-effort: without it, recovery just falls back to Settings/managed config */
+    return false
   }
+  const readBack = readLkgConfig()
+  return (
+    readBack.clientId === config.clientId &&
+    readBack.tenantId === config.tenantId &&
+    readBack.allowedDomain === config.allowedDomain
+  )
 }
 
 function readLkgConfig(): Partial<AzureConfig> {
@@ -200,55 +217,52 @@ function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = fals
  * This is what lets a Graph access token survive past the interactive sign-in so getGraphToken()
  * can acquireTokenSilent later (e.g. to read the calendar). Never logged.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function makeCachePlugin(): any {
+export function makeCachePlugin(): ICachePlugin {
+  let cacheFileRead = false // set by beforeCacheAccess; afterCacheAccess never creates the file for an emptied store
   return {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    beforeCacheAccess: async (ctx: any): Promise<void> => {
+    beforeCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
+      let json: string | null = null
       try {
         const buf = readFileSync(msalCachePath())
-        let json: string | null = null
-
-        if (useFileBackend()) {
+        cacheFileRead = true
+        if (usesMasterKeyBackend()) {
           try {
             json = decryptSecret(buf)
           } catch {
-            /* not AES-GCM format — try safeStorage below */
+            /* not AES-GCM format: try safeStorage below when allowed */
           }
         }
-        // Fallback / migration: try safeStorage (old installs or prod reads on prod path). Skipped when
-        // the file backend is in force, so an old safeStorage-wrapped token can't re-open the Keychain
-        // prompt we route around on an un-notarized build — the user just re-authenticates once instead.
-        if (json === null && !useFileBackend() && safeStorage.isEncryptionAvailable()) {
+        // Fallback / migration: try safeStorage (old installs or Windows DPAPI prod path). Skipped when
+        // the master-key backend (file keystore or macOS Keychain master key) is in force so an old
+        // safeStorage-wrapped token cannot re-open a signature-bound Keychain prompt on an unsigned build.
+        if (json === null && !usesMasterKeyBackend() && safeStorage.isEncryptionAvailable()) {
           try {
             json = safeStorage.decryptString(buf)
           } catch {
             /* not a safeStorage blob either */
           }
-          // If we read it via safeStorage while in file-backend mode, migrate now (best-effort)
-          if (json !== null && useFileBackend()) writeSecretFileAtomically(msalCachePath(), encryptSecret(json), true)
         }
         // Reverse migration (mirrors loadSession): the cache may have been written by a build that
-        // FORCED the file keystore on a platform that no longer does. Without this the Graph token
+        // used the master-key backend on a platform that now uses safeStorage. Without this the Graph token
         // cache is dropped on upgrade and the user must re-authenticate interactively.
-        if (json === null && !useFileBackend()) {
+        if (json === null && !usesMasterKeyBackend()) {
           try {
             json = decryptSecret(buf)
           } catch {
-            /* not AES-GCM either, or the file key is unrecoverable */
+            /* not AES-GCM either, or the key is unrecoverable */
           }
         }
-        if (json !== null) ctx.tokenCache.deserialize(json)
       } catch {
-        /* no cache yet — start empty */
+        cacheFileRead = false // no cache yet, or sign-out removed it
       }
+      ctx.tokenCache.deserialize(json ?? EMPTY_TOKEN_CACHE) // disk is the authority, see auth-token-cache.ts
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    afterCacheAccess: async (ctx: any): Promise<void> => {
+    afterCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
       if (!ctx.cacheHasChanged) return
       try {
         const json = ctx.tokenCache.serialize()
-        const blob = useFileBackend()
+        if (!cacheFileRead && !tokenCacheHasEntries(json)) return
+        const blob = usesMasterKeyBackend()
           ? encryptSecret(json)
           : safeStorage.isEncryptionAvailable()
             ? safeStorage.encryptString(json)
@@ -306,6 +320,9 @@ let session: Session | null = null
 let loaded = false
 let loadedForUserData: string | null = null
 let speechAuthSessionEpoch = 0
+/** Profile replacement only. Sign-out, expiry and quit advance `speechAuthSessionEpoch` and leave this alone. */
+let profileBoundaryEpoch = 0
+export const authProfileBoundary = (): number => profileBoundaryEpoch
 let speechAuthLeaseController: SpeechAuthLeaseController
 let suspendedSpeechAuthProfilePath: string | null = null
 
@@ -333,6 +350,7 @@ export function observeSpeechAuthSettings(
 }
 
 export function resetSpeechAuthProfile(): void {
+  profileBoundaryEpoch += 1
   invalidateSpeechAuthLease()
   suspendedSpeechAuthProfilePath = app.getPath('userData')
   session = null
@@ -349,6 +367,7 @@ export function resetSpeechAuthProfile(): void {
 /** Call after the profile archive/path switch has completed. This releases the pre-archive reload
  * suspension so the next boundary can read only the new profile's session file. */
 export function completeSpeechAuthProfileReset(): void {
+  profileBoundaryEpoch += 1
   suspendedSpeechAuthProfilePath = null
   session = null
   loaded = false
@@ -357,40 +376,23 @@ export function completeSpeechAuthProfileReset(): void {
   invalidateSpeechAuthLease()
 }
 
-// Single-flight guard for interactive sign-in. signIn() binds a loopback HTTP server, opens an external
-// browser, and races to write the session — so concurrent/looping calls (double-clicks, or a misbehaving
-// renderer spamming the IPC) would spawn multiple servers/browser windows and two writers racing on the
-// session file. One interactive flow at a time; extra calls are rejected until it settles. This is the
-// "rate limit auth endpoints" discipline applied at the main-process trust boundary, not the renderer.
-let signInInFlight = false
-
 const signInBackoff = createSignInBackoffController()
 
 export function signInBackoffRemainingMs(now = Date.now()): number {
   return signInBackoff.remainingMs(now)
 }
 
-// Thread the signed-in user's identity into every audit record (auth.ts is the source of truth for who's
-// signed in). Registered once at module load; the callback reads the live `session` binding lazily so it
-// always reflects the current signed-in user (or none) at the time each audit line is written.
-setAuditActor(() => session?.email)
-
-/** Cadence of the background session re-validation sweep. */
+setAuditActor(() => auditSubjectId(session?.email)) // hash only; the raw address never enters the audit
 const REVALIDATE_INTERVAL_MS = 30 * 60 * 1000 // 30 min
-
 let revalidationTimer: ReturnType<typeof setInterval> | null = null
-
+let revalidationKick: ReturnType<typeof setTimeout> | null = null
+let releaseRevalidationQuit: (() => void) | null = null
 let sessionClearedHandler: (() => void) | null = null
 
 /**
  * Register main's teardown for "the session is gone" (index.ts's revokePrivilegedSurface). auth.ts must
- * not import window/engine modules, so the teardown is injected rather than reached for.
- *
- * It hangs off clearSession() rather than the sign-out IPC handler because the handler is only one of
- * the ways a session ends: the max-age eviction in loadSession/authStatus and the background
- * re-validation sweep (expiry, or an admin revoking the seat) clear it with no user action and no IPC
- * call at all. Anything privileged that outlives a single call — the background screen pre-analysis
- * engine, the Intelligence dashboard window — must die on every one of those, not just the remembered one.
+ * not import window modules, so the teardown is injected. It hangs off clearSession(), which also covers
+ * max-age eviction and the re-validation sweep, not only the sign-out IPC handler.
  */
 export function setSessionClearedHandler(fn: () => void): void {
   sessionClearedHandler = fn
@@ -480,18 +482,27 @@ async function revalidateSession(): Promise<void> {
   if (result === 'revoked') {
     clearSession()
     auditLog('auth.refresh_failed', {})
+  } else if (result === 'valid') {
+    // Entra confirmed the refresh token is still valid: extend the local session timestamp
+    // in place so active users stay signed in across app restarts without re-authenticating.
+    const refreshed: Session = { ...owner, at: Date.now() }
+    session = refreshed
+    persistSessionBlob(refreshed)
   }
 }
 
-/** Stop the background re-validation timer (teardown hook). */
 function stopRevalidationTimer(): void {
-  if (revalidationTimer) {
-    clearInterval(revalidationTimer)
-    revalidationTimer = null
-  }
+  if (revalidationKick) clearTimeout(revalidationKick)
+  if (revalidationTimer) clearInterval(revalidationTimer)
+  revalidationKick = revalidationTimer = null
+  // Keep the will-quit subscription. Releasing it made the next authStatus call app.on again,
+  // and auth-revalidation-timer.test.ts requires one registration across stop and restart.
+  // stopAuthRevalidationForQuit still clears the kick and the interval before app.exit.
 }
 
-/** Start the re-validation timer exactly once: a kick shortly after startup, then every interval. */
+export function stopAuthRevalidationForQuit(): void {
+  stopRevalidationTimer()
+}
 function ensureRevalidationTimer(): void {
   if (revalidationTimer) return
   const sweep = (): void => {
@@ -499,13 +510,13 @@ function ensureRevalidationTimer(): void {
       /* re-validation is best-effort */
     })
   }
-  const kick = setTimeout(sweep, 10_000)
-  if (typeof kick.unref === 'function') kick.unref()
+  revalidationKick = setTimeout(sweep, 10_000)
+  if (typeof revalidationKick.unref === 'function') revalidationKick.unref()
   revalidationTimer = setInterval(sweep, REVALIDATE_INTERVAL_MS)
   if (typeof revalidationTimer.unref === 'function') revalidationTimer.unref()
-  // Clear the interval on app quit so it doesn't outlive the process.
+  if (releaseRevalidationQuit) return
   try {
-    app.on('will-quit', stopRevalidationTimer)
+    releaseRevalidationQuit = subscribeWillQuit(app, stopRevalidationTimer)
   } catch {
     /* app may be unavailable (e.g. tests) */
   }
@@ -531,31 +542,28 @@ function loadSession(): void {
     const buf = readFileSync(sessionPath())
     let json: string | null = null
 
-    // Try the file backend (covers dev + new prod installs).
-    if (useFileBackend()) {
+    // Try the master-key backend first (dev/QA file keystore AND packaged macOS login-Keychain master key).
+    if (usesMasterKeyBackend()) {
       try {
         json = decryptSecret(buf)
       } catch {
-        /* not AES-GCM format — try safeStorage below */
+        /* not AES-GCM format: try safeStorage below only when master-key mode is off */
       }
     }
-    // Fallback / migration: try safeStorage only when this build did not explicitly opt out of
-    // Keychain. The unsigned package sets ASKTOTO_LOCAL_KEYSTORE so an old auth-session.bin can never
-    // place a hidden Keychain dialog in front of onboarding; it is treated as an expired local cache.
-    if (json === null && !process.env.ASKTOTO_LOCAL_KEYSTORE && safeStorage.isEncryptionAvailable()) {
+    // Fallback / migration: try safeStorage only when master-key backend is NOT in force (e.g. Windows DPAPI).
+    // Skipping safeStorage when ASKTOTO_LOCAL_KEYSTORE=1 or ASKTOTO_MAC_KEYCHAIN_KEY=1 avoids hidden Keychain
+    // dialogs on unsigned/ad-hoc macOS builds.
+    if (json === null && !usesMasterKeyBackend() && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable()) {
       try {
         json = safeStorage.decryptString(buf)
       } catch {
         /* not a safeStorage blob */
       }
-      // Migrate to file backend if we're now in file-backend mode (best-effort).
-      if (json !== null && useFileBackend()) writeSecretFileAtomically(sessionPath(), encryptSecret(json), true)
     }
-    // Reverse migration: this file may have been written by a build that FORCED the file keystore on a
-    // platform that no longer does (Windows, once the forced local keystore became darwin-only). Without
-    // this the AES-GCM blob is never even tried and every upgrading user is silently signed out. Only
-    // runs when the file backend is off, so a keystore-forced build still never probes the Keychain here.
-    if (json === null && !useFileBackend()) {
+    // Reverse migration: this file may have been written by a build that used the file/master-key backend
+    // on a platform that now uses safeStorage (Windows DPAPI). Without this the AES-GCM blob is never tried
+    // and every upgrading user is silently signed out.
+    if (json === null && !usesMasterKeyBackend()) {
       try {
         json = decryptSecret(buf)
       } catch {
@@ -580,6 +588,28 @@ function loadSession(): void {
   }
 }
 
+function persistSessionBlob(s: Session): void {
+  // Always persist using the active encrypted backend:
+  // - dev/QA file keystore or packaged macOS login-Keychain master key (`usesMasterKeyBackend()`)
+  // - Windows DPAPI / OS safeStorage otherwise
+  try {
+    const json = JSON.stringify(s)
+    const blob = usesMasterKeyBackend()
+      ? encryptSecret(json)
+      : safeStorage.isEncryptionAvailable()
+        ? safeStorage.encryptString(json)
+        : null
+    if (blob) writeSecretFileAtomically(sessionPath(), blob)
+  } catch (e) {
+    // Session persisted to memory only: sign-in still works for this run, but log the class/reason
+    // without logging session contents (email/name/tokens).
+    mainLog.warn(
+      '[auth] failed to persist session to disk (in-memory only this run):',
+      e instanceof Error ? e.message : String(e)
+    )
+  }
+}
+
 function saveSession(s: Session): void {
   // Replacing an authenticated session is also an owner boundary. Tear down any meeting or
   // interactive microphone capture bound to the previous session before advancing its generation.
@@ -596,26 +626,7 @@ function saveSession(s: Session): void {
   suspendedSpeechAuthProfilePath = null
   loaded = true
   loadedForUserData = app.getPath('userData')
-  // Always persist — the file backend (dev) or safeStorage (prod) guarantees encryption at rest.
-  // Without encryption neither was written before; we continue to prefer safeStorage in prod for
-  // defence-in-depth, but the file backend removes the "must have keychain" blocker for dev/CI.
-  try {
-    const json = JSON.stringify(s)
-    const blob = useFileBackend()
-      ? encryptSecret(json)
-      : safeStorage.isEncryptionAvailable()
-        ? safeStorage.encryptString(json)
-        : null
-    if (blob) writeSecretFileAtomically(sessionPath(), blob)
-  } catch (e) {
-    // Session persisted to memory only — sign-in still works for this run, but will silently sign
-    // the user out on next launch with no trace unless we log it. Never log session contents
-    // (email/name/tokens) — reason/class only.
-    mainLog.warn(
-      '[auth] failed to persist session to disk (in-memory only this run):',
-      e instanceof Error ? e.message : String(e)
-    )
-  }
+  persistSessionBlob(s)
 }
 
 export function authStatus(): AuthStatus {
@@ -641,28 +652,10 @@ export function authStatus(): AuthStatus {
     name: session?.name,
     domain: cfg?.allowedDomain,
     // Lets the renderer gate the SignInWall even when `configured` is false (e.g. sticky-configured
-    // survives a cleared Settings azure block) — mirrors requireAuth()'s own enforcement check exactly,
-    // so the wall and the IPC gate can never disagree about whether sign-in is required.
-    enforced: authEnforced() || isStickyConfigured()
-  }
-}
-
-/** Org override: when set, privileged IPC is blocked until the user signs in, even if SSO is unconfigured. */
-function authEnforced(): boolean {
-  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_REQUIRE_AUTH || '')) return true
-  // Machine-wide managed-config can also force it: { "requireAuth": true }. Admin content comes from
-  // readTrustedAdminManaged() (same held-fd read as the trust check — see win-security.ts); the
-  // per-user file is read by path since it carries no win32 trust boundary.
-  try {
-    const admin = readTrustedAdminManaged()
-    if (admin && JSON.parse(admin)?.requireAuth === true) return true
-  } catch {
-    /* malformed admin content */
-  }
-  try {
-    return JSON.parse(readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8'))?.requireAuth === true
-  } catch {
-    return false // not present
+    // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
+    // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
+    // about whether sign-in is required.
+    enforced: authEnforced() || isStickyConfigured() || (!cfg && !noSsoAccessAllowed())
   }
 }
 
@@ -671,7 +664,8 @@ export function requireAuth(): boolean {
   const s = authStatus()
   if (authEnforced()) return s.signedIn
   if (isStickyConfigured()) return s.signedIn
-  return !s.configured || s.signedIn
+  if (!s.configured) return noSsoAccessAllowed() || s.signedIn
+  return s.signedIn
 }
 /** Main-owned auth identity generation. It advances whenever the authenticated session is saved or cleared. */
 export const authSessionGeneration = (): number => speechAuthSessionEpoch
@@ -712,13 +706,27 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
   return speechAuthLeaseController.isCurrent(lease)
 }
 
-export async function signIn(): Promise<SignInResult> {
-  const cfg = readConfig()
-  if (!cfg) return { ok: true, configured: false } // not configured — let the user proceed
+const purgeDeps: PurgeDeps = {
+  hasSession: () => (loadSession(), !!session),
+  wipeCache: () => rmSync(msalCachePath(), { force: true })
+}
 
-  // Reject a second interactive flow while one is already running (see signInInFlight). Returning
-  // ok:false surfaces a clear message on the wall/Settings rather than silently opening a 2nd browser.
-  if (signInInFlight) return { ok: false, configured: true, error: 'A sign-in is already in progress.' }
+export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise<SignInResult> {
+  const ranked = rankCurrentAzure()
+  const cfg = ranked?.config ?? null
+  if (!cfg || !ranked) {
+    // Dev / explicit single-user opt-out: nothing to sign in to, let the user proceed. A packaged build
+    // with no SSO config fails closed instead (noSsoAccessAllowed), and says what is missing.
+    if (noSsoAccessAllowed()) return { ok: true, configured: false }
+    return {
+      ok: false,
+      configured: false,
+      error: 'Microsoft sign-in is not configured on this device. Ask IT to deploy the Métis SSO configuration.'
+    }
+  }
+
+  // One interactive flow at a time (auth-sign-in-attempt.ts): say so instead of opening a second browser.
+  if (signInInFlight()) return { ok: false, configured: true, error: 'A sign-in is already in progress.' }
   const waitMs = signInBackoffRemainingMs()
   if (waitMs > 0) {
     return {
@@ -727,120 +735,50 @@ export async function signIn(): Promise<SignInResult> {
       error: `Too many failed sign-in attempts. Try again in ${Math.ceil(waitMs / 1000)}s.`
     }
   }
-  signInInFlight = true
+  beginSignIn()
   try {
-    // PCA is wired to the encrypted on-disk token cache (makePca) so the Graph token survives for later
-    // calendar reads. (CryptoProvider comes through the lazy msal() accessor — see makePca.)
+    // PCA is wired to the encrypted on-disk token cache (makePca): the Graph token survives for calendar reads.
     const pca = await makePca(cfg)
-    const crypto = new (msal().CryptoProvider)()
-    const { verifier, challenge } = await crypto.generatePkceCodes()
-    // CSRF nonce echoed back on the loopback redirect; any request that doesn't carry it is ignored.
-    const state = randomBytes(16).toString('hex')
-
-    const captured = await new Promise<{ code: string; redirectUri: string }>((resolve, reject) => {
-      let redirectUri = ''
-      const server = createServer((req, res) => {
-        const url = new URL(req.url || '/', 'http://localhost')
-        const c = url.searchParams.get('code')
-        const err = url.searchParams.get('error_description') || url.searchParams.get('error')
-        // Ignore stray hits (favicon, port probes) — keep listening for the real OAuth redirect.
-        if (!c && !err) {
-          res.writeHead(204)
-          res.end()
-          return
-        }
-        // CSRF check: the redirect MUST echo our state nonce. Reject anything else, keep waiting.
-        if (url.searchParams.get('state') !== state) {
-          auditLog('auth.state_mismatch', {})
-          res.writeHead(400, { 'Content-Type': 'text/plain' })
-          res.end('Invalid state.')
-          return
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(
-          `<html><body style="font-family:system-ui;background:#1a0033;color:#fff;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><h2>Métis</h2><p>${c ? 'Signed in — you can close this window.' : 'Sign-in failed.'}</p></div></body></html>`
-        )
-        clearTimeout(timer)
-        server.close()
-        if (c) resolve({ code: c, redirectUri })
-        else reject(new Error(err || 'No authorization code returned.'))
-      })
-      server.on('error', reject)
-      const timer = setTimeout(() => {
-        server.close()
-        reject(new Error('Sign-in timed out.'))
-      }, 300000)
-      server.listen(0, '127.0.0.1', async () => {
-        const addr = server.address()
-        const port = typeof addr === 'object' && addr ? addr.port : 0
-        // Match the literal bind address (127.0.0.1), NOT `localhost`: on Windows `localhost` resolves to
-        // ::1 first, and the browser's callback to an IPv6 address the server never listens on can stall
-        // or drop the OAuth code. Entra's loopback handling accepts http://127.0.0.1 on any port for the
-        // "Mobile and desktop applications" platform exactly like http://localhost.
-        redirectUri = `http://127.0.0.1:${port}`
-        try {
-          const authUrl = await pca.getAuthCodeUrl({
-            scopes: SIGN_IN_SCOPES,
-            redirectUri,
-            codeChallenge: challenge,
-            codeChallengeMethod: 'S256',
-            prompt: 'select_account',
-            state
-          })
-          await shell.openExternal(authUrl)
-        } catch (e) {
-          clearTimeout(timer)
-          server.close()
-          reject(e instanceof Error ? e : new Error(String(e)))
-        }
-      })
-    })
-
-    const result = await pca.acquireTokenByCode({
-      code: captured.code,
-      scopes: SIGN_IN_SCOPES,
-      redirectUri: captured.redirectUri,
-      codeVerifier: verifier
+    // The browser flow, as in Novance Desktop: auth-interactive.ts (timeout and the wall's Cancel included).
+    // Yield the always-on-top overlay and explicitly activate the default browser so SSO opens in the foreground.
+    const result = await interactiveSignIn(
+      pca,
+      SIGN_IN_SCOPES,
+      (url) =>
+        openSsoUrlInForeground(url, {
+          openExternal: (target, openOpts) => shell.openExternal(target, openOpts),
+          beforeOpenBrowser: opts?.beforeOpenBrowser
+        }),
+      undefined,
+      {
+      isValidatedAccount: (username) =>
+        purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
+      purge: (account) => purgeUnvalidated(pca, account, purgeDeps),
+      pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
     })
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const claims = (result.idTokenClaims || {}) as any
-    const email = (result.account?.username || claims.preferred_username || claims.email || '').toLowerCase()
-    const tid = claims.tid || ''
+    // Non-string claims must not throw before the tenant and domain gates purge the cache.
+    const { email, tid } = signInIdentity(result.account?.username, claims)
 
-    // acquireTokenByCode already persisted this account's Graph tokens to the encrypted cache. If we then
-    // REJECT the account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
-    const purgeRejected = async (): Promise<void> => {
-      try {
-        if (result.account) await pca.getTokenCache().removeAccount(result.account)
-      } catch {
-        // The cache is shared with any signed-in account: wipe it only if removing this one account failed.
-        try {
-          rmSync(msalCachePath(), { force: true })
-        } catch {
-          /* best-effort */
-        }
-      }
-    }
-
+    // The sign-in already persisted this account's Graph tokens to the encrypted cache. If we then REJECT the
+    // account (wrong tenant/domain), purge it so a disallowed account's tokens never linger.
+    const purgeRejected = (): Promise<void> => purgeUnvalidated(pca, result.account ?? null, purgeDeps)
     // Case-folded compare: Entra issues `tid` as a lowercase GUID, but the portal's "Directory (tenant)
     // ID" is routinely pasted in uppercase. A raw !== turned that casing difference into a permanent
     // lockout — the config still counts as configured, so the wall stays up and Settings stays locked
-    // while every retry denies again. expectedTenant is logged so the mismatch is diagnosable at all
-    // (the user-facing string is unchanged: SignInWall keys its friendlier copy off it).
+    // while every retry denies again. expectedTenant is logged for a re-readable file source only.
+    // Env and Keychain ids stay out of the audit (the user-facing string is unchanged).
     if (!tenantMatches(tid, cfg.tenantId)) {
       await purgeRejected()
-      auditLog('auth.denied', {
-        domain: cfg.allowedDomain,
-        attemptedEmail: email,
-        attemptedTenant: tid,
-        expectedTenant: cfg.tenantId
-      })
+      const expected = lkgWriteAllowed(ranked.source) ? cfg.tenantId : undefined
+      auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid, expected))
       return { ok: false, configured: true, error: 'That account is outside your organization.' }
     }
-    if (!email.endsWith(`@${cfg.allowedDomain.toLowerCase()}`)) {
+    if (!emailOnAllowedDomain(email, cfg.allowedDomain)) {
       await purgeRejected()
-      auditLog('auth.denied', { domain: cfg.allowedDomain, attemptedEmail: email, attemptedTenant: tid })
+      auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid))
       return { ok: false, configured: true, error: `Use your @${cfg.allowedDomain} account.` }
     }
 
@@ -851,26 +789,21 @@ export async function signIn(): Promise<SignInResult> {
       tid,
       at: Date.now()
     })
-    // Only NOW — a real interactive sign-in has actually validated and established a session — does
-    // SSO count as "genuinely usable". See the sticky-configured comment block above readConfig().
-    // ORDER MATTERS: write the LKG recovery config BEFORE the sticky flag, so the invariant
-    // "sticky ⟹ a recovery config exists" holds even if the process dies between the two writes.
-    // If the flag were written first and writeLkgConfig then failed/crashed, a later "Reset SSO" +
-    // session-expiry would strand the user behind an enforced wall with no config to sign in against
-    // (unrecoverable brick). LKG-first makes that ordering window safe.
-    writeLkgConfig(cfg)
-    writeStickyConfigured()
+    // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
+    await removeOtherAccounts(pca, result.account ?? null)
+    if (!lkgWriteAllowed(ranked.source) || writeLkgConfig(cfg)) writeStickyConfigured()
     auditLog('auth.signin', { domain: cfg.allowedDomain })
     signInBackoff.recordSignInSuccess()
     return { ok: true, configured: true, email }
   } catch (e) {
+    // The user's own cancel from the wall: no backoff, no failure audit.
+    if (e instanceof SignInCancelled) return { ok: false, configured: true, error: e.message }
     signInBackoff.recordSignInFailure()
     auditLog('auth.signin_failed', { reason: coarseSignInFailure(e), consecutive: signInBackoff.failures })
-    return { ok: false, configured: true, error: e instanceof Error ? e.message : String(e) }
+    return { ok: false, configured: true, error: signInFailureText(lkgWriteAllowed(ranked.source), e, cfg) }
   } finally {
-    // Always release the single-flight latch — success, denial, timeout, or throw — so a failed attempt
-    // never wedges sign-in permanently.
-    signInInFlight = false
+    // Always release the latch, whatever the outcome, so a failed attempt never wedges sign-in.
+    endSignIn()
   }
 }
 
@@ -896,12 +829,15 @@ export async function signIn(): Promise<SignInResult> {
  */
 export function resetSelfServeSso(): boolean {
   loadSession()
-  if (session) return false // must have NO live session
-  if (authEnforced()) return false // env/managed requireAuth stays locked
-  if (isAdminManagedEnforced()) return false // admin-trusted managed policy stays locked
-  if (isStickyConfigured()) return false // prior genuine sign-in → LKG recovery exists, not a brick
   const s = readSettingsAzure()
-  if (!s.clientId && !s.tenantId && !s.allowedDomain) return false // nothing self-serve to clear
+  const allowed = selfServeResetAllowed({
+    hasSession: !!session,
+    enforced: authEnforced(),
+    adminManaged: isAdminManagedEnforced(),
+    sticky: isStickyConfigured(),
+    hasSelfServeFields: Boolean(s.clientId || s.tenantId || s.allowedDomain)
+  })
+  if (!allowed) return false
   invalidateSpeechAuthLease()
   setSettings({ azureClientId: '', azureTenantId: '', azureAllowedDomain: '' })
   // This path writes settings directly (store.setSettings), bypassing the settingsSet IPC handler, so
@@ -934,18 +870,22 @@ export function resetSelfServeSso(): boolean {
  *    unauthenticated renderer point SSO at a different tenant — that is the attack `isStickyConfigured`
  *    exists to stop, and this must not reopen it.
  *
+ * The F-01 packaged no-SSO wall is deliberately NOT a bootstrap case: if it were, any local user could lift
+ * that wall by pointing SSO at a tenant they control. It is unlocked by machine-wide managed-config instead
+ * (Entra IDs, or `allowNoSso`), which only an administrator can write.
+ *
  * Why widening it is still safe. Writing these fields cannot lift enforcement: `authEnforced()` reads
  * env and managed-config only, and never these. It cannot override an org deployment either: `readConfig`
- * resolves env → managed → settings, so on a fleet whose admin supplied azure the write is simply inert.
+ * resolves env → managed → Keychain → settings, so an admin azure block makes the write inert.
  * The caller (index.ts's settingsSet) additionally narrows the patch to exactly these three keys, so no
  * other privileged setting rides along. The whole reachable effect is: a device that has NEVER signed in
  * successfully, and is walled, can set or correct its own self-serve tenant.
  */
 export function ssoBootstrapAllowed(): boolean {
   loadSession()
-  if (session) return false
-  if (!authEnforced()) return false // a self-serve wall already has the MQA-107 reset escape hatch
-  return !isStickyConfigured()
+  return ssoBootstrapDecision({
+    hasSession: !!session, enforced: authEnforced(), sticky: isStickyConfigured()
+  })
 }
 
 export function signOut(): void {

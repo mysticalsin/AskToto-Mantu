@@ -14,12 +14,7 @@ import {
 } from '@shared/license-types'
 import { getLicenseClient } from './client'
 import { formatSerialDisplay, hashDeviceId, resolveDeviceIdentity } from './device'
-import {
-  assignMemberNumber,
-  formatInstalledLabel,
-  memberNumberLabel,
-  readInstallIdentity
-} from './install'
+import { assignMemberNumber, formatInstalledLabel, memberNumberLabel, readInstallIdentity } from './install'
 import { verifyLicenseJws } from './jws'
 import { clearLicenseCache, readLicenseCache, writeLicenseCache } from './secret-store'
 import { extractJwsFromLicenseFile, managedLicensePresent, parseLicenseMetis } from './airgap'
@@ -97,7 +92,11 @@ export async function activate(key: string): Promise<MemberActivateResult> {
   const verified = verifyLicenseJws(response.jws, { expectedSub: hashDeviceId(device.stableId, device.platform) })
   if (!verified.ok) {
     const s = status()
-    return { ok: false, error: verified.error === 'invalid' ? 'tampered' : verified.error, status: { ...s, error: verified.error } }
+    return {
+      ok: false,
+      error: verified.error === 'invalid' ? 'tampered' : verified.error,
+      status: { ...s, error: verified.error }
+    }
   }
   writeLicenseCache({
     jws: response.jws,
@@ -137,13 +136,14 @@ export async function importLicenseMetis(raw: string, source: 'file' | 'mdm' = '
   return { ok: true, status: status() }
 }
 
-let registerAttempted = false
+/** True while a register request is in flight; cleared on settle so a failure retries on the next call. */
+let registerInFlight = false
 
 export function maybeRegisterInstall(): void {
-  if (registerAttempted) return
+  if (registerInFlight) return
   const install = readInstallIdentity()
   if (install.memberNumber != null) return
-  registerAttempted = true
+  registerInFlight = true
   const client = getLicenseClient(getSettings().licenseServerUrl)
   void client
     .registerInstall({
@@ -157,13 +157,16 @@ export function maybeRegisterInstall(): void {
       }
     })
     .catch(() => {
-      /* pending stays pending */
+      /* pending stays pending; the next call retries */
+    })
+    .finally(() => {
+      registerInFlight = false
     })
 }
 
 /** Test hook: allow a suite to retry register-install. */
 export function resetRegisterAttemptForTests(): void {
-  registerAttempted = false
+  registerInFlight = false
 }
 
 export function identitySnapshot(): IdentitySnapshot {

@@ -21,6 +21,7 @@ import { CHORD_PLATFORM_DEFAULTS } from '@shared/voice/modifier-mask'
 import { auditLog, mainLog } from '../logger'
 import { macWatchModifiersSpawnSpec } from '../mac-helper'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
+import { WINDOWS_POWERSHELL } from '../win-security'
 import { createQaChordFifoSource } from '../qa-voice-hooks'
 import {
   spawnLineHelper,
@@ -37,22 +38,40 @@ import {
 
 const WIN_KEYWATCH_INTERVAL_MS = 40
 
+/** The Windows hold-chord helper, shipped beside the dictation script (resources/win-ax, so every package profile has it). */
+export const WIN_KEYWATCH_SCRIPT_RELATIVE = join('win-ax', 'metis-keywatch.ps1')
+
 /**
- * The Windows helper `metis-keywatch.exe` (native/win-keywatch) is BLOCKED: it is not written, built or shipped yet
- * (it needs a Windows build lane and a signing route, and cannot be run on this Mac). The spawn spec therefore
- * resolves to null today and the Windows watcher is inert. The moment a build ships the binary under
- * `<resources>/win-keywatch/`, this returns its spec and the same watcher runs, speaking the same
- * `m <mask> <seq>` protocol (src/shared/voice/modifier-mask.ts).
+ * The Windows helper `metis-keywatch.ps1` polls GetAsyncKeyState and speaks the same `m <mask> <seq>` protocol as the
+ * macOS helper (src/shared/voice/modifier-mask.ts). It is a script for the same reason the dictation insertion helper
+ * is (win-ax-helper.ts): the app ships no native modules, polling needs no hook, no elevation and no prompt, and a
+ * compiled helper would add a signing surface. The launch contract is the pinned absolute System32 powershell.exe,
+ * `-File`, and two plain positional words (poll interval in ms, then Metis's own pid so the helper exits with it).
+ * Null when the script is not in the package (the watcher is then inert and Settings says so).
  */
 export function winKeywatchSpawnSpec(input: {
   resourcesPath: string
   exists: (path: string) => boolean
   intervalMs?: number
+  parentPid?: number
+  powershell?: string
 }): LineHelperSpec | null {
   if (!input.resourcesPath) return null
-  const command = join(input.resourcesPath, 'win-keywatch', 'metis-keywatch.exe')
-  if (!input.exists(command)) return null
-  return { command, args: ['--interval-ms', String(input.intervalMs ?? WIN_KEYWATCH_INTERVAL_MS)] }
+  const script = join(input.resourcesPath, WIN_KEYWATCH_SCRIPT_RELATIVE)
+  if (!input.exists(script)) return null
+  return {
+    command: input.powershell ?? WINDOWS_POWERSHELL,
+    args: [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      script,
+      String(input.intervalMs ?? WIN_KEYWATCH_INTERVAL_MS),
+      String(input.parentPid ?? process.pid)
+    ]
+  }
 }
 
 type PowerEvent = 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'
@@ -82,6 +101,8 @@ export interface VoiceChordWiringDeps {
   log?(message: string): void
   /** The consumer of chord events (the voice turn, V02). */
   onChordEvent?(event: ChordWatcherEvent): void
+  /** The chord went down and may become a hold (`start`), or that press ended without one (`cancel`). See chord-watcher.ts. */
+  onPending?(phase: 'start' | 'cancel'): void
   /**
    * Let the QA chord FIFO source (qa-voice-hooks.ts, V08) replace the helper as the line source. Only the voice hold sets
    * this: a second watcher on the same FIFO would split its lines. Honoured only by the QA-identity build.
@@ -149,6 +170,7 @@ export function createVoiceChordWiring(deps: VoiceChordWiringDeps): VoiceChordWi
       clear: (handle) => clearTimeout(handle as NodeJS.Timeout)
     },
     onEvent: (event) => deps.onChordEvent?.(event),
+    onPending: deps.onPending,
     onStatus: (status) => {
       ;(deps.log ?? ((message) => mainLog.info(message)))(`[voice-chord] ${status}`)
       deps.onStatus?.(status)

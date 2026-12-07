@@ -20,3 +20,6 @@ export function brainPreservedRelDir(): string {
 export function brainDir(settings: Settings, relRoot: string = brainRelDir()): string {
   return join(resolveMeetingsFolder(settings), relRoot)
 }
+
+/** The erasure suppression list (forget-suppress.ts). Named here so store.ts can keep it across a rebuild without a cycle. */
+export const FORGOTTEN_FILE = 'forgotten.json'

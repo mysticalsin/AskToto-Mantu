@@ -12,7 +12,7 @@ const GUARD_NAMES = ['assertMainWindow', 'denyIfLimited', 'assertBrainReader', '
 const GUARD_CALL = new RegExp(`(?<![\\w$.])(?<!function\\s+)(?:${GUARD_NAMES.join('|')})\\s*\\(`, 'g')
 const TEST_CASE = /(?<![\w$.])(?:it|test)(?:\.(?:only|skip|concurrent|each))?\s*\(/g
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/
-const GUARD_FILE = /^(?:src|operator|license-server)\/.*\.[cm]?[jt]sx?$/
+const GUARD_FILE = /^(?:src|operator)\/.*\.[cm]?[jt]sx?$/
 
 export function countTestCases(source) {
   return source.match(TEST_CASE)?.length ?? 0

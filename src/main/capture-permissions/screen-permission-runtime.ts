@@ -8,13 +8,13 @@
  * first use, which the boot sequence forces early so the launch-time status is the real one.
  */
 import { app, desktopCapturer, shell, systemPreferences } from 'electron'
-import { settleFireAndForget } from '../ipc/settle-promise'
+import { appBundlePathFromExec } from '@shared/capture-rights'
 import { getSettings, setSettings } from '../store'
 import { auditLog, mainLog } from '../logger'
 import { getBundleCopies, getCodeIdentity } from '../mac-helper'
 import { probeScreenCapture, setScreenDiagnosisProvider, windowsScreenStatus } from '../platform-perms'
 import { resumeScreenRepair } from '../permission-repair'
-import { QA_IDENTITY_BUILD } from '../qa-hooks'
+import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { isUsableScreenSource } from '../screen-capture'
 import { acquireLoopbackScreenSource } from './loopback-grant'
 import { createScreenPermission, type ScreenPermission } from './screen-permission'
@@ -30,17 +30,13 @@ export function screenPermission(): ScreenPermission {
     execPath: process.execPath,
     bundleId: APP_BUNDLE_ID,
     launchedAt: Math.round(Date.now() - process.uptime() * 1000),
-    readStatus: () =>
-      process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
+    readStatus: () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus()),
     getState: () => getSettings().permissionState,
     setState: (next) => {
       try {
         setSettings({ permissionState: next })
       } catch (e) {
-        mainLog.warn(
-          '[permissions] could not persist Screen Recording history:',
-          e instanceof Error ? e.message : String(e)
-        )
+        mainLog.warn('[permissions] could not persist Screen Recording history:', e instanceof Error ? e.message : String(e))
       }
     },
     loadIdentity: getCodeIdentity,
@@ -53,10 +49,12 @@ export function screenPermission(): ScreenPermission {
  *  build's signature and installed copies in the background (read-only helper calls). */
 export function initScreenPermission(): void {
   const sp = screenPermission()
-  setScreenDiagnosisProvider(() => ({ screenDiagnosis: sp.diagnose(), identity: sp.identity() }))
-  void sp
-    .loadInstallFacts()
-    .catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
+  setScreenDiagnosisProvider(() => ({
+    screenDiagnosis: sp.diagnose(),
+    identity: sp.identity(),
+    appBundlePath: appBundlePathFromExec(process.execPath)
+  }))
+  void sp.loadInstallFacts().catch((e) => mainLog.warn('[permissions] install facts unavailable:', e instanceof Error ? e.message : String(e)))
 }
 
 /** A deliberate ask (onboarding, the post-Repair boot, the Settings check): on macOS this capture is what
@@ -94,6 +92,6 @@ export function resumeScreenRepairOnBoot(): void {
   void resumeScreenRepair({
     takePending: () => screenPermission().takePendingRepair(),
     probe: probeScreenWithHistory,
-    openScreenRecordingPane: () => settleFireAndForget(shell.openExternal(SCREEN_RECORDING_PANE))
+    openScreenRecordingPane: () => void shell.openExternal(SCREEN_RECORDING_PANE).catch(() => undefined)
   })
 }

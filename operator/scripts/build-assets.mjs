@@ -369,13 +369,13 @@ function contrastRatio(hexA, hexB) {
 const THEMES = {
   light: {
     bg: '#f8f6fd', surface: '#ffffff', surface2: '#f5f1fc',
-    ink: '#170826', ink2: '#5c5273', ink3: '#66607d',
+    ink: '#1a0033', ink2: '#5c5273', ink3: '#66607d',
     accentFill: '#7f00da', accentInk: '#ffffff', accentSoft: '#f1e6fb', accentText: '#7f00da'
   },
   dark: {
-    bg: '#0b0813', surface: '#120e1c', surface2: '#1a1526',
-    ink: '#f3eefb', ink2: '#a99fc0', ink3: '#89809e',
-    accentFill: '#8a2be2', accentInk: '#ffffff', accentSoft: '#231437', accentText: '#b98cff'
+    bg: '#10021f', surface: '#1a0033', surface2: '#240742',
+    ink: '#ffffff', ink2: '#d8c8f0', ink3: '#b4a0d4',
+    accentFill: '#7f00da', accentInk: '#ffffff', accentSoft: '#2d0e52', accentText: '#d0a8ff'
   }
 }
 

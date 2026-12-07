@@ -58,3 +58,18 @@ describe('index.ts Q12 wiring', () => {
     expect(fn).not.toMatch(/sendHotkey\('toggle-listen'\)|meetingStartActivationAuthority/)
   })
 })
+
+describe('index.ts push queue wiring (T9)', () => {
+  it('the live push write runs only under the queue sending mark, and a taken mark reports and queues nothing', () => {
+    const fn = body('ipcMain.handle(IPC.mcpPush', '\n  })\n')
+    // One write in the handler, and it is the withSend callback: a direct write would let the retry tick send
+    // the same action beside the live attempt.
+    expect(fn.match(/mcpCallRuntime\(\)\.write\(/g) ?? []).toHaveLength(1)
+    expect(fn).toMatch(/pushQueue\.withSend\(crmId, \(\) =>\s*mcpCallRuntime\(\)\.write\(/)
+    // A taken mark returns before anything is reported or queued.
+    const refusal = fn.indexOf("if (!r) return { ok: false, error: 'This push is already being sent.' }")
+    expect(refusal).toBeGreaterThan(-1)
+    expect(refusal).toBeLessThan(fn.indexOf('recordOperatorCrmSend'))
+    expect(refusal).toBeLessThan(fn.indexOf('pushQueue.enqueue'))
+  })
+})

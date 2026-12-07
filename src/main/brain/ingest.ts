@@ -1,4 +1,5 @@
 import { basename, join, resolve } from 'node:path'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import type { Settings, AskStart } from '@shared/ipc'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
 import {
@@ -11,6 +12,7 @@ import {
 import { fnv1a } from '@shared/hash'
 import { getSettings, getApiKey, getAllowedProviders, setApiKey, setSettings } from '../store'
 import { createStream } from '../llm'
+import { cappedNotice } from '../llm/capped-notice'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
 import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
@@ -44,8 +46,8 @@ import {
   type SourceScan
 } from './inputs'
 // Static (eager) import — NOT `await import()`: the main process is bytecode-compiled and dynamic import
-// throws there (see llm/dust.ts's own note). dustcli.ts imports nothing from brain/, so no cycle.
-import { refreshDustCliSession } from '../dustcli'
+// throws there (see llm/dust.ts's own note). dust-oauth.ts imports nothing from brain/, so no cycle.
+import { refreshDustOAuthSession } from '../dust-oauth'
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
@@ -87,9 +89,17 @@ import {
 } from './store'
 import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
+import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
-import { enqueueJobs, isJobAdmissionOpen, runJobInPartition, settleJobCallbacks } from './ingest-job-hooks'
+import {
+  closeJob,
+  currentPartitionId,
+  enqueueJobs,
+  isJobAdmissionOpen,
+  runJobInPartition,
+  settleJobCallbacks
+} from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
 import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
@@ -196,6 +206,7 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     if (allowed && !allowed.includes(p)) continue
     const def = PROVIDERS[p]
     if (!def) continue
+    if (cappedNotice(p, def.label)) continue
     const key = getApiKey(p)
     const operatorTransport = !key && def.kind !== 'cli' && funded.includes(p) ? transport : null
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
@@ -265,22 +276,22 @@ function isIngestTransportFailure(err: unknown): boolean {
 }
 
 /**
- * MQA-055: re-mint an expired Dust OAuth token so a background extraction self-heals instead of dying on
- * a 401. Dust CLI tokens live ~1h; ingest was the ONLY Dust caller that omitted this option, so an
- * unattended backfill spanning the token's expiry failed every remaining meeting while the very same
- * request through the ask path succeeded. Not a shared helper with index.ts's two identical closures:
+ * MQA-055: re-mint an expired native OAuth Dust token so a background extraction self-heals instead of
+ * dying on a 401. Tokens live ~1h. A pasted key cannot be re-minted. Not a shared helper with index.ts:
  * index.ts owns the interactive paths and this file must not import it (it is imported BY index.ts).
- * refreshDustCliSession is single-flighted with a 30s result cache, so concurrent extractions cannot
- * burn the rotating refresh token.
+ * The OAuth refresh is single-flighted, so concurrent extractions cannot burn the rotating refresh token.
  */
 async function refreshDustAuthForIngest(): Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null> {
-  const fresh = await refreshDustCliSession()
-  if (!fresh.ok || !fresh.token || !fresh.workspaceId) return null
-  setApiKey('dust', fresh.token)
-  const baseURL = fresh.baseUrl || 'https://dust.tt'
-  setSettings({ dustWorkspaceId: fresh.workspaceId, dustBaseUrl: baseURL, dustTokenMintedAt: Date.now() })
+  const settings = getSettings()
+  if (settings.dustSessionOrigin !== 'oauth') return null
+  const fresh = await refreshDustOAuthSession()
+  if (!fresh.ok || !fresh.token) return null
   auditLog('dust.token.refreshed', {})
-  return { apiKey: fresh.token, workspaceId: fresh.workspaceId, baseURL }
+  return {
+    apiKey: fresh.token,
+    workspaceId: settings.dustWorkspaceId,
+    baseURL: settings.dustBaseUrl || 'https://dust.tt'
+  }
 }
 
 /** Run one accumulate-the-stream completion against a SPECIFIC candidate. Rejects on stream error. */
@@ -296,7 +307,7 @@ function runCompletionOnce(
   const isLocal = provider === 'local'
   const req: AskStart = isLocal
     ? ({ id, mode: 'summary', prompt: '', transcript: userText, history: [] } as AskStart)
-    : ({ id, mode: 'recap', prompt: userText, history: [] } as AskStart)
+    : ({ id, mode: 'recap', prompt: userText, transcript: userText, history: [] } as AskStart)
   return new Promise<string>((resolve, reject) => {
     let out = ''
     createStream({
@@ -500,6 +511,8 @@ type Job = {
   /** Attribution for a team transcript: the shared folder's own name, stamped onto the extraction as
    *  source_team so team-contributed knowledge stays distinguishable. Undefined for the user's own meetings. */
   label?: string
+  /** Q04b: per-meeting edit re-ingest (rename, recap edit, debrief, speaker backfill). */
+  reingest?: boolean
   /** mtime/size snapshot at queue time; a later edit must not be merged incrementally. */
   sourceVersion?: string
   /** Who queued it. Automatic model-backed backfill jobs wait for the maintenance gate. */
@@ -524,6 +537,7 @@ function isUnattendedModelWork(job: Job): boolean {
 function promoteQueuedBackfill(): void {
   for (const job of queue) if (job.origin === 'backfill') job.trigger = 'user'
   if (backfillPreparing) pendingBackfillTrigger = 'user'
+  if (sourceRefreshRunning || rebuildStarting) pendingSourceRefreshTrigger = 'user'
   pump()
 }
 
@@ -564,6 +578,7 @@ let pendingBackfillTrigger: WorkTrigger = 'automatic'
 // A source refresh is a clean rebuild scheduled by the durable index marker. Keep it distinct from a
 // normal backfill so a later periodic scan cannot start a second rebuild while corrections replay.
 let sourceRefreshRunning = false
+let pendingSourceRefreshTrigger: WorkTrigger = 'automatic'
 // `done` is a terminal queue count, not a successful-ingest count. Keep failures separately so the
 // renderer can show honest progress instead of saying every settled job was mapped successfully.
 let backfillFailed = 0
@@ -578,6 +593,7 @@ type BackfillObserver = {
   settling: boolean
   published: boolean
   initialOkSourceVersions: Map<string, string | undefined>
+  nonSourceIncomplete?: boolean
   error?: CompletionError
 }
 export let backfillObserver: BackfillObserver | null = null
@@ -1050,6 +1066,10 @@ export async function ingestExtraction(
   const aliasMap = readAliasMap(s)
   applyCorrections(x, aliasMap)
   await writeMeetingExtraction(s, extractionSlug(key), x)
+  // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
+  if (x.call_type?.category !== 'recruiting') {
+    await enrichAgendaWithMeetingExtraction(s, x).catch(() => undefined)
+  }
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
@@ -1176,17 +1196,39 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
   }
 }
 
+export interface IngestSettledEvent {
+  file: string
+  key: string
+  source: 'meetings' | 'team'
+  origin: 'live' | 'backfill'
+  ok: boolean
+  unreadable: boolean
+  reingest: boolean
+  settings: Settings
+}
+
+let ingestSettledHook: ((event: IngestSettledEvent) => Promise<void> | void) | null = null
+
+/** Register a post-ingest lifecycle hook (deterministic fallback, graph sync, UI notify). Pass null to clear. */
+export function setIngestSettledHook(hook: ((event: IngestSettledEvent) => Promise<void> | void) | null): void {
+  ingestSettledHook = hook
+}
+
 /** The local-mutation half of a job: ingest (or record the error), then a live job's own immediate lint.
  *  `origin: 'live'` = a just-saved/just-debriefed meeting ingested one at a time (enqueueIngest) — its
  *  warnings must refresh right away. `origin: 'backfill'` = a job queued by startBackfill; linting is
  *  deferred to maybeFinishDrain() so a 100+ meeting backfill re-lints the whole brain ONCE, not once per
  *  meeting (lintBrain walks every person + deal entity file — O(entities) work per call). Always called
  *  through store.ts's withEntityLock (never directly) so two of these never run concurrently. */
-async function finishJob(result: JobResult): Promise<void> {
+async function finishJob(result: JobResult): Promise<IngestSettledEvent | null> {
   const { job, s } = result
-  if ((result.ok === false && result.aborted) || !isJobAdmissionOpen(job)) return
   let failed = false
+  let aborted = false
   try {
+    if ((result.ok === false && result.aborted) || !isJobAdmissionOpen(job)) {
+      aborted = true
+      return null
+    }
     try {
       if (!result.ok) throw result.error
       await ingestExtraction(
@@ -1201,7 +1243,10 @@ async function finishJob(result: JobResult): Promise<void> {
         result.sourceDigest,
         result.sourceRootId
       )
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       auditLog('brain.ingest', { ok: true, source: job.source })
       {
         // Time saved: 2 min per captured commitment, cap 15. Only when ingest actually extracted some.
@@ -1215,7 +1260,10 @@ async function finishJob(result: JobResult): Promise<void> {
         }
       }
     } catch (e) {
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       failed = true
       completionError(
         e instanceof PublicationFailure ? 'publication-failed' : result.ok ? 'write-failed' : 'incomplete'
@@ -1243,17 +1291,37 @@ async function finishJob(result: JobResult): Promise<void> {
         }
         idx.revision += 1
       })
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       auditLog('brain.ingest', { ok: false, source: job.source })
     }
     if (job.origin === 'live') {
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       await updateIndex(s, (idx) => {
         idx.warnings = lintBrain(s)
       })
-      if (!isJobAdmissionOpen(job)) return
+      if (!isJobAdmissionOpen(job)) {
+        aborted = true
+        return null
+      }
       // Task MI-5: one index regen per live ingest, one per whole backfill drain, not per meeting.
       await trackedPublication(() => publishIndexes(s))
+    }
+    if (aborted || !isJobAdmissionOpen(job)) return null
+    return {
+      file: job.file,
+      key: jobKey(job),
+      source: job.source,
+      origin: job.origin,
+      ok: !failed,
+      unreadable: !result.ok && result.unreadable,
+      reingest: job.reingest === true,
+      settings: s
     }
   } catch (error) {
     failed = true
@@ -1261,7 +1329,7 @@ async function finishJob(result: JobResult): Promise<void> {
     throw error
   } finally {
     if (backfillObserver?.sources.has(jobKey(job))) backfillObserver.sources.set(jobKey(job), failed)
-    // A failed ledger write is still terminal work. Always advance here, in the serial entity lane,
+    // A failed ledger write or a closed job is still terminal work. Always advance here, in the serial entity lane,
     // without allowing a live job to change the separate historical-batch progress counters.
     if (job.origin === 'backfill') {
       backfillDone = Math.min(backfillTotal, backfillDone + 1)
@@ -1451,6 +1519,7 @@ function maybeFinishDrain(): void {
           try {
             await cb()
           } catch (e) {
+            if (backfillObserver && !(e instanceof PublicationFailure)) backfillObserver.nonSourceIncomplete = true
             completionError(e instanceof PublicationFailure ? 'publication-failed' : 'incomplete')
             mainLog.error('[brain] onDrained callback threw:', e)
           }
@@ -1523,6 +1592,13 @@ function pump(): void {
       endMaintenance?.()
       pump() // a slot just freed — start the next eligible extraction now, without waiting on this job's ingest
       void withEntityLock(() => runJobInPartition(result.job, () => finishJob(result)))
+        .then(async (settled) => {
+          if (ingestSettledHook && settled && isJobAdmissionOpen(job)) {
+            await runJobInPartition(result.job, async () => {
+              await ingestSettledHook!(settled)
+            })
+          }
+        })
         // Defensive: finishJob catches its own extraction/ingest errors internally and should never
         // reject, but if it somehow did, letting the rejection propagate unhandled would permanently wedge
         // the lane — every later caller's `.then()` chained onto a rejected promise skips straight to
@@ -1614,7 +1690,10 @@ export async function enqueueIngest(
   // never queues. jobKey(ownJob) === basename, so this still matches a genuine same-file own job.
   const tracked = [...queue, ...inFlightJobs].find((job) => jobKey(job) === key)
   if (tracked) {
-    const sameFile = resolve(tracked.file) === resolve(file)
+    const sameFile =
+      process.platform === 'win32'
+        ? withoutVerbatimPrefix(resolve(tracked.file)).toLowerCase() === withoutVerbatimPrefix(resolve(file)).toLowerCase()
+        : resolve(tracked.file) === resolve(file)
     if (sameFile) {
       if (assertAdmission) (tracked.admissionChecks ??= []).push(assertAdmission)
       if (onSettled) (tracked.settledCallbacks ??= []).push(settle)
@@ -1676,6 +1755,7 @@ export async function enqueueIngest(
     source: 'meetings',
     origin: 'live',
     trigger: 'user',
+    ...(reingest ? { reingest: true } : {}),
     ...(sourceVersion ? { sourceVersion } : {})
   }
   if (assertAdmission) job.admissionChecks = [assertAdmission]
@@ -1889,6 +1969,7 @@ export async function startRebuild(
     return await performStartRebuild(s, options)
   } finally {
     rebuildStarting = false
+    pendingSourceRefreshTrigger = 'automatic'
     maybeFinishDrain()
   }
 }
@@ -1903,7 +1984,7 @@ async function performStartRebuild(
       queued: 0,
       error: intelligenceNoProviderMessage(
         s,
-        'Connect an AI provider in Settings → AI, or enable Métis Local summaries before rebuilding Mantu Intelligence.'
+        'Connect an AI provider in Settings → AI before rebuilding Mantu Intelligence.'
       )
     }
   }
@@ -1965,16 +2046,19 @@ async function performStartRebuild(
     i.revision = before.revision + 1
     i.sourceRefreshRequested = preserveSourceRefresh
   })
-  const r = await startReplayBackfill(s, { allowSourceRefresh: true, trigger: options.trigger }, options.onFinished)
+  const effectiveTrigger: WorkTrigger | undefined =
+    options.trigger === 'user' || pendingSourceRefreshTrigger === 'user' ? 'user' : options.trigger
+  pendingSourceRefreshTrigger = 'automatic'
+  const r = await startReplayBackfill(s, { allowSourceRefresh: true, trigger: effectiveTrigger }, options.onFinished)
   return { queued: r.queued }
 }
 
-/**
- * The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): retract everything derived from it (retract-meeting.ts)
- * while its extraction still names it, then drop the extraction and the ledger row. No LLM; the refresh is optional.
- */
+/** The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): close any job still queued or extracting for it,
+ *  retract everything derived from it while its extraction still names it, then drop the extraction and the ledger row. */
 export async function exciseDeletedMeeting(s: Settings, file: string): Promise<{ gone: boolean }> {
   const key = basename(file)
+  // Closed before the lock wait: a job past the lock lands its writes first, and the retraction below removes them.
+  for (const job of [...queue, ...inFlightJobs]) if (jobKey(job) === key) closeJob(job)
   const retraction = await retractMeeting(s, key)
   const removed = removeMeetingExtraction(s, extractionSlug(key))
   await updateIndex(s, (idx) => {
@@ -2021,7 +2105,7 @@ export async function requestSourceRefresh(s: Settings = getSettings(), assertAd
   assertAdmission?.()
 }
 
-async function maybeStartSourceRefreshAsync(assertAdmission?: () => void): Promise<void> {
+async function maybeStartSourceRefreshAsync(assertAdmission?: () => void, trigger?: WorkTrigger): Promise<void> {
   if (sourceRefreshRunning || rebuildStarting || rebuildWorkBusy()) return
   const s = getSettings()
   const unavailable = await indexUnavailableAsync(s)
@@ -2039,6 +2123,7 @@ async function maybeStartSourceRefreshAsync(assertAdmission?: () => void): Promi
   sourceRefreshRunning = true
   void startRebuild(s, {
     sourceRefresh: true,
+    ...(trigger ? { trigger } : {}),
     onFinished: () => {
       sourceRefreshRunning = false
       sourceRefreshWorkKeys = new Set()
@@ -2082,10 +2167,10 @@ function maybeStartSourceRefresh(): void {
  * alone would miss that window entirely.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
+  if (!currentPartitionId()) return
   try {
     const s = getSettings()
-    const unavailable = await indexUnavailableAsync(s)
-    if (unavailable) {
+    if (await indexUnavailableAsync(s)) {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
@@ -2101,9 +2186,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
         : await startBackfill(undefined, { trigger: 'automatic' })
       if (r.queued > 0) mainLog.info(`[brain] resuming interrupted backfill: ${r.queued} transcripts remaining`)
     } else if (idx.replayPending) {
-      // The backfill portion of an interrupted rebuild already finished (or never had any work) before
-      // the crash, but the journal replay step itself never completed — nothing left to queue, just run
-      // the replay now.
+      // Backfill finished before the crash, but the journal replay step did not — run the replay now.
       void finishRebuildReplay(s).catch((error) => mainLog.error('[brain] pending rebuild replay failed:', error))
     }
   } catch {
@@ -2220,7 +2303,7 @@ async function requestBackfillRunAsync(
     }
     observeSourceRefreshWorkFromIndex(before)
     const startingSourceRefresh = before.sourceRefreshRequested && !before.replayPending && !sourceRefreshRunning
-    if (startingSourceRefresh) await maybeStartSourceRefreshAsync()
+    if (startingSourceRefresh) await maybeStartSourceRefreshAsync(undefined, options.trigger)
     // A source-refresh rebuild owns the follow-up scan. Do not race it with a plain forced backfill:
     // startRebuild's async preflight would otherwise see this request's scan as overlapping work.
     run.result =
@@ -2238,8 +2321,10 @@ async function requestBackfillRunAsync(
       !rebuildReplayTask &&
       !hasActiveBackfill() &&
       !backfillLintPending
-    )
+    ) {
+      observer.nonSourceIncomplete = true
       completionError('incomplete')
+    }
   } catch (error) {
     await observeSourcesReachableDuringFailedScan(observer)
     await preserveSourceRefreshRetryWorkFromObserver(observer)
@@ -2292,7 +2377,10 @@ function addCompletionGate(observer: BackfillObserver, prerequisite?: Promise<un
     .then(
       () => {},
       () => {
-        if (backfillObserver === observer) completionError('incomplete')
+        if (backfillObserver === observer) {
+          observer.nonSourceIncomplete = true
+          completionError('incomplete')
+        }
       }
     )
     .then(() => {
@@ -2345,6 +2433,7 @@ function maybeCompleteBackfillRun(): void {
       completionError('scan-failed')
     } else {
       const idx = await readIndexAsync(observer.s)
+      let verifiedIncomplete = false
       for (const [key, version] of current) {
         const record = idx.ingested[key]
         if (record?.ok && record.sourceVersion === version) {
@@ -2353,11 +2442,26 @@ function maybeCompleteBackfillRun(): void {
           continue
         }
         observeSource(key)
+        verifiedIncomplete = true
         // Check AFTER publication as well as recap prerequisites: either can overlap source writes.
         completionError(!record?.ok && !hasUsableProvider(getSettings()) ? 'no-provider' : 'incomplete')
       }
-      if (Object.keys(idx.ingested).some((key) => !current.has(key)) || idx.replayPending || idx.sourceRefreshRequested)
+      if (
+        Object.keys(idx.ingested).some((key) => !current.has(key)) ||
+        idx.replayPending ||
+        idx.sourceRefreshRequested
+      ) {
+        verifiedIncomplete = true
         completionError('incomplete')
+      }
+      // If a transient LLM extraction error set 'incomplete' earlier, but the post-ingest deterministic
+      // fallback or re-ingest recovered every meeting on disk to ok at its exact current sourceVersion,
+      // clear the stale 'incomplete' error so Intelligence does not show a false "Retry Update" banner.
+      // Never clear an 'incomplete' error caused by a rejected prerequisite gate (such as a failed recap).
+      if (!verifiedIncomplete && !observer.nonSourceIncomplete && observer.error === 'incomplete') {
+        observer.error = undefined
+        for (const key of observer.sources.keys()) observer.sources.set(key, false)
+      }
     }
     await updateIndex(observer.s, (idx) => {
       idx.backfillRequested = !!observer.error
@@ -2429,9 +2533,12 @@ async function startBackfillAsync(
       updateIndexDetached(s, (i) => {
         i.backfillRequested = true
       })
+    const drift = classifySourceDrift(scan, idx)
+    const reingestKeys = new Set(options.reingestKeys)
+    for (const k of drift.changed) reingestKeys.add(k)
     const already = new Set(
       Object.entries(idx.ingested)
-        .filter(([k, v]) => v.ok && !options.reingestKeys?.has(k))
+        .filter(([k, v]) => v.ok && !reingestKeys.has(k))
         .map(([k]) => k)
     )
     // An extraction file is a resumable checkpoint, not proof of a successful ingest: a crash can land
@@ -2479,7 +2586,10 @@ async function startBackfillAsync(
         continue
       }
       if (admission.action === 'revive') toRevive.push(source.key)
-      const strategy = extractedSlugs.has(extractionSlug(source.key)) ? ('reconcile' as const) : undefined
+      const strategy =
+        !reingestKeys.has(source.key) && extractedSlugs.has(extractionSlug(source.key))
+          ? ('reconcile' as const)
+          : undefined
       if (providerAvailable || strategy === 'reconcile') {
         candidates.push({
           file: source.file,
@@ -2588,6 +2698,14 @@ async function consumeDailyBackfillRun(s: Settings): Promise<boolean> {
   return true
 }
 
+/** Sole release of the request latch; a joined run copies this flag, so every exit past the latch ends here. */
+function releaseBackfillPreparing(): void {
+  backfillPreparing = false
+  pendingBackfillTrigger = 'automatic'
+  if (backfillObserver) backfillObserver.preparing = false
+  maybeFinishDrain()
+}
+
 async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise<BackfillStartResult> {
   const s = getSettings()
   if (options.trigger === 'user') promoteQueuedBackfill()
@@ -2615,23 +2733,19 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
   }
   backfillPreparing = true
   pendingBackfillTrigger = options.trigger ?? 'automatic'
-  // Named 06:00 / 12:00 / 18:00 America/Toronto slots and an explicit Update Intelligence click
-  // bypass the old 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings
-  // exist but have not been extracted.
+  // Named 06:00 / 12:00 / 18:00 local-time slots and an explicit Update Intelligence click bypass the old
+  // 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings exist but have not been extracted.
   if (!options.force && !(await consumeDailyBackfillRun(s))) {
     const unextracted = await hasUnextractedMeetings(s)
-    backfillPreparing = false
-    pendingBackfillTrigger = 'automatic'
-    if (unextracted) return { queued: 0, preparing: true }
-    return { queued: 0, upToDate: true }
+    releaseBackfillPreparing()
+    return unextracted ? { queued: 0, preparing: true } : { queued: 0, upToDate: true }
   }
 
   let idx: BrainIndex
   try {
     idx = await readIndexAsync(s)
   } catch (error) {
-    backfillPreparing = false
-    pendingBackfillTrigger = 'automatic'
+    releaseBackfillPreparing()
     throw error
   }
   if (!idx.backfillRequested)
@@ -2644,12 +2758,7 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
         mainLog.error('[brain] deferred backfill scan failed:', error)
         completionError('scan-failed')
       })
-      .finally(() => {
-        backfillPreparing = false
-        pendingBackfillTrigger = 'automatic'
-        if (backfillObserver) backfillObserver.preparing = false
-        maybeFinishDrain()
-      })
+      .finally(releaseBackfillPreparing)
   })
   return { queued: 0, preparing: true }
 }
@@ -2667,27 +2776,21 @@ export function requestBackfill(options: BackfillStartOptions = {}): BackfillSta
  * content away.
  */
 export async function reconcileMeetingsInBackground(): Promise<void> {
+  if (!currentPartitionId()) return
   try {
     const s = getSettings()
-    const unavailable = await indexUnavailableAsync(s)
-    if (unavailable) {
+    if (await indexUnavailableAsync(s)) {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    // MQA-023: a backfill with jobs still in flight owns the queue and must not be disturbed — but one
-    // whose jobs are all parked (provider lost mid-batch) is exactly what this tick has to revive, so it
-    // no longer bails on hasActiveBackfill() alone. requestBackfill re-pumps the stalled queue below.
+    // MQA-023: revive stalled/parked queues (provider lost mid-batch); only bail while jobs are in flight.
     if (backfillPreparing || sourceRefreshRunning || (hasActiveBackfill() && hasJobsInFlight())) return
     const idx = await readIndexAsync(s)
     const drift = await meetingSourceDrift(s, idx)
-    // D8-1: a missing source (or a refresh already requested) can only be cleared by a rebuild, which
-    // re-extracts everything, so it spends the daily budget. A changed source that is still present
-    // re-extracts only that meeting. Only a usable provider can spend either, so without one nothing is
-    // consumed or wiped.
+    // D8-1: missing source / refresh requires rebuild (daily budget); changed source re-extracts that meeting.
     if (idx.sourceRefreshRequested || drift.missing.length > 0 || drift.changed.length > 0) {
       const rebuild = idx.sourceRefreshRequested || drift.missing.length > 0
-      // The catches below: an async rejection escaping here would be reported as an unhandledRejection →
-      // a false app.crash record on EVERY 60s tick (same as MQA-155).
+      // Catch async rejections so they cannot surface as false app.crash ticks (MQA-155).
       if (!hasUsableProvider(s)) {
         if (rebuild)
           void requestSourceRefresh(s).catch((e) => mainLog.warn('[brain] source refresh request failed:', e))

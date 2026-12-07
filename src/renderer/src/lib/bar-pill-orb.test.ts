@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CIRCLE_REST_HOST_PX } from '@shared/overlay-orb'
 import { paintOrbFirstFrame } from './orb-first-frame'
@@ -19,8 +21,6 @@ import {
   orbAspectRatio,
   orbBoxForMood,
   orbHostPaintsText,
-  pillClickShouldExpand,
-  runOrbPillActivate,
   resolveBarOrbState,
   resolveOrbMood,
   shouldAnimateOrb,
@@ -98,39 +98,64 @@ describe('bar pill thinking-orb circle', () => {
     expect(resolveBarOrbState({ mood: 'idle', listening: true })).toBe('listening')
   })
 
-  it('click expands and drag does not', () => {
-    expect(pillClickShouldExpand(false)).toBe(true)
-    expect(pillClickShouldExpand(true)).toBe(false)
-    let n = 0
-    expect(runOrbPillActivate({ enableDrag: true, dragMoved: false, onActivate: () => { n++ } })).toBe(true)
-    expect(n).toBe(1)
-    expect(runOrbPillActivate({ enableDrag: true, dragMoved: true, onActivate: () => { n++ } })).toBe(false)
-    expect(n).toBe(1)
-    expect(runOrbPillActivate({ enableDrag: false, dragMoved: true, onActivate: () => { n++ } })).toBe(true)
-    expect(n).toBe(2)
+  it('orb rAF runs on a visible Bar circle and is off on Hide, Island, or a hidden document', () => {
+    for (const minimized of [false, true]) {
+      expect(
+        shouldRunOrbRaf({ minimized, barLayout: true, reducedMotion: false, documentHidden: false })
+      ).toBe(true)
+      expect(
+        shouldRunOrbRaf({ minimized, barLayout: false, reducedMotion: false, documentHidden: false })
+      ).toBe(false)
+      expect(
+        shouldRunOrbRaf({ minimized, barLayout: true, reducedMotion: false, documentHidden: true })
+      ).toBe(false)
+      expect(
+        shouldRunOrbRaf({ minimized, barLayout: false, reducedMotion: false, documentHidden: true })
+      ).toBe(false)
+    }
   })
 
-  it('orb rAF runs on a Bar circle and is off on Hide/Island', () => {
-    expect(
-      shouldRunOrbRaf({ minimized: false, barLayout: true, reducedMotion: false, documentHidden: false })
-    ).toBe(true)
-    expect(
-      shouldRunOrbRaf({ minimized: true, barLayout: false, reducedMotion: false, documentHidden: false })
-    ).toBe(false)
-    expect(
-      shouldRunOrbRaf({ minimized: true, barLayout: true, reducedMotion: true, documentHidden: false })
-    ).toBe(true)
-    expect(
-      shouldRunOrbRaf({ minimized: true, barLayout: true, reducedMotion: false, documentHidden: true })
-    ).toBe(false)
-    expect(
-      shouldRunOrbRaf({ minimized: true, barLayout: true, reducedMotion: false, documentHidden: false })
-    ).toBe(true)
+  it('stops the orb clock whenever reduced motion is on, including a visible Bar', () => {
+    for (const minimized of [false, true]) {
+      for (const barLayout of [false, true]) {
+        for (const documentHidden of [false, true]) {
+          expect(shouldRunOrbRaf({ minimized, barLayout, reducedMotion: true, documentHidden })).toBe(false)
+        }
+      }
+    }
   })
 
-  it('brand orbs keep animating even when OS reports reduced-motion', () => {
-    expect(shouldAnimateOrb(true)).toBe(true)
+  it('holds the package static frame under reduced motion and animates otherwise', () => {
+    expect(shouldAnimateOrb(true)).toBe(false)
     expect(shouldAnimateOrb(false)).toBe(true)
+    const visibleBar = { minimized: false, barLayout: true, documentHidden: false }
+    expect(shouldRunOrbRaf({ ...visibleBar, reducedMotion: true })).toBe(shouldAnimateOrb(true))
+    expect(shouldRunOrbRaf({ ...visibleBar, reducedMotion: false })).toBe(shouldAnimateOrb(false))
+  })
+
+  it('does not restart the rainbow under reduced motion, and keeps an opacity-only rec-dot pulse', () => {
+    const css = readFileSync(join(__dirname, '../styles/overlay-motion.css'), 'utf8').replace(/\r\n/g, '\n')
+    const start = css.indexOf('@media (prefers-reduced-motion: reduce)')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const block = css.slice(start)
+    expect(block).toMatch(/animation-duration:\s*0ms\s*!important/)
+    expect(block).not.toMatch(/rainbow/)
+    expect(block).not.toMatch(/1\.6s/)
+    const pulseAt = css.indexOf('@keyframes asktoto-loading-pulse')
+    const pulse = css.slice(pulseAt, start)
+    expect(pulse).toMatch(/opacity:\s*1;/)
+    expect(pulse).toMatch(/opacity:\s*0\.4;/)
+    expect(pulse).not.toMatch(/transform|scale/)
+    const recAt = block.indexOf('.rec-dot {')
+    expect(recAt).toBeGreaterThan(block.indexOf('animation-duration: 0ms !important'))
+    const recRule = block.slice(recAt, block.indexOf('}', recAt) + 1)
+    expect(recRule).toMatch(/animation:\s*asktoto-loading-pulse 1\.4s ease-in-out infinite !important;/)
+    expect(recRule).toMatch(/animation-duration:\s*1\.4s\s*!important;/)
+    expect(recRule).not.toMatch(/transform|scale/)
+    expect(block).not.toMatch(/\.rec-dot::before/)
+  })
+
+  it('the package static frame still paints when reduced motion is reported', () => {
     const matchMedia = (query: string) => ({
       matches: query.includes('prefers-reduced-motion'),
       media: query,

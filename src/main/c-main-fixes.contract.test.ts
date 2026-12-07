@@ -27,25 +27,26 @@ describe('finding 1: "settings" hotkey is registered, not just bindable', () => 
   })
 })
 
-describe('findings 2 & 4: visionAvailable consults per-agent Dust vision, not the static flag', () => {
-  it("resolves Dust's selected agent through the helper used by visionAvailable", () => {
-    const settings = readModuleSource(__dirname, './public-settings').text
-    const helperStart = sourceIndexOf(settings, 'const providerVisionReady =')
-    const helperEnd = sourceIndexOf(settings, 'const providerReady =', helperStart)
+describe('findings 2 & 4: no provider is vision-capable; a screen ask needs a reachable text provider', () => {
+  it('keeps the allowlist and key gate and never consults a vision model', () => {
+    const helperStart = sourceIndexOf(source, 'const screenAnswerReady =')
+    const helperEnd = sourceIndexOf(source, 'const providerReady =', helperStart)
     expect(helperStart).toBeGreaterThan(-1)
     expect(helperEnd).toBeGreaterThan(helperStart)
-    const helper = settings.slice(helperStart, helperEnd)
-    expect(helper).toMatch(/p === 'dust'\s*\? dustSelectedAgentVision\(s\.providerModels\.dust\)/)
+    const helper = source.slice(helperStart, helperEnd)
+    expect(helper).toMatch(/hasApiKey\(p\)/)
+    expect(helper).toMatch(/!requiresUserBaseUrl\(p\) \|\| !!providerBaseUrl\(p, s\)/)
+    expect(helper).not.toMatch(/operatorVisionModel|dustSelectedAgentVision|PROVIDERS\[p\]\.vision/)
 
-    const start = sourceIndexOf(settings, 'visionAvailable:')
-    const end = sourceIndexOf(settings, '|| localVisionReady', start)
+    const start = sourceIndexOf(source, 'visionAvailable:')
+    const end = sourceIndexOf(source, '|| localVisionReady', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
-    const body = settings.slice(start, end)
-    expect(body).toMatch(/providerVisionReady\(p\) &&/)
-    // Must still be gated by the org allowlist and the existing key/CLI-connected check, same as before.
+    const body = source.slice(start, end)
+    expect(body).toMatch(/screenAnswerReady\(p\)/)
     expect(body).toMatch(/!allowed \|\| allowed\.includes\(p\)/)
-    expect(body).toMatch(/hasApiKey\(p\)/)
+    expect(source).not.toMatch(/providerVisionOk/)
+    expect(source).toMatch(/settleScreenAsk\(req\)/)
   })
 })
 
@@ -187,16 +188,19 @@ describe('packaged offline ASR protocol', () => {
   })
 })
 
-describe('Windows taskbar policy: Métis has zero taskbar presence (Tony, 2026-07-16)', () => {
-  it('the overlay constructs with skipTaskbar and re-asserts it on win32 show/restore/focus', () => {
-    // Constructor flag alone is not durable on Windows (Electron re-adds the taskbar button after
+// The 2026-07-16 "zero taskbar presence" policy was replaced by the owner on 2026-11-18: on Windows the overlay is an
+// ordinary app window with a taskbar button (see windows/overlay-app-window.ts). The policy still comes from one place
+// and is still re-asserted on every transition, because Windows does not keep the constructor flag.
+describe('Windows taskbar policy: one source, re-asserted on every transition (owner, 2026-11-18)', () => {
+  it('the overlay constructs from the app-window policy and re-asserts it on win32 show/restore/focus', () => {
+    // Constructor flag alone is not durable on Windows (Electron re-evaluates the taskbar button after
     // certain show/focus transitions) — both layers must stay.
-    expect(source).toMatch(/skipTaskbar: true/)
+    expect(source).toMatch(/skipTaskbar: tourChrome\.skipTaskbar/)
     const reassertIdx = source.indexOf('const reassertSkipTaskbar')
     expect(reassertIdx).toBeGreaterThan(-1)
     const block = source.slice(reassertIdx - 200, reassertIdx + 400)
     expect(block).toMatch(/process\.platform === 'win32'/)
-    expect(block).toMatch(/setSkipTaskbar\(true\)/)
+    expect(block).toMatch(/setSkipTaskbar\(currentOverlayAppWindow\(\)\.skipTaskbar\)/)
     for (const event of ['show', 'restore', 'focus']) {
       expect(block).toContain(`'${event}', reassertSkipTaskbar`)
     }

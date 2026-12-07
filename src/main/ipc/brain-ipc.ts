@@ -23,6 +23,7 @@ import {
 } from '@shared/ipc'
 import { getSettings, setSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
+import { FUTURE_DATE_ERROR, latestDecisionDay } from '@shared/brain-decision'
 import {
   markBrainChanged,
   requestBackfill,
@@ -69,10 +70,16 @@ import {
   setDealOutcome,
   slugify as brainSlugify
 } from '../brain/store'
+import { setScreenPeople } from '../features/speaker-from-screen'
+import { setDealDecision } from '../brain/deal-decision-store'
+import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
+import { dismissEntityField } from '../brain/field-dismiss'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
 import { startBrainGovernance } from '../brain/brain-governance'
 import { registerBrainGovernanceIpc } from './brain-governance-ipc'
+import { registerBrainStructureIpc } from './brain-structure-ipc'
 import { forgetPersonWithReceipt } from './brain-governance-live'
 import { liveSecondPassDeps, setSecondPassSettings } from '../brain/second-pass-port'
 import { liveCallTypePort } from '../brain/call-type-port'
@@ -83,6 +90,11 @@ import {
   intelligenceIndexStatusAsync,
   SIGN_IN_INDEX_COPY
 } from '../brain/intelligence-index'
+import { brainDir as resolveBrainDir } from '../brain/brain-root'
+import { readOkfState } from '../brain/okf-daily-organizer'
+import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
+import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
+import { calendarPastHistoryForBrain } from '../calendar'
 
 export interface BrainIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -96,13 +108,27 @@ export interface BrainIpcDependencies {
   showMessageBox: (options: MessageBoxOptions) => Promise<{ response: number }>
   /** Height cap for the avoid-rectangle handed to the dashboard window (the idle bar, never the live one). */
   barCollapsedMaxHeight: number
+  /** The clock; tests inject one. Defaults to the system time. */
+  now?: () => Date
 }
+
+/** Fixed text for an unexpected store failure: a raw filesystem message can carry an absolute path. */
+const OUTCOME_SAVE_ERROR = 'Could not save the outcome. Try again.'
+const DECISION_SAVE_ERROR = 'Could not save the decision. Try again.'
 
 export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
   const BAR_COLLAPSED_MAX_HEIGHT = deps.barCollapsedMaxHeight
   registerCallTypeIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth })
   startBrainGovernance({ settings: getSettings, port: liveCallTypePort, requireAuth })
+  const okfDeps = {
+    getSettings,
+    requireAuth,
+    brainDir: resolveBrainDir,
+    readBrainDashboard,
+    now: deps.now ? () => deps.now!().getTime() : undefined
+  }
+  startOkfDailyScheduler(okfDeps)
   setSecondPassSettings(getSettings)
   registerBrainGovernanceIpc({
     ipcMain,
@@ -113,6 +139,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     secondPass: liveSecondPassDeps,
     forget: forgetPersonWithReceipt
   })
+  registerBrainStructureIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth, settings: getSettings })
   // --- Mantu Intelligence brain (see src/main/brain/) ---
   ipcMain.handle(IPC.brainOpenDashboard, (e) => {
     assertMainWindow(e)
@@ -137,16 +164,19 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // Opening the full dashboard is an explicit request for current meeting knowledge. Kick off one
     // backlog pass for saved transcripts that predate the brain; new saves already call enqueueIngest.
     // This is deliberately fire-and-forget so a slow OneDrive listing never delays the window itself.
-    void (async () => {
-      try {
-        // Source versions, not only a count of successful filenames, decide whether Intelligence is
-        // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
-        const r = await requestBackfill()
-        auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
-      } catch (err) {
-        mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
-      }
-    })()
+    if (result.ok) {
+      void syncAgendaMemoryIfDue(getSettings(), () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+      void (async () => {
+        try {
+          // Source versions, not only a count of successful filenames, decide whether Intelligence is
+          // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
+          const r = await requestBackfill()
+          auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
+        } catch (err) {
+          mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
+        }
+      })()
+    }
     return result
   })
   ipcMain.handle(IPC.brainStatus, async (e) => {
@@ -227,6 +257,16 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     assertBrainReader(e)
     if (!requireAuth()) throw new Error('Not signed in.')
     return startIntelligencePass()
+  })
+  // OKF Daily Self-Cleaning Organizer: on-demand Force Run + status for Mantu Intelligence dashboard.
+  ipcMain.handle('brain:okfForceOrganize', async (e) => {
+    assertBrainReader(e)
+    return triggerOkfOrganize(okfDeps, { force: true, reason: 'force-click' })
+  })
+  ipcMain.handle('brain:okfStatus', (e) => {
+    assertBrainReader(e)
+    if (!requireAuth()) return null
+    return readOkfState(resolveBrainDir(getSettings()))
   })
   // Full rebuild: wipe the DERIVED store (entities/graph/extractions — never the source transcripts)
   // and re-extract everything with the current schema/prompt. This is the upgrade path for legacy
@@ -339,7 +379,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   ipcMain.handle(IPC.brainRead, async (e) => {
     assertBrainReader(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    return readBrainDashboard(getSettings())
+    const s = getSettings()
+    void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+    return readBrainDashboard(s)
   })
   // Canonical people/account NAMES ONLY (never quotes, roles, deals, or any other entity field) — feeds
   // the renderer's ASR entity-casing bias (lib/entity-casing.ts) so a live transcript can spell a known
@@ -348,7 +390,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   ipcMain.handle(IPC.brainEntityNames, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { names: [] }
-    return loadBrainEntityDisplayNames(getSettings())
+    return loadBrainEntityDisplayNames(getSettings()).then((result) => {
+      setScreenPeople(result.names)
+      return result
+    })
   })
   // Deal outcome — the human closes the loop the LLM never may (see DealEntitySchema.outcome). Main-window
   // only: it's a brain WRITE, like brainCommitmentSettle. Same slug convention too: the renderer sends the
@@ -359,16 +404,64 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = SetDealOutcomePayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const s = getSettings()
-    const updated = await setDealOutcome(
-      s,
-      resolveEntitySlug(readAliasMap(s), 'deal', parsed.data.dealSlug),
-      parsed.data.outcome
-    )
-    if (!updated) return { ok: false, error: 'Deal not found.' }
-    await markBrainChanged(getSettings())
-    auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
-    return { ok: true }
+    try {
+      const s = getSettings()
+      const aliasMap = readAliasMap(s)
+      const updated = await setDealOutcome(
+        s,
+        resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug),
+        parsed.data.outcome,
+        (key) => resolveEntitySlug(aliasMap, 'deal', key)
+      )
+      if (!updated) return { ok: false, error: 'Deal not found.' }
+      await markBrainChanged(getSettings())
+      auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
+      return { ok: true }
+    } catch (error) {
+      // The error class only: a filesystem message can carry an absolute path.
+      mainLog.warn(`[brain] deal outcome not saved: ${error instanceof Error ? error.name : typeof error}`)
+      return { ok: false, error: OUTCOME_SAVE_ERROR }
+    }
+  })
+
+  // Deal decision: the human records how a deal ended (result, decided date, reason) or clears it. Same
+  // gates and slug resolution as brainSetDealOutcome. Main stamps `at`, refuses a decided date after tomorrow
+  // (local) and keeps only the deal's own meetings as evidence. The audit line carries the result and category
+  // only: the reason text and cited meetings are client content and never reach the log. A store failure (an
+  // unreadable sidecar, a disk error) comes back as an error result, never as a rejected invoke.
+  ipcMain.handle(IPC.brainSetDealDecision, async (e, raw) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = SetDealDecisionPayloadSchema.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
+    const now = deps.now?.() ?? new Date()
+    const { decision } = parsed.data
+    if (decision && decision.decided_on > latestDecisionDay(now)) return { ok: false, error: FUTURE_DATE_ERROR }
+    try {
+      const s = getSettings()
+      const aliasMap = readAliasMap(s)
+      const slug = resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug)
+      const deal = readBrainDeal(s, slug)
+      if (!deal) return { ok: false, error: 'Deal not found.' }
+      const own = new Set(deal.meetings.map((m) => m.file))
+      const updated = await setDealDecision(
+        s,
+        slug,
+        decision ? { ...decision, evidence: decision.evidence.filter((f) => own.has(f)), at: now.toISOString() } : null,
+        (key) => resolveEntitySlug(aliasMap, 'deal', key)
+      )
+      if (!updated) return { ok: false, error: 'Deal not found.' }
+      await markBrainChanged(getSettings())
+      auditLog(
+        'brain.deal.decision',
+        decision ? { result: decision.result, category: decision.reason_category } : { cleared: true }
+      )
+      return { ok: true }
+    } catch (error) {
+      // The error class only: a filesystem message can carry an absolute path.
+      mainLog.warn(`[brain] deal decision not saved: ${error instanceof Error ? error.name : typeof error}`)
+      return { ok: false, error: DECISION_SAVE_ERROR }
+    }
   })
 
   // Correction engine (Task MI-2): five human-correction channels, each cloned from
@@ -494,16 +587,25 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const { entityKind, entityId, field, decision } = parsed.data
     if (decision === 'dismiss') {
-      // No legal expression exists yet: updateEntityField only ever pins a NEW human value (always ->
-      // state 'pinned') — there is no field_update variant that clears/reverts one, and some fields
-      // (account.sector's enum, deal.amount's {value, currency}) have no null/empty value to revert to
-      // even if there were. Refused honestly rather than silently no-opping.
-      return { ok: false, error: 'Dismissing a suggestion is not supported yet.' }
+      // Feature 001: the reviewer rejects the suggested value. Journal-first through dismissEntityField, which
+      // refuses unless the field is still pending with the value the reviewer saw. The audit carries no value.
+      const s = getSettings()
+      const current = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
+      if (!current) return { ok: false, error: `"${field}" has no pending suggestion to dismiss.` }
+      const expected = parsed.data.expectedValue === undefined ? current.value : parsed.data.expectedValue
+      const d = await dismissEntityField(s, { kind: entityKind, id: entityId, field }, expected)
+      if (d.ok) {
+        await markBrainChanged(s)
+        auditLog('brain.entity.field_decision', { kind: entityKind, field, decision })
+        await publishEntity(s, entityKind, entityId)
+      }
+      return d
     }
     const s = getSettings()
     const provenance = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
     if (!provenance) return { ok: false, error: `"${field}" has no pending suggestion to accept.` }
-    if (provenance.state !== 'extracted') return { ok: false, error: 'This field is not pending review.' }
+    if (provenance.state !== 'extracted' || isDismissedSuggestion(provenance))
+      return { ok: false, error: 'This field is not pending review.' }
     // "Accept" = the human confirms the extracted value is correct, so it's re-pinned UNCHANGED. This
     // moves it from 'extracted' (never renders as fact — see RENDERABLE_PROVENANCE_STATES) to 'pinned'
     // (does), the same outcome an in-place edit-then-save-with-no-changes would produce today — there is

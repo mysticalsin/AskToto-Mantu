@@ -51,11 +51,8 @@ jobs:
         working-directory: operator
         env:
           METIS_CI_OPERATOR_REPORT: ${{ runner.temp }}/speech-relay-operator-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-          METIS_CI_OPERATOR_SCRIPTS_REPORT: ${{ runner.temp }}/speech-relay-operator-scripts-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
         run: |
-          node -e "for (const k of ['METIS_CI_OPERATOR_REPORT', 'METIS_CI_OPERATOR_SCRIPTS_REPORT']) require('node:fs').rmSync(process.env[k], { force: true })"
-          # Run both suites even if the first fails, so each report exists for the verifier.
-          status=0
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_OPERATOR_REPORT, { force: true })"
           node ../node_modules/vitest/vitest.mjs run --config vitest.config.ts --maxWorkers=2 \
             --reporter=default --reporter=github-actions --reporter=json \
             --outputFile="$METIS_CI_OPERATOR_REPORT" \
@@ -71,43 +68,21 @@ jobs:
             src/routes/speech-track.test.ts \
             src/routes/admin-speech-evidence.test.ts \
             src/ai-gateway.privacy.test.ts \
-            src/migrate.contract.test.ts || status=$?
-          # operator/vitest.config.ts includes only src/** since G05, so operator/scripts/ tests need their own config.
-          node ../node_modules/vitest/vitest.mjs run --config scripts/vitest.config.ts --maxWorkers=2 \
-            --reporter=default --reporter=github-actions --reporter=json \
-            --outputFile="$METIS_CI_OPERATOR_SCRIPTS_REPORT" \
-            migrate-runner.contract.test.ts || status=$?
-          exit $status
+            src/migrate.contract.test.ts \
+            scripts/migrate-runner.contract.test.ts
       - name: Verify and summarize the actual Operator test report
         if: always()
         env:
           REPORT: ${{ runner.temp }}/speech-relay-operator-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-          SCRIPTS_REPORT: ${{ runner.temp }}/speech-relay-operator-scripts-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
         run: |
           node <<'NODE'
           const fs = require('node:fs')
-          const parts = [process.env.REPORT, process.env.SCRIPTS_REPORT].map((reportPath) => {
-            if (!fs.existsSync(reportPath)) {
-              console.error(`Operator speech Vitest report is missing: ${reportPath}`)
-              process.exit(1)
-            }
-            return JSON.parse(fs.readFileSync(reportPath, 'utf8'))
-          })
-          // Merge the src/ and scripts/ reports. A missing count stays undefined -> NaN and fails the gate below.
-          const sum = (key, fallback) => parts.reduce((total, part) => total + (part[key] ?? fallback), 0)
-          const report = {
-            success: parts.every((part) => part.success === true),
-            numPassedTests: sum('numPassedTests'),
-            numFailedTests: sum('numFailedTests'),
-            numPendingTests: sum('numPendingTests', 0),
-            numTodoTests: sum('numTodoTests', 0),
-            numTotalTests: sum('numTotalTests'),
-            numPassedTestSuites: sum('numPassedTestSuites'),
-            numFailedTestSuites: sum('numFailedTestSuites'),
-            numPendingTestSuites: sum('numPendingTestSuites'),
-            numTotalTestSuites: sum('numTotalTestSuites'),
-            testResults: parts.flatMap((part) => part.testResults ?? [])
+          const reportPath = process.env.REPORT
+          if (!fs.existsSync(reportPath)) {
+            console.error('Operator speech Vitest report is missing.')
+            process.exit(1)
           }
+          const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'))
           const passed = report.numPassedTests
           const failed = report.numFailedTests
           const pending = report.numPendingTests ?? 0
@@ -184,8 +159,6 @@ jobs:
         if: always()
         with:
           name: speech-relay-operator-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/speech-relay-operator-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-            ${{ runner.temp }}/speech-relay-operator-scripts-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          path: ${{ runner.temp }}/speech-relay-operator-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
           if-no-files-found: error
           retention-days: 14

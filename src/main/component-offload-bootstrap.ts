@@ -39,7 +39,6 @@ export function startComponentOffload(options: {
   captureActive: () => boolean
   ipcMain: Parameters<typeof registerComponentOffloadIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerComponentOffloadIpc>[0]['assertMainWindow']
-  requireAuth: () => boolean
 }): { stop(): void } {
   const speechTarget = (id: 'whisper' | 'parakeet') => {
     const modelComponentId = OPTIONAL_COMPONENT_DESCRIPTORS.find((item) => item.id === id)?.modelComponentId
@@ -70,7 +69,6 @@ export function startComponentOffload(options: {
   const unregister = registerComponentOffloadIpc({
     ipcMain: options.ipcMain,
     assertMainWindow: options.assertMainWindow,
-    requireAuth: options.requireAuth,
     service
   })
   return { stop: unregister }

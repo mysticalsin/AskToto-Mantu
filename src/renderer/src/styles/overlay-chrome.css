@@ -1,6 +1,12 @@
 .overlay-chrome-grid--two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+/* The Appearance controls wrapper is a flex item, so the first label's mt-3
+   does not collapse into the wrapper's own mt-3. That stacked margin is the
+   blank band under the preview. Later labels keep their mt-3. */
+.settings-appearance-body > :first-child {
+  margin-top: 0;
+}
 .overlay-chrome-card {
   display: flex;
   flex-direction: column;
@@ -27,13 +33,13 @@
 }
 .overlay-chrome-card__default {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--cl-muted-foreground);
 }
 .overlay-chrome-card__desc {
   display: block;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
   color: var(--cl-muted-foreground);
 }
@@ -69,8 +75,12 @@
   border-radius: 0 0 999px 999px;
 }
 .overlay-chrome-diagram--bar .overlay-chrome-diagram__mark {
+  right: 0;
+  left: 0;
   width: 72%;
   height: 7px;
+  margin-inline: auto;
+  transform: none;
   border-radius: 0 0 3px 3px;
 }
 .overlay-chrome-diagram__orb {
@@ -129,11 +139,13 @@
 }
 .overlay-placement-diagram--top-center .overlay-placement-diagram__mark {
   top: 10px;
-  left: 50%;
+  right: 0;
+  left: 0;
   width: 64%;
   height: 7px;
+  margin-inline: auto;
   border-radius: 0 0 4px 4px;
-  transform: translateX(-50%);
+  transform: none;
 }
 .overlay-placement-diagram--right-edge .overlay-placement-diagram__mark {
   top: 19px;

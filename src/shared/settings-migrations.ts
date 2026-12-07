@@ -14,13 +14,16 @@
  *
  * Adding a migration: append `{ id, from, to: from + 1, up }` and raise CURRENT_SETTINGS_SCHEMA_VERSION. Keep
  * it additive (new keys with defaults); renames must keep the old key readable so rollback still works.
+ * A retired key is the exception: list it in `removes` and delete only that key.
  * The load-time repairs in main/store.ts getSettings (retired providers and models, the overlay layout, the
  * BidStack connection) stay transient on purpose and are not versioned migrations.
  */
+import { withoutRetiredPlaneClickup } from './brain-connectors'
+import { withoutRetiredCommandShortcut } from './retired-command-shortcut'
 import { isRegisteredSettingKey } from './settings-registry'
 
 export const SETTINGS_VERSION_KEY = 'settingsSchemaVersion'
-export const CURRENT_SETTINGS_SCHEMA_VERSION = 1
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 9
 
 export interface SettingsMigration {
   readonly id: string
@@ -32,10 +35,111 @@ export interface SettingsMigration {
   readonly removes?: readonly string[]
 }
 
+function withoutStoredKey(raw: Readonly<Record<string, unknown>>, key: string): Record<string, unknown> {
+  if (!Object.hasOwn(raw, key)) return { ...raw }
+  const next = { ...raw }
+  delete next[key]
+  return next
+}
+
+const MEETING_PARTICIPANT_SETTING_KEYS = ['meetingParticipantOptIn', 'meetingParticipantDelivery'] as const
+
+function withoutMeetingParticipant(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (!MEETING_PARTICIPANT_SETTING_KEYS.some((key) => Object.hasOwn(raw, key))) return { ...raw }
+  const next = { ...raw }
+  for (const key of MEETING_PARTICIPANT_SETTING_KEYS) delete next[key]
+  return next
+}
+
+/**
+ * A stored false with no Settings-toggle marker is the old written default, not a choice.
+ * Drop that key. The schema default (on) then applies, and a managed value still wins on read.
+ * An explicit true, an explicit false, or any other value stays put.
+ */
+function teamsNoticeDefaultOn(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const chosen = raw.teamsChatNoticeSetByUser === true
+  if (raw.teamsChatNotice !== false || chosen) return { ...raw }
+  const next = { ...raw }
+  delete next.teamsChatNotice
+  return next
+}
+
+/** Exact stored id this build no longer starts. Any other value, including a near miss, is left untouched. */
+function dropRetiredSonioxProvider(raw: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  if (raw.cloudSttProvider !== 'soniox') return { ...raw }
+  return { ...raw, cloudSttProvider: 'unconfigured' }
+}
+
 export const SETTINGS_MIGRATIONS: readonly SettingsMigration[] = [
   // Version 0 is any file written before versioning existed. Reading it needed no change, so this step only
   // stamps the version, and the stamp is written by the next ordinary save, never by a boot rewrite.
-  { id: 'stamp-schema-version', from: 0, to: 1, up: (raw) => ({ ...raw }) }
+  { id: 'stamp-schema-version', from: 0, to: 1, up: (raw) => ({ ...raw }) },
+  // Desk Tap Control is gone. Drop only its stored key. A file that never had it is unchanged, so boot
+  // does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-desk-tap-control',
+    from: 1,
+    to: 2,
+    up: (raw) => withoutStoredKey(raw, 'tapControl'),
+    removes: ['tapControl']
+  },
+  // Suggestion cards are gone. Drop only that stored key. A file that never had it is unchanged, so boot
+  // does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-suggestions-enabled',
+    from: 2,
+    to: 3,
+    up: (raw) => withoutStoredKey(raw, 'suggestionsEnabled'),
+    removes: ['suggestionsEnabled']
+  },
+  // The meeting participant opt-in and delivery choice are gone. Drop only those stored keys. A file that
+  // never had them is unchanged, so boot does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-meeting-participant',
+    from: 3,
+    to: 4,
+    up: withoutMeetingParticipant,
+    removes: MEETING_PARTICIPANT_SETTING_KEYS
+  },
+  // Drop an unchosen stored false. The schema default then turns the notice on, and a managed
+  // value still wins on read. Only the Settings toggle writes the choice marker. The key stays in
+  // the schema: `removes` allows this drop and does not retire the setting.
+  {
+    id: 'teams-notice-default-on',
+    from: 4,
+    to: 5,
+    up: teamsNoticeDefaultOn,
+    removes: ['teamsChatNotice']
+  },
+  // Exact cloudSttProvider `soniox` becomes unconfigured. The key stays so rollback can still read the file.
+  // Versions 4 and 5 are the participant drop and the Teams notice default. This step is 5 to 6.
+  { id: 'drop-retired-soniox-provider', from: 5, to: 6, up: dropRetiredSonioxProvider },
+  // The command text hotkey is gone. Drop only shortcuts.metis-command. A file that never stored it is
+  // unchanged, so boot does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-metis-command-shortcut',
+    from: 6,
+    to: 7,
+    up: (raw) => withoutRetiredCommandShortcut(raw)
+  },
+  // The Home window is gone. Drop only its remembered bounds. A file that never had them is unchanged,
+  // so boot does not rewrite it. The next ordinary save stamps the version.
+  {
+    id: 'drop-home-bounds',
+    from: 7,
+    to: 8,
+    up: (raw) => withoutStoredKey(raw, 'homeBoundsByDisplay'),
+    removes: ['homeBoundsByDisplay']
+  },
+  // Plane and ClickUp are no longer live connectors. Drop their client ids and their saved rows.
+  // A Polo row and every other setting stay. Secret files are removed separately at launch.
+  {
+    id: 'drop-plane-clickup',
+    from: 8,
+    to: 9,
+    up: withoutRetiredPlaneClickup,
+    removes: ['clickupClientId', 'planeClientId']
+  }
 ]
 
 export type SettingsMigrationPlan =
@@ -116,6 +220,35 @@ export function stampSettingsVersion(
   return plan.status === 'migrate' && !plan.changesData ? { ...next, [SETTINGS_VERSION_KEY]: plan.to } : next
 }
 
+const runningLocalPrograms = new Set<string>()
+
+/** main/features/brain-connections/local-program.ts reports each live child here, by row id. */
+export function setLocalProgramRunning(id: string, running: boolean): void {
+  if (running) runningLocalPrograms.add(id)
+  else runningLocalPrograms.delete(id)
+}
+
+/**
+ * A local program row reads as connected only while its own child is alive. Nothing spawns on boot, so
+ * after a relaunch the registry is empty and every saved row with a command reads as disconnected with
+ * no tools until its own Connect starts it again. IN PLACE and transient, like the migration below, and
+ * called from it so the one read path in main/store.ts runs both. A row connected in this process stays
+ * connected on every read, because its id is in the registry.
+ */
+export function idleLocalPrograms(
+  raw: Record<string, unknown>,
+  running: ReadonlySet<string> = runningLocalPrograms
+): void {
+  const rows = raw.mcpConnections
+  if (!Array.isArray(rows)) return
+  raw.mcpConnections = rows.map((row: unknown) => {
+    const { id, commandArgv } = (row ?? {}) as { id?: unknown; commandArgv?: unknown }
+    const local = Array.isArray(commandArgv) && commandArgv.length > 0
+    const alive = typeof id === 'string' && running.has(id)
+    return local && !alive ? { ...(row as object), connected: false, tools: [] } : row
+  })
+}
+
 /**
  * Synthesize a `mcpConnections: [{ id: 'bidstack', ... }]` entry from the pre-generalization
  * bidstackEndpointUrl/bidstackConnected/bidstackTools fields, IN PLACE on `raw`. A no-op whenever the
@@ -125,6 +258,7 @@ export function stampSettingsVersion(
  * main/store.ts with no change in behaviour.
  */
 export function migrateLegacyBidstackConnection(raw: Record<string, unknown>): void {
+  idleLocalPrograms(raw)
   if ('mcpConnections' in raw) return
   const legacyUrl = raw.bidstackEndpointUrl
   if (typeof legacyUrl !== 'string' || !legacyUrl.trim()) return
@@ -139,14 +273,4 @@ export function migrateLegacyBidstackConnection(raw: Record<string, unknown>): v
       extraHeaders: {}
     }
   ]
-}
-
-/** N1: settings keys of the retired direct Cloudflare Nova-3 path. They no longer exist in the schema. */
-export const RETIRED_DIRECT_CLOUDFLARE_SETTING_KEYS = ['cloudflareAccountId', 'cfAiGatewayId'] as const
-
-/** A copy of a persisted settings object without the retired keys (the setSettings write path scrubs with it). */
-export function dropRetired(raw: Record<string, unknown>): Record<string, unknown> {
-  const copy = { ...raw }
-  for (const key of RETIRED_DIRECT_CLOUDFLARE_SETTING_KEYS) delete copy[key]
-  return copy
 }

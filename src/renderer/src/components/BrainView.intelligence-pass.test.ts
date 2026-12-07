@@ -41,11 +41,15 @@ describe('BrainView Intelligence Update wiring', () => {
     expect(brainView).toContain('setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE)')
   })
 
-  it('separates Recall transport failures from action failures and clears recovered idle status', () => {
-    const applyStatus = recallView.match(/const applyStatus = [\s\S]*?\n  }/)?.[0]
-    expect(applyStatus).toContain('setStatusError(st ? null : INTELLIGENCE_STATUS_UNAVAILABLE)')
-    expect(applyStatus).toContain('if (st?.intelligenceIndex?.running) setError(null)')
-    expect(recallView).toContain('error || statusError || brainStatusError(brain)')
-    expect(recallView).toContain('.catch(() => setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE))')
+  it('clears History counts when the status poll fails and lets a newer read recover', () => {
+    expect(recallView).toContain("const STATUS_UNAVAILABLE = 'Status unavailable'")
+    expect(recallView).toContain('failStatusRead(')
+    expect(recallView).toContain('setBrain(null)')
+    expect(recallView).toContain('setStatusError(STATUS_UNAVAILABLE)')
+    expect(recallView).toContain('applyStatusRead(')
+    expect(recallView).toContain('readable ? null : STATUS_UNAVAILABLE')
+    expect(recallView).not.toContain('.catch(() => {})')
+    expect(recallView).not.toContain('Update Intelligence')
+    expect(recallView).not.toContain('build a brain from your meetings')
   })
 })

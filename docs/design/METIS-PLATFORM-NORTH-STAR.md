@@ -10,7 +10,7 @@ owns:
 does-not-own:
   - overlay chrome paint (Hide 8×2, Island 132×15, Bar 880)
   - thinking-orbs renderer internals
-  - Fly license-server payments
+  - a separate license host
   - leftover Intelligence PR 61
   - installer packing / version bump
   - Goldberg Aria
@@ -81,9 +81,11 @@ If a change serves none of those three, subtract it.
 | Operator | Control plane. Keys, approval, cost, skills, CRM retry. | the owner only. |
 | Native | Apple flagship. Foundation Models now, PCC later. | Apple-device seats, after Electron is honest. |
 
-There is no third plane. Intelligence is a local dashboard a seat already has. `license-server` on Fly is seats and leases, not prompts. `cloudflare-proxy` is the AI token proxy, not the ops console. Do not merge them.
+There is no third plane. Intelligence is a local dashboard a seat already has.
+Operator holds seat licences. `cloudflare-proxy` is the AI token proxy, not the
+ops console. Do not merge them.
 
-Evidence: `docs/PLATFORM-MAP.md`, `docs/design/OPERATOR.md`, `docs/design/DESIGN.md`, `native-app/README.md`.
+Evidence: `docs/PLATFORM-MAP.md`, `docs/design/OPERATOR.md`, `docs/design/DESIGN.md`.
 
 ---
 
@@ -97,7 +99,7 @@ Layouts stay `hide | island | bar`. Default is **Hide**. Fresh install: invisibl
 
 This is frozen law. `overlayAllowsMinimize`, `overlayShowsBarOrb`, `overlayDocksBarCircle` live in `src/shared/overlay-chrome.ts`. Hide and Island never grow a minimize control, never show a circle, never jump to Bar to display an orb.
 
-Hover hit is the always-on top-edge approach strip (work-area-wide, menu-bar inset plus first work-area row ≈39, not 44, not a leftover 560 slab). Left, camera, and right at Y≈0–12 and Y≈39 reveal the **full Ask bar** (880 × at least 120, hasAsk=true), not a 120×44 Show Métis hug stub and not an 880×44 OverlayPeek with only Show Métis. Teams mute / camera / share at Y≈40 and `TEAMS_MEETING_CHROME_Y` 48 miss. Hide: mouse leave auto-hides without Escape; re-hover restores the same answer until a new Ask replaces it. Listening chrome uses the same leave / re-hover. Main cursor-watch on darwin and Windows is the reveal; renderer `mouseenter` is not enough. A hidden LSUIElement window showInactive on that path. Do not hunt tray Show/Hide.
+Hover hit is the top-center zone (±150 px around the bar's centre, `TOP_CENTER_HOVER_HALF_WIDTH_PX` in `src/main/island/geometry.ts`, OD-23; menu-bar inset plus first work-area row ≈39, not 44, not a leftover 560 slab). Inside that zone, Y≈0–12 and Y≈39 reveal the **full Ask bar** (880 × at least 120, hasAsk=true), not a 120×44 Show Métis hug stub and not an 880×44 OverlayPeek with only Show Métis. Teams mute / camera / share at Y≈40 and `TEAMS_MEETING_CHROME_Y` 48 miss. Hide: mouse leave auto-hides without Escape; re-hover restores the same answer until a new Ask replaces it. Listening chrome uses the same leave / re-hover. Main cursor-watch on darwin and Windows is the reveal; renderer `mouseenter` is not enough. A hidden LSUIElement window showInactive on that path. Do not hunt tray Show/Hide.
 
 Park Hide at 8×2 and Island at peek, both at `display.bounds.y` (0 on the built-in Retina). Never park at `workArea.y` (~39). An 880×133 leftover at Y=39 is a fat hover trigger (`isFatHoverTrigger` in `src/shared/settings-bounds.ts`). MQA-289.
 
@@ -119,7 +121,7 @@ Contracts: `docs/design/BAR-PILL.md`, `docs/design/ORB-SELECTION.md`, `docs/desi
 
 ### 3.3 Settings is a surface, not a leftover
 
-Opening Settings from tray, dock, hotkey, or IPC applies `applySettingsSurface` first: **880×800** minimum at `islandSafeTop`, background `#120022`. Never Hide 8×2. Never Island peek. Never a crushed Modes & Display strip (MQA-286). Custom instructions must scroll to the last row.
+Opening Settings from tray, dock, hotkey, or IPC applies `applySettingsSurface` first: **880×800** minimum at `islandSafeTop`, sheet surface `#120022` (painted by the sheet; the window stays transparent). Never Hide 8×2. Never Island peek. Never a crushed Modes & Display strip (MQA-286). Custom instructions must scroll to the last row.
 
 Closing Settings `leaveSettingsSurface` then parks. Hide/Island force-park on became-idle (`shouldForceParkOnBecameIdle`). Forbidden flash colors: `#fff`, `#ffffff`, `#000`, `#000000` (MQA-288). Rest stays `#00000000`.
 
@@ -193,11 +195,11 @@ If Claude Code or Codex is installed and the session probe is live, every user q
 
 ### 4.4 CLI install never fakes Connected
 
-`installManagedCli` fetches a pinned npm tarball, checks sha512, unpacks zip-slip-safe into `userData/managed-cli`. Dust then installs production deps with **managed Node + `npm-cli.js`**, never `bin/npm` (Electron PATH has no `node`; that was exit 127, MQA-287).
+`installManagedCli` fetches a pinned npm tarball, checks sha512, unpacks zip-slip-safe into `userData/managed-cli`. Managed installs are Claude and Codex. A package that needs production deps uses **managed Node + `npm-cli.js`**, never `bin/npm` (Electron PATH has no `node`; that was exit 127, MQA-287). Dust is not one of those installs.
 
 Fail loud. Human message. Half a tmp package is not Connected. `ManagedNpmMissingError` stays an error. Spawn env drops secrets.
 
-Spotlight Ref invoke: `dust chat --sId GOr913Zr5V -m <prompt>` (or `-a "Spotlight Ref"`). Never `--with-tools`. Agent absent: "The Spotlight Ref agent is not in this workspace." A `view:list` omission is not proof the agent is gone.
+Spotlight Ref asks locked agent `GOr913Zr5V` on the signed-in Dust API client (`createDustApi`). It does not shell out to `dust chat`. Agent absent: "The past deals agent is not in this workspace." A `view:list` omission is not proof the agent is gone.
 
 ### 4.5 Cloudflare is a Worker, not a token on the seat
 
@@ -210,7 +212,9 @@ Portal-funded Ask (no seat key): `docs/design/METIS-CF-LLM-GATEWAY.md`.
 
 ## 5. Security — subtract the ways to leak
 
-The attack surface that exists: packaged Electron, optional Fly license-server, optional `cloudflare-proxy`, Operator Worker, outbound Graph / MCP / Dust / LLM. There is no cloud notes database. Do not invent one.
+The attack surface that exists: packaged Electron, optional `cloudflare-proxy`,
+Operator Worker, outbound Graph / MCP / Dust / LLM. There is no cloud notes
+database. Do not invent one.
 
 ### 5.1 Admin is Access only
 
@@ -327,7 +331,9 @@ MeetingIntelligence
   suggestStream / summarize / nextSteps
 ```
 
-Electron today: `createStream` → `wrapEnterpriseStream` (timeout, cancel, retry, redact). Local path already dispatches Apple `fm serve` on macOS 27+ (`src/main/llm/fm-runtime.ts`) and falls back to llama-server. Native today: `MetisKit` `FoundationModelsIntelligence` + `HeuristicIntelligence` (`native-app/MetisKit/Sources/MetisKit/Intelligence.swift`).
+Electron today: `createStream` → `wrapEnterpriseStream` (timeout, cancel, retry, redact).
+Local path already dispatches Apple `fm serve` on macOS 27+ (`src/main/llm/fm-runtime.ts`)
+and falls back to llama-server. The legacy SwiftUI app is removed.
 
 The missing piece is a named provider kind `apple-pcc` that:
 
@@ -348,9 +354,10 @@ Electron keeps `fm serve` / llama as the Mac local path. Windows stays llama + P
 | Métis Local / on-device AFM | Electricity |
 | Native PCC | ~zero API cost, Apple quota |
 
-Native last means: make Electron install→works and Operator keys honest first. Then turn the seam on when the 27 SDK and the entitlement are real. Until then the comment in `Intelligence.swift` is the implementation.
+Native last means: make Electron install-to-works and Operator keys honest first.
+Then turn the seam on when the 27 SDK and the entitlement are real.
 
-Evidence: `docs/APPLE-INTELLIGENCE-PLAN.md` §3, `native-app/README.md`, `docs/PROVIDER-ROUTING-POLICY.md`.
+Evidence: `docs/APPLE-INTELLIGENCE-PLAN.md` §3, `docs/PROVIDER-ROUTING-POLICY.md`.
 
 ---
 
@@ -512,7 +519,7 @@ Do not parallelize R11 with R16. A desktop that spends vault keys before approva
 - Do not auto-send CRM, Outlook, or MCP. Ever.
 - Do not advance `latest.yml` because CI is green.
 - Do not implement PCC in Electron. Do not fake a PCC Settings row.
-- Do not merge Operator with `license-server` or `cloudflare-proxy`.
+- Do not merge Operator with `cloudflare-proxy`.
 - Do not clone Bklit Studio, OpenPanel Pages/Funnels, or Cluely assets.
 - Do not invent a cloud notes DB so "RLS" has somewhere to live.
 - Do not write a second design system. `DESIGN.md` tokens stay.

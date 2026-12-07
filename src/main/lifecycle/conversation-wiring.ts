@@ -6,10 +6,12 @@ import type { CommandMicAvailabilityResult } from '@shared/command-speech'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { commandMicOwner } from '../command-mic-activation-authority'
 import type { MeetingStartActivationFrame } from '../meeting-start-activation-authority'
-import { createConversationRuntime, type ConversationRuntimeDeps } from '../features/conversation/conversation-runtime'
-import { fanOutAskObservers } from '../features/session-context/ask-observers'
+import {
+  createConversationRuntime,
+  type ConversationRuntimeDeps,
+  type ReplyLifecycleEvent
+} from '../features/conversation/conversation-runtime'
 import { registerConversationIpc } from '../ipc/conversation-ipc'
-import type { ReplyLifecycleEvent } from '../features/spoken-replies'
 import type { AskTurnObservation } from '../features/session-context'
 
 type FrameWindow = {
@@ -114,8 +116,9 @@ export function createConversationWiring() {
     refresh: (): void => runtime?.refresh(),
     failAsk: (id: string): void => runtime?.failAsk(id),
     authorizeAsk: (event: IpcMainInvokeEvent, req: AskStart): boolean => runtime?.authorizeAsk(event, req) === true,
-    observeAsk: (spoken: (event: AskTurnObservation) => void) =>
-      fanOutAskObservers(spoken, (event) => runtime?.observeAsk(event)),
+    observeAsk: (event: AskTurnObservation): void => {
+      runtime?.observeAsk(event)
+    },
     registerIpc(ipcMain: Pick<IpcMain, 'handle'>, assertMainWindow: (event: IpcMainInvokeEvent) => void): void {
       if (runtime) registerConversationIpc({ ipcMain, assertMainWindow, handlers: runtime.handlers })
     }

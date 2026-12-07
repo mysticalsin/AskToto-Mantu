@@ -1,13 +1,5 @@
-import {
-  app,
-  net,
-  powerMonitor,
-  shell,
-  webContents,
-  webFrameMain,
-  type IpcMain,
-  type IpcMainInvokeEvent
-} from 'electron'
+import { app, webContents, webFrameMain, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import { coachSwitchedOn } from '../features/live-coach/coach-gate'
 import { createMainTranscriptRevision } from '../features/meetings/main-transcript-revision'
 import { bindLiveTranslation } from '../features/translation/wiring'
 import type { TranslationCallDeps } from '../features/translation/translation-call'
@@ -19,20 +11,24 @@ import { createLanguageChangeAudit } from '../ipc/cloud-speech-language-audit'
 import { composeArtifacts } from '../features/artifacts'
 import { createOutputsStalePush } from '../ipc/push-outputs-stale'
 import { registerOwnerSessionIpc } from '../ipc/register-owner-session'
+import { registerSignInCancelIpc } from '../ipc/sign-in-cancel-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
+import { ensureDefaultAsrVocabularyProvider } from '../asr-vocabulary'
 import { authSessionGeneration, authStatus, requireAuth } from '../auth'
+import { cancelSignIn } from '../auth-sign-in-attempt'
 import { auditLog, mainLog } from '../logger'
 import { getResponsivenessRecorder } from '../infra/observability/responsiveness-recorder'
 import { bindMeetingMicRendererReset } from '../meeting-mic-capture-authority'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { getPublishedSettingsObservation } from '../settings-observation'
-import { listMeetings } from '../history-read'
+import { displayTarget } from '../display-target-runtime'
+import { listMeetingFileNames, listMeetingFolderFiles } from '../history-read'
+import { registerDisplayTargetIpc } from '../ipc/display-target-ipc'
 import { decryptSecret, encryptSecret } from '../secrets'
 import type { SpeechDesktopHooks } from '../speech-desktop-boundary'
 import type { RendererResetSource } from '../features/meetings/session-closure'
-import { readQuietPolicy, showQuietNotification } from '../quiet-output'
+import { subscribeWillQuit } from './will-quit-hub'
 import { bootstrapAssistants } from './assistants-wiring'
-import { bootstrapRoutines } from './routines-wiring'
 import { bootstrapConversations } from './conversations-wiring'
 import { dustConversationState } from '../llm/dust-conversation-state'
 import { bootstrapDataRights } from './data-rights-wiring'
@@ -40,8 +36,9 @@ import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
-import { bootstrapSuggestions } from './suggestions-wiring'
-import { defaultResearchSources } from '../features/suggestions/default-sources'
+import { bootstrapMeetingAudio } from './meeting-audio-wiring'
+import { bootstrapLiveCoach } from './live-coach-wiring'
+import { readBrainRetentionPolicy } from '../brain/retention-stage'
 import {
   bootstrapLiveMeetingJournal,
   localFinalJournalSink,
@@ -52,9 +49,7 @@ import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
 import { bootstrapConnectorAccounts } from '../features/connectors'
-import { bootstrapHome } from '../features/home'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
-import { bootstrapM365, createSessionEntraTokenSource } from '../features/m365'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
 export interface OwnerSessionWiringDeps {
@@ -65,8 +60,8 @@ export interface OwnerSessionWiringDeps {
   privateView(): boolean
   /** G73: the provider seam live translation calls through (the same deps as the imported recap). */
   translationProviderDeps(): TranslationCallDeps
-  /** G51: true while main holds a live listening session (the Home window's meeting cue). */
-  listening(): boolean
+  /** Optional general answer cache hot-memory handle so G82 data-rights erasure clears RAM immediately. */
+  answerCache?: { dropMemory(): void }
 }
 
 export interface OwnerSessionWiring {
@@ -107,7 +102,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     readWorkerEnabled: meetingSpeechWorkerEnabled,
     authGeneration: authSessionGeneration,
     audit: (event, record) => auditLog(event, record),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
   const ownerSession = createMainOwnerSessionAuthority(() => currentInputSessionContext().contextRevision)
   activeOwnerSession = ownerSession
@@ -118,13 +113,15 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     ownerSession,
     currentInputSessionContext
   })
+  // The sign-in wall's "Cancel and start over": main drops the browser sign-in it is waiting on.
+  registerSignInCancelIpc({ ipcMain, assertMainWindow, cancelSignIn })
   bootstrapConnectorAccounts({
     ipcMain,
     assertMainWindow,
     requireAuth: () => requireAuth(),
     ownerSession,
     userDataPath: () => app.getPath('userData'),
-    onWillQuit: (listener) => app.once('will-quit', listener),
+    onWillQuit: (listener) => subscribeWillQuit(listener),
     sendToWebContents: (id, channel, state) => webContents.fromId(id)?.send(channel, state),
     createConfirmWindow: openConnectorConfirmWindow
   })
@@ -133,17 +130,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     assertMainWindow,
     requireAuth: () => requireAuth(),
     ownerSession,
-    userDataPath: () => app.getPath('userData'),
-    // Entra bearer for owner-registered remote servers: session account only, per call, fail closed (CAP-30 G).
-    entraTokens: createSessionEntraTokenSource()
-  })
-  // Microsoft 365 connect (Settings only; Ask does not use it yet): the admin policy decides (default deny, decision (a)).
-  bootstrapM365({
-    policyAllows: customMcp.m365Allowed,
-    openExternal: (url) => shell.openExternal(url),
-    userDataPath: () => app.getPath('userData'),
-    ownerSession,
-    ipc: { ipcMain, assertMainWindow, requireAuth: () => requireAuth() }
+    userDataPath: () => app.getPath('userData')
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
@@ -208,7 +195,19 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (event, record) => auditLog(event, { ...record }),
     auditRecovery: (record) => auditLog('meeting.journal.recovery', { ...record }),
     currentOwnerKey: () => ownerSession.currentOwnerKey(),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
+  })
+  // Temporary meeting audio (Settings > Privacy): encrypted spool while Listen runs, one careful pass after Stop, then deleted.
+  bootstrapMeetingAudio({
+    ipcMain,
+    authorizeSender,
+    requireAuth: () => requireAuth(),
+    ownerSession,
+    readSettings: getPublishedSettingsObservation,
+    userDataPath: () => app.getPath('userData'),
+    currentOwnerKey: () => ownerSession.currentOwnerKey(),
+    audit: (record) => auditLog('meeting.audio', { ...record }),
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
   // G26 dictation memory: the encrypted segment journal (single recovery) and the owned-span personal dictionary.
   const dictationMemory = bootstrapDictationMemory({
@@ -220,8 +219,9 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     readSettings: getPublishedSettingsObservation,
     qaIdentity: QA_IDENTITY_BUILD,
     audit: (record) => auditLog('dictation.memory', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
+    onWillQuit: (listener) => subscribeWillQuit(listener)
   })
+  ensureDefaultAsrVocabularyProvider()
   // G53: real files a turn produced, by artifactId; the registry is the seam producers (export, tools) register into.
   const artifacts = composeArtifacts({ ipcMain, assertMainWindow, requireAuth: () => requireAuth() })
   // G48 assistants: the sealed, owner- and tenant-scoped assistant store; built-in modes are its read-only system assistants.
@@ -234,30 +234,12 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     seal: encryptSecret,
     open: decryptSecret,
     customModes: () => getPublishedSettingsObservation()?.settings.customModes ?? [],
-    meetings: async () => (await listMeetings()).map((row) => ({ file: row.file, mode: row.mode })),
+    meetings: () => listMeetingFolderFiles(),
     audit: (record) => auditLog('assistant.store', { ...record }),
     onboardingAudit: (record) => auditLog('onboarding.interview', { ...record })
   })
-  // G66 routines: the sealed, owner-scoped routine engine. Runs only while Métis is open; output goes through the quiet gate.
-  bootstrapRoutines({
-    ipcMain,
-    authorizeSender,
-    requireAuth: () => requireAuth(),
-    ownerSession,
-    userDataPath: () => app.getPath('userData'),
-    seal: encryptSecret,
-    open: decryptSecret,
-    assistants,
-    powerMonitor,
-    isOnline: () => net.isOnline(),
-    quietAction: () => readQuietPolicy().toast,
-    notify: showQuietNotification,
-    audit: (record) => auditLog('routine.engine', { ...record }),
-    onWillQuit: (listener) => app.once('will-quit', listener)
-  })
-
   // G49 conversations: sealed, owner- and tenant-scoped threads with dead-thread linkage, drafts and paged history.
-  const conversations = bootstrapConversations({
+  bootstrapConversations({
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
@@ -266,23 +248,13 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     seal: encryptSecret,
     open: decryptSecret,
     assistants,
-    meetings: async () => (await listMeetings()).map((row) => ({ file: row.file })),
+    meetings: async () => (await listMeetingFileNames()).map((file) => ({ file })),
     remote: dustConversationState,
     audit: (record) => auditLog('conversation.store', { ...record }),
     workspaceAudit: (record) => auditLog('conversation.workspace', { ...record })
   })
-  // G51 Home: the window that composes the workspace, the assistants and the role cues; one entry per entry point.
-  bootstrapHome({
-    ipcMain,
-    assertMainWindow,
-    requireAuth: () => requireAuth(),
-    workspace: conversations.workspace,
-    conversations: conversations.service,
-    assistants,
-    listening: deps.listening,
-    audit: (record) => auditLog('home.window', { ...record }),
-    warn: (message) => mainLog.warn(message)
-  })
+  // Settings still asks which display Métis is on. The Home window used to register this picker.
+  registerDisplayTargetIpc({ ipcMain, assertMainWindow, target: displayTarget })
   // G57 user memory: durable preferences and expiring project context, owner-scoped and sealed.
   const userMemory = bootstrapUserMemory({
     ipcMain,
@@ -298,20 +270,30 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     requireAuth: () => requireAuth(),
     audit: (record) => auditLog('meeting.record', { ...record })
   })
-
-  // G67 suggestions: read-only research over already-granted sources; off until the owner turns it on, nudges only through the quiet gate.
-  bootstrapSuggestions({
+  // Live coach: one routed model check, off when the organisation turned coaching off or its policy cannot be read.
+  bootstrapLiveCoach({
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
-    ownerSession,
-    userDataPath: () => app.getPath('userData'),
-    seal: encryptSecret,
-    open: decryptSecret,
-    sources: defaultResearchSources(),
-    enabled: () => getPublishedSettingsObservation()?.settings.suggestionsEnabled === true,
-    notify: showQuietNotification,
-    audit: (record) => auditLog('suggestion.research', { ...record })
+    providerDeps: deps.translationProviderDeps,
+    customMcp: { registry: customMcp.registry, service: customMcp.service },
+    host: { app, ownerSession },
+    coachingAllowed: () => {
+      const published = getPublishedSettingsObservation()
+      return (
+        published?.readable === true &&
+        coachSwitchedOn(published.settings) &&
+        readBrainRetentionPolicy(published.settings).coaching
+      )
+    },
+    orgCoachingAllowed: () => {
+      const published = getPublishedSettingsObservation()
+      return published?.readable === true && readBrainRetentionPolicy(published.settings).coaching
+    },
+    coachingOff: () => {
+      const published = getPublishedSettingsObservation()
+      return published?.readable === true && !readBrainRetentionPolicy(published.settings).coaching
+    }
   })
 
   // G82 data rights: the store inventory's erasure with receipts, the erasure fence and the export.
@@ -319,7 +301,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     artifacts: artifacts.registry,
     assistants,
     userMemory,
-    dictionary: dictationMemory
+    dictionary: dictationMemory,
+    answerCache: deps.answerCache
   })
   bootstrapDataRights({
     ipcMain,

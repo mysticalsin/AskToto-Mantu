@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS, IPC } from '@shared/ipc'
+import { QUIT_FLUSH_CEILING_MS } from './lifecycle/app-quit-lifecycle'
 import { createQuitTrace } from './lifecycle/quit-trace'
 import { PARAKEET_TDT_V3_INT8 } from './features/components/speech-pack/manifest'
 import { componentManifestIdentity } from './features/components/speech-pack/resolver'
@@ -14,6 +15,8 @@ const mocks = vi.hoisted(() => {
     policyChanged: vi.fn(),
     selectionChanged: vi.fn(),
     captureActivityChanged: vi.fn(),
+    hasEngine: vi.fn(() => false),
+    subscribe: vi.fn((_listener: (progress: unknown) => void) => () => {}),
     shutdown: vi.fn(async () => {})
   }
   const unregister = vi.fn()
@@ -81,6 +84,7 @@ vi.mock('./logger', () => ({ mainLog: { warn: vi.fn(), info: vi.fn() } }))
 afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
+  mocks.service.hasEngine.mockReturnValue(false)
 })
 
 const options = () => ({
@@ -93,9 +97,18 @@ const options = () => ({
   captureActive: () => false,
   ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
   assertMainWindow: vi.fn(),
-  requireAuth: () => true,
   sendProgress: vi.fn()
 })
+
+function refusedAsrFetch(refusal: string): { ok: false; error: string } {
+  if (refusal === 'authentication') {
+    return { ok: false, error: 'Sign in to Métis before downloading this model.' }
+  }
+  if (refusal === 'invalid runtime' || refusal === 'lean runtime') {
+    return { ok: false, error: 'This install cannot download the transcription model.' }
+  }
+  return { ok: false, error: 'This download is not available for this account.' }
+}
 
 describe('speech-pack desktop lifecycle', () => {
   it.each([
@@ -162,7 +175,7 @@ describe('speech-pack desktop lifecycle', () => {
     if (!handler) throw new Error('Actual composed ASR fetch handler was not registered')
     const event = {} as Electron.IpcMainInvokeEvent
     if (refusal === 'sender') await expect(handler(event)).rejects.toThrow('Rejected ASR sender')
-    else await expect(handler(event)).resolves.toEqual({ ok: false })
+    else await expect(handler(event)).resolves.toEqual(refusedAsrFetch(refusal))
     expect(assertMainWindow).toHaveBeenCalledExactlyOnceWith(event)
     expect(requireAuth).toHaveBeenCalledTimes(refusal === 'sender' ? 0 : 1)
     expect(mocks.getPackageRuntimeContract).toHaveBeenCalledTimes(
@@ -325,13 +338,15 @@ describe('speech-pack desktop lifecycle', () => {
 
     const handler = handlers.get(IPC.localModelsEnsure)
     if (!handler) throw new Error('explicit model ensure handler was not registered')
-    await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: readable })
-    expect(ensureLocalModel).toHaveBeenCalledTimes(readable ? 1 : 0)
-    expect(refreshScreenPreprocess).toHaveBeenCalledTimes(readable ? 1 : 0)
+    // Local AI is removed from the product: the request is refused whatever the admission says.
+    await expect(handler({} as Electron.IpcMainInvokeEvent)).resolves.toEqual({ ok: false })
+    expect(ensureLocalModel).not.toHaveBeenCalled()
+    expect(refreshScreenPreprocess).not.toHaveBeenCalled()
   })
 
   it('refreshes current policy, selection and capture without starting a transfer', async () => {
     vi.useFakeTimers()
+    mocks.service.hasEngine.mockReturnValue(true) // the poll only runs while an engine exists
     const active = vi.fn().mockReturnValue(false)
     const desktop = startSpeechPackDesktop({ ...options(), captureActive: active })
     expect(mocks.service.captureActivityChanged).toHaveBeenLastCalledWith(false)
@@ -344,6 +359,35 @@ describe('speech-pack desktop lifecycle', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(mocks.service.policyChanged).toHaveBeenCalledTimes(2)
     expect(mocks.unregister).toHaveBeenCalledOnce()
+  })
+
+  it('does not poll while no speech engine exists and nothing is installing', async () => {
+    vi.useFakeTimers()
+    mocks.service.hasEngine.mockReturnValue(false)
+    const desktop = startSpeechPackDesktop(options())
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+    await desktop.shutdown()
+  })
+
+  it('starts polling again when the service reports transfer progress, and stops when it is over', async () => {
+    vi.useFakeTimers()
+    mocks.service.hasEngine.mockReturnValue(false)
+    const desktop = startSpeechPackDesktop(options())
+    const onProgress = mocks.service.subscribe.mock.calls[0][0]
+
+    mocks.service.hasEngine.mockReturnValue(true)
+    onProgress({})
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(2)
+
+    mocks.service.hasEngine.mockReturnValue(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(mocks.service.policyChanged).toHaveBeenCalledTimes(3)
+    await desktop.shutdown()
   })
 
   it('keeps transfers disallowed when the policy reader throws', async () => {
@@ -382,6 +426,7 @@ describe('speech-pack desktop lifecycle', () => {
     it('polls the backup with the authority refresh and hands it the service', async () => {
       vi.useFakeTimers()
       const backup = fakeBackup()
+      backup.status.mockReturnValue({ state: 'waiting' } as never) // a waiting backup keeps the poll running
       const factory = vi.fn(() => backup as never)
       const desktop = startSpeechPackDesktop({ ...options(), autoBackup: factory })
       expect(factory).toHaveBeenCalledExactlyOnceWith(mocks.service)
@@ -539,6 +584,18 @@ describe('speech-pack desktop lifecycle', () => {
     const desktop = startSpeechPackDesktop({ ...options(), quitTrace })
 
     expect(desktop.shutdown()).toBe(serviceShutdown)
+  })
+
+  it('resumes quit at the flush ceiling when service shutdown never settles', async () => {
+    vi.useFakeTimers()
+    mocks.service.shutdown.mockImplementationOnce(() => new Promise<void>(() => undefined))
+    const desktop = startSpeechPackDesktop(options())
+    const quit = vi.fn()
+    desktop.beforeQuit({ preventDefault: vi.fn() }, quit, false)
+    await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
+    expect(quit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(quit).toHaveBeenCalledOnce()
   })
 
   it('preserves the existing meeting flush window even when model shutdown finishes immediately', async () => {

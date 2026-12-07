@@ -1,6 +1,8 @@
 {
   "compilerOptions": {
     "composite": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo",
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "target": "ES2022",
@@ -14,6 +16,6 @@
     "baseUrl": ".",
     "paths": { "@shared/*": ["src/shared/*"] }
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "electron.vite.config.ts", "scripts/design/renderer-inputs.ts", "scripts/renderer-csp-dev.ts"],
+  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "electron.vite.config.ts", "scripts/design/renderer-inputs.ts"],
   "exclude": ["**/*.test.ts", "**/*.spec.ts"]
 }

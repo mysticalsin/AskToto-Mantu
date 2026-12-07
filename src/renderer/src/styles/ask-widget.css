@@ -23,13 +23,12 @@
     0 0 0 1px rgba(127, 0, 218, 0.09),
     0 0 50px -14px var(--color-accent-glow),
     inset 0 1px 0 rgba(255, 255, 255, 0.045);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 .aw-toolbar {
   background: var(--aw-glass-bot);
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 4px 20px;
   box-sizing: border-box;
   width: 100%;
@@ -50,7 +49,7 @@
   flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
 }
 .aw-toolbar__timer {
   display: flex;
@@ -78,6 +77,14 @@
 }
 .aw-fill:hover {
   background: var(--aw-btnfill-hover);
+}
+/* Ask field. 14px at rest, 16px while the bar is expanded. Weight 500. */
+.aw-ask-input {
+  font-size: 14px;
+  font-weight: 500;
+}
+.aw-ask-input--expanded {
+  font-size: 16px;
 }
 /* the Mantu mark gets a soft brand glow ring. Kept tight (small blur, generous negative spread) since
    the control pill's own window is hugged to its visible content — a wider glow than this gets hard-
@@ -133,34 +140,61 @@
 }
 
 .overlay-peek {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 132px;
-  height: 15px;
+  width: 216px;
+  height: 34px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-top-color: rgba(255, 255, 255, 0.04);
-  border-radius: 0 0 999px 999px; /* flat top edge — it hugs the very top of the screen */
-  background: var(--aw-glass-bot);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
-  box-shadow:
-    0 4px 12px -6px rgba(0, 0, 0, 0.55),
-    0 0 14px -8px var(--color-accent-glow);
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
   cursor: pointer;
   transform: translateY(0);
-  transition:
-    width 160ms var(--ease-spring),
-    background-color 160ms ease,
-    box-shadow 160ms ease;
-  animation: overlay-peek-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 160ms var(--ease-spring);
+  animation: overlay-peek-in 150ms var(--ease-spring);
 }
 .overlay-peek:hover {
-  width: 156px;
-  box-shadow:
-    0 5px 14px -6px rgba(0, 0, 0, 0.6),
-    0 0 18px -6px var(--color-accent-glow);
+  transform: translateY(1px) scale(1.015);
+}
+.overlay-peek__liquid {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.overlay-peek__canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+.overlay-peek__record-hit {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 25%;
+  border-radius: 999px;
+  pointer-events: auto;
+  z-index: 2;
+}
+.overlay-peek__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 .overlay-peek__grip {
   display: inline-flex;
@@ -174,16 +208,9 @@
   border-radius: 999px;
   background: var(--color-ink-3);
 }
-/* Contained multi-colour hint while the overlay is hidden from screen capture (contentProtection on) —
-   the peek's own box can't afford the full aw-hidden-rainbow halo without the narrow hugged window
-   clipping it into a flat band, so this is a tighter version that stays inside the strip. */
+/* Stealth indicator is rendered inside the WebGL2 liquid-morph silhouette (no rectangular border). */
 .overlay-peek--stealth {
-  border-color: rgba(175, 82, 222, 0.5);
-  box-shadow:
-    0 0 0 1px rgba(175, 82, 222, 0.5),
-    0 0 10px -2px rgba(127, 0, 218, 0.7),
-    0 0 14px 0 rgba(50, 173, 230, 0.35),
-    0 4px 12px -6px rgba(0, 0, 0, 0.5);
+  filter: drop-shadow(0 0 6px var(--color-accent-glow));
 }
 .overlay-peek--stealth .overlay-peek__grip > span {
   background: rgba(219, 190, 255, 0.85);
@@ -235,7 +262,7 @@
 }
 .overlay-peek__badge {
   flex: none;
-  font-size: 9px;
+  font-size: 11px;
   line-height: 11px;
   min-width: 11px;
   padding: 0 3px;
@@ -251,7 +278,7 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 13px;
   color: var(--color-ink-2);
   font-variant-numeric: tabular-nums;

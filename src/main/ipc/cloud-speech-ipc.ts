@@ -26,6 +26,7 @@ import { RelaySpeechSession, type RelaySpeechSessionOptions, type RelayTrackClos
 import { CLOUD_SPEECH_CAPTURE_MAX_MS, MainSpeechCaptureSession } from '../cloud-stt/capture-session'
 import { scheduleCaptureDeadline } from '../infra/scheduler/capture-deadline'
 import {
+  CLOUD_SPEECH_ALLOCATION_SETTLE_MS,
   IPC_CHANNELS,
   ROUTES,
   TRACKS,
@@ -46,6 +47,7 @@ import {
   type Authority,
   type CloudSpeechIpcOptions,
   type Owner,
+  type SpeechAllocation,
   type SpeechIpcEvent
 } from './cloud-speech-ipc-support'
 import type { CloudSpeechIpcState } from './cloud-speech-ipc-context'
@@ -118,10 +120,17 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
 
   const queryClosure = async (owner: Owner): Promise<'confirmed' | 'unknown'> => {
     const statusFor = async (
-      sessionId: string | null
+      allocation: SpeechAllocation
     ): Promise<{ closed: boolean; tracks: RelayTrackClosure[] } | null> => {
-      if (!sessionId || !owner.client) return null
-      const status = await owner.client.status(sessionId, 1_000).catch(() => null)
+      // An attempt the broker never answered (UNKNOWN_ALLOCATION) has no id to ask about; it is closed once nothing
+      // can be alive under its consent.
+      if (!allocation.sessionId)
+        return allocation.attemptedAt !== undefined &&
+          monotonicNow() - allocation.attemptedAt >= CLOUD_SPEECH_ALLOCATION_SETTLE_MS
+          ? { closed: true, tracks: [] }
+          : null
+      if (!owner.client) return null
+      const status = await owner.client.status(allocation.sessionId, 1_000).catch(() => null)
       if (!status?.ok || status.value.captureGeneration !== owner.generation) return null
       const tracks = status.value.tracks
       if (
@@ -147,7 +156,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
       (allocation): allocation is NonNullable<typeof allocation> => allocation !== null && allocation.attempted
     )
     const allocations: Array<Promise<{ closed: boolean; tracks: RelayTrackClosure[] } | null>> = obligations.map(
-      (allocation) => statusFor(allocation.sessionId)
+      (allocation) => statusFor(allocation)
     )
     if (allocations.length === 0) {
       const confirmed = owner.startSettled
@@ -408,6 +417,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
             const slot = owner.rotationPromise ? owner.candidateAllocation : owner.primaryAllocation
             const obligation = slot ?? owner.primaryAllocation
             obligation.attempted = true
+            obligation.attemptedAt = monotonicNow()
             return obligation
           }
         ),

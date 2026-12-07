@@ -249,7 +249,12 @@ export function DealView({ data }: Props) {
                   value={deal.stage}
                   extra={
                     deal.field_state?.stage === 'extracted' && (
-                      <AcceptSuggestion entityKind="deal" entityId={deal.bid_id} field="stage" />
+                      <AcceptSuggestion
+                        entityKind="deal"
+                        entityId={deal.bid_id}
+                        field="stage"
+                        expectedValue={deal.field_value?.stage}
+                      />
                     )
                   }
                 />
@@ -266,7 +271,14 @@ export function DealView({ data }: Props) {
                       label="Value"
                       value={`${fmtAmount(deal.amount_pending.currency, deal.amount_pending.value)} (unconfirmed)`}
                       title={deal.amount_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
-                      extra={<AcceptSuggestion entityKind="deal" entityId={deal.bid_id} field="amount" />}
+                      extra={
+                        <AcceptSuggestion
+                          entityKind="deal"
+                          entityId={deal.bid_id}
+                          field="amount"
+                          expectedValue={deal.field_value?.amount}
+                        />
+                      }
                     />
                   )
                 )}
@@ -278,7 +290,14 @@ export function DealView({ data }: Props) {
                       label="Close date"
                       value={`${deal.close_date_pending.value} (unconfirmed)`}
                       title={deal.close_date_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
-                      extra={<AcceptSuggestion entityKind="deal" entityId={deal.bid_id} field="close_date" />}
+                      extra={
+                        <AcceptSuggestion
+                          entityKind="deal"
+                          entityId={deal.bid_id}
+                          field="close_date"
+                          expectedValue={deal.field_value?.close_date}
+                        />
+                      }
                     />
                   )
                 )}
@@ -288,7 +307,12 @@ export function DealView({ data }: Props) {
                   dot={deal.win_likelihood_band ? bandColor[deal.win_likelihood_band] : 'rgba(255,255,255,0.28)'}
                   extra={
                     deal.field_state?.win_likelihood_band === 'extracted' && (
-                      <AcceptSuggestion entityKind="deal" entityId={deal.bid_id} field="win_likelihood_band" />
+                      <AcceptSuggestion
+                        entityKind="deal"
+                        entityId={deal.bid_id}
+                        field="win_likelihood_band"
+                        expectedValue={deal.field_value?.win_likelihood_band}
+                      />
                     )
                   }
                 />
@@ -305,7 +329,12 @@ export function DealView({ data }: Props) {
                       title={deal.velocity.evidence || undefined}
                       extra={
                         deal.field_state?.velocity === 'extracted' && (
-                          <AcceptSuggestion entityKind="deal" entityId={deal.bid_id} field="velocity" />
+                          <AcceptSuggestion
+                            entityKind="deal"
+                            entityId={deal.bid_id}
+                            field="velocity"
+                            expectedValue={deal.field_value?.velocity}
+                          />
                         )
                       }
                     />

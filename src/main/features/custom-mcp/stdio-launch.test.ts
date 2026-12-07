@@ -8,7 +8,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CustomMcpTransport } from '@shared/custom-mcp'
 import { readCustomMcpPolicy } from './policy'
 import { createStdioLauncher, sha256File, StdioRefusedError, type StdioLaunchDeps } from './stdio-launch'
-import { permissiveFs } from './__fixtures__/stdio-test-fs'
 import type { StdioChild } from './stdio-transport'
 import type { WireTarget } from './custom-mcp-service'
 import { createWire } from './wire'
@@ -37,8 +36,6 @@ const posixDeps = (over: Partial<StdioLaunchDeps> = {}): StdioLaunchDeps => ({
   realpath: (p) => p,
   hashFile: async () => HASH,
   baseEnv: { HOME: '/home/fake' },
-  // These tests use made-up paths: a permissive fake filesystem (the real owner/mode rules are in stdio-launch-hardening.test.ts).
-  ...permissiveFs(['/opt/srv/server', '/opt/srv/script.mjs', '/app/managed/node']),
   ...over
 })
 const pinned = (path = '/opt/srv/server') => ({
@@ -95,7 +92,7 @@ describe('stdio launcher: pin, ACL and hash verification', () => {
     expect(await l.verify(stdio('/opt/srv/server'), wrongHash)).toMatchObject({ ok: false })
     const good = policyFor({
       ...pinned(),
-      servers: [{ command: { path: '/opt/srv/server', sha256: HASH, args: [] }, tools: ['search'] }]
+      servers: [{ command: { path: '/opt/srv/server', sha256: HASH }, tools: ['search'] }]
     })
     expect(await l.verify(stdio('/opt/srv/server'), good)).toMatchObject({ ok: true })
     expect(l.listed(stdio('/opt/srv/server'), good)).toMatchObject({ listed: true, entry: { tools: ['search'] } })

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatTurn } from '@shared/ipc'
-import { createConversationPersistence, type ConversationBridge } from './conversation-persistence'
+import {
+  CHAT_LOAD_TIMEOUT_MS,
+  createConversationPersistence,
+  type ConversationBridge
+} from './conversation-persistence'
 
 const CID = `c_${'a'.repeat(32)}`
 const CID2 = `c_${'b'.repeat(32)}`
@@ -22,7 +26,7 @@ const turn = (n: number, role: 'user' | 'assistant', text: string, at = 1000 + n
   at
 })
 
-function rig(overrides: Partial<ConversationBridge> = {}, memory = true) {
+function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist = true) {
   const bridge: ConversationBridge = {
     open: vi.fn(async () => ({ ok: true as const, conversation: view(CID), created: false })),
     history: vi.fn(async () => ({
@@ -58,6 +62,7 @@ function rig(overrides: Partial<ConversationBridge> = {}, memory = true) {
     history: state.history,
     lastTurnAt: state.lastTurnAt,
     memoryEnabled: () => memory,
+    persistEnabled: () => persist,
     onActiveId: (id) => state.ids.push(id)
   })
   return { bridge, state, controller }
@@ -168,6 +173,21 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     expect(r.state.ids.at(-1)).toBe(CID2)
   })
 
+  it('settles a chat open that never returns, instead of leaving the load pending', async () => {
+    const r = rig({ open: vi.fn(() => new Promise(() => undefined)) })
+    const started = r.controller.start('sys-general')
+    let settled = false
+    void started.then(() => {
+      settled = true
+    })
+    await vi.advanceTimersByTimeAsync(CHAT_LOAD_TIMEOUT_MS - 1)
+    expect(settled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await started
+    expect(settled).toBe(true)
+    expect(r.state.ids.at(-1)).not.toBe(CID)
+  })
+
   it('starts a fresh empty thread on New chat and forgets the follow-up memory', async () => {
     const r = rig({ open: vi.fn(async () => ({ ok: true as const, conversation: view(CID2), created: true })) })
     r.state.history.current = [{ role: 'user', content: 'old' }]
@@ -175,5 +195,139 @@ describe('conversation persistence for the Ask surface (G49)', () => {
     expect(r.bridge.open).toHaveBeenCalledWith('sys-general', undefined, true)
     expect(r.state.history.current).toEqual([])
     expect(r.state.ids.at(-1)).toBe(CID2)
+  })
+})
+
+describe('saving conversations to disk is its own switch (privacy default)', () => {
+  it('with follow-up memory ON but saving OFF, nothing is read from or written to disk', async () => {
+    const a = rig({}, true, false)
+    await a.controller.start('sys-general')
+    await a.controller.newThread('sys-general')
+    // Not even the open: main commits a conversation row (id, owner, tenant, assistant) for it.
+    expect(a.bridge.open).not.toHaveBeenCalled()
+    expect(a.state.ids.at(-1) ?? null).toBeNull()
+    expect(a.bridge.history).not.toHaveBeenCalled()
+    expect(a.bridge.draftGet).not.toHaveBeenCalled()
+    a.state.input = 'typing a secret'
+    a.controller.inputChanged('typing a secret')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(a.bridge.draftSet).not.toHaveBeenCalled()
+    await a.controller.record('sys-general', 'r1', 'q', 'a')
+    expect(a.bridge.append).not.toHaveBeenCalled()
+  })
+
+  it('an omitted persistEnabled means off, the product default: nothing is opened or written', async () => {
+    const bridge = rig().bridge
+    const controller = createConversationPersistence({
+      bridge,
+      getInput: () => 'typing',
+      setInput: () => {},
+      history: { current: [] },
+      lastTurnAt: { current: 0 },
+      memoryEnabled: () => true,
+      onActiveId: () => {}
+    })
+    await controller.start('sys-general')
+    controller.inputChanged('typing')
+    await vi.advanceTimersByTimeAsync(1000)
+    await controller.record('sys-general', 'r1', 'q', 'a')
+    expect(bridge.open).not.toHaveBeenCalled()
+    expect(bridge.draftSet).not.toHaveBeenCalled()
+    expect(bridge.append).not.toHaveBeenCalled()
+  })
+
+  it('with saving ON, turns are stored and restored as before', async () => {
+    const a = rig({}, true, true)
+    await a.controller.start('sys-general')
+    expect(a.bridge.history).toHaveBeenCalled()
+    await a.controller.record('sys-general', 'r1', 'q', 'a')
+    expect(a.bridge.append).toHaveBeenCalledTimes(1)
+  })
+
+  it('with saving ON but follow-up memory OFF, nothing is replayed or stored (each question answers alone)', async () => {
+    const a = rig({}, false, true)
+    await a.controller.start('sys-general')
+    expect(a.bridge.history).not.toHaveBeenCalled()
+    await a.controller.record('sys-general', 'r1', 'q', 'a')
+    expect(a.bridge.append).not.toHaveBeenCalled()
+  })
+
+  it('an owner change clears the whole composer and the previous thread before the next owner is seeded', async () => {
+    const a = rig()
+    await a.controller.start('sys-general', 'signed-in:Work:acct-a')
+    a.state.input = 'left on the screen'
+    a.state.history.current = [{ role: 'user', content: 'old' }]
+    await a.controller.start('sys-general', 'signed-in:Work:acct-b')
+    expect(a.state.input).toBe('half-typed')
+    expect(a.state.history.current.map((turn) => turn.content)).toEqual(['q1', 'a1'])
+  })
+
+  it('does not open a thread while the owner is still unknown', async () => {
+    const a = rig()
+    await a.controller.start('sys-general', null)
+    expect(a.bridge.open).not.toHaveBeenCalled()
+  })
+
+  it('a refused append does not drop the owner who now holds the thread', async () => {
+    let release: (value: { ok: false; reason: 'stale' }) => void = () => {}
+    const a = rig({
+      append: () =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    })
+    await a.controller.start('sys-general', 'signed-in:Work:acct-a')
+    const recording = a.controller.record('sys-general', 'r1', 'q', 'a')
+    await a.controller.start('sys-general', 'signed-in:Work:acct-b')
+    a.state.input = 'kept for the next owner'
+    release({ ok: false, reason: 'stale' })
+    await recording
+    expect(a.state.input).toBe('kept for the next owner')
+    expect(a.state.ids.at(-1)).toBe(CID)
+  })
+
+  it('a late successor does not replace the thread a new chat already opened', async () => {
+    const successor = `c_${'c'.repeat(32)}`
+    const fresh = `c_${'d'.repeat(32)}`
+    let release: (value: {
+      ok: true
+      conversationId: string
+      linkedFrom: null
+      deadReason: null
+      lastSeq: number
+    }) => void = () => {}
+    let appends = 0
+    const a = rig({
+      open: vi.fn(async (_assistantId: string, _before?: string, isFresh?: boolean) => ({
+        ok: true as const,
+        conversation: view(isFresh ? fresh : CID),
+        created: isFresh === true
+      })),
+      append: vi.fn((input: { conversationId: string }) => {
+        appends += 1
+        if (appends === 1) {
+          return new Promise((resolve) => {
+            release = resolve
+          })
+        }
+        return Promise.resolve({
+          ok: true as const,
+          conversationId: input.conversationId,
+          linkedFrom: null,
+          deadReason: null,
+          lastSeq: 4
+        })
+      })
+    })
+    await a.controller.start('sys-general')
+    const recording = a.controller.record('sys-general', 'r1', 'q', 'a')
+    await a.controller.newThread('sys-general')
+    release({ ok: true, conversationId: successor, linkedFrom: null, deadReason: null, lastSeq: 4 })
+    await recording
+    await a.controller.start('sys-interview')
+    await a.controller.record('sys-general', 'r2', 'later', 'answer')
+    expect(a.bridge.append).toHaveBeenLastCalledWith(
+      expect.objectContaining({ conversationId: fresh, assistantId: 'sys-general' })
+    )
   })
 })

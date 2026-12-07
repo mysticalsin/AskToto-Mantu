@@ -336,7 +336,11 @@ async function clickSettingsButton(page) {
 
 async function clickOpenFullHistoryFromSettings(page) {
   await page.getByRole('tab', { name: 'Brain' }).first().click({ timeout: 15_000 })
-  await page.getByRole('button', { name: 'Open full history' }).first().click({ timeout: 15_000 })
+  await page
+    .locator('section')
+    .filter({ hasText: 'Meetings & follow-up' })
+    .getByRole('button', { name: 'History', exact: true })
+    .click({ timeout: 15_000 })
 }
 
 async function openHistoryFromSettings(page) {

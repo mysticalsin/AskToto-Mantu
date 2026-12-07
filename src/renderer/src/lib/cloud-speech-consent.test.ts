@@ -93,9 +93,14 @@ const flush = async (): Promise<void> => {
   for (let i = 0; i < 30; i++) await Promise.resolve()
 }
 
-async function begin(options: Parameters<typeof setup>[0]) {
+async function begin(options: Parameters<typeof setup>[0], afterStart?: () => void) {
   const { onNotice, render } = setup(options)
-  const allowed = render().authorizeSettingsStart(settings, true)
+  const allowed = (render().authorizeSettingsStart as (...args: unknown[]) => boolean)(
+    settings,
+    true,
+    undefined,
+    afterStart
+  )
   await flush()
   return { allowed, onNotice, flow: render() }
 }
@@ -129,12 +134,12 @@ describe('start flow: cloud speech unavailable before the meeting', () => {
   it('starts on-device when the route is not ready and the backup is ready', async () => {
     const { flow, onNotice } = await begin({ capability: refused('NOT_READY'), snapshot: backup('ready') })
     expect(onNotice).not.toHaveBeenCalled()
-    expect(flow.deferredStart?.consent.onDeviceFallback).toEqual({ code: 'NOT_READY' })
+    expect(flow.deferredStart?.consent?.onDeviceFallback).toEqual({ code: 'NOT_READY' })
   })
 
   it('starts on-device when the device is not enrolled', async () => {
     const { flow } = await begin({ capability: refused('NOT_CONFIGURED'), snapshot: backup('ready') })
-    expect(flow.deferredStart?.consent.onDeviceFallback).toEqual({ code: 'NOT_CONFIGURED' })
+    expect(flow.deferredStart?.consent?.onDeviceFallback).toEqual({ code: 'NOT_CONFIGURED' })
   })
 
   it('says how far the backup is, and starts nothing, while it is still downloading', async () => {
@@ -149,13 +154,18 @@ describe('start flow: cloud speech unavailable before the meeting', () => {
   it('keeps today’s notice on a package that bundles Parakeet', async () => {
     const { flow, onNotice } = await begin({ capability: refused('NOT_READY') })
     expect(flow.deferredStart).toBeNull()
-    expect(onNotice).toHaveBeenCalledExactlyOnceWith('Cloud speech is unavailable (NOT_READY). Listen did not start.')
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(
+      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+    )
   })
 
   it.each(['CONSENT', 'POLICY'])('never starts on-device for a %s refusal', async (refusal) => {
     const { flow, onNotice } = await begin({ capability: refused(refusal), snapshot: backup('ready') })
     expect(flow.deferredStart).toBeNull()
-    expect(onNotice).toHaveBeenCalledExactlyOnceWith(`Cloud speech is unavailable (${refusal}). Listen did not start.`)
+    expect(onNotice).toHaveBeenCalledExactlyOnceWith(
+      "Cloud speech couldn't start. Try again, or choose on-device speech in Settings → Audio."
+    )
+    expect(onNotice.mock.calls[0][0]).not.toContain(refusal)
   })
 
   it('never starts on-device under a managed cloud-only profile', async () => {
@@ -205,3 +215,19 @@ function render2(_flow: unknown): { deferredStart: unknown } {
   host.beginRender()
   return useCloudSpeechConsent({ current: settings }, () => {})
 }
+
+describe("start flow: the caller's continuation follows the start", () => {
+  it('the consent request carries it to the accepted start', async () => {
+    const afterStart = vi.fn()
+    const { flow } = await begin({ capability: readyCapability, snapshot: backup('ready') }, afterStart)
+    expect(flow.request).not.toBeNull()
+    const accepted = flow.accept() as { afterStart?: () => void } | null
+    expect(accepted?.afterStart).toBe(afterStart)
+  })
+
+  it('a deferred on-device start carries it too', async () => {
+    const afterStart = vi.fn()
+    const { flow } = await begin({ capability: readyCapability, snapshot: backup('ready'), online: false }, afterStart)
+    expect((flow.deferredStart as { afterStart?: unknown } | null)?.afterStart).toBe(afterStart)
+  })
+})

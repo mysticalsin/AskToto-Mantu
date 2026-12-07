@@ -5,6 +5,7 @@ import { isModeSkillIntegrityError } from '@shared/mode-skills'
 import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import type { QuietAction, QuietOutputChannel } from '@shared/quiet-mode-settings'
 import { anchorOf, createTurnLedger, type AskGoal, type HandoffPlan, type TurnLedger } from './ask-handoff'
+import { queueDeferredTrigger } from './deferred-quiet-card'
 import type { AskJob, ContextHandle } from './meeting-context-registry'
 
 /** Shown when the context an answer was built from went stale while it was running (stop, permissions, meeting end). */
@@ -62,7 +63,7 @@ export interface AskTurn {
   send(channel: string, payload: unknown): boolean
 }
 
-/** What the main-owned spoken-replies observer sees after a stream event reaches its renderer. */
+/** What a main-owned ask observer sees after a stream event reaches its renderer. */
 export type AskTurnObservation =
   | { readonly type: 'begin'; readonly id: string; readonly mode: string }
   | { readonly type: 'event'; readonly id: string; readonly channel: string; readonly payload: unknown }
@@ -139,7 +140,7 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
     try {
       deps.observe?.(event)
     } catch {
-      // A playback observer must never change ask delivery.
+      // An ask observer must never change ask delivery.
     }
   }
   const publish = (id: string, channel: string, payload: unknown): void => {
@@ -174,6 +175,23 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
 
   const quietChannelFor = (request: AskTurnRequest): QuietOutputChannel =>
     request.mode === 'suggest' ? 'proactiveSuggestion' : 'autoAnswerCard'
+
+  /** The question main already filled onto this ask, plus the trigger kind when the ask carries one. */
+  const deferredCardOf = (
+    ask: AskGoal | undefined
+  ): { prompt: string; transcript: string; kind: 'question' | 'objection' | undefined } => {
+    let transcript = ''
+    if (ask && 'transcript' in ask) {
+      const value = ask.transcript
+      if (typeof value === 'string') transcript = value
+    }
+    let kind: 'question' | 'objection' | undefined
+    if (ask && 'triggerKind' in ask) {
+      const value = ask.triggerKind
+      if (value === 'question' || value === 'objection') kind = value
+    }
+    return { prompt: ask?.prompt ?? '', transcript, kind }
+  }
 
   const quietAction = (entry: Pick<Entry, 'outputIntent' | 'quietChannel'>): QuietAction =>
     entry.outputIntent === 'direct' ? 'allow' : (deps.quietAction?.(entry.quietChannel) ?? 'allow')
@@ -243,7 +261,17 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       const { id, mode, handle } = request
       const outputIntent = request.outputIntent ?? request.ask?.outputIntent ?? 'direct'
       const quietChannel = quietChannelFor(request)
-      if (outputIntent === 'ambient' && (deps.quietAction?.(quietChannel) ?? 'allow') !== 'allow') {
+      const quiet = outputIntent === 'ambient' ? (deps.quietAction?.(quietChannel) ?? 'allow') : 'allow'
+      if (quiet !== 'allow') {
+        // Close the renderer turn so nothing is on screen while quiet. Defer queues the question in the
+        // deferral machine. Drop does not. The machine releases it when quiet ends, unless a share is on.
+        if (quiet === 'defer') {
+          queueDeferredTrigger({
+            ...deferredCardOf(request.ask),
+            sessionId: request.handle?.snapshot.scope.sessionId,
+            ownerId: request.handle?.snapshot.scope.userId
+          })
+        }
         deps.send(IPC.streamDone, { id })
         ledger.settle(id, 'ended')
         return Promise.resolve(null)
@@ -253,29 +281,31 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       if (previous) stop(previous, 'cancelled')
       observe({ type: 'begin', id, mode })
       if (!handle) {
-        let ended = false
+        // Registered like a queued turn so cancel(id) can end it: with no entry a cancelled handle-less turn
+        // stayed open and could still publish.
+        const entry: Entry = {
+          id,
+          outputIntent,
+          quietChannel,
+          state: 'running',
+          delivered: false,
+          release: null,
+          settleBegin: () => {}
+        }
+        entries.set(id, entry)
         return Promise.resolve<AskTurn>({
           send(channel, payload) {
-            if (ended) return false
-            if (outputIntent === 'ambient' && (deps.quietAction?.(quietChannel) ?? 'allow') !== 'allow') {
-              ended = true
-              try {
-                deps.streams.get(id)?.abort()
-                deps.streams.delete(id)
-              } catch {
-                // Quiet output still needs to close even if the provider stream is already gone.
-              }
-              deps.send(IPC.streamDone, { id })
-              ledger.settle(id, 'ended')
+            if (entry.state === 'ended') return false
+            if (quietAction(entry) !== 'allow') {
+              endQuietTurn(entry)
               return false
             }
             publish(id, channel, payload)
             if (channel === IPC.streamDone) {
-              ended = true
-              ledger.settle(id, 'delivered')
+              entry.delivered = true
+              finish(entry)
             } else if (channel === IPC.streamError) {
-              ended = true
-              ledger.settle(id, 'ended')
+              finish(entry)
             }
             return true
           }

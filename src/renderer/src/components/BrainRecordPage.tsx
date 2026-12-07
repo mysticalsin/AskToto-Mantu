@@ -10,22 +10,23 @@ import type {
   ProvenantField,
   ProvenanceState
 } from '@shared/brain'
-import { BandSchema, SectorSchema } from '@shared/brain'
+import { BandSchema, SectorSchema, VELOCITY_LABELS } from '@shared/brain'
+import { visibleProvenantField as visibleField } from '@shared/provenance-dismiss'
 import type { AttentionItem } from '@shared/ipc'
 import { Chip, TextButton } from './ui'
+import { ipcFailure } from '../lib/ipc-failure'
 import { InlineOrb } from './AgentStatus'
 import { MeetingTimeline } from './history/MeetingTimeline'
 import { MergeBanner } from './MergeBanner'
+import { VelocityOptions } from './VelocityOptions'
+import { BrainRecordShare } from './BrainRecordShare'
 import { ForgetPerson } from './ForgetPerson'
 
-/** Which entity the record page is currently showing — BrainView owns this as in-component navigation
- *  state (no router), matching how it already handles internal sections. */
+/** Which entity the record page is currently showing. BrainView owns this navigation state. */
 export interface BrainRecordRef {
   kind: EntityKind
   id: string
 }
-
-// ─── Pure decision helpers (TDD'd in BrainRecordPage.test.ts) ────────────────────────────────────────
 
 /** The React `key` BrainView stamps on this component's element. Its ONLY job: change whenever the
  *  displayed record changes, so React genuinely remounts the page (clearing every FieldCard's
@@ -130,7 +131,7 @@ function ProvenanceChip({
   if (!label) return null
   const clickable = field?.state === 'extracted' && !!field.source_file && !!onOpenMeeting
   const className =
-    'inline-flex max-w-full items-center truncate rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink-3)]'
+    'inline-flex max-w-full items-center truncate rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)]'
   if (clickable) {
     return (
       <button
@@ -246,8 +247,8 @@ function MoneyCard({
   const [pinning, setPinning] = useState<'amount' | 'close_date' | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const amountMode = moneyFieldMode(deal.amount, formatAmount)
-  const dateMode = moneyFieldMode(deal.close_date, (v) => v)
+  const amountMode = moneyFieldMode(visibleField(deal.amount), formatAmount)
+  const dateMode = moneyFieldMode(visibleField(deal.close_date), (v) => v)
 
   const pinExtracted = async (field: 'amount' | 'close_date', value: unknown): Promise<void> => {
     setPinning(field)
@@ -397,12 +398,8 @@ export function BrainRecordPage({
     if (!newName) return
     setRenameSaving(true)
     setRenameError(null)
-    const r = await window.toto.brainEntityRename(
-      kind,
-      id,
-      newName,
-      isMeaningfulRename(entity.name, newName) && alsoFixAsr
-    )
+    const fixAsr = isMeaningfulRename(entity.name, newName) && alsoFixAsr
+    const r = await window.toto.brainEntityRename(kind, id, newName, fixAsr).catch(ipcFailure)
     setRenameSaving(false)
     if (r.ok) {
       setRenaming(false)
@@ -413,7 +410,7 @@ export function BrainRecordPage({
   }
 
   const saveField = async (field: string, value: unknown): Promise<{ ok: boolean; error?: string }> => {
-    const r = await window.toto.brainEntityUpdateField(kind, id, field, value)
+    const r = await window.toto.brainEntityUpdateField(kind, id, field, value).catch(ipcFailure)
     if (r.ok) await onRefresh()
     else onError(r.error || 'Could not save this field.')
     return r
@@ -423,7 +420,7 @@ export function BrainRecordPage({
     if (!mergeTarget) return
     setMerging(true)
     setMergeError(null)
-    const r = await window.toto.brainEntityMerge(kind, id, mergeTarget.id)
+    const r = await window.toto.brainEntityMerge(kind, id, mergeTarget.id).catch(ipcFailure)
     setMerging(false)
     if (r.ok) {
       const target = mergeTarget
@@ -503,7 +500,7 @@ export function BrainRecordPage({
                   void saveRename()
                 }
               }}
-              className="no-drag focus-ring rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[14px] text-[color:var(--color-ink)]"
+              className="no-drag focus-ring rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[15px] text-[color:var(--color-ink)]"
             />
             {isMeaningfulRename(entity.name, nameDraft) && (
               <label className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
@@ -528,25 +525,26 @@ export function BrainRecordPage({
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-ui text-[16px] font-semibold text-[color:var(--color-ink)]">
+            <span className="min-w-0 flex-1 truncate font-ui text-[15px] font-semibold text-[color:var(--color-ink)]">
               {entity.name}
             </span>
             <TextButton icon={Pencil} ariaLabel="Rename" onClick={startRename} title="Rename" />
           </div>
         )}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             {KIND_LABEL[kind]}
           </span>
           {entity.aliases.map((a) => (
             <span
               key={a}
-              className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] text-[color:var(--color-ink-3)]"
+              className="rounded-full bg-white/[0.04] px-2 py-0.5 text-[11px] text-[color:var(--color-ink-3)]"
             >
               also: {a}
             </span>
           ))}
         </div>
+        <BrainRecordShare kind={kind} id={id} />
       </div>
 
       {/* Field cards */}
@@ -554,7 +552,7 @@ export function BrainRecordPage({
         <>
           <FieldCard
             label="Role"
-            field={person.role_provenance}
+            field={visibleField(person.role_provenance)}
             defaultValue=""
             formatValue={(v) => v}
             onOpenMeeting={onOpenMeeting}
@@ -570,7 +568,7 @@ export function BrainRecordPage({
           />
           <FieldCard
             label="Organization"
-            field={person.org_provenance}
+            field={visibleField(person.org_provenance)}
             defaultValue=""
             formatValue={(v) => v}
             onOpenMeeting={onOpenMeeting}
@@ -590,7 +588,7 @@ export function BrainRecordPage({
       {account && (
         <FieldCard
           label="Sector"
-          field={account.sector_provenance}
+          field={visibleField(account.sector_provenance)}
           defaultValue={account.sector}
           formatValue={(v) => v.replace(/-/g, ' ')}
           onOpenMeeting={onOpenMeeting}
@@ -616,7 +614,7 @@ export function BrainRecordPage({
         <>
           <FieldCard
             label="Stage"
-            field={deal.stage_provenance}
+            field={visibleField(deal.stage_provenance)}
             defaultValue={deal.stage}
             formatValue={(v) => v}
             onOpenMeeting={onOpenMeeting}
@@ -632,7 +630,7 @@ export function BrainRecordPage({
           />
           <FieldCard
             label="Win likelihood"
-            field={deal.win_likelihood_band_provenance}
+            field={visibleField(deal.win_likelihood_band_provenance)}
             defaultValue={deal.win_likelihood_band}
             formatValue={(v: Band | null) => v ?? 'No read'}
             onOpenMeeting={onOpenMeeting}
@@ -655,9 +653,9 @@ export function BrainRecordPage({
           />
           <FieldCard
             label="Velocity"
-            field={deal.velocity_provenance}
+            field={visibleField(deal.velocity_provenance)}
             defaultValue={deal.velocity}
-            formatValue={(v) => `${v.signal.replace(/-/g, ' ')}${v.evidence ? ` (${v.evidence})` : ''}`}
+            formatValue={(v) => `${VELOCITY_LABELS[v.signal]}${v.evidence ? ` (${v.evidence})` : ''}`}
             onOpenMeeting={onOpenMeeting}
             onSave={(v) => saveField('velocity', v)}
             renderEditor={(v, onChange) => (
@@ -668,9 +666,7 @@ export function BrainRecordPage({
                   onChange={(e) => onChange({ ...v, signal: e.target.value as typeof v.signal })}
                   className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-2 py-1 text-[13px] text-[color:var(--color-ink)]"
                 >
-                  <option value="hard-calendar-gate">hard calendar gate</option>
-                  <option value="soft-organizational-gate">soft organizational gate</option>
-                  <option value="no-hard-date-found">no hard date found</option>
+                  <VelocityOptions />
                 </select>
                 <input
                   value={v.evidence}

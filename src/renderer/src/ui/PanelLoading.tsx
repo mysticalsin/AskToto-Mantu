@@ -246,9 +246,10 @@ export function LazyPanel({
   )
 }
 
-/** The Settings sheet's own frame (SettingsRoot's root), drawn by the placeholder until Settings arrives. */
+/** The Settings sheet's own frame (SettingsRoot's root), drawn by the placeholder until Settings arrives. It
+ *  paints the surface (`.settings-sheet`) because the overlay window behind it is transparent. */
 export const SETTINGS_SHEET_FRAME_CLASS =
-  'cl-root flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl shadow-[var(--shadow-panel)] text-[color:var(--cl-foreground)]'
+  'cl-root settings-sheet flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl shadow-[var(--shadow-sheet)] text-[color:var(--cl-foreground)]'
 
 /** Settings as a window-filling sheet under the Bar: every entry point (M, Command-Comma, tray, gates). */
 export function SettingsSheet({ className, children }: { className?: string; children: ReactNode }): JSX.Element {

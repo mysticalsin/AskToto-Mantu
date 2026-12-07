@@ -18,12 +18,28 @@
  * Anchors are function/branch names and JSX prop names, never line numbers, so reordering unrelated code
  * doesn't break this file.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
 import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../test-helpers/module-source'
+import { noDecisionAsk } from './lib/ask-context'
 
-const source = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
+const readSrc = (specifier: string): string => readModuleSource(__dirname, specifier).text
+const appOnly = readSrc('./App')
+const askSrc = readSrc('./features/answer/useAskController')
+const source = [
+  appOnly,
+  askSrc,
+  readSrc('./features/answer/useQuickActions'),
+  readSrc('./features/answer/AnswerContainer')
+].join('\n')
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+}
 
 // Returns the argument text of the FIRST requireProvider(...) call found after `anchor` in the source
 // (e.g. "" for a bare call, or "'suggest'" for a scoped one). Throws loudly if the anchor or the call
@@ -51,8 +67,11 @@ describe('No-Decision Honk gate (H2)', () => {
 
   const honkBlock = source.slice(honkStart, honkEnd)
 
-  it('fires suggest.run with mode "answer" — confirms the fired mode this gate must protect', () => {
-    expect(honkBlock).toMatch(/suggest\.run\(\{\s*mode:\s*'answer'/)
+  // The request moved out of the effect into the redacting builder (ask-context.ts), so the effect fires the builder
+  // and the builder's own mode is pinned here as a value, not as source text.
+  it('fires suggest.run with the no-decision builder, whose mode is "answer" — the mode this gate must protect', () => {
+    expect(honkBlock).toMatch(/suggest\.run\(noDecisionAsk\(\)\)/)
+    expect(noDecisionAsk().mode).toBe('answer')
   })
 
   // Isolate the actual runtime gate condition (not the surrounding explanatory comments, which
@@ -150,46 +169,39 @@ describe('requireProvider(local?) call-site contract (H1)', () => {
  * on-device. The key-prompt CTA had the same hole and nagged permanently. Both are pinned below.
  */
 describe('QuickActions and gate reachability for a zero-API-key install', () => {
-  const appSrc = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
-  const qaSrc = readFileSync(join(__dirname, 'components', 'QuickActions.tsx'), 'utf8')
+  const qaSrc = readSrc('./components/QuickActions')
+  const shell = `${appOnly}\n${readSrc('./features/bar/BarContainer')}`
 
-  it('App passes the per-task readiness flags AND localFallbackReady into QuickActions', () => {
-    expect(appSrc).toMatch(/localSummaryReady=\{settings\?\.localSummaryReady \?\? false\}/)
-    expect(appSrc).toMatch(/localSuggestReady=\{settings\?\.localSuggestReady \?\? false\}/)
-    expect(appSrc).toMatch(/localFallbackReady=\{settings\?\.localFallbackReady \?\? false\}/)
+  it('Local AI is removed: App passes only providerReady into QuickActions', () => {
+    expect(shell).toMatch(/providerReady=\{settings\?\.providerReady \?\? false\}/)
+    expect(shell).not.toMatch(/localSummaryReady=\{/)
+    expect(shell).not.toMatch(/localSuggestReady=\{/)
+    expect(shell).not.toMatch(/localFallbackReady=\{/)
   })
 
-  it('the safety net enables EVERY chip, unconditioned on kind', () => {
-    // Fact-check and Explain fire answer mode, which the floor serves. Leaving them dim on a local-only
-    // install refused a request main would have taken, and the tooltip told the user to go get a key.
-    expect(qaSrc).toMatch(sourceSnippet('const localServes = localFallbackReady ||'))
-  })
-
-  it('the per-task flags stay narrow — only the two in-scope chips', () => {
-    expect(qaSrc).toMatch(/a\.kind === 'summarize' && localSummaryReady/)
-    expect(qaSrc).toMatch(/a\.kind === 'whatnext' && localSuggestReady/)
-    expect(qaSrc).not.toMatch(/a\.kind === 'factcheck' && localS/)
-    expect(qaSrc).not.toMatch(/a\.kind === 'explain' && localS/)
+  it('Local AI is removed: every chip is gated on providerReady alone', () => {
+    expect(qaSrc).toMatch(/const enabled = providerReady/)
+    expect(qaSrc).not.toMatch(/localSummaryReady|localSuggestReady|localFallbackReady|localServes/)
   })
 
   it('MQA-242: requireProvider passes on the safety net for ANY mode, including a bare call', () => {
     // The bare call is the typed-question path. This single clause is the fix: it sits outside the
     // per-task ternary, so it applies whether or not a task was named.
-    expect(appSrc).toMatch(
+    expect(askSrc).toMatch(
       /if \(settings\?\.providerReady \|\| localTaskReady \|\| settings\?\.localFallbackReady\) return true/
     )
   })
 
   it('requireProvider still honours each per-task useFor toggle', () => {
-    expect(appSrc).toMatch(sourceSnippet("local === 'suggest' ? settings?.localSuggestReady"))
-    expect(appSrc).toMatch(/\? settings\?\.localSummaryReady/)
-    expect(appSrc).toMatch(/\? settings\?\.localVisionReady/)
+    expect(askSrc).toMatch(sourceSnippet("local === 'suggest' ? settings?.localSuggestReady"))
+    expect(askSrc).toMatch(/\? settings\?\.localSummaryReady/)
+    expect(askSrc).toMatch(/\? settings\?\.localVisionReady/)
   })
 
   it('the "add an API key" CTA is suppressed once the on-device model can answer', () => {
     // Not cosmetic: this banner is the app's own statement that it is not yet usable. Showing it to a
     // user whose local model answers every question is the app contradicting itself.
-    expect(appSrc).toMatch(/!settings\.providerReady &&\s*!settings\.localFallbackReady &&\s*!nudgeExpired/)
+    expect(shell).toMatch(/!settings\.providerReady &&\s*!settings\.localFallbackReady &&\s*!nudgeExpired/)
   })
 })
 
@@ -233,9 +245,9 @@ describe('CRITICAL: follow-up draft cross-meeting leak (finding 6)', () => {
 describe('Disregard-vs-autosave race (finding 7)', () => {
   const autosaveBlock = blockBetween(
     '// auto-save the meeting to the OneDrive folder',
-    'const memory = useConversationMemory('
+    'useAppSoundCues('
   )
-  const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const clearAnswer = useCallback(')
+  const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const toggleTranscript = useCallback(')
   const startListenBlock = blockBetween('const startListen = useCallback(', 'const endReview = useCallback(')
 
   it('doSave records its in-flight promise so a concurrent Discard can await it', () => {
@@ -257,7 +269,7 @@ describe('Disregard-vs-autosave race (finding 7)', () => {
 })
 
 describe('Log out refreshes auth.status (finding 8)', () => {
-  const logOutBlock = blockBetween('const logOut = useCallback(', 'const onStop = useCallback(')
+  const logOutBlock = blockBetween('const logOut = useCallback(', 'const retryLiveRecap = useCallback(')
   // Isolate the actual executable lines (drop `//` comments, which legitimately name the bare IPC method
   // to document why it's no longer called directly) so this tests the code, not the prose.
   const logOutCode = logOutBlock
@@ -326,7 +338,7 @@ describe("Summarize screen-route mirrors askScreen's actual vision gate (finding
 })
 
 describe('Speculative (showSpec) suggestion stays until click or a new question (finding 4)', () => {
-  const machineryBlock = blockBetween('// Instant-suggestion machinery', 'const whatNext = useCallback(')
+  const machineryBlock = blockBetween('// Instant-suggestion machinery', 'const capture = useCallback')
 
   it('does not arm a TTL or max-age timer on showSpec or suggest.answer', () => {
     expect(source).not.toMatch(/SUGGESTION_TTL_MS/)
@@ -341,7 +353,10 @@ describe('Speculative (showSpec) suggestion stays until click or a new question 
   })
 
   it('click dismisses via clearAnswer and does not send the suggestion', () => {
-    const clearAnswer = blockBetween('const clearAnswer = useCallback(', 'const toggleTranscript = useCallback(')
+    const clearAnswer = blockBetween(
+      'const clearAnswer = useCallback(',
+      '}, [ask.clear, suggest.clear, listen.listening])'
+    )
     expect(clearAnswer).toMatch(/suggest\.clear\(\)/)
     expect(clearAnswer).not.toMatch(/ask\.run|suggest\.run|submit/)
   })
@@ -365,6 +380,6 @@ describe('openPastMeeting surfaces recallRead failures instead of a silent dead-
   })
 
   it('the error banner is rendered from openMeetingError state', () => {
-    expect(source).toMatch(/\{openMeetingError && \(/)
+    expect(readAppSurface()).toMatch(/\{openMeetingError && \(/)
   })
 })

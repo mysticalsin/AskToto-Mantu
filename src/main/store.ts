@@ -1,15 +1,7 @@
 import { app, safeStorage } from 'electron'
 import {
-  readFileSync,
-  writeFileSync,
-  existsSync,
-  mkdirSync,
-  rmSync,
-  renameSync,
-  statSync,
-  readdirSync,
-  mkdtempSync,
-  unlinkSync
+  readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, statSync,
+  readdirSync, mkdtempSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync
 } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem as physicalTotalMemory } from 'node:os'
@@ -25,11 +17,9 @@ import {
 import {
   PROVIDERS,
   PROVIDER_IDS,
-  dustAgentVision,
   migrateRetiredModelMap,
   providerBaseUrl,
   requiresUserBaseUrl,
-  resolveModel,
   type ProviderId
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
@@ -41,8 +31,9 @@ import {
   prepareFileKeyForWrite,
   providerEnvironmentVariable,
   archiveMasterKeyForRecovery,
-  useFileBackend
+  usesMasterKeyBackend
 } from './secrets'
+import { writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
 import { openSealedCredential } from './sealed-credential'
 import {
@@ -62,12 +53,12 @@ import { parseEgressAllowlist } from './net/egress-policy'
 // Static (eager) imports — dynamic import() throws under the bytecode-compiled main (electron-vite
 // bytecodePlugin). These SDKs are already eager-loaded by the streaming modules (llm/anthropic|dust|openai),
 // so this adds no startup cost; it just makes the key-test + Dust-agent-list paths bytecode-safe.
-import { DustAPI } from '@dust-tt/client'
-import Anthropic from '@anthropic-ai/sdk'
-import OpenAI from 'openai'
+import { createDustApi, scrubDustLogText } from './llm/dust-client'
+import { probeApiKey, scrubKey } from './api-key-probe'
+import { fetchProviderModels } from './api-key-detect'
 import { stripProxyFaultMarker } from './llm/retry'
-import { migrateOverlayLayout } from '@shared/overlay-chrome'
-import { dropRetired, migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
+import { applyOverlayMigrations } from '@shared/overlay-chrome'
+import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
 import { migrateSettingsFile, rejectUnsupportedSettingsVersion, settingsCodec } from './settings-migration-runner'
 import { preferredFreshAsrEngine, type FreshAsrEngine } from '@shared/asr-hardware-preference'
 import type { LocalSpeechPackPolicy } from '@shared/model-policy'
@@ -79,6 +70,7 @@ import {
   validSettingsKeysOnly
 } from './fresh-lean-speech-defaults'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
+import { mergeCliConnectedWrite } from '@shared/ai-clis'
 import { isProfileRecoveryFileName } from './profile-recovery-files'
 
 const dir = () => app.getPath('userData')
@@ -233,9 +225,7 @@ export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
 /** Providers whose key currently comes from an environment variable — for those, in-app 'Remove' is a
  *  no-op (the env still resolves), so the UI shows a 'set via environment variable' chip instead. */
 export function getEnvKeyProviders(): string[] {
-  const ids: string[] = PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
-  if ((process.env.SONIOX_API_KEY || '').trim()) ids.push('soniox')
-  return ids
+  return PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
 }
 
 // Sensitive user data (context docs = pasted reference material, profile = resume/JD/notes) lives in
@@ -270,9 +260,8 @@ function tryParseSettingsBuffer(buf: Buffer): Record<string, unknown> | null {
     }
   }
   if (buf.length >= ENC_MARKER_V1.length && buf.subarray(0, ENC_MARKER_V1.length).equals(ENC_MARKER_V1)) {
-    // Only touch safeStorage (the Keychain) when the file backend is NOT in force — see readUserRaw's
-    // comment for why a keystore-forced build must never probe it here.
-    if (useFileBackend() || !safeStorage.isEncryptionAvailable()) return null
+    // Only touch safeStorage (the Keychain) when the master-key backend is NOT in force.
+    if (usesMasterKeyBackend() || !safeStorage.isEncryptionAvailable()) return null
     try {
       return JSON.parse(safeStorage.decryptString(buf.subarray(ENC_MARKER_V1.length)))
     } catch {
@@ -337,6 +326,17 @@ function tryRecoveredSettings(): Record<string, unknown> | null {
  * not there — means "no overrides". Callers must handle `null` explicitly: getSettings degrades to
  * DEFAULT+managed without memoising a fresh-profile snapshot, and setSettings refuses to write.
  */
+// Temp file, fsync, then rename. These calls stay here; the helper only orders them so a crash
+// cannot publish a torn settings.json over the only copy of the profile.
+const settingsDurableIo: DurableWriteFs = {
+  openSync: (path: string, flags: string, mode?: number) => openSync(path, flags, mode),
+  writeSync: (fd: number, buffer: Buffer, offset: number, length: number) => writeSync(fd, buffer, offset, length),
+  fsyncSync: (fd: number) => fsyncSync(fd),
+  closeSync: (fd: number) => closeSync(fd),
+  renameSync: (from: string, to: string) => renameSync(from, to),
+  unlinkSync: (path: string) => unlinkSync(path)
+}
+
 function readUserRawDecoded(): Record<string, unknown> | null {
   let buf: Buffer
   try {
@@ -368,12 +368,12 @@ function readUserRawDecoded(): Record<string, unknown> | null {
     // Only touch safeStorage (the Keychain) when the file backend is NOT in force. On a keystore-forced
     // build, reading a legacy V1 blob would re-open the very Keychain prompt we route around at boot — so
     // treat it as unreadable and serve conservative defaults without caching it as fresh, never prompting.
-    if (useFileBackend()) {
+    if (usesMasterKeyBackend()) {
       const recovered = tryRecoveredSettings()
       if (recovered) return recovered
       preserveUnreadableSettings(
         buf,
-        'settings.json (legacy V1) is unreadable — file backend is forced, so the Keychain is not probed'
+        'settings.json (legacy V1) is unreadable: master-key backend is active, so safeStorage is not probed'
       )
       return null
     }
@@ -389,12 +389,9 @@ function readUserRawDecoded(): Record<string, unknown> | null {
     const parsed = tryParseSettingsBuffer(buf)
     if (parsed) {
       // Best-effort migration: write the current backend format so subsequent reads don't need safeStorage.
-      if (useFileBackend()) {
+      if (usesMasterKeyBackend()) {
         try {
-          const p = settingsPath()
-          const tmp = `${p}.tmp`
-          writeFileSync(tmp, serializeUserRaw(parsed), { mode: 0o600 })
-          renameSync(tmp, p)
+          writeFileDurableSync(settingsPath(), serializeUserRaw(parsed), 0o600, settingsDurableIo)
         } catch {
           /* migration is best-effort; old format still works */
         }
@@ -421,13 +418,13 @@ function readUserRawDecoded(): Record<string, unknown> | null {
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-export const readUserRaw = (): Record<string, unknown> | null =>
+const readUserRaw = (): Record<string, unknown> | null =>
   rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
 
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
   const json = JSON.stringify(obj, null, 2)
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     return Buffer.concat([ENC_MARKER_V2, encryptSecret(json)])
   }
   try {
@@ -443,15 +440,16 @@ function serializeUserRaw(obj: Record<string, unknown>): Buffer {
 }
 
 /** Boot step: index.ts awaits this first thing in whenReady, before any window or IPC handler can save. */
-export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof migrateSettingsFile>[0]>) =>
-  migrateSettingsFile({
+export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof migrateSettingsFile>[0]>) => {
+  try { clearSonioxApiKey() } catch { /* a locked leftover speech-key file must not block migration */ }
+  return migrateSettingsFile({
     path: settingsPath(),
     ...settingsCodec(tryParseSettingsBuffer, [ENC_MARKER_V1, ENC_MARKER_V2], serializeUserRaw),
     log: mainLog,
     onWritten: () => (_settingsCache = null),
     ...tuning
   })
-
+}
 // ─── Settings memoisation ────────────────────────────────────────────────────────
 // getSettings() is called on every IPC handler and every /ask. The full parse path includes an AES
 // decrypt of settings.json + JSON parse + Zod validation — expensive at conversation pace.
@@ -505,6 +503,7 @@ export function resetAsrHardwarePreferenceForTests(): void {
  *  userData. */
 export function resetSettingsCacheForTests(): void {
   _settingsCache = null
+  releaseSettingsMtimeLease()
   freshLeanSpeechAuthority.reset()
   managedPolicyAuthority.reset()
 }
@@ -543,7 +542,31 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
   })
 }
 
-function currentSettingsMtimes(): Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'adminMtime'> {
+type SettingsMtimes = Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'adminMtime'>
+
+/** Active only after leaseSettingsMtimes. A hot poll (the overlay cursor watch) reuses one stat snapshot. */
+let mtimeLeaseUntil = 0
+let mtimeLeaseReuseMs = 0
+let mtimeLeaseValue: (SettingsMtimes & { takenAt: number }) | null = null
+
+/**
+ * Reuse settings mtimes for `ttlMs` so a frame-rate poll does not statSync on every call.
+ * setSettings still drops the parsed cache, so an in-process write is visible on the next read.
+ * An external write waits out the lease. releaseSettingsMtimeLease() ends it immediately.
+ */
+export function leaseSettingsMtimes(ttlMs: number): void {
+  const until = Date.now() + ttlMs
+  if (until > mtimeLeaseUntil) mtimeLeaseUntil = until
+  if (ttlMs > mtimeLeaseReuseMs) mtimeLeaseReuseMs = ttlMs
+}
+
+export function releaseSettingsMtimeLease(): void {
+  mtimeLeaseUntil = 0
+  mtimeLeaseReuseMs = 0
+  mtimeLeaseValue = null
+}
+
+function readSettingsMtimes(): SettingsMtimes {
   return {
     // settings.json path is part of the key so a change of profile directory always misses the cache.
     // In production `settingsPath()` is constant; test suites point app.getPath('userData') at a fresh
@@ -551,10 +574,25 @@ function currentSettingsMtimes(): Pick<SettingsCache, 'userPath' | 'userMtime' |
     // has no settings.json (all mtimes 0), causing order-dependent flakes.
     userPath: settingsPath(),
     userMtime: safeMtime(settingsPath()),
-
     managedMtime: safeMtime(join(dir(), 'managed-config.json')),
     adminMtime: safeMtime(adminManagedConfigPath())
   }
+}
+
+function currentSettingsMtimes(): SettingsMtimes {
+  const now = Date.now()
+  if (
+    mtimeLeaseValue &&
+    now < mtimeLeaseUntil &&
+    now - mtimeLeaseValue.takenAt < mtimeLeaseReuseMs &&
+    mtimeLeaseValue.userPath === settingsPath()
+  ) {
+    return mtimeLeaseValue
+  }
+  const fresh = readSettingsMtimes()
+  if (now < mtimeLeaseUntil) mtimeLeaseValue = { ...fresh, takenAt: now }
+  else mtimeLeaseValue = null
+  return fresh
 }
 
 export function getSettings(): Settings {
@@ -572,6 +610,8 @@ export function getSettings(): Settings {
 
   // Layering: DEFAULT < managed (org policy, live) < user overrides.
   const managed = validatedManaged()
+  applyOverlayMigrations(managed)
+  if (managed.cloudSttProvider === 'soniox') managed.cloudSttProvider = 'unconfigured'
   const base = { ...DEFAULT_SETTINGS, ...managed }
   // null = settings.json is there but could not be read right now (see readUserRaw). Serve DEFAULT+managed
   // so the app still starts and every IPC handler still answers, but never memoise that snapshot below:
@@ -585,6 +625,7 @@ export function getSettings(): Settings {
   // through validKeysOnly() above, via validatedManaged(), so it can't carry a stale provider through.)
   // Any saved key file for that provider is left untouched on disk; it's simply never surfaced again.
   if (raw.provider === 'together' || raw.provider === 'fireworks') raw.provider = DEFAULT_SETTINGS.provider
+  if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
   // DeepSeek's 'deepseek-chat'/'deepseek-reasoner', discontinued 2026-07-24). A persisted per-provider
   // model override beats every registry default in resolveModelTier, so without this a user who once
@@ -615,8 +656,7 @@ export function getSettings(): Settings {
   // touches the connection card (reconnect/disconnect/save), setSettings({ mcpConnections: [...] })
   // persists the new shape for real and the legacy keys become permanently inert.
   migrateLegacyBidstackConnection(raw)
-  const overlayLayout = migrateOverlayLayout(raw)
-  if (overlayLayout) raw.overlayLayout = overlayLayout
+  applyOverlayMigrations(raw)
   // Locked keys are authoritative on READ too, not just on write: a value persisted before a lock (or a
   // hand-edited settings.json) must not override the managed/default value. Strip locked keys from the
   // user layer so org policy always wins. Runs AFTER every migration above so a migration's synthesized
@@ -675,14 +715,6 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
-  value = freshLeanSpeechAuthority.project(
-    value,
-    stored,
-    raw,
-    lockedKeys,
-    managedPolicyAuthority.readable,
-    managedPolicyAuthority
-  )
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -754,9 +786,8 @@ export function setSettings(patch: Partial<Settings>): Settings {
   if (pm && typeof pm === 'object' && 'dust' in pm && !String(pm.dust ?? '').trim()) {
     pm.dust = DUST_BASE_AGENT_ID
   }
-  // Fail closed when settings.json is present but unreadable (readUserRaw returns null). This write is a
-  // read-merge-rename over the only copy of the profile, so merging onto "no overrides" would erase every
-  // setting the user ever saved — with no `.recovered` backup, because nothing was ever read to preserve.
+  // Fail closed when settings.json is present but unreadable. Merging onto "no overrides" would erase
+  // the only copy, and there is no `.recovered` backup because nothing was read to preserve.
   const prev = readUserRaw()
   if (prev === null) {
     throw new Error(
@@ -764,17 +795,9 @@ export function setSettings(patch: Partial<Settings>): Settings {
     )
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
-  const next = stampSettingsVersion(prev, { ...dropRetired(prev), ...allowed }) // N1: retired keys never rewritten
+  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, allowed))
+  if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
   const managed = validatedManaged()
-  freshLeanSpeechAuthority.preserveProjectedRoute(
-    next,
-    prev,
-    allowed,
-    [...managedPolicyAuthority.managedKeys],
-    locked,
-    managedPolicyAuthority.readable,
-    getSettings
-  )
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
   const previousCompleted = isSettingsSetupComplete(prev, managed)
   // Completing a genuinely fresh unmanaged setup is the sole persistence point for the derived choice.
@@ -793,17 +816,11 @@ export function setSettings(patch: Partial<Settings>): Settings {
   }
   // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
   // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
-  const p = settingsPath()
-  const tmp = `${p}.tmp`
   try {
-    writeFileSync(tmp, serializeUserRaw(next), { mode: 0o600 })
-    renameSync(tmp, p)
+    writeFileDurableSync(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
   } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp) // don't leave an orphaned .tmp behind
-    } catch {
-      /* ignore */
-    }
+    // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
+    _settingsCache = null
     throw new Error(
       `Couldn't save settings — Métis can't write to its data folder${
         e instanceof Error && e.message ? ` (${e.message})` : ''
@@ -891,8 +908,8 @@ export function setApiKey(provider: ProviderId, key: string): void {
     return
   }
   let blob: Buffer
-  if (useFileBackend()) {
-    // AES-GCM file backend — always available, never touches the keychain.
+  if (usesMasterKeyBackend()) {
+    // AES-GCM master-key backend: file keystore (dev/QA) or macOS login-Keychain master key (packaged darwin).
     prepareFileKeyForWrite()
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
   } else {
@@ -949,6 +966,7 @@ export function clearApiKey(provider: ProviderId): void {
 export interface TestKeyResult {
   ok: boolean
   error?: string
+  models?: string[]
 }
 
 export async function testApiKey(provider: ProviderId, key: string): Promise<TestKeyResult> {
@@ -986,50 +1004,29 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
       // ping that ignored `view` used to succeed while the picker (and later asks) saw no agents.
       const listed = await fetchDustAgentList(trimmed, settings)
       if (!listed.ok) return { ok: false, error: listed.error }
-    } else if (def.kind === 'anthropic') {
-      const client = new Anthropic({ apiKey: trimmed })
-      await client.messages.create({
-        model: def.fastModel || def.defaultModel,
-        max_tokens: 1,
-        messages: [{ role: 'user', content: 'hi' }]
-      })
     } else {
       const baseURL = providerBaseUrl(provider, settings)
       if (requiresUserBaseUrl(provider) && !baseURL) {
-        return {
-          ok: false,
-          error:
-            provider === 'cloudflare'
-              ? 'Cloudflare needs your Worker URL in Advanced settings first.'
-              : 'Custom provider requires a base URL in Advanced settings.'
-        }
+        const missing =
+          provider === 'cloudflare'
+            ? 'Cloudflare needs your Worker URL in Advanced settings first.'
+            : 'Custom provider requires a base URL in Advanced settings.'
+        return { ok: false, error: missing }
       }
-      // Precedence must match the real ask flow (resolveModelTier / resolveModel in providers.ts): a
-      // user's Advanced Base-model override wins over the built-in fastModel, so Test never reports
-      // "valid" on a model the app won't actually use. Custom has no built-in model at all — for it,
-      // this resolves to the user's chosen model id, or '' (the test is meaningless without one).
-      const model = resolveModel(provider, settings.providerModels, true)
-      if (!model) {
-        return { ok: false, error: 'Set a model id in Advanced first, then test.' }
+      // No prompt leaves this machine. The probe picks the call that actually reads the key.
+      const probed = await probeApiKey({ provider, key: trimmed, baseUrl: baseURL })
+      if (!probed.ok) {
+        return { ok: false, error: stripProxyFaultMarker(probed.error || 'Could not verify this key.') }
       }
-      const client = new OpenAI({ apiKey: trimmed, baseURL: baseURL || undefined })
-      // OpenAI o-series reasoning models (o1/o3/o4…) reject `max_tokens` — they require
-      // `max_completion_tokens` instead. Mirrors the isOSeries branch in llm/openai.ts's real
-      // streaming path so Test doesn't 400 on a valid key just because the resolved model is o-series.
-      const isOSeries = /(^|\/)o\d/i.test(model)
-      await client.chat.completions.create({
-        model,
-        ...(isOSeries ? { max_completion_tokens: 1 } : { max_tokens: 1 }),
-        messages: [{ role: 'user', content: 'hi' }]
-      })
+      const models = await fetchProviderModels(provider, trimmed, baseURL)
+      return models.length > 0 ? { ok: true, models } : { ok: true }
     }
     return { ok: true }
   } catch (e) {
     // Strip the gateway's operator-fault marker: it is routing plumbing for the ask path (see
-    // llm/retry.ts), and this string goes straight onto the Settings → Test button. The SENTENCE is
-    // exactly what the user should see here — a proxy whose account token is dead is worth saying
-    // plainly — but "[metis-proxy-config]" in front of it is noise they cannot act on.
-    const msg = stripProxyFaultMarker(e instanceof Error ? e.message : String(e))
+    // llm/retry.ts), and this string goes straight onto the Settings key status. The sentence is
+    // what the user should see. "[metis-proxy-config]" in front of it is noise they cannot act on.
+    const msg = scrubKey(stripProxyFaultMarker(e instanceof Error ? e.message : String(e)), trimmed)
     return { ok: false, error: msg }
   }
 }
@@ -1070,18 +1067,18 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
   if (!apiKey) return { ok: false, error: 'Paste and Save your Dust API key first.' }
   if (!settings.dustWorkspaceId) return { ok: false, error: 'Add your Dust workspace ID first.' }
   try {
-    const api = new DustAPI(
-      { url: settings.dustBaseUrl || PROVIDERS.dust.baseUrl },
-      { workspaceId: settings.dustWorkspaceId, apiKey },
-      console
-    )
+    const api = createDustApi({
+      baseURL: settings.dustBaseUrl || PROVIDERS.dust.baseUrl,
+      workspaceId: settings.dustWorkspaceId,
+      apiKey
+    })
     const bySid = new Map<string, DustAgent>()
     let lastError: string | null = null
     let anyOk = false
     for (const view of DUST_AGENT_LIST_VIEWS) {
       const r = await api.getAgentConfigurations({ view })
       if (r.isErr()) {
-        lastError = r.error.message
+        lastError = scrubDustLogText(r.error.message, apiKey)
         continue
       }
       anyOk = true
@@ -1092,33 +1089,15 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
     if (!anyOk) return { ok: false, error: lastError || 'Could not load your Dust agents.' }
     const agents = [...bySid.values()].sort((x, y) => x.name.localeCompare(y.name))
     if (agents.length === 0) return { ok: false, error: DUST_EMPTY_AGENTS_ERROR }
-    // Cache each agent's vision capability by sId so the ask path can route a Dust screen question
-    // natively (upload the screenshot) only when the SELECTED agent's model can actually read it — no
-    // extra Dust round-trip at ask time (see dustSelectedAgentVision).
-    for (const a of agents) _dustAgentVision.set(a.sId, dustAgentVision(a))
     return { ok: true, agents }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    return { ok: false, error: scrubDustLogText(e instanceof Error ? e.message : String(e), apiKey) }
   }
 }
 
 /** List the user's Dust agents (for the dummy-proof agent picker). Uses the saved Dust key. */
 export async function listDustAgents(): Promise<DustAgentsResponse> {
   return fetchDustAgentList(getApiKey('dust'), getSettings())
-}
-
-// Vision capability per Dust agent sId, populated on every agent list (listDustAgents above).
-const _dustAgentVision = new Map<string, boolean>()
-
-/**
- * Vision capability of the currently-selected Dust base agent, from the last agent list. Unknown (cache
- * cold, or the agent was never listed this session) → true: try Dust natively rather than dead-end a
- * screen question. The native path fails over on any real upload/stream error, so an optimistic default
- * degrades gracefully in both directions.
- */
-export function dustSelectedAgentVision(sId: string | undefined): boolean {
-  if (!sId) return true
-  return _dustAgentVision.get(sId) ?? true
 }
 
 export function getApiKey(provider: ProviderId): string {
@@ -1128,22 +1107,23 @@ export function getApiKey(provider: ProviderId): string {
 
   if (_apiKeyCache.has(provider)) return _apiKeyCache.get(provider)!
 
-  // Compute from disk (file read + AES decrypt). All paths below land on a single `key` assignment
-  // so we can cache the result regardless of which branch resolved it.
+  // One `key` assignment so every disk branch can be cached.
   let key = ''
   try {
     const buf = readFileSync(keyPath(provider))
     if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
-      // Legacy plaintext (oldest format): migrate to the current backend on first read (defense-in-depth for disk backups).
-      key = buf.subarray(6).toString('utf8')
+      const legacy = buf.subarray(6).toString('utf8')
+      const canSeal = !!legacy && (usesMasterKeyBackend() || safeStorage.isEncryptionAvailable())
       try {
-        setApiKey(provider, key)
-      } catch {
-        /* keep the plaintext file; key still works */
+        if (!canSeal) throw new Error('plain-key')
+        setApiKey(provider, legacy)
+        key = legacy
+      } catch (e) {
+        key = ''
+        if (!(e instanceof KeychainKeyRecoveryError)) clearApiKey(provider)
       }
     } else {
-      // ATKAES1 envelope, or a legacy keystore-only blob. A denied read is recorded as a typed refusal
-      // (credential-read-denial.ts) that testApiKey and callers can surface; it never carries the secret.
+      // ATKAES1 or a legacy keystore blob. A denied read is a typed refusal and never carries the secret.
       const opened = openSealedCredential(buf, {
         marker: AES_KEY_MARKER,
         credential: 'provider-api-key',
@@ -1151,7 +1131,6 @@ export function getApiKey(provider: ProviderId): string {
       })
       key = opened.value
       if (opened.legacy && key) {
-        // Best-effort migration: re-save with the current backend so future reads don't need the keystore.
         try {
           setApiKey(provider, key)
         } catch {
@@ -1188,7 +1167,7 @@ export function setDustRefreshToken(token: string): void {
     return
   }
   let blob: Buffer
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     prepareFileKeyForWrite()
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
   } else {
@@ -1247,8 +1226,6 @@ export function clearDustRefreshToken(): boolean {
 export function hasKeysMap(): Record<string, boolean> {
   const m: Record<string, boolean> = {}
   for (const p of PROVIDER_IDS) m[p] = hasApiKey(p)
-  // Synthetic: Soniox is STT-only (not a ProviderId). Surfaced so Settings → Speech can show seated state.
-  m.soniox = hasSonioxApiKey()
   return m
 }
 
@@ -1266,7 +1243,7 @@ export function setSonioxApiKey(key: string): void {
     return
   }
   let blob: Buffer
-  if (useFileBackend()) {
+  if (usesMasterKeyBackend()) {
     prepareFileKeyForWrite()
     blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
   } else {
@@ -1325,15 +1302,4 @@ export function getSonioxApiKeyStored(): string {
   }
   _sonioxKeyCache = key
   return key
-}
-
-/** Seated Soniox key from Settings, or SONIOX_API_KEY env. Env wins (same honesty as getApiKey). */
-export function getSonioxApiKey(): string {
-  const env = (process.env.SONIOX_API_KEY || '').trim()
-  if (env) return env
-  return getSonioxApiKeyStored()
-}
-
-export function hasSonioxApiKey(): boolean {
-  return getSonioxApiKey().length > 0
 }

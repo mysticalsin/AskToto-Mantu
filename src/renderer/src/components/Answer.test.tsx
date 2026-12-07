@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
+import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
 import { Answer } from './Answer'
 
 describe('Answer capture recovery', () => {
@@ -15,6 +16,17 @@ describe('Answer capture recovery', () => {
 
     expect(html).toContain('Screen recording permission is off.')
     expect(html).toContain('No API key for Claude.')
+  })
+})
+
+describe('Answer instant answers are never credited to a provider', () => {
+  it('drops the instant label and does not credit a provider', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="4" streaming={false} error={null} provider="claude-cli" instant />
+    )
+    expect(html).not.toContain('Instant answer')
+    expect(html).not.toContain('Answered by')
+    expect(html).not.toContain('Claude Code')
   })
 })
 
@@ -89,5 +101,193 @@ describe('Answer error hints', () => {
     )
 
     expect(html).toContain('Your API key may be invalid or expired.')
+  })
+})
+
+describe('Answer stopped by the person (PE-2, PE-3)', () => {
+  it('labels a stopped partial answer as partial, never "Answered by" (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Copy')
+  })
+
+  it('says so when the byline has no provider to name (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+  })
+
+  it('still names the provider on a finished answer (PE-2)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Done." streaming={false} error={null} provider="nvidia" completion="complete" />
+    )
+    expect(html).toContain('Answered by NVIDIA')
+    expect(html).not.toContain('Stopped')
+  })
+
+  it('shows "Stopped before an answer." when nothing arrived before the stop (PE-3)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="stopped" />
+    )
+    expect(html).toContain('Stopped before an answer.')
+    expect(html).toContain('Second question')
+    expect(html).not.toContain('Ask a question')
+  })
+
+  it('keeps the error card for a failed run, not the stopped line (PE-3)', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="The provider refused the request." completion="incomplete" />
+    )
+    expect(html).toContain('The provider refused the request.')
+    expect(html).not.toContain('Stopped')
+  })
+
+  it('announces a stopped run to screen readers with role="status"', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} completion="stopped" />
+    )
+    expect(html).toContain('Stopped. Partial answer.')
+    expect(html).toMatch(/role="status"[^>]*>[^<]*Stopped\. Partial answer\./)
+  })
+
+  it('does not say the person stopped a run the app cancelled, and still says it is partial', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Alternate pl" streaming={false} error={null} provider="nvidia" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).not.toContain('Answered by')
+    expect(html).toContain('Partial answer.')
+  })
+
+  it('shows the ordinary empty card, not a stop line, when the app cancelled before any output', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={null} label="Second question" completion="incomplete" />
+    )
+    expect(html).not.toContain('Stopped')
+    expect(html).toContain('Ask a question')
+  })
+})
+
+describe('Answer error card (P5)', () => {
+  const noop = (): void => {}
+  /** The error card is the one element tagged data-answer-error: its opening tag and everything inside. */
+  function card(html: string): { open: string; inner: string } {
+    const m = html.match(/(<div role="(?:alert|status)" data-answer-error[^>]*>)([\s\S]*?)<\/div>/)
+    expect(m, html).not.toBeNull()
+    return { open: m![1], inner: m![2] }
+  }
+  const actions = (inner: string): string[] =>
+    [...inner.matchAll(/<(?:button|a)\b[^>]*>([\s\S]*?)<\/(?:button|a)>/g)].map((x) =>
+      x[1].replace(/<[^>]+>/g, '').trim()
+    )
+
+  it('is one plain sentence with no Copy action anywhere', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="The provider refused the request." onRetry={noop} />
+    )
+    const { inner } = card(html)
+    expect(inner).not.toMatch(/Copy|Copied/)
+    expect(html).not.toMatch(/Copy|Copied/)
+    expect(inner).toContain('The provider refused the request.')
+  })
+
+  it('offers at most one action: Retry for a transient failure', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="fetch failed: ENOTFOUND api.example.test"
+        onRetry={noop}
+        onOpenSettings={noop}
+      />
+    )
+    expect(actions(card(html).inner)).toEqual(['Retry'])
+    expect(card(html).inner).toContain('Looks like a network problem.')
+  })
+
+  it('offers Open Settings, and only that, when the fix lives in Settings', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Anthropic rejected your API key (401 unauthorized)."
+        onRetry={noop}
+        onOpenSettings={noop}
+      />
+    )
+    expect(actions(card(html).inner)).toEqual(['Open Settings'])
+    expect(card(html).inner).toContain('Your API key may be invalid or expired.')
+  })
+
+  it('keeps the raw provider message behind a Details disclosure, not on the card', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error="Anthropic rejected your API key (401 unauthorized)." onRetry={noop} />
+    )
+    expect(card(html).inner).not.toContain('401 unauthorized')
+    expect(html).toMatch(/<details[^>]*>\s*<summary[^>]*>Details<\/summary>[\s\S]*401 unauthorized/)
+  })
+
+  it('shows no action when nothing can fix it from here', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={false} error="Nothing to answer from." />)
+    expect(actions(card(html).inner)).toEqual([])
+  })
+
+  it('a setup prompt (Spotlight Ref not set up) is neutral, not red, with one Open Settings action', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={spotlightRefUnavailableMessage()} onRetry={noop} onOpenSettings={noop} />
+    )
+    const { open, inner } = card(html)
+    expect(open).not.toMatch(/danger/)
+    expect(open).toContain('role="status"')
+    expect(inner).toContain('Set up Dust in Settings')
+    expect(actions(inner)).toEqual(['Open Settings'])
+  })
+
+  it('a real error keeps the red treatment and role=alert', () => {
+    const html = renderToStaticMarkup(<Answer text="" streaming={false} error="The provider refused the request." />)
+    const { open } = card(html)
+    expect(open).toContain('role="alert"')
+    expect(open).toMatch(/danger/)
+  })
+
+  it('a partial answer keeps its own Copy above the card, never inside it', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="Part of an answer." streaming={false} error="The provider refused the request." onRetry={noop} />
+    )
+    const { inner } = card(html)
+    expect(inner).not.toMatch(/Copy|Copied/)
+    expect(actions(inner)).toEqual(['Retry'])
+    expect(html.indexOf('Copy')).toBeGreaterThan(-1)
+    expect(html.indexOf('Copy')).toBeLessThan(html.indexOf('data-answer-error'))
+    // The footer under the partial answer does not repeat the card's one action.
+    expect(html.slice(0, html.indexOf('data-answer-error'))).not.toContain('Retry')
+  })
+})
+
+describe('Answer thinking and failures are not answer content', () => {
+  it('while waiting for the first token of a new ask, the previous answer is not shown as if it were the answer', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="The previous answer." streaming={true} error={null} awaitingFirst />
+    )
+    expect(html).toContain('Thinking')
+    expect(html).not.toContain('The previous answer.')
+  })
+
+  it('a provider limit failure is a quiet status line, not a red alert inside the bubble', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Codex is at its cap (resets ~2:00 PM): wait until then, or sign in for company AI in Settings → AI."
+      />
+    )
+    expect(html).toContain('data-answer-status')
+    expect(html).toContain('role="status"')
+    expect(html).not.toContain('role="alert"')
+    expect(html).not.toContain('Answered by')
   })
 })

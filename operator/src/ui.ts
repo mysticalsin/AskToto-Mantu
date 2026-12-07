@@ -10,6 +10,7 @@ import { renderBrain } from './render/pages/brain'
 import { renderModels } from './render/pages/models'
 import { renderNotifications } from './render/pages/notifications'
 import { renderOverview } from './render/pages/overview'
+import { renderImpact } from './render/pages/impact'
 import { renderRealtime } from './render/pages/realtime'
 import { renderSessions } from './render/pages/sessions'
 import { renderSettings } from './render/pages/settings'
@@ -45,6 +46,7 @@ export function renderConsole(
     <section class="page wrap" data-page="realtime" hidden>${renderRealtime(data, ctx)}</section>
     <section class="page wrap" data-page="map" hidden aria-hidden="true"></section>
     <section class="page wrap" data-page="sessions" hidden>${renderSessions(data, ctx)}</section>
+    <section class="page wrap" data-page="impact" hidden>${renderImpact(data, ctx)}</section>
     <section class="page wrap" data-page="events" hidden>${renderEvents(data, ctx)}</section>
     <section class="page wrap" data-page="licenses" hidden>${renderLicenses(data, ctx)}</section>
     <section class="page wrap" data-page="groups" hidden>${renderGroups(data, ctx)}</section>
@@ -69,7 +71,8 @@ export function renderConsole(
   return `<!doctype html>
 <html lang="en"${htmlThemeAttr}><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Métis Operator</title>
+<title>Métis Operator | Mantu Group</title>
+<link rel="icon" type="image/svg+xml" href="/assets/mantu-mark.svg">
 <link rel="stylesheet" href="${SPA_CSS_PATH}"${nonceAttr}>
 </head>
 <body>

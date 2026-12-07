@@ -28,6 +28,13 @@ LEAD_ACTION: write private ADR-014 recording platform/region/managed Postgres/op
 Until the platform is approved, work proceeds against this profile. Nothing in
 it is deployed.
 
+## Spotlight Ref MCP
+
+`spotlight-ref-mcp/` is a read-only stdio server the coach can search for reference
+projects. The folder holds a fictitious fixture and a file adapter. The real data
+source is D-SPOT-01 (pending). Build, test, and the admin policy entry are in
+`spotlight-ref-mcp/README.md`.
+
 ## Use
 
 ```
@@ -42,13 +49,18 @@ discarded on `down`.
 ## Pinning
 
 Image refs default to version tags and are overridable with
-`METIS_PGVECTOR_IMAGE` and `METIS_HINDSIGHT_IMAGE`. The one-ticket compose
-workflow was removed after its last green run on 2026-09-29 (run 36608178332).
+`METIS_PGVECTOR_IMAGE` and `METIS_HINDSIGHT_IMAGE`. The CI job
+(`.github/workflows/m2-0119-services.yml`) resolves and records the digests it
+ran in its artifact; pin `name@sha256:...` in the overrides from that record.
 The Hindsight tag and its `mock` LLM provider ran green in CI run 36502756798
-(LOCALLY_TESTED for the health contract). The defaults are still version tags.
+(LOCALLY_TESTED for the health contract). The defaults are still version tags:
+replacing them with `name@sha256:...` from that run's `digests.txt` artifact is
+open, because the digests are only available to the lead from the artifact.
 
 ## Verification
 
-Bring the profile up locally with the commands above. The removed workflow
-checked the `vector` extension, a round-trip vector query, and the Hindsight
-`/health` endpoint on `ubuntu-latest`.
+`m2-0119-services.yml` runs on `ubuntu-latest` only (D-28): it brings the
+profile up, checks the `vector` extension, a round-trip vector query, and the
+Hindsight `/health` endpoint, then creates a memory bank through the Hindsight
+API and confirms the row landed in Postgres (proves the database wiring beyond
+liveness; the bank route and `banks` table are ASSUMED until the job runs), then uploads logs and digests.

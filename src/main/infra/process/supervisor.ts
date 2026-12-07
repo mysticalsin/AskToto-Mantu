@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import type { AuditSink } from '../../logger'
+import { childEnv } from '../../child-env'
 
 export interface SupervisedSpawnResult {
   readonly child: ChildProcess
@@ -76,6 +77,16 @@ export function macSupervisorHelperPath(resourcesPath = process.resourcesPath): 
   return join(findRepoRoot(__dirname), 'resources', 'mac-helper', 'metis-mac-helper')
 }
 
+/** Forward only a llama session key already on the spawn options. No other parent variable reaches the child. */
+function sidecarChildOptions(options: SpawnOptions): SpawnOptions {
+  const sessionKey = options.env?.LLAMA_API_KEY
+  const extra: Record<string, string> = {}
+  if (typeof sessionKey === 'string' && sessionKey !== '' && !sessionKey.includes('\0')) {
+    extra.LLAMA_API_KEY = sessionKey
+  }
+  return { ...options, env: childEnv(extra) }
+}
+
 export function spawnSidecarProcess(
   name: 'llama-server' | 'fm-serve',
   command: string,
@@ -87,25 +98,26 @@ export function spawnSidecarProcess(
   hooks: SupervisedSpawnHooks = {},
   argv: readonly string[] = process.argv
 ): SupervisedSpawnResult {
+  const childOptions = sidecarChildOptions(options)
   if (!sidecarSupervisionEnabled(env, platform, argv)) {
-    return { child: spawn(command, [...args], options), supervised: false }
+    return { child: spawn(command, [...args], childOptions), supervised: false }
   }
 
   const helper = macSupervisorHelperPath()
   if (!existsSync(helper)) {
     audit('sidecar.unsupervised', { name, reason: 'wrapper-missing' })
-    return { child: spawn(command, [...args], options), supervised: false }
+    return { child: spawn(command, [...args], childOptions), supervised: false }
   }
 
   try {
     const wrapperArgs = ['supervise', '--parent', String(process.pid), '--', command, ...args]
-    const wrapper = spawn(helper, wrapperArgs, options)
+    const wrapper = spawn(helper, wrapperArgs, childOptions)
     const { child, waitForUnsupervisedFallback } = fallbackCapableSupervisedChild(
       wrapper,
       name,
       command,
       args,
-      options,
+      childOptions,
       audit,
       hooks
     )
@@ -123,7 +135,7 @@ export function spawnSidecarProcess(
       reason: 'wrapper-spawn-failed',
       error: error instanceof Error ? error.message : String(error)
     })
-    return { child: spawn(command, [...args], options), supervised: false }
+    return { child: spawn(command, [...args], childOptions), supervised: false }
   }
 }
 

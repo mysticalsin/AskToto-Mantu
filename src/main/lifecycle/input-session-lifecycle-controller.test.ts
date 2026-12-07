@@ -114,9 +114,9 @@ function setup(options: FixtureOptions = {}) {
     originalRevokeMeeting(startedAt, reason)
   })
   const originalReleaseMeeting = inputSessionAuthority.releaseMeeting.bind(inputSessionAuthority)
-  const releaseMeeting = vi.spyOn(inputSessionAuthority, 'releaseMeeting').mockImplementation((startedAt) => {
+  const releaseMeeting = vi.spyOn(inputSessionAuthority, 'releaseMeeting').mockImplementation((startedAt, options) => {
     events.push(`release-meeting:${String(startedAt)}`)
-    return originalReleaseMeeting(startedAt)
+    return originalReleaseMeeting(startedAt, options)
   })
 
   const send = vi.fn((_channel: string, payload: { startedAt: number; reason: InputSessionStopReason }) => {
@@ -130,8 +130,6 @@ function setup(options: FixtureOptions = {}) {
   }
   let currentWindow: typeof liveWindow | null = options.windowMode === 'missing' ? null : liveWindow
 
-  const setLegacyListeningActive = vi.fn((on: boolean) => events.push(`legacy-listening:${on}`))
-  const setListeningActive = vi.fn((on: boolean) => events.push(`listening:${on}`))
   const setTrayRecording = vi.fn((on: boolean) => events.push(`tray-recording:${on}`))
   const setRecordingPowerSaveBlock = vi.fn((on: boolean) => events.push(`power-save:${on}`))
   const parakeetRelease = vi.fn(() => {
@@ -148,8 +146,7 @@ function setup(options: FixtureOptions = {}) {
     events.push('discard-live-speaker')
     const startedAt = activeSpeakerStartedAt
     activeSpeakerStartedAt = null
-    inputSessionAuthority.releaseMeeting(startedAt)
-    setLegacyListeningActive(false)
+    inputSessionAuthority.releaseMeeting(startedAt, { hardStop: true, reason: 'owner-replaced' })
   })
 
   const ownerRevokeAll = vi.fn((reason: OwnerRevokeReason) => {
@@ -186,15 +183,8 @@ function setup(options: FixtureOptions = {}) {
       captureOwnerWebContentsId = id
       events.push(`capture-owner:${String(id)}`)
     },
-    getActiveLiveSpeakerStartedAt: () => activeSpeakerStartedAt,
-    setActiveLiveSpeakerStartedAt: (startedAt) => {
-      activeSpeakerStartedAt = startedAt
-      events.push(`active-speaker:${String(startedAt)}`)
-    },
     discardActiveLiveSpeakerSession,
     closeLiveSpeakerReceipt: (startedAt) => events.push(`close-live-speaker:${startedAt}`),
-    setLegacyListeningActive,
-    setListeningActive,
     setTrayRecording,
     setRecordingPowerSaveBlock,
     parakeetRelease,
@@ -235,8 +225,6 @@ function setup(options: FixtureOptions = {}) {
     nativeReleases: { parakeetRelease, releaseSpeakerEmbedding },
     speakerDisposition: {
       discardActiveLiveSpeakerSession,
-      setLegacyListeningActive,
-      setListeningActive,
       setTrayRecording,
       setRecordingPowerSaveBlock
     }
@@ -249,11 +237,13 @@ function admitCapture(fixture: ReturnType<typeof setup>, startedAt: number): str
   return grant.captureId
 }
 
-type InputPowerLifecycleEvent = 'suspend' | 'lock-screen'
+type InputPowerLifecycleEvent = 'suspend' | 'lock-screen' | 'unlock-screen' | 'resume'
 
 const POWER_HOOK_ERRORS: Record<InputPowerLifecycleEvent, string> = {
   suspend: '[input-session] microphone suspend revocation hook failed:',
-  'lock-screen': '[input-session] microphone lock-screen revocation hook failed:'
+  'lock-screen': '[input-session] microphone lock-screen revocation hook failed:',
+  'unlock-screen': '[input-session] microphone unlock-screen hook failed:',
+  resume: '[input-session] microphone resume hook failed:'
 }
 const INCOMPLETE_POWER_HOOKS = '[input-session] microphone admission disabled: OS lifecycle hooks are incomplete'
 
@@ -319,11 +309,8 @@ function expectMeetingPowerCallbackRevocation(
     `capture-grant-revoked:${reason}`,
     'release-meeting:654',
     'close-live-speaker:654',
-    'active-speaker:null',
     'context-revision',
     'capture-owner:null',
-    'legacy-listening:false',
-    'listening:false',
     'tray-recording:false',
     'power-save:false',
     'release-parakeet',
@@ -333,9 +320,9 @@ function expectMeetingPowerCallbackRevocation(
   expect(fixture.inputSessionAuthority.activeLease).toBeNull()
   expect(fixture.meetingMicCaptureAuthority.release(1, captureId)).toBe(false)
   expect(fixture.meetingMicCaptureAuthority.revokeMeeting).toHaveBeenCalledWith(654, reason)
-  expect(fixture.releaseMeeting).toHaveBeenCalledWith(654)
+  expect(fixture.releaseMeeting).toHaveBeenCalledWith(654, { hardStop: true, reason })
   expect(fixture.inputSessionAuthority.hasMeetingReservation).toBe(false)
-  expect(fixture.activeSpeakerStartedAt()).toBeNull()
+  expect(fixture.inputSessionAuthority.meetingPhase).toBe('idle')
   expect(fixture.revision()).toBe(2)
   expect(fixture.captureOwnerWebContentsId()).toBeNull()
   expect(fixture.send).toHaveBeenCalledExactlyOnceWith('meeting:mic-capture-revoked', {
@@ -347,14 +334,25 @@ function expectMeetingPowerCallbackRevocation(
 }
 
 describe('InputSessionLifecycleController', () => {
-  it('registers suspend and lock-screen hooks before marking lifecycle readiness', () => {
+  it('registers suspend, lock-screen, unlock-screen and resume hooks before marking lifecycle readiness', () => {
     const fixture = setup()
 
     const hooks = installPowerHooks(fixture)
 
     expect(hooks.ready).toBe(true)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
-    expect(hooks.trace).toEqual(['register:suspend', 'register:lock-screen', 'ready:true'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual([
+      'suspend',
+      'lock-screen',
+      'unlock-screen',
+      'resume'
+    ])
+    expect(hooks.trace).toEqual([
+      'register:suspend',
+      'register:lock-screen',
+      'register:unlock-screen',
+      'register:resume',
+      'ready:true'
+    ])
     expect(hooks.setReady).toHaveBeenCalledExactlyOnceWith(true)
     expect(hooks.logger.error).not.toHaveBeenCalled()
   })
@@ -366,11 +364,18 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture, { suspend: suspendError })
 
     expect(hooks.ready).toBe(false)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual([
+      'suspend',
+      'lock-screen',
+      'unlock-screen',
+      'resume'
+    ])
     expect(hooks.trace).toEqual([
       'register:suspend',
       'error:[input-session] microphone suspend revocation hook failed::original',
       'register:lock-screen',
+      'register:unlock-screen',
+      'register:resume',
       'ready:false',
       `error:${INCOMPLETE_POWER_HOOKS}`
     ])
@@ -385,11 +390,18 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture, { 'lock-screen': lockError })
 
     expect(hooks.ready).toBe(false)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual([
+      'suspend',
+      'lock-screen',
+      'unlock-screen',
+      'resume'
+    ])
     expect(hooks.trace).toEqual([
       'register:suspend',
       'register:lock-screen',
       'error:[input-session] microphone lock-screen revocation hook failed::original',
+      'register:unlock-screen',
+      'register:resume',
       'ready:false',
       `error:${INCOMPLETE_POWER_HOOKS}`
     ])
@@ -408,12 +420,19 @@ describe('InputSessionLifecycleController', () => {
     const hooks = installPowerHooks(fixture, { suspend: suspendError, 'lock-screen': lockError })
 
     expect(hooks.ready).toBe(false)
-    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual(['suspend', 'lock-screen'])
+    expect(hooks.register.mock.calls.map(([event]) => event)).toEqual([
+      'suspend',
+      'lock-screen',
+      'unlock-screen',
+      'resume'
+    ])
     expect(hooks.trace).toEqual([
       'register:suspend',
       'error:[input-session] microphone suspend revocation hook failed::original',
       'register:lock-screen',
       'error:[input-session] microphone lock-screen revocation hook failed::original',
+      'register:unlock-screen',
+      'register:resume',
       'ready:false',
       `error:${INCOMPLETE_POWER_HOOKS}`
     ])
@@ -423,6 +442,55 @@ describe('InputSessionLifecycleController', () => {
       [POWER_HOOK_ERRORS['lock-screen'], lockError],
       [INCOMPLETE_POWER_HOOKS]
     ])
+  })
+
+  it('the unlock-screen callback reopens ambient admission that the lock closed', () => {
+    const fixture = setup()
+    const hooks = installPowerHooks(fixture)
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    hooks.callbacks.get('lock-screen')?.()
+    expect(fixture.inputSessionAuthority.start(INPUT_OWNER, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    hooks.callbacks.get('unlock-screen')?.()
+    expect(fixture.inputSessionAuthority.start(INPUT_OWNER, probe).ok).toBe(true)
+  })
+
+  it('the resume callback reopens ambient admission that the suspend closed', () => {
+    const fixture = setup()
+    const hooks = installPowerHooks(fixture)
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    hooks.callbacks.get('suspend')?.()
+    expect(fixture.inputSessionAuthority.start(INPUT_OWNER, probe)).toEqual({ ok: false, reason: 'system_suspend' })
+    hooks.callbacks.get('resume')?.()
+    expect(fixture.inputSessionAuthority.start(INPUT_OWNER, probe).ok).toBe(true)
+  })
+
+  it('a failed unlock-screen registration is logged and leaves readiness and both boundaries as they are', () => {
+    const fixture = setup()
+    const unlockError = new Error('unlock-screen registration failed')
+    const hooks = installPowerHooks(fixture, { 'unlock-screen': unlockError })
+    expect(hooks.ready).toBe(true)
+    expect(hooks.trace).toEqual([
+      'register:suspend',
+      'register:lock-screen',
+      'register:unlock-screen',
+      'error:[input-session] microphone unlock-screen hook failed::original',
+      'register:resume',
+      'ready:true'
+    ])
+    expect(hooks.logger.error.mock.calls).toEqual([[POWER_HOOK_ERRORS['unlock-screen'], unlockError]])
+  })
+
+  it('a failed resume registration is logged and leaves readiness and both boundaries as they are', () => {
+    const fixture = setup()
+    const resumeError = new Error('resume registration failed')
+    const hooks = installPowerHooks(fixture, { resume: resumeError })
+    expect(hooks.ready).toBe(true)
+    expect(hooks.trace.slice(-3)).toEqual([
+      'register:resume',
+      'error:[input-session] microphone resume hook failed::original',
+      'ready:true'
+    ])
+    expect(hooks.logger.error.mock.calls).toEqual([[POWER_HOOK_ERRORS.resume, resumeError]])
   })
 
   it.each([
@@ -509,7 +577,7 @@ describe('InputSessionLifecycleController', () => {
       fixture.events.indexOf(`meeting-grants:654:${reason}`)
     )
     expect(fixture.meetingMicCaptureAuthority.revokeMeeting).toHaveBeenCalledWith(654, reason)
-    expect(fixture.releaseMeeting).toHaveBeenCalledWith(654)
+    expect(fixture.releaseMeeting).toHaveBeenCalledWith(654, { hardStop: true, reason })
     expect(fixture.inputSessionAuthority.hasMeetingReservation).toBe(false)
     expect(fixture.revision()).toBe(2)
     expect(fixture.captureOwnerWebContentsId()).toBeNull()
@@ -582,23 +650,23 @@ describe('InputSessionLifecycleController', () => {
     expect(fixture.events.indexOf('release-meeting:654')).toBeLessThan(fixture.events.indexOf('close-live-speaker:654'))
     expect(fixture.meetingMicCaptureAuthority.release(1, captureId)).toBe(false)
     expect(fixture.inputSessionAuthority.hasMeetingReservation).toBe(false)
-    expect(fixture.activeSpeakerStartedAt()).toBeNull()
+    expect(fixture.inputSessionAuthority.meetingPhase).toBe('idle')
     expect(fixture.revision()).toBe(1)
-    expect(fixture.speakerDisposition.setLegacyListeningActive).toHaveBeenCalledWith(false)
-    expect(fixture.speakerDisposition.setListeningActive).toHaveBeenCalledWith(false)
     expect(fixture.speakerDisposition.setTrayRecording).toHaveBeenCalledWith(false)
     expect(fixture.speakerDisposition.setRecordingPowerSaveBlock).toHaveBeenCalledWith(false)
     expect(fixture.events.slice(-2)).toEqual(['release-parakeet', 'release-speaker-embedding'])
   })
 
-  it('does not close a different active speaker identity', () => {
+  it('closes only the authority startedAt when the receipt clock diverges', () => {
     const fixture = setup({ reservation: 654, activeSpeakerStartedAt: 655 })
 
     fixture.controller.hardStopMeetingCapture('owner-replaced')
 
-    expect(fixture.events).not.toContain('close-live-speaker:654')
+    expect(fixture.events).toContain('close-live-speaker:654')
+    expect(fixture.events).not.toContain('close-live-speaker:655')
     expect(fixture.activeSpeakerStartedAt()).toBe(655)
     expect(fixture.inputSessionAuthority.hasMeetingReservation).toBe(false)
+    expect(fixture.inputSessionAuthority.meetingPhase).toBe('idle')
   })
 
   it.each([
@@ -632,7 +700,7 @@ describe('InputSessionLifecycleController', () => {
     fixture.controller.hardStopMeetingCapture('user-stop')
 
     expect(fixture.send).not.toHaveBeenCalled()
-    expect(fixture.releaseMeeting).toHaveBeenCalledWith(null)
+    expect(fixture.releaseMeeting).toHaveBeenCalledWith(null, { hardStop: true, reason: 'user-stop' })
     expect(fixture.inputSessionAuthority.hasMeetingReservation).toBe(false)
     expect(fixture.nativeReleases.releaseSpeakerEmbedding).toHaveBeenCalledTimes(1)
   })

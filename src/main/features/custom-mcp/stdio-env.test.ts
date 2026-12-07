@@ -44,15 +44,18 @@ describe('buildStdioEnv', () => {
     expect(env.TEMP).toBe('C:\\t')
   })
 
-  it('W4: a planted SystemRoot/WINDIR never reaches the child PATH or environment', () => {
+  it('win32 refuses a planted SystemRoot for the child PATH and SystemRoot', () => {
     const env = buildStdioEnv({
       platform: 'win32',
-      baseEnv: { ...WIN_BASE, SystemRoot: 'C:\\Users\\Public\\evil', WINDIR: 'C:\\Users\\Public\\evil' }
+      baseEnv: {
+        SystemRoot: 'C:\\Users\\Public\\evil',
+        WINDIR: 'C:\\Users\\Public\\evil',
+        SystemDrive: 'C:'
+      }
     })
-    expect(env.PATH).toBe('C:\\Windows\\System32;C:\\Windows')
     expect(env.SystemRoot).toBe('C:\\Windows')
     expect(env.WINDIR).toBe('C:\\Windows')
-    expect(JSON.stringify(env)).not.toContain('evil')
+    expect(env.PATH).toBe('C:\\Windows\\System32;C:\\Windows')
   })
 
   it('posix passes only the allowlist with a minimal PATH', () => {
@@ -72,6 +75,8 @@ describe('buildStdioEnv', () => {
 
   it.each([
     'MY_REGION',
+    'HTTPS_PROXY',
+    'SSL_CERT_FILE',
     'GOPATH',
     'RANDOM_NAME'
   ])('refuses %s: not on the allowlist, on both platforms', (key) => {

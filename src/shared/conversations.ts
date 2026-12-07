@@ -22,7 +22,7 @@ export const CONVERSATION_IPC = {
   setAnchor: 'conversations:setAnchor'
 } as const
 
-/** PROPOSED bounds. */
+/** Bounds (owner-confirmed 2026-11-12). */
 export const CONVERSATION_LIMIT_PER_OWNER = 300
 export const CONVERSATION_TURN_LIMIT = 2_000
 export const CONVERSATION_TURN_MAX_CHARS = 16_000

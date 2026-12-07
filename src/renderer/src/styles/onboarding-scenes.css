@@ -113,7 +113,7 @@
   gap: 28px;
 }
 
-/* Act 4 on KineticGrid #05010a. Local heading light only — not a full-stage white wash. */
+/* Act 4 on KineticGrid #05010a. Headings sit on the bed, with no local plate. */
 .onboard-act4 {
   position: relative;
   width: min(100%, 920px);
@@ -125,27 +125,6 @@
 }
 .onboard-act4-heading {
   position: relative;
-}
-.onboard-act4-heading::before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 0;
-  z-index: 0;
-  width: 420px;
-  height: 150px;
-  pointer-events: none;
-  transform: translate(-50%, -18%);
-  background: radial-gradient(
-    ellipse at 50% 28%,
-    rgba(255, 255, 255, 0.2),
-    rgba(196, 132, 252, 0.1) 42%,
-    transparent 72%
-  );
-}
-.onboard-act4-heading > * {
-  position: relative;
-  z-index: 1;
 }
 .onboard-act4-kicker {
   margin: 0;
@@ -184,7 +163,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.12);
+  background: transparent;
   padding: 10px 12px 11px;
   text-align: left;
   color: #f4f4f5;
@@ -194,12 +173,12 @@
     background 160ms ease;
 }
 .onboard-persona:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: transparent;
   transform: scale(1.02);
 }
 .onboard-persona.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: rgba(255, 255, 255, 0.2);
+  background: transparent;
 }
 .onboard-persona-label {
   margin: 0;
@@ -222,7 +201,7 @@
   color: rgba(244, 244, 245, 0.7);
 }
 
-/* Act 4: tell-the-room is the important window. Brighter, wider, same card on Skip. */
+/* Act 4: tell-the-room sits on the kinetic bed. Hairline only, same border as a mode card. */
 .onboard-tell-card {
   display: flex;
   width: 100%;
@@ -232,10 +211,18 @@
   align-items: center;
   gap: 16px;
   padding: 32px 30px 26px;
-  border: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 22px;
   text-align: center;
-  background: rgba(255, 255, 255, 0.22);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.onboard-tell-card::before,
+.onboard-tell-card::after {
+  content: none;
+  background: transparent;
 }
 .onboard-tell-card h3 {
   margin: 0;
@@ -334,10 +321,22 @@ button.onboard-cta {
   pointer-events: auto !important;
   z-index: 6;
 }
-.onboard-mute {
+/* Minimize and Quit sit in the corner; the mute button sits left of them. */
+.onboard-window-controls {
   position: absolute;
   top: 16px;
   right: 16px;
+  z-index: 21;
+  display: flex;
+  gap: 8px;
+}
+.onboard-mute.onboard-window-btn {
+  position: static;
+}
+.onboard-mute {
+  position: absolute;
+  top: 16px;
+  right: 120px;
   z-index: 20;
   display: inline-flex;
   align-items: center;
@@ -514,7 +513,7 @@ button.onboard-cta {
   padding: 0 18px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
+  background: transparent;
   color: var(--color-ink);
   font-size: 14px;
   font-weight: 500;
@@ -527,7 +526,7 @@ button.onboard-cta {
 }
 .onboard-interview-chip.is-selected {
   border-color: rgba(244, 244, 245, 0.55);
-  background: rgba(255, 255, 255, 0.24);
+  background: transparent;
 }
 .onboard-interview-input,
 .onboard-interview-name {
@@ -536,7 +535,7 @@ button.onboard-cta {
   padding: 0 12px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.24);
+  background: transparent;
   color: var(--color-ink);
   font-size: 14px;
 }
@@ -555,11 +554,11 @@ button.onboard-cta {
   gap: 2px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.1);
+  background: transparent;
   padding: 10px 12px 11px;
   text-align: left;
   color: var(--color-ink);
-  opacity: 0.72;
+  opacity: 1;
   transition: opacity 160ms ease;
 }
 .onboard-interview-card.is-selected {
@@ -615,85 +614,64 @@ button.onboard-cta {
   color: rgba(244, 244, 245, 0.7);
 }
 
-/* Skip setup (D-27): a quiet text control left of the mute button, and an in-stage sheet. */
-.onboard-skip-button {
-  position: absolute;
-  top: 16px;
-  right: 68px;
-  z-index: 20;
-  min-height: 44px;
-  padding: 0 12px;
-  border: none;
-  background: transparent;
-  color: rgba(244, 244, 245, 0.72);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-}
-.onboard-skip-button:hover {
-  color: var(--color-ink);
-}
-.onboard-skip-backdrop {
-  position: absolute;
-  inset: 0;
-  z-index: 30;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.48);
-  animation: onboard-skip-fade 180ms ease-out both;
-}
-.onboard-skip-sheet {
-  width: min(100% - 32px, 420px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 16px;
-  background: rgba(24, 24, 27, 0.96);
-  padding: 20px 20px 16px;
-  text-align: left;
-  color: var(--color-ink);
-  animation: onboard-skip-rise 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.onboard-skip-title {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 600;
-}
-.onboard-skip-body {
-  margin: 8px 0 16px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: rgba(244, 244, 245, 0.78);
-}
-.onboard-skip-sheet .onboard-cta {
-  min-width: 140px;
-  min-height: 44px;
-}
-@keyframes onboard-skip-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@keyframes onboard-skip-rise {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .onboard-interview *,
-  .onboard-skip-backdrop,
-  .onboard-skip-sheet {
+  .onboard-interview * {
     animation: none;
     transition: none;
   }
   .onboard-interview-chip:hover {
     transform: none;
   }
+}
+
+.onboard-tell-stack {
+  display: flex;
+  width: min(100%, 560px);
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+.onboard-setup-speech {
+  display: block;
+  width: 100%;
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--color-ink-3);
+}
+.onboard-ready-name {
+  max-width: 360px;
+  margin: 0;
+  text-align: center;
+  line-height: 1.35;
+}
+/* Scene hosts and the cards on them stay clear. The animated KineticGrid is the
+   only purple behind the content. Setup rows do not blur the bed. */
+.onboard-root:has(.onboard-kinetic-grid) .onboard-tour-slot > *,
+[data-setup-scene] {
+  isolation: isolate;
+  background-color: transparent;
+}
+[data-setup-scene] .glass-strong {
+  background-image: none;
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.onboard-tour-slot input:not([type='checkbox']) {
+  background-color: transparent;
+}
+.onboard-coach [data-testid='coach-edge-preview'] {
+  position: relative;
+  z-index: 1;
+  height: 96px;
+  overflow: hidden;
+  background-color: transparent;
+}
+.onboard-coach-choice {
+  position: relative;
+  z-index: 3;
+  background-color: transparent;
 }

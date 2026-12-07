@@ -7,6 +7,7 @@
  */
 import type { DashboardPayload } from '../../src/dashboard'
 import { initOverview } from './overview'
+import { initImpact } from './impact'
 import { initRealtime } from './realtime'
 import { initEvents } from './events'
 import { initSessions } from './sessions'
@@ -22,6 +23,7 @@ export type PageInit = (section: HTMLElement, data: DashboardPayload | null) => 
 
 export const PAGE_INIT: Record<string, PageInit> = {
   overview: initOverview,
+  impact: initImpact,
   realtime: initRealtime,
   events: initEvents,
   sessions: initSessions,

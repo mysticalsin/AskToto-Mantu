@@ -1,9 +1,10 @@
+import { EXTRA_CLI_PROVIDERS, GEMINI_CLI_BASE_MODEL, GEMINI_CLI_THINK_MODEL } from './cli-extra-providers'
+
 export type ProviderId =
   | 'anthropic'
   | 'openai'
   | 'nvidia'
   | 'deepseek'
-  | 'qwen'
   | 'minimax'
   | 'kimi'
   | 'openrouter'
@@ -13,6 +14,7 @@ export type ProviderId =
   | 'dust'
   | 'claude-cli'
   | 'codex-cli'
+  | 'gemini-cli'
   | 'gemini'
   | 'cloudflare'
   | 'local'
@@ -44,6 +46,7 @@ export interface ProviderDef {
   keyHint: string
   /** RegExp source matched against a pasted key for auto-detect; '' = not auto-detectable. */
   keyPattern: string
+  /** Always false. A screen ask is on-device OCR text. No provider receives pixels. */
   vision: boolean
   /** Where the user gets a key (shown in the UI). '' = none. */
   keyUrl: string
@@ -70,7 +73,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     deepModel: 'claude-opus-4-8', // deep tier: Opus — coding / deep reasoning / the hardest asks
     keyHint: 'sk-ant-…',
     keyPattern: '^sk-ant-',
-    vision: true,
+    vision: false,
     keyUrl: 'https://console.anthropic.com/settings/keys'
   },
   openai: {
@@ -84,8 +87,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     defaultModel: 'gpt-4o',
     fastModel: 'gpt-4o-mini',
     keyHint: 'sk-…',
-    keyPattern: '', // generic sk- is ambiguous (shared by deepseek/qwen/kimi/mistral)
-    vision: true,
+    keyPattern: '', // generic sk- is ambiguous (shared by deepseek/kimi/mistral)
+    vision: false,
     keyUrl: 'https://platform.openai.com/api-keys'
   },
   nvidia: {
@@ -100,7 +103,6 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
       'meta/llama-3.3-70b-instruct',
       'meta/llama-3.1-8b-instruct',
       'deepseek-ai/deepseek-r1',
-      'qwen/qwen2.5-coder-32b-instruct',
       'nvidia/llama-3.1-nemotron-70b-instruct'
     ],
     defaultModel: 'meta/llama-3.3-70b-instruct',
@@ -131,21 +133,6 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     keyPattern: '', // sk- ambiguous
     vision: false,
     keyUrl: 'https://platform.deepseek.com/api_keys'
-  },
-  qwen: {
-    id: 'qwen',
-    label: 'Qwen · Alibaba',
-    blurb: "Alibaba's models, strong at Chinese-language and vision tasks.",
-    kind: 'openai',
-    tier: 'more',
-    baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-    models: ['qwen-max', 'qwen-plus', 'qwen-turbo', 'qwen-vl-max'],
-    defaultModel: 'qwen-plus',
-    fastModel: 'qwen-turbo',
-    keyHint: 'sk-…',
-    keyPattern: '', // sk- ambiguous
-    vision: false, // default/fast models are text-only (qwen-vl-max is vision but not the resolved model)
-    keyUrl: 'https://bailian.console.alibabacloud.com/'
   },
   minimax: {
     id: 'minimax',
@@ -178,7 +165,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     thinkModel: 'kimi-for-coding',
     keyHint: 'sk-kimi-…',
     keyPattern: '^sk-kimi-',
-    vision: true, // kimi-for-coding supports image input
+    vision: false,
     keyUrl: 'https://www.kimi.com/code/docs/en/'
   },
   openrouter: {
@@ -200,7 +187,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     fastModel: 'openai/gpt-4o-mini',
     keyHint: 'sk-or-…',
     keyPattern: '^sk-or-',
-    vision: true,
+    vision: false,
     keyUrl: 'https://openrouter.ai/keys'
   },
   groq: {
@@ -227,12 +214,12 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'more',
     baseUrl: 'https://api.mistral.ai/v1',
-    models: ['mistral-large-latest', 'mistral-small-latest', 'pixtral-large-latest'],
+    models: ['mistral-large-latest', 'mistral-small-latest'],
     defaultModel: 'mistral-large-latest',
     fastModel: 'mistral-small-latest',
     keyHint: 'API key',
     keyPattern: '', // not reliably prefixed
-    vision: false, // default/fast models are text-only (pixtral is vision but not the resolved model)
+    vision: false,
     keyUrl: 'https://console.mistral.ai/api-keys'
   },
   grok: {
@@ -248,13 +235,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     thinkModel: 'grok-4',
     keyHint: 'xai-…',
     keyPattern: '^xai-',
-    vision: true,
+    vision: false,
     keyUrl: 'https://console.x.ai/'
   },
   dust: {
     id: 'dust',
     label: 'Dust · your agents',
-    blurb: 'Your own Second Brain agents — the deepest integration with your meeting history.',
+    blurb: 'Your own Second Brain agents, the deepest integration with your meeting history.',
     kind: 'dust',
     tier: 'more',
     baseUrl: 'https://dust.tt', // EU workspaces: https://eu.dust.tt
@@ -263,7 +250,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     fastModel: '',
     keyHint: 'sk-… (Dust API key)',
     keyPattern: '', // Dust keys are sk- (ambiguous) — never auto-pick Dust
-    vision: false, // routed via a Dust agent; screenshots not wired in v1
+    vision: false,
     keyUrl: 'https://docs.dust.tt/reference/developer-platform-overview'
   },
   'claude-cli': {
@@ -299,6 +286,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     vision: false,
     keyUrl: ''
   },
+  ...EXTRA_CLI_PROVIDERS,
   gemini: {
     id: 'gemini',
     freeTier: true,
@@ -313,13 +301,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     thinkModel: 'gemini-2.5-pro',
     keyHint: 'AIza…',
     keyPattern: '^AIza',
-    vision: true,
+    vision: false,
     keyUrl: 'https://aistudio.google.com/apikey'
   },
   cloudflare: {
     id: 'cloudflare',
     label: 'Cloudflare · AI Gateway',
-    blurb: "Your company's own Cloudflare Worker — one endpoint reaching Workers AI, OpenAI, Anthropic and Google.",
+    blurb: "Your company's own Cloudflare Worker: one endpoint reaching Workers AI, OpenAI, Anthropic and Google.",
     kind: 'openai',
     // 'featured', and the default provider (ipc.ts DEFAULT_SETTINGS). It was 'more' while it was an
     // expert option; it is now the route this product is configured around, so burying it behind the
@@ -357,53 +345,34 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     // Verified live; the previous `anthropic/claude-sonnet-4-5` was wrong twice over — not a valid id at
     // this endpoint, and a third-party route that needs Unified Billing credit.
     deepModel: '@cf/openai/gpt-oss-120b',
-    keyHint: 'METIS_PROXY_KEY from your operator',
+    keyHint: 'Key from your operator',
     keyPattern: '', // operator-chosen shared secret — no fixed prefix to auto-detect
-    // MQA-259: TRUE since 2026-08-25. MQA-227 recorded this as false because Cloudflare's
-    // OpenAI-compatible route rejected every `image_url` shape with code 6004 — a TRANSPORT limit, never a
-    // model one (Llama 4 Scout has always been multimodal). That note said to revisit only against a live
-    // endpoint. Re-probed against the live Worker with the shipped embedded key, and the data-URI shape
-    // now answers:
-    //
-    //   {type:'image_url', image_url:{url:'data:image/jpeg;base64,…'}}  -> 200, image genuinely read
-    //   {type:'image_url', image_url:{url:'<bare base64>'}}             -> 400
-    //   {type:'image_url', image_url:'data:image/jpeg;base64,…'}        -> 400
-    //
-    // Proven by content the model could not guess: two rendered images returned "INVOICE 84213" and
-    // "RECEIPT 90577" exactly, and a 2560x1440 screenshot (0.75 MB base64) returned the text on its banner
-    // in 1.86s — against 12s+ for the same ask on the on-device model.
-    //
-    // ONLY the nested data-URI shape works, which is what llm/openai.ts already builds. A refactor to bare
-    // base64 would silently 400 every screen-ask, so providers.test.ts pins the shape llm/openai.ts builds
-    // alongside this flag ('MQA-259: the app builds the ONE image shape the endpoint accepts').
-    //
-    // Screen-asks therefore leave the device for the operator's Worker — the same boundary the transcript
-    // and the question already cross. A user who wants them kept on-device sets Local AI -> Use for vision,
-    // which pins them to the on-device model regardless of this flag.
-    vision: true,
+    // The UI still shows that this route can discuss a screen. The pixels stay on device: OCR text is
+    // what a screen ask sends, and only when the user asks.
+    vision: false,
     keyUrl: '' // issued by whoever deployed the Worker, not by a signup page
   },
   local: {
     id: 'local',
     label: 'Métis Local · on-device',
     blurb:
-      'Runs a small Qwen model on this machine — instant, free, private; handles live suggestions, summaries and screenshots.',
+      'Runs compact on-device open models locally. Instant, free, private; handles local speech and summaries.',
     kind: 'local',
     tier: 'featured',
     baseUrl: '', // sidecar's baseURL is a per-session ephemeral loopback port — resolved at request time
     // by main/llm/local.ts (localRuntime.baseURL()), never a fixed constant here.
-    models: ['qwen3.5-0.8b'],
-    defaultModel: 'qwen3.5-0.8b',
-    fastModel: 'qwen3.5-0.8b',
+    models: ['superwhisper-s1-mini'],
+    defaultModel: 'superwhisper-s1-mini',
+    fastModel: 'superwhisper-s1-mini',
     keyHint: '', // keyless — the sidecar's per-session api key is generated and injected in-process
     keyPattern: '',
-    vision: true, // mmproj ships with every manifest model (main/llm/local-models.ts)
+    vision: false,
     keyUrl: ''
   },
   custom: {
     id: 'custom',
     label: 'Custom · OpenAI-compatible',
-    blurb: 'Point at any OpenAI-compatible endpoint you already run — add more LLMs via API.',
+    blurb: 'Point at any OpenAI-compatible endpoint you already run, to add more LLMs via API.',
     kind: 'openai',
     // Featured alongside Cloudflare so adding another API endpoint is one click, not buried in "more".
     tier: 'featured',
@@ -423,10 +392,7 @@ export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[]
 /** Filter provider ids to an org data-residency allowlist. A null/undefined allowlist = unrestricted
  *  (ids returned unchanged); otherwise only ids present in the allowlist survive. Used by the onboarding
  *  picker + Settings grid so the UI offers only what the main process will actually let answer. */
-export function filterAllowedProviders(
-  ids: ProviderId[],
-  allowed: string[] | null | undefined
-): ProviderId[] {
+export function filterAllowedProviders(ids: ProviderId[], allowed: string[] | null | undefined): ProviderId[] {
   if (!allowed) return ids
   return ids.filter((id) => allowed.includes(id))
 }
@@ -508,10 +474,7 @@ export function parseDustUrl(input: string): {
     // agent at garbage when a user pasted a chat link. Agent ids appear in the builder path
     // (/builder/agents|assistants/<sId>) or in the ?assistant=/assistantId=/agentId= query params.
     const a = u.pathname.match(/\/builder\/(?:agents|assistants)\/([^/?#]+)/)
-    const qa =
-      u.searchParams.get('assistant') ||
-      u.searchParams.get('assistantId') ||
-      u.searchParams.get('agentId')
+    const qa = u.searchParams.get('assistant') || u.searchParams.get('assistantId') || u.searchParams.get('agentId')
     if (a && a[1] && a[1] !== 'new') out.agentId = a[1]
     else if (qa) out.agentId = qa
   } catch {
@@ -520,11 +483,7 @@ export function parseDustUrl(input: string): {
   return out
 }
 
-export function resolveModel(
-  id: ProviderId,
-  providerModels: Partial<Record<string, string>>,
-  fast = false
-): string {
+export function resolveModel(id: ProviderId, providerModels: Partial<Record<string, string>>, fast = false): string {
   const def = PROVIDERS[id]
   const chosen = providerModels[id]
   if (fast) return chosen || def.fastModel || def.defaultModel || ''
@@ -574,17 +533,18 @@ const RETIRED_MODEL_IDS: Partial<Record<ProviderId, Record<string, string>>> = {
  *
  * - kimi: kimi-for-coding always reasons and burns tokens; keep it light unless the user turned Métis
  *   thinking on. Tier-independent, preserving the original behavior this replaced.
- * - deepseek: V4 Flash/Pro default to THINKING mode. Left alone, a live suggestion — which has only a
- *   15s idle budget in askStart — would sit behind a reasoning pass and time out, so the base tier
- *   explicitly asks for low effort and only think/deep (or thinkingMode 'always') asks for high.
+ * - deepseek: V4 Flash/Pro default to THINKING mode. Even 'low' keeps hidden thinking active and can
+ *   burn >30s on structured JSON or live suggest prompts (which have an 8s-15s budget), so the base
+ *   tier explicitly passes 'none' to disable thinking, while think/deep (or thinkingMode 'always')
+ *   asks for 'high'.
  */
 export function reasoningEffortFor(
   id: ProviderId,
   tier: ModelTier,
   thinkingAlways: boolean
-): 'low' | 'medium' | 'high' | undefined {
+): 'none' | 'low' | 'medium' | 'high' | undefined {
   if (id === 'kimi') return thinkingAlways ? 'high' : 'low'
-  if (id === 'deepseek') return thinkingAlways || tier === 'think' || tier === 'deep' ? 'high' : 'low'
+  if (id === 'deepseek') return thinkingAlways || tier === 'think' || tier === 'deep' ? 'high' : 'none'
   return undefined
 }
 
@@ -598,9 +558,7 @@ export function migrateRetiredModelId(id: ProviderId, model: string): string {
 
 /** Whole-map migration for one persisted providerModels-shaped record. Returns the SAME object when
  *  nothing changed, so callers can cheaply detect a no-op and skip a settings rewrite. */
-export function migrateRetiredModelMap(
-  models: Partial<Record<string, string>>
-): Partial<Record<string, string>> {
+export function migrateRetiredModelMap(models: Partial<Record<string, string>>): Partial<Record<string, string>> {
   let changed = false
   const next: Partial<Record<string, string>> = {}
   for (const [providerId, model] of Object.entries(models)) {
@@ -631,17 +589,59 @@ export function resolveModelTier(
   return base || def.fastModel || def.defaultModel || ''
 }
 
-/** Cost/safety guardrail (per Tony): the CLI provider only ever answers as Sonnet in the interactive
- *  ask flow, never Haiku, never Opus, regardless of routeTier's escalation (hard/coding questions,
- *  factcheck, or thinkingMode 'always' would otherwise reach Opus here). The direct Anthropic API
- *  key's base/think tiers are pinned to Haiku/Sonnet so a stray providerModels edit can't drift them.
- *  Deep tier is deliberately EXEMPT on both: that's the Graph extraction pipeline's reserved path to
- *  Opus (brain/ingest.ts and graphify.ts call resolveModelTier directly and never reach this function). */
+/** Codex CLI model ids, fast tier for a normal question and the next tier up for think/deep. The CLI has no
+ *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
+ *  once with the other of the two (main/cli-lean.ts); an empty model id still omits `-m`. */
+export const CODEX_BASE_MODEL = 'gpt-6-luna'
+export const CODEX_THINK_MODEL = 'gpt-5.6-terra'
+
+/** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
+ *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
+ *  ids above for codex-cli. Never Opus here, regardless of routeTier's escalation (hard/coding questions,
+ *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key is pinned the
+ *  same way (base Haiku, think and deep Sonnet) so a stray providerModels edit can't drift it. There is no deep
+ *  exemption: graph extraction keeps Opus because brain/ingest.ts and graphify.ts call resolveModelTier
+ *  directly and never reach this function. */
 export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model: string): string {
-  if (id === 'claude-cli') return PROVIDERS['claude-cli'].thinkModel ?? 'sonnet'
-  if (id === 'anthropic' && tier === 'base') return PROVIDERS.anthropic.fastModel
-  if (id === 'anthropic' && tier === 'think') return PROVIDERS.anthropic.thinkModel ?? model
+  if (id === 'claude-cli') {
+    return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')
+  }
+  if (id === 'codex-cli') return tier === 'base' ? CODEX_BASE_MODEL : CODEX_THINK_MODEL
+  if (id === 'gemini-cli') return tier === 'base' ? GEMINI_CLI_BASE_MODEL : GEMINI_CLI_THINK_MODEL
+  if (id === 'anthropic') {
+    return tier === 'base' ? PROVIDERS.anthropic.fastModel : (PROVIDERS.anthropic.thinkModel ?? model)
+  }
   return model
+}
+
+/** A fleet policy picks the model but never the tier class: base stays on the guardrailed pick (the registry fast
+ *  model when that pick is Opus-class), think and deep never reach an Opus-class id (the guarded model stands in).
+ *  An ask the Worker enforces (Operator-funded) keeps the policy model, since the Worker refuses any other pair,
+ *  except an Opus-class one: that becomes the family's fast model at base and its think model above. */
+export function holdTierClass(
+  id: ProviderId,
+  tier: ModelTier,
+  guarded: string,
+  managed: string,
+  workerEnforced = false
+): string {
+  if (managed === guarded) return managed
+  const { fastModel, thinkModel } = PROVIDERS[id]
+  const opus = /opus/i.test(managed)
+  if (workerEnforced) return opus ? (tier === 'base' ? fastModel : thinkModel) || guarded : managed
+  if (tier !== 'base') return opus ? guarded : managed
+  if (!fastModel) return managed
+  return guarded && !/opus/i.test(guarded) ? guarded : fastModel
+}
+
+/** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side
+ *  orchestration before their first token, so a live suggestion or a vision read never uses them. A normal
+ *  question that asked for depth (think/deep) is the one place the thinking agent is wanted. An explicit
+ *  agent override is never pinned. */
+export function pinsDustBaseAgent(a: { mode: string; tier: ModelTier; agentOverride?: string }): boolean {
+  if (a.agentOverride) return false
+  if (a.mode === 'answer') return a.tier === 'base'
+  return a.mode === 'vision' || a.mode === 'suggest'
 }
 
 /** Is Dust configured with valid credentials right now — independent of whether it's the globally active
@@ -664,10 +664,7 @@ export function isDustReady(
  *  The list passed here must include workspace / published / all views (see listDustAgents). A
  *  view:list-only load can omit managed agents; that is not proof they are gone, so an empty list
  *  stays inconclusive and a merged list that still contains the pin returns false. */
-export function dustStoredAgentMissing(
-  agentId: string,
-  agents: readonly { sId: string }[] | null
-): boolean {
+export function dustStoredAgentMissing(agentId: string, agents: readonly { sId: string }[] | null): boolean {
   if (!agentId) return false
   if (agents === null || agents.length === 0) return false
   return !agents.some((a) => a.sId === agentId)
@@ -693,36 +690,3 @@ export function isSpotlightRefReady(
   return true
 }
 
-/**
- * Whether a Dust agent's underlying model can read images (screenshots). Dust messages are text-only, so
- * a screenshot is uploaded as a file the AGENT'S model then interprets — which only helps if that model
- * is multimodal. Unlike a provider's static `vision` flag this is per-agent, derived from the model Dust
- * reports (`modelProviderId` + `modelId` — the same signal the agent picker uses). It errs toward the
- * families whose *current* models are multimodal; a rare misclassification degrades gracefully (a
- * text-only agent gets a best-effort answer, or a vision agent is skipped for another vision provider).
- */
-export function dustAgentVision(
-  agent: { modelProviderId?: string; modelId?: string } | null | undefined
-): boolean {
-  if (!agent) return false
-  const provider = (agent.modelProviderId || '').toLowerCase()
-  const model = (agent.modelId || '').toLowerCase()
-  // Explicit multimodal hints in the model id win regardless of provider (qwen-vl, pixtral, *-vision).
-  if (/vision|pixtral|(^|[^a-z])vl([^a-z]|$)/.test(model)) return true
-  switch (provider) {
-    case 'anthropic':
-      // Every Claude model Dust exposes (Claude 3 and newer) accepts images.
-      return true
-    case 'openai':
-      // GPT-4o / GPT-4.1 / GPT-4-turbo / GPT-5 and the o-series reasoning models are multimodal; the
-      // legacy gpt-4 text snapshots and gpt-3.5 are not.
-      return /4o|4\.1|4-turbo|gpt-5|(^|[^a-z0-9])o[1-4]([^a-z0-9]|$)/.test(model)
-    case 'google_ai_studio':
-    case 'google':
-    case 'googlevertex':
-      // Gemini 1.5 and 2.x are multimodal.
-      return /gemini/.test(model)
-    default:
-      return false
-  }
-}

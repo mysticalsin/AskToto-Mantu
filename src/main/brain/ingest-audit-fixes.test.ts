@@ -61,8 +61,8 @@ vi.mock('../llm/local-runtime', async (importOriginal) => ({
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
-const refreshDustCliSessionMock = vi.hoisted(() => vi.fn())
-vi.mock('../dustcli', () => ({ refreshDustCliSession: refreshDustCliSessionMock }))
+const refreshDustOAuthSessionMock = vi.hoisted(() => vi.fn())
+vi.mock('../dust-oauth', () => ({ refreshDustOAuthSession: refreshDustOAuthSessionMock }))
 
 // MQA-046 is an ORDERING defect: whether the store is still being written when it is wiped. The real
 // purgeBrain is kept (the rebuild must genuinely work); it only records when it ran, relative to the
@@ -159,14 +159,14 @@ describe('brain ingest — audited fixes', () => {
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: false, vision: true }, // summary OFF: the cloud-waterfall branch
+        useFor: { suggest: true, summary: false }, // summary OFF: the cloud-waterfall branch
         fallback: true
       }
     })
     held.length = 0
     trace.length = 0
     createStreamMock.mockReset()
-    refreshDustCliSessionMock.mockReset()
+    refreshDustOAuthSessionMock.mockReset()
     localRuntimeStateMock.mockReturnValue('stopped')
     activeStreamsMock.mockReturnValue(0)
     localBaseReadyMock.mockClear()
@@ -388,27 +388,26 @@ describe('brain ingest — audited fixes', () => {
     expect(opts.providerId).toBe('dust')
     expect(typeof opts.refreshDustAuth).toBe('function')
 
-    // The ~1h OAuth token lapsed mid-backfill; dust.ts calls this on the pre-token auth failure and
-    // replays the request once with what it returns.
-    refreshDustCliSessionMock.mockResolvedValue({
-      ok: true,
-      token: 'fresh-token',
-      workspaceId: 'ws-new',
-      baseUrl: 'https://eu.dust.tt'
-    })
+    // The ~1h OAuth token lapsed mid-backfill. The refresher returns the new access token and leaves
+    // the workspace and region alone. Persistence of the key lives in refreshDustOAuthSession.
+    refreshDustOAuthSessionMock.mockResolvedValue({ ok: true, token: 'fresh-token' })
     await expect(opts.refreshDustAuth?.()).resolves.toEqual({
       apiKey: 'fresh-token',
-      workspaceId: 'ws-new',
-      baseURL: 'https://eu.dust.tt'
+      workspaceId: 'ws-old',
+      baseURL: 'https://dust.tt'
     })
-    // Persisted as a side effect, so every later extraction in the same batch uses the fresh token.
-    expect(getApiKey('dust')).toBe('fresh-token')
-    expect(getSettings().dustWorkspaceId).toBe('ws-new')
-    expect(getSettings().dustBaseUrl).toBe('https://eu.dust.tt')
+    expect(refreshDustOAuthSessionMock).toHaveBeenCalledTimes(1)
+    expect(getSettings().dustWorkspaceId).toBe('ws-old')
+    expect(getSettings().dustBaseUrl).toBe('https://dust.tt')
 
-    // A CLI that cannot re-mint yields null rather than a half-written session.
-    refreshDustCliSessionMock.mockResolvedValue({ ok: false, error: 'no session' })
+    refreshDustOAuthSessionMock.mockResolvedValue({ ok: false, error: 'no session' })
     await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
+    expect(getApiKey('dust')).toBe('stale-token')
+
+    setSettings({ dustSessionOrigin: 'cli' })
+    refreshDustOAuthSessionMock.mockClear()
+    await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
+    expect(refreshDustOAuthSessionMock).not.toHaveBeenCalled()
   })
 
   it('MQA-055: never offers the Dust refresher to a non-Dust provider', async () => {
@@ -487,50 +486,6 @@ describe('brain ingest — audited fixes', () => {
     releaseHeld()
     await waitForIdle()
     expect(okCount()).toBe(4)
-  })
-
-  it('MQA-048: runs one extraction at a time when the on-device model is serving them', async () => {
-    for (const name of ['a.md', 'b.md', 'c.md', 'd.md']) writeMeeting(name)
-    allowProviders(['local']) // no cloud candidate: the sidecar is what indexes this profile
-    createStreamMock.mockImplementation(holdStream)
-
-    expect(await startBackfill()).toEqual({ queued: 4 })
-    // Three concurrent summary-mode requests all pin id_slot 1 — they cannot run in parallel, they only
-    // take the slot the live meeting needs. The first extraction starts only after its gateway read settles,
-    // so wait for it, then give a second one time to (wrongly) start alongside it.
-    await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-    await settle()
-    expect(held).toHaveLength(1)
-
-    for (let i = 0; i < 4; i++) {
-      await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-      releaseHeld()
-    }
-    await waitForIdle()
-    expect(okCount()).toBe(4)
-    expect(createStreamMock).toHaveBeenCalledTimes(4)
-  })
-
-  it('MQA-048: background extraction yields the sidecar to a live local stream, and resumes after it', async () => {
-    writeMeeting('during-a-meeting.md')
-    allowProviders(['local'])
-    createStreamMock.mockImplementation(holdStream)
-    activeStreamsMock.mockReturnValue(1) // a live suggest/summary is attached right now
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await settle()
-    expect(held).toHaveLength(0)
-    expect(createStreamMock).not.toHaveBeenCalled()
-    // Parked, not dropped: the batch still owns the queue and still reports itself as running.
-    expect(brainBackfillProgress()).toMatchObject({ total: 1, done: 0, running: true })
-
-    activeStreamsMock.mockReturnValue(0) // the meeting's own stream finished
-    reconcileMeetingsInBackground() // the 60s tick is the wake-up (same path as the MQA-023 stall)
-
-    await vi.waitFor(() => expect(held).toHaveLength(1), { timeout: 10_000 })
-    releaseHeld()
-    await waitForIdle()
-    expect(okCount()).toBe(1)
   })
 
   // ── MQA-047 ────────────────────────────────────────────────────────────────

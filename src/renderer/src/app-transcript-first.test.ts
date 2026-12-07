@@ -1,16 +1,35 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import vm from 'node:vm'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
 import { WriteupSpans } from './lib/writeup-spans'
+import * as meetingSession from './lib/meeting-session'
+import { coldCallSummarySelected, reviewModeFor } from './lib/mode-summary-gate'
+import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
+import { ModeRecapView, type ModeRecapSectionView } from './components/ModeRecap'
 
 // M2-0430: executes App's actual maybeFireRecap (the callback that runs once the post-Stop drain completes)
 // without booting App, the same way app-recap-lifecycle.test.ts runs its boundary callbacks. The host only
 // supplies refs, settings and the two IPC-facing effects: the live transcript save and the recap request.
 const appPath = join(__dirname, 'App.tsx')
 const app = ts.createSourceFile(appPath, readFileSync(appPath, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+
+function valueSource(name: string): string {
+  const found: ts.Node[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(app) === name) found.push(node)
+    ts.forEachChild(node, visit)
+  }
+  visit(app)
+  if (found.length !== 1) throw new Error(`Expected one ${name}, found ${found.length}`)
+  const init = (found[0] as ts.VariableDeclaration).initializer
+  if (!init) throw new Error(`${name} has no initializer`)
+  return init.getText(app)
+}
 
 function callbackSource(name: string): string {
   const found: ts.Node[] = []
@@ -24,6 +43,35 @@ function callbackSource(name: string): string {
   if (!ts.isCallExpression(init) || init.expression.getText(app) !== 'useCallback')
     throw new Error(`${name} is not a useCallback`)
   return init.arguments[0]!.getText(app)
+}
+
+function reviewModeExpression(): string {
+  const found: ts.JsxAttribute[] = []
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isJsxAttribute(node) &&
+      node.name.getText(app) === 'mode' &&
+      ts.isJsxAttributes(node.parent) &&
+      (ts.isJsxSelfClosingElement(node.parent.parent) || ts.isJsxOpeningElement(node.parent.parent)) &&
+      node.parent.parent.tagName.getText(app) === 'Review'
+    ) {
+      found.push(node)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(app)
+  if (found.length !== 1) throw new Error(`Expected one Review mode, found ${found.length}`)
+  const init = found[0]!.initializer
+  if (!init || !ts.isJsxExpression(init) || !init.expression) throw new Error('Review mode is not an expression')
+  return init.expression.getText(app)
+}
+
+function summaryHeading(mode: string): string {
+  const sections: ModeRecapSectionView[] = [{ heading: 'Notes', body: 'Synthetic note.' }]
+  const html = renderToStaticMarkup(createElement(ModeRecapView, { mode, sections }))
+  const heading = html.match(/tracking-wide[^>]*>([^<]+)</)
+  if (!heading) throw new Error('summary heading missing')
+  return heading[1]!
 }
 
 function evaluate<T>(expression: string, context: vm.Context): T {
@@ -44,8 +92,17 @@ function deferred<T>() {
 
 const ref = <T>(current: T) => ({ current })
 const lines: TranscriptLine[] = [{ speaker: 'them', text: 'Synthetic closing remark.', t: 1 }]
+const cappedLines: TranscriptLine[] = [{ speaker: 'them', text: 'Synthetic closing remark.', t: 2 }]
+const durableLines: TranscriptLine[] = [
+  { speaker: 'you', text: 'Opening remark stays.', t: 1 },
+  { speaker: 'them', text: 'Synthetic closing remark.', t: 2 }
+]
 
-function host(settings: Record<string, unknown>) {
+function host(
+  settings: Record<string, unknown>,
+  transcript: TranscriptLine[] = lines,
+  durable: TranscriptLine[] = transcript
+) {
   const events: string[] = []
   const save = deferred<string | null>()
   const spans: WriteupSpanPayload[] = []
@@ -58,8 +115,16 @@ function host(settings: Record<string, unknown>) {
   const context = vm.createContext({
     Promise,
     String,
-    pendingRecapRef: ref(true),
-    listen: { listening: false, text: () => 'THEM: Synthetic closing remark.', lines },
+    TITLE_BUDGET: 50,
+    ...meetingSession,
+    meetingSessionRef: ref(meetingSession.meetingSessionNext(meetingSession.IDLE_SESSION, 'stop')), // Stop armed the recap
+    listen: {
+      listening: false,
+      text: () => 'THEM: Synthetic closing remark.',
+      lines: transcript,
+      // Stop saves this durable document. `lines` stays the capped live view.
+      getLines: () => durable
+    },
     meetingStartRef: ref(100),
     liveRecapTargetRef: ref(null),
     writeupSpansRef: ref(writeupSpans),
@@ -78,14 +143,23 @@ function host(settings: Record<string, unknown>) {
     },
     settings,
     mode: 'meeting',
+    meetingRunMode: () => String(settings.meetingMode ?? 'meeting'),
+    coldCallSummarySelected,
+    classifiedLiveMode,
+    reviewModeFor,
+    savedRecapMode,
     isDustReady: () => false,
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     generateColdCallCoaching: vi.fn(),
-    meetingSendAgreed: () => true,
-    requestMeetingSendCard: vi.fn(),
-    recapHeldForConsentRef: ref(false)
+    // The callback closes over this boolean; the harness has to supply it.
+    cloudCoachOn: settings.cloudCoachOn === true
   })
+  context.defaultMeetingTitle = evaluate<(lines: TranscriptLine[], mode: string) => string>(
+    valueSource('defaultMeetingTitle'),
+    context
+  )
+  context.liveTitle = () => context.defaultMeetingTitle(context.listen.lines, context.meetingRunMode())
   const maybeFireRecap = evaluate<() => void>(callbackSource('maybeFireRecap'), context)
   return {
     context,
@@ -122,19 +196,301 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(h.events).toEqual(['clear', 'save:100:1:""'])
   })
 
-  it('saves a cloud recap locally and does not send it until the meeting is agreed', () => {
-    const h = host({ localSummaryReady: false, providerReady: true, localFallbackReady: false })
-    h.context.meetingSendAgreed = () => false
-    h.maybeFireRecap()
-    expect(h.events).toEqual(['save:100:1:""'])
-    expect(h.context.requestMeetingSendCard).toHaveBeenCalledWith('100')
-  })
-
   it('does nothing until the drain has completed', () => {
     const h = host({ localSummaryReady: true })
     h.context.listen.listening = true
     h.maybeFireRecap()
     expect(h.events).toEqual([])
+  })
+
+  it('starts cold-call coaching only for a cold-call meeting, and tags the summary with that meeting mode', () => {
+    const ready = { localSummaryReady: true, providerReady: false }
+    const meeting = host({ ...ready, cloudCoachOn: true, meetingMode: 'meeting' })
+    meeting.maybeFireRecap()
+    expect(meeting.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(meeting.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ mode: 'summary', recapMode: 'meeting' })
+
+    const guessed = host({ ...ready, cloudCoachOn: true, meetingMode: 'cold call' })
+    guessed.maybeFireRecap()
+    expect(guessed.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(guessed.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+
+    const off = host({ ...ready, cloudCoachOn: false, meetingMode: 'cold-call' })
+    off.maybeFireRecap()
+    expect(off.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(off.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+
+    const on = host({ ...ready, cloudCoachOn: true, meetingMode: 'cold-call' })
+    on.maybeFireRecap()
+    expect(on.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    expect(on.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+  })
+
+  it('uses the title mode for a generic meeting and keeps an explicit sales mode', () => {
+    const ready = { localSummaryReady: true, providerReady: false }
+    const said: TranscriptLine[] = [{ speaker: 'them', text: 'Candidate interview', t: 1 }]
+    const generic = host({ ...ready, meetingMode: 'general' }, said)
+    generic.maybeFireRecap()
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'interview' })
+    generic.context.pm = null
+    const interview = evaluate<string>(reviewModeExpression(), generic.context)
+    expect(interview).toBe('interview')
+    expect(summaryHeading(interview)).toBe('Interview summary')
+    generic.context.pm = { mode: 'general' }
+    expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe('general')
+    const sales = host({ ...ready, meetingMode: 'sales' }, said)
+    sales.maybeFireRecap()
+    expect(sales.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'sales' })
+    expect(sales.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    sales.context.pm = null
+    const salesMode = evaluate<string>(reviewModeExpression(), sales.context)
+    expect(salesMode).toBe('sales')
+    expect(summaryHeading(salesMode)).toBe('Sales summary')
+  })
+
+  it('coaches a general meeting whose title is a cold call', () => {
+    const ready = { localSummaryReady: true, providerReady: false, cloudCoachOn: true }
+    const said: TranscriptLine[] = [{ speaker: 'them', text: 'Cold call with Ada', t: 1 }]
+    const generic = host(ready, said)
+    generic.maybeFireRecap()
+    expect(generic.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+    generic.context.pm = null
+    const mode = evaluate<string>(reviewModeExpression(), generic.context)
+    expect(mode).toBe('cold-call')
+    expect(summaryHeading(mode)).toBe('Cold call summary')
+  })
+
+  it('the coaching callback itself never asks the model for another mode, an empty transcript, or a path', () => {
+    const coaching = { run: vi.fn() }
+    const touched: string[] = []
+    const context = vm.createContext({
+      listen: {
+        text: () => {
+          touched.push('text')
+          return 'THEM: Synthetic closing remark.'
+        }
+      },
+      meetingRunMode: () => 'sales',
+      liveTitle: () => '',
+      classifiedLiveMode,
+      coldCallSummarySelected,
+      isDustReady: () => {
+        touched.push('dust')
+        return false
+      },
+      settings: null,
+      coaching,
+      coldCallCoachingAsk: () => {
+        touched.push('prompt')
+        return { mode: 'answer', prompt: 'synthetic' }
+      }
+    })
+    const run = evaluate<() => unknown>(callbackSource('generateColdCallCoaching'), context)
+    expect(run()).toBeUndefined()
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    for (const mode of ['interview', 'cold call', 'C:\\meetings\\cold-call', 'sales/discovery']) {
+      context.meetingRunMode = () => mode
+      expect(run(), mode).toBeUndefined()
+    }
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    context.meetingRunMode = () => 'cold-call'
+    context.listen = { text: () => '  \n  ' }
+    expect(run()).toBeUndefined()
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    context.listen = {
+      text: () => {
+        touched.push('text')
+        return 'THEM: Synthetic closing remark.'
+      }
+    }
+    run()
+    expect(touched).toEqual(['text', 'dust', 'prompt'])
+    expect(coaching.run).toHaveBeenCalledTimes(1)
+  })
+
+  it('coaches from a cold-call title inside the callback and skips the transcript for any other title', () => {
+    const coaching = { run: vi.fn() }
+    const touched: string[] = []
+    const context = vm.createContext({
+      listen: {
+        text: () => {
+          touched.push('text')
+          return 'THEM: Cold call with Ada'
+        }
+      },
+      meetingRunMode: () => 'general',
+      liveTitle: () => 'Candidate interview',
+      classifiedLiveMode,
+      coldCallSummarySelected,
+      isDustReady: () => {
+        touched.push('dust')
+        return false
+      },
+      settings: null,
+      coaching,
+      coldCallCoachingAsk: () => {
+        touched.push('prompt')
+        return { mode: 'answer', prompt: 'synthetic' }
+      }
+    })
+    const run = evaluate<() => unknown>(callbackSource('generateColdCallCoaching'), context)
+    expect(run()).toBeUndefined()
+    expect(coaching.run).not.toHaveBeenCalled()
+    expect(touched).toEqual([])
+
+    context.liveTitle = () => 'Cold call with Ada'
+    run()
+    expect(coaching.run).toHaveBeenCalledTimes(1)
+    expect(touched).toEqual(['text', 'dust', 'prompt'])
+  })
+
+  it('saves the empty recap before a cloud recap when only a provider is ready', () => {
+    const h = host({ localSummaryReady: false, providerReady: true, localFallbackReady: false })
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""', 'recap:recap'])
+    expect(h.spans).toEqual([])
+  })
+
+  it('saves before a local-fallback summary and does not wait for that save', () => {
+    const h = host({ localSummaryReady: false, providerReady: false, localFallbackReady: true })
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""', 'recap:summary'])
+    expect(h.spans).toEqual([])
+  })
+
+  it('a second drain completion does not save or request the recap again', () => {
+    const h = host({ localSummaryReady: true, providerReady: false })
+    h.maybeFireRecap()
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""', 'recap:summary'])
+  })
+
+  it('a recap request that throws still leaves the empty-recap save already issued', () => {
+    const h = host({ localSummaryReady: true, providerReady: false })
+    h.context.ask.run.mockImplementation(() => {
+      throw new Error('recap down')
+    })
+    expect(() => h.maybeFireRecap()).toThrow(/recap down/)
+    expect(h.events).toEqual(['save:100:1:""'])
+    expect(h.context.liveRecapTargetRef.current).toBeNull()
+  })
+
+  it('a save that returns no path does not mark the span or block the recap', async () => {
+    const h = host({ localSummaryReady: true, providerReady: false })
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""', 'recap:summary'])
+    expect(h.context.liveRecapTargetRef.current).toMatchObject({ ownerId: '100', runId: 'run-1', file: null })
+    h.save.resolve(null)
+    await h.save.promise
+    await Promise.resolve()
+    expect(h.spans).toEqual([])
+    expect(h.context.liveRecapTargetRef.current).toMatchObject({ ownerId: '100', runId: 'run-1', file: null })
+  })
+
+  it('a drain cancelled by leaving Review saves once and requests no recap', () => {
+    const h = host({ localSummaryReady: true, providerReady: false })
+    h.context.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 1 }
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""'])
+    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.generateColdCallCoaching).not.toHaveBeenCalled()
+  })
+
+  it('the keyless path still saves once when the drain completion runs twice', () => {
+    const h = host({ localSummaryReady: false, providerReady: false, localFallbackReady: false })
+    h.maybeFireRecap()
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['clear', 'save:100:1:""'])
+    expect(h.context.ask.run).not.toHaveBeenCalled()
+  })
+
+  it('saves the durable document before the recap when it is longer than the capped lines', () => {
+    const h = host({ localSummaryReady: true, providerReady: false }, cappedLines, durableLines)
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:2:""', 'recap:summary'])
+    expect(h.spans).toEqual([])
+  })
+
+  it('the keyless path saves the durable document once and does not request a recap', () => {
+    const h = host(
+      { localSummaryReady: false, providerReady: false, localFallbackReady: false },
+      cappedLines,
+      durableLines
+    )
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['clear', 'save:100:2:""'])
+    expect(h.context.ask.run).not.toHaveBeenCalled()
+  })
+
+  it('a cancelled drain saves the durable document and does not coach or request a recap', () => {
+    const h = host(
+      { localSummaryReady: true, providerReady: false, cloudCoachOn: true, meetingMode: 'cold-call' },
+      cappedLines,
+      durableLines
+    )
+    h.context.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 1 }
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:2:""'])
+    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.generateColdCallCoaching).not.toHaveBeenCalled()
+  })
+
+  it('coaches a cold-call meeting only after the durable save, and skips a spaced label', () => {
+    const ready = { localSummaryReady: true, providerReady: false, cloudCoachOn: true }
+    const on = host({ ...ready, meetingMode: 'cold-call' }, cappedLines, durableLines)
+    on.maybeFireRecap()
+    expect(on.events).toEqual(['save:100:2:""', 'recap:summary'])
+    expect(on.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
+    const spaced = host({ ...ready, meetingMode: 'cold call' }, cappedLines, durableLines)
+    spaced.maybeFireRecap()
+    expect(spaced.events).toEqual(['save:100:2:""', 'recap:summary'])
+    expect(spaced.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(spaced.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+  })
+
+  it('prefers a local summary after the save when a provider is also ready', () => {
+    const h = host({ localSummaryReady: true, providerReady: true })
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:100:1:""', 'recap:summary'])
+  })
+
+  it('saves before a Dust recap and does not override a local summary', () => {
+    const dust = host({ localSummaryReady: false, providerReady: true, localFallbackReady: false })
+    dust.context.isDustReady = () => true
+    dust.maybeFireRecap()
+    expect(dust.events).toEqual(['save:100:1:""', 'recap:recap'])
+    expect(dust.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ providerOverride: 'dust' })
+
+    const local = host({ localSummaryReady: true, providerReady: true })
+    local.context.isDustReady = () => true
+    local.maybeFireRecap()
+    expect(local.events).toEqual(['save:100:1:""', 'recap:summary'])
+    expect(local.context.ask.run.mock.calls[0]?.[0]).not.toHaveProperty('providerOverride')
+  })
+
+  it('an empty transcript saves nothing and requests no recap', () => {
+    const h = host({ localSummaryReady: true, providerReady: false })
+    h.context.listen.text = () => ' \n\t '
+    h.maybeFireRecap()
+    expect(h.events).toEqual([])
+    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.liveRecapTargetRef.current).toBeNull()
+  })
+
+  it('a handed-off drain saves nothing and requests no recap', () => {
+    const h = host({ localSummaryReady: true, providerReady: false })
+    h.context.meetingSessionRef.current = { phase: 'stopping', recap: 'handed-off', epoch: 2 }
+    h.maybeFireRecap()
+    expect(h.events).toEqual([])
+    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.generateColdCallCoaching).not.toHaveBeenCalled()
   })
 })
 

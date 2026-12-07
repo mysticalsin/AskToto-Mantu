@@ -11,12 +11,7 @@
  * kind yet" rather than guessing one. `custom-mcp` and `custom-rest` have no vendor to verify against;
  * their probe targets whatever server the admin points them at.
  */
-import {
-  CONNECTOR_CATALOG_CORE,
-  CONNECTOR_KINDS,
-  type ConnectorCatalogCore,
-  type ConnectorKind
-} from '../../../src/shared/operator-connectors'
+import { CONNECTOR_CATALOG_CORE, CONNECTOR_KINDS, type ConnectorCatalogCore, type ConnectorKind } from '../../../src/shared/operator-connectors'
 
 export type ConnectorFieldType = 'text' | 'password' | 'url'
 
@@ -230,10 +225,7 @@ export function validateTenantValue(oauth: OAuthConfig, value: string): TenantVa
   if (position === 'path') {
     return TENANT_PATH_SHAPE_RE.test(value)
       ? { ok: true }
-      : {
-          ok: false,
-          error: 'must be a tenant id: letters, digits, and hyphens only - no dots, slashes, or percent signs'
-        }
+      : { ok: false, error: 'must be a tenant id: letters, digits, and hyphens only - no dots, slashes, or percent signs' }
   }
   return { ok: true }
 }
@@ -271,19 +263,14 @@ const CUSTOM_HEADER_NAME_FIELD: ConnectorField = {
   key: 'headerName',
   label: 'Custom header name',
   type: 'text',
-  help: 'Leave blank to send the credential in the Authorization header; set a header name to send it as a raw header value instead',
+  help: 'Leave blank to send the credential as Authorization: Bearer; set a header name to send it as a raw header value instead',
   required: false
 }
 
 export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
   hubspot: entry(
     'hubspot',
-    [
-      CREDENTIAL_FIELD('Private app access token', {
-        placeholder: 'pat-na1-...',
-        help: 'Settings > Integrations > Private Apps > your app > Access token'
-      })
-    ],
+    [CREDENTIAL_FIELD('Private app access token', { placeholder: 'pat-na1-...', help: 'Settings > Integrations > Private Apps > your app > Access token' })],
     {
       // Verified at https://developers.hubspot.com/docs/api-reference/account-account-info-v3/guide:
       // GET /account-info/v3/details, bearer auth, 200, response includes portalId. The earlier
@@ -300,18 +287,9 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
   salesforce: entry(
     'salesforce',
     [
-      {
-        key: 'instanceUrl',
-        label: 'My Domain URL',
-        type: 'url',
-        placeholder: 'https://yourorg.my.salesforce.com',
-        help: 'Setup > My Domain. login.salesforce.com/test.salesforce.com are not accepted by this flow.',
-        required: true
-      },
-      { key: 'clientId', label: 'Connected app consumer key', type: 'text', required: true },
-      CREDENTIAL_FIELD('Connected app consumer secret', {
-        help: 'Setup > App Manager > your Connected App > View > Consumer Secret. Vault-encrypted, never stored in plain config.'
-      })
+      { key: 'instanceUrl', label: 'My Domain URL', type: 'url', placeholder: 'https://yourorg.my.salesforce.com', help: 'Setup > My Domain. login.salesforce.com/test.salesforce.com are not accepted by this flow.', required: true },
+      { key: 'clientId', label: "Connected app consumer key", type: 'text', required: true },
+      CREDENTIAL_FIELD('Connected app consumer secret', { help: 'Setup > App Manager > your Connected App > View > Consumer Secret. Vault-encrypted, never stored in plain config.' })
     ],
     {
       // Verified 2026-09-06 (Salesforce Help, "OAuth 2.0 Client Credentials Flow"): POST
@@ -332,14 +310,7 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
   pipedrive: entry(
     'pipedrive',
     [
-      {
-        key: 'companyDomain',
-        label: 'Company domain',
-        type: 'text',
-        placeholder: 'yourcompany',
-        help: 'The yourcompany in yourcompany.pipedrive.com',
-        required: true
-      },
+      { key: 'companyDomain', label: 'Company domain', type: 'text', placeholder: 'yourcompany', help: 'The yourcompany in yourcompany.pipedrive.com', required: true },
       CREDENTIAL_FIELD('API token', { help: 'Settings > Personal preferences > API' })
     ],
     {
@@ -402,24 +373,10 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
   dynamics365: entry(
     'dynamics365',
     [
-      {
-        key: 'tenantId',
-        label: 'Microsoft Entra tenant id',
-        type: 'text',
-        placeholder: '11111111-1111-1111-1111-111111111111',
-        required: true
-      },
-      {
-        key: 'instanceUrl',
-        label: 'Organization URL',
-        type: 'url',
-        placeholder: 'https://yourorg.crm.dynamics.com',
-        required: true
-      },
+      { key: 'tenantId', label: 'Microsoft Entra tenant id', type: 'text', placeholder: '11111111-1111-1111-1111-111111111111', required: true },
+      { key: 'instanceUrl', label: 'Organization URL', type: 'url', placeholder: 'https://yourorg.crm.dynamics.com', required: true },
       { key: 'clientId', label: 'Azure AD app client id', type: 'text', required: true },
-      CREDENTIAL_FIELD('Client secret', {
-        help: 'Azure AD app registration > Certificates & secrets. Vault-encrypted, never stored in plain config.'
-      })
+      CREDENTIAL_FIELD('Client secret', { help: 'Azure AD app registration > Certificates & secrets. Vault-encrypted, never stored in plain config.' })
     ],
     {
       // Verified 2026-09-06 at learn.microsoft.com/entra/identity-platform/v2-oauth2-client-creds-grant-flow:
@@ -448,42 +405,17 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
       }
     }
   ),
-  close: entry('close', [CREDENTIAL_FIELD('API key', { help: 'Settings > Developer > API Keys' })], {
-    probe: {
-      kind: 'rest',
-      method: 'GET',
-      url: 'https://api.close.com/api/v1/me/',
-      basicAuth: { username: '{credential}', password: '' },
-      expectedStatus: 200,
-      summary: { path: 'email', template: 'Reached Close as {value}' }
-    }
-  }),
-  odoo: entry(
-    'odoo',
-    [
-      {
-        key: 'baseUrl',
-        label: 'Server URL',
-        type: 'url',
-        placeholder: 'https://mycompany.odoo.com',
-        required: true
-      },
-      { key: 'db', label: 'Database', type: 'text', required: true },
-      { key: 'login', label: 'Login', type: 'text', required: true },
-      CREDENTIAL_FIELD('Password', {
-        help: 'Sent only in the JSON-RPC authenticate body, never in a header or the summary.'
-      })
-    ],
+  close: entry(
+    'close',
+    [CREDENTIAL_FIELD('API key', { help: 'Settings > Developer > API Keys' })],
     {
-      // JSON-RPC POST {baseUrl}/web/session/authenticate. probe.ts owns the body and the uid check:
-      // a 2xx without result.uid is a failure, and a missing URL, database, login, or password never
-      // leaves this Worker.
       probe: {
         kind: 'rest',
-        method: 'POST',
-        url: '{baseUrl}/web/session/authenticate',
+        method: 'GET',
+        url: 'https://api.close.com/api/v1/me/',
+        basicAuth: { username: '{credential}', password: '' },
         expectedStatus: 200,
-        summary: { path: 'result.uid', template: 'Reached Odoo as uid {value}' }
+        summary: { path: 'email', template: 'Reached Close as {value}' }
       }
     }
   ),
@@ -505,14 +437,7 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
     'jira',
     [
       { key: 'email', label: 'Account email', type: 'text', required: true },
-      {
-        key: 'subdomain',
-        label: 'Site',
-        type: 'text',
-        placeholder: 'yourcompany',
-        help: 'The yourcompany in yourcompany.atlassian.net',
-        required: true
-      },
+      { key: 'subdomain', label: 'Site', type: 'text', placeholder: 'yourcompany', help: 'The yourcompany in yourcompany.atlassian.net', required: true },
       CREDENTIAL_FIELD('API token', { help: 'id.atlassian.com/manage-profile/security/api-tokens' })
     ],
     {
@@ -526,17 +451,21 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
       }
     }
   ),
-  linear: entry('linear', [CREDENTIAL_FIELD('Personal API key', { help: 'Settings > API > Personal API keys' })], {
-    headerName: 'Authorization',
-    probe: {
-      kind: 'rest',
-      method: 'POST',
-      url: 'https://api.linear.app/graphql',
-      body: { query: 'query Me { viewer { id name } }' },
-      expectedStatus: 200,
-      summary: { path: 'data.viewer.name', template: 'Reached Linear as {value}' }
+  linear: entry(
+    'linear',
+    [CREDENTIAL_FIELD('Personal API key', { help: 'Settings > API > Personal API keys' })],
+    {
+      headerName: 'Authorization',
+      probe: {
+        kind: 'rest',
+        method: 'POST',
+        url: 'https://api.linear.app/graphql',
+        body: { query: 'query Me { viewer { id name } }' },
+        expectedStatus: 200,
+        summary: { path: 'data.viewer.name', template: 'Reached Linear as {value}' }
+      }
     }
-  }),
+  ),
   asana: entry(
     'asana',
     [CREDENTIAL_FIELD('Personal access token', { help: 'Settings > Apps > Manage Developer Apps > Create new token' })],
@@ -550,24 +479,26 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
       }
     }
   ),
-  monday: entry('monday', [CREDENTIAL_FIELD('API token', { help: 'Avatar > Developers > My Access Tokens' })], {
-    headerName: 'Authorization',
-    probe: {
-      kind: 'rest',
-      method: 'POST',
-      url: 'https://api.monday.com/v2',
-      body: { query: 'query { me { id name } }' },
-      expectedStatus: 200,
-      summary: { path: 'data.me.name', template: 'Reached monday.com as {value}' }
+  monday: entry(
+    'monday',
+    [CREDENTIAL_FIELD('API token', { help: 'Avatar > Developers > My Access Tokens' })],
+    {
+      headerName: 'Authorization',
+      probe: {
+        kind: 'rest',
+        method: 'POST',
+        url: 'https://api.monday.com/v2',
+        body: { query: 'query { me { id name } }' },
+        expectedStatus: 200,
+        summary: { path: 'data.me.name', template: 'Reached monday.com as {value}' }
+      }
     }
-  }),
+  ),
   trello: entry(
     'trello',
     [
       { key: 'key', label: 'API key', type: 'text', help: 'trello.com/app-key', required: true },
-      CREDENTIAL_FIELD('Token', {
-        help: "Trello's API requires the token in the request URL's query string, by vendor design; there is no header-based alternative."
-      })
+      CREDENTIAL_FIELD('Token', { help: "Trello's API requires the token in the request URL's query string, by vendor design; there is no header-based alternative." })
     ],
     {
       probe: {
@@ -617,15 +548,19 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
       }
     }
   ),
-  airtable: entry('airtable', [CREDENTIAL_FIELD('Personal access token', { help: 'airtable.com/create/tokens' })], {
-    probe: {
-      kind: 'rest',
-      method: 'GET',
-      url: 'https://api.airtable.com/v0/meta/whoami',
-      expectedStatus: 200,
-      summary: { path: 'id', template: 'Reached Airtable, token owner {value}' }
+  airtable: entry(
+    'airtable',
+    [CREDENTIAL_FIELD('Personal access token', { help: 'airtable.com/create/tokens' })],
+    {
+      probe: {
+        kind: 'rest',
+        method: 'GET',
+        url: 'https://api.airtable.com/v0/meta/whoami',
+        expectedStatus: 200,
+        summary: { path: 'id', template: 'Reached Airtable, token owner {value}' }
+      }
     }
-  }),
+  ),
   zendesk: entry(
     'zendesk',
     [
@@ -695,17 +630,9 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
   sharepoint: entry(
     'sharepoint',
     [
-      {
-        key: 'tenantId',
-        label: 'Microsoft Entra tenant id',
-        type: 'text',
-        placeholder: '11111111-1111-1111-1111-111111111111',
-        required: true
-      },
+      { key: 'tenantId', label: 'Microsoft Entra tenant id', type: 'text', placeholder: '11111111-1111-1111-1111-111111111111', required: true },
       { key: 'clientId', label: 'Azure AD app client id', type: 'text', required: true },
-      CREDENTIAL_FIELD('Client secret', {
-        help: 'Azure AD app registration > Certificates & secrets. Vault-encrypted, never stored in plain config.'
-      })
+      CREDENTIAL_FIELD('Client secret', { help: 'Azure AD app registration > Certificates & secrets. Vault-encrypted, never stored in plain config.' })
     ],
     {
       // Verified 2026-09-06 (same Microsoft identity platform client-credentials flow as Dynamics 365
@@ -723,31 +650,31 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
       }
     }
   ),
-  googledrive: entry('googledrive', [], {
-    // Verified 2026-09-06 at developers.google.com/identity/protocols/oauth2/web-server: authorize
-    // https://accounts.google.com/o/oauth2/v2/auth, token https://oauth2.googleapis.com/token. PKCE is
-    // supported broadly across Google's OAuth endpoints (RFC 7636 is additive - an authorization server
-    // that does not require it simply ignores the parameter) though not called out specifically on this
-    // page for a confidential server-side client; sent as defence in depth. drive.file scopes only the
-    // files Métis itself creates/opens, matching least-privilege - broaden to drive.readonly or drive
-    // only if the owner needs the fleet to read files it did not create.
-    oauth: {
-      flow: 'auth-code',
-      authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-      tokenUrl: 'https://oauth2.googleapis.com/token',
-      scopes: ['https://www.googleapis.com/auth/drive.file'],
-      pkce: true,
-      clientIdEnv: 'OAUTH_GOOGLEDRIVE_CLIENT_ID',
-      clientSecretEnv: 'OAUTH_GOOGLEDRIVE_CLIENT_SECRET'
+  googledrive: entry(
+    'googledrive',
+    [],
+    {
+      // Verified 2026-09-06 at developers.google.com/identity/protocols/oauth2/web-server: authorize
+      // https://accounts.google.com/o/oauth2/v2/auth, token https://oauth2.googleapis.com/token. PKCE is
+      // supported broadly across Google's OAuth endpoints (RFC 7636 is additive - an authorization server
+      // that does not require it simply ignores the parameter) though not called out specifically on this
+      // page for a confidential server-side client; sent as defence in depth. drive.file scopes only the
+      // files Métis itself creates/opens, matching least-privilege - broaden to drive.readonly or drive
+      // only if the owner needs the fleet to read files it did not create.
+      oauth: {
+        flow: 'auth-code',
+        authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+        tokenUrl: 'https://oauth2.googleapis.com/token',
+        scopes: ['https://www.googleapis.com/auth/drive.file'],
+        pkce: true,
+        clientIdEnv: 'OAUTH_GOOGLEDRIVE_CLIENT_ID',
+        clientSecretEnv: 'OAUTH_GOOGLEDRIVE_CLIENT_SECRET'
+      }
     }
-  }),
+  ),
   github: entry(
     'github',
-    [
-      CREDENTIAL_FIELD('Personal access token', {
-        help: 'A fine-grained PAT with the scopes the tools you need require'
-      })
-    ],
+    [CREDENTIAL_FIELD('Personal access token', { help: 'A fine-grained PAT with the scopes the tools you need require' })],
     {
       // Verified: github.com/github/github-mcp-server documents the hosted remote server at this URL,
       // Streamable HTTP, PAT as a Bearer token.
@@ -797,17 +724,9 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
   microsoftteams: entry(
     'microsoftteams',
     [
-      {
-        key: 'tenantId',
-        label: 'Microsoft Entra tenant id',
-        type: 'text',
-        placeholder: '11111111-1111-1111-1111-111111111111',
-        required: true
-      },
+      { key: 'tenantId', label: 'Microsoft Entra tenant id', type: 'text', placeholder: '11111111-1111-1111-1111-111111111111', required: true },
       { key: 'clientId', label: 'Azure AD app client id', type: 'text', required: true },
-      CREDENTIAL_FIELD('Client secret', {
-        help: 'Azure AD app registration > Certificates & secrets. Vault-encrypted, never stored in plain config.'
-      })
+      CREDENTIAL_FIELD('Client secret', { help: 'Azure AD app registration > Certificates & secrets. Vault-encrypted, never stored in plain config.' })
     ],
     {
       // Verified 2026-09-06 (same Microsoft identity platform client-credentials flow as Dynamics 365 and
@@ -827,7 +746,7 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
     'custom-mcp',
     [
       { key: 'baseUrl', label: 'Server URL', type: 'url', required: true },
-      CREDENTIAL_FIELD('Access token', { required: false, help: 'Leave blank if the server needs no authentication' }),
+      CREDENTIAL_FIELD('Bearer token', { required: false, help: 'Leave blank if the server needs no authentication' }),
       CUSTOM_HEADER_NAME_FIELD
     ],
     { probe: { kind: 'mcp' } }
@@ -836,7 +755,7 @@ export const CONNECTOR_CATALOG: Record<ConnectorKind, ConnectorCatalogEntry> = {
     'custom-rest',
     [
       { key: 'baseUrl', label: 'Server URL', type: 'url', required: true },
-      CREDENTIAL_FIELD('Access token', { required: false }),
+      CREDENTIAL_FIELD('Bearer token', { required: false }),
       CUSTOM_HEADER_NAME_FIELD
     ],
     {

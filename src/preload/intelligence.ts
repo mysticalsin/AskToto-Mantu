@@ -1,7 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BrainRead, BrainStatus, EntityKind } from '@shared/brain'
 import type { CallTypeListResult, SetCallTypeResult } from '@shared/call-type-ipc'
-import type { RecruitingModel } from '@shared/recruiting-model'
 import type { GovernanceStatusView, SecondPassStartView, SecondPassStatusView } from '@shared/brain-governance-ipc'
 
 /**
@@ -35,10 +34,45 @@ const api = {
     error?: string
     upToDate?: boolean
   }> => ipcRenderer.invoke('brain:intelligencePass'),
+  forceOrganize: (): Promise<{
+    ok: boolean
+    ran: boolean
+    skipped?: string
+    receipt: {
+      ok: boolean
+      engine: 'rust-okf-organizer' | 'js-fallback'
+      date: string
+      forced: boolean
+      filesWritten: number
+      filesPruned: number
+      people: number
+      organizations: number
+      projects: number
+      decisions: number
+      meetings: number
+      topics: number
+      connections: number
+      durationMs: number
+      error?: string
+    } | null
+    error?: string
+  }> => ipcRenderer.invoke('brain:okfForceOrganize'),
+  getOkfStatus: (): Promise<{
+    lastRunDate: string | null
+    lastRunAt: number | null
+    lastSummary: {
+      engine: 'rust-okf-organizer' | 'js-fallback'
+      date: string
+      filesWritten: number
+      filesPruned: number
+      meetings: number
+      connections: number
+      durationMs: number
+    } | null
+  } | null> => ipcRenderer.invoke('brain:okfStatus'),
   getCallTypes: (): Promise<CallTypeListResult> => ipcRenderer.invoke('brain:callTypes'),
   setCallType: (file: string, callType: string): Promise<SetCallTypeResult> =>
     ipcRenderer.invoke('brain:setCallType', { file, callType }),
-  getRecruiting: (): Promise<RecruitingModel> => ipcRenderer.invoke('brain:recruiting'),
   getGovernance: (): Promise<GovernanceStatusView> => ipcRenderer.invoke('brain:governanceStatus'),
   getSecondPassStatus: (): Promise<SecondPassStatusView | null> => ipcRenderer.invoke('brain:secondPassStatus'),
   startSecondPass: (): Promise<SecondPassStartView> => ipcRenderer.invoke('brain:secondPassStart'),
@@ -47,6 +81,7 @@ const api = {
     entityId: string
     field: string
     decision: 'accept' | 'dismiss'
+    expectedValue?: unknown
   }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('brain:field-decision', payload)
 }
 

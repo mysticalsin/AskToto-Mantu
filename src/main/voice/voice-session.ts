@@ -52,7 +52,7 @@ export interface VoiceSessionDeps {
     meetingReserved(): boolean
     onboardingActive(): boolean
     windowVisible(): boolean
-    /** An explicit lease that is not a voice turn (the Cmd+Shift+M panel) holds the microphone. */
+    /** An explicit lease that is not a voice turn holds the microphone. */
     explicitLeaseActive(): boolean
     availability(): VoiceAvailability
   }
@@ -73,6 +73,12 @@ export interface VoiceSessionDeps {
   }
   newTurnId(): string
   audit?(phase: VoiceAuditPhase, detail?: { reason?: string }): void
+  /**
+   * The turn listens in the standalone capture host (its own window), not in the Métis window's renderer. A hidden
+   * Métis window is then no reason to refuse, and the audit says which path the turn took. Everything else about the
+   * turn (who may start it, one claim per turn, every revocation) is the same on both paths.
+   */
+  standalone?: boolean
 }
 
 type Phase = 'listening' | 'thinking'
@@ -264,8 +270,11 @@ export class VoiceSession {
     const turn = this.#turn
     if (!turn || turn.id !== report.turnId) return
     if (report.phase === 'capturing') {
+      const first = !turn.capturing
       turn.capturing = true
       this.#clearWatchdog()
+      // The pill and its sound were waiting for this: the microphone is live.
+      if (first && this.#state === 'listening') this.#publish()
       return
     }
     if (report.phase === 'device_changed') {
@@ -348,8 +357,26 @@ export class VoiceSession {
           ? 'signed_out'
           : 'speech_unavailable'
     if (gate.explicitLeaseActive()) return 'panel_active'
-    if (!gate.windowVisible()) return 'window_hidden'
+    if (!this.deps.standalone && !gate.windowVisible()) return 'window_hidden'
     return null
+  }
+
+  /**
+   * Whether a hold that began now would be accepted. Read at key-down, before the hold is confirmed, to decide whether
+   * the microphone may be opened early: it must never open for a turn that would be refused.
+   */
+  canStart(): boolean {
+    return this.#enabled && !this.#disposed && this.#turn === null && this.#refusal() === null
+  }
+
+  /** The turn id belongs to the live turn. */
+  ownsTurn(turnId: string): boolean {
+    return this.#turn?.id === turnId
+  }
+
+  /** The person (Escape) abandoned the live turn: nothing is recognized or acted on, and no sentence is shown. */
+  abandon(): void {
+    if (this.#turn) this.#cancelTurn(null, 'abandoned')
   }
 
   #begin(): void {
@@ -372,7 +399,7 @@ export class VoiceSession {
     }
     const turn: Turn = { id: this.deps.newTurnId(), phase: 'listening', capturing: false, claimed: false }
     this.#turn = turn
-    this.#audit('started')
+    this.#audit('started', this.deps.standalone ? { reason: 'standalone' } : undefined)
     this.#set('listening', null)
     this.deps.push.begin({ turnId: turn.id, maxMs: VOICE_TURN_MAX_MS })
     this.#capTimer = setTimeout(() => this.#release(), VOICE_TURN_MAX_MS)
@@ -484,9 +511,10 @@ export class VoiceSession {
     if (!this.#enabled) return 'stopped'
     switch (this.deps.chord.status()) {
       case 'running':
-      case 'paused':
       case 'restarting':
         return 'running'
+      case 'paused':
+        return 'paused'
       case 'inert':
         return 'unavailable'
       default:
@@ -502,7 +530,8 @@ export class VoiceSession {
       reason: this.#reason,
       message: this.#reason ? voiceReasonCopy(this.#reason) : null,
       enabled: this.#enabled,
-      shortcut: this.#shortcut()
+      shortcut: this.#shortcut(),
+      ...(this.#state === 'listening' && this.#turn ? { capturing: this.#turn.capturing } : {})
     }
   }
 
@@ -514,7 +543,8 @@ export class VoiceSession {
       prev.turnId === next.turnId &&
       prev.reason === next.reason &&
       prev.enabled === next.enabled &&
-      prev.shortcut === next.shortcut
+      prev.shortcut === next.shortcut &&
+      prev.capturing === next.capturing
     if (same && this.#revision > 0) return
     this.#revision = next.revision
     this.#snapshot = next

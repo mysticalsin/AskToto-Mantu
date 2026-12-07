@@ -16,8 +16,16 @@ export const ANSWER_FIRST_RAIL = `
 ANSWER FIRST:
 - The first sentence is the answer. A number, a name, a yes or no, the next line to say.
 - Never open with Sure, Of course, Certainly, Absolutely, Great question, Happy to, Let me, or Let's.
-- Never restate the question. Do not write "you asked" or "regarding your question".
-- No greeting and no sign-off. Stop when the question is answered.`
+- Never restate the question ("you asked").
+- No greeting or sign-off. Stop once answered.
+
+FORMAT:
+- Write the format the user asks for, even in a terse register. A table is a real markdown table: a header row, then a |---|---| separator row, then one row per line. "2x3" means 2 rows by 3 columns, header row included. Lists use - or 1. Math is plain text (x²), never LaTeX.
+- Obey an explicit length or shape ("in 2 sentences", "3 bullets") exactly.
+- Code always goes in a fenced block with a language tag, and only the code goes inside it. Any explanation goes after the fence, outside it.
+- Code is complete and runnable, with no "..." elisions unless asked. One line names any import or version it needs.
+- Earlier turns of this chat may appear above the question as User: and Assistant: lines. A follow-up such as "shorter", "again" or "in French" applies to the last Assistant answer: redo that answer, never ask what to change.
+- Reply in the language the user writes in.`
 
 /**
  * Leading filler the post-filter strips. Each alternative is a complete opener, not a word that
@@ -63,11 +71,17 @@ export function stripLeadingFiller(text: string, question?: string): string {
 export function stripRestatedQuestion(text: string, question: string): string {
   const q = normalizeForEcho(question)
   if (q.length < 8) return text
+  // Code, a table or a list is never a restated question, whatever words it shares with it: the fence
+  // "```python" normalizes to "python", a substring of "Show a Python function...", and dropping it
+  // turned the code into prose and the prose after the closing fence into a code block.
+  if (/^\s*(?:`|~~~|\||[-*+]\s|\d+[.)]\s|#)/.test(text)) return text
   const match = text.match(/^([^.!?\n]+)[.!?]?\s*/)
   if (!match) return text
   const first = normalizeForEcho(match[1])
   if (!first) return text
-  if (first === q || q.includes(first) || first.includes(q)) {
+  // An echo is the whole question (or most of it), not any fragment of it.
+  const echoes = first === q || first.includes(q) || (q.includes(first) && first.length >= q.length * 0.7)
+  if (echoes) {
     return text.slice(match[0].length)
   }
   return text
@@ -117,4 +131,49 @@ export class AnswerFirstFilter {
     if (FILLER_LINE.test(cleaned.trim())) return ''
     return cleaned
   }
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  twelve: 12,
+  fifteen: 15,
+  twenty: 20
+}
+const MAX_LENGTH_COUNT = 50
+const LENGTH_COUNTS = `\\d{1,5}|${Object.keys(NUMBER_WORDS).join('|')}`
+const LENGTH_CEILINGS = 'no more than|at most|up to|max(?:imum)?(?: of)?|under|within|fewer than|less than'
+// "in 2 sentences", "a 2-sentence summary", "3 bullets", "under 25 words", "no more than 5 sentences".
+const LENGTH_ASK = new RegExp(
+  `\\b(?:(${LENGTH_CEILINGS}) +)?(${LENGTH_COUNTS})[ -](sentences?|words?|bullets?(?:[ -]points?)?)\\b`,
+  'i'
+)
+
+/**
+ * The explicit length the person asked for ("in 2 sentences", "3 bullets", "under 25 words"), as one instruction line
+ * for the system prompt, or '' when the question names none. The generic rail line alone was ignored by models; a
+ * concrete count placed last is not. Only sentence, word and bullet units count, so "2 databases" never matches, and an
+ * absurd count is not instructed. Never echoes the question.
+ */
+export function answerLengthInstruction(question: string): string {
+  const match = question ? LENGTH_ASK.exec(question) : null
+  if (!match) return ''
+  const [, ceiling, rawCount, rawUnit] = match
+  const n = /^\d+$/.test(rawCount!) ? Number(rawCount) : NUMBER_WORDS[rawCount!.toLowerCase()]
+  if (!n || n > MAX_LENGTH_COUNT) return ''
+  const head = rawUnit!.toLowerCase()
+  const unit = head.startsWith('sentence') ? 'sentence' : head.startsWith('word') ? 'word' : 'bullet'
+  const counted = `${n} ${n === 1 ? unit : `${unit}s`}`
+  const bound = ceiling ? 'at most' : 'exactly'
+  const shape = unit === 'bullet' ? ' Each bullet is one line starting with "- ", with no text before or after.' : ''
+  const ask = `The user asked for ${bound} ${counted}. Reply with ${bound} ${counted}.`
+  return `LENGTH: ${ask}${shape} No preamble, no closing line.`
 }

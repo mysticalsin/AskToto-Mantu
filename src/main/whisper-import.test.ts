@@ -40,6 +40,17 @@ vi.mock('./asr-model-download', () => ({
   asrModelRoot: () => '/tmp/metis-test-fetched-models',
   isHighTierAsrModelReady: highTierFiles.ready
 }))
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames()
+}))
 vi.mock('./asr-bundled-ensure', () => ({
   ensureWhisperFloorAssets: vi.fn(async () => undefined),
   resolveWhisperModelsRoot: modelsPath.resolve
@@ -57,6 +68,11 @@ import {
   stopWhisperHost,
   whisperImportTranscribe
 } from './whisper-import'
+
+/** A chunk with speech-level energy: an all-zero one is skipped before it reaches the child. */
+function speechChunk(): Float32Array {
+  return new Float32Array(16).fill(0.1)
+}
 
 /** Waits for the fake child's postMessage spy to have recorded a request of the given type, and returns
  *  it — transcribeRemote() posts synchronously once whisperImportTranscribe's two no-op probe awaits
@@ -372,12 +388,12 @@ describe('whisper-import runaway-decode-loop guard (finalizeDecodedText)', () =>
 
   it('collapses a pathological intra-window repeat before it can reach the saved transcript', () => {
     const looped = Array(111).fill('the area of').join(' ')
-    expect(finalizeDecodedText(looped)).toBe('The area of the area of.')
+    expect(finalizeDecodedText(looped)).toBe('the area of the area of')
   })
 
-  it('does not collapse normal prose, and closes the sentence', () => {
+  it('leaves normal prose completely untouched', () => {
     const prose = 'we should close the budget review by Friday and confirm the rollout plan'
-    expect(finalizeDecodedText(prose)).toBe('We should close the budget review by Friday and confirm the rollout plan.')
+    expect(finalizeDecodedText(prose)).toBe(prose)
   })
 
   it('still advances the language follow machine on the (collapsed) text', () => {
@@ -417,7 +433,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it("rejects with the child's reported message when it answers a transcribe request with an error", async () => {
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const req = await waitForRequest(child, 'transcribe')
 
     child.emit('message', {
@@ -429,8 +445,29 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     await expect(pending).rejects.toThrow(/Check your connection/)
   })
 
+  it('resolves an all-silent chunk with empty text and never sends it to the child', async () => {
+    const outcome = whisperImportTranscribe(new Float32Array(16_000), 'auto')
+    outcome.catch(() => undefined) // a pending request is rejected by the afterEach host stop
+    const settled = await Promise.race([
+      outcome,
+      new Promise<string>((resolve) => setTimeout(() => resolve('pending'), 50))
+    ])
+
+    expect(settled).toBe('')
+    expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(false)
+  })
+
+  it('still sends a chunk with speech-level energy to the child', async () => {
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
+    const req = await waitForRequest(child, 'transcribe')
+
+    child.emit('message', { type: 'result', id: req.id, text: 'spoken' })
+
+    await expect(pending).resolves.toBe('spoken')
+  })
+
   it('resolves with the transcribed text on a matching result message', async () => {
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const req = await waitForRequest(child, 'transcribe')
 
     child.emit('message', { type: 'result', id: req.id, text: 'hello there' })
@@ -439,7 +476,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('rejects every in-flight call when the child exits mid-request', async () => {
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     await waitForRequest(child, 'transcribe')
 
     child.emit('exit', 137) // OOM/native-fault style abrupt exit — not a graceful shutdown
@@ -448,7 +485,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('stopWhisperHost() kills the live child, and the next transcribe call forks a fresh one', async () => {
-    const first = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
     const firstReq = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'result', id: firstReq.id, text: 'first' })
     await expect(first).resolves.toBe('first')
@@ -460,7 +497,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     const second = new FakeChild()
     electron.utilityProcess.fork.mockReturnValue(second)
     await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3, true)
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const secondReq = await waitForRequest(second, 'transcribe')
 
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
@@ -481,7 +518,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     highTierFiles.ready.mockResolvedValue(filesReady)
     await setWhisperImportTierAdmission(totalMemoryBytes, freeMemoryBytes, filesReady)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const init = await waitForInit(child)
     expect(init.allowHighMemoryTier).toBe(expected)
     expect('fetchedModelsPath' in init).toBe(expected)
@@ -492,7 +529,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('restarts a previously admitted high-memory host before a new low-memory import can use it', async () => {
-    const first = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
     const firstInit = await waitForInit(child)
     expect(firstInit.allowHighMemoryTier).toBe(true)
     const firstReq = await waitForRequest(child, 'transcribe')
@@ -505,7 +542,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)
     expect(child.kill).toHaveBeenCalledTimes(1)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const secondInit = await waitForInit(second)
     expect(secondInit.allowHighMemoryTier).toBe(false)
     const secondReq = await waitForRequest(second, 'transcribe')
@@ -514,7 +551,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   })
 
   it('waits for a stopped helper to exit before a compact replacement forks', async () => {
-    const first = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
     const firstReq = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'result', id: firstReq.id, text: 'first' })
     await expect(first).resolves.toBe('first')
@@ -525,7 +562,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     electron.utilityProcess.fork.mockReturnValue(replacement)
     hardware.freemem.mockReturnValue(5 * 1024 ** 3 - 1)
     const lowAdmission = setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)
-    const second = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const second = whisperImportTranscribe(speechChunk(), 'auto')
 
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
@@ -552,7 +589,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
       return pathPending
     })
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     await pathStarted
     await stopWhisperHost()
     releasePath('/tmp/obsolete-lean-pack')
@@ -566,7 +603,7 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     hardware.totalmem.mockReturnValue(16 * 1024 ** 3)
     hardware.freemem.mockReturnValue(5 * 1024 ** 3)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const init = await waitForInit(child)
     expect(init.allowHighMemoryTier).toBe(false)
 
@@ -578,12 +615,98 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
   it('rechecks integrity at host start after a granted decoder admission', async () => {
     highTierFiles.ready.mockResolvedValue(false)
 
-    const pending = whisperImportTranscribe(new Float32Array(16), 'auto')
+    const pending = whisperImportTranscribe(speechChunk(), 'auto')
     const init = await waitForInit(child)
     expect(init.allowHighMemoryTier).toBe(false)
 
     const req = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'result', id: req.id, text: 'compact' })
     await expect(pending).resolves.toBe('compact')
+  })
+})
+
+// An un-pinned Whisper decode is English by construction. While the opening probe has not pinned a
+// language, the window must be answered from the language-agnostic probe text, never decoded as English.
+describe('whisper-import holds an un-pinned window on the probe instead of decoding English', () => {
+  let child: FakeChild
+
+  beforeEach(async () => {
+    child = new FakeChild()
+    electron.utilityProcess.fork.mockReset().mockReturnValue(child)
+    hardware.totalmem.mockReset().mockReturnValue(16 * 1024 ** 3)
+    hardware.freemem.mockReset().mockReturnValue(5 * 1024 ** 3)
+    highTierFiles.ready.mockReset().mockResolvedValue(true)
+    modelsPath.resolve.mockReset().mockResolvedValue('/tmp/metis-test-models')
+    resetLanguageFollow('auto')
+    await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3, true)
+  })
+
+  afterEach(async () => {
+    await stopWhisperHost()
+  })
+
+  it('probeLanguage hands back the probe text it read, undefined when it did not run', async () => {
+    const probe = vi.fn().mockResolvedValue('Oi')
+    await expect(probeLanguage(new Float32Array(16), probe)).resolves.toBe('Oi')
+    await expect(probeLanguage(new Float32Array(16))).resolves.toBeUndefined()
+  })
+
+  it('returns the probe text and never asks Whisper to decode while no language is pinned', async () => {
+    const probe = vi.fn().mockResolvedValue('Oi tudo bem')
+    const out = await whisperImportTranscribe(speechChunk(), 'auto', probe)
+    expect(out).toBe('Oi tudo bem')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(false)
+  })
+
+  it('decodes with Whisper in the pinned language once the probe has pinned one', async () => {
+    const pt = 'a gente vai ver isso com você, não é, para o contrato agora'
+    const probe = vi.fn().mockResolvedValue(pt)
+    const pending = whisperImportTranscribe(speechChunk(), 'auto', probe)
+    const req = await waitForRequest(child, 'transcribe')
+    expect(req.language).toBe('portuguese')
+    child.emit('message', { type: 'result', id: req.id, text: 'decoded' })
+    await expect(pending).resolves.toBe('decoded')
+  })
+
+  it('falls back to the old path only when the probe itself is unavailable', async () => {
+    const probe = vi.fn().mockRejectedValue(new Error('Bundled Parakeet model assets are missing.'))
+    const pending = whisperImportTranscribe(speechChunk(), 'auto', probe)
+    const req = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req.id, text: 'decoded' })
+    await expect(pending).resolves.toBe('decoded')
+  })
+
+  it('forwards vocabulary from registered read-only providers to the whisper host', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('test-dict', { getTerms: () => ['Métis', 'Contoso'] })
+    try {
+      const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
+      const req = await waitForRequest(child, 'transcribe')
+      expect(req.vocabulary).toEqual(['Métis', 'Contoso'])
+      child.emit('message', { type: 'result', id: req.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('terminates a hung whisper-asr-host child when transcription times out', async () => {
+    vi.useFakeTimers()
+    try {
+      const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
+      const assertion = expect(pending).rejects.toThrow(/timed out/i)
+      for (let i = 0; i < 30; i += 1) {
+        if (child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')) break
+        await Promise.resolve()
+      }
+      expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(true)
+      await vi.advanceTimersByTimeAsync(180_001)
+      await assertion
+      expect(child.kill).toHaveBeenCalledTimes(1)
+      child.emit('exit', 0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

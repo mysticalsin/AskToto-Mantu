@@ -55,6 +55,9 @@ const RBAC_MATRIX: Row[] = [
   { method: 'GET', path: '/v1/admin/licenses', role: 'admin' },
   { method: 'POST', path: '/v1/admin/licenses', role: 'admin', body: {} },
   { method: 'POST', path: '/v1/admin/licenses/l1/approve', role: 'admin', body: {} },
+  { method: 'DELETE', path: '/v1/admin/licenses/issued/j1', role: 'admin' },
+  { method: 'POST', path: '/v1/admin/seats/rescan', role: 'admin', body: { mode: 'rescan' } },
+  { method: 'DELETE', path: '/v1/admin/seats/s1', role: 'admin' },
   // events, live, sessions, export
   { method: 'GET', path: '/v1/admin/events.json', role: 'admin' },
   { method: 'GET', path: '/v1/admin/live.json', role: 'admin' },
@@ -68,6 +71,7 @@ const RBAC_MATRIX: Row[] = [
   { method: 'GET', path: '/v1/admin/export.xlsx', role: 'admin' },
   // groups and tiers
   { method: 'GET', path: '/v1/admin/groups', role: 'admin' },
+  { method: 'POST', path: '/v1/admin/groups/seed-governance', role: 'admin', body: {} },
   { method: 'POST', path: '/v1/admin/groups', role: 'admin', body: {} },
   { method: 'GET', path: '/v1/admin/groups/g1', role: 'admin' },
   { method: 'PATCH', path: '/v1/admin/groups/g1', role: 'admin', body: {} },
@@ -101,12 +105,6 @@ const RBAC_MATRIX: Row[] = [
   { method: 'GET', path: '/v1/admin/brain-policy.json', role: 'admin' },
   { method: 'PUT', path: '/v1/admin/brain-policy.json', role: 'owner', body: {} },
   { method: 'GET', path: '/v1/admin/brain-privacy.json', role: 'admin' },
-  // CAP-41 meeting bot: settings read is any-admin, the audit trail and every mutation (switches, quotas, kill switch) are owner-only
-  { method: 'GET', path: '/v1/admin/meeting-bot/settings.json', role: 'admin' },
-  { method: 'PUT', path: '/v1/admin/meeting-bot/settings.json', role: 'owner', body: {} },
-  { method: 'POST', path: '/v1/admin/meeting-bot/kill-switch', role: 'owner', body: { on: true } },
-  { method: 'GET', path: '/v1/admin/meeting-bot/counters.json', role: 'admin' },
-  { method: 'GET', path: '/v1/admin/meeting-bot/audit.json', role: 'owner' },
   // enrolment: reads are any-admin, every mutation is owner-only
   { method: 'GET', path: '/v1/admin/enroll-tokens', role: 'admin' },
   { method: 'POST', path: '/v1/admin/enroll-tokens', role: 'owner', body: {} },
@@ -115,7 +113,17 @@ const RBAC_MATRIX: Row[] = [
   // speech route evidence: readiness is any-admin, import/revoke are owner-only
   { method: 'GET', path: '/v1/admin/speech/readiness', role: 'admin' },
   { method: 'POST', path: '/v1/admin/speech/evidence', role: 'owner', body: {} },
-  { method: 'POST', path: `/v1/admin/speech/evidence/${UUID}/revoke`, role: 'owner', body: {} }
+  { method: 'POST', path: `/v1/admin/speech/evidence/${UUID}/revoke`, role: 'owner', body: {} },
+  // Feedback inbox: every route is owner-only (D-FB-04). Ticket creation is a later brief.
+  { method: 'GET', path: '/v1/admin/feedback.json', role: 'owner' },
+  { method: 'GET', path: `/v1/admin/feedback/${UUID}.json`, role: 'owner' },
+  { method: 'GET', path: `/v1/admin/feedback/${UUID}/screenshot`, role: 'owner' },
+  { method: 'POST', path: `/v1/admin/feedback/${UUID}/decision`, role: 'owner', body: {} },
+  { method: 'POST', path: `/v1/admin/feedback/${UUID}/ticket`, role: 'owner', body: {} },
+  // Impact & ExCom executive dashboard (zero message content; ?mode=excom strips PII)
+  { method: 'GET', path: '/v1/admin/impact.json', role: 'admin' },
+  { method: 'DELETE', path: `/v1/admin/licenses/issued/${KID}`, role: 'admin' },
+  { method: 'DELETE', path: `/v1/admin/seats/${UUID}`, role: 'admin' }
 ]
 
 function env(overrides: Partial<Env> = {}): Env {

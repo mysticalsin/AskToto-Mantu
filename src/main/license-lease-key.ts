@@ -15,17 +15,15 @@
  *      (electron-builder `extraResources`, the same packaging mechanism `embedded-cloudflare-key.ts`'s
  *      blob rides). Content: `{ "algorithm": "ed25519", "publicKey": "<base64url>" }` — exactly the
  *      shape `GET /license/pubkey` returns, so an operator can literally copy that response's body
- *      into this file (or run `license-server`'s `npm run generate-lease-keypair` and paste its printed
- *      public key). Absent in a plain dev checkout and in any build that hasn't wired real licensing up
+ *      into this file. Absent in a plain dev checkout and in any build that hasn't wired real licensing up
  *      yet — see `embeddedLicenseLeasePubkeyAvailable()` below.
  *
  *   2. `DEV_LEASE_PUBLIC_KEY` below — a placeholder key pair generated once for this repository, purely
  *      so the lease-verification CODE PATH has something real (a syntactically and cryptographically
  *      valid Ed25519 public key) to run against in dev, in CI, and in tests, without requiring a real
  *      license server to be deployed first. Its matching PRIVATE key is NOT committed anywhere in this
- *      app's shipped source — but it IS committed to this public repository inside test fixtures that sign a
- *      lease to exercise `verifyLease()` (see `license.test.ts` / `license-lease-verify.test.ts`), so anyone
- *      can mint a lease for it. A packaged build therefore never falls back to it (SEC-212 W6).
+ *      app's shipped source — it lives only in test fixtures that need to sign a lease to exercise
+ *      `verifyLease()` (see `license.test.ts` / `license-lease-verify.test.ts`).
  *
  * THIS MUST NEVER BE TREATED AS PRODUCTION-TRUSTWORTHY: anyone who clones this repository can find
  * `DEV_LEASE_PUBLIC_KEY` and, if they also had (or generated their own) matching private key, mint a
@@ -41,7 +39,7 @@ import { mainLog } from './logger'
 export const LICENSE_LEASE_ALGORITHM = 'ed25519'
 
 // Dev/test-only placeholder Ed25519 public key (raw 32 bytes, base64url — the JWK `x` value, same
-// encoding `GET /license/pubkey` and `publicKeyToRaw()` in license-server/lib/lease.mjs use). Generated
+// encoding `GET /license/pubkey` uses). Generated
 // once via `node -e "console.log(require('node:crypto').generateKeyPairSync('ed25519').publicKey.export({format:'jwk'}).x)"`.
 // See the file header above for why this is safe to ship unencrypted and NOT safe to treat as a real
 // production trust anchor.
@@ -72,13 +70,8 @@ function readProvisionedPubkey(): string | null {
  *  returns SOMETHING usable; there is no "licensing disabled" state for this function to represent —
  *  that's `licenseGateEnabled` (a setting) and `LICENSE_ENFORCEMENT` (a compile-time constant), not
  *  whether a key happens to be bundled. */
-export function getLicenseLeasePublicKeyRaw(): string | null {
-  const provisioned = readProvisionedPubkey()
-  if (provisioned) return provisioned
-  // SEC-212 W6: the dev key's private half is public (committed test fixtures), so a shipped build that was
-  // never provisioned must verify NO lease rather than trust it. `electron` without `defaultApp` is a packaged app.
-  if (process.versions.electron && !process.defaultApp) return null
-  return DEV_LEASE_PUBLIC_KEY
+export function getLicenseLeasePublicKeyRaw(): string {
+  return readProvisionedPubkey() ?? DEV_LEASE_PUBLIC_KEY
 }
 
 /** True only when a REAL, build-provisioned key is present (not the dev placeholder) — the signal a

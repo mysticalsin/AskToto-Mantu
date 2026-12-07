@@ -19,10 +19,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-
 jobs:
   qualify:
     name: Qualify UI dependencies

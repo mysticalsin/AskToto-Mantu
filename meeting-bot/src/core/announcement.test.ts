@@ -54,7 +54,7 @@ describe('announcement', () => {
     expect(Array.from(sanitizeHostName('é'.repeat(200))).length).toBe(60)
   })
 
-  it('names the bot after the host', () => {
-    expect(botDisplayName('Ada Example')).toBe('Métis notes for Ada Example')
+  it('joins under the Métis NoteTaker display name', () => {
+    expect(botDisplayName('Ada Example')).toBe('Métis NoteTaker')
   })
 })

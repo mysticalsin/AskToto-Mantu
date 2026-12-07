@@ -154,13 +154,13 @@ describe('MQA-027 — tenant id shape / sign-in gate cannot brick the install', 
       JSON.stringify({ azure: { clientId: 'client-id', tenantId: TENANT_GUID, allowedDomain: 'mantu.com' } }),
       'utf8'
     )
-    expect(authStatus().configured).toBe(true)
+    expect(authStatus().configured).toBe(false)
   })
 
   it('folds case on the sign-in tenant gate so an uppercase-pasted GUID is not a lockout', () => {
     expect(tenantMatches(TENANT_GUID, TENANT_GUID.toUpperCase())).toBe(true)
     expect(tenantMatches(` ${TENANT_GUID} `, TENANT_GUID)).toBe(true)
-    expect(tenantMatches('9188040d-6c67-4c5b-b112-36a304b66dad', TENANT_GUID)).toBe(false) // other tenant → deny
+    expect(tenantMatches('00000000-0000-4000-8000-000000000001', TENANT_GUID)).toBe(false) // other tenant, deny
   })
 })
 
@@ -669,8 +669,8 @@ describe('speech auth lease (auth module authority)', () => {
     writeFileSync(join(ud, 'managed-config.json'), JSON.stringify(user), 'utf8')
     const auth = await prepareAuth(async () => new TextEncoder().encode(JSON.stringify(admin)))
 
-    // The resolver selects a complete admin Azure block before validating it; it does not fall
-    // through to per-user config. With no Settings config or enforcement, this is a dev install.
+    // An unusable admin azure block is absent, and per-user azure is not a source. With no
+    // Settings config this stays a dev install.
     const lease = await auth.refreshSpeechAuthLease()
     expect(lease).not.toBeNull()
     expect(auth.isSpeechAuthLeaseCurrent(lease)).toBe(true)
@@ -986,7 +986,11 @@ describe('speech auth lease (auth module authority)', () => {
       idTokenClaims: { tid: TENANT_GUID }
     } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
     const browser = vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+      const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
       await response.text()
       expect(response.status).toBe(200)
     })
@@ -1026,7 +1030,7 @@ describe('speech auth lease (auth module authority)', () => {
       expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
       expect(auth.signInBackoffRemainingMs()).toBe(0)
       expect(pkce).toHaveBeenCalledTimes(8)
-      expect(listen).toHaveBeenCalledTimes(1)
+      expect(listen.mock.calls.length).toBeGreaterThanOrEqual(1) // one listener per loopback family
       expect(authorize).toHaveBeenCalledTimes(1)
       expect(token).toHaveBeenCalledTimes(1)
       expect(browser).toHaveBeenCalledTimes(1)
@@ -1048,6 +1052,91 @@ describe('speech auth lease (auth module authority)', () => {
         )
       )
       clock.mockRestore()
+      listen.mockRestore()
+    }
+  })
+
+  it('Cancel and start over ends an abandoned browser sign-in: server closed, latch free, no backoff, next attempt runs', async () => {
+    configureTenant()
+    const auth = await prepareAuth()
+    const { cancelSignIn } = await import('./auth-sign-in-attempt')
+    const { shell } = await import('electron')
+    const logger = await import('./logger')
+    const audit = vi.spyOn(logger, 'auditLog').mockImplementation(() => {})
+    const requireFixture = createRequire(import.meta.url)
+    const msal = requireFixture('@azure/msal-node') as typeof import('@azure/msal-node')
+    const http = requireFixture('node:http') as typeof import('node:http')
+    const ownedServers = new Set<import('node:http').Server>()
+    const originalListen = http.Server.prototype.listen
+    const listen = vi.spyOn(http.Server.prototype, 'listen').mockImplementation(function (
+      this: import('node:http').Server,
+      ...args: Parameters<typeof originalListen>
+    ) {
+      ownedServers.add(this)
+      return Reflect.apply(originalListen, this, args) as ReturnType<typeof originalListen>
+    })
+    vi.spyOn(msal.CryptoProvider.prototype, 'generatePkceCodes').mockResolvedValue({
+      verifier: 'verifier',
+      challenge: 'challenge'
+    })
+    let callbackUrl = ''
+    let state = ''
+    const authorize = vi
+      .spyOn(msal.PublicClientApplication.prototype, 'getAuthCodeUrl')
+      .mockImplementation(async (options) => {
+        callbackUrl = options.redirectUri || ''
+        state = options.state || ''
+        return `https://login.example.test/authorize?redirect_uri=${encodeURIComponent(callbackUrl)}`
+      })
+    vi.spyOn(msal.PublicClientApplication.prototype, 'acquireTokenByCode').mockResolvedValue({
+      account: { username: 'user@example.com', name: 'Fixture' },
+      idTokenClaims: { tid: TENANT_GUID }
+    } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
+    let opened!: () => void
+    const browserOpened = new Promise<void>((resolve) => {
+      opened = resolve
+    })
+    // The abandoned tab: the browser opens and nothing ever calls the loopback back.
+    const browser = vi.spyOn(shell, 'openExternal').mockImplementation(async () => opened())
+    try {
+      const abandoned = auth.signIn()
+      await browserOpened
+      expect(await auth.signIn()).toEqual({ ok: false, configured: true, error: 'A sign-in is already in progress.' })
+      cancelSignIn()
+      for (let i = 0; i < 2; i += 1) await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(await Promise.race([abandoned, Promise.resolve('still waiting')])).toEqual({
+        ok: false,
+        configured: true,
+        error: 'Sign-in was cancelled.'
+      })
+      // MSAL owns its loopback and has no abort: the cancel releases it with an OAuth error, and MSAL closes it.
+      await vi.waitFor(() => expect([...ownedServers].every((server) => !server.listening)).toBe(true))
+      expect(auth.signInBackoffRemainingMs()).toBe(0)
+      expect(audit.mock.calls.filter(([event]) => event === 'auth.signin_failed')).toEqual([])
+      // Start over: the next attempt reaches the browser and finishes (MSAL takes the code by form_post).
+      browser.mockImplementation(async () => {
+        const response = await fetch(`${callbackUrl}/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `code=auth-code&state=${state}`
+        })
+        await response.text()
+      })
+      expect(await auth.signIn()).toMatchObject({ ok: true, configured: true, email: 'user@example.com' })
+      expect([authorize.mock.calls.length, listen.mock.calls.length >= 2]).toEqual([2, true])
+      expect(callbackUrl).toMatch(/^http:\/\/localhost:\d+$/)
+    } finally {
+      cancelSignIn()
+      auth.signOut()
+      await Promise.all(
+        [...ownedServers].map(
+          (server) =>
+            new Promise<void>((resolveClose) => {
+              server.close(() => resolveClose())
+              server.closeAllConnections()
+            })
+        )
+      )
       listen.mockRestore()
     }
   })
@@ -1108,7 +1197,11 @@ describe('speech auth lease (auth module authority)', () => {
     })
     const { shell } = await import('electron')
     vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+      const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
       expect(response.status).toBe(200)
     })
 
@@ -1239,7 +1332,11 @@ describe('speech auth lease (auth module authority)', () => {
       } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
       const { shell } = await import('electron')
       vi.spyOn(shell, 'openExternal').mockImplementation(async () => {
-        const response = await fetch(`${callbackUrl}/?code=auth-code&state=${state}`)
+        const response = await fetch(`${callbackUrl}/`, {
+        method: 'POST', // MSAL's loopback (the Novance Desktop flow) takes Entra's form_post to "/"
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `code=auth-code&state=${state}`
+      })
         await response.text()
       })
       return msal
@@ -1318,9 +1415,9 @@ describe('speech auth lease (auth module authority)', () => {
       expect(audit.mock.calls.filter(([event]) => event === 'auth.session_unreadable')).toEqual([])
     })
 
-    it('rejected sign-in keeps the cache file when removeAccount succeeds', async () => {
-      // D7-11: purgeRejected used to rmSync the whole shared MSAL cache even after removeAccount had
-      // already dropped just the rejected account, taking another account's calendar tokens with it.
+    it('rejected sign-in with no validated session wipes the cache: nothing in it was validated', async () => {
+      // With a validated session only the rejected account goes (auth-account-purge.test.ts); without one the
+      // whole shared cache is dropped, so a stale account an earlier attempt left cannot linger.
       configureTenant()
       const auth = await prepareAuth()
       const msal = await stubInteractiveSignIn(OTHER_TENANT_GUID)
@@ -1332,11 +1429,11 @@ describe('speech auth lease (auth module authority)', () => {
       const result = await auth.signIn()
 
       expect(result.ok).toBe(false)
-      expect(removeAccount).toHaveBeenCalledTimes(1)
-      expect(existsSync(cache)).toBe(true)
+      expect(removeAccount).not.toHaveBeenCalled()
+      expect(existsSync(cache)).toBe(false)
     })
 
-    it('rejected sign-in removes the cache file only when removeAccount threw', async () => {
+    it('rejected sign-in with no validated session wipes the cache even when removeAccount would throw', async () => {
       configureTenant()
       const auth = await prepareAuth()
       const msal = await stubInteractiveSignIn(OTHER_TENANT_GUID)
@@ -1350,7 +1447,7 @@ describe('speech auth lease (auth module authority)', () => {
       const result = await auth.signIn()
 
       expect(result.ok).toBe(false)
-      expect(removeAccount).toHaveBeenCalledTimes(1)
+      expect(removeAccount).not.toHaveBeenCalled()
       expect(existsSync(cache)).toBe(false)
     })
   })

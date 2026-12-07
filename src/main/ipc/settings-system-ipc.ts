@@ -22,7 +22,12 @@ import {
 import { countExpiredMeetings } from '../recall'
 import { configureQuietOutput, readQuietPolicy, submitQuietOutput, type QuietOutputDependencies } from '../quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
-import { QuietOutputChannelSchema, type QuietAction, type QuietPolicy } from '@shared/quiet-mode-settings'
+import {
+  isQuietPolicy,
+  QuietOutputChannelSchema,
+  type QuietAction,
+  type QuietPolicy
+} from '@shared/quiet-mode-settings'
 
 type AssertMainWindow = (event: Electron.IpcMainInvokeEvent) => void
 
@@ -101,6 +106,42 @@ export function applyLoginItem(
     /* not supported on this platform; the refresh below records what is true */
   }
   refreshLoginItem()
+}
+
+/** The main window, as far as an outbound quiet push needs to see it. */
+export interface LiveMainWindow {
+  isDestroyed(): boolean
+  readonly webContents: {
+    readonly id: number
+    isDestroyed?(): boolean
+    send(channel: string, payload: unknown): void
+  }
+}
+
+/**
+ * Push on a known quiet channel to the live main window. A destroyed window, a throwing
+ * webContents getter, a negative contents id, an unknown channel, a malformed policy, or a
+ * send that throws is refused. Nothing from the payload is logged.
+ */
+export function sendToLiveMain(win: LiveMainWindow | null | undefined, channel: string, payload: unknown): boolean {
+  if (!win || win.isDestroyed()) return false
+  const known = (Object.values(QUIET_IPC) as readonly string[]).includes(channel)
+  if (!known) return false
+  if (channel === QUIET_IPC.policyChanged && !isQuietPolicy(payload)) return false
+  let contents: LiveMainWindow['webContents']
+  try {
+    contents = win.webContents
+  } catch {
+    return false
+  }
+  if (!contents || contents.isDestroyed?.()) return false
+  if (!Number.isInteger(contents.id) || contents.id < 0) return false
+  try {
+    contents.send(channel, payload)
+  } catch {
+    return false
+  }
+  return true
 }
 
 export interface SettingsSystemIpcDependencies extends QuietOutputDependencies {

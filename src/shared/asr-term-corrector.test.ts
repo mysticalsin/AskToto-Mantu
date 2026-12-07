@@ -13,6 +13,14 @@ describe('asr term corrector — built-in product and company terms', () => {
     expect(fix('Le roteiro do Metis foi aprovado.')).toBe('Le roteiro do Métis foi aprovado.')
   })
 
+  it('repairs the stable whole-word misses Matus and Pythme and leaves ordinary words', () => {
+    expect(fix('Matus keeps the notes.')).toBe('Métis keeps the notes.')
+    expect(fix('le Pythme de déploiement')).toBe('le pipeline de déploiement')
+    expect(fix('the man who owns the shop')).toBe('the man who owns the shop')
+    expect(fix('The project status is green.')).toBe('The project status is green.')
+    expect(fix('le Pythme vers Azur e DVOps')).toBe('le pipeline vers Azure DevOps')
+  })
+
   it('rejoins a term that the recognizer split or mis-spaced', () => {
     expect(fix('The migration to Azure Dev OPS costs money.')).toBe('The migration to Azure DevOps costs money.')
     expect(fix('A migração para o Azur e DVOps custa caro.')).toBe('A migração para o Azure DevOps custa caro.')
@@ -84,7 +92,9 @@ describe('asr term corrector — never changes ordinary words', () => {
     expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia', 'Sofía'])).toBe(
       'Jean-Luc y Sofía revisarán la propuesta.'
     )
-    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia'])).toBe('Jean-Luc y Sofía revisarán la propuesta.')
+    expect(fix('Jean-Luc y Sofía revisarán la propuesta.', ['Sofia'])).toBe(
+      'Jean-Luc y Sofía revisarán la propuesta.'
+    )
     // All-caps acronyms still normalise stray ASR accents ("Látam" -> "LATAM").
     expect(fix('O projeto Látam da Contoso depende da aprovação.', ['Contoso'])).toBe(
       'O projeto LATAM da Contoso depende da aprovação.'

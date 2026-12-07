@@ -6,6 +6,7 @@ import { auditLog, mainLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
 import { readSavedFile } from '../transcripts'
 import { slugify } from './entity-values'
+import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
@@ -19,6 +20,7 @@ import {
 } from './publish'
 import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
+import { readAliasMap, resolveEntitySlug } from './corrections'
 import {
   newTally,
   reduceAccountToHuman,
@@ -29,7 +31,14 @@ import {
   retractPerson,
   type RetractedEntity
 } from './retract-entity'
-import { deadFp, keyFp, scrubHumanMarks, scrubLiveJournal, type JournalScope } from './retract-journal'
+import {
+  deadFp,
+  keyFp,
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubLiveJournal,
+  type JournalScope
+} from './retract-journal'
 import {
   brainDir,
   listEntities,
@@ -305,6 +314,7 @@ async function retractLocked(
   await writePending(s, { v: 1, items: { ...pending.items, [file]: item } })
 
   const store = loadStore(s)
+  const aliasMap = readAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
   const tally = newTally()
   const dead = new Set(item.dead)
   const touched = new Set<string>()
@@ -371,7 +381,13 @@ async function retractLocked(
   item.removed = [...removed]
   await writePending(s, { v: 1, items: { ...readPending(s).items, [file]: item } })
 
-  const scope: JournalScope = { file, dead, removedKeys: removed, survivingKeys: surviving }
+  const scope: JournalScope = {
+    file,
+    dead,
+    removedKeys: removed,
+    survivingKeys: surviving,
+    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
+  }
   let complete = true
   const journal = await scrubLiveJournal(s, scope)
   if (journal.ok) {
@@ -397,6 +413,13 @@ async function retractLocked(
     counts.marks_removed = marks.removed
   } catch (error) {
     mainLog.warn(`[brain] human marks could not be scrubbed after a retraction: ${String(error)}`)
+    complete = false
+  }
+  try {
+    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+  } catch (error) {
+    mainLog.warn(`[brain] deal decisions could not be scrubbed after a retraction: ${String(error)}`)
     complete = false
   }
 

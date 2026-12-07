@@ -9,6 +9,7 @@ import {
   accessMisconfigured,
   accessTeamDomain,
   deriveSessionSecret,
+  sessionSecretUnsetNotice,
   isAdminApiPath,
   isConsolePath,
   redirectToAccess,
@@ -23,6 +24,9 @@ import { sha256Hex } from './crypto'
 import { geoFromRequest, type CfGeo } from './geo'
 import { verifyDeviceRequest, withVerifiedLicense, type VerifiedDeviceLicense } from './device-auth'
 import { json } from './http'
+import { rateBucketFor } from './rate-buckets'
+import { handleFeedbackDevice, readFeedbackBody } from './feedback/device-route'
+import { emailNotifier } from './feedback/notifier'
 import { d1Store, type D1DatabaseLike } from './d1'
 import { fundedProviders } from './keys'
 import { issuedLicenseActive, licenseFromIngest, parseLicenseId, seatAuthorizedForKeys } from './fleet'
@@ -31,8 +35,6 @@ import './routes'
 import { computeIntegrationsVersion, handleIntegrationsSeat } from './routes/integrations-seat'
 import { handleModelPolicyFetch } from './routes/model-policy'
 import { handleBrainPolicyFetch } from './routes/brain-policy'
-import { handleMeetingSeat, isMeetingSeatPath } from './routes/meeting-seat'
-import { handleMeetingBot, isMeetingBotPath } from './routes/meeting-bot'
 import {
   handleSpeechCapabilities,
   handleSpeechSessionCancel,
@@ -54,7 +56,6 @@ import { handleEnroll } from './enroll/route'
 import { handleMcpGateway, mcpGatewayConnectionId } from './routes/mcp-gateway'
 import { parseAskPathTag } from './ask-meter'
 import { projectAskMode, projectAskModel, projectAskTelemetry } from './privacy'
-import { handleProductReport } from './routes/product-reports'
 import { handleUse, readUseBody } from './use'
 import {
   hmacSha256B64url,
@@ -71,51 +72,12 @@ export type { Env, HandleOpts } from './routes/admin-ctx'
 export { SpeechSessionDurableObject }
 
 const RATE_WINDOW_MS = 60_000
-/** Per-route HMAC buckets: heartbeats and manifest pulls are cheap and frequent by nature but never need
- *  to burst, ingest carries every ask, `use` is the one route that spends money per call, and
- *  `integrations` is pulled once per heartbeat cycle at most. */
-const RATE_LIMITS: Record<string, number> = {
-  heartbeat: 5,
-  ingest: 60,
-  use: 120,
-  ask: 120,
-  manifest: 5,
-  integrations: 10,
-  modelPolicy: 10,
-  brainPolicy: 10,
-  meetingIntent: 10,
-  meetingStatus: 20,
-  meetingAction: 10,
-  meetingPackages: 20
-}
 
 /** Admin console mutations (every non-GET `/v1/admin/*` request), keyed by the signed-in email, same
- *  window as the device buckets above: generous enough for normal console use (bulk group or member
- *  edits, a run of license generates), low enough to blunt a compromised session or a buggy client
- *  hammering D1 with writes. GET is never limited. */
+ *  window as the device buckets in rate-buckets.ts: generous enough for normal console use (bulk group
+ *  or member edits, a run of license generates), low enough to blunt a compromised session or a buggy
+ *  client hammering D1 with writes. GET is never limited. */
 const ADMIN_MUTATION_RATE_LIMIT = 60
-
-function rateBucketFor(pathname: string): { key: string; max: number } | null {
-  if (pathname === '/v1/heartbeat') return { key: 'heartbeat', max: RATE_LIMITS.heartbeat }
-  if (pathname === '/v1/ingest') return { key: 'ingest', max: RATE_LIMITS.ingest }
-  if (pathname === '/v1/use') return { key: 'use', max: RATE_LIMITS.use }
-  if (pathname === '/v1/ask') return { key: 'ask', max: RATE_LIMITS.ask }
-  if (pathname === '/v1/skills/manifest') return { key: 'manifest', max: RATE_LIMITS.manifest }
-  if (pathname === '/v1/integrations') return { key: 'integrations', max: RATE_LIMITS.integrations }
-  if (pathname === '/v1/model-policy') return { key: 'modelPolicy', max: RATE_LIMITS.modelPolicy }
-  if (pathname === '/v1/brain-policy') return { key: 'brainPolicy', max: RATE_LIMITS.brainPolicy }
-  if (pathname === '/v1/meetings/intent') return { key: 'meetingIntent', max: RATE_LIMITS.meetingIntent }
-  if (pathname === '/v1/meetings/status') return { key: 'meetingStatus', max: RATE_LIMITS.meetingStatus }
-  if (pathname === '/v1/meetings/withdraw' || pathname === '/v1/meetings/objection')
-    return { key: 'meetingAction', max: RATE_LIMITS.meetingAction }
-  if (
-    pathname === '/v1/meetings/packages' ||
-    pathname === '/v1/meetings/package' ||
-    pathname === '/v1/meetings/package/ack'
-  )
-    return { key: 'meetingPackages', max: RATE_LIMITS.meetingPackages }
-  return null
-}
 
 /** A device-supplied id (ask or CRM) is stored and later echoed in audit rows and exports, so it is
  *  stripped of control characters, trimmed and capped before use; an empty result gets a fresh UUID. */
@@ -326,8 +288,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       store ? lastIngestAt(store).catch(() => null) : null,
       store ? lastCronAt(store).catch(() => null) : null
     ])
-    // Ready only when there is a store behind the Worker and, if D1 is bound, it answers and matches the
-    // migration head; anything else is degraded, never live.
+    // Ready only when a store exists and bound D1 matches the migration head; otherwise degraded, never live.
     const ready = store !== null && (!env.DB || (d1 === 'ok' && schema === 'ok'))
     return json(
       {
@@ -337,18 +298,16 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         version: env.OPERATOR_VERSION?.trim() || 'dev',
         builtAt: env.OPERATOR_BUILT_AT?.trim() || null,
         env: env.OPERATOR_ENV?.trim() || 'production',
-        d1,
-        schema,
+        d1, schema,
         lastIngestAt: lastIngest,
-        lastCronAt: lastCron
+        lastCronAt: lastCron,
+        sessionSecretNotice: sessionSecretUnsetNotice(env)
       },
       ready ? 200 : 503
     )
   }
 
   if (!store) return json({ ok: false, error: 'operator store unavailable: D1 binding missing' }, 503)
-
-  if (url.pathname === '/v1/product-reports') return handleProductReport(request, store, now)
 
   if (isPublicAssetPath(url.pathname)) {
     if (isBinaryAssetPath(url.pathname)) return binaryAssetResponse(request, env)
@@ -385,16 +344,13 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
   // licence), so it is dispatched before the licence/fleet HMAC block below, never through it.
   if (url.pathname === '/v1/enroll') return handleEnroll(request, env, store, opts, now)
 
-  // CAP-41 bot pods: their own per-claim bearer credential (never the device HMAC block below).
-  if (isMeetingBotPath(url.pathname))
-    return handleMeetingBot({ request, url, env, store, now, mailer: opts.meetingMailer ?? null })
-
   const mcpConnectionId = mcpGatewayConnectionId(url.pathname)
   if (mcpConnectionId !== null) {
     return handleMcpGateway(request, store, env, mcpConnectionId, now, opts.providerFetch ?? opts.cfFetch ?? fetch)
   }
 
   if (
+    url.pathname === '/v1/feedback' ||
     url.pathname === '/v1/ingest' ||
     url.pathname === '/v1/heartbeat' ||
     url.pathname === '/v1/skills/manifest' ||
@@ -403,7 +359,6 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     url.pathname === '/v1/integrations' ||
     url.pathname === '/v1/model-policy' ||
     url.pathname === '/v1/brain-policy' ||
-    isMeetingSeatPath(url.pathname) ||
     speechCapabilities ||
     speechCreate ||
     speechCancelMatch !== null ||
@@ -425,8 +380,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       speechCreate ||
       speechCancelMatch !== null ||
       speechStatusMatch !== null ||
-      speechTrackMatch !== null ||
-      isMeetingSeatPath(url.pathname)
+      speechTrackMatch !== null
     if (licensedRoute && request.headers.get(OPERATOR_LICENSE_HEADER) === null) {
       return json({ ok: false, code: 'license-required', error: 'A per-device licence is required.' }, 401)
     }
@@ -448,29 +402,26 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         ? ''
         : signedSpeechControl
           ? await readSpeechBody(request)
-          : url.pathname === '/v1/ask' || url.pathname === '/v1/use'
-            ? await readUseBody(request)
-            : await request.text()
+          : url.pathname === '/v1/feedback'
+            ? await readFeedbackBody(request)
+            : url.pathname === '/v1/ask' || url.pathname === '/v1/use'
+              ? await readUseBody(request)
+              : await request.text()
     if (bodyText === null) {
-      return json(
-        {
-          ok: false,
-          error:
-            speechCreate || speechCancelMatch || speechStatusMatch || speechCapabilities || speechTrackMatch
-              ? 'Speech request is too large.'
-              : 'Request is too large. Capture a smaller region or start a new Ask.'
-        },
-        413
-      )
+      const speechTooLarge =
+        speechCreate || speechCancelMatch || speechStatusMatch || speechCapabilities || speechTrackMatch
+      const error = speechTooLarge
+        ? 'Speech request is too large.'
+        : url.pathname === '/v1/feedback'
+          ? 'Request is too large.'
+          : 'Request is too large. Capture a smaller region or start a new Ask.'
+      return json({ ok: false, error }, 413)
     }
     const hmac =
       (speechCancelMatch || speechStatusMatch) !== null
         ? await verifySpeechCleanupRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now)
         : await verifyDeviceRequest(request, bodyText, env.OPERATOR_INGEST_SECRET, store, now, env)
     if (!hmac.ok) return json({ ok: false, error: hmac.error, ...(hmac.code ? { code: hmac.code } : {}) }, hmac.status)
-    // Meeting seat routes act on one person's notes, so they too refuse the fleet-wide secret path (CAP41-H1 S1).
-    if (isMeetingSeatPath(url.pathname) && !hmac.license)
-      return json({ ok: false, code: 'license-required', error: 'A per-device licence is required.' }, 401)
     if (speechCapabilities || speechCreate || speechCancelMatch || speechStatusMatch || speechTrackMatch) {
       // A valid fleet HMAC proves a shared secret, not the licensed device principal this paid route needs.
       if (!hmac.license)
@@ -530,15 +481,11 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       return json({ ok: false, error: 'rate limited', retryAfterMs: RATE_WINDOW_MS }, 429)
     }
     const geo = opts.geo ?? geoFromRequest(request)
-    if ((url.pathname === '/v1/heartbeat' || url.pathname === '/v1/ingest') && !isJsonObjectBody(bodyText)) {
-      // A validly signed device can still send junk: refuse it as a client error, never a Worker 500 (STRESS-D4).
-      return json({ ok: false, error: 'invalid body' }, 400)
-    }
     if (url.pathname === '/v1/heartbeat') return heartbeat(store, hmac.deviceId, bodyText, now, geo, hmac.license)
     if (url.pathname === '/v1/skills/manifest') return manifest(store)
     if (url.pathname === '/v1/integrations') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
-      return handleIntegrationsSeat(store, env, hmac.deviceId, now, fetch, !!hmac.license) // H2: no licence = no direct credentials
+      return handleIntegrationsSeat(store, env, hmac.deviceId, now)
     }
     if (url.pathname === '/v1/model-policy') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
@@ -547,9 +494,6 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
     if (url.pathname === '/v1/brain-policy') {
       if (request.method !== 'GET') return json({ ok: false, error: 'method not allowed' }, 405)
       return handleBrainPolicyFetch(env, request, now)
-    }
-    if (isMeetingSeatPath(url.pathname)) {
-      return handleMeetingSeat({ request, url, bodyText, env, store, deviceId: hmac.deviceId, now })
     }
     if (url.pathname === '/v1/use') {
       if (request.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405)
@@ -566,6 +510,19 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
         opts.providerFetch ?? opts.cfFetch ?? fetch,
         request.signal
       )
+    }
+    if (url.pathname === '/v1/feedback') {
+      return handleFeedbackDevice({
+        request,
+        bodyText,
+        env,
+        store,
+        deviceId: hmac.deviceId,
+        license: hmac.license,
+        now,
+        notifier: opts.feedbackNotifier ?? emailNotifier(env),
+        waitUntil: opts.waitUntil
+      })
     }
     return ingest(store, hmac.deviceId, bodyText, now, geo, hmac.license)
   }
@@ -615,30 +572,18 @@ async function adminRoute(
 
 /** Legacy-HMAC heartbeats carry no verified licence, so a body-supplied licence id is only a claim: keep it
  * only when that issued licence is already bound to this very device (SEC-A3-N3). Anything else is dropped,
- * so a leaked jti can neither borrow another seat's tier nor lock the rightful device out (heartbeat AND ingest, NEW-1). */
+ * so a leaked jti can neither borrow another seat's tier nor lock the rightful device out. */
 async function dropUnprovenLicenseClaim(
   store: OperatorStore,
   deviceId: string,
-  body: Record<string, unknown>,
-  license?: VerifiedDeviceLicense
+  body: Record<string, unknown>
 ): Promise<void> {
-  if (license) return
   const claimed = parseLicenseId(body.licenseId)
   const issued = claimed ? await store.getIssuedLicense(claimed) : null
-  if (!(issued && issued.activated_device === deviceId)) {
-    for (const k of ['licenseId', 'license', 'licenseLast4']) delete body[k]
-  }
-}
-
-/** True when the body is empty or a JSON object (not null, an array or a scalar). Never throws. */
-function isJsonObjectBody(bodyText: string): boolean {
-  if (!bodyText) return true
-  try {
-    const parsed: unknown = JSON.parse(bodyText)
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-  } catch {
-    return false
-  }
+  if (issued && issued.activated_device === deviceId) return
+  delete body.licenseId
+  delete body.license
+  delete body.licenseLast4
 }
 
 async function heartbeat(
@@ -651,7 +596,7 @@ async function heartbeat(
 ): Promise<Response> {
   const rawBody = withVerifiedLicense(bodyText ? (JSON.parse(bodyText) as Record<string, unknown>) : {}, license)
   const body = projectHeartbeatBody(rawBody)
-  await dropUnprovenLicenseClaim(store, deviceId, body, license)
+  if (!license) await dropUnprovenLicenseClaim(store, deviceId, body)
   const seat = seatFromBody(deviceId, body, now, geo)
   await store.upsertSeat(seat)
   const stored = (await store.getSeat(deviceId)) ?? seat
@@ -767,7 +712,6 @@ async function ingest(
   if (safeModel) body.model = safeModel
   const pathTag = parseAskPathTag(rawBody.pathTag ?? rawBody.path_tag)
   if (pathTag) body.pathTag = pathTag
-  await dropUnprovenLicenseClaim(store, deviceId, body, license)
   const id = deviceSuppliedId(body.id)
   // Listening and recap events have their own device-scoped namespace, so their client id is
   // independent of an Ask id. Preserve the Ask ownership preflight for the other ingest branches.
@@ -1021,8 +965,13 @@ function num(v: unknown): number | null {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: AccessCtx): Promise<Response> {
-    return handleRequest(request, env, ctx)
+  async fetch(
+    request: Request,
+    env: Env,
+    ctx: AccessCtx & { waitUntil?: (promise: Promise<unknown>) => void }
+  ): Promise<Response> {
+    const waitUntil = typeof ctx.waitUntil === 'function' ? ctx.waitUntil.bind(ctx) : undefined
+    return handleRequest(request, env, ctx, waitUntil ? { waitUntil } : {})
   },
   async scheduled(_event: unknown, env: Env, _ctx: unknown): Promise<void> {
     if (!env.DB) {
@@ -1030,8 +979,6 @@ export default {
       return
     }
     const store: OperatorStore = d1Store(env.DB)
-    // Retention (which closes stale sessions as its last step), the CAP-41 meeting retention sweep, then G81 usage reconciliation; see cron.ts.
-    // No production mailer is wired yet, so the nightly e-mail retry is a logged no-op until `meeting.mailer` is given.
-    await runNightly(store, env.DB, Date.now(), undefined, { vaultKey: env.OPERATOR_VAULT_KEY })
+    await runNightly(store, env.DB, Date.now())
   }
 }

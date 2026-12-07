@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, Pencil, X } from 'lucide-react'
 import type { BrainRead, Confidence, EntityKind, MeetingExtraction } from '@shared/brain'
 import { Chip, TextButton } from './ui'
@@ -95,7 +95,7 @@ const WARN_COLOR = 'var(--color-warn)'
 function Badge({ badge }: { badge: { label: string; variant: 'hollow' | 'warn' } }): JSX.Element {
   return (
     <span
-      className="shrink-0 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide"
+      className="shrink-0 rounded-full px-1.5 py-px text-[11px] font-semibold uppercase tracking-wide"
       style={
         badge.variant === 'warn'
           ? { color: WARN_COLOR, background: 'color-mix(in srgb, var(--color-warn) 12%, transparent)' }
@@ -115,9 +115,13 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
   const [alsoFixAsr, setAlsoFixAsr] = useState(true)
   const [saving, setSaving] = useState(false)
   const [note, setNote] = useState<string | null>(null)
+  // The meeting the strip shows right now. The strip instance is reused across meetings (Review renders it
+  // unkeyed), so a rename that resolves after the user opened another meeting must not paint onto it.
+  const fileRef = useRef(file)
 
   // Poll for the meeting's extraction once a save lands — every 2s, up to 60s, silent stop.
   useEffect(() => {
+    fileRef.current = file
     setChips(null)
     setDismissed(false)
     setEditing(null)
@@ -171,9 +175,12 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
     const chip = chips[editing]
     const newName = draft.trim()
     if (!chip.id || !newName || newName === chip.name || saving) return
+    const forFile = file
     setSaving(true)
     try {
       const r = await window.toto.brainEntityRename(chip.kind, chip.id, newName, alsoFixAsr)
+      // The rename landed on disk; the strip has moved to another meeting, so leave its chips alone.
+      if (fileRef.current !== forFile) return
       if (r.ok) {
         setChips(chips.map((c, i) => (i === editing ? { ...c, name: newName } : c)))
         setEditing(null)
@@ -193,7 +200,7 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
   return (
     <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2">
       <div className="flex items-center gap-2">
-        <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+        <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
           In this meeting
         </span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">

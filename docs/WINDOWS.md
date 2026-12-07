@@ -9,11 +9,11 @@ The Cahê pilot edition, previously built from its own separate electron-builder
 
 ## Why Windows Must Build On Windows
 
-`electron.vite.config.ts` compiles `src/main` to V8 bytecode (`main.build.bytecode: true` — see the
-config's own comment and `docs/DEVELOPMENT.md` §3 on the dynamic-import trap this creates). The build's
-`out/main/index.js` is a thin loader that `require("./index.jsc")`s the compiled bytecode through
-`out/main/bytecode-loader.cjs`, which hands the `.jsc` bytes to Node's `vm.Script` as `cachedData` and
-checks the result:
+`electron.vite.config.ts` used to compile `src/main` to V8 bytecode (`main.build.bytecode`). On
+Electron 43 that cache wedges startup (`docs/DEVELOPMENT.md` §3), so the pinned toolchain ships
+readable `out/main/index.js` instead. The historical loader, which this Electron must not ship, was
+a thin `out/main/index.js` that `require("./index.jsc")`d through `out/main/bytecode-loader.cjs` and
+handed the bytes to `vm.Script` as `cachedData`:
 
 ```js
 if (script.cachedDataRejected) {
@@ -29,9 +29,8 @@ Bytecode compiled on macOS arm64 is foreign data to the V8 embedded in a Windows
 shipped Windows build: commit `cc99f8d` ("Fix Windows build: separator-agnostic asar gate + autocrlf
 license pin") records that, up to that point, "the app was only ever built on macOS."
 
-There is no flag or config to relax this. **Build the Windows target on an actual Windows machine (or a
-`windows-latest` CI runner)** — never cross-compile main's bytecode elsewhere and ship it into a Windows
-package. `.github/workflows/build.yml` and `release.yml` already do this correctly
+Native addons are still per-OS. **Build the Windows target on an actual Windows machine (or a
+`windows-latest` CI runner).** `.github/workflows/build.yml` and `release.yml` already do this
 (`build-windows` runs on `windows-latest`).
 
 ## Prerequisites
@@ -56,13 +55,15 @@ Métis bundles its ASR models, local-LLM weights, and native sidecars into the i
 are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
 **1. ffmpeg sidecar — the one asset with no fetch script.** Every other sidecar below has a
-`fetch-*.mjs`; ffmpeg does not. Restore the reviewed LGPL-only binary from this repo's
-`ffmpeg-sidecar-v1` GitHub release (see `docs/ENTERPRISE_RELEASE.md`'s "ffmpeg Sidecar Provisioning"):
+`fetch-*.mjs`; ffmpeg does not. Since 2026-11-20 the reviewed Windows binary is the FFmpeg-Builds win64 LGPL
+static build pinned in `resources/ffmpeg/manifest.json` (`win32-x64/ffmpeg.exe`: `source`, `sourceSha256`,
+`sourcePath`). Download that exact archive, check its SHA-256, and extract only `bin/ffmpeg.exe`:
 
 ```bash
-gh release download ffmpeg-sidecar-v1 --repo mysticalsin/AskToto-Mantu --pattern ffmpeg-win32-x64.exe
+curl -L -o ffmpeg-win64-lgpl.zip "$(node -p "require('./resources/ffmpeg/manifest.json').binaries['win32-x64/ffmpeg.exe'].source")"
+sha256sum ffmpeg-win64-lgpl.zip   # must equal the manifest's sourceSha256
 mkdir -p resources/ffmpeg/win32-x64
-mv ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+unzip -j ffmpeg-win64-lgpl.zip '*/bin/ffmpeg.exe' -d resources/ffmpeg/win32-x64
 node scripts/check-ffmpeg-sidecar.mjs win
 ```
 

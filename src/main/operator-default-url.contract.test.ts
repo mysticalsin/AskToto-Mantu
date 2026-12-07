@@ -2,7 +2,6 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_OPERATOR_URL } from '@shared/operator'
 import {
   operatorHeartbeat,
   recordOperatorAsk,
@@ -65,7 +64,7 @@ afterEach(() => {
 })
 
 describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
-  it('phones home to DEFAULT when Settings operatorUrl is empty (secret required)', async () => {
+  it('does not phone home when Settings and env supply no Operator URL', async () => {
     const calls: { url: string }[] = []
     setOperatorFetchForTests((async (input: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(input) })
@@ -79,13 +78,32 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
       operatorUrl: '',
       operatorIngestSecret: 'shared-secret-for-tests'
     })
-    expect(r.ok).toBe(true)
-    expect(calls).toHaveLength(1)
-    expect(calls[0].url).toBe(`${DEFAULT_OPERATOR_URL}/v1/heartbeat`)
-    expect(metadata.lastIndexedAt).toHaveBeenCalledWith(metadata.settings)
+    expect(r.ok).toBe(false)
+    expect(calls).toHaveLength(0)
+    expect(metadata.lastIndexedAt).not.toHaveBeenCalled()
   })
 
-  it('treats a whitespace-only Settings Operator URL as empty and still phones DEFAULT', async () => {
+  it('phones the configured https Operator and not a compiled-in host', async () => {
+    const calls: { url: string }[] = []
+    setOperatorFetchForTests((async (input: string | URL | Request) => {
+      calls.push({ url: String(input) })
+      return new Response('{"ok":true,"fundedProviders":[]}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    }) as typeof fetch)
+
+    const r = await operatorHeartbeat({
+      operatorUrl: 'https://operator.example.test',
+      operatorIngestSecret: 'shared-secret-for-tests'
+    })
+    expect(r.ok).toBe(true)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('https://operator.example.test/v1/heartbeat')
+    expect(calls[0].url).not.toMatch(/workers\.dev/i)
+  })
+
+  it('treats a whitespace-only Settings Operator URL as empty and does not phone home', async () => {
     const calls: { url: string }[] = []
     setOperatorFetchForTests((async (input: string | URL | Request) => {
       calls.push({ url: String(input) })
@@ -99,9 +117,8 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
       operatorUrl: '   ',
       operatorIngestSecret: 'shared-secret-for-tests'
     })
-    expect(r.ok).toBe(true)
-    expect(calls).toHaveLength(1)
-    expect(calls[0].url).toBe(`${DEFAULT_OPERATOR_URL}/v1/heartbeat`)
+    expect(r.ok).toBe(false)
+    expect(calls).toHaveLength(0)
   })
 
   it('sends no heartbeat without a credential, even when DEFAULT resolves', async () => {
@@ -123,7 +140,10 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
       return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
     }) as typeof fetch)
 
-    await recordOperatorAsk({ operatorUrl: '', operatorIngestSecret: '' }, { id: 'ask-pre-enrol', mode: 'answer' })
+    await recordOperatorAsk(
+      { operatorUrl: 'https://operator.example.test', operatorIngestSecret: '' },
+      { id: 'ask-pre-enrol', mode: 'answer' }
+    )
     expect(calls).toHaveLength(0)
     const queued = loadQueueState(queueDir).items
     expect(queued).toHaveLength(1)
@@ -134,7 +154,7 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
   it('enrolment POSTs only to /v1/enroll on the resolved base', async () => {
     const calls: { url: string; method?: string }[] = []
     configureOperatorEnrollment({
-      getSettings: () => ({ operatorUrl: '', operatorEnrollState: 'unenrolled' }),
+      getSettings: () => ({ operatorUrl: 'https://operator.example.test', operatorEnrollState: 'unenrolled' }),
       now: () => 1_800_000_000_000,
       fetch: (async (input: string | URL | Request, init?: RequestInit) => {
         calls.push({ url: String(input), method: init?.method })
@@ -146,7 +166,10 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
       deviceId: () => 'device-hash',
       idToken: async () => null,
       signedIn: () => false,
-      embeddedToken: () => ({ token: 'METIS-ENR-1.kid0kid0.secretsecret', operatorUrl: DEFAULT_OPERATOR_URL }),
+      embeddedToken: () => ({
+        token: 'METIS-ENR-1.kid0kid0.secretsecret',
+        operatorUrl: 'https://operator.example.test'
+      }),
       currentLicense: () => null,
       applyAutoLicense: async () => ({ ok: false }),
       promote: () => {},
@@ -158,7 +181,73 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
       os: () => 'test'
     })
     await enrollmentTick('contract')
-    expect(calls).toEqual([{ url: `${DEFAULT_OPERATOR_URL}/v1/enroll`, method: 'POST' }])
+    expect(calls).toEqual([{ url: 'https://operator.example.test/v1/enroll', method: 'POST' }])
+    configureOperatorEnrollment(null)
+  })
+})
+
+// An explicitly cleared address means no Operator. An unset address is also none: no host is compiled in.
+describe('explicitly cleared Operator address: nothing phones home', () => {
+  let prior: string | undefined
+  beforeEach(() => {
+    prior = process.env.METIS_OPERATOR_URL
+    process.env.METIS_OPERATOR_URL = ''
+  })
+  afterEach(() => {
+    if (prior === undefined) delete process.env.METIS_OPERATOR_URL
+    else process.env.METIS_OPERATOR_URL = prior
+  })
+
+  it('sends no heartbeat even with a credential', async () => {
+    const calls: string[] = []
+    setOperatorFetchForTests((async (input: string | URL | Request) => {
+      calls.push(String(input))
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch)
+    const r = await operatorHeartbeat({ operatorUrl: '', operatorIngestSecret: 'shared-secret-for-tests' })
+    expect(r.ok).toBe(false)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('drops usage events instead of queueing them', async () => {
+    const calls: string[] = []
+    setOperatorFetchForTests((async (input: string | URL | Request) => {
+      calls.push(String(input))
+      return new Response('{"ok":true}', { status: 200 })
+    }) as typeof fetch)
+    await recordOperatorAsk({ operatorUrl: '', operatorIngestSecret: '' }, { id: 'ask-cleared', mode: 'answer' })
+    expect(calls).toHaveLength(0)
+    expect(loadQueueState(queueDir).items).toHaveLength(0)
+  })
+
+  it('does not enrol, even with an embedded token for another URL', async () => {
+    const calls: string[] = []
+    configureOperatorEnrollment({
+      getSettings: () => ({ operatorUrl: '', operatorEnrollState: 'unenrolled' }),
+      now: () => 1_800_000_000_000,
+      fetch: (async (input: string | URL | Request) => {
+        calls.push(String(input))
+        return new Response('{"ok":true}', { status: 200 })
+      }) as typeof fetch,
+      deviceId: () => 'device-hash',
+      idToken: async () => ({ idToken: 'synthetic-id-token' }),
+      signedIn: () => true,
+      embeddedToken: () => ({
+        token: 'METIS-ENR-1.kid0kid0.secretsecret',
+        operatorUrl: 'https://operator.example.test'
+      }),
+      currentLicense: () => null,
+      applyAutoLicense: async () => ({ ok: false }),
+      promote: () => {},
+      demote: () => {},
+      drop: () => {},
+      revoke: () => {},
+      noteRevokedChecked: () => {},
+      appVersion: () => '2.12.0-test',
+      os: () => 'test'
+    })
+    await enrollmentTick('contract')
+    expect(calls).toEqual([])
     configureOperatorEnrollment(null)
   })
 })
@@ -166,7 +255,7 @@ describe('operatorHeartbeat DEFAULT_OPERATOR_URL fallback', () => {
 describe('Open Operator uses resolveOperatorBaseUrl', () => {
   const source = readFileSync(join(__dirname, 'index.ts'), 'utf8').replace(/\r\n/g, '\n')
 
-  it('opens the resolved HTTPS base so empty Settings still reach the shipped Worker', () => {
+  it('opens the resolved HTTPS base, which is empty until an Operator URL is configured', () => {
     const start = source.indexOf('ipcMain.handle(IPC.operatorOpen')
     expect(start).toBeGreaterThan(-1)
     const block = source.slice(start, source.indexOf('ipcMain.handle(IPC.licenseActivate', start))

@@ -1,6 +1,6 @@
 /**
  * local-runtime.ts — lifecycle manager for the `llama-server` sidecar that powers Métis Local (on-device
- * suggest/summary/vision). Owns the child process, the ephemeral loopback port, and a per-app-session
+ * suggest and summary). Owns the child process, the ephemeral loopback port, and a per-app-session
  * api key; none of the three are ever logged or exposed outside this module (the renderer gets only
  * derived readiness booleans — see PLAN.md §4.3/§4.6). The api key is handed to the child via the
  * LLAMA_API_KEY environment variable (never a `--api-key` argv flag), so it never appears in `ps`/
@@ -21,6 +21,7 @@ import { observeSidecar } from '../infra/observability/sidecar-events'
 import { errMsg } from './shared'
 import { recordSidecarIntent, recordSidecarSpawned, recordSidecarSupervisedSpawned } from '../infra/process/registry'
 import { markSidecarProcessUsable, spawnSidecarProcess, stopSidecarProcess } from '../infra/process/supervisor'
+import { childEnv } from '../child-env'
 import { assertLegacyRuntimeClosure } from '../features/components/speech-pack/package-runtime-state'
 
 export type LlamaPlatform = 'mac' | 'win'
@@ -30,12 +31,6 @@ export type BinaryVariant = WinVariant | 'mac'
 export interface ModelPaths {
   gguf: string
   mmproj: string
-  /** MQA-270 (B1): whether the multimodal projector is loaded. Measured on the pinned binary: llama-server
-   *  loads the mmproj AT STARTUP, not lazily ("srv load_model: loaded multimodal model" prints before
-   *  "listening on") — costing 1.03 GB private on the CPU profile whether or not a vision ask ever comes.
-   *  false spawns with --no-mmproj; a later vision request restarts through start()'s existing switch
-   *  path, which already drains in-flight streams. */
-  vision: boolean
   /** Machine-aware sizing (local-models.ts spawnProfileFor). Travels with the paths so the spawn is
    *  fully described by one object and no caller has to know the model's sizing. */
   ctxSize: number
@@ -129,8 +124,6 @@ export function resolveBinaryPath(platform: LlamaPlatform = detectPlatform()): B
 export interface SpawnArgsInput {
   gguf: string
   mmproj: string
-  /** MQA-270 (B1): load the multimodal projector? See ModelPaths.vision. */
-  vision: boolean
   /** Total context across the slots. Per-model AND per-machine — see local-models.ts spawnProfileFor. */
   ctxSize: number
   /** Concurrent slots (`--parallel`). */
@@ -149,22 +142,9 @@ export interface SpawnArgsInput {
  * `--cache-reuse`
  * is deliberately absent: the live spike log shows llama.cpp disables it for multimodal loads, so the
  * per-slot `cache_prompt` request field (shared.ts's llamaSlotOptions, set by the future local strategy)
- * is the load-bearing prompt-cache mechanism instead. `--reasoning off` is mandatory — without it Qwen3.5
+ * is the load-bearing prompt-cache mechanism instead. `--reasoning off` is mandatory to keep thinking tokens off
  * emits into `reasoning_content` and `content` comes back empty.
  */
-/**
- * llama-server slots (`--parallel`). Exported because ROUTING needs it: with every slot busy, a further
- * request queues inside the sidecar and produces no tokens until one frees, which the ask path cannot
- * tell apart from a hung model — measured, a third concurrent ask sat for 48s and then failed with
- * "Stream timed out — no response from the model." Callers use this to route elsewhere instead of waiting.
- */
-export const LOCAL_PARALLEL_SLOTS = 2
-
-/** True when every sidecar slot is already serving a stream, so a new one would only queue. */
-export function atCapacity(): boolean {
-  return activeStreamCount >= LOCAL_PARALLEL_SLOTS
-}
-
 /** MQA-270 (B5): threads for llama-server, leaving headroom for everything else. Unpinned, llama.cpp's
  *  `-t -1` resolves to EVERY physical core — measured n_threads=8 on an 8-core box — which on a 4-core
  *  laptop starves the Electron renderer and the Parakeet ASR worker simultaneously: the "Metis lags"
@@ -182,10 +162,8 @@ export function buildSpawnArgs(input: SpawnArgsInput, threads = inferenceThreads
   return [
     '-m',
     input.gguf,
-    // MQA-270 (B1): the projector is start-up-loaded, never lazy, so --no-mmproj is the only way to not
-    // pay its 1.03 GB when no vision surface is live. --no-mmproj-offload does NOT free it (measured
-    // 5589 vs 5614 MB); both flags verified against the pinned b9957 binary's --help.
-    ...(input.vision ? ['--mmproj', input.mmproj] : ['--no-mmproj']),
+    // The projector is never loaded. Screen asks are on-device OCR text, so every spawn uses --no-mmproj.
+    '--no-mmproj',
     '--host',
     '127.0.0.1',
     '--port',
@@ -271,6 +249,10 @@ let startPromise: Promise<void> | null = null
 // resolvers for any start() call currently blocked in waitForDrain() below.
 let activeStreamCount = 0
 let drainWaiters: Array<() => void> = []
+// stop() advances this so a stream that began before the sidecar was killed cannot endStream() into a
+// later stream's count. A deferred model switch waits on drainWaiters; stop() releases those waiters.
+let streamGeneration = 0
+const openStreamGenerations: number[] = []
 // Sticky Windows CPU fallback. spawnCandidates' Vulkan->CPU fallback only covers a candidate that never
 // reached 'running'; a Vulkan build that initializes fine and then crashes DURING INFERENCE (common on
 // older Intel iGPU drivers) exits via maybeAutoRestart(), which re-spawned the same Vulkan build and
@@ -345,19 +327,39 @@ export function markActivity(): void {
 /** Mark one local HTTP stream as attached to the running sidecar (switch-kill hardening). Call exactly
  *  once, immediately before making the real streamOpenAI() request — never during
  *  ensureLocalRuntimeStarted(), which hasn't touched the wire yet. Paired 1:1 with endStream(). */
-export function beginStream(): void {
+export function beginStream(): number {
   activeStreamCount++
+  openStreamGenerations.push(streamGeneration)
+  return streamGeneration
+}
+
+function releaseDrainWaiters(): void {
+  if (drainWaiters.length === 0) return
+  const waiters = drainWaiters
+  drainWaiters = []
+  for (const resolve of waiters) resolve()
+}
+
+function takeStreamTicket(generation?: number): boolean {
+  const index =
+    generation === undefined
+      ? openStreamGenerations.findIndex((open) => open === streamGeneration)
+      : openStreamGenerations.indexOf(generation)
+  if (index < 0) {
+    if (generation === undefined && openStreamGenerations.length > 0) openStreamGenerations.shift()
+    return false
+  }
+  const ticket = openStreamGenerations[index]
+  openStreamGenerations.splice(index, 1)
+  return ticket === streamGeneration
 }
 
 /** Mark one local HTTP stream as finished — success, error, or abort, exactly once per beginStream()
- *  call. Wakes any start() call currently blocked in waitForDrain() once the count reaches zero. */
-export function endStream(): void {
+ *  call. A generation from before stop() is ignored so a late completion cannot drop a newer stream. */
+export function endStream(generation?: number): void {
+  if (!takeStreamTicket(generation)) return
   if (activeStreamCount > 0) activeStreamCount--
-  if (activeStreamCount === 0 && drainWaiters.length > 0) {
-    const waiters = drainWaiters
-    drainWaiters = []
-    for (const resolve of waiters) resolve()
-  }
+  if (activeStreamCount === 0) releaseDrainWaiters()
 }
 
 /** How many local streams are currently attached to the sidecar. The background screen-preprocess describe
@@ -384,7 +386,6 @@ function spawnAndWaitHealthy(
     const args = buildSpawnArgs({
       gguf: modelPaths.gguf,
       mmproj: modelPaths.mmproj,
-      vision: modelPaths.vision,
       ctxSize: modelPaths.ctxSize,
       parallel: modelPaths.parallel,
       gpuLayers: modelPaths.gpuLayers
@@ -402,10 +403,10 @@ function spawnAndWaitHealthy(
         {
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
-          env: { ...process.env, LLAMA_API_KEY: apiKey }
+          env: childEnv({ LLAMA_API_KEY: apiKey })
         },
         auditLog,
-        process.env,
+        process.env, // supervision flag only; the child environment is the allowlist above
         process.platform,
         {
           onUnsupervisedFallbackSpawned: (fallback) => recordSidecarSpawned('llama-server', fallback, binaryPath, args)
@@ -586,16 +587,10 @@ function maybeAutoRestart(platform: LlamaPlatform): void {
 }
 
 /** True when `a` (the currently-running/loaded model paths, if any) is the SAME model as `b` (a fresh
- *  start() request) — the switch/no-op decision (F2) hinges on this. */
-/** Does the RUNNING configuration `a` satisfy the REQUEST `b`? MQA-270 (B1): vision is one-way sticky —
- *  a runtime holding the projector satisfies a text request (superset), but a text-only runtime does NOT
- *  satisfy a vision request, which forces the switch path and its restart. Without the asymmetry an
- *  interleaved text/vision session would thrash a 14.6 s reload on every alternation; with it, the
- *  projector loads at most once per runtime lifetime and is only released by the idle stop. This
- *  comparison previously ignored vision entirely, which would have reported "same model" and silently
- *  never restarted for the first screen ask. */
+ *  start() request) — the switch/no-op decision (F2) hinges on this. The projector file is part of the
+ *  path identity and is never passed to llama-server. */
 function samePaths(a: ModelPaths | null, b: ModelPaths): boolean {
-  return !!a && a.gguf === b.gguf && a.mmproj === b.mmproj && (a.vision || !b.vision)
+  return !!a && a.gguf === b.gguf && a.mmproj === b.mmproj
 }
 
 /**
@@ -729,6 +724,12 @@ export function stop(): void {
   startGeneration++
   stopChildProcess()
   state = 'stopped'
+  // The child is gone. Wake a model switch parked in waitForDrain(); killing the sidecar does not
+  // call endStream(). Drop the abandoned count so a late endStream cannot touch a newer stream.
+  streamGeneration++
+  activeStreamCount = 0
+  openStreamGenerations.length = 0
+  releaseDrainWaiters()
   if (wasRunning) auditLog('local.runtime.stop', { reason: 'explicit' })
 }
 

@@ -12,6 +12,37 @@ vi.mock('./logger', () => ({
   auditLog: (...args: unknown[]) => auditLogMock(...args)
 }))
 
+/** Holds the NEXT signature check until the test releases it, so a credential change can land inside that await. */
+const verifyGate = vi.hoisted(() => {
+  const g = {
+    next: null as null | { release: Promise<void>; reached: () => void },
+    hold(): { release: () => void; reached: Promise<void> } {
+      let release!: () => void
+      let reached!: () => void
+      const releasePromise = new Promise<void>((r) => (release = r))
+      const reachedPromise = new Promise<void>((r) => (reached = r))
+      g.next = { release: releasePromise, reached }
+      return { release, reached: reachedPromise }
+    }
+  }
+  return g
+})
+vi.mock('@shared/brain-policy', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@shared/brain-policy')>()
+  return {
+    ...real,
+    verifyBrainPolicyPayload: async (secret: string, payload: string, signature: string) => {
+      const gate = verifyGate.next
+      verifyGate.next = null
+      if (gate) {
+        gate.reached()
+        await gate.release
+      }
+      return real.verifyBrainPolicyPayload(secret, payload, signature)
+    }
+  }
+})
+
 import {
   DEFAULT_BRAIN_POLICY_BODY,
   SAFEST_BRAIN_POLICY_BODY,
@@ -65,6 +96,7 @@ beforeEach(() => {
   setBrainPolicyDirForTests(dir)
   resetBrainPolicyStateForTests()
   auditLogMock.mockClear()
+  verifyGate.next = null
 })
 afterEach(() => {
   setBrainPolicyFetchForTests(null)
@@ -198,5 +230,70 @@ describe('verified policy', () => {
     )
     expect(p.brainRetentionMonths).toBe(6)
     expect(p.confidential).toBe('exclude')
+  })
+})
+
+describe('credential change while a request is in flight', () => {
+  const ROTATED = { ...MANAGED, operatorIngestSecret: 'rotated' }
+
+  it("a reply for the old credential that lands after the new one loaded does not reset the new credential's state", async () => {
+    let releaseA!: (r: Response) => void
+    const aReply = new Promise<Response>((r) => (releaseA = r))
+    let fetchEntered!: () => void
+    const aInFetch = new Promise<void>((r) => (fetchEntered = r))
+    setBrainPolicyFetchForTests(() => {
+      fetchEntered()
+      return aReply
+    })
+    const a = refreshBrainPolicy(MANAGED)
+    await aInFetch // A is now waiting on its fetch, past loadFromDisk
+    setBrainPolicyFetchForTests(async () => reply(signed(doc({ brainRetentionMonths: 3 }), 'rotated')))
+    await refreshBrainPolicy(ROTATED)
+    expect(effectiveAdminBrainPolicy(ROTATED)).toMatchObject({ brainRetentionMonths: 3 })
+    releaseA(reply(unmanaged(NOW)))
+    await a
+    expect(effectiveAdminBrainPolicy(ROTATED)).toMatchObject({ brainRetentionMonths: 3 })
+    expect(effectiveAdminBrainPolicy(MANAGED)).toBe(SAFEST_BRAIN_POLICY_BODY)
+    expect(JSON.parse(readFileSync(join(dir, 'brain-policy-cache.json'), 'utf8')).policy).toMatchObject({
+      brainRetentionMonths: 3
+    })
+  })
+
+  it("an old-credential 'not managed' proof verified after the new credential loaded cannot open the new seat or poison its rollback check", async () => {
+    let current: unknown = unmanaged(NOW)
+    let calls = 0
+    let releaseB!: () => void
+    const bMayFetch = new Promise<void>((r) => (releaseB = r))
+    setBrainPolicyFetchForTests(async () => {
+      if (++calls > 1) await bMayFetch // B's reply is held back so A finishes its write first
+      return reply(current)
+    })
+    const gate = verifyGate.hold()
+    const a = refreshBrainPolicy(MANAGED)
+    await gate.reached // A's fetch is parsed; A is inside the signature check
+    current = signed(doc({ version: NOW - 10, updatedAt: NOW - 10, brainRetentionMonths: 3 }), 'rotated')
+    const b = refreshBrainPolicy(ROTATED) // synchronously: loadedFor and heldScope are now the rotated scope
+    gate.release()
+    await a
+    releaseB()
+    await b
+    expect(effectiveAdminBrainPolicy(ROTATED)).toMatchObject({ brainRetentionMonths: 3 })
+    expect(auditLogMock).not.toHaveBeenCalledWith('operator.brain_policy.rejected', { reason: 'rollback' })
+    expect(effectiveAdminBrainPolicy(MANAGED)).toBe(SAFEST_BRAIN_POLICY_BODY)
+  })
+
+  it('a cached document for the old credential verified after the new credential loaded is not held for the new one', async () => {
+    setBrainPolicyFetchForTests(async () => reply(signed(doc({ coaching: false }))))
+    await refreshBrainPolicy(MANAGED) // cache file now holds the shared-secret document
+    resetBrainPolicyStateForTests()
+    const gate = verifyGate.hold()
+    const a = primeBrainPolicy(MANAGED)
+    await gate.reached // A read its cache entry and is inside the signature check
+    const b = primeBrainPolicy(ROTATED)
+    gate.release()
+    await a
+    await b
+    expect(effectiveAdminBrainPolicy(ROTATED)).toBe(SAFEST_BRAIN_POLICY_BODY)
+    expect(adminBrainPolicyStatus(ROTATED).verified).toBe(false)
   })
 })

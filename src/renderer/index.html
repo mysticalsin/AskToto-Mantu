@@ -4,18 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!--
-      This list covers what the RENDERER may reach: its own origin and asr-model:// (packaged Whisper reads
-      weights and ORT WASM only from there). No remote host is named: the Hugging Face / jsDelivr hosts the
-      dev-only remote model fallback needs are added by the dev server alone (scripts/renderer-csp-dev.ts).
-      blob: stays because ORT imports its cross-origin loader through a blob URL.
-      Arbitrary HTTPS is intentionally not allowed.
-      Provider chat/completions traffic is not renderer traffic: every ask is streamed from the main process
-      (src/main/llm/*, Node's fetch), which no page CSP applies to. Provider and Dust API hosts are therefore
-      deliberately absent (SEC-212 W5): a compromised renderer must not be able to post data to them.
+      connect-src is what this page and its workers may fetch. Arbitrary HTTPS is intentionally not allowed.
+      Provider chat is not renderer traffic: every ask is streamed from the main process (src/main/llm/*,
+      Node's fetch), which no page CSP applies to, so provider hosts are absent here and asks still work.
+      huggingface.co, *.hf.co and cdn.jsdelivr.net stay for the development remote speech worker.
+      Production bundled speech sets allowRemoteModels off and uses asr-model:.
 
-      Cloudflare is therefore deliberately absent too, and could not be pinned even if it were needed: its
+      Cloudflare is deliberately absent too, and could not be pinned even if it were needed: its
       endpoint is the OPERATOR's own Worker URL, different per install (settings.cloudflareBaseUrl), so the
-      only connect-src that would cover it is a blanket https: — exactly the arbitrary-HTTPS grant this
+      only connect-src that would cover it is a blanket https:, exactly the arbitrary-HTTPS grant this
       policy exists to refuse. Widening it for one main-process provider would weaken the renderer for
       every other one. If a renderer-side Cloudflare call is ever genuinely needed, pin that single
       operator URL in a custom build rather than opening the wildcard.
@@ -25,7 +22,15 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; frame-src 'none'; img-src 'self' data: blob:; media-src 'self' blob: data: https://d8j0ntlcm91z4.cloudfront.net; connect-src 'self' blob: asr-model:; script-src 'self' 'wasm-unsafe-eval' blob: asr-model:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:;"
+      content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; frame-src 'none';
+        img-src 'self' data: blob:;
+        media-src 'self' blob: data: https://d8j0ntlcm91z4.cloudfront.net;
+        connect-src 'self' blob: asr-model:
+          https://huggingface.co https://cdn.jsdelivr.net https://*.hf.co;
+        script-src 'self' 'wasm-unsafe-eval' blob: asr-model:;
+        style-src 'self' 'unsafe-inline';
+        font-src 'self' data:;
+        worker-src 'self' blob:;"
     />
     <title>Métis</title>
     <script src="./onboarding-boot-gate.js"></script>

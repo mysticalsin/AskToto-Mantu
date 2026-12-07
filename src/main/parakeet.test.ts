@@ -31,6 +31,18 @@ vi.mock('electron', () => ({
 }))
 vi.mock('node:https', () => ({ get: network.httpsGet }))
 vi.mock('node:child_process', () => ({ execFile: network.execFile }))
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(() => ({ asrEntityBias: false, asrCorrections: [] as { to?: string }[] })),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames(),
+  brainWriteGeneration: () => 0
+}))
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 
 import { ensureParakeetModel, parakeetModelReady, parakeetRelease, parakeetTranscribe } from './parakeet'
@@ -41,6 +53,11 @@ import {
   setAsrEnsureTestHooks,
   type AsrEnsureTestHooks
 } from './asr-bundled-ensure'
+
+/** A chunk with speech-level energy: an all-zero one is skipped before it reaches the host. */
+function speechChunk(length = 16): Float32Array {
+  return new Float32Array(length).fill(0.1)
+}
 
 function withTestResources(hooks: Omit<AsrEnsureTestHooks, 'bundledResourceRoot'> = {}): AsrEnsureTestHooks {
   return { ...hooks, bundledResourceRoot: () => paths.resources }
@@ -129,7 +146,7 @@ describe('bundled Parakeet runtime', () => {
       return pathPending
     })
     try {
-      const pending = parakeetTranscribe(new Float32Array(16))
+      const pending = parakeetTranscribe(speechChunk())
       await pathStarted
       await parakeetRelease()
       releasePath('/tmp/obsolete-model-path')
@@ -165,6 +182,12 @@ describe('bundled Parakeet runtime', () => {
       ready.mockRestore()
       ensure.mockRestore()
     }
+  })
+
+  it('resolves an all-zero chunk with empty text and never reaches the host', async () => {
+    writeParakeet(join(paths.resources, 'asr', 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'))
+    await expect(parakeetTranscribe(new Float32Array(16_000))).resolves.toBe('')
+    expect(nativeHost.fork).not.toHaveBeenCalled()
   })
 
   it('a development fetch failure stays an honest connection error', async () => {

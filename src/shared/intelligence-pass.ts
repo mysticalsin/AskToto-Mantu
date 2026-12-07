@@ -7,13 +7,14 @@ import type { Settings } from './ipc'
 export const INTELLIGENCE_UPDATE_LABEL = 'Update Intelligence'
 export const INTELLIGENCE_UPDATING_LABEL = 'Updating'
 
-export const INTELLIGENCE_PASS_NO_PROVIDER =
-  'Turn on Local AI in Settings, or connect an API provider, to update Intelligence.'
+export const INTELLIGENCE_PASS_NO_PROVIDER = 'Connect an API provider in Settings to update Intelligence.'
 
 export const LOCAL_ONLY_INTELLIGENCE_UNAVAILABLE =
-  'Local-only meeting processing is enabled, but Métis Local is not ready. Open Settings → AI → Local AI. Nothing was sent to the cloud.'
+  'Local-only meeting processing is not ready. Connect an API provider in Settings → AI. Nothing was sent to the cloud.'
 
-export function intelligenceRequiresLocal(s: Pick<Settings, 'localLlm' | 'routingMode' | 'brainConsolidation'>): boolean {
+export function intelligenceRequiresLocal(
+  s: Pick<Settings, 'localLlm' | 'routingMode' | 'brainConsolidation'>
+): boolean {
   return s.localLlm.useFor.summary || s.routingMode === 'local' || s.brainConsolidation.preferLocal
 }
 
@@ -25,13 +26,20 @@ export function intelligenceNoProviderMessage(
 }
 
 export const INTELLIGENCE_PASS_BOTH_FAILED =
-  'Local AI and the API could not update Intelligence. Check Settings → Local AI, then your API provider.'
+  'The API could not update Intelligence. Check your API provider in Settings → AI.'
 
 export const INTELLIGENCE_PASS_EMPTY =
   'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'
 
 export const INTELLIGENCE_UPDATE_UNCONFIRMED =
   'Could not confirm the Intelligence update. Check its status before trying again.'
+
+export const SIGN_IN_INDEX_COPY = 'Sign in with your Mantu account first.'
+
+export function isSignInError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return message.includes('Not signed in')
+}
 
 export const INTELLIGENCE_STATUS_UNAVAILABLE =
   'The Intelligence update may still be running. Could not refresh its status; reopen Intelligence to check.'
@@ -56,9 +64,10 @@ export async function startIntelligenceUpdateFromClick(host: {
   let result: IntelligencePassResult
   try {
     result = await host.runPass()
-  } catch {
-    host.setError(INTELLIGENCE_UPDATE_UNCONFIRMED)
-    return { queued: 0, error: INTELLIGENCE_UPDATE_UNCONFIRMED }
+  } catch (err) {
+    const message = isSignInError(err) ? SIGN_IN_INDEX_COPY : INTELLIGENCE_UPDATE_UNCONFIRMED
+    host.setError(message)
+    return { queued: 0, error: message }
   }
   if (result.error) {
     host.setError(result.error)

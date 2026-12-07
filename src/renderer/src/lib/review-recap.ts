@@ -12,23 +12,43 @@ export interface ReviewRecapInput {
   recapGenRunId: string
   /** recapGen's text at the moment the current run started. */
   recapGenPrevText: string
-  /** The live session's recap answer (ask.answer). */
+  /** The shared ask slot. It may still hold an earlier question, not this meeting's recap. */
   liveAnswer: AnswerState | null
+  /** Answer id recorded when this meeting's recap run started. Empty when it did not start one. */
+  liveRecapRunId: string
+  /** True when the live transcript has no speech. The caller trims, matching maybeFireRecap. */
+  transcriptEmpty: boolean
 }
 
 export interface ReviewRecap {
   generatingThisPm: boolean
   recapGenDisplay: AnswerState | null
   displayedRecapStatus: RecapStatus | undefined
+  /** This meeting's recap, or null when the slot is not that recap or the transcript is empty. */
+  liveRecap: AnswerState | null
+}
+
+/** Live Review summary: this meeting's recap only, and only when there is speech to summarize. */
+function liveMeetingRecap(input: ReviewRecapInput): AnswerState | null {
+  const answer = input.liveAnswer
+  if (input.transcriptEmpty || !answer || !input.liveRecapRunId || answer.id !== input.liveRecapRunId) {
+    return null
+  }
+  // run() keeps the previous answer's text until the first token, and only while that run is streaming.
+  // A settled run has already dropped that text, so its error or incomplete status still shows.
+  if (answer.streaming && answer.awaitingFirst) return null
+  return answer
 }
 
 /**
  * What Review shows for the recap of a past meeting mid-generation, plus the recap status it displays.
  * Pure derivation of the inputs: a stale or foreign recapGen answer is replaced by a neutral pending
  * placeholder, and a hollow completion is turned into a readable error with the usual Retry.
+ * The live summary is separate, so a previous ask cannot become this meeting's summary.
  */
 export function resolveReviewRecap(input: ReviewRecapInput): ReviewRecap {
-  const { pastMeeting: pm, recapGenAnswer, recapGenRunId, recapGenPrevText, liveAnswer } = input
+  const { pastMeeting: pm, recapGenAnswer, recapGenRunId, recapGenPrevText } = input
+  const liveRecap = liveMeetingRecap(input)
   // A past meeting mid-generation (button click or an import that just landed) shows recapGen's
   // streaming answer in place instead of the still-empty static recap — once it settles and persists,
   // recapGenTarget clears and this falls back to the now-populated pastMeeting.recap on the next render.
@@ -58,6 +78,6 @@ export function resolveReviewRecap(input: ReviewRecapInput): ReviewRecap {
     ? recapGenDisplay?.completion === 'incomplete'
       ? 'incomplete'
       : undefined
-    : (pm?.recapStatus ?? (!pm && liveAnswer?.completion === 'incomplete' ? 'incomplete' : undefined))
-  return { generatingThisPm, recapGenDisplay, displayedRecapStatus }
+    : (pm?.recapStatus ?? (!pm && liveRecap?.completion === 'incomplete' ? 'incomplete' : undefined))
+  return { generatingThisPm, recapGenDisplay, displayedRecapStatus, liveRecap }
 }

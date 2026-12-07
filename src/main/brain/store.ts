@@ -41,12 +41,12 @@ import { readStableSnapshotBytes } from '../infra/storage/stable-read'
 import { mainLog, auditLog } from '../logger'
 import { fileKeyState, isKeychainAvailable } from '../secrets'
 import { cloneEntity } from './entity-values'
-import type { BrainEntityKind } from './entity-snapshot'
 import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
-import { brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
-import { assertMemoryOpen } from '../memory-partition/memory-access'
+import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
+import { brainDir, brainPreservedRelDir, brainRelDir, FORGOTTEN_FILE } from './brain-root'
+import { assertMemoryOpen, noteStorePurge } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
   readBrainEntityFingerprint,
@@ -87,14 +87,48 @@ function ensureDirs(settings: Settings): string {
   return root
 }
 
-// Per-file parse cache validated by (mtimeMs, size), mirroring the proven pattern in recall.ts (readCache).
+// Per-file parse cache validated by (mtimeMs, ctimeMs, size), mirroring the proven pattern in recall.ts (readCache).
 // Three independent pollers (Mantu Intelligence dashboard status, RecallView's brain badge, the full
 // brainRead dataset) hit these same index/graph/entity files every 3-10s — without this, every poll
 // re-read + decrypted + JSON.parsed + zod-validated every file from scratch. A stat() replaces that full
-// round trip when the file is unchanged; any mtime/size change (including our own writes, see writeJson
-// below) re-reads. Corrupt/absent files cache `null` too, so they stop costing repeated reads.
-const jsonCache = new Map<string, { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }>()
+// round trip when the file is unchanged; any mtime/ctime/size change (including our own writes, see writeJson
+// below) re-reads. Failed parses/decodes are NEVER cached so a transient placeholder, locked keystore, or
+// sharing violation can never poison the cache or masquerade as an absent file.
+interface JsonCacheEntry {
+  mtimeMs: number
+  ctimeMs?: number
+  size: number
+  bytes: number
+  value: unknown
+}
+const jsonCache = new Map<string, JsonCacheEntry>()
 const JSON_CACHE_MAX = 2000 // safety valve — see recall.ts's identical guard
+const JSON_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MB resident budget for 8 GB laptops
+let jsonCacheBytes = 0
+
+function deleteJsonCacheKey(key: string): void {
+  const existing = jsonCache.get(key)
+  if (!existing) return
+  jsonCache.delete(key)
+  jsonCacheBytes = Math.max(0, jsonCacheBytes - existing.bytes)
+}
+
+function touchJsonCache(
+  key: string,
+  entry: { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }
+): void {
+  deleteJsonCacheKey(key)
+  const bytes = Math.max(256, entry.size)
+  // Never let one huge extraction push out the whole working set.
+  if (bytes > JSON_CACHE_MAX_BYTES) return
+  while (jsonCache.size >= JSON_CACHE_MAX || jsonCacheBytes + bytes > JSON_CACHE_MAX_BYTES) {
+    const oldestKey = jsonCache.keys().next().value
+    if (oldestKey === undefined) break
+    deleteJsonCacheKey(oldestKey)
+  }
+  jsonCache.set(key, { ...entry, bytes })
+  jsonCacheBytes += bytes
+}
 
 /** Bumps on every writeJson. Receipt Mode's match-key cache must not rely on directory mtime alone:
  *  a same-ms rewrite (alias added to an existing entity) can leave mtime unchanged on a busy disk. */
@@ -110,27 +144,32 @@ export function brainWriteGeneration(): number {
 export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown) => T): T | null {
   const p = join(brainDir(settings), rel)
   let mtimeMs: number
+  let ctimeMs: number
   let size: number
   try {
     const st = statSync(p)
     mtimeMs = st.mtimeMs
+    ctimeMs = st.ctimeMs
     size = st.size
   } catch {
-    jsonCache.delete(p)
+    deleteJsonCacheKey(p)
     return null
   }
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.value as T
-  let value: T | null
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+    touchJsonCache(p, hit)
+    return hit.value as T
+  }
+  let value: T
   try {
     value = parse(JSON.parse(readSavedFile(p)))
   } catch {
-    // Corrupt/undecryptable file — callers treat as absent and ingest will rewrite it.
-    // index.json never goes through readJson; its read/replace rules live in loadIndex (M2-0003).
-    value = null
+    // Transient sharing violation, unhydrated placeholder, locked keystore, or corrupt bytes:
+    // never poison jsonCache with null so the next read retries once the file recovers.
+    deleteJsonCacheKey(p)
+    return null
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, size, value })
+  touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
   return value
 }
 
@@ -145,33 +184,103 @@ export async function loadJson<T>(
   const p = join(brainDir(settings, root), rel)
   const gateway = storageAt(resolveMeetingsFolder(settings))
   const path = join(root, rel)
+  const genBefore = _writeGen
   const fileClass = (await classifyAll(gateway, [path])).get(path)
   if (!fileClass || fileClass.status === 'missing') {
-    jsonCache.delete(p)
+    deleteJsonCacheKey(p)
     return { status: 'ok', value: null }
   }
   if (!('version' in fileClass)) return { status: 'unavailable' }
   const { mtimeMs, ctimeMs, size } = fileClass.version
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size)
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+    touchJsonCache(p, hit)
     return { status: 'ok', value: hit.value as T | null }
+  }
   if (fileClass.status !== 'ok') return { status: 'unavailable' }
   const read = await gateway.read(path)
   if (read.status === 'missing') {
-    jsonCache.delete(p)
+    deleteJsonCacheKey(p)
     return { status: 'ok', value: null }
   }
   if (read.status !== 'ok') return { status: 'unavailable' }
-  let value: T | null
+  let value: T
   try {
     const decoded = decodeSavedResult(read.bytes)
-    value = decoded.ok ? parse(JSON.parse(decoded.text)) : null
+    if (!decoded.ok) {
+      deleteJsonCacheKey(p)
+      return { status: 'unavailable' }
+    }
+    value = parse(JSON.parse(decoded.text))
   } catch {
-    value = null
+    deleteJsonCacheKey(p)
+    return { status: 'unavailable' }
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, ctimeMs, size, value })
+  // Drop stale in-flight cache population if writeJson ran concurrently during the read.
+  if (_writeGen === genBefore) {
+    touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+  }
   return { status: 'ok', value }
+}
+
+/**
+ * Batched equivalent of `loadJson`: classifies all relative paths in ONE storage-gateway call, serves
+ * unchanged files straight from the stat-validated `jsonCache`, and reads only changed/uncached files
+ * with bounded concurrency. Cuts up to 500 per-file classify round-trips down to 1.
+ */
+export async function loadJsonBatch<T>(
+  settings: Settings,
+  rels: readonly string[],
+  parse: (v: unknown, rel: string) => T,
+  concurrency = 16
+): Promise<Array<T | null>> {
+  if (rels.length === 0) return []
+  const root = brainRelDir()
+  const baseDir = brainDir(settings, root)
+  const gateway = storageAt(resolveMeetingsFolder(settings))
+  const paths = rels.map((rel) => join(root, rel))
+  const genBefore = _writeGen
+  const classes = await classifyAll(gateway, paths)
+  const results = await mapWithConcurrency(rels, concurrency, async (rel, idx) => {
+    const path = paths[idx] as string
+    const p = join(baseDir, rel)
+    const fileClass = classes.get(path)
+    if (!fileClass || fileClass.status === 'missing') {
+      deleteJsonCacheKey(p)
+      return null
+    }
+    if (!('version' in fileClass)) return null
+    const { mtimeMs, ctimeMs, size } = fileClass.version
+    const hit = jsonCache.get(p)
+    if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+      touchJsonCache(p, hit)
+      return hit.value as T | null
+    }
+    if (fileClass.status !== 'ok') return null
+    const read = await gateway.read(path)
+    if (read.status === 'missing') {
+      deleteJsonCacheKey(p)
+      return null
+    }
+    if (read.status !== 'ok') return null
+    let value: T
+    try {
+      const decoded = decodeSavedResult(read.bytes)
+      if (!decoded.ok) {
+        deleteJsonCacheKey(p)
+        return null
+      }
+      value = parse(JSON.parse(decoded.text), rel)
+    } catch {
+      deleteJsonCacheKey(p)
+      return null
+    }
+    if (_writeGen === genBefore) {
+      touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+    }
+    return value
+  })
+  return results.map((item) => item ?? null)
 }
 
 async function listBrainNames(settings: Settings, relDir: string): Promise<string[] | null> {
@@ -183,11 +292,11 @@ async function listBrainNames(settings: Settings, relDir: string): Promise<strin
 export async function writeJson(settings: Settings, rel: string, value: unknown): Promise<void> {
   ensureDirs(settings)
   const p = join(brainDir(settings), rel)
-  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts)
-  // Invalidate rather than pre-populate: `value` here is the pre-serialize object, not necessarily
-  // byte-identical to what a fresh parse() of the written JSON would yield (zod defaults/transforms) —
-  // and relying on mtime alone risks a same-mtime rapid write-then-read on low-resolution filesystems.
-  jsonCache.delete(p)
+  // Asked again at the rename: a purge that landed while the bytes were being written must not see them land.
+  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts, () => assertMemoryOpen())
+  // Invalidate rather than pre-populate: `value` is the pre-serialize object, not necessarily what a fresh parse of
+  // the written JSON yields (zod defaults and transforms), and mtime alone can miss a same-mtime write-then-read.
+  deleteJsonCacheKey(p)
   _writeGen += 1
 }
 
@@ -646,6 +755,15 @@ export const loadAccount = async (s: Settings, slug: string): Promise<AccountEnt
   )
   return loaded.status === 'ok' ? loaded.value : null
 }
+export const loadAccountsBatch = async (s: Settings, slugs: readonly string[]): Promise<AccountEntity[]> => {
+  if (slugs.length === 0) return []
+  const rels = slugs.map((slug) => join('entities', 'account', `${slug}.json`))
+  const slugByRel = new Map(rels.map((rel, i) => [rel, slugs[i] as string]))
+  const loaded = await loadJsonBatch(s, rels, (v, rel) =>
+    migrateAccount(AccountEntitySchema.parse(v), slugByRel.get(rel) ?? '')
+  )
+  return loaded.filter((a): a is AccountEntity => a !== null)
+}
 export const writeAccount = async (s: Settings, slug: string, v: AccountEntity): Promise<void> => {
   ensureV1Backup(s)
   await writeJson(s, join('entities', 'account', `${slug}.json`), v)
@@ -675,45 +793,87 @@ const ENTITY_NAMES_CAP = 500
  */
 export async function loadEntityDisplayNames(s: Settings): Promise<{ names: string[] }> {
   const [personSlugs, accountSlugs] = await Promise.all([loadEntitySlugs(s, 'person'), loadEntitySlugs(s, 'account')])
-  const loads = [
-    ...personSlugs.map((slug) => () => loadPerson(s, slug)),
-    ...accountSlugs.map((slug) => () => loadAccount(s, slug))
-  ]
-  // D8-6: 16 reads at a time, and no new read once 500 names are in hand (the list is capped at 500).
-  const seen = new Set<string>()
-  const loaded = await mapWithConcurrency(
-    loads,
-    16,
-    async (load) => {
-      const name = (await load())?.name
-      if (name) seen.add(name)
-      return name
-    },
-    () => seen.size >= ENTITY_NAMES_CAP
-  )
-  return { names: Array.from(new Set(loaded.filter((n): n is string => !!n))).slice(0, ENTITY_NAMES_CAP) }
+  const entries = [
+    ...personSlugs.map((slug) => ({ kind: 'person' as const, slug, rel: join('entities', 'person', `${slug}.json`) })),
+    ...accountSlugs.map((slug) => ({ kind: 'account' as const, slug, rel: join('entities', 'account', `${slug}.json`) }))
+  ].slice(0, ENTITY_NAMES_CAP * 2)
+  if (entries.length === 0) return { names: [] }
+  const root = brainRelDir()
+  const baseDir = brainDir(s, root)
+  const gateway = storageAt(resolveMeetingsFolder(s))
+  const paths = entries.map((e) => join(root, e.rel))
+  const genBefore = _writeGen
+  const classes = await classifyAll(gateway, paths)
+  const names = new Set<string>()
+  const CHUNK = 16
+  for (let offset = 0; offset < entries.length && names.size < ENTITY_NAMES_CAP; offset += CHUNK) {
+    const batch = entries.slice(offset, offset + CHUNK)
+    const parsed = await Promise.all(
+      batch.map(async (entry, i) => {
+        const path = paths[offset + i] as string
+        const p = join(baseDir, entry.rel)
+        const fileClass = classes.get(path)
+        if (!fileClass || fileClass.status === 'missing') {
+          deleteJsonCacheKey(p)
+          return null
+        }
+        if (!('version' in fileClass)) return null
+        const { mtimeMs, ctimeMs, size } = fileClass.version
+        const hit = jsonCache.get(p)
+        if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+          touchJsonCache(p, hit)
+          return hit.value as { name?: string } | null
+        }
+        if (fileClass.status !== 'ok') return null
+        const read = await gateway.read(path)
+        if (read.status !== 'ok') return null
+        try {
+          const decoded = decodeSavedResult(read.bytes)
+          if (!decoded.ok) {
+            deleteJsonCacheKey(p)
+            return null
+          }
+          const value =
+            entry.kind === 'person'
+              ? migratePerson(PersonEntitySchema.parse(JSON.parse(decoded.text)), entry.slug)
+              : migrateAccount(AccountEntitySchema.parse(JSON.parse(decoded.text)), entry.slug)
+          if (_writeGen === genBefore) touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+          return value
+        } catch {
+          deleteJsonCacheKey(p)
+          return null
+        }
+      })
+    )
+    for (const entity of parsed) {
+      if (entity?.name) {
+        names.add(entity.name)
+        if (names.size >= ENTITY_NAMES_CAP) break
+      }
+    }
+  }
+  return { names: Array.from(names) }
 }
 
 /**
- * Set a deal's outcome (open/won/lost) — the human closes the loop the LLM never may (see the
- * DealEntitySchema.outcome doc comment in shared/brain.ts). Returns the updated entity, or null when
- * the slug doesn't match any deal on disk (deleted, mistyped, or never ingested).
+ * Set a deal's outcome (open/won/lost): the human closes the loop the LLM never may (see DealEntitySchema.outcome
+ * in shared/brain.ts). Returns the updated entity, or null when no deal has that slug. A changed outcome also
+ * clears a recorded decision (see clearDealDecisionOnOutcomeChange).
  *
- * MQA-085: takes `withEntityLock` for the same reason settleCommitment does — this is a
- * read-deal → mutate → write-deal round trip over the very file an in-flight ingest merge reads at the
- * top of mergeExtraction and writes back at the bottom, awaiting writeAccount in between. Unlocked, a
- * "mark won" landing in that window is overwritten by the job's older snapshot and the deal silently
- * reverts to 'open'. Its only caller is the brain:setDealOutcome IPC handler, never the lane itself, so
- * there is no re-entrancy risk.
+ * MQA-085: takes `withEntityLock` like settleCommitment: the read-deal, mutate, write-deal round trip races an
+ * in-flight ingest merge over the same file, and an unlocked "mark won" would be overwritten by the job's older
+ * snapshot. Its only caller is the brain:setDealOutcome IPC handler, never the lane, so there is no re-entrancy.
  */
 export async function setDealOutcome(
   s: Settings,
   dealSlug: string,
-  outcome: DealEntity['outcome']
+  outcome: DealEntity['outcome'],
+  resolveDeal?: DealKeyResolver
 ): Promise<DealEntity | null> {
   return withEntityLock(async () => {
     const read = readDeal(s, dealSlug)
     if (!read) return null
+    await clearDealDecisionOnOutcomeChange(s, dealSlug, outcome !== read.outcome, resolveDeal)
     await recordDealOutcomeMark(s, dealSlug, outcome) // D8-2: the human mark is durable first
     const deal = cloneEntity(read)
     deal.outcome = outcome
@@ -722,8 +882,9 @@ export async function setDealOutcome(
   })
 }
 
-/** Entity slugs of a kind (basenames sans .json), sorted: readdirSync order is platform-dependent, and readAliasMap
- *  iterates this, so a stable order keeps alias-key collisions (last write wins) deterministic across machines. */
+/** List entity slugs of a kind (file basenames sans .json). Sorted: readdirSync order is
+ *  platform/filesystem-dependent, and readAliasMap iterates this — a stable order makes alias-key
+ *  collision resolution (last write wins) deterministic across machines and runs. */
 export function listEntities(s: Settings, kind: 'person' | 'account' | 'deal'): string[] {
   const dir = join(brainDir(s), 'entities', kind)
   if (!existsSync(dir)) return []
@@ -733,13 +894,13 @@ export function listEntities(s: Settings, kind: 'person' | 'account' | 'deal'): 
     .sort()
 }
 
-export async function loadEntitySlugs(s: Settings, kind: BrainEntityKind): Promise<string[]> {
-  return (await loadEntitySlugsOrNull(s, kind)) ?? []
-}
-/** Null when the folder cannot be listed at all (degraded or unreadable): "cannot read" is not "nothing there". */
-export async function loadEntitySlugsOrNull(s: Settings, kind: BrainEntityKind): Promise<string[] | null> {
-  const slugs = (await listBrainNames(s, join('entities', kind)))?.filter((f) => f.endsWith('.json'))
-  return slugs?.map((f) => basename(f, '.json')).sort() ?? null
+export async function loadEntitySlugs(s: Settings, kind: 'person' | 'account' | 'deal'): Promise<string[]> {
+  return (
+    (await listBrainNames(s, join('entities', kind)))
+      ?.filter((f) => f.endsWith('.json'))
+      .map((f) => basename(f, '.json'))
+      .sort() ?? []
+  )
 }
 
 export function listMeetingExtractions(s: Settings): string[] {
@@ -769,7 +930,7 @@ export function removeMeetingExtraction(s: Settings, fileSlug: string): { gone: 
   } catch {
     /* fall through to the existence check — a locked file reports gone:false */
   }
-  jsonCache.delete(p)
+  deleteJsonCacheKey(p)
   return { gone: !existsSync(p) }
 }
 
@@ -925,7 +1086,7 @@ export function deletePreservedBrainIndex(
 function assertRebuildKeyContextAllowsPreserve(indexBytes: Buffer): void {
   const kind = envelopeKeyKind(indexBytes)
   if (kind === 'keychain') {
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE || !isKeychainAvailable()) {
+    if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1' || !isKeychainAvailable()) {
       throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
     }
     return
@@ -983,9 +1144,9 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps. Each is escrowed to a sibling `<root>.<stem>-preserve.json`
-// across the wipe and restored after it. The journal's escrow name is unchanged.
-const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE] as const
+// Human-authored root files a rebuild keeps (the correction journal, the human marks, the deal decisions and the erasure
+// suppression list). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, FORGOTTEN_FILE] as const
 
 /**
  * Erase the entire `.brain/` store — every meeting extraction, entity file, the graph, and the index.
@@ -1003,8 +1164,7 @@ const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE] as const
  * nothing and resurrect every misheard/merged-away entity the journal had already fixed — exactly the
  * divergence the correction engine exists to prevent. recallDeleteAll's full-erasure call site leaves
  * this false on purpose: that flow's explicit promise is "every transcript, note, and the knowledge
- * graph" gone, corrections included. Copies the journal's raw on-disk bytes (respects encryption,
- * mirroring ensureV1Backup's cpSync convention above) rather than decrypting/re-encrypting it.
+ * graph" gone, corrections included. The journal's raw bytes are copied as they sit on disk, never re-encrypted.
  */
 export function purgeBrain(
   settings: Settings,
@@ -1031,6 +1191,7 @@ export function purgeBrain(
       }
     }
     const preservedDir = preservedIndexDir(settings)
+    noteStorePurge() // work pinned before this wipe may not write into whatever replaces the store
     if (existsSync(root)) rmSync(root, { recursive: true, force: true })
     if (opts.mode === 'erase') rmSync(preservedDir, { recursive: true, force: true })
     resetMatchKeyCacheForTests() // Receipt Mode must not match against a wiped corpus

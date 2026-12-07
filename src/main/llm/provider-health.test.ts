@@ -36,6 +36,8 @@ describe('isAuthFailure — only credential rejections are remembered (MQA-004)'
     'Unauthorized',
     'invalid_api_key: the key was revoked',
     'Your API key has expired',
+    'expired_oauth_token_error',
+    'The token has expired',
     'permission denied for this model'
   ])('classifies %j as an auth failure', (msg) => {
     expect(isAuthFailure(msg)).toBe(true)

@@ -51,10 +51,11 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
   })
 
   it('Cloudflare is the always-on default; Local AI routing is opt-in (weights still download on open)', () => {
-    // Cloudflare ships with a Worker URL (+ optional embedded key). Local routing stays off until the
-    // user turns it on; the weight download is independent and starts whenever the app opens.
+    // The provider is Cloudflare. No Worker host is compiled in: Settings, managed config, or an
+    // embedded account sets the https endpoint. Local routing stays off until the user turns it on.
     expect(DEFAULT_SETTINGS.provider).toBe('cloudflare')
-    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).toMatch(/^https:\/\//)
+    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).toBe('')
+    expect(DEFAULT_SETTINGS.cloudflareBaseUrl).not.toMatch(/workers\.dev/i)
     expect(DEFAULT_SETTINGS.localLlm.enabled).toBe(false)
     expect(DEFAULT_SETTINGS.localLlm.fallback).toBe(false)
   })
@@ -62,7 +63,7 @@ describe('MQA-219 — the default provider is one decision, in one state, and is
   it('the on-device model still only PREEMPTS when the user asks it to', () => {
     // Tony's routing order: a toggled-on local model wins, otherwise the default provider does. These
     // must stay false or local silently becomes primary for everyone.
-    expect(DEFAULT_SETTINGS.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+    expect(DEFAULT_SETTINGS.localLlm.useFor).toEqual({ suggest: false, summary: false })
   })
 })
 

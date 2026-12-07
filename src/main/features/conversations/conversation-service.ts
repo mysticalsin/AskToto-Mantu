@@ -46,6 +46,12 @@ export interface ConversationServiceDeps {
   store: ConversationStore
   scope(): SealedScope | null
   now(): number
+  /**
+   * Whether the person let Metis keep their chats on this computer (askSaveConversations, off by default). While it
+   * is off nothing is created or written: open refuses to create a thread, append and draftSet refuse. Reads of what
+   * already exists stay available.
+   */
+  saveEnabled(): boolean
   /** The owner's assistants with their archive flag (system assistants included). Throws when they cannot be read. */
   assistants(): Promise<ReadonlyArray<{ id: string; archived: boolean }>>
   /** The saved meetings' own file names. Throws when they cannot be read. */
@@ -68,6 +74,34 @@ export interface ConversationService {
 
 type Refusal = ConversationRefusal['reason']
 
+/**
+ * A meeting thread opened when a listen starts and never given a turn (an empty or aborted listen). It is created
+ * eagerly because the surface needs an id to append to, so it is hidden from the list while it is empty, and replaced
+ * by the next meeting thread instead of piling up as a live thread with no turns (R7-P2-06). A thread that holds a
+ * draft is not empty.
+ */
+const MEETING_ASSISTANT_ID = 'sys-meeting'
+const emptyMeetingShells = (own: readonly ConversationRecord[], drafts: IndexDoc['drafts']): Set<string> => {
+  const drafted = new Set(drafts.map((d) => d.conversationId))
+  return new Set(
+    own
+      .filter(
+        (r) =>
+          r.assistantId === MEETING_ASSISTANT_ID &&
+          r.meetingFile === null &&
+          r.turnCount === 0 &&
+          r.lastSeq === 0 &&
+          r.linkedFrom === null &&
+          r.supersededBy === null &&
+          !drafted.has(r.id)
+      )
+      .map((r) => r.id)
+  )
+}
+
+/** Whether the owner is at the thread cap. Hidden empty meeting shells are not threads the person can see. */
+const atThreadCap = (stored: number, hidden: number): boolean => stored - hidden >= CONVERSATION_LIMIT_PER_OWNER
+
 export function createConversationService(deps: ConversationServiceDeps): ConversationService {
   let lock: Promise<unknown> = Promise.resolve()
   /** Every operation runs alone: one that writes the turn file and then the index must not interleave with another. */
@@ -75,6 +109,15 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
     const result = lock.then(work)
     lock = result.catch(() => undefined)
     return result
+  }
+  /**
+   * Signed out (no owner scope) answers immediately, before the exclusive queue. A second profile must
+   * not wait on a chat open that is still reading the previous profile's assistants or meetings: that
+   * wait is the load that never settles, and it never reaches the sign-in wall.
+   */
+  const whenInScope = <T>(work: () => Promise<T>): Promise<T> => {
+    if (deps.scope() === null) return Promise.resolve(refuse('signed-out') as T)
+    return exclusive(work)
   }
   const audit = (phase: ConversationAuditPhase, detail: { reason?: string; count?: number } = {}): void => {
     try {
@@ -114,74 +157,96 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
 
   return {
     list: () =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
         const read = await deps.store.index.transact(
-          (doc, s) => ({ commit: false, value: doc.conversations.filter(mine(s)).sort(byRecent) }),
+          (doc, s) => {
+            const own = doc.conversations.filter(mine(s))
+            const shells = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+            return { commit: false, value: own.filter((r) => !shells.has(r.id)).sort(byRecent) }
+          },
           scope
         )
         return read.ok ? { ok: true, conversations: read.value.map((r) => viewOf(r, ctx)) } : fromTx(read.reason)
       }),
 
-    open: (input) =>
-      exclusive(async () => {
-        const scope = deps.scope()
-        if (scope === null) return refuse('signed-out')
-        const parsed = OpenRequestSchema.safeParse(input)
-        if (!parsed.success) return refuse('invalid')
-        const { assistantId } = parsed.data
-        const meetingFile = parsed.data.meetingFile ?? null
-        const ctx = await context()
-        if (ctx === null) return refuse('unavailable')
-        if (!ctx.assistantIds.has(assistantId) || ctx.assistantArchived.has(assistantId)) return refuse('not-found')
-        if (meetingFile !== null && !ctx.meetingFiles.has(meetingFile)) return refuse('not-found')
-        const tx = await deps.store.index.transact((doc, s) => {
-          const own = doc.conversations.filter(mine(s))
-          // The newest thread for this pair that was not superseded. A dead one (a lost remote thread) is returned
-          // as it is: it stays readable, and the next append links a successor.
-          const existing = parsed.data.fresh
-            ? undefined
-            : own
-                .filter(
-                  (r) => r.assistantId === assistantId && r.meetingFile === meetingFile && r.supersededBy === null
-                )
-                .sort(byRecent)[0]
-          if (existing) return { commit: false, value: { record: existing, created: false } }
-          if (own.length >= CONVERSATION_LIMIT_PER_OWNER) return { commit: false, value: null }
-          const now = ctx.now
-          const record: ConversationRecord = {
-            id: newConversationId(),
-            ownerKey: s.ownerKey,
-            tenantKey: s.tenantKey,
-            assistantId,
-            meetingFile,
-            remote: null,
-            createdAt: now,
-            updatedAt: now,
-            lastSeq: 0,
-            turnCount: 0,
-            linkedFrom: null,
-            supersededBy: null,
-            anchorTurnId: null,
-            recentRunIds: []
-          }
-          return {
-            commit: true,
-            doc: { ...doc, conversations: [...doc.conversations, record] },
-            value: { record, created: true }
-          }
-        }, scope)
-        if (!tx.ok) return fromTx(tx.reason)
-        if (tx.value === null) return refuse('limit')
-        audit('opened', { count: tx.value.created ? 1 : 0 })
-        return { ok: true, conversation: viewOf(tx.value.record, ctx), created: tx.value.created }
-      }),
+    open: (input) => {
+      // Meetings are read before the exclusive lock. A callback that migrates asks calls list, and list
+      // needs this same lock. Holding it across that read deadlocks the open.
+      if (deps.scope() === null) return Promise.resolve(refuse('signed-out'))
+      const parsed = OpenRequestSchema.safeParse(input)
+      if (!parsed.success) return Promise.resolve(refuse('invalid'))
+      return context().then((ctx) =>
+        whenInScope(async () => {
+          const scope = deps.scope()
+          if (scope === null) return refuse('signed-out')
+          if (ctx === null) return refuse('unavailable')
+          const { assistantId } = parsed.data
+          const meetingFile = parsed.data.meetingFile ?? null
+          if (!ctx.assistantIds.has(assistantId) || ctx.assistantArchived.has(assistantId)) return refuse('not-found')
+          if (meetingFile !== null && !ctx.meetingFiles.has(meetingFile)) return refuse('not-found')
+          let savingOff = false
+          const tx = await deps.store.index.transact((doc, s) => {
+            const own = doc.conversations.filter(mine(s))
+            // The newest thread for this pair that was not superseded. A dead one (a lost remote thread) is returned
+            // as it is: it stays readable, and the next append links a successor.
+            const existing = parsed.data.fresh
+              ? undefined
+              : own
+                  .filter(
+                    (r) => r.assistantId === assistantId && r.meetingFile === meetingFile && r.supersededBy === null
+                  )
+                  .sort(byRecent)[0]
+            if (existing) return { commit: false, value: { record: existing, created: false } }
+            if (!deps.saveEnabled()) {
+              savingOff = true
+              return { commit: false, value: null }
+            }
+            // A new meeting thread replaces the empty, draft-free meeting shells of earlier listens. Any other
+            // assistant's open leaves them alone: a first answer may still be on its way to one.
+            const hidden = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+            const shells = assistantId === MEETING_ASSISTANT_ID ? hidden : new Set<string>()
+            if (atThreadCap(own.length, hidden.size)) return { commit: false, value: null }
+            const now = ctx.now
+            const record: ConversationRecord = {
+              id: newConversationId(),
+              ownerKey: s.ownerKey,
+              tenantKey: s.tenantKey,
+              assistantId,
+              meetingFile,
+              remote: null,
+              createdAt: now,
+              updatedAt: now,
+              lastSeq: 0,
+              turnCount: 0,
+              linkedFrom: null,
+              supersededBy: null,
+              anchorTurnId: null,
+              recentRunIds: []
+            }
+            return {
+              commit: true,
+              doc: {
+                ...doc,
+                conversations: [...doc.conversations.filter((r) => !shells.has(r.id)), record]
+              },
+              value: { record, created: true }
+            }
+          }, scope)
+          if (!tx.ok) return fromTx(tx.reason)
+          if (savingOff) return refuse('unavailable')
+          if (tx.value === null) return refuse('limit')
+          audit('opened', { count: tx.value.created ? 1 : 0 })
+          return { ok: true, conversation: viewOf(tx.value.record, ctx), created: tx.value.created }
+        })
+      )
+    },
 
     history: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = HistoryRequestSchema.safeParse(input)
@@ -230,20 +295,24 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     append: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
+        if (!deps.saveEnabled()) return refuse('unavailable')
         const parsed = AppendRequestSchema.safeParse(input)
         if (!parsed.success) return refuse('invalid')
         const req = parsed.data
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
         const snapshot = await deps.store.index.transact(
-          (doc, s) => ({ commit: false, value: doc.conversations.filter(mine(s)) }),
+          (doc, s) => {
+            const own = doc.conversations.filter(mine(s))
+            return { commit: false, value: { own, hidden: emptyMeetingShells(own, doc.drafts.filter(mine(s))).size } }
+          },
           scope
         )
         if (!snapshot.ok) return fromTx(snapshot.reason)
-        const own = snapshot.value
+        const { own, hidden } = snapshot.value
         const requested = own.find((r) => r.id === req.conversationId)
         if (!requested) return refuse('not-found')
 
@@ -274,7 +343,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         if (link) {
           if (!ctx.assistantIds.has(req.assistantId) || ctx.assistantArchived.has(req.assistantId))
             return refuse('not-found')
-          if (own.length >= CONVERSATION_LIMIT_PER_OWNER) return refuse('limit')
+          if (atThreadCap(own.length, hidden)) return refuse('limit')
         }
         if ((link ? 0 : tail.turnCount) + req.turns.length > CONVERSATION_TURN_LIMIT) return refuse('limit')
         const now = ctx.now
@@ -354,7 +423,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     draftGet: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = DraftGetRequestSchema.safeParse(input)
@@ -367,9 +436,10 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     draftSet: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
+        if (!deps.saveEnabled()) return refuse('unavailable')
         const parsed = DraftSetRequestSchema.safeParse(input)
         if (!parsed.success) return refuse('invalid')
         const { conversationId, text } = parsed.data
@@ -393,7 +463,7 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
       }),
 
     setAnchor: (input) =>
-      exclusive(async () => {
+      whenInScope(async () => {
         const scope = deps.scope()
         if (scope === null) return refuse('signed-out')
         const parsed = SetAnchorRequestSchema.safeParse(input)

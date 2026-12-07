@@ -13,7 +13,8 @@ mac-show: Totos-Mac 11:52–11:53pm ET
 
 Do not merge. Do not pack. Version stays 1.8.3. READY TO MERGE stays no.
 
-Keep: KineticGrid after the lady beat. Skip setup only after the permissions step, with consent (D-27). No starfield. Opaque exclusive `#05010A` hero hold (never `#3A0B6B` first paint). Hide 8×2 leftover out.
+Keep: KineticGrid after the lady beat. There is No Skip. No starfield. Opaque exclusive `#05010A` hero hold
+(never `#3A0B6B` first paint). Hide 8×2 leftover out.
 
 ## 1. Your setup loading orb (HARD)
 
@@ -34,7 +35,7 @@ blocked / restart / skipped = those labels
 - `localModelRowStatus`: `downloading` and `not-downloaded` → `loading`. `download-failed` / `insufficient-disk` stay `action`. RAM-gated stays `blocked`.
 - UI: `checking` and `loading` render `InlineOrb` / `AgentStatus` `kind="loading"` (`data-agent-status=loading`). Never the **needed** span.
 - Real progress in `(0, 1)` → AgentStatus `percent` (1–99). Empty / 0 / unknown → orb only. No fake 0%.
-- Continue still blocked until the ASR row is `ready`.
+- Continue never waits on the ASR row: while it is not `ready`, a "still finishing in the background" note shows and Continue stays live (files finish in Settings). Get started does not wait either (`canMarkOnboardingDone` ignores `asrReady`).
 - No CSS spinner.
 
 ## 2. Last one / How should Métis show up (HARD)
@@ -61,13 +62,15 @@ hero → problem → reveal → appearance → setup → personalize → [licens
 | `sceneAfterPersonalize(license)` | `license` or `ready` (never appearance) |
 | `sceneAfterLicense()` | `ready` |
 
-`GUIDED_SCENES` = `problem, reveal, appearance, setup, personalize`.
+`GUIDED_SCENES` = `problem, reveal, coach, appearance, setup, personalize` (plus `interview`, below).
 
 Reveal Continue uses `sceneAfterReveal()`, not a hardcoded `setScene('setup')`.
 
-Appearance copy stays `ONBOARDING_APPEARANCE_HEADING` ("Where should Métis live?"). Overlay leftover (Hide 8×2) unchanged.
+Appearance copy stays `ONBOARDING_APPEARANCE_HEADING` ("How should Métis look?"). There is no where-to-sit choice; Métis always sits at the top, then Hidden, Pill, or Bar. Overlay leftover (Hide 8×2) unchanged.
 
-G56 adds the role interview after personalize when signed in: `sceneAfterPersonalize(license, interviewAvailable)` lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `ready`. `GUIDED_SCENES` gains `interview`. Skip setup is offered on `personalize`, `interview` and `license` only, with consent (`canSkipOnboarding`).
+G56 adds the role interview after personalize when signed in: `sceneAfterPersonalize(license, interviewAvailable)`
+lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `ready`. `GUIDED_SCENES` gains
+`interview`. There is No Skip.
 
 ## Component notes (moved from `OnboardingExperience.tsx`, G56)
 

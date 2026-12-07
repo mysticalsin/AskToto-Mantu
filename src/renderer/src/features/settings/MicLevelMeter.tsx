@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
+import type { InputSessionStopReason } from '@shared/input-session'
 import { AlertCircle } from 'lucide-react'
 import { FieldHint } from '../../components/ui'
-import { acquireInteractiveMic, type InputMicAdmission } from '../../lib/input-mic-admission'
+import {
+  acquireInteractiveMic,
+  type InputMicAdmission,
+  isAdmissionRefusal,
+  isHeldByAnotherLease,
+  isTransientAdmissionFailure,
+  isTransientLeaseEnd,
+  onInteractiveLeaseEnded
+} from '../../lib/input-mic-admission'
 import { isWindows } from '../../lib/keys'
 import { micMeterMode } from '../../lib/permission-ask'
 import { usePermissions } from '../../state'
@@ -11,6 +20,11 @@ import { openSettingsTitle, osSettingsWhere } from '../../lib/os-settings-copy'
 // (lib/vad.ts ON = 0.012) so normal close-mic speech visibly moves the bar without pegging it on
 // every breath; this is a "do I have signal" indicator, not a calibrated VU meter.
 const MIC_METER_FULL_SCALE = 0.2
+// A probe lease ends under the meter when a hold-to-talk turn takes the microphone (main preempts the
+// ambient lease) or an input device changes (the admission releases it). The meter is only a probe, so it
+// comes back on its own after this pause. 800 ms is the device-change debounce the capture pipeline already
+// uses (lib/listen-audio-recovery).
+const MIC_METER_RETRY_MS = 800
 // Same link style as the Settings permission rows (PermissionsSection), so the new controls add no new look.
 const LINK_BUTTON =
   'no-drag cl-focus shrink-0 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline disabled:opacity-60'
@@ -33,7 +47,13 @@ const LINK_BUTTON =
  *  recording indicator lit. teardown() stops every track, closes the AudioContext, and cancels the
  *  rAF loop; the effect calls it on every unmount AND every deviceId change (effect cleanup runs
  *  before the next effect body), so switching devices or leaving the Audio tab (this component
- *  unmounts with it — see the `tab === 'audio'` guard around MicPicker) always fully releases the mic. */
+ *  unmounts with it — see the `tab === 'audio'` guard around MicPicker) always fully releases the mic.
+ *
+ *  The lease can also end under the meter. After a voice turn takes the microphone or a device changes, the
+ *  meter restarts itself after a short pause instead of staying dark; when that restart finds the microphone
+ *  still held, it waits for that lease to end on its own and tries again. A refusal it was not part of, or an
+ *  end main hard-stopped while it was starting, is final: after any other end (a locked screen, a suspend, a
+ *  hidden window) it stays off until the tab is left or a device is picked. */
 export function MicLevelMeter({
   deviceId,
   permissionNonce,
@@ -55,6 +75,8 @@ export function MicLevelMeter({
   // null = not blocked. Otherwise the getUserMedia failure kind, so the hint below can name the actual
   // cause instead of always saying "allow microphone access" (wrong for a disconnected/OverconstrainedError device).
   const [blockedReason, setBlockedReason] = useState<'permission' | 'device' | 'other' | null>(null)
+  // Bumped by the effect itself when its lease ended or was refused for a transient reason, so the effect runs again.
+  const [restarts, setRestarts] = useState(0)
   const barRef = useRef<HTMLDivElement>(null)
 
   // Only the grant edge matters; a new callback identity must not report the same grant twice.
@@ -72,6 +94,9 @@ export function MicLevelMeter({
     let ctx: AudioContext | null = null
     let admission: InputMicAdmission | null = null
     let raf = 0
+    let retry: ReturnType<typeof setTimeout> | null = null
+    let ended = false
+    let leaseWatch: (() => void) | null = null
 
     const teardown = (): void => {
       if (raf) cancelAnimationFrame(raf)
@@ -83,6 +108,32 @@ export function MicLevelMeter({
       ctx = null
       void admission?.release()
       admission = null
+      // The inline level lives exactly as long as the lease, so no run, restart or refusal can leave the bar
+      // frozen at the last reading.
+      if (barRef.current) {
+        barRef.current.style.width = ''
+        barRef.current.style.opacity = ''
+      }
+    }
+
+    // Idempotent on purpose: release() re-runs the revoke cleanup inside teardown(), and the effect cleanup
+    // runs it once more with cancelled already set. Only the first call while this run is current schedules.
+    const scheduleRestart = (): void => {
+      if (cancelled || retry) return
+      retry = setTimeout(() => {
+        retry = null
+        if (!cancelled) setRestarts((n) => n + 1)
+      }, MIC_METER_RETRY_MS)
+    }
+    // Lease ended under us. The first call carries main's reason (release() re-runs this cleanup inside
+    // teardown with none), so it alone decides: teardown drops the stale level, then this effect runs again
+    // only after a preemption or a device change. A locked screen, a suspend, a hidden window or any other
+    // hard stop leaves the meter off, as it was before this fix.
+    const interrupted = (reason?: InputSessionStopReason): void => {
+      if (ended) return
+      ended = true
+      teardown()
+      if (isTransientLeaseEnd(reason)) scheduleRestart()
     }
 
     void (async (): Promise<void> => {
@@ -97,7 +148,7 @@ export function MicLevelMeter({
         )
         stream = capture.stream
         admission = capture.admission
-        admission.onRevoke(teardown)
+        admission.onRevoke(interrupted)
         if (cancelled || admission.revoked) {
           teardown()
           return
@@ -138,6 +189,28 @@ export function MicLevelMeter({
         // cause: permission denied vs. a device that vanished (OverconstrainedError from the
         // {deviceId:{exact}} constraint above, or NotFoundError) vs. anything else.
         if (cancelled) return
+        // Our lease was preempted or released by a device change while the stream was starting: ask again
+        // rather than tell the user a working microphone has no signal.
+        if (isTransientAdmissionFailure(e)) {
+          scheduleRestart()
+          return
+        }
+        // Main refused the lease: the microphone itself is fine, so no hint, and an earlier run's hint goes too.
+        // When another lease of this renderer holds the microphone (busy, or a voice turn took ours during
+        // confirm) the bar stays dark and comes back once that lease ends on its own. Every other refusal is
+        // final: after a hard stop, a hidden window or a reserved meeting it stays off until the tab is left
+        // or a device is picked, and never waits for a lease end it was not part of.
+        if (isAdmissionRefusal(e)) {
+          setBlockedReason(null)
+          if (isHeldByAnotherLease(e)) {
+            leaseWatch = onInteractiveLeaseEnded((reason) => {
+              leaseWatch?.()
+              leaseWatch = null
+              if (isTransientLeaseEnd(reason)) scheduleRestart()
+            })
+          }
+          return
+        }
         const name = e instanceof Error ? e.name : ''
         if (name === 'NotAllowedError') setBlockedReason('permission')
         else if (name === 'OverconstrainedError' || name === 'NotFoundError') setBlockedReason('device')
@@ -147,9 +220,13 @@ export function MicLevelMeter({
 
     return () => {
       cancelled = true
+      if (retry) clearTimeout(retry)
+      retry = null
+      leaseWatch?.()
+      leaseWatch = null
       teardown()
     }
-  }, [deviceId, permissionNonce, metering])
+  }, [deviceId, permissionNonce, metering, restarts])
 
   // Moment of need: the macOS prompt follows this click, then the re-read status opens the meter.
   const test = async (): Promise<void> => {

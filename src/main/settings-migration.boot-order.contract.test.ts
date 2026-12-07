@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 
 // The settings migration must be committed before any settings writer exists: a save landing between its last
-// check and its rename would be overwritten. index.ts therefore awaits it first thing in whenReady.
+// check and its rename would be overwritten. It is the first await in whenReady. The toast id is set
+// synchronously before that await and does not read or write settings.
 describe('settings migration boot order', () => {
   const { text } = readModuleSource(__dirname, './index')
   const ready = text.slice(text.indexOf('.whenReady()'))

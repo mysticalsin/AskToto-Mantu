@@ -57,14 +57,42 @@ export function paintShoeyMap(): void {
   if (svg) svg.setAttribute('data-land', '#E5E7EB')
 }
 
-/** Country click on the map filters the geo table. */
+/** Country or city pin click on the Realtime map filters the GeoTable and People strip. */
 export function initGeoCountryFilter(): void {
-  document.querySelectorAll<HTMLElement>('#map-root path[data-iso]').forEach(function (p) {
+  var root = document.getElementById('map-root')
+  if (!root) return
+  var activeFilter = ''
+
+  var apply = function (needle: string): void {
+    activeFilter = activeFilter === needle ? '' : needle
+    var q = activeFilter.toLowerCase()
+    document.querySelectorAll<HTMLElement>('[data-realtime-geo] tbody tr[data-q]').forEach(function (row) {
+      var hay = (row.getAttribute('data-q') || '').toLowerCase()
+      row.hidden = Boolean(q) && hay.indexOf(q) < 0
+    })
+    document.querySelectorAll<HTMLElement>('[data-live-presence] [data-people-row]').forEach(function (row) {
+      var city = (row.getAttribute('data-city') || '').toLowerCase()
+      var text = (row.textContent || '').toLowerCase()
+      row.hidden = Boolean(q) && city.indexOf(q) < 0 && text.indexOf(q) < 0
+    })
+  }
+
+  root.querySelectorAll<SVGElement>('path[data-iso]').forEach(function (p) {
+    if ((p as any).__geoBound) return
+    ;(p as any).__geoBound = true
     p.addEventListener('click', function () {
-      var iso = p.getAttribute('data-iso')
-      document.querySelectorAll<HTMLElement>('[data-vol-pane="geo:geo"] .vol-row[data-q]').forEach(function (row) {
-        row.hidden = Boolean(iso) && !(row.getAttribute('data-q') || '').toUpperCase().includes(iso || '')
-      })
+      var iso = (p.getAttribute('data-iso') || '').trim()
+      if (iso) apply(iso)
+    })
+  })
+
+  root.querySelectorAll<SVGElement>('[data-pin]').forEach(function (pin) {
+    if ((pin as any).__geoBound) return
+    ;(pin as any).__geoBound = true
+    pin.addEventListener('click', function () {
+      var city = (pin.getAttribute('data-city') || '').trim()
+      var country = (pin.getAttribute('data-country') || '').trim()
+      if (city || country) apply(city || country)
     })
   })
 }

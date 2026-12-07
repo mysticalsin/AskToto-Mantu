@@ -5,22 +5,16 @@ import {
   Brain,
   Building2,
   CalendarCheck,
-  CalendarClock,
-  CalendarX,
   Check,
   ChevronRight,
-  ClipboardList,
   ExternalLink,
   FileWarning,
-  HelpCircle,
-  Minus,
   Timer,
-  TrendingUp,
   Users,
   VolumeX,
   X
 } from 'lucide-react'
-import type { BrainRead, BrainStatus, Band, DealEntity, EntityKind, LedgerCommitment } from '@shared/brain'
+import type { BrainRead, BrainStatus, DealEntity, EntityKind, LedgerCommitment } from '@shared/brain'
 import type { AttentionItem, MeetingSummary, Settings } from '@shared/ipc'
 import { computeSilence } from '@shared/silence'
 import {
@@ -29,16 +23,17 @@ import {
   timeSavedFromTotals,
   type TimeSavedAssumptions
 } from '@shared/time-saved'
-import { buildMarsWeek, renderMarsMarkdown } from '@shared/mars'
 import { MantuMark } from './MantuMark'
 import { TextButton } from './ui'
+import { DealRow, MIXED_COLOR } from './BrainDealRow'
+import { currentDecisionFor } from '../lib/deal-decision-form'
+import type { DealDecisionInput } from '@shared/brain-decision'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { WorkProgressMeter } from './WorkProgressMeter'
 import { SectorBars, WeeklyBars } from './BrainBars'
 
 // Kept exported from here: BrainView.weeks.test.ts exercises the weekly bucketing through this module.
 export { computeWeeklyBars } from './BrainBars'
-import { useFlash } from '../lib/useFlash'
 import {
   BrainRecordPage,
   recordKey,
@@ -49,11 +44,20 @@ import {
 import {
   brainStatusError,
   brainStatusIsWorking,
+  createBrainSnapshotRead,
+  applyStatusRead,
   brainStatusPollInterval,
+  createStatusSequencer,
+  failStatusRead,
   shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
-import { INTELLIGENCE_STATUS_UNAVAILABLE, startIntelligenceUpdateFromClick } from '@shared/intelligence-pass'
+import {
+  INTELLIGENCE_STATUS_UNAVAILABLE,
+  isSignInError,
+  SIGN_IN_INDEX_COPY,
+  startIntelligenceUpdateFromClick
+} from '@shared/intelligence-pass'
 import { describeMeetingIndexProgress } from './work-progress'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intelligence-update'
@@ -67,22 +71,6 @@ import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intel
  * Charts follow the dataviz discipline: single-hue bars for magnitude, status colors only for state
  * (with icon + label, never color alone), thin marks, text in ink tokens.
  */
-
-// 'mixed' status amber reuses the shared warning token; success/danger reuse the app's semantic
-// tokens so the dashboard stays inside the frozen visual language.
-const MIXED_COLOR = 'var(--color-warn)'
-
-const BAND_META: Record<Band, { label: string; color: string; Icon: typeof TrendingUp }> = {
-  good: { label: 'On track', color: 'var(--color-success)', Icon: TrendingUp },
-  mixed: { label: 'Mixed read', color: MIXED_COLOR, Icon: Minus },
-  concerning: { label: 'At risk', color: 'var(--color-danger)', Icon: AlertTriangle }
-}
-
-const VELOCITY_META = {
-  'hard-calendar-gate': { label: 'Dated next step', color: 'var(--color-success)', Icon: CalendarCheck },
-  'soft-organizational-gate': { label: 'Soft intent', color: MIXED_COLOR, Icon: CalendarClock },
-  'no-hard-date-found': { label: 'No date', color: 'var(--color-ink-3)', Icon: CalendarX }
-} as const
 
 /**
  * The honest "time saved" card. Deliberately NOT styled like the measured KPI tiles beside it — it shows
@@ -117,10 +105,10 @@ function TimeSavedCard({
     <div className="rounded-xl border border-[var(--color-hair-soft)] bg-gradient-to-b from-white/[0.04] to-white/[0.01] px-3.5 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <Timer size={12} /> Time saved with Métis
           </div>
-          <div className="mt-1 font-ui text-[26px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
+          <div className="mt-1 font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
             ≈ {formatSavedTime(saved.savedMinutes)}
           </div>
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
@@ -131,13 +119,13 @@ function TimeSavedCard({
         </div>
       </div>
       <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--color-hair-soft)] pt-2">
-        <span className="text-[10.5px] text-[color:var(--color-ink-3)]">
+        <span className="text-[11px] text-[color:var(--color-ink-3)]">
           Estimate: ~{saved.perMeetingAvgMin} min of write-up avoided per meeting.
         </span>
         <button
           type="button"
           onClick={onAdjust}
-          className="focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]"
+          className="focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]"
         >
           Adjust estimate <ChevronRight size={11} className="ml-0.5 inline align-middle" />
         </button>
@@ -149,10 +137,10 @@ function TimeSavedCard({
 function StatTile({ value, label }: { value: number | string; label: string }): JSX.Element {
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-2.5">
-      <div className="font-ui text-[20px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
+      <div className="font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
         {value}
       </div>
-      <div className="text-[10px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
+      <div className="text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
     </div>
   )
 }
@@ -161,141 +149,6 @@ function SectionTitle({ children }: { children: React.ReactNode }): JSX.Element 
   return (
     <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
       {children}
-    </div>
-  )
-}
-
-function Chip({
-  label,
-  color,
-  Icon,
-  title
-}: {
-  label: string
-  color: string
-  Icon: typeof TrendingUp
-  title?: string
-}): JSX.Element {
-  return (
-    <span
-      title={title}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold"
-      style={{ color }}
-    >
-      <Icon size={11} strokeWidth={2.2} />
-      {label}
-    </span>
-  )
-}
-
-function DealRow({
-  deal,
-  onSetOutcome,
-  onOpenRecord,
-  accountIdByName
-}: {
-  deal: DealEntity
-  onSetOutcome: (deal: DealEntity, outcome: 'open' | 'won' | 'lost') => void
-  onOpenRecord: (kind: EntityKind, id: string) => void
-  accountIdByName: Map<string, string>
-}): JSX.Element {
-  const band = deal.win_likelihood_band ? BAND_META[deal.win_likelihood_band] : null
-  const vel = VELOCITY_META[deal.velocity.signal]
-  const last = deal.meetings[deal.meetings.length - 1]
-  const closed = deal.outcome !== 'open'
-  // Won/Lost unmounts those buttons in favor of a Chip + "Reopen" — hand keyboard focus to Reopen
-  // on that transition so it doesn't fall through to <body>. Guarded so it only fires on the actual
-  // open→closed transition, not on initial mount of an already-closed deal.
-  const reopenRef = useRef<HTMLButtonElement>(null)
-  const wasClosedRef = useRef(closed)
-  useEffect(() => {
-    if (closed && !wasClosedRef.current) reopenRef.current?.focus()
-    wasClosedRef.current = closed
-  }, [closed])
-  return (
-    <div
-      className={`flex flex-col gap-1 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2 ${closed ? 'opacity-60' : ''}`}
-    >
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[color:var(--color-ink)]">
-          <button
-            type="button"
-            onClick={() => onOpenRecord('deal', deal.id)}
-            className="no-drag focus-ring rounded hover:underline"
-          >
-            {deal.name}
-          </button>
-          {deal.account &&
-            (accountIdByName.has(deal.account) ? (
-              <button
-                type="button"
-                onClick={() => onOpenRecord('account', accountIdByName.get(deal.account)!)}
-                className="no-drag focus-ring rounded font-normal text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)] hover:underline"
-              >
-                {' '}
-                · {deal.account}
-              </button>
-            ) : (
-              <span className="font-normal text-[color:var(--color-ink-3)]"> · {deal.account}</span>
-            ))}
-        </div>
-        {closed ? (
-          <>
-            <Chip
-              label={deal.outcome === 'won' ? 'Won' : 'Lost'}
-              color={deal.outcome === 'won' ? 'var(--color-success)' : 'var(--color-danger)'}
-              Icon={deal.outcome === 'won' ? TrendingUp : AlertTriangle}
-            />
-            {/* Human closes the loop, human can reopen it — mirrors the ledger's kept/broken flow. */}
-            <button
-              type="button"
-              ref={reopenRef}
-              onClick={() => onSetOutcome(deal, 'open')}
-              className="no-drag focus-ring shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
-            >
-              Reopen
-            </button>
-          </>
-        ) : (
-          <>
-            {band ? (
-              <Chip label={band.label} color={band.color} Icon={band.Icon} title={deal.band_evidence || undefined} />
-            ) : (
-              <Chip label="No read" color="var(--color-ink-3)" Icon={HelpCircle} />
-            )}
-            <Chip label={vel.label} color={vel.color} Icon={vel.Icon} title={deal.velocity.evidence || undefined} />
-            {/* Outcome — never set by the LLM. A human marking a deal won/lost is the only writer. */}
-            <span className="flex shrink-0 items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => onSetOutcome(deal, 'won')}
-                className="no-drag focus-ring rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[var(--color-success)]"
-              >
-                Won
-              </button>
-              <button
-                type="button"
-                onClick={() => onSetOutcome(deal, 'lost')}
-                className="no-drag focus-ring rounded-full px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[var(--color-danger)]"
-              >
-                Lost
-              </button>
-            </span>
-          </>
-        )}
-      </div>
-      <div className="flex items-center gap-3 text-[11px] text-[color:var(--color-ink-3)]">
-        {deal.stage && <span className="min-w-0 flex-1 truncate">{deal.stage}</span>}
-        <span className="shrink-0">
-          {deal.meetings.length} meeting{deal.meetings.length === 1 ? '' : 's'}
-          {last?.date ? ` · last ${new Date(last.date).toLocaleDateString()}` : ''}
-        </span>
-      </div>
-      {!closed && deal.band_evidence && (
-        <div className="truncate text-[11px] italic text-[color:var(--color-ink-3)]" title={deal.band_evidence}>
-          “{deal.band_evidence}”
-        </div>
-      )}
     </div>
   )
 }
@@ -321,7 +174,6 @@ export function BrainView({
   onDashboardOpen?: () => void
 }): JSX.Element {
   const [data, setData] = useState<BrainRead | null>(null)
-  const [marsCopied, flashMarsCopied] = useFlash(2000)
   const [status, setStatus] = useState<BrainStatus | null>(null)
   const [meetings, setMeetings] = useState<MeetingSummary[]>([])
   const [attention, setAttention] = useState<AttentionItem[]>([])
@@ -329,83 +181,65 @@ export function BrainView({
   const [error, setError] = useState<string | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [backfilling, setBackfilling] = useState(false)
-  // FIX 4: per-file failure detail is collapsed by default — the banner's single-line summary is enough
-  // for the common case, this is an opt-in drill-down for "which files, exactly, and why".
+  // Per-file failure detail is an opt-in drill-down; the banner's one-line summary covers the common case.
   const [failuresExpanded, setFailuresExpanded] = useState(false)
-  // Drill-down record page (Task MI-3) — in-component navigation state, matching how this dashboard
-  // already handles internal sections (no router). Cleared implicitly whenever the header's Back arrow
-  // pops it, so returning to the dashboard is always one click regardless of how deep a merge chain went.
+  // Drill-down record page (Task MI-3): in-component navigation state (no router). The header's Back arrow
+  // pops it, so returning to the dashboard is always one click however deep a merge chain went.
   const [record, setRecord] = useState<BrainRecordRef | null>(null)
-  // Survives ACROSS a post-merge navigation (record changes to the surviving entity) — lifted up here
-  // rather than owned by BrainRecordPage itself, which remounts fresh on every record change.
+  // Lifted here so it survives a post-merge navigation; BrainRecordPage remounts on every record change.
   const [recentMerge, setRecentMerge] = useState<RecentMerge | null>(null)
-  // Whether an AI provider is configured/keyed. Backfill silently no-ops on the main side when this
-  // is false (see src/main/brain/ingest.ts startBackfill), so the button must reflect it instead of
-  // giving zero feedback on click. Defaults true so it never flashes disabled before the first read.
+  // Readiness flags mirror ingest.ts pickProviderCandidates (cloud/CLI, local fallback, exclusive local summary).
   const [providerReady, setProviderReady] = useState(true)
-  // Métis Local as a safety net: with zero cloud/CLI providers configured (or all down), ingest.ts's
-  // pickProviderCandidates still routes to the on-device model as the last candidate — so the readiness
-  // gates below must OR this in, or a local-only setup would show "connect a provider" while indexing
-  // actually works. Defaults false (opt-in setting) so nothing flashes enabled before the first read.
   const [localFallbackReady, setLocalFallbackReady] = useState(false)
-  // The OTHER local indexing route: useFor.summary makes local the exclusive extraction provider
-  // (ingest.ts's early-return branch), fully independent of the fallback toggle — a local-only privacy
-  // setup with fallback off still indexes, so canIndex must OR this in too.
   const [localSummaryReady, setLocalSummaryReady] = useState(false)
-  // Durable lifetime usage + the adjustable write-up assumption, for the honest "time saved" card. From
-  // the settings snapshot (usageStats survives retention deletion, so the figure stays true after old
-  // transcripts are purged). See shared/time-saved.ts for the estimate's model.
+  // Lifetime usage + write-up assumption for the "time saved" card (see shared/time-saved.ts).
   const [usageStats, setUsageStats] = useState<Settings['usageStats']>({
     meetingsSummarized: 0,
     conversationMinutes: 0,
     firstMeetingAt: 0
   })
   const [timeSavedAssumptions, setTimeSavedAssumptions] = useState<TimeSavedAssumptions>(DEFAULT_TIME_SAVED_ASSUMPTIONS)
-  // A full dashboard refresh reads every entity and meeting. During indexing, poll only the small status
-  // payload for responsive progress, then hydrate the complete dashboard once the batch settles.
+  // Poll the compact status while indexing; hydrate the full dashboard when the batch settles.
   const statusWasWorkingRef = useRef(false)
   const statusRevisionRef = useRef<number | undefined>(undefined)
-  const refresh = useMemo(
-    () =>
-      createBrainRefresh(
-        async () => {
-          const [read, st, list, att, settings] = await Promise.all([
-            window.toto.brainRead(),
-            window.toto.brainStatus(),
-            window.toto.recallList(),
-            window.toto.brainAttention(),
-            window.toto.getSettings()
-          ])
-          return { read, st, list, att, settings }
-        },
-        ({ read, st, list, att, settings }) => {
-          setData(read)
-          setStatus(st)
-          setMeetings(list)
-          setAttention(att.items)
-          setProviderReady(settings.providerReady)
-          setLocalFallbackReady(settings.localFallbackReady)
-          setLocalSummaryReady(settings.localSummaryReady)
-          setUsageStats(settings.usageStats)
-          setTimeSavedAssumptions(settings.timeSaved)
-          setError(st?.error ?? null)
-          setStatusError(null)
-        },
-        setError,
-        () => setLoading(false)
-      ),
-    []
-  )
+  const statusSeq = useMemo(createStatusSequencer, [])
+  const refresh = useMemo(() => {
+    const full = createBrainSnapshotRead(
+      statusSeq,
+      async () => {
+        const [read, st, list, att, settings] = await Promise.all([
+          window.toto.brainRead(),
+          window.toto.brainStatus(),
+          window.toto.recallList(),
+          window.toto.brainAttention(),
+          window.toto.getSettings()
+        ])
+        return { read, st, list, att, settings }
+      },
+      { setStatus, setStatusError, setError },
+      ({ read, list, att, settings }) => {
+        setData(read)
+        setMeetings(list)
+        setAttention(att.items)
+        setProviderReady(settings.providerReady)
+        setLocalFallbackReady(settings.localFallbackReady)
+        setLocalSummaryReady(settings.localSummaryReady)
+        setUsageStats(settings.usageStats)
+        setTimeSavedAssumptions(settings.timeSaved)
+      }
+    )
+    return createBrainRefresh(full.read, full.apply, full.fail, () => setLoading(false))
+  }, [statusSeq])
 
   const refreshStatus = useCallback(async (): Promise<void> => {
+    const token = statusSeq.begin()
     try {
       const st = await window.toto.brainStatus()
-      setStatus(st)
-      setStatusError(st ? null : INTELLIGENCE_STATUS_UNAVAILABLE)
+      applyStatusRead(statusSeq, token, st, st ? null : INTELLIGENCE_STATUS_UNAVAILABLE, { setStatus, setStatusError })
     } catch {
-      setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE)
+      failStatusRead(statusSeq, token, () => setStatusError(INTELLIGENCE_STATUS_UNAVAILABLE))
     }
-  }, [])
+  }, [statusSeq])
 
   useEffect(() => {
     void refresh()
@@ -413,24 +247,21 @@ export function BrainView({
 
   const openRecord = useCallback((kind: EntityKind, id: string) => setRecord({ kind, id }), [])
 
-  // MI-2.5 review round 3: in-app recovery from a durable correction-journal corruption lock — clears the
-  // sentinel (the quarantined copy is left for inspection) so corrections resume, then re-reads. Without
-  // this the only fix was hand-deleting a hidden .brain/corrections.corruption.lock in the OneDrive folder.
+  // Recovery from a correction-journal corruption lock: clears the sentinel (the quarantine copy stays); a refusal shows.
   const resetCorruptionLock = useCallback(async (): Promise<void> => {
     try {
-      await window.toto.brainClearJournalCorruption()
+      const r = await window.toto.brainClearJournalCorruption()
+      if (!r.ok) throw new Error(r.error ?? "Métis couldn't reset the lock. Try again.")
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     }
     void refresh()
   }, [refresh])
 
-  // Settling a promise removes its row (and the button that had focus) from "Open promises" — hand
-  // focus to the section container so it doesn't fall through to <body>.
+  // Settling a promise removes its row (and the focused button): hand focus to the section container.
   const openPromisesRef = useRef<HTMLDivElement>(null)
 
-  // Settle a ledger promise (kept/broken) and re-read — the row leaves "Open promises" and starts
-  // counting toward the per-person reliability read. Human-only action; the LLM never settles.
+  // Settle a ledger promise (kept/broken) and re-read. Human-only action; the LLM never settles.
   const settlePromise = useCallback(
     async (deal: string, text: string, status: 'kept' | 'broken'): Promise<void> => {
       try {
@@ -446,8 +277,7 @@ export function BrainView({
     [refresh]
   )
 
-  // Mark a deal open/won/lost — human-only action; the LLM never sets outcome. Optimistic: the row
-  // flips the instant the write is confirmed, no round trip back through brainRead needed.
+  // Mark a deal open/won/lost: human-only; the LLM never sets outcome. The row flips once the write is confirmed.
   const handleSetDealOutcome = useCallback(
     async (deal: DealEntity, outcome: 'open' | 'won' | 'lost'): Promise<void> => {
       try {
@@ -473,13 +303,38 @@ export function BrainView({
     []
   )
 
-  // Keep compact status polling alive even while idle. A new live ingest can begin after this view mounts;
-  // a full read is only needed when work settles, so this stays responsive without re-reading the brain.
+  // Record or clear the full decision (result, dates, reason). Returns the error text, or null on success
+  // after a full re-read: main also moves deal.outcome, and the decision map comes only from brain:read.
+  const handleSaveDecision = useCallback(
+    async (deal: DealEntity, input: DealDecisionInput | null): Promise<string | null> => {
+      try {
+        const r = await window.toto.brainSetDealDecision(deal.name, input)
+        if (!r.ok) return r.error ?? 'Could not save the decision.'
+        await refresh()
+        return null
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e)
+      }
+    },
+    [refresh]
+  )
+
+  // Keep compact status polling alive while visible; pause while hidden and refresh on return.
   const statusWorking = brainStatusIsWorking(status)
   useEffect(() => {
+    const onVisible = (): void => {
+      if (typeof document !== 'undefined' && !document.hidden) void refreshStatus()
+    }
     void refreshStatus()
-    const t = setInterval(() => void refreshStatus(), brainStatusPollInterval(statusWorking))
-    return () => clearInterval(t)
+    const t = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void refreshStatus()
+    }, brainStatusPollInterval(statusWorking))
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(t)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [statusWorking, refreshStatus])
 
   useEffect(() => {
@@ -523,18 +378,21 @@ export function BrainView({
     }
   }, [refresh])
 
-  // Undo a just-completed merge (the record page's post-merge banner) — restores both sides from the
-  // journal snapshot and lands back on the just-restored (fromId) record.
+  // Undo a just-completed merge and restore both sides from the journal snapshot.
   const undoMerge = useCallback(async (): Promise<void> => {
     if (!recentMerge) return
     const { seq, kind, fromId } = recentMerge
-    const r = await window.toto.brainEntityUnmerge(seq)
-    if (r.ok) {
-      setRecentMerge(null)
-      await refresh()
-      setRecord({ kind, id: fromId })
-    } else {
-      setError(r.error ?? 'Could not undo the merge.')
+    try {
+      const r = await window.toto.brainEntityUnmerge(seq)
+      if (r.ok) {
+        setRecentMerge(null)
+        await refresh()
+        setRecord({ kind, id: fromId })
+      } else {
+        setError(r.error ?? 'Could not undo the merge.')
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
     }
   }, [recentMerge, refresh])
 
@@ -569,14 +427,7 @@ export function BrainView({
     [data]
   )
 
-  // Commitment Ledger: every open promise across all deals AND deal-less person ledgers, oldest first
-  // (age = urgency). A meeting with no deal only ever lands its spoken commitments on the SPEAKER's
-  // person ledger (see ingest.ts's mergeExtraction comment: "in a deal-less meeting... such commitments
-  // live ONLY here"), so a deal-only source silently dropped them from this rail. Dedupe by normalized
-  // text+by: the SAME commitment can appear on BOTH a deal's ledger and its speaker's person ledger when
-  // a meeting has both (a deal takes every commitment spoken in the meeting; a person's ledger only takes
-  // the ones THEY spoke) — both copies originate from the identical extracted `c.text`/`c.by`, so a plain
-  // trim+lowercase match is exact here without replicating ingest.ts's fuller commitmentKey.
+  // Open promises across all deals and deal-less person ledgers, oldest first, deduped by normalized text+by.
   const openPromises = useMemo(() => {
     const dedupeKey = (c: LedgerCommitment): string => `${c.text.trim().toLowerCase()}|${c.by.trim().toLowerCase()}`
     const seen = new Set<string>()
@@ -618,16 +469,6 @@ export function BrainView({
   // gone fully quiet. Computed from the meeting extractions' topic/people timeline; empty until an
   // account has enough history to compare windows. Stamp the real clock once (the analysis is pure).
   const silence = useMemo(() => computeSilence(data?.meetings ?? [], Date.now()).slice(0, 6), [data])
-
-  // Mars week: the weekly-report skeleton (meetings, first contacts, won/lost, follow-ups, at-risk)
-  // over the last 7 days — plus the SAME computation shifted one week back, so every tile can show
-  // week-over-week movement (trend first, level second). Same pure function, different `now`: the
-  // delta is as provable as the level.
-  const mars = useMemo(() => buildMarsWeek(data?.meetings ?? [], data?.deals ?? [], Date.now()), [data])
-  const marsPrev = useMemo(
-    () => buildMarsWeek(data?.meetings ?? [], data?.deals ?? [], Date.now() - 7 * 24 * 60 * 60 * 1000),
-    [data]
-  )
 
   // Indexing can actually run when a cloud/CLI provider is configured, OR the local safety net is live,
   // OR the exclusive local-summary route is on — the three branches of ingest.ts's
@@ -743,11 +584,7 @@ export function BrainView({
         </div>
       ) : record && data ? (
         <BrainRecordPage
-          // Force a genuine remount on every record change (incl. direct record→record transitions:
-          // post-merge onOpenRecord to the survivor, post-undo setRecord to the restored source).
-          // Without this React reuses the instance and leftover local edit state (header rename draft,
-          // each FieldCard's editing/draft/pending) would survive the swap and save to the WRONG entity
-          // — a misattribution the whole correction feature exists to prevent. See recordKey's doc.
+          // Force remount on every record change so local edit drafts never bleed across entities (see recordKey).
           key={recordKey(record)}
           recordRef={record}
           data={data}
@@ -774,7 +611,7 @@ export function BrainView({
           </div>
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
-              ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now. Local AI is first, then your API if Local cannot run.'
+              ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
               : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
           </div>
           <IntelligenceUpdateButton
@@ -791,6 +628,21 @@ export function BrainView({
               {onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              void window.toto
+                .brainOpenDashboard()
+                .catch((e) => ({ ok: false, error: isSignInError(e) ? SIGN_IN_INDEX_COPY : String(e) }))
+                .then((r) => {
+                  if (!r.ok) setError(r.error || 'Could not open Mantu Intelligence.')
+                  else onDashboardOpen?.()
+                })
+            }}
+            className="no-drag focus-ring mt-1 flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+          >
+            <ExternalLink size={12} /> Open the full Mantu Intelligence dashboard
+          </button>
         </div>
       ) : (
         <>
@@ -893,7 +745,7 @@ export function BrainView({
                 <AlertTriangle size={11} /> Attention
               </span>
               {attention.length > 0 && (
-                <span className="rounded-full bg-white/[0.08] px-1.5 py-px text-[10px] font-semibold text-[color:var(--color-ink-2)]">
+                <span className="rounded-full bg-white/[0.08] px-1.5 py-px text-[11px] font-semibold text-[color:var(--color-ink-2)]">
                   {attention.length}
                 </span>
               )}
@@ -961,11 +813,10 @@ export function BrainView({
               </SectionTitle>
               <div className="flex flex-col gap-1">
                 {openPromises.map((c) => {
-                  const days = c.date ? Math.max(0, Math.floor((Date.now() - Date.parse(c.date)) / 86400000)) : null
+                  const parsed = c.date ? Date.parse(c.date) : Number.NaN
+                  const days = Number.isFinite(parsed) ? Math.max(0, Math.floor((Date.now() - parsed) / 86400000)) : null
                   const yours = c.by === 'you'
-                  // A person-only row (no deal.commitments source, see the useMemo above) has no deal to
-                  // settle against — settleCommitment (ingest.ts) is deal-keyed only, a known limitation,
-                  // not a bug — so the Kept/Broken actions only render for deal-backed rows.
+                  // Person-only rows have no deal to settle against (settleCommitment is deal-keyed only).
                   const dealName = c.deal
                   return (
                     <div
@@ -974,10 +825,10 @@ export function BrainView({
                       title={c.quote || undefined}
                     >
                       <span
-                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                        className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                         style={{
                           color: yours ? 'var(--color-accent-2)' : MIXED_COLOR,
-                          background: 'rgba(255,255,255,0.05)'
+                          background: 'var(--color-chip-wash)'
                         }}
                       >
                         {yours ? 'You' : c.by === 'them' ? 'Them' : c.by}
@@ -985,7 +836,7 @@ export function BrainView({
                       <span className="min-w-0 flex-1 truncate text-[color:var(--color-ink-2)]">{c.text}</span>
                       {c.due_hint && (
                         <span
-                          className="max-w-[110px] shrink-0 truncate text-[10px] italic text-[color:var(--color-ink-3)]"
+                          className="max-w-[110px] shrink-0 truncate text-[11px] italic text-[color:var(--color-ink-3)]"
                           title={c.due_hint}
                         >
                           “{c.due_hint}”
@@ -993,7 +844,7 @@ export function BrainView({
                       )}
                       {days !== null && (
                         <span
-                          className="shrink-0 text-[10px] font-semibold"
+                          className="shrink-0 text-[11px] font-semibold"
                           style={{ color: days >= 7 ? 'var(--color-danger)' : 'var(--color-ink-3)' }}
                         >
                           {days === 0 ? 'today' : `${days}d`}
@@ -1002,7 +853,7 @@ export function BrainView({
                       {/* Deal name today, the speaker's own name for a deal-less commitment — same slot,
                           same subdued styling, so the source reads without shouting either way. */}
                       <span
-                        className="min-w-0 max-w-[90px] shrink truncate text-[10px] text-[color:var(--color-ink-3)]"
+                        className="min-w-0 max-w-[90px] shrink truncate text-[11px] text-[color:var(--color-ink-3)]"
                         title={dealName ?? c.person}
                       >
                         {dealName ?? c.person}
@@ -1038,117 +889,6 @@ export function BrainView({
             </div>
           )}
 
-          {/* MARS WEEK — the weekly-report section: this week's facts, ready to file. */}
-          {mars.meetings.length > 0 && (
-            <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
-              <div className="mb-1.5 flex items-center justify-between">
-                <SectionTitle>
-                  <ClipboardList size={11} className="mr-1 inline" />
-                  Mars week: {mars.weekStart} → {mars.weekEnd}
-                </SectionTitle>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard
-                      .writeText(renderMarsMarkdown(mars))
-                      .then(() => {
-                        flashMarsCopied()
-                      })
-                      .catch((e) => setError(`Copy failed: ${e instanceof Error ? e.message : String(e)}`))
-                  }}
-                  title="Copy the full Mars draft as markdown"
-                  className="no-drag focus-ring flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
-                >
-                  {marsCopied ? (
-                    <Check size={11} className="text-[var(--color-success)]" />
-                  ) : (
-                    <ClipboardList size={11} />
-                  )}
-                  {marsCopied ? 'Copied' : 'Copy draft'}
-                </button>
-              </div>
-              <div className="mb-2 grid grid-cols-4 gap-1.5 text-center">
-                {(
-                  [
-                    ['Meetings', mars.meetings.length, marsPrev.meetings.length],
-                    ['New accounts', mars.newAccounts.length, marsPrev.newAccounts.length],
-                    ['Won', mars.won.length, marsPrev.won.length],
-                    ['Lost', mars.lost.length, marsPrev.lost.length]
-                  ] as const
-                ).map(([label, n, prev]) => {
-                  const d = n - prev
-                  return (
-                    <div key={label} className="rounded-lg bg-white/[0.03] px-1.5 py-1">
-                      <div className="flex items-baseline justify-center gap-1">
-                        <span className="text-[15px] font-semibold text-[color:var(--color-ink)]">{n}</span>
-                        {d !== 0 && (
-                          <span
-                            className="text-[9px] font-semibold"
-                            title={`${prev} last week`}
-                            style={{
-                              // Direction color follows MEANING: more losses is bad, more of the rest is good.
-                              color: (label === 'Lost' ? d < 0 : d > 0) ? 'var(--color-success)' : 'var(--color-danger)'
-                            }}
-                          >
-                            {d > 0 ? `▲${d}` : `▼${-d}`}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[9px] uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
-                    </div>
-                  )
-                })}
-              </div>
-              <div className="flex flex-col gap-1">
-                {mars.meetings.slice(0, 6).map((m) => (
-                  <div key={m.date + m.title} className="flex items-center gap-2 text-[12px]">
-                    <span className="shrink-0 text-[10px] tabular-nums text-[color:var(--color-ink-3)]">
-                      {m.date.slice(5)}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-[color:var(--color-ink-2)]">
-                      <span className="text-[color:var(--color-ink)]">{m.title}</span>
-                      {m.account && <span className="text-[color:var(--color-ink-3)]"> · {m.account}</span>}
-                    </span>
-                    {m.firstContact && (
-                      <span
-                        className="shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-semibold"
-                        style={{ color: 'var(--color-accent-2)', background: 'rgba(255,255,255,0.05)' }}
-                      >
-                        First contact
-                      </span>
-                    )}
-                    {m.band && <span className="shrink-0 text-[10px] text-[color:var(--color-ink-3)]">{m.band}</span>}
-                  </div>
-                ))}
-                {mars.meetings.length > 6 && (
-                  <div className="text-[10px] text-[color:var(--color-ink-3)]">
-                    +{mars.meetings.length - 6} more in the copied draft
-                  </div>
-                )}
-              </div>
-              {(mars.openFollowups.length > 0 || mars.atRisk.length > 0) && (
-                <div className="mt-1.5 flex flex-wrap gap-1 text-[10px] text-[color:var(--color-ink-3)]">
-                  {mars.openFollowups.length > 0 && (
-                    <span className="rounded px-1.5 py-0.5" style={{ background: 'rgba(255,255,255,0.04)' }}>
-                      {mars.openFollowups.length} open follow-up{mars.openFollowups.length === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {mars.atRisk.length > 0 && (
-                    <span
-                      className="rounded px-1.5 py-0.5"
-                      style={{ background: 'rgba(255,255,255,0.04)', color: MIXED_COLOR }}
-                    >
-                      {mars.atRisk.length} at risk
-                    </span>
-                  )}
-                </div>
-              )}
-              <div className="mt-1.5 text-[10px] text-[color:var(--color-ink-3)]">
-                Facts from recorded meetings. The Mars bucket (prospection / cold call / QM) is yours to confirm.
-              </div>
-            </div>
-          )}
-
           {/* SILENCE DETECTOR — accounts going quiet: dropped themes, vanished champions, cooling, dark */}
           {silence.length > 0 && (
             <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
@@ -1161,23 +901,23 @@ export function BrainView({
                   <div key={s.account} className="text-[12px]">
                     <div className="flex items-center gap-2">
                       <span className="min-w-0 truncate font-semibold text-[color:var(--color-ink)]">{s.account}</span>
-                      <span className="shrink-0 text-[10px] text-[color:var(--color-ink-3)]">{s.sector}</span>
+                      <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">{s.sector}</span>
                       <span className="flex-1" />
                       {s.cooling && (
-                        <span className="shrink-0 text-[10px] font-semibold" style={{ color: MIXED_COLOR }}>
+                        <span className="shrink-0 text-[11px] font-semibold" style={{ color: MIXED_COLOR }}>
                           cooling
                         </span>
                       )}
                       {s.wentDark ? (
                         <span
-                          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                          style={{ color: 'var(--color-danger)', background: 'rgba(255,255,255,0.05)' }}
+                          className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                          style={{ color: 'var(--color-danger)', background: 'var(--color-chip-wash)' }}
                         >
                           Silent {s.daysQuiet}d
                         </span>
                       ) : (
                         <span
-                          className="shrink-0 text-[10px] font-semibold"
+                          className="shrink-0 text-[11px] font-semibold"
                           style={{ color: s.daysQuiet >= 30 ? 'var(--color-danger)' : 'var(--color-ink-3)' }}
                         >
                           {s.daysQuiet}d quiet
@@ -1185,12 +925,12 @@ export function BrainView({
                       )}
                     </div>
                     {(s.droppedTopics.length > 0 || s.vanishedPeople.length > 0) && (
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-[color:var(--color-ink-3)]">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-[color:var(--color-ink-3)]">
                         {s.droppedTopics.slice(0, 4).map((t) => (
                           <span
                             key={t.topic}
                             className="rounded px-1.5 py-0.5"
-                            style={{ background: 'rgba(255,255,255,0.04)' }}
+                            style={{ background: 'var(--color-chip-wash-quiet)' }}
                           >
                             dropped: {t.topic}
                           </span>
@@ -1199,7 +939,7 @@ export function BrainView({
                           <span
                             key={p}
                             className="rounded px-1.5 py-0.5"
-                            style={{ background: 'rgba(255,255,255,0.04)' }}
+                            style={{ background: 'var(--color-chip-wash-quiet)' }}
                           >
                             {p} went quiet
                           </span>
@@ -1221,7 +961,9 @@ export function BrainView({
                   <DealRow
                     key={d.name + d.account}
                     deal={d}
+                    decision={currentDecisionFor(d, data?.decisions)}
                     onSetOutcome={handleSetDealOutcome}
+                    onSaveDecision={handleSaveDecision}
                     onOpenRecord={openRecord}
                     accountIdByName={accountIdByName}
                   />
@@ -1263,18 +1005,18 @@ export function BrainView({
                       if (kept + broken === 0) return null
                       return (
                         <span
-                          className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                          className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                           title={`${kept} kept, ${broken} broken (settled promises only)`}
                           style={{
                             color: broken > kept ? 'var(--color-danger)' : 'var(--color-success)',
-                            background: 'rgba(255,255,255,0.05)'
+                            background: 'var(--color-chip-wash)'
                           }}
                         >
                           kept {kept}/{kept + broken}
                         </span>
                       )
                     })()}
-                    <span className="shrink-0 rounded-full bg-white/[0.05] px-2 py-0.5 text-[10px] font-semibold text-[color:var(--color-ink-3)]">
+                    <span className="shrink-0 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--color-ink-3)]">
                       {p.meetings.length}×
                     </span>
                   </div>
@@ -1347,7 +1089,7 @@ export function BrainView({
             onClick={() => {
               void window.toto
                 .brainOpenDashboard()
-                .catch((e) => ({ ok: false, error: String(e) }))
+                .catch((e) => ({ ok: false, error: isSignInError(e) ? SIGN_IN_INDEX_COPY : String(e) }))
                 .then((r) => {
                   if (!r.ok) setError(r.error || 'Could not open Mantu Intelligence.')
                   else onDashboardOpen?.()

@@ -19,7 +19,10 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     // Re-pinned after G82 (2.12): a conflict copy's pre-erasure entries are dropped (same line numbers).
     // Re-pinned after BRAIN-S1 (2.12): a retracted meeting's journal tombstones are recognised; the journal gate,
     // append-before-apply and locked replay cited below are unchanged at the same line numbers (Opus review).
-    expected_sha256: 'c5323873a332ca6b99fbadb38ee835c108c6b2704060f1124eeb07b62e5cbc8f',
+    // Re-pinned after FRI-02 (dismiss a field suggestion): a `field_dismiss` correction follows the same journal gate,
+    // append-before-apply and locked replay (its code is in field-dismiss*.ts); the cited lines moved
+    // (353->357, 970->974, 1550->1563) after the dismissals became order independent and content free.
+    expected_sha256: '1c7031f2bd74212b0c5786d9df4e6b0cd700ea66d62ca711f77613bf3190f2fb',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
@@ -39,7 +42,8 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
   {
     reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
     reference_path: 'src/main/brain/publish-provenance.ts',
-    expected_sha256: '9f349c962bff0daf6e715a15ff8f8c3fcf9d534d263168b4996707ae530752b4',
+    // Re-pinned after FRI-02: a dismissed suggestion never renders; the gates are otherwise unchanged.
+    expected_sha256: '93ae0b539d6fb2cad91bd4434d734e7461a764a05130a841e6f5340a7bdcb9ad',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   }
 ])
@@ -92,11 +96,8 @@ const reviewedScopes = [
   { path: 'src/shared/metis-command-session.ts', axis: 'command-wake' },
   { path: 'src/shared/metis-command-parse.ts', axis: 'command-wake' },
   { path: 'src/shared/metis-command-proposal.ts', axis: 'command-wake' },
-  { path: 'src/shared/metis-wake.ts', axis: 'command-wake' },
   { path: 'src/shared/desktop-actions.ts', axis: 'command-wake' },
   { path: 'src/main/metis-command-register.ts', axis: 'command-wake' },
-  { path: 'src/main/application-command-session.ts', axis: 'command-wake' },
-  { path: 'src/renderer/src/components/CommandListeningPill.tsx', axis: 'command-wake' },
   { path: 'src/renderer/src/components/CommandProposalCard.tsx', axis: 'command-wake' },
   { path: 'src/renderer/src/lib/use-command-mic.ts', axis: 'command-wake' }
 ]
@@ -112,9 +113,9 @@ const ticketActions = [
       text: 'Record that corrections.ts was read in full and no additional public-ticketed defect was found beyond existing correction-journal safeguards.'
     },
     evidence: [
-      'src/main/brain/corrections.ts:353 readCorrectionsJournalSafe gates write paths before mutation.',
-      'src/main/brain/corrections.ts:970 renameEntity appends the correction before applyRename.',
-      'src/main/brain/corrections.ts:1550 replayCorrections reuses apply functions under the entity lock.'
+      'src/main/brain/corrections.ts:357 readCorrectionsJournalSafe gates write paths before mutation.',
+      'src/main/brain/corrections.ts:974 renameEntity appends the correction before applyRename.',
+      'src/main/brain/corrections.ts:1563 replayCorrections reuses apply functions under the entity lock.'
     ]
   },
   {
@@ -378,7 +379,7 @@ const ticketActions = [
       ]
     },
     evidence: [
-      'src/renderer/src/components/CommandListeningPill.tsx exists as the listening indicator.',
+      'src/renderer/src/lib/use-command-mic.ts owns renderer command capture.',
       'src/renderer/src/components/CommandProposalCard.tsx exists as the proposal surface.',
       'src/shared/ipc.ts:1872 exposes opaque command state to the renderer.'
     ]
@@ -398,7 +399,7 @@ const ticketActions = [
     },
     evidence: [
       'src/shared/metis-command-parse.ts defines legacy desktop-action parsing.',
-      'src/main/application-command-session.ts owns application command sessions.',
+      'src/shared/metis-command-session.ts owns the command session the app ships.',
       'src/shared/desktop-actions.ts marks desktop.photo_booth_capture as unable to reach decide.'
     ]
   },
@@ -416,7 +417,7 @@ const ticketActions = [
       ]
     },
     evidence: [
-      'src/renderer/src/components/CommandListeningPill.contract.test.ts exists for the indicator contract.',
+      'src/main/metis-command-boundary.contract.test.ts keeps the unused pill out of the app shell.',
       'src/renderer/src/lib/use-command-mic.test.ts exists for hook behavior.',
       'src/renderer/src/components/RightEdgeSidecar.command-mic-guard.test.tsx exists for right-edge guard behavior.'
     ]
@@ -481,7 +482,7 @@ export const SECTION_25_COVERAGE_ROWS = Object.freeze([
     'NOT_STARTED'
   ],
   ['COV-07', 'Apple intelligence/PCC where truly eligible, with honest portal tracking', ['M2-0175'], 'NOT_STARTED'],
-  ['COV-08', 'Hey Metis activation with no ambient cloud listening', ['M2-0081'], 'NOT_STARTED'],
+  ['COV-08', 'Hold-to-talk commands with no ambient cloud listening', ['M2-0081'], 'NOT_STARTED'],
   ['COV-09', 'Orb-only ARMED; solving orb inside active beam bar; caption above', ['M2-0093'], 'NOT_STARTED'],
   ['COV-10', 'Instant-feeling but safe commands on both platforms', ['M2-0170'], 'NOT_STARTED'],
   ['COV-11', 'Open/focus/gracefully close apps, windows and browser tabs', ['M2-0084', 'M2-0085'], 'NOT_STARTED'],

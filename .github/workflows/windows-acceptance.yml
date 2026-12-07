@@ -43,8 +43,6 @@ defaults:
     shell: pwsh
 
 env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
   ACC_REPORT_DIR: acceptance-report
 
 jobs:
@@ -82,6 +80,9 @@ jobs:
 
       # ---- check 1: build-install (same build, hash and install steps as packaged-smoke.yml) ----
       # No signing secret reaches this job, so electron-builder leaves the installers unsigned.
+      - name: Build the on-device OCR addon for Windows x64
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
       - name: Build the unsigned installers
         run: npm run dist:win
       - name: Record the installer's sha256

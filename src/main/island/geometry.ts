@@ -15,6 +15,7 @@
  */
 
 import type { OverlayLayout } from '@shared/overlay-chrome'
+import { windowsOnboardingBounds } from './windows-onboarding-bounds'
 import { overlayUsesHover } from '@shared/overlay-chrome'
 import type { OverlayPlacement } from '@shared/overlay-placement'
 import { SETTINGS_WINDOW_MIN, isFatHoverTrigger as sharedIsFatHoverTrigger } from '@shared/settings-bounds'
@@ -175,8 +176,8 @@ export const ISLAND_NOTCH_STRUT_PX = 37
 export const OVERLAY_HIDE_TARGET = { width: 560, height: 28 } as const
 /** Parked hide window: 1–8px fully transparent hairline. Watch uses hoverWatchRestRect, not this. */
 export const OVERLAY_HIDE_PARK = { width: 8, height: 2 } as const
-/** Always-visible island peek — keep in lockstep with `.overlay-peek` in styles.css. */
-export const OVERLAY_ISLAND_PEEK = { width: 132, height: 15 } as const
+/** Always-visible liquid-morph island peek — keep in lockstep with `.overlay-peek` in ask-widget.css. */
+export const OVERLAY_ISLAND_PEEK = { width: 216, height: 34 } as const
 /** Camera / Dynamic Island square — typical Mac notch width, not a 560 menu-bar slab. */
 export const HOVER_ISLAND_WIDTH_MIN_PX = 180
 export const HOVER_ISLAND_WIDTH_MAX_PX = 250
@@ -484,7 +485,11 @@ export function recenterXForWidth(
   workArea: Rect,
   margin: number
 ): number {
-  const x = currentWidth === newWidth ? currentX : Math.round(currentX + (currentWidth - newWidth) / 2)
+  // An odd width difference lands on a half pixel. Math.round took it up in BOTH directions, so every
+  // expand/collapse cycle walked the window +1px sideways. Widening floors and narrowing ceils, which makes
+  // the two moves exact inverses (collapse(expand(x)) === x) while the midpoint stays within 1px.
+  const moved = currentX + (currentWidth - newWidth) / 2
+  const x = newWidth > currentWidth ? Math.floor(moved) : Math.ceil(moved)
   return clampWithMargin(x, newWidth, workArea.x, workArea.width, margin)
 }
 
@@ -501,7 +506,10 @@ export function slideWithinMargin(anchorY: number, height: number, workArea: Rec
  * the display. After `onboardingDone`, hide/island also rest at `bounds.y` (the notch strip)
  * so the hardware island can hit them — never as an 880×816 card.
  */
-export function exclusiveOnboardingBounds(bounds: Rect, workArea: Rect): Rect {
+export { windowsOnboardingBounds }
+
+export function exclusiveOnboardingBounds(bounds: Rect, workArea: Rect, platform?: NodeJS.Platform): Rect {
+  if (platform === 'win32') return windowsOnboardingBounds(workArea)
   return {
     x: bounds.x,
     y: bounds.y,
@@ -747,8 +755,9 @@ export function firstPaintOverlayBounds(input: {
   placement?: OverlayPlacement
   /** Right-edge anchor fraction f (right-edge-geometry.ts). */
   anchor?: number
+  platform?: NodeJS.Platform
 }): Rect {
-  if (!input.onboardingDone) return exclusiveOnboardingBounds(input.bounds, input.workArea)
+  if (!input.onboardingDone) return exclusiveOnboardingBounds(input.bounds, input.workArea, input.platform)
   return parkAfterExclusiveOnboarding(input.layout, input.metrics, input.topMargin, input.placement, input.anchor)
 }
 

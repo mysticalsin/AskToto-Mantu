@@ -11,6 +11,7 @@
 @import './styles/right-edge-sidecar.css';
 @import './styles/overlay-chrome.css';
 @import './styles/onboarding-appearance.css';
+@import './styles/onboarding-coach-showcase.css';
 @import './styles/overlay-motion.css';
 @import './styles/identity-pass.css';
 @import './styles/orb.css';
@@ -18,7 +19,6 @@
 @import './styles/voice-actions.css';
 @import './styles/task-cards.css';
 @import './styles/coach-card.css';
-@import './styles/meeting-send-card.css';
 
 /* streamdown styles itself with Tailwind utilities — Tailwind v4 must scan its dist to emit them */
 @source "../../../node_modules/streamdown/dist";

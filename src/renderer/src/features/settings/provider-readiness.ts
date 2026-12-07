@@ -27,3 +27,23 @@ export function pickReadyProvider(
   // no tile in the grid and that every ask then rejects.
   return permitted('anthropic') ? 'anthropic' : (PROVIDER_IDS.find(permitted) ?? 'anthropic')
 }
+
+/** Is any metered API provider ready for chat? CLI tools, the on-device model and Dust (retrieval only) do not count. */
+export function hasApiProvider(s: { hasKeys?: Record<string, boolean>; allowedProviders?: string[] | null }): boolean {
+  return PROVIDER_IDS.some((p) => {
+    if (PROVIDERS[p].kind === 'cli' || PROVIDERS[p].kind === 'local' || p === 'dust') return false
+    return !!s.hasKeys?.[p] && (!s.allowedProviders || s.allowedProviders.includes(p))
+  })
+}
+
+/**
+ * The CLI-vs-API priority the Settings control shows. With no API provider configured there is nothing to put
+ * first or fall back to, so the default reads "CLI first"; once an API provider exists the saved choice rules.
+ */
+export function effectiveProviderPriority(s: {
+  providerPriority: 'cli' | 'api'
+  hasKeys?: Record<string, boolean>
+  allowedProviders?: string[] | null
+}): 'cli' | 'api' {
+  return hasApiProvider(s) ? s.providerPriority : 'cli'
+}

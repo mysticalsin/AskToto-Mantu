@@ -24,3 +24,40 @@ export function chromiumProfilePath(userData: string, platform: NodeJS.Platform 
   if (normal.startsWith('\\\\')) return `\\\\?\\UNC\\${normal.slice(2)}`
   return /^[A-Za-z]:\\/.test(normal) ? `\\\\?\\${normal}` : userData
 }
+
+/** Drop a verbatim prefix for comparisons and ShellExecute. Device paths (`\\.\`) stay as given. */
+export function withoutVerbatimPrefix(filePath: string): string {
+  if (filePath.startsWith('\\\\?\\UNC\\')) return `\\\\${filePath.slice('\\\\?\\UNC\\'.length)}`
+  if (filePath.startsWith('\\\\?\\')) return filePath.slice('\\\\?\\'.length)
+  return filePath
+}
+
+export interface ChromiumProfileApp {
+  getPath(name: 'userData' | 'logs'): string
+  setPath(name: 'userData' | 'logs', path: string): void
+}
+
+/**
+ * Install the profile Chromium locks. An explicit env path is always applied. The default path
+ * (including an unpackaged `-dev` suffix already on `app`) is replaced only when the prefix changes it.
+ */
+export function applyResolvedChromiumProfile(
+  app: ChromiumProfileApp,
+  envUserData?: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const explicit = envUserData ? envUserData : ''
+  const resolved = explicit || app.getPath('userData')
+  const prefixed = chromiumProfilePath(resolved, platform)
+  if (explicit || prefixed !== resolved) app.setPath('userData', prefixed)
+  // After userData, including an unpackaged `-dev` suffix. Import time is too early: it would pin logs
+  // to the unsuffixed profile. A missing logs directory is left for the file transport to prefix on write.
+  try {
+    const logs = app.getPath('logs')
+    const prefixedLogs = chromiumProfilePath(logs, platform)
+    if (prefixedLogs !== logs) app.setPath('logs', prefixedLogs)
+  } catch {
+    /* headless or not ready */
+  }
+  return prefixed
+}

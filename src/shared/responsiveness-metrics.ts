@@ -118,12 +118,12 @@ export const METRIC_DEFINITIONS: Readonly<Record<MetricId, MetricDefinition>> = 
   suggestions_shown: counter('Suggestions shown', { wired: true }),
   suggestions_displayed: counter('Suggestions confirmed on screen', { wired: true }),
   asks_cancelled: counter('Asks cancelled', { wired: true }),
-  intervention_generated: counter('Interventions generated', { wired: true }),
-  intervention_eligible: counter('Interventions eligible', { wired: true }),
+  intervention_generated: counter('Interventions generated', { owner: 'G70' }),
+  intervention_eligible: counter('Interventions eligible', { owner: 'G70' }),
   intervention_displayed: counter('Interventions displayed', { owner: 'G70' }),
   intervention_dismissed: counter('Interventions dismissed', { owner: 'G70' }),
   intervention_expired: counter('Interventions expired', { owner: 'G70' }),
-  intervention_superseded: counter('Interventions superseded', { wired: true }),
+  intervention_superseded: counter('Interventions superseded', { owner: 'G70' }),
   router_local_first: counter('Requests routed on-device first', { wired: true }),
   router_cloud_first: counter('Requests routed to a provider first', { wired: true }),
   router_unavailable: counter('Requests the router refused', { wired: true }),
@@ -381,12 +381,15 @@ export interface MetricRowText {
 
 const ms = (value: number | null): string => `${Math.round(value ?? 0)} ms`
 
+/** How a target's status reads on screen; the stored labels are internal. */
+const TARGET_STATUS_WORDS: Record<BudgetEntry['label'], string> = { PROPOSED: 'draft', UNSET: 'not set' }
+
 /** One row of Settings, as text. The only place a metric becomes words, so "not measured" has one spelling. */
 export function describeMetricEntry(
   entry: ResponsivenessEntry,
   minSamples = RESPONSIVENESS_BUDGETS.minSamples
 ): MetricRowText {
-  const note = entry.wiring === 'slot' && entry.owner ? `Not wired yet (${entry.owner})` : null
+  const note = entry.wiring === 'slot' && entry.owner ? 'Not available yet' : null
   if (entry.status === 'not_measured') return { label: entry.label, value: 'not measured', budget: null, note }
   if (entry.metricKind !== 'latency') {
     return { label: entry.label, value: String(entry.value ?? 0), budget: null, note }
@@ -405,7 +408,7 @@ export function describeMetricEntry(
   return {
     label: entry.label,
     value,
-    budget: `Target p95 ${target.p95Ms} ms (${target.label}): ${judged[entry.verdict]}`,
+    budget: `Target p95 ${target.p95Ms} ms (${TARGET_STATUS_WORDS[target.label]}): ${judged[entry.verdict]}`,
     note
   }
 }

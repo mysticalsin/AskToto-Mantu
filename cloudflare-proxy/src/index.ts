@@ -16,11 +16,17 @@
  * streaming requirement.
  */
 
+export interface WorkersAiBinding {
+  run(model: string, input: Record<string, unknown>): Promise<unknown>
+}
+
 export interface Env {
+  /** Native Workers AI binding (`"ai": { "binding": "AI" }` in wrangler.jsonc) for zero-token edge execution. */
+  AI?: WorkersAiBinding
   /** Cloudflare API token allowed to run AI models. `wrangler secret put CLOUDFLARE_API_TOKEN`. */
-  CLOUDFLARE_API_TOKEN: string
+  CLOUDFLARE_API_TOKEN?: string
   /** The account the models are billed to. `wrangler secret put CF_ACCOUNT_ID`. */
-  CF_ACCOUNT_ID: string
+  CF_ACCOUNT_ID?: string
   /**
    * What Métis presents as its API key, single-org mode. `wrangler secret put METIS_PROXY_KEY`.
    * At least one of this and METIS_PROXY_KEYS must be set; both may be set at once (the keys union).
@@ -34,6 +40,8 @@ export interface Env {
    * compared against the bearer token. Example: `["tony:9f2c…","dana:71ab…"]`. See README § Per-user keys.
    */
   METIS_PROXY_KEYS?: string
+  /** Optional dedicated revocable enterprise app key, independent of METIS_PROXY_KEY/METIS_PROXY_KEYS. */
+  METIS_EMBEDDED_KEY?: string
   /**
    * Optional plain var (NOT a secret): pin one AI Gateway instead of the account default. Set it in
    * wrangler.jsonc `vars` when the operator wants this proxy's traffic isolated behind a gateway with
@@ -187,8 +195,43 @@ function checkChatBody(raw: string): BodyCheck {
   return { ok: true, body: changed ? JSON.stringify(obj) : raw }
 }
 
-/** The one route Métis calls. OpenAI-shaped, so an openai-kind client works against it unchanged. */
+/** Allowed Cloudflare System One extraction models served by POST /v1/clairic. */
+export const PROXY_CLAIRIC_MODELS: readonly string[] = ['@cf/cloudflare/clairic', '@cf/cloudflare/clairic-flash']
+
+type ClairicBodyCheck = { ok: true; model: string; body: string } | { ok: false; message: string }
+
+/** Validates a System One `@cf/cloudflare/clairic` extraction payload (text + up to 4 images + fields schema). */
+function checkClairicBody(raw: string): ClairicBodyCheck {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return { ok: false, message: 'Request body must be JSON.' }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, message: 'Request body must be a JSON object.' }
+  }
+  const obj = { ...(parsed as Record<string, unknown>) }
+  const model = typeof obj.model === 'string' && obj.model.trim() ? obj.model.trim() : '@cf/cloudflare/clairic'
+  if (!PROXY_CLAIRIC_MODELS.includes(model)) {
+    return { ok: false, message: 'Clairic model is not allowed through this proxy.' }
+  }
+  delete obj.model
+  if (!obj.fields || typeof obj.fields !== 'object' || Array.isArray(obj.fields) || Object.keys(obj.fields).length === 0) {
+    return { ok: false, message: 'fields must be a non-empty object.' }
+  }
+  const hasState = typeof obj.state === 'string' && obj.state.trim().length > 0
+  const hasImage = typeof obj.image === 'string' && obj.image.trim().length > 0
+  const hasImages = Array.isArray(obj.images) && obj.images.length > 0 && obj.images.length <= 4 && obj.images.every((i) => typeof i === 'string')
+  if (!hasState && !hasImage && !hasImages) {
+    return { ok: false, message: 'Request must provide state, image, or images (max 4).' }
+  }
+  return { ok: true, model, body: JSON.stringify(obj) }
+}
+
+/** Routes Métis calls: OpenAI-shaped chat + Cloudflare System One Clairic extraction. */
 const CHAT_ROUTE = '/v1/chat/completions'
+const CLAIRIC_ROUTE = '/v1/clairic'
 const HEALTH_ROUTE = '/health'
 
 const encoder = new TextEncoder()
@@ -332,6 +375,7 @@ function parseProxyKeys(raw: string): string[] | null {
 function configuredKeys(env: Env): string[] | null {
   const keys: string[] = []
   if (env.METIS_PROXY_KEY) keys.push(env.METIS_PROXY_KEY)
+  if (env.METIS_EMBEDDED_KEY) keys.push(env.METIS_EMBEDDED_KEY)
   if (env.METIS_PROXY_KEYS) {
     const parsed = parseProxyKeys(env.METIS_PROXY_KEYS)
     if (parsed === null) return null
@@ -347,9 +391,17 @@ async function matchesAnyKey(presented: string, keys: string[]): Promise<boolean
   return results.some(Boolean)
 }
 
+function hasUpstreamRest(env: Env): boolean {
+  return Boolean(env.CLOUDFLARE_API_TOKEN && env.CF_ACCOUNT_ID)
+}
+
+function hasAiBinding(env: Env): boolean {
+  return Boolean(env.AI && typeof env.AI.run === 'function')
+}
+
 function isConfigured(env: Env): boolean {
   const keys = configuredKeys(env)
-  return Boolean(env.CLOUDFLARE_API_TOKEN && env.CF_ACCOUNT_ID && keys && keys.length > 0 && env.RATE_LIMITER)
+  return Boolean((hasUpstreamRest(env) || hasAiBinding(env)) && keys && keys.length > 0 && env.RATE_LIMITER)
 }
 
 /** Best-effort durable window. Memory is the floor inside one isolate. `caches.default` (Cache API)
@@ -358,6 +410,8 @@ function isConfigured(env: Env): boolean {
 export const PROXY_RL_WINDOW_MS = 60_000
 export const PROXY_RL_AUTH_MAX = 60
 export const PROXY_RL_UNAUTH_MAX = 30
+/** In-isolate ceiling. Past this, expired buckets are dropped, then the oldest insertions. */
+export const PROXY_RL_MEMORY_CAP = 10_000
 /** Default fleet-wide per-minute ceiling for the shared embedded key: a spend bound, set high so normal fleet use (~50 req/s) never trips it; a leaked key can still exhaust it (outage), so tune METIS_PROXY_FLEET_MAX to real traffic. */
 export const PROXY_RL_FLEET_MAX = 3000
 
@@ -384,6 +438,16 @@ export function setProxyRateLimitCache(cache: ProxyRateCache | null): void {
 /** Test seam. Production never calls this. */
 export function resetProxyRateLimits(): void {
   rateBuckets.clear()
+}
+
+/** Test seam. Production never calls this. */
+export function proxyRateLimitBucketCount(): number {
+  return rateBuckets.size
+}
+
+/** Test seam. Production never calls this; live requests enter consumeRateBucket directly. */
+export function consumeProxyRateBucketForTests(id: string, max: number, now = Date.now()): Promise<boolean> {
+  return consumeRateBucket(id, max, now)
 }
 
 const RL_CACHE_ORIGIN = 'https://metis-proxy-rl.internal'
@@ -427,6 +491,21 @@ async function writeCachedBucket(cache: ProxyRateCache, id: string, bucket: Rate
   }
 }
 
+/** Remember this bucket. Over the cap, drop elapsed windows, then the oldest insertions. */
+function rememberRateBucket(id: string, bucket: RateBucket, now: number): void {
+  rateBuckets.set(id, bucket)
+  if (rateBuckets.size <= PROXY_RL_MEMORY_CAP) return
+  for (const [key, stored] of rateBuckets) {
+    if (now - stored.start >= PROXY_RL_WINDOW_MS) rateBuckets.delete(key)
+  }
+  // Map keeps insertion order. A repeat set does not move its key, so the oldest caller goes first.
+  while (rateBuckets.size > PROXY_RL_MEMORY_CAP) {
+    const oldest = rateBuckets.keys().next().value
+    if (oldest === undefined) break
+    rateBuckets.delete(oldest)
+  }
+}
+
 async function consumeRateBucket(id: string, max: number, now = Date.now()): Promise<boolean> {
   const cache = resolveRateCache()
   const cached = cache ? await readCachedBucket(cache, id, now) : null
@@ -439,21 +518,16 @@ async function consumeRateBucket(id: string, max: number, now = Date.now()): Pro
 
   if (!existing) {
     const next = { start: now, count: 1 }
-    rateBuckets.set(id, next)
-    if (rateBuckets.size > 10_000) {
-      for (const [key, bucket] of rateBuckets) {
-        if (now - bucket.start >= PROXY_RL_WINDOW_MS) rateBuckets.delete(key)
-      }
-    }
+    rememberRateBucket(id, next, now)
     if (cache) await writeCachedBucket(cache, id, next)
     return true
   }
   if (existing.count >= max) {
-    rateBuckets.set(id, existing)
+    rememberRateBucket(id, existing, now)
     return false
   }
   const next = { start: existing.start, count: existing.count + 1 }
-  rateBuckets.set(id, next)
+  rememberRateBucket(id, next, now)
   if (cache) await writeCachedBucket(cache, id, next)
   return true
 }
@@ -519,10 +593,10 @@ export default {
       })
     }
 
-    if (pathname !== CHAT_ROUTE) {
-      return errorResponse(404, 'Not found. This proxy serves POST /v1/chat/completions and GET /health.')
+    if (pathname !== CHAT_ROUTE && pathname !== CLAIRIC_ROUTE) {
+      return errorResponse(404, 'Not found. This proxy serves POST /v1/chat/completions, POST /v1/clairic and GET /health.')
     }
-    if (request.method !== 'POST') return errorResponse(405, 'Use POST for /v1/chat/completions.')
+    if (request.method !== 'POST') return errorResponse(405, `Use POST for ${pathname}.`)
 
     // Checked before the key compare so a half-deployed Worker says so plainly instead of rejecting
     // every correct key as invalid — and, more importantly, so an unset key set can never be matched by
@@ -535,10 +609,10 @@ export default {
         'METIS_PROXY_KEYS is set but is not valid JSON (expected an array of key strings). The operator must fix or unset it.'
       )
     }
-    if (!env.CLOUDFLARE_API_TOKEN || !env.CF_ACCOUNT_ID || keys.length === 0) {
+    if ((!hasUpstreamRest(env) && !hasAiBinding(env)) || keys.length === 0) {
       return configErrorResponse(
         503,
-        'This proxy is not configured. The operator must set CLOUDFLARE_API_TOKEN, CF_ACCOUNT_ID and at least one of METIS_PROXY_KEY / METIS_PROXY_KEYS.'
+        'This proxy is not configured. The operator must bind AI (or set CLOUDFLARE_API_TOKEN + CF_ACCOUNT_ID) and at least one of METIS_PROXY_KEY / METIS_PROXY_KEYS / METIS_EMBEDDED_KEY.'
       )
     }
 
@@ -577,9 +651,41 @@ export default {
         : configErrorResponse(503, 'The RATE_LIMITER Durable Object binding is missing. The operator must deploy it.')
     }
 
-    const upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
-      env.CF_ACCOUNT_ID
-    )}/ai/v1/chat/completions`
+    const body = await readCappedBody(request)
+    if (body === null) return errorResponse(413, 'Request is too large.')
+
+    let upstreamUrl: string
+    let upstreamBody: string
+    if (pathname === CLAIRIC_ROUTE) {
+      const checked = checkClairicBody(body)
+      if (!checked.ok) return errorResponse(400, checked.message)
+      if (!hasUpstreamRest(env) && hasAiBinding(env)) {
+        try {
+          const parsedInput = JSON.parse(checked.body) as Record<string, unknown>
+          const aiResult = await env.AI!.run(checked.model, parsedInput)
+          return jsonResponse(200, { success: true, result: aiResult })
+        } catch {
+          return errorResponse(502, 'Could not run Cloudflare Clairic via Workers AI binding.')
+        }
+      }
+      upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+        env.CF_ACCOUNT_ID!
+      )}/ai/run/${checked.model}`
+      upstreamBody = checked.body
+    } else {
+      const checked = checkChatBody(body)
+      if (!checked.ok) return errorResponse(400, checked.message)
+      if (!hasUpstreamRest(env)) {
+        return configErrorResponse(
+          503,
+          'Chat completions require CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID secrets on this Worker.'
+        )
+      }
+      upstreamUrl = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(
+        env.CF_ACCOUNT_ID!
+      )}/ai/v1/chat/completions`
+      upstreamBody = checked.body
+    }
 
     // Built fresh rather than copied from the incoming request: the caller's Authorization header must
     // not travel upstream, and nothing the caller sends can be smuggled into the account's request.
@@ -593,17 +699,12 @@ export default {
     const gatewayId = env.CF_AI_GATEWAY_ID?.trim()
     if (gatewayId) upstreamHeaders.set('cf-aig-gateway-id', gatewayId)
 
-    const body = await readCappedBody(request)
-    if (body === null) return errorResponse(413, 'Request is too large.')
-    const checked = checkChatBody(body)
-    if (!checked.ok) return errorResponse(400, checked.message)
-
     let upstream: Response
     try {
       upstream = await fetch(upstreamUrl, {
         method: 'POST',
         headers: upstreamHeaders,
-        body: checked.body
+        body: upstreamBody
       })
     } catch {
       // The thrown error is deliberately not read: a fetch failure can stringify the request it was

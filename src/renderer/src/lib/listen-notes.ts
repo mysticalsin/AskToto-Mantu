@@ -68,6 +68,9 @@ export const cloudTrackReconnectingMessage = (side: CaptureSide): string =>
 export const cloudTrackLostMessage = (side: CaptureSide): string =>
   `Cloud transcription for ${sideLabel(side)} stopped. Stop and start listening to reconnect.`
 
+/** A language change while a cloud session is live: the socket is not reopened until the next start. */
+export const CLOUD_LANGUAGE_NEXT_START_MSG = 'The new speech language applies the next time you start listening.'
+
 /** Windows queued while the speech model was still loading and the queue overflowed (not "fell behind"). */
 export const LOADING_DROPPED_MSG = 'The speech model is still loading, so early audio was skipped.'
 
@@ -98,6 +101,14 @@ export const TRANSCRIPT_SAVED_SUFFIX = ' Your transcript is saved.'
 
 /** Main denied the start-time admission (activation missing or expired). */
 export const ADMISSION_DENIED_MSG = "Métis couldn't start listening. Try again."
+
+/** Start only counts when a person clicks a Start control; a start without that click is refused before main. */
+export const ADMISSION_NO_GESTURE_MSG = 'Listening starts only from a click on Start. Click Start to begin.'
+
+/** The sentence for a refused start: specific when the missing click is the cause, generic otherwise. */
+export function admissionDeniedMessage(denial: 'no-gesture' | null | undefined): string {
+  return denial === 'no-gesture' ? ADMISSION_NO_GESTURE_MSG : ADMISSION_DENIED_MSG
+}
 
 export type CaptureStartFailureInput = {
   source: 'mic' | 'system' | 'both'
@@ -143,6 +154,9 @@ export type SpeechBackupCopy = { state: string; pct: number | null } | null | un
  */
 export const ON_DEVICE_FALLBACK_NOTE = "Using on-device speech: cloud speech isn't available right now."
 
+/** Live note when the selected offline engine is not part of this install and Listen switched to the ready on-device one. */
+export const RUNTIME_FALLBACK_NOTE = 'The offline speech engine is not included in this install, so Listen is using on-device speech.'
+
 const backupSuffix = (backup: SpeechBackupCopy): string | null => {
   if (!backup || backup.state === 'not-applicable' || backup.state === 'ready') return null
   if (backup.state === 'waiting' || backup.state === 'downloading' || backup.state === 'verifying') {
@@ -179,9 +193,17 @@ export function cloudSpeechStartMessage(code: string | null | undefined, backup?
   }
 }
 
+/** Mac banner when the far side did not come up. The action is "Turn on Meeting audio", not a settings paragraph. */
+export const MEETING_AUDIO_OFF_NOTE = 'Meeting audio is off. Listening to your microphone only.'
+
+/** Both-source capture where the microphone did not come up and system audio did. */
+export const MIC_UNAVAILABLE_NOTE = 'Microphone unavailable. Listening to system audio only.'
+
 /**
- * The soft note for a both-source capture where exactly one side came up (null when nothing is missing). The Mac copy
- * covers both causes of a missing far side: a denied Screen Recording permission, or a loopback that simply failed.
+ * Soft note when a both-source capture brings up exactly one side (null otherwise).
+ * A missing far side is one short line on Mac and no banner on Windows (OA-11).
+ * `sysPermDenied` stays on the signature because listen.ts passes it; the sentence does not use it.
+ * A missing microphone keeps its line on both operating systems.
  */
 export function missingSideNote(
   source: 'mic' | 'system' | 'both',
@@ -190,13 +212,31 @@ export function missingSideNote(
   sysPermDenied: boolean,
   windows: boolean
 ): string | null {
-  if (source === 'both' && micCaptured && !sysCaptured) {
-    return windows
-      ? 'System audio unavailable. Listening to your microphone only. Check that the meeting plays through your default output device.'
-      : sysPermDenied
-        ? 'System audio needs Screen Recording permission. Listening to microphone only; grant it in System Settings → Privacy & Security → Screen Recording, then restart Listen.'
-        : 'System audio unavailable. Listening to your microphone only. Grant Screen Recording to hear the other side.'
-  }
-  if (source === 'both' && !micCaptured && sysCaptured) return 'Microphone unavailable. Listening to system audio only.'
+  if (source === 'both' && micCaptured && !sysCaptured) return windows ? null : MEETING_AUDIO_OFF_NOTE
+  if (source === 'both' && !micCaptured && sysCaptured) return MIC_UNAVAILABLE_NOTE
   return null
+}
+
+export type MissingSideCapture = {
+  /** Copilot error. Null on Windows when only the far side is missing. */
+  banner: string | null
+  /** Compact-chip cause. Set for either missing side, including Windows with no banner. */
+  note: string | null
+}
+
+/**
+ * One-sided both-source capture: the chip cause and the Copilot banner.
+ * Windows keeps the Mic only chip and sends no banner when system audio missed (OA-11).
+ * A missing microphone keeps its banner on both operating systems.
+ */
+export function missingSideCapture(
+  source: 'mic' | 'system' | 'both',
+  micCaptured: boolean,
+  sysCaptured: boolean,
+  sysPermDenied: boolean,
+  windows: boolean
+): MissingSideCapture {
+  const banner = missingSideNote(source, micCaptured, sysCaptured, sysPermDenied, windows)
+  const systemMissing = source === 'both' && micCaptured && !sysCaptured
+  return { banner, note: banner ?? (systemMissing ? MEETING_AUDIO_OFF_NOTE : null) }
 }

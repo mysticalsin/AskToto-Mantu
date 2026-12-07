@@ -21,6 +21,7 @@ export type McpRefusal =
   | 'confirm_declined'
   | 'no_window'
   | 'confirm_again'
+  | 'owner_state_changed'
 
 /** A refusal is a failed push the renderer already understands, plus the typed reason. Nothing ran. */
 export type McpCallResult = McpPushResult & { refusal?: McpRefusal; effectClass?: ConnectorEffectClass }
@@ -31,24 +32,25 @@ const REFUSAL_COPY: Readonly<Record<McpRefusal, string>> = {
   recipient_unverified: 'Métis could not verify who this goes to, so nothing was done.',
   confirm_declined: 'Cancelled. Nothing was changed.',
   no_window: 'This needs your confirmation first. Nothing was changed.',
-  confirm_again: 'Confirm again in Review. Nothing was changed.'
+  confirm_again: 'Confirm again in Review. Nothing was changed.',
+  owner_state_changed: 'This changed while the card was open. Nothing was sent.'
 }
 
 export interface McpTarget {
   source: McpToolSource
-  /** `clickup`, `bidstack` or `plane` for the built-in connections; an Operator or custom connection id otherwise. */
+  /** Built-in kind, or an Operator or custom connection id. */
   connectionKind: string
   connectionId: string
   /** Shown on the confirm card. */
   label: string
 }
 
-/** A saved first-party connection (BidStack, ClickUp, Plane) as a call target. */
+/** A saved connection as a call target. */
 export function mcpTargetFor(conn: { id: string; kind: string; label: string }): McpTarget {
   return { source: 'builtin', connectionKind: conn.kind, connectionId: conn.id, label: conn.label }
 }
 
-/** The moved `pushToMcp` plus the ClickUp/Plane 401-refresh retry. The refresh retry reuses the same approval. */
+/** The moved `pushToMcp`. The caller passes the approval idempotency key. */
 export type McpTransport = (
   toolName: string,
   args: Record<string, unknown>,
@@ -71,6 +73,13 @@ export interface McpWriteRequest {
   ownerWebContentsId?: number
   transport: McpTransport
   /**
+   * The owner's state, read again after the card: a card can stay open for a while and the main window stays live,
+   * so what was true when the write was requested may no longer be once it is confirmed. Runs after the approval
+   * is verified (so a held write still spends it) and before the transport. A returned message refuses the write
+   * as `owner_state_changed` with that message as the error; null lets it through.
+   */
+  recheck?: () => Promise<string | null>
+  /**
    * A retry of an earlier confirmed write: it runs only if the approval's hash matches these exact arguments and the
    * class is a reversible write. Anything else is refused as `confirm_again`.
    */
@@ -91,14 +100,15 @@ export interface McpCallRuntime {
   read(request: McpReadRequest): Promise<McpCallResult>
 }
 
-/** The plain transport: one `pushToMcp` call. ClickUp/Plane wrap it with their 401 refresh inside the same closure. */
+/** The plain transport: the one `pushToMcp` call outside the client. */
 export function pushTransport(
   endpointUrl: string,
   apiKey: string,
   extraHeaders: Record<string, string>,
-  label: string
+  label: string,
+  options?: { allowEmptyKey?: boolean }
 ): McpTransport {
-  return (toolName, args) => pushToMcp(endpointUrl, apiKey, extraHeaders, toolName, args, label)
+  return (toolName, args) => pushToMcp(endpointUrl, apiKey, extraHeaders, toolName, args, label, options)
 }
 
 const customClassifiers: { custom: McpEffectClassifier | null } = { custom: null }
@@ -228,6 +238,8 @@ export function createMcpCallRuntime(deps: McpCallRuntimeDeps): McpCallRuntime {
       }
 
       if (!gate.verify(approval, argsHash)) return refuse('confirm_again', target, toolName, effectClass)
+      const changed = request.recheck ? await request.recheck() : null
+      if (changed) return { ...refuse('owner_state_changed', target, toolName, effectClass), error: changed }
       const result = await request.transport(toolName, args, gate.idempotencyKey(approval))
       audit('mcp.call.write', {
         source: target.source,

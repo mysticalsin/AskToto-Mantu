@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
+import type { MeetingPhase } from '@shared/meeting-phase'
 import type { Capture } from '@shared/contracts/speech'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
@@ -15,7 +16,12 @@ export interface BrokerStartInput {
 }
 
 export interface ListenApi {
+  phase: MeetingPhase
+  /** True only after main has accepted this session's setListeningState(true). */
+  admitted: boolean
   listening: boolean
+  /** True after this session's transcription worker died. A live meeting is then a Stop. */
+  crashed: boolean
   /** True only once capture is actually confirmed (mic and/or system audio channel open) — see the
    *  `capturing` field on the internal state above for why this must not be conflated with `listening`. */
   capturing: boolean
@@ -63,4 +69,6 @@ export interface ListenApi {
    *  a warm re-init (the worker updates its language-follow seed before the already-loaded early
    *  return), Apple Speech reads settings per window main-side, Parakeet always auto-detects. */
   setLanguage: (language: string) => Promise<void>
+  /** Re-attach system audio mid-meeting (meeting audio turned Ready after a mic-only start). */
+  recoverSystem: () => Promise<void>
 }

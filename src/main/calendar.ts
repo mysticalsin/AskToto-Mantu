@@ -95,12 +95,38 @@ function toEvent(ev: any): CalendarEvent {
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toAlertEvent(ev: any): CalendarEvent {
+  const base = toEvent(ev)
+  const attendeeList = Array.isArray(ev?.attendees)
+    ? ev.attendees.map((a: { emailAddress?: { name?: unknown; address?: unknown } }) => ({
+        name: typeof a?.emailAddress?.name === 'string' ? a.emailAddress.name : undefined,
+        email: typeof a?.emailAddress?.address === 'string' ? a.emailAddress.address : undefined
+      }))
+    : undefined
+  const sensitivity = typeof ev?.sensitivity === 'string' ? ev.sensitivity.toLowerCase() : ''
+  const isPrivate = sensitivity === 'private' || sensitivity === 'confidential'
+  return {
+    ...base,
+    ...(attendeeList ? { attendeeList } : {}),
+    ...(isPrivate ? { isPrivate: true } : {})
+  }
+}
+
 export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
   // Legacy renderer path keeps the token-only contract (getGraphToken); health metadata is connector-only.
   const token = await getGraphToken(['Calendars.Read'])
   if (!token) return { ok: false, needsConsent: true }
-  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(token, tz)
+  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(token, tz, toEvent)
   return legacy
+}
+
+/** Main-only variant for the meeting alert scheduler: includes attendeeList and privacy flag without exposing them to AgendaView IPC. */
+export async function calendarTodayForAlert(tz: string): Promise<CalendarTodayResult> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return { ok: false, needsConsent: true }
+  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(token, tz, toAlertEvent)
+  return result
 }
 
 export type CalendarConnectorResult = CalendarTodayResult & {
@@ -124,14 +150,247 @@ export async function calendarTodayForConnector(tz: string): Promise<CalendarCon
   return fetchCalendarToday(outcome.token, tz)
 }
 
-async function fetchCalendarToday(token: string, tz: string): Promise<CalendarConnectorResult> {
+/**
+ * One calendar event with its sensitivity label, for the live coach only (main-side: the shared `CalendarEvent` is
+ * unchanged). Times are epoch milliseconds. `attendeeOrgs` holds only the organisation part of each attendee's
+ * address, never a full address or a name.
+ */
+export interface CalendarEventWithSensitivity {
+  subject: string
+  startMs: number
+  endMs: number
+  allDay: boolean
+  sensitivity: string | null
+  attendeeOrgs: string[]
+  /**
+   * The domain part of each attendee's address (for company intel, which looks at external domains only). Never a full
+   * address or a name. Absent on a stand-in calendar.
+   */
+  attendeeDomains?: string[]
+}
+
+const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
+const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity'
+/** The coach also needs to know which events are off the calendar for the owner; the agenda read does not ask. */
+const COACH_EVENT_SELECT = `${EVENT_SELECT},isCancelled,responseStatus`
+
+/** The organisation part of an address: `ann@mail.acme.com` gives `acme`; a public mail provider gives nothing. */
+export function orgOfAddress(address: unknown): string | null {
+  if (typeof address !== 'string') return null
+  const domain = address.split('@')[1]?.toLowerCase()
+  const labels = domain?.split('.') ?? []
+  const org = labels.length >= 2 ? labels[labels.length - 2] : null
+  return org && !PUBLIC_MAIL_ORGS.has(org) ? org : null
+}
+
+/** The distinct domains of the attendees' addresses, at most 30. */
+function domainsOf(attendees: unknown): string[] {
+  if (!Array.isArray(attendees)) return []
+  const out = new Set<string>()
+  for (const a of attendees as { emailAddress?: { address?: unknown } }[]) {
+    const address = a?.emailAddress?.address
+    const domain = typeof address === 'string' ? address.split('@')[1]?.trim().toLowerCase() : undefined
+    if (domain && domain.length <= 120) out.add(domain)
+  }
+  return [...out].slice(0, 30)
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toEventWithSensitivity(ev: any): CalendarEventWithSensitivity {
+  const orgs = Array.isArray(ev?.attendees)
+    ? ev.attendees.map((a: { emailAddress?: { address?: unknown } }) => orgOfAddress(a?.emailAddress?.address))
+    : []
+  return {
+    subject: typeof ev?.subject === 'string' && ev.subject ? ev.subject : '(no subject)',
+    startMs: Date.parse(`${ev?.start?.dateTime ?? ''}Z`),
+    endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
+    allDay: !!ev?.isAllDay,
+    sensitivity: typeof ev?.sensitivity === 'string' ? ev.sensitivity : null,
+    attendeeOrgs: [...new Set<string>(orgs.filter((o: string | null): o is string => o !== null))],
+    attendeeDomains: domainsOf(ev?.attendees)
+  }
+}
+
+/** A cancelled event, or one the owner declined, is not a meeting to prepare for. */
+const isOffCalendar = (ev: unknown): boolean => {
+  const e = ev as { isCancelled?: unknown; responseStatus?: { response?: unknown } } | null
+  return e?.isCancelled === true || e?.responseStatus?.response === 'declined'
+}
+
+const COACH_HORIZON_MS = 24 * 60 * 60_000
+const ACTIVE_ATTENDEES_PAST_MS = 15 * 60_000
+const ACTIVE_ATTENDEES_FUTURE_MS = 20 * 60_000
+const ATTENDEE_EVENT_SELECT = `${COACH_EVENT_SELECT},organizer`
+
+export interface CalendarAttendeeEntry {
+  name?: string
+  email?: string
+  type?: string
+}
+
+export interface CalendarEventWithAttendees {
+  subject: string
+  startMs: number
+  endMs: number
+  allDay: boolean
+  isCancelled?: boolean
+  response?: string
+  sensitivity?: string | null
+  location?: string
+  online?: boolean
+  attendees: CalendarAttendeeEntry[]
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
+  const attendees: CalendarAttendeeEntry[] = []
+  const push = (
+    entry: { emailAddress?: { name?: unknown; address?: unknown }; type?: unknown } | null | undefined,
+    forcedType?: string
+  ) => {
+    if (!entry?.emailAddress) return
+    const name = typeof entry.emailAddress.name === 'string' ? entry.emailAddress.name : undefined
+    const email = typeof entry.emailAddress.address === 'string' ? entry.emailAddress.address : undefined
+    const type = forcedType ?? (typeof entry.type === 'string' ? entry.type.toLowerCase() : undefined)
+    if (name || email) attendees.push({ ...(name ? { name } : {}), ...(email ? { email } : {}), ...(type ? { type } : {}) })
+  }
+  if (ev?.organizer) push(ev.organizer, 'organizer')
+  if (Array.isArray(ev?.attendees)) {
+    for (const a of ev.attendees) push(a)
+  }
+  const location =
+    typeof ev?.location?.displayName === 'string' && ev.location.displayName.trim()
+      ? ev.location.displayName.trim()
+      : undefined
+  return {
+    subject: typeof ev?.subject === 'string' && ev.subject ? ev.subject : '(no subject)',
+    startMs: Date.parse(`${ev?.start?.dateTime ?? ''}Z`),
+    endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
+    allDay: !!ev?.isAllDay,
+    ...(ev?.isCancelled === true ? { isCancelled: true } : {}),
+    ...(typeof ev?.responseStatus?.response === 'string' ? { response: ev.responseStatus.response.toLowerCase() } : {}),
+    ...(typeof ev?.sensitivity === 'string' ? { sensitivity: ev.sensitivity.toLowerCase() } : {}),
+    ...(location ? { location } : {}),
+    ...(ev?.onlineMeeting?.joinUrl ? { online: true } : {}),
+    attendees
+  }
+}
+
+const isPrivateOrConfidential = (ev: unknown): boolean => {
+  const sens = (ev as { sensitivity?: unknown } | null)?.sensitivity
+  const lower = typeof sens === 'string' ? sens.toLowerCase() : ''
+  return lower === 'private' || lower === 'confidential'
+}
+
+const HISTORY_LOOKBACK_DAYS_DEFAULT = 90
+const HISTORY_LOOKBACK_DAYS_MAX = 180
+
+/**
+ * Main-only read of past + today's non-private Outlook / M365 calendar events (attendee names,
+ * emails, start/end timestamps) to populate Mantu Intelligence's encrypted past agenda memory.
+ * Skips cancelled, declined, private, and confidential events; never logs event bodies or PII.
+ */
+export async function calendarPastHistoryForBrain(
+  nowMs: number,
+  lookbackDays = HISTORY_LOOKBACK_DAYS_DEFAULT
+): Promise<CalendarEventWithAttendees[] | null> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return null
+  try {
+    const days = Math.max(1, Math.min(HISTORY_LOOKBACK_DAYS_MAX, Math.floor(lookbackDays)))
+    const start = new Date(nowMs - days * 24 * 60 * 60_000).toISOString()
+    const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
+    const url =
+      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
+      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime%20desc&$top=150`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { value?: unknown[] }
+    const events = Array.isArray(data.value)
+      ? data.value.filter((ev) => !isOffCalendar(ev) && !isPrivateOrConfidential(ev)).map(toEventWithAttendees)
+      : []
+    auditLog('calendar.read', { count: events.length, scope: 'history' })
+    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Main-only read of events overlapping [now - 15 min, now + 20 min] with attendee names/emails
+ * for live speaker attribution. Never logged; returns null when unavailable.
+ */
+export async function calendarActiveAttendees(nowMs: number): Promise<CalendarEventWithAttendees[] | null> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return null
+  try {
+    const start = new Date(nowMs - ACTIVE_ATTENDEES_PAST_MS).toISOString()
+    const end = new Date(nowMs + ACTIVE_ATTENDEES_FUTURE_MS).toISOString()
+    const url =
+      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
+      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime&$top=15`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { value?: unknown[] }
+    const events = Array.isArray(data.value)
+      ? data.value.filter((ev) => !isOffCalendar(ev)).map(toEventWithAttendees)
+      : []
+    auditLog('calendar.read', { count: events.length })
+    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The next day of events from `nowMs`, with their sensitivity, for the pre-call brief. Read-only, same token and
+ * timeout as the agenda. Times are asked for in UTC so the naive values Graph returns parse without a zone table.
+ * An unreadable calendar is `null`: no events, never a guess.
+ */
+export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarEventWithSensitivity[] | null> {
+  const token = await getGraphToken(['Calendars.Read'])
+  if (!token) return null
+  try {
+    const start = new Date(nowMs).toISOString()
+    const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
+    const url =
+      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
+      `&$select=${COACH_EVENT_SELECT}&$orderby=start/dateTime&$top=25`
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
+      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { value?: unknown[] }
+    const events = Array.isArray(data.value)
+      ? data.value.filter((ev) => !isOffCalendar(ev)).map(toEventWithSensitivity)
+      : []
+    auditLog('calendar.read', { count: events.length }) // metadata only: never the event bodies
+    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+  } catch {
+    return null
+  }
+}
+
+async function fetchCalendarToday(
+  token: string,
+  tz: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  mapper: (ev: any) => CalendarEvent = toEvent
+): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
   try {
     const { start, end } = todayBounds(zone)
     const url =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: `outlook.timezone="${zone}"` },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
@@ -147,7 +406,7 @@ async function fetchCalendarToday(token: string, tz: string): Promise<CalendarCo
       }
     }
     const data = (await res.json()) as { value?: unknown[] }
-    const events = Array.isArray(data.value) ? data.value.map(toEvent) : []
+    const events = Array.isArray(data.value) ? data.value.map(mapper) : []
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies
     return { ok: true, events, healthSignal: 'operation_succeeded' }
   } catch {

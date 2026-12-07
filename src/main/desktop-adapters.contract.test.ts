@@ -64,10 +64,10 @@ describe('Cap2 desktop-adapters contract', () => {
     expect(src.indexOf('validateDesktopRequest(request)')).toBeLessThan(src.indexOf('executeMac(ctx)'))
   })
 
-  it('pins Windows shell targets to the validated Windows directory instead of PATH', () => {
-    expect(src).toContain('windowsUnderRoot([])')
-    expect(src).toContain("win32.join(WINDOWS_ROOT, 'explorer.exe')")
-    expect(src).not.toContain("process.env.SystemRoot || 'C:\\\\Windows'")
+  it('pins Windows shell targets to the validated Windows executable instead of PATH', () => {
+    expect(src).toContain("system32Path('explorer.exe')")
+    expect(src).toContain("system32Path('notepad.exe')")
+    expect(src).not.toMatch(/process\.env\??\.(?:SystemRoot|windir|ComSpec|SHELL)\b/)
     expect(src).not.toMatch(/run\(['"](?:notepad|arc)\.exe/)
   })
 

@@ -26,6 +26,27 @@ const WIN_ALLOW = ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'APPDAT
 const POSIX_ALLOW = ['HOME', 'TMPDIR', 'LANG'] as const
 
 /**
+ * Parent names a Métis child may inherit. PATH is the parent's PATH (CLIs and npm need it), not the
+ * minimal stdio PATH that buildStdioEnv pins.
+ */
+export const SHARED_CHILD_ENV_NAMES = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'TMPDIR',
+  'TEMP',
+  'TMP',
+  'LANG'
+] as const
+
+/** Locale names beyond LANG (`LC_ALL`, `LC_CTYPE`, and the rest of the LC_* family). */
+export const CHILD_ENV_LC_NAME = /^LC_[A-Z0-9_]+$/i
+
+/**
  * What a registration may set (an ALLOWLIST; everything else is refused):
  *   - names in the `MCP_` namespace (`MCP_[A-Z0-9_]+`), the convention for server-specific settings;
  *   - a few presentation/locale names: LOG_LEVEL, DEBUG, TZ, NO_COLOR, FORCE_COLOR, LC_ALL, LC_CTYPE.
@@ -65,7 +86,7 @@ export function buildStdioEnv(opts: StdioEnvOptions = {}): Record<string, string
     if (typeof v === 'string' && v !== '' && !v.includes('\0')) out[name] = v
   }
   if (win) {
-    // W4: the child's PATH and SystemRoot come from the validated system root, never a raw planted variable.
+    // The child's PATH and SystemRoot come from the validated system root, never a raw planted variable.
     const root = resolveWindowsSystemRootForHost(base, hostHomedir())
     out.SystemRoot = root
     if (out.WINDIR !== undefined) out.WINDIR = root

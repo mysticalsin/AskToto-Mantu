@@ -55,8 +55,7 @@ describe('MQA-004 — a rejected credential is recorded, not forgotten', () => {
   // honest counter-signal main produces; the renderer surface that finally consumes it is pinned in
   // src/renderer/src/app-audit-fixes.contract.test.ts.
   it('exposes the unhealthy set to the renderer — providerReady alone cannot express "key is dead" (MQA-059)', () => {
-    const settings = readModuleSource(__dirname, './public-settings').text
-    expect(settings).toMatch(/unhealthyProviders: unhealthyProviders\(\)/)
+    expect(indexSrc).toMatch(/unhealthyProviders: unhealthyProviders\(\)/)
   })
 })
 

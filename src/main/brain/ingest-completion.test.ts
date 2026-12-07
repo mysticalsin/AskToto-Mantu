@@ -687,4 +687,34 @@ describe('backfill run completion observes real work', () => {
     expect(publish.publishAll).not.toHaveBeenCalled()
     expect(purge).not.toHaveBeenCalled()
   })
+
+  it('re-extracts a previously indexed meeting whose sourceVersion drifted on disk during a forced update', async () => {
+    const file = meeting('drifted.md')
+    await expect((await requestBackfillRun({ force: true, trigger: 'user' })).completion).resolves.toEqual({
+      ok: true,
+      total: 1,
+      failed: 0
+    })
+    await vi.waitFor(() => expect(brainBackfillProgress().running).toBe(false))
+    await settleBrainWritesForTests()
+    const beforeVersion = brainStore.readIndex(getSettings()).ingested['drifted.md']?.sourceVersion
+    expect(beforeVersion).toBeTruthy()
+
+    writeFileSync(file, '---\ndate: 2026-01-01\n---\nSynthetic meeting transcript updated with a saved recap.\n')
+    const afterStats = statSync(file)
+    const afterVersion = `${Math.round(afterStats.mtimeMs)}:${afterStats.size}`
+    expect(afterVersion).not.toBe(beforeVersion)
+
+    vi.mocked(createStream).mockClear()
+    await expect((await requestBackfillRun({ force: true, trigger: 'user' })).completion).resolves.toEqual({
+      ok: true,
+      total: 1,
+      failed: 0
+    })
+    expect(createStream).toHaveBeenCalledTimes(1)
+    const updatedIndex = brainStore.readIndex(getSettings())
+    expect(updatedIndex.ingested['drifted.md']?.ok).toBe(true)
+    expect(updatedIndex.ingested['drifted.md']?.sourceVersion).toBe(afterVersion)
+    expect(updatedIndex.backfillRequested).toBe(false)
+  })
 })

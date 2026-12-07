@@ -19,25 +19,42 @@ export const SHELL_CSS = `
 .rail {
   display: flex; flex-direction: column; gap: 10px;
   background: var(--surface); border-right: 1px solid var(--border);
-  padding: 14px 12px 16px; height: 100vh; position: sticky; top: 0;
-  width: 288px;
+  padding: 16px 12px 16px; height: 100vh; position: sticky; top: 0;
+  width: 288px; overflow: hidden;
 }
-.rail-brand { display: flex; align-items: center; gap: 10px; }
+.rail::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+  background: var(--mantu-stripe); pointer-events: none;
+}
+.rail-brand { display: flex; align-items: center; gap: 10px; padding: 2px 2px 4px; }
 .rail-logo {
-  width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
-  display: grid; place-items: center; font-weight: 600; font-size: 15px; letter-spacing: -0.02em;
-  flex: none;
+  width: 36px; height: 36px; aspect-ratio: 1 / 1; border-radius: 10px;
+  background: var(--mantu-logo-bg); border: 1px solid var(--mantu-logo-border);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--mantu-purple) 18%, transparent);
+  display: grid; place-items: center; padding: 3px; flex: none;
 }
+.mantu-mark-svg { width: 100%; height: 100%; display: block; aspect-ratio: 1 / 1; }
+.mantu-petal { fill: var(--mantu-bright); }
+.mantu-mark-watermark .mantu-petal { fill: var(--mantu-watermark); }
 .rail-pill {
   display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
-  font-size: 12px; font-weight: 600; color: var(--ink); cursor: default;
+  color: var(--ink); cursor: default;
 }
-.rail-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-brand-copy { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.rail-brand-title {
+  font-family: var(--font-display); font-size: 14px; font-weight: 700; letter-spacing: -0.02em;
+  color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rail-brand-sub {
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--accent-text); margin-top: 2px;
+}
 .rail-pill .tool-ic { color: var(--ink-3); width: 14px; height: 14px; }
 
 .live-indicator {
   display: flex; align-items: center; gap: 7px; padding: 7px 10px; border-radius: 10px;
-  background: var(--surface-2); font-size: 11.5px; font-weight: 600; color: var(--ink-2);
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 11.5px; font-weight: 600; color: var(--ink-2);
 }
 .live-indicator .live-dot {
   width: 7px; height: 7px; border-radius: 999px; background: var(--live); flex: none;
@@ -50,11 +67,14 @@ export const SHELL_CSS = `
 
 .rail-action.tool {
   display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
-  border: 1px solid transparent; background: var(--accent); color: var(--accent-ink);
+  border: 1px solid transparent;
+  background: linear-gradient(135deg, var(--mantu-purple) 0%, var(--mantu-bright) 100%);
+  color: var(--accent-ink);
   border-radius: 10px; padding: 9px 12px; font: 600 12px/1 inherit; cursor: pointer;
-  transition: transform 150ms var(--ease-spring), background 150ms var(--ease-color);
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--mantu-purple) 45%, transparent);
+  transition: transform 150ms var(--ease-spring), filter 150ms var(--ease-color);
 }
-.rail-action.tool:hover { background: var(--accent-2); }
+.rail-action.tool:hover { filter: brightness(1.08); }
 .rail-action.tool:active { transform: scale(.97); }
 /* The class above sets its own display, which otherwise beats the UA [hidden] default (same
    specificity, author stylesheet wins). Only one of the three .rail-action variants (Generate
@@ -75,21 +95,25 @@ export const SHELL_CSS = `
   background: var(--surface);
 }
 
-.rail nav { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; margin-top: 4px; overflow-y: auto; }
+.rail nav { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; margin-top: 2px; overflow-y: auto; }
 .nav-sec { display: flex; flex-direction: column; gap: 1px; }
 .nav-sec p {
-  font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-3);
-  margin: 6px 8px 4px; font-weight: 600;
+  font-size: 10.5px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-3);
+  margin: 4px 8px 3px; font-weight: 600;
 }
 .nav-item {
-  display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px;
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 10px;
   color: var(--ink-2); font-size: 13px; font-weight: 500; position: relative;
   transition: background 150ms var(--ease-color), color 150ms var(--ease-color);
 }
 .nav-item .tool-ic { width: 16px; height: 16px; color: var(--ink-3); flex: none; }
 .nav-item:hover { background: var(--bg-2); color: var(--ink); }
-.nav-item.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-.nav-item.on .tool-ic { color: var(--accent); }
+.nav-item.on { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.nav-item.on::before {
+  content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px;
+  border-radius: 999px; background: var(--accent-fill);
+}
+.nav-item.on .tool-ic { color: var(--accent-text); }
 .nav-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-count {
   display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px;
@@ -128,6 +152,11 @@ export const SHELL_CSS = `
   border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 4;
 }
 .mobile-bar h2 { margin: 0; flex: 1; font-size: 15px; font-weight: 650; letter-spacing: -0.02em; color: var(--ink); }
+.mobile-brand-mark {
+  width: 26px; height: 26px; aspect-ratio: 1 / 1; border-radius: 7px; padding: 2px;
+  background: var(--mantu-logo-bg); border: 1px solid var(--mantu-logo-border);
+  display: grid; place-items: center; flex: none;
+}
 .live-dot-mini {
   width: 8px; height: 8px; border-radius: 999px; background: var(--live); flex: none;
   animation: metis-live-pulse 2.4s var(--ease-spring) infinite;

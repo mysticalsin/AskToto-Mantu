@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowUp,
   AudioLines,
@@ -14,13 +14,14 @@ import {
   Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
+import { END_MEETING_LABEL, HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
-import { WalkthroughCoachHost } from './WalkthroughCoachCard'
+import { CoachShowcase } from './CoachShowcase'
 
 /** Starter prompts in the empty dock: they fill the composer, never send on their own. */
 export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
@@ -472,6 +473,8 @@ export function RightEdgeSidecar({
             </span>
           </header>
 
+          {!listening ? <CoachShowcase surface="right-edge" /> : null}
+
           {liveNotice ? (
             <p className="right-edge-sidecar__status-notice" role="status" aria-label={liveNotice} title={liveNotice}>
               {compactLiveNotice(liveNotice)}
@@ -492,11 +495,11 @@ export function RightEdgeSidecar({
                 </DockAction>
               ) : null}
               {onTogglePause ? (
-                <DockAction label={paused ? 'Resume meeting' : 'Pause meeting'} onClick={onTogglePause}>
+                <DockAction label={paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL} onClick={onTogglePause}>
                   {paused ? <Play size={16} strokeWidth={1.9} /> : <Pause size={16} strokeWidth={1.9} />}
                 </DockAction>
               ) : null}
-              <DockAction label="Stop meeting" onClick={onToggleListen} active>
+              <DockAction label={END_MEETING_LABEL} onClick={onToggleListen} active>
                 <Square size={16} strokeWidth={1.9} />
               </DockAction>
             </div>
@@ -509,7 +512,17 @@ export function RightEdgeSidecar({
             tabIndex={body !== undefined && body !== null ? 0 : undefined}
           >
             {body !== undefined && body !== null ? (
-              <div className="right-edge-sidecar__answer">{body}</div>
+              <div className="right-edge-sidecar__answer">
+                <Suspense
+                  fallback={
+                    <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
+                      Starting live session...
+                    </div>
+                  }
+                >
+                  {body}
+                </Suspense>
+              </div>
             ) : (
               <div className="right-edge-sidecar__empty">
                 <span className="right-edge-sidecar__empty-mark">
@@ -568,7 +581,7 @@ export function RightEdgeSidecar({
               ) : null}
               {onSpotlightRef ? (
                 <DockAction
-                  label="Spotlight Ref"
+                  label="Find similar past deals"
                   status={spotlightReady ? undefined : 'Connect Dust'}
                   onClick={onSpotlightRef}
                 >
@@ -615,12 +628,12 @@ export function RightEdgeSidecar({
               ) : onHistory ? (
                 <button
                   type="button"
-                  aria-label="Open History"
+                  aria-label={HISTORY_LABEL}
                   className="right-edge-sidecar__history no-drag focus-ring"
                   onClick={onHistory}
-                  title="History"
+                  title={HISTORY_LABEL}
                 >
-                  History
+                  {HISTORY_LABEL}
                 </button>
               ) : null}
             </div>
@@ -631,7 +644,6 @@ export function RightEdgeSidecar({
               {intelligence.error}
             </p>
           ) : null}
-          <WalkthroughCoachHost />
           <TaskCardsHost />
           {commandState.proposalId && !commandState.preview ? (
             <section

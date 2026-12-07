@@ -68,6 +68,8 @@ export interface AutoBackupAdmissionContext {
   component: () => SpeechPackComponent | undefined
   rootDir: string
   closing: () => boolean
+  /** Releases the lease of a transaction the engine declined; the service's own settlement. */
+  settleTransaction: (id: SpeechPackComponentId, transaction: symbol) => void
   pendingAdmissions: ReadonlyMap<SpeechPackComponentId, symbol>
   activity: Set<SpeechPackComponentId>
   activeAuthority: Map<SpeechPackComponentId, ActiveTransferAuthority>
@@ -141,6 +143,15 @@ export function createAutoBackupAdmission(ctx: AutoBackupAdmissionContext): {
       })
     )
     ctx.activeAuthority.set(id, { policyIdentity, selectionIdentity, captureIdentity, kind: 'auto-backup' })
+    const engine = ctx.getEngine()
+    const before = engine.getState(id)
+    engine.enqueue([id], id, transaction)
+    if (engine.getState(id) === before) {
+      // Declined (ready in memory, moving, or being evicted): no job will settle this lease, so release it now.
+      // The orchestrator retries a busy answer in 5 s, which covers the evict window.
+      ctx.settleTransaction(id, transaction)
+      return refuse('busy')
+    }
     ctx.setProgress({
       componentId: id,
       manifestIdentity,
@@ -148,7 +159,6 @@ export function createAutoBackupAdmission(ctx: AutoBackupAdmissionContext): {
       bytesTotal: componentDownloadBytes(component),
       state: 'queued'
     })
-    ctx.getEngine().enqueue([id], id, transaction)
     return { ok: true }
   }
 

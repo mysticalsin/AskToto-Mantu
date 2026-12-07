@@ -273,8 +273,6 @@ async function makeRuntime(
           },
           bindings: {
             OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
-            // NEW-8: the Worker<->Durable Object internal calls are signed under a key derived from this root.
-            OPERATOR_ROOT_SECRET: 'fixture-only-operator-root-secret',
             OPERATOR_PROMPT_KEY: 'fixture-only-prompt-key',
             OPERATOR_SKILL_PRIVATE_KEY: 'fixture-only-skill-key',
             SPEECH_TENANT_ID: TENANT,
@@ -561,7 +559,14 @@ describe('workerd fixture initialization', () => {
     'initializes every real schema object in one ordered D1 batch before seeding',
     currentFixture.run(async () => {
       const fixture = currentFixture.get()
-      expect(statements).toHaveLength(60)
+      expect(statements).toHaveLength(63)
+      for (const sql of [
+        'CREATE TABLE IF NOT EXISTS feedback_reports',
+        'CREATE INDEX IF NOT EXISTS feedback_reports_status',
+        'CREATE TABLE IF NOT EXISTS feedback_blobs'
+      ]) {
+        expect(statements.some((item) => item.includes(sql))).toBe(true)
+      }
       expect(batches).toEqual([statements])
       expect(preparedBeforeBatchSettled).toEqual(statements)
       expect(batchResults).toHaveLength(statements.length)

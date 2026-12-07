@@ -13,11 +13,13 @@
  */
 import type { RenderCtx } from './index'
 import { esc } from './index'
+import { mantuMarkSvg } from './brand'
 import { iconSvg, NAV_ICON_PATHS } from './icons'
 import { NAV_SECTIONS, type NavId } from '../nav'
 
 const NAV_ICON_BY_ID: Record<NavId, string> = {
   overview: 'wallpaper',
+  impact: 'trending-up',
   realtime: 'earth',
   events: 'chart-no-axes-gantt',
   sessions: 'users',
@@ -41,7 +43,23 @@ function navIconPath(key: string): string {
  * `data-badge` so it can create/update/remove the count span without a full rail re-render. */
 const BADGE_NAV_IDS: ReadonlySet<NavId> = new Set(['licenses', 'notifications', 'connectors'])
 
-function railNav(activePage: NavId, navCounts: Partial<Record<NavId, number>>): string {
+function feedbackNavItem(active: boolean, count: number): string {
+  const icon = iconSvg(navIconPath('scroll-text'), { class: 'tool-ic' })
+  const on = active ? ' on' : ''
+  const current = active ? 'page' : 'false'
+  const badge = count > 0 ? `<span class="nav-count" data-badge="feedback">${count}</span>` : ''
+  return (
+    `<a class="nav-item${on}" data-nav="feedback" href="#feedback" aria-current="${current}">` +
+    `${icon}<span class="nav-label">Feedback</span>${badge}</a>`
+  )
+}
+
+function railNav(
+  activePage: NavId | 'feedback',
+  navCounts: Partial<Record<NavId, number>>,
+  owner: boolean,
+  feedbackNew: number
+): string {
   const sections = NAV_SECTIONS.map((sec) => {
     const items = sec.items
       .map((item) => {
@@ -55,14 +73,15 @@ function railNav(activePage: NavId, navCounts: Partial<Record<NavId, number>>): 
       .join('')
     return `<div class="nav-sec"><p>${esc(sec.label)}</p>${items}</div>`
   }).join('')
-  return `<nav id="rail-nav">${sections}</nav>`
+  const feedback = owner ? feedbackNavItem(activePage === 'feedback', feedbackNew) : ''
+  return `<nav id="rail-nav">${sections}${feedback}</nav>`
 }
 
 /** Which of the three primary-action variants is correct for a page (plan 6.1). Mirrored
  * exactly in operator/client/router.ts's `railActionFor()` so a hash-only route change (no
  * reload, first paint is always the 'overview' variant server-side since a URL fragment never
  * reaches the Worker) can toggle the right one back into view. */
-export function railActionFor(page: NavId): 'generate' | 'connector' | 'search' {
+export function railActionFor(page: NavId | 'feedback'): 'generate' | 'connector' | 'search' {
   if (page === 'overview' || page === 'licenses') return 'generate'
   if (page === 'connectors') return 'connector'
   return 'search'
@@ -72,7 +91,7 @@ export function railActionFor(page: NavId): 'generate' | 'connector' | 'search' 
  * only the one `railActionFor(page)` picks is not `hidden`. operator/client/router.ts's route()
  * flips which one is hidden on every navigation, so the button is correct after the very first
  * hash change even though the server can only guess 'overview' for opts.page. */
-function primaryAction(page: NavId): string {
+function primaryAction(page: NavId | 'feedback'): string {
   const active = railActionFor(page)
   const generateHidden = active === 'generate' ? '' : ' hidden'
   const connectorHidden = active === 'connector' ? '' : ' hidden'
@@ -99,12 +118,16 @@ function seedLiveText(live: number): string {
 export function shell(
   ctx: RenderCtx,
   opts: {
-    page: NavId
+    page: NavId | 'feedback'
     title: string
     live: number
     email: string
     /** Per-nav-item badge count (e.g. licenses: pending approvals, notifications: open notices). */
     navCounts?: Partial<Record<NavId, number>>
+    /** Owner-only Feedback nav. Omitted unless this is true, so a non-owner never sees the inbox. */
+    owner?: boolean
+    /** Count of reports still `new`. The badge renders only when this is greater than zero. */
+    feedbackNew?: number
     bodyHtml: string
   }
 ): string {
@@ -113,15 +136,20 @@ export function shell(
   <button type="button" class="rail-backdrop" id="rail-backdrop" data-open="0" aria-label="Close menu" tabindex="-1"></button>
   <aside class="rail hide-scrollbar" id="rail">
     <div class="rail-brand">
-      <span class="rail-logo" aria-hidden="true">M</span>
-      <div class="rail-pill" data-rail-pill>${iconSvg(NAV_ICON_PATHS['building-2'], { class: 'tool-ic' })}<span>Métis Operator</span></div>
+      <span class="rail-logo" data-mantu-logo>${mantuMarkSvg({ className: 'mantu-mark-svg', label: 'Mantu Group' })}</span>
+      <div class="rail-pill" data-rail-pill>
+        <div class="rail-brand-copy">
+          <span class="rail-brand-title">Métis Operator</span>
+          <small class="rail-brand-sub">Mantu Group</small>
+        </div>
+      </div>
     </div>
     <div class="live-indicator" data-live-indicator data-state="live">
       <i class="live-dot" aria-hidden="true"></i>
       <span data-live-text>${esc(seedLiveText(opts.live))}</span>
     </div>
     ${primaryAction(opts.page)}
-    ${railNav(opts.page, navCounts)}
+    ${railNav(opts.page, navCounts, opts.owner === true, opts.feedbackNew ?? 0)}
     <div class="rail-foot">
       <span class="access-chip" data-access-solid>Private, Access</span>
       <div class="who">${esc(opts.email)}</div>
@@ -136,6 +164,7 @@ export function shell(
   <div class="main">
     <header class="mobile-bar">
       <button type="button" class="rail-toggle" id="rail-toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="rail">${iconSvg(NAV_ICON_PATHS.menu, { class: 'tool-ic' })}</button>
+      <span class="mobile-brand-mark" aria-hidden="true">${mantuMarkSvg({ className: 'mantu-mark-svg' })}</span>
       <h2 id="page-title">${esc(opts.title)}</h2>
       <i class="live-dot-mini" data-live-dot data-state="live" aria-hidden="true"></i>
     </header>

@@ -215,6 +215,141 @@ describe('G86 — update lifecycle', () => {
     )
   })
 
+  // One truth: the offered version and the install-on-quit flag follow the lifecycle, never run ahead of it.
+  describe('side state follows the lifecycle', () => {
+    const SIX_HOURS = 6 * 60 * 60 * 1000
+    const hold = (): { verify: typeof GOOD; release: () => void } => {
+      let release: () => void = () => {}
+      const verify = {
+        fileSize: async () => 10,
+        sha512Base64: () =>
+          new Promise<string>((res) => {
+            release = () => res('h')
+          })
+      }
+      return { verify, release: () => release() }
+    }
+
+    it('the 6-hourly check leaves the feed alone while downloading, verifying or ready', async () => {
+      const slow = hold()
+      initAutoUpdate(() => win, deps(slow.verify))
+      offer()
+      expect(getUpdateState().phase).toBe('downloading')
+      fake.checkForUpdates.mockClear()
+      vi.advanceTimersByTime(SIX_HOURS)
+      expect(fake.checkForUpdates).not.toHaveBeenCalled()
+      await download()
+      expect(getUpdateState().phase).toBe('verifying')
+      vi.advanceTimersByTime(SIX_HOURS)
+      expect(fake.checkForUpdates).not.toHaveBeenCalled()
+      slow.release()
+      await flushAsync()
+      expect(getUpdateState().phase).toBe('ready')
+      vi.advanceTimersByTime(SIX_HOURS)
+      expect(fake.checkForUpdates).not.toHaveBeenCalled()
+    })
+
+    it('the 6-hourly check still runs from a checkable phase', () => {
+      initAutoUpdate(() => win, deps())
+      fake.emit('error', new Error('offline'))
+      expect(getUpdateState().phase).toBe('error')
+      fake.checkForUpdates.mockClear()
+      vi.advanceTimersByTime(SIX_HOURS)
+      expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    })
+
+    it('a newer offer that lands mid-download does not poison verification of the staged file', async () => {
+      initAutoUpdate(() => win, deps())
+      offer('99.0.0')
+      offer('99.1.0') // the lifecycle ignores it while downloading
+      await download('99.0.0')
+      expect(getUpdateState()).toEqual({ phase: 'ready', version: '99.0.0' })
+      expect(fake.autoInstallOnAppQuit).toBe(true)
+    })
+
+    it('a verification that finishes after the lifecycle left verifying does not arm install-on-quit', async () => {
+      const slow = hold()
+      initAutoUpdate(() => win, deps(slow.verify))
+      offer()
+      await download()
+      expect(getUpdateState().phase).toBe('verifying')
+      fake.emit('error', new Error('boom'))
+      expect(getUpdateState().phase).toBe('error')
+      slow.release()
+      await flushAsync()
+      expect(getUpdateState().phase).toBe('error')
+      expect(fake.autoInstallOnAppQuit).toBe(false)
+      expect(send.mock.calls.some((c) => c[0] === IPC.updateDownloaded)).toBe(false)
+      expect(writeInstallReceipt).not.toHaveBeenCalled()
+    })
+
+    // Every hash read is held; a test releases them in any order. A result only counts for the download that asked.
+    const heldHashes = (): { verify: typeof GOOD; settle: (n: number, hash: string) => void } => {
+      const pending: Array<(hash: string) => void> = []
+      const verify = {
+        fileSize: async () => 10,
+        sha512Base64: () => new Promise<string>((res) => void pending.push(res))
+      }
+      return { verify, settle: (n, hash) => pending[n]?.(hash) }
+    }
+
+    it('a stale verification failure does not disarm a newer ready update', async () => {
+      const held = heldHashes()
+      initAutoUpdate(() => win, deps(held.verify))
+      offer()
+      await download() // hash 0 is read, and held
+      fake.emit('error', new Error('boom'))
+      offer() // Download is back: a retry
+      await download() // hash 1
+      held.settle(1, 'h')
+      await flushAsync()
+      expect(getUpdateState()).toEqual({ phase: 'ready', version: '99.0.0' })
+      expect(fake.autoInstallOnAppQuit).toBe(true)
+      held.settle(0, 'tampered') // the first download's verdict arrives late
+      await flushAsync()
+      expect(getUpdateState()).toEqual({ phase: 'ready', version: '99.0.0' })
+      expect(fake.autoInstallOnAppQuit).toBe(true)
+      expect(send.mock.calls.some((c) => c[0] === IPC.updateError)).toBe(false)
+    })
+
+    it('a stale verification success does not complete a newer download that is still verifying', async () => {
+      const held = heldHashes()
+      initAutoUpdate(() => win, deps(held.verify))
+      offer()
+      await download()
+      fake.emit('error', new Error('boom'))
+      offer()
+      await download() // hash 1 is held
+      held.settle(0, 'h')
+      await flushAsync()
+      expect(getUpdateState().phase).toBe('verifying')
+      expect(fake.autoInstallOnAppQuit).toBe(false)
+      held.settle(1, 'h')
+      await flushAsync()
+      expect(getUpdateState().phase).toBe('ready')
+      expect(fake.autoInstallOnAppQuit).toBe(true)
+    })
+
+    it('the 6-hourly check still runs from available-deferred and adopts a newer release', async () => {
+      initAutoUpdate(() => win, deps())
+      busy = ['meeting']
+      offer('99.0.0')
+      expect(getUpdateState().phase).toBe('available-deferred')
+      fake.checkForUpdates.mockReset().mockImplementation(async () => {
+        fake.emit('update-available', { version: '99.1.0' })
+        return null
+      })
+      vi.advanceTimersByTime(SIX_HOURS)
+      expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+      expect(getUpdateState()).toEqual({ phase: 'available-deferred', version: '99.1.0', deferred: ['meeting'] })
+      busy = []
+      vi.advanceTimersByTime(15_000)
+      expect(fake.downloadUpdate).toHaveBeenCalledTimes(1)
+      await download('99.1.0')
+      expect(getUpdateState()).toEqual({ phase: 'ready', version: '99.1.0' })
+    })
+  })
+
   describe('reconcileAfterUpdate — the first boot after an install', () => {
     const receipt = { schema: 1 as const, fromVersion: '2.0.0', toVersion: '2.1.0', at: 1 }
     const run = (currentVersion: string, reverify = vi.fn(async () => [])): Promise<void> =>
@@ -316,5 +451,92 @@ describe('G86 — an explicit Download works at any time', () => {
       resetUpdateLifecycleForTests()
       vi.useRealTimers()
     }
+  })
+})
+
+// electron-updater resolves downloadPromise right after it emits 'update-downloaded', so the promise settles while
+// the staged-file hash is still being read. The Settings download the user is watching must still hear the result.
+describe('G86: a watched download reports its verification result', () => {
+  const electronApp = app as unknown as { isPackaged?: boolean }
+  const proc = process as NodeJS.Process & { resourcesPath?: string }
+  const send = vi.fn()
+  let fake: FakeAutoUpdater
+  let moduleId: string
+  let restore: () => void
+  let release: (hash: string) => void
+
+  const run = async (hash: string): Promise<void> => {
+    const { net } = await import('electron')
+    vi.mocked(net.fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        tag_name: 'v99.0.0',
+        assets: [{ name: 'Metis-99.0.0.dmg' }, { name: 'Metis-Setup-99.0.0.exe' }, { name: 'Metis-Native-99.0.0.zip' }]
+      })
+    } as unknown as Response)
+    initAutoUpdate(() => ({ webContents: { send } }) as unknown as BrowserWindow, {
+      busyReasons: () => [],
+      userDataDir: () => 'userdata',
+      verify: {
+        fileSize: async () => 10,
+        sha512Base64: () => new Promise<string>((res) => (release = res))
+      }
+    })
+    let settle: () => void = () => {}
+    const downloadPromise = new Promise<unknown>((res) => (settle = () => res(null)))
+    fake.checkForUpdates.mockImplementation(async () => {
+      fake.emit('update-available', { version: '99.0.0' })
+      return { downloadPromise, isUpdateAvailable: true }
+    })
+    expect(await startUpdateDownload()).toEqual({ started: true })
+    fake.emit('update-downloaded', {
+      version: '99.0.0',
+      downloadedFile: '/cache/Metis-99.0.0.zip',
+      files: [{ url: 'Metis-99.0.0.zip', sha512: 'h' }]
+    })
+    await flushAsync()
+    settle() // electron-updater resolves the download promise while verification is still reading the file
+    await flushAsync()
+    release(hash)
+    await flushAsync()
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    resetUpdateLifecycleForTests()
+    send.mockClear()
+    vi.mocked(Notification).mockClear()
+    electronApp.isPackaged = true
+    proc.resourcesPath = 'C:/fake-resources'
+    fake = new FakeAutoUpdater()
+    moduleId = require.resolve('electron-updater')
+    require.cache[moduleId] = {
+      id: moduleId,
+      filename: moduleId,
+      loaded: true,
+      exports: { autoUpdater: fake }
+    } as never
+    restore = pinPlatform('linux')
+  })
+
+  afterEach(() => {
+    restore()
+    delete require.cache[moduleId]
+    delete electronApp.isPackaged
+    Reflect.deleteProperty(proc, 'resourcesPath')
+    resetUpdateLifecycleForTests()
+    vi.useRealTimers()
+  })
+
+  it('a verification failure after the promise settled still reaches the renderer', async () => {
+    await run('tampered')
+    expect(getUpdateState().phase).toBe('verify-failed')
+    expect(send).toHaveBeenCalledWith(IPC.updateError, { message: expect.stringContaining('could not be verified') })
+  })
+
+  it('a verified download the user started raises no OS notification', async () => {
+    await run('h')
+    expect(getUpdateState().phase).toBe('ready')
+    expect(vi.mocked(Notification)).not.toHaveBeenCalled()
   })
 })

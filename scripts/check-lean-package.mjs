@@ -9,14 +9,23 @@ import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
 import { isForbiddenInferencePath } from './lib/forbidden-inference-path.mjs'
 import { assertLeanSherpaRuntime } from './lib/lean-sherpa-runtime.mjs'
 import { assertMachOArchitectures } from './lib/macho-architecture.mjs'
-import { parseLeanCheckerArgs } from './lib/lean-checker-args.mjs'
+import { parseLeanCheckerArgs, shouldVerifyStagedPayloadBytes } from './lib/lean-checker-args.mjs'
 import { leanAppIdentity } from './lib/lean-app-identity.mjs'
 import { constants as fsConstants } from 'node:fs'
 import { packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
+import { stageOcrAddon } from './lib/ocr-core-targets.mjs'
 import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
+import { leanMainBytecodeProblems } from './lib/bytecode-snapshot-policy.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const { target, resourcesArg, arch, executableName, platform } = parseLeanCheckerArgs(process.argv.slice(2))
+const {
+  target,
+  resourcesArg,
+  arch,
+  executableName,
+  platform,
+  postSign = false
+} = parseLeanCheckerArgs(process.argv.slice(2))
 const resourcesRoot = resolve(resourcesArg)
 const appRoot = platform === 'darwin' ? dirname(dirname(resourcesRoot)) : dirname(resourcesRoot)
 const asarPath = join(resourcesRoot, 'app.asar')
@@ -126,6 +135,8 @@ if (!managedNodeSpec?.nodeRelPath) throw new Error(`No reviewed managed Node ent
 const requiredResources = [
   ['ffmpeg/manifest.json', 'FFmpeg manifest'],
   ['ffmpeg/LICENSE.LGPL-2.1.txt', 'FFmpeg license'],
+  ['ffmpeg/LICENSE.LGPL-3.0.txt', 'FFmpeg Windows build license (LGPL-3.0)'],
+  ['ffmpeg/LICENSE.GPL-3.0.txt', 'FFmpeg Windows build license (GPL-3.0 text the LGPL-3.0 supplements)'],
   [`ffmpeg/${archFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`, 'target FFmpeg decoder'],
   [`managed-node/${managedNodeFolder}/${managedNodeSpec.nodeRelPath}`, 'target managed Node runtime'],
   ['intelligence/index.html', 'Mantu Intelligence entry'],
@@ -133,6 +144,7 @@ const requiredResources = [
   ['graphify_runner.py', 'Graphify runner'],
   ['THIRD_PARTY_NOTICES.md', 'third-party notices'],
   ['icon.png', 'application icon'],
+  ['teams-notice-logo.png', 'Teams notice logo'],
   ['tray/tray.png', 'tray image'],
   ['speech-pack-fixtures/en.wav', 'speech-pack self-test fixture'],
   ['managed-config.example.json', 'managed config example'],
@@ -141,6 +153,8 @@ const requiredResources = [
 if (platform === 'darwin') requiredResources.push(['mac-helper/metis-mac-helper', 'macOS capture helper'])
 if (platform === 'win32') requiredResources.push(['vcredist/vc_redist.x64.exe', 'Windows VC++ runtime'])
 if (platform === 'win32') requiredResources.push(['win-ax/metis-win-ax.ps1', 'Windows dictation insertion helper'])
+if (platform === 'win32') requiredResources.push(['win-ax/metis-keywatch.ps1', 'Windows hold-to-talk key helper'])
+if (platform === 'win32') requiredResources.push(['win-ocr/metis-win-ocr.ps1', 'Windows screen OCR helper'])
 for (const [relativePath, label] of requiredResources) {
   await requireFile(join(resourcesRoot, relativePath), label)
 }
@@ -174,6 +188,23 @@ const signedPayloads = new Set([
   `managed-node/${managedNodeFolder}/${managedNodeBinary}`,
   ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
 ])
+const ocrTarget = `${platform}-${arch}`
+const ocrAddon = `ocr-core/ocr-core.${ocrTarget}.node`
+const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
+try {
+  const ocrStat = await lstat(join(resourcesRoot, ocrAddon))
+  ocrProbe.isFile = ocrStat.isFile()
+  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
+  ocrProbe.size = ocrStat.size
+  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) {
+    ocrProbe.bytes = await readFile(join(resourcesRoot, ocrAddon))
+  }
+} catch {
+  // Missing fails below for every Rust target.
+}
+const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
+if (ocrDecision.action === 'fail') throw new Error(ocrDecision.message)
+signedPayloads.add(ocrAddon)
 const builderGeneratedResources = new Set([
   'app-update.yml',
   ...(platform === 'darwin' ? ['icon.icns'] : ['elevate.exe'])
@@ -201,7 +232,10 @@ for (const path of inventoryPaths) {
   if (!packagedResourcePaths.has(path)) throw new Error(`Package inventory names a missing core resource: ${path}`)
 }
 for (const relativePath of signedPayloads) {
-  const packagedBytes = await readFile(join(resourcesRoot, relativePath))
+  const packagedPath = join(resourcesRoot, relativePath)
+  await requireFile(packagedPath, `packaged payload ${relativePath}`)
+  if (!shouldVerifyStagedPayloadBytes(relativePath, { platform, postSign })) continue
+  const packagedBytes = await readFile(packagedPath)
   const stagedBytes = await readFile(join(ROOT, 'build/lean-stage/resources', relativePath))
   if (
     createHash('sha256').update(packagedBytes).digest('hex') !== createHash('sha256').update(stagedBytes).digest('hex')
@@ -252,12 +286,19 @@ for (const path of unpackedEntries) {
 }
 
 assertLeanSherpaRuntime(join(unpackedRoot, 'node_modules'), platform, arch)
-// Lean is never universal, so main-process bytecode is always on: the host entry is a tiny stub that
-// requires the loader and the compiled .jsc. All three must ship or the host fails to load at runtime.
-for (const hostEntry of ['parakeet-asr-host.js', 'parakeet-asr-host.jsc', 'bytecode-loader.cjs']) {
-  if (!asarEntries.includes(`/out/main/${hostEntry}`)) {
-    throw new Error(`The lean package is missing its on-device speech host file out/main/${hostEntry}`)
-  }
+// Electron 43 + electron-vite 5 bytecode wedges snapshot_deserialize_main (CDP writes 0 bytes, no window).
+// The policy module decides whether this package may carry that cache. A plain index.js must be the real
+// bundle, not a loader stub, and no stale .jsc from a previous out/ may ride along.
+const pinnedElectron = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8')).devDependencies.electron
+const indexEntry = rawAsarEntries.find((entry) => normalizeEntry(entry) === '/out/main/index.js')
+const indexBytes = indexEntry ? extractFile(asarPath, indexEntry.replace(/^[\\/]+/, '')).length : 0
+const bytecodeProblems = leanMainBytecodeProblems({
+  electronVersion: pinnedElectron,
+  entries: asarEntries,
+  indexBytes
+})
+if (bytecodeProblems.length) {
+  throw new Error(bytecodeProblems.join('\n'))
 }
 
 for (const forbiddenRoot of ['asr', 'models', 'ort', 'llama', 'local-llm']) {

@@ -22,6 +22,10 @@
   // and `wrangler deploy` died on the config parse before it uploaded anything.
   // "vars": { "CF_AI_GATEWAY_ID": "<YOUR_GATEWAY_ID>" },
 
+  // Native Workers AI binding so @cf/cloudflare/clairic and @cf/cloudflare/clairic-flash run directly
+  // on the operator's Cloudflare edge account without shipping or manually minting an account API token.
+  "ai": { "binding": "AI" },
+
   // Global rate limiter (Durable Object). The Worker refuses authenticated traffic with 503 until this
   // binding exists, so the owner must deploy once with it (the migration creates the class; SQLite-backed
   // so it also works on the Workers Free plan).

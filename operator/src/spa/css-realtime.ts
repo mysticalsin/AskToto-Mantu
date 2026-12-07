@@ -97,5 +97,35 @@ export const REALTIME_CSS = `
   border-radius: var(--radius-map);
   overflow: hidden;
 }
+.rt-live {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.8fr);
+  gap: 12px;
+  align-items: stretch;
+}
+.rt-live > .card { min-width: 0; }
+[data-live-presence] { overflow-x: auto; }
+[data-live-presence] .people-row {
+  display: grid;
+  grid-template-columns: 56px minmax(110px, 1.2fr) minmax(110px, 1.4fr) minmax(80px, 0.9fr) 88px 88px;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+  font-size: 12px;
+}
+[data-live-presence] .people-row > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 860px) {
+  .rt-live { grid-template-columns: 1fr; }
+  [data-live-presence] .people-row {
+    grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr);
+    row-gap: 4px;
+  }
+}
 .activity-feed .eyebrow { display: flex; align-items: center; gap: 6px; }
 `

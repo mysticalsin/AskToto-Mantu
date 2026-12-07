@@ -1,4 +1,6 @@
 import type { CaptureHealth } from './listen-capture-state'
+import { watchTrackMute } from './track-mute-watch'
+import { meetingAudioClient } from './meeting-audio-client'
 
 export type ListenSpeaker = 'them' | 'you'
 
@@ -45,6 +47,8 @@ export interface ListenAudioChannelsHost {
   onContextState(speaker: ListenSpeaker, channel: ListenAudioChannel): void
   whisperWorkletUrl(): string
   cloudWorkletUrl(): string
+  /** Direct cloud key path streams 100 ms frames. Broker capture stays on its own flag. */
+  usesCloudFrames?(): boolean
 }
 
 export interface ListenAudioChannels {
@@ -72,6 +76,58 @@ interface PendingAudioOpen {
   released: boolean
   cancelledWait: Promise<void>
   cancelWait(): void
+}
+
+type AudioContextFactory = new (options?: AudioContextOptions) => AudioContext
+
+/**
+ * Request 16 kHz, then the device rate. Windows throws NotSupportedError for the request on some
+ * hands-free and communications endpoints. The worklet resamples whatever rate comes back.
+ */
+const FRAME_SPOOL_SAMPLES = 32_000
+
+interface FrameSpool {
+  buf: Int16Array
+  at: number
+}
+
+function createFrameSpool(): FrameSpool {
+  return { buf: new Int16Array(FRAME_SPOOL_SAMPLES), at: 0 }
+}
+
+/** Same int16 packing as the on-device worklet spool, so a full chunk is 2 s at 16 kHz. */
+function appendFrameSpool(spool: FrameSpool, audio: Float32Array, emit: (pcm: Int16Array) => void): void {
+  for (let i = 0; i < audio.length; i++) {
+    const sample = audio[i]
+    const clamped = sample > 1 ? 1 : sample < -1 ? -1 : sample
+    spool.buf[spool.at++] = clamped * 32767
+    if (spool.at < FRAME_SPOOL_SAMPLES) continue
+    emit(spool.buf)
+    spool.buf = new Int16Array(FRAME_SPOOL_SAMPLES)
+    spool.at = 0
+  }
+}
+
+function flushFrameSpool(spool: FrameSpool, emit: (pcm: Int16Array) => void): void {
+  if (spool.at === 0) return
+  emit(spool.buf.subarray(0, spool.at).slice())
+  spool.at = 0
+}
+
+/** Matches the worklet EMIT_RMS floor: a silent cloud frame must not count as heard speech. */
+export function frameIsAudible(audio: Float32Array): boolean {
+  if (audio.length === 0) return false
+  let sum = 0
+  for (let i = 0; i < audio.length; i++) sum += audio[i] * audio[i]
+  return Math.sqrt(sum / audio.length) >= 0.005
+}
+
+export function openCaptureAudioContext(Factory: AudioContextFactory = AudioContext): AudioContext {
+  try {
+    return new Factory({ sampleRate: 16_000 })
+  } catch {
+    return new Factory()
+  }
 }
 
 /** Owns one Web Audio channel per speaker and serializes replacement opens for that speaker. */
@@ -102,7 +158,7 @@ export function createListenAudioChannels(
     if (pending.released) return
     pending.released = true
     const tracks = pending.stream.getTracks()
-    tracks.forEach((track) => (track.onended = null))
+    tracks.forEach((track) => (track.onended = track.onmute = track.onunmute = null))
     if (pending.micCapture?.release) void pending.micCapture.release()
     else tracks.forEach((track) => track.stop())
     try {
@@ -170,7 +226,11 @@ export function createListenAudioChannels(
         /* continue releasing channel resources */
       }
     }
-    if (!options.retainStream) channel.stream.getTracks().forEach((track) => (track.onended = null))
+    if (!options.retainStream) {
+      channel.stream.getTracks().forEach((track) => {
+        track.onended = track.onmute = track.onunmute = null
+      })
+    }
     try {
       channel.worklet.port.onmessage = null
       channel.worklet.port.close()
@@ -212,6 +272,7 @@ export function createListenAudioChannels(
     }
     const channelStartedAt = deps.startedAt()
     const brokerCapture = deps.isBrokerCapture()
+    const frameCapture = brokerCapture || deps.usesCloudFrames?.() === true
     close(speaker, undefined, {}, false)
     let ctx: AudioContext | undefined
     let src: MediaStreamAudioSourceNode | undefined
@@ -220,32 +281,36 @@ export function createListenAudioChannels(
     let limiter: DynamicsCompressorNode | null = null
     let channel: ListenAudioChannel | undefined
     try {
-      ctx = new AudioContext({ sampleRate: 16000 })
+      // Temporary meeting audio (Settings > Privacy): the on-device worklet only, and only when main agrees.
+      const spoolReady =
+        !brokerCapture && channelStartedAt !== undefined ? meetingAudioClient.begin(channelStartedAt) : false
+      ctx = openCaptureAudioContext()
       const context = ctx
       pending.ctx = context
       src = context.createMediaStreamSource(stream)
       pending.src = src
       const source = src
       if (brokerCapture) await ctx.suspend()
-      await context.audioWorklet.addModule(brokerCapture ? deps.cloudWorkletUrl() : deps.whisperWorkletUrl())
+      await context.audioWorklet.addModule(frameCapture ? deps.cloudWorkletUrl() : deps.whisperWorkletUrl())
+      const spool = spoolReady === false ? false : await spoolReady // no extra tick on the cloud path
       deps = host()
       if (pending.cancelled || !pendingOpen[speaker]?.has(pending) || !deps.isAdmissionOpen(admissionEpoch)) {
         releasePending(speaker, pending)
         return false
       }
-      const processor = new AudioWorkletNode(context, brokerCapture ? 'cloud-capture-worklet' : 'whisper-worklet', {
+      const processor = new AudioWorkletNode(context, frameCapture ? 'cloud-capture-worklet' : 'whisper-worklet', {
         numberOfInputs: 1,
         numberOfOutputs: 1,
         channelCount: 1,
         channelCountMode: 'explicit',
         channelInterpretation: 'speakers',
-        processorOptions: { sourceSampleRate: context.sampleRate }
+        processorOptions: { sourceSampleRate: context.sampleRate, ...(spool ? { spool: true } : {}) }
       })
       worklet = processor
       pending.worklet = processor
       gain = speaker === 'them' ? context.createGain() : null
       pending.gain = gain
-      if (gain) gain.gain.value = 3.0
+      if (gain) gain.gain.value = 1.0 // level is the worklet's automatic gain now (it lifts quiet speech, never noise)
       limiter = gain ? context.createDynamicsCompressor() : null
       pending.limiter = limiter
       if (limiter) {
@@ -254,6 +319,11 @@ export function createListenAudioChannels(
         limiter.ratio.value = 20
         limiter.attack.value = 0.001
         limiter.release.value = 0.1
+      }
+
+      const frameSpool = spool === true && frameCapture && !brokerCapture ? createFrameSpool() : null
+      const emitSpool = (pcm: Int16Array): void => {
+        if (channelStartedAt !== undefined) meetingAudioClient.push(channelStartedAt, speaker, pcm)
       }
 
       if (!brokerCapture) {
@@ -265,13 +335,21 @@ export function createListenAudioChannels(
             audio?: Float32Array
             sampleRate?: number
             partial?: boolean
+            pcm?: Int16Array
+          }
+          if (data.type === 'spool' && data.pcm instanceof Int16Array && channelStartedAt !== undefined) {
+            meetingAudioClient.push(channelStartedAt, speaker, data.pcm)
+            return
           }
           if (data.type === 'flush-ack' && typeof data.requestId === 'string') {
+            if (frameSpool) flushFrameSpool(frameSpool, emitSpool)
             host().onFlushAck(speaker, data.requestId)
             return
           }
           if (!data.audio || data.sampleRate !== 16000) return
-          if (speaker === 'them') {
+          if (frameSpool && data.type === 'pcm-frame') appendFrameSpool(frameSpool, data.audio, emitSpool)
+          const legacyWindow = data.type !== 'pcm-frame'
+          if (speaker === 'them' && (legacyWindow || frameIsAudible(data.audio))) {
             clearThemWatchdog()
             host().onThemWindow()
           }
@@ -309,13 +387,18 @@ export function createListenAudioChannels(
       }
       processor.connect(context.destination)
       if (host().isPaused()) void context.suspend().catch(() => {})
+      else if (!brokerCapture && context.state === 'suspended') void context.resume().catch(() => {})
 
       stream.getAudioTracks().forEach((track) => {
         track.onended = (): void => {
           const latest = host()
           if (!latest.isLive() || latest.isStopping() || current[speaker] !== channel) return
+          // A paused mic stays registered until Resume. An ended track or a mute past the grace both wait there.
+          if (speaker === 'you' && latest.isPaused() && (track.readyState === 'ended' || track.muted)) return
           latest.onUnexpectedTrackEnd(speaker, track, channel!)
         }
+        // A mic that stays muted past the grace period is treated like a lost track: re-acquire it.
+        if (speaker === 'you' && !brokerCapture) watchTrackMute(track, () => track.onended?.(new Event('ended')))
       })
       context.onstatechange = (): void => {
         const latest = host()

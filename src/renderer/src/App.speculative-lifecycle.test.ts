@@ -4,12 +4,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { transcriptStateKey } from '@shared/hash'
 import { fieldContext } from './lib/ask-context'
 import { retiringMeeting } from './lib/retiring-meeting'
+import * as meetingSession from './lib/meeting-session'
 import { InterventionGate } from './lib/intervention-gate'
 import { startShadowPregeneration, type ShadowPregenerationArgs } from './lib/use-intervention-wiring'
 import { readModuleSource } from '../../test-helpers/module-source'
 
-const appModule = readModuleSource(__dirname, './App')
-const app = ts.createSourceFile(appModule.path, appModule.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+const appText = [
+  readModuleSource(__dirname, './App').text,
+  readModuleSource(__dirname, './features/answer/useAskController').text,
+  readModuleSource(__dirname, './features/answer/useQuickActions').text,
+  readModuleSource(__dirname, './features/answer/AnswerContainer').text
+].join('\n')
+const app = ts.createSourceFile('answer-domain', appText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
 
 const MEETING_A_TEXT = 'THEM: The launch is on Friday.\nTHEM: Please share the draft today.'
 const MEETING_A_LINES = [
@@ -307,10 +313,9 @@ function makeHarness() {
     specWatermarkRef: ref(initialWatermark),
     meetingStartRef: ref(41),
     meetingPauseRef: ref(0),
-    stoppingRef: ref(false),
+    ...meetingSession,
+    meetingSessionRef: ref(meetingSession.IDLE_SESSION),
     writeupSpansRef: ref({ reset: vi.fn() }),
-    pendingRecapRef: ref(false),
-    cancelledRef: ref(false),
     savedRef: ref('saved-a'),
     savingPromiseRef: ref<Promise<string | null> | null>(null),
     liveRecapTargetRef: ref({ ownerId: '41', runId: 'recap-a', file: null, priorText: '' }),
@@ -329,9 +334,11 @@ function makeHarness() {
     cloudConsentFlow: {
       authorizeSettingsStart: vi.fn(() => true)
     },
-    declineOpenMeetingSend: vi.fn(),
-    recapHeldForConsentRef: ref(false),
     listenOperatorGateNotice: vi.fn(() => null),
+    listenGate: vi.fn(() => null),
+    auth: { status: null },
+    captureGate: vi.fn(() => null),
+    noticeIfBlocked: (s: string | null, n: (x: string) => void) => (s === null ? false : (n(s), true)),
     nextMeetingStart: (current: number) => current + 1,
     freshMeetingPauseClock: () => 0,
     resolveListenEngine: () => 'synthetic-engine',

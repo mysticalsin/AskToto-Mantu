@@ -41,19 +41,6 @@ on:
         required: false
         default: ''
         type: string
-  pull_request:
-    paths:
-      - 'scripts/qa/freeze-repro/**'
-      - 'scripts/evidence/check.mjs'
-      - 'scripts/evidence/record.mjs'
-      - '.github/workflows/freeze-repro.yml'
-  push:
-    branches: [main, master]
-    paths:
-      - 'scripts/qa/freeze-repro/**'
-      - 'scripts/evidence/check.mjs'
-      - 'scripts/evidence/record.mjs'
-      - '.github/workflows/freeze-repro.yml'
 
 permissions:
   contents: read
@@ -67,31 +54,12 @@ defaults:
   run:
     shell: bash
 
-env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-
 jobs:
-  contract:
-    name: Freeze-repro contract
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-          cache: npm
-      - run: npm ci
-      - name: Run the freeze-repro matrix contract
-        run: npx vitest run --config scripts/qa/freeze-repro/vitest.config.ts
   macos:
     name: ${{ inputs.candidate_run == '' && 'M2-0008 hosted bundle (macOS)' || 'M2-0194 attribution bundle (macOS)' }}
     runs-on: macos-latest
     timeout-minutes: 45
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -201,7 +169,7 @@ jobs:
     name: ${{ inputs.candidate_run == '' && 'M2-0008 hosted bundle (Windows)' || 'M2-0194 attribution bundle (Windows)' }}
     runs-on: windows-latest
     timeout-minutes: 45
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

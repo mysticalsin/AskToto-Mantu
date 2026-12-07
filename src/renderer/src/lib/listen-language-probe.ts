@@ -5,8 +5,8 @@
 // takes no `language` option, so its output reflects what was actually said. Probe early/periodic 'them'
 // or 'you' windows through window.toto.parakeetFeed (main-side, bundled on both platforms) alongside the
 // whisper decode — fire-and-forget, never blocking — and once shared/lang-id.ts confidently identifies the
-// audio, post the worker a 'pinLanguage' message. A later confirmed probe posts it again with the new
-// language. Explicit settings languages are never probed at all.
+// audio, post the worker a 'pinLanguage' message (see whisper.worker.ts's block comment for the invariants
+// that message latches: never un-pin once pinned; explicit settings languages are never probed at all).
 export const PROBE_WINDOW_BUDGET = 5 // probe EVERY one of the opening windows this densely, then drop to PROBE_EVERY
 export const PROBE_MIN_WORDS = 8 // a near-empty window ("Hello") can only mislead — wait for real substance
 // 1B.2c — shouldProbeLanguageWindow already keeps probing forever past PROBE_WINDOW_BUDGET when no pin
@@ -19,6 +19,44 @@ export const PROBE_MIN_WORDS = 8 // a near-empty window ("Hello") can only misle
 export const PROBE_MIN_WORDS_AGGRESSIVE = 5
 export const PROBE_EVERY = 2 // once pinned, re-probe often enough to catch a mid-meeting / mid-sentence switch
 export const SWITCH_AFTER = 2 // consecutive confirming re-probes required before actually re-pinning
+/** A later tentative probe replaces the sticky guess only when it leads by at least this much on a 0–1 score. */
+export const TENTATIVE_CONFIDENCE_MARGIN = 0.25
+
+/**
+ * Score for one probe reading. A strong monoglot window outruns a plain one by more than the replace
+ * margin; a mixed window stays below both, and two equal readings do not move the sticky guess.
+ */
+export function confidenceForLanguageProbe(probe: { strong: boolean; mixed: boolean }): number {
+  if (probe.mixed) return 0.4
+  if (probe.strong) return 0.9
+  return 0.55
+}
+
+/** True when `next` disagrees with the sticky tentative guess and is clearly more confident. */
+export function shouldReplaceTentativeLanguage(
+  current: { language: string; confidence: number },
+  next: { language: string; confidence: number }
+): boolean {
+  if (next.language === current.language) return false
+  if (!Number.isFinite(next.confidence) || !Number.isFinite(current.confidence)) return false
+  return next.confidence >= current.confidence + TENTATIVE_CONFIDENCE_MARGIN
+}
+
+/** One confident probe unblocks the held window. A later message can replace it when its score clears the margin. */
+export function tentativeLanguageMessage(
+  language: string,
+  probe: { strong: boolean; mixed: boolean }
+): { type: 'pinLanguage'; language: string; tentative: true; confidence: number } {
+  return {
+    type: 'pinLanguage',
+    language,
+    tentative: true,
+    confidence: confidenceForLanguageProbe(probe)
+  }
+}
+
+export type SwitchRun = { lang: string; count: number; stray?: number; strayLang?: string }
+export const MAX_STRAY_PROBES = 1 // misread detections a confirming run survives before it restarts
 
 /**
  * Exported for unit testing — the pure probe cadence behind pump() (see PROBE_EVERY's block comment).
@@ -29,8 +67,9 @@ export const SWITCH_AFTER = 2 // consecutive confirming re-probes required befor
  * Portuguese meeting as English". Falling back to the PROBE_EVERY cadence (not every window) keeps the
  * steady-state probe load identical to the already-pinned case.
  */
-export function shouldProbeLanguageWindow(windowIndex: number, pinned: boolean): boolean {
-  if (pinned) return windowIndex % PROBE_EVERY === 0
+export function shouldProbeLanguageWindow(windowIndex: number, pinned: boolean, suspectingSwitch = false): boolean {
+  // A switch run is open (one window already disagreed with the pin): confirm on the very next window.
+  if (pinned) return suspectingSwitch || windowIndex % PROBE_EVERY === 0
   return windowIndex <= PROBE_WINDOW_BUDGET || windowIndex % PROBE_EVERY === 0
 }
 
@@ -57,35 +96,40 @@ export function probeMinWords(pinned: boolean, windowIndex: number): number {
 export function advanceLanguageProbe(args: {
   detected: string
   pinnedLang: string | null
-  switchRun: { lang: string; count: number } | null
+  switchRun: SwitchRun | null
   switchAfter?: number
-  /** Bilingual window. Counted as one confirmation, the same as a monoglot window. */
+  /** Window itself contains the new language alongside another — counts as stronger switch evidence. */
   mixed?: boolean
-}): { pinnedLang: string | null; switchRun: { lang: string; count: number } | null; shouldPin: boolean } {
+}): {
+  pinnedLang: string | null
+  switchRun: SwitchRun | null
+  shouldPin: boolean
+} {
   const switchAfter = args.switchAfter ?? SWITCH_AFTER
-  // One sentence, mixed or not, is one step. SWITCH_AFTER of them move the pin.
-  const step = 1
-  if (args.pinnedLang === null) {
-    const run =
-      args.switchRun && args.switchRun.lang === args.detected
-        ? { lang: args.detected, count: args.switchRun.count + step }
-        : { lang: args.detected, count: step }
-    if (run.count >= switchAfter) {
-      return { pinnedLang: args.detected, switchRun: null, shouldPin: true }
+  const pinned = args.pinnedLang
+  // Mixed evidence can confirm a mid-meeting switch in one window. A single probe cannot: a pin
+  // already held needs two consecutive readings, so a quoted foreign sentence does not flip it.
+  const step = args.mixed && pinned !== null && args.detected !== pinned ? 2 : 1
+  if (pinned !== null && args.detected === pinned) return { pinnedLang: pinned, switchRun: null, shouldPin: false }
+  let run: SwitchRun
+  if (args.switchRun && args.switchRun.lang === args.detected) {
+    run = { lang: args.detected, count: args.switchRun.count + step }
+  } else if (args.switchRun && args.switchRun.strayLang === args.detected) {
+    // The same different language twice in a row: the audio really moved on, so it takes over the run.
+    run = { lang: args.detected, count: step + 1 }
+  } else if (args.switchRun && (args.switchRun.stray ?? 0) < MAX_STRAY_PROBES) {
+    // A different language mid-run is most often a lang-id misread (Portuguese read as Galician). One stray
+    // reading must not cancel a confirming run; a second one means the audio really moved on.
+    return {
+      pinnedLang: pinned,
+      switchRun: { ...args.switchRun, stray: (args.switchRun.stray ?? 0) + 1, strayLang: args.detected },
+      shouldPin: false
     }
-    return { pinnedLang: null, switchRun: run, shouldPin: false }
+  } else {
+    run = { lang: args.detected, count: step }
   }
-  if (args.detected === args.pinnedLang) {
-    return { pinnedLang: args.pinnedLang, switchRun: null, shouldPin: false }
-  }
-  const run =
-    args.switchRun && args.switchRun.lang === args.detected
-      ? { lang: args.detected, count: args.switchRun.count + step }
-      : { lang: args.detected, count: step }
-  if (run.count >= switchAfter) {
-    return { pinnedLang: args.detected, switchRun: null, shouldPin: true }
-  }
-  return { pinnedLang: args.pinnedLang, switchRun: run, shouldPin: false }
+  if (run.count >= switchAfter) return { pinnedLang: args.detected, switchRun: null, shouldPin: true }
+  return { pinnedLang: pinned, switchRun: run, shouldPin: false }
 }
 
 /**

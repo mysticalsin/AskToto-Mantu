@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { ByteBudgetCache } from './history-read-cache'
 import { RECALL_SEARCH_MAX_CHARS, RECALL_SEARCH_MAX_TERMS } from '@shared/recall-search'
-import { compareMeetingRowsNewestFirst, isTransientProjectionError, parseSearchTerms } from './history-read'
-import { readMeetingFields } from './features/meetings/meeting-document'
-import { buildMeetingSaveDocument } from './features/meetings/meeting-save-document'
-import { parseYamlFlowList, yamlFlowItem } from './features/meetings/transcript-document-format'
+import {
+  compareMeetingRowsNewestFirst,
+  isMeetingDocumentType,
+  isTransientProjectionError,
+  parseSearchTerms
+} from './history-read'
+
+describe('History document types', () => {
+  it('lists asks with meetings and still excludes notes', () => {
+    expect(isMeetingDocumentType('ask')).toBe(true)
+    expect(isMeetingDocumentType('meeting-transcript')).toBe(true)
+    expect(isMeetingDocumentType(undefined)).toBe(true)
+    expect(isMeetingDocumentType('note')).toBe(false)
+  })
+})
 
 describe('History date ordering', () => {
   it('keeps the same newest-first order as the previous localeCompare comparator', () => {
@@ -87,43 +98,5 @@ describe('History projection errors', () => {
     expect(isTransientProjectionError(Object.assign(new Error('x'), { name: 'RESOURCE_LIMIT' }))).toBe(true)
     expect(isTransientProjectionError(new Error('Meeting text could not be projected safely.'))).toBe(true)
     expect(isTransientProjectionError('UNPROJECTABLE')).toBe(true)
-  })
-})
-
-describe('History YAML flow list reading', () => {
-  it('reads unquoted legacy flow lists and double-quoted items with commas, indicators, and escapes', () => {
-    expect(parseYamlFlowList('pricing, LATAM, SAP')).toEqual(['pricing', 'LATAM', 'SAP'])
-    expect(parseYamlFlowList('You, Them')).toEqual(['You', 'Them'])
-    expect(parseYamlFlowList('"Q3: pricing, EMEA", "say \\"hi\\"\\\\", "-urgent #1", "{scope}", SAP')).toEqual([
-      'Q3: pricing, EMEA',
-      'say "hi"\\',
-      '-urgent #1',
-      '{scope}',
-      'SAP'
-    ])
-    expect(parseYamlFlowList('')).toEqual([])
-    expect(parseYamlFlowList(undefined)).toEqual([])
-  })
-
-  it('round-trips quoted participants and LLM topics written by buildMeetingSaveDocument', () => {
-    const tags = ['pricing', 'Q3: budget, EMEA', '#urgent', '{cloud}', '-lead', '&anchor', '*alias', '!tag', '"quoted"']
-    const participants = ['You', 'Alice, VP: Sales', 'Bob "B" \\ Ops']
-    expect(yamlFlowItem('pricing')).toBe('pricing')
-    expect(yamlFlowItem('Q3: budget, EMEA')).toBe('"Q3: budget, EMEA"')
-    expect(yamlFlowItem('-lead')).toBe('"-lead"')
-    const doc = buildMeetingSaveDocument({
-      meeting: { title: 'Sync', mode: 'general', startedAt: 1_700_000_000_000, lines: [], recap: '' },
-      title: 'Sync',
-      mode: 'general',
-      started: 1_700_000_000_000,
-      durationMin: 15,
-      participants,
-      tags,
-      summaryOnly: false,
-      transcript: ''
-    })
-    const fields = readMeetingFields(doc)
-    expect(parseYamlFlowList(fields.topics)).toEqual(tags)
-    expect(parseYamlFlowList(fields.participants)).toEqual(participants)
   })
 })

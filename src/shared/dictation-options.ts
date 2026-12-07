@@ -10,13 +10,15 @@
  * build default, an explicit boolean is the person's or the organization's choice and wins.
  */
 import { z } from 'zod'
+import { normalizePasteApps } from './dictation-app-rules'
 import { VOICE_CHORD_TOKENS, voiceChordMask, type VoiceChordToken } from './voice/chord-tokens'
 
 /**
- * THE release flag for dictation. Flip it to `true` (one line) once the owner's physical checklist passes (the
- * chord in another app, the target field, focus change, secure fields). QA-identity builds are ON regardless.
+ * THE release flag for dictation. ON (owner decision 2026-11-24): dictation ships working. It still needs the OS
+ * microphone permission (and Accessibility on a Mac), which Settings explains when missing. QA-identity builds are ON
+ * regardless.
  */
-export const DICTATION_RELEASE_DEFAULT_ON = false
+export const DICTATION_RELEASE_DEFAULT_ON = true
 
 /** `auto` detects the language per utterance; a language tag pins it (G25). */
 export const DICTATION_LANGUAGE_AUTO = 'auto'
@@ -36,6 +38,15 @@ export const DICTATION_CHORD_DEFAULTS: { mac: VoiceChordToken[]; win: VoiceChord
   win: ['leftControl', 'leftAlt']
 }
 
+/**
+ * How the words reach the field. `auto` (default): typed straight into it; on macOS, when the app refuses a direct write,
+ * a paste is the fallback and the clipboard is put back only if nothing else changed it. `type`: never paste, never touch
+ * the clipboard; a field that refuses a direct write keeps the words for the person instead. Windows always types
+ * (SendInput, no clipboard), so the choice only changes macOS.
+ */
+export const DICTATION_INSERT_MODES = ['auto', 'type'] as const
+export type DictationInsertMode = (typeof DICTATION_INSERT_MODES)[number]
+
 export const DictationSettingsSchema = z.object({
   /** `null` follows the build default (QA on, release per DICTATION_RELEASE_DEFAULT_ON). */
   enabled: z.boolean().nullable().default(null),
@@ -48,8 +59,35 @@ export const DictationSettingsSchema = z.object({
     .default(DICTATION_CHORD_DEFAULTS),
   /** Hands-free dictation by a quick double press of the chord (the Clicky gesture). On by default. */
   handsFreeLatch: z.boolean().default(true),
+  /**
+   * Press once to start and once more to stop, instead of holding the keys. Off by default: the hold is the primary
+   * gesture. Each press still has to be held for the chord's usual quarter second to count.
+   */
+  toggleMode: z.boolean().default(false),
+  /**
+   * Keep the microphone open for a few seconds after a dictation, so the next one loses no first syllable. Off by
+   * default: the microphone is open only while the keys are down (the macOS microphone indicator stays on while warm).
+   */
+  keepMicWarm: z.boolean().default(false),
+  /**
+   * Keep dictated text on this device (recovery drafts and learned corrections, the dictation memory). Off by default
+   * and never implied by turning dictation on: dictation ships ON, text at rest is the person's own opt-in.
+   */
+  rememberText: z.boolean().default(false),
+  /**
+   * A short sound when listening starts and stops and when a dictation could not finish. On by default; the interface
+   * sounds master switch silences it too.
+   */
+  sounds: z.boolean().default(true),
   /** `auto` detects per utterance; a language tag (`en`, `fr`, `zh-TW`, ...) pins it and wins over detection (G25). */
-  language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO)
+  language: z.string().regex(DICTATION_LANGUAGE_PATTERN).default(DICTATION_LANGUAGE_AUTO),
+  /** See DICTATION_INSERT_MODES. */
+  insertMode: z.enum(DICTATION_INSERT_MODES).default('auto'),
+  /**
+   * Apps where the words are pasted instead of typed (slow typing: Office on Windows, terminals). Empty by default; see
+   * dictation-app-rules.ts for what an entry is. The insert mode "never paste" overrides it.
+   */
+  pasteInApps: z.preprocess(normalizePasteApps, z.array(z.string())).default([])
 })
 export type DictationSettings = z.infer<typeof DictationSettingsSchema>
 
@@ -57,7 +95,13 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   enabled: null,
   chord: { mac: [...DICTATION_CHORD_DEFAULTS.mac], win: [...DICTATION_CHORD_DEFAULTS.win] },
   handsFreeLatch: true,
-  language: DICTATION_LANGUAGE_AUTO
+  toggleMode: false,
+  keepMicWarm: false,
+  sounds: true,
+  rememberText: false,
+  language: DICTATION_LANGUAGE_AUTO,
+  insertMode: 'auto',
+  pasteInApps: []
 }
 
 /** Whether dictation is on for this build and profile. Pure: the caller names the build. */
@@ -88,4 +132,32 @@ export function resolveDictationChordMask(
 /** The double-press latch for dictation (hands-free). */
 export function resolveDictationLatch(stored: Pick<DictationSettings, 'handsFreeLatch'> | undefined): boolean {
   return stored?.handsFreeLatch ?? DEFAULT_DICTATION_SETTINGS.handsFreeLatch
+}
+
+/** Whether a paste may stand in when the field refuses a direct write (macOS). Only `type` forbids it. */
+export function resolveDictationAllowPaste(stored: Pick<DictationSettings, 'insertMode'> | undefined): boolean {
+  return (stored?.insertMode ?? DEFAULT_DICTATION_SETTINGS.insertMode) !== 'type'
+}
+
+/** Press-once-to-start, press-again-to-stop instead of hold-to-talk. */
+export function resolveDictationToggle(stored: Pick<DictationSettings, 'toggleMode'> | undefined): boolean {
+  return stored?.toggleMode ?? DEFAULT_DICTATION_SETTINGS.toggleMode
+}
+
+/** Whether the microphone stays warm between dictations. */
+export function resolveDictationKeepWarm(stored: Pick<DictationSettings, 'keepMicWarm'> | undefined): boolean {
+  return stored?.keepMicWarm ?? DEFAULT_DICTATION_SETTINGS.keepMicWarm
+}
+
+/** Whether the indicator plays its start, stop and error sounds. `uiSounds` is the app-wide interface sounds switch. */
+export function resolveDictationSounds(
+  stored: Pick<DictationSettings, 'sounds'> | undefined,
+  uiSounds: boolean | undefined
+): boolean {
+  return (stored?.sounds ?? DEFAULT_DICTATION_SETTINGS.sounds) && uiSounds !== false
+}
+
+/** Whether dictated text may be kept at rest (the dictation memory). An explicit opt-in only; unset means no. */
+export function resolveDictationRememberText(stored: Pick<DictationSettings, 'rememberText'> | undefined): boolean {
+  return stored?.rememberText ?? DEFAULT_DICTATION_SETTINGS.rememberText
 }

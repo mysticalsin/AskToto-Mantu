@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { useNavigate } from 'react-router-dom'
 import type { DashboardData } from '../types/data'
+import { EmptyState } from '../components/EmptyState'
 import { InsightCard } from '../components/InsightCard'
 import { AnalysePast } from '../components/opportunity/AnalysePast'
 import { CallCard, FocusCard } from '../components/opportunity/CoachingParts'
@@ -47,6 +48,17 @@ export function CoachingView({ data }: Props) {
     [data.coaching_insights]
   )
   const nextStepRate = model.nextStep.length ? model.nextStep.filter((n) => n.dated).length / model.nextStep.length : null
+
+  if (calls.length === 0 && data.coaching_insights.length === 0) {
+    return (
+      <EmptyState
+        title="Coaching"
+        standfirst=""
+        headline="No coaching from a transcript yet."
+        body=""
+      />
+    )
+  }
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">

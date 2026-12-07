@@ -45,41 +45,27 @@ function decodeAesKey(raw: string, name: string): Uint8Array<ArrayBuffer> {
   throw new Error(`${name} must be 32 bytes, base64`)
 }
 
-/** `aad` (additional authenticated data) binds the ciphertext to a context: it is not stored, and decrypting
- *  with a different value fails the GCM tag check. Omitted = the historic, unbound form. */
-async function encryptAesGcm(
-  plaintext: string,
-  keyBytes: Uint8Array<ArrayBuffer>,
-  aad?: string
-): Promise<{ cipher: string; iv: string }> {
+async function encryptAesGcm(plaintext: string, keyBytes: Uint8Array<ArrayBuffer>): Promise<{ cipher: string; iv: string }> {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt'])
-  const params: AesGcmParams = {
-    name: 'AES-GCM',
-    iv,
-    ...(aad === undefined ? {} : { additionalData: enc.encode(aad) })
-  }
-  const cipher = new Uint8Array(await crypto.subtle.encrypt(params, key, enc.encode(plaintext)))
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(plaintext)))
   return { cipher: bytesToB64(cipher), iv: bytesToB64(iv) }
 }
 
-async function decryptAesGcm(
-  cipher: string,
-  iv: string,
-  keyBytes: Uint8Array<ArrayBuffer>,
-  aad?: string
-): Promise<string> {
+async function decryptAesGcm(cipher: string, iv: string, keyBytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt'])
-  const params: AesGcmParams = {
-    name: 'AES-GCM',
-    iv: b64ToBytes(iv),
-    ...(aad === undefined ? {} : { additionalData: enc.encode(aad) })
-  }
-  const plain = await crypto.subtle.decrypt(params, key, b64ToBytes(cipher))
+  const plain = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: b64ToBytes(iv) },
+    key,
+    b64ToBytes(cipher)
+  )
   return dec.decode(plain)
 }
 
-export async function encryptPrompt(plaintext: string, keyRaw: string): Promise<{ cipher: string; iv: string }> {
+export async function encryptPrompt(
+  plaintext: string,
+  keyRaw: string
+): Promise<{ cipher: string; iv: string }> {
   return encryptAesGcm(plaintext, decodeAesKey(keyRaw, 'OPERATOR_PROMPT_KEY'))
 }
 
@@ -89,14 +75,13 @@ export async function decryptPrompt(cipher: string, iv: string, keyRaw: string):
 
 export async function encryptVault(
   plaintext: string,
-  keyRaw: string,
-  aad?: string
+  keyRaw: string
 ): Promise<{ cipher: string; iv: string }> {
-  return encryptAesGcm(plaintext, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'), aad)
+  return encryptAesGcm(plaintext, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'))
 }
 
-export async function decryptVault(cipher: string, iv: string, keyRaw: string, aad?: string): Promise<string> {
-  return decryptAesGcm(cipher, iv, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'), aad)
+export async function decryptVault(cipher: string, iv: string, keyRaw: string): Promise<string> {
+  return decryptAesGcm(cipher, iv, decodeAesKey(keyRaw, 'OPERATOR_VAULT_KEY'))
 }
 
 export interface SkillPackPayload {
@@ -107,7 +92,9 @@ export interface SkillPackPayload {
 }
 
 export async function signSkillPack(payload: SkillPackPayload, privateKeyPkcs8Pem: string): Promise<string> {
-  const pem = privateKeyPkcs8Pem.includes('BEGIN') ? privateKeyPkcs8Pem : atob(privateKeyPkcs8Pem)
+  const pem = privateKeyPkcs8Pem.includes('BEGIN')
+    ? privateKeyPkcs8Pem
+    : atob(privateKeyPkcs8Pem)
   const pkcs8 = pemToPkcs8(pem)
   const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, ['sign'])
   const payloadB64 = bytesToB64url(enc.encode(JSON.stringify(payload)))
@@ -134,10 +121,7 @@ export async function verifySkillPack(token: string, publicKeyRaw: string): Prom
 }
 
 function pemToPkcs8(pem: string): ArrayBuffer {
-  const b64 = pem
-    .replace(/-----BEGIN [^-]+-----/, '')
-    .replace(/-----END [^-]+-----/, '')
-    .replace(/\s+/g, '')
+  const b64 = pem.replace(/-----BEGIN [^-]+-----/, '').replace(/-----END [^-]+-----/, '').replace(/\s+/g, '')
   const bytes = b64ToBytes(b64)
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
 }

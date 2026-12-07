@@ -23,7 +23,11 @@ import type {
 } from '@shared/ipc'
 import { LiveMeetingStartedAtSchema } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
-import { useFileBackend } from './secrets'
+import { localKeystoreEnabled, useFileBackend } from './secrets'
+import {
+  clearTrackedDecryptedTemps, trackDecryptedTempPath, trackedDecryptedTempPaths
+} from './decrypted-temp-files'
+import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import {
   generateContentKey,
   unwrapContentKey,
@@ -38,6 +42,7 @@ import { devEnv, isPackagedBuild } from './dev-env'
 import { safeMeetingBasename } from './meeting-path'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
+import { runListenFoundationHook } from './brain/foundation/listen-hook'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
@@ -59,6 +64,7 @@ import {
   purgeLiveMeetingJournal,
   type DraftJournalHooks
 } from './features/meetings/live-journal-lifecycle'
+import { meetingAudioDiscarded, meetingAudioSaved } from './features/meetings/meeting-audio-lifecycle'
 import {
   buildDraftTranscriptDocument,
   promoteDraftTranscript,
@@ -366,7 +372,7 @@ async function decryptEnvelopeV2Async(buf: Buffer, allowKeychainRecovery = false
 // Shown in place of a transcript that can't be decrypted on this device (e.g. encrypted under a different
 // OS keychain/user — common when an encrypted file is OneDrive-synced to another machine). Beats a dead
 // "Open" click or a silent unhandled rejection.
-const UNDECRYPTABLE_MSG =
+export const UNDECRYPTABLE_MSG =
   "# This transcript can't be opened here\n\n" +
   "It was encrypted at rest on a different machine or user account, so this device's keychain cannot " +
   'decrypt it. Open it on the machine where it was created, or turn off at-rest encryption in Settings ' +
@@ -408,10 +414,7 @@ function tryDecodeSaved(buf: Buffer, allowKeychainRecovery = false, filePath?: s
   }
   // v1 (legacy): safeStorage-direct. Kept for full backward compatibility with existing transcripts.
   if (buf.length >= ENC_MARKER.length && buf.subarray(0, ENC_MARKER.length).equals(ENC_MARKER)) {
-    const canRecover = allowKeychainRecovery && safeStorage.isEncryptionAvailable()
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE && !canRecover) {
-      return { ok: false, reason: 'keychain-wrapped transcript is unavailable while the local keystore is active' }
-    }
+    if (localKeystoreEnabled()) return { ok: false, reason: 'refused' }
     try {
       return { ok: true, text: unwrapWithKeychain(buf.subarray(ENC_MARKER.length)) }
     } catch (e) {
@@ -496,25 +499,21 @@ export async function writeSaved(
   await atomicSavedWrite(file, data, beforeReplace)
 }
 
-// Decrypted temp copies are tracked and deleted on quit so an encrypted transcript never leaves a
-// permanent cleartext file behind (the name is randomized so it isn't a predictable target either).
-const decryptedTemps = new Set<string>()
+// Cleartext copies live in decrypted-temp-files.ts so hardExit can sweep the same set.
 let tempCleanupHooked = false
+/** Unlink decrypted transcript temps. A second call is a no-op. */
+export function cleanupDecryptedTemps(): void {
+  for (const path of trackedDecryptedTempPaths()) {
+    try { if (existsSync(path)) unlinkSync(path) } catch { /* best-effort cleanup */ }
+  }
+  clearTrackedDecryptedTemps()
+}
 
-function trackDecryptedTemp(tmp: string): void {
-  decryptedTemps.add(tmp)
+function trackDecryptedTemp(source: string, tmp: string): void {
+  trackDecryptedTempPath(tmp, source)
   if (tempCleanupHooked) return
   tempCleanupHooked = true
-  app.on('will-quit', () => {
-    for (const path of decryptedTemps) {
-      try {
-        if (existsSync(path)) unlinkSync(path)
-      } catch {
-        /* best-effort cleanup */
-      }
-    }
-    decryptedTemps.clear()
-  })
+  subscribeWillQuit(app, cleanupDecryptedTemps, { once: true })
 }
 
 /** Decrypt an encrypted transcript to a temp plaintext file so it can be opened in an editor. The file
@@ -528,13 +527,14 @@ function trackDecryptedTemp(tmp: string): void {
  *  never set this, so they stay exactly as boot-prompt-free as commit 486227d intended. Given `bytes` (read
  *  through the storage gateway by History's Open, history-actions.ts), the file is never read here. */
 export function decryptToTemp(path: string, bytes?: Buffer): string {
-  // Read + decrypt defensively: a foreign-keychain file yields the notice instead of throwing and
-  // leaving the user with a dead "Open" click.
+  const allowKeychainRecovery = !localKeystoreEnabled()
   let content: string
   try {
-    const decoded = tryDecodeSaved(bytes ?? readFileSync(path), true, path)
+    const decoded = tryDecodeSaved(bytes ?? readFileSync(path), allowKeychainRecovery, path)
+    if (!decoded.ok && !allowKeychainRecovery) return 'refused'
     content = decoded.ok ? decoded.text : UNDECRYPTABLE_MSG
   } catch {
+    if (!allowKeychainRecovery) return 'refused'
     content = UNDECRYPTABLE_MSG
   }
   const tmp = join(
@@ -543,17 +543,20 @@ export function decryptToTemp(path: string, bytes?: Buffer): string {
   )
   writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 })
   lockPathToCurrentUserWin32(tmp) // mode bits are ignored on Windows; enforce owner-only via DACL
-  trackDecryptedTemp(tmp)
+  trackDecryptedTemp(path, tmp)
   return tmp
 }
 
 /** Meeting Open variant: decrypt the large ATKENC2 payload in the owned worker before writing temp. */
 export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Promise<string> {
+  const allowKeychainRecovery = !localKeystoreEnabled()
   let content: string
   try {
-    const decoded = await decodeSavedMeetingAsync(bytes, true, path)
+    const decoded = await decodeSavedMeetingAsync(bytes, allowKeychainRecovery, path)
+    if (!decoded.ok && !allowKeychainRecovery) return 'refused'
     content = decoded.ok ? decoded.text : UNDECRYPTABLE_MSG
   } catch {
+    if (!allowKeychainRecovery) return 'refused'
     content = UNDECRYPTABLE_MSG
   }
   const tmp = join(
@@ -563,7 +566,7 @@ export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Pr
   await writeSaved(tmp, content, false)
   lockPathToCurrentUserWin32(tmp)
   await makeDisposableCopyReadOnly(tmp)
-  trackDecryptedTemp(tmp)
+  trackDecryptedTemp(path, tmp)
   return tmp
 }
 
@@ -664,7 +667,6 @@ export function meetingDurationMin(m: { startedAt: number; durationMs?: number; 
 export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeReplace?: () => void): Promise<string> {
   const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
   const folder = ensureMeetingsFolder(settings)
-
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
   const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
   let file = join(folder, `${stamp(started)}-${namePart}.md`)
@@ -672,7 +674,7 @@ export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeRepl
     file = join(folder, `${stamp(started)}-${namePart}-${n}.md`)
   }
   await writeSaved(file, document, settings.encryptTranscripts, beforeReplace)
-
+  void runListenFoundationHook(settings, { title, startedAt: started, file })
   if (!settings.encryptTranscripts) {
     appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
   }
@@ -823,10 +825,9 @@ export async function discardDraftTranscript(
     failedDraftCleanupPaths.set(startedAt, new Set(files))
     return { ok: false, error: 'Sign-in changed before draft cleanup could finish. Try Disregard again.' }
   }
-  // The raw-speech journal is disregarded with the draft: sealed first so a crash between steps leaves a marked journal.
-  // The sealed 'discarded' journal is also the only durable tombstone: it is purged only once every draft is gone, so
-  // a draft that could not be unlinked is never promoted back into History by the next launch's recovery.
-  await endLiveMeetingJournal(startedAt, 'discarded')
+  // The raw-speech journal is disregarded with the draft, sealed first so a crash between steps leaves it marked. That
+  // sealed journal is also the durable tombstone: purged only once every draft is gone, so recovery never promotes one.
+  await Promise.all([endLiveMeetingJournal(startedAt, 'discarded'), meetingAudioDiscarded(startedAt)]) // the audio goes at once
   const { failed, pending } = await unlinkDraftFiles(files, isCurrent)
   if (pending.length || !isCurrent()) {
     failedDraftCleanupPaths.set(startedAt, new Set([...failed, ...pending]))
@@ -847,11 +848,10 @@ export async function clearDraftTranscript(
   savedTranscriptPath?: string
 ): Promise<void> {
   try {
-    // Include the current and durable-save folders, while finalizeDraftMeeting also includes every
-    // folder this meeting used previously. It seals the startedAt identity before awaiting writes.
+    // Current and durable-save folders (finalizeDraftMeeting adds every earlier one); it seals the startedAt identity first.
     const candidateFiles = draftCleanupCandidates(settings, startedAt, savedTranscriptPath)
     const files = await finalizeDraftMeeting(startedAt, candidateFiles)
-    // The save is durable: seal the journal first, so a crash before the purge can never promote it as a second copy.
+    // The save is durable: seal the journal first, so a crash before the purge never promotes a second copy.
     await endLiveMeetingJournal(startedAt, 'finalized')
     const { failed } = await unlinkDraftFiles(files)
     if (failed.length) failedDraftCleanupPaths.set(startedAt, new Set(failed))
@@ -860,6 +860,7 @@ export async function clearDraftTranscript(
   } catch {
     /* best-effort — a stuck draft is recovered on next launch, it must never fail the meeting end */
   }
+  await meetingAudioSaved(startedAt, savedTranscriptPath) // outside the try: nothing above may skip it
 }
 
 // Never follow a symlink planted with a draft-shaped name: `FileClass.isSymlink` is the directory

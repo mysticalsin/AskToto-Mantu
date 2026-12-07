@@ -50,13 +50,12 @@ describe('M2-0503 promote-candidate residuals input', () => {
 })
 
 describe('Promote candidate workflow: main and release/1.9.x candidates (M2-0500)', () => {
-  it('qa-candidate no longer has the owner-Mac diagnostics; the job gate only tolerates them on older candidates', () => {
+  it('keeps the held owner-Mac diagnostic names aligned with qa-candidate', () => {
     for (const name of ['ST-1 control (no fixtures)', 'ST-1 fifo stall row (macOS)']) {
-      expect(candidateWorkflow).not.toContain(`name: ${name}`)
+      expect(candidateWorkflow).toContain(`name: ${name}`)
+      expect(candidateWorkflow).toContain('if: ${{ false }}')
       expect(candidateJobsGate).toContain(`'${name}'`)
     }
-    expect(candidateWorkflow).not.toContain('if: ${{ false }}')
-    expect(candidateJobsGate).not.toContain('required owner diagnostic is missing')
   })
 
   it('still promotes only from a dispatch on refs/heads/main, in this repository', () => {

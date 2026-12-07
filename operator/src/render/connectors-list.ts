@@ -78,7 +78,7 @@ export function connectorRow(row: ConnectorRow, opts?: { hidden?: boolean }): st
 /**
  * One group card: heading with a count, up to `visibleLimit` (default 5) rows shown, the rest
  * present but `hidden`, and a "Show N more" button (`data-expand`) past the limit that the
- * client reveals in place with `flip()` at the same 30ms stagger (plan 6.10b). An empty group
+ * client reveals in place at the same 30ms stagger (plan 6.10b). An empty group
  * (no rows) renders nothing at all -- never a zero-count card.
  */
 export function connectorGroup(title: string, rows: ConnectorRow[], opts?: { visibleLimit?: number }): string {

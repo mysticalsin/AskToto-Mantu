@@ -94,6 +94,7 @@ describe('ax helper gateway (G23)', () => {
       [
         'allowPaste',
         'pid',
+        'preferPaste',
         'processStartMs',
         'selectionLength',
         'selectionLocation',

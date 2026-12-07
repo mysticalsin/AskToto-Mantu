@@ -21,8 +21,12 @@ describe('startup User-Agent normalization (ENT-029)', () => {
     let displayName = 'asktoto'
     let override: string | undefined
     const application = {
-      get userAgentFallback() { return override ?? `Mozilla/5.0 ${displayName}/1.8.9` },
-      set userAgentFallback(value: string) { override = value }
+      get userAgentFallback() {
+        return override ?? `Mozilla/5.0 ${displayName}/1.8.9`
+      },
+      set userAgentFallback(value: string) {
+        override = value
+      }
     }
     freezeAsciiUserAgent(application)
     displayName = 'Métis'
@@ -33,8 +37,10 @@ describe('startup User-Agent normalization (ENT-029)', () => {
   it('is idempotent when another edition initializer freezes the normalized value again', () => {
     const application = { userAgentFallback: 'Mozilla/5.0 Métis/1.8.9' }
     freezeAsciiUserAgent(application)
-    application.userAgentFallback = application.userAgentFallback
+    const normalized = application.userAgentFallback
+    application.userAgentFallback = normalized
     freezeAsciiUserAgent(application)
+    expect(normalized).toBe('Mozilla/5.0 Metis/1.8.9')
     expect(application.userAgentFallback).toBe('Mozilla/5.0 Metis/1.8.9')
   })
 })

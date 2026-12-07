@@ -5,7 +5,6 @@ import type { Settings } from '@shared/ipc'
 import {
   AccountEntitySchema,
   DealEntitySchema,
-  MeetingExtractionSchema,
   PersonEntitySchema,
   type AccountEntity,
   type DealEntity,
@@ -14,12 +13,14 @@ import {
   type PersonEntity
 } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
-import { readSavedFile } from '../transcripts'
+import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { readAliasMap, resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
-import { addSuppressedForms } from './forget-suppress'
-import { makeMatcher, scrubDeep, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { addSuppressedForms, SuppressionListUnreadableError } from './forget-suppress'
+import { makeMatcher, scrubDeep, scrubExtractionOf, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
+import { forgetPersonFromAgendaMemory } from './agenda-memory'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
   publishEntity,
@@ -31,7 +32,14 @@ import {
 } from './publish'
 import { scrubCopies } from './retract-copies'
 import { commitmentKey } from './entity-values'
-import { deadFp, keyFp, scrubHumanMarks, scrubLiveJournal, type JournalScope } from './retract-journal'
+import {
+  deadFp,
+  keyFp,
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubLiveJournal,
+  type JournalScope
+} from './retract-journal'
 import { pruneGraph } from './retract-graph'
 import {
   brainDir,
@@ -50,6 +58,9 @@ import {
   writePerson
 } from './store'
 
+// The rule Forget applies to a stored extraction lives with the other pure helpers; re-exported here as Forget's own.
+export { scrubExtractionOf } from './forget-scrub'
+
 /**
  * "Forget a person" (enterprise plan S4): erase ONE data subject from everything the brain derived, on request.
  *
@@ -58,7 +69,8 @@ import {
  *  1. the suppression list learns the person's name forms (salted hashes), so re-extraction cannot bring them back;
  *  2. every stored meeting extraction loses what mentions them: people, commitments, signals, quotes, the opportunity
  *     block's items, recruiting evidence when they are the candidate, and the call metrics of a call that had them
- *     as its only counterpart;
+ *     as its only counterpart (the rule is `scrubExtractionOf` in forget-scrub.ts, given the transcript when it is still
+ *     on disk, the same call the suppression gate makes on every later write);
  *  3. every OTHER entity (accounts, deals, people) loses the items and list entries that mention them;
  *  4. the correction journal and the human marks, then every journal / index / marks copy (conflict copies, preserved
  *     copies, escrow, the v1 backup), through S1's scrubbers: an entry naming them becomes a content-free tombstone;
@@ -119,37 +131,17 @@ function tombstonePointingAt(s: Settings, slug: string): string[] {
   return out
 }
 
-/** The extraction without the person (pure). `soleCounterpart`: they were the only other participant on the call. */
-export function scrubExtractionOf(x: MeetingExtraction, m: Matcher): { x: MeetingExtraction; items: number } {
-  const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const soleCounterpart = x.people.length > 0 && x.people.every((p) => m(p.name))
-  const candidate = x.recruiting?.candidate ?? ''
-  const wasCandidate = (candidate !== '' && m(candidate)) || (soleCounterpart && x.call_type?.category === 'recruiting')
-  const base: MeetingExtraction = { ...x }
-  if (wasCandidate) {
-    delete base.recruiting
-    delete base.retain_until
-    tally.removed += 1
-  }
-  if (wasCandidate || soleCounterpart) {
-    if (base.call_metrics) tally.removed += 1
-    delete base.call_metrics
-  }
-  const scrubbed = scrubDeep(base, m, tally)
-  if (tallyTotal(tally) === 0) return { x, items: 0 }
-  for (const candidateValue of [scrubbed, { ...scrubbed, account: null, deal: null }]) {
-    const parsed = MeetingExtractionSchema.safeParse(candidateValue)
-    if (parsed.success)
-      return {
-        x: { ...parsed.data, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId },
-        items: tallyTotal(tally)
-      }
-  }
-  const minimal = MeetingExtractionSchema.parse({ source_file: x.source_file, date: x.date })
-  return { x: { ...minimal, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId }, items: tallyTotal(tally) }
-}
-
 type AnyEntity = PersonEntity | AccountEntity | DealEntity
+
+/** The transcript of a stored extraction when it is still on disk: it says who the counterparts were once `people` cannot. */
+function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
+  if (!x.source_file) return undefined
+  try {
+    return readSavedFile(join(resolveMeetingsFolder(s), x.source_file))
+  } catch {
+    return undefined // the transcript was deleted; the stored people list is all the rule has
+  }
+}
 
 function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number } {
   const tally: ScrubTally = { removed: 0, blanked: 0 }
@@ -172,7 +164,8 @@ export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetRe
 }
 
 async function forgetLocked(s: Settings, requested: string): Promise<ForgetResult> {
-  const slug = resolveEntitySlug(readAliasMap(s), 'person', requested)
+  const aliasMap = readAliasMap(s)
+  const slug = resolveEntitySlug(aliasMap, 'person', requested)
   const person = readPerson(s, slug) ?? readPerson(s, slugify(requested))
   if (!person) {
     // A previous run may have deleted the entity and then failed to refresh the wiki indexes; finish that here.
@@ -190,13 +183,24 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   for (const mt of person.meetings) files.add(mt.file)
 
   // 1. Suppress first, so a concurrent ingest cannot resurrect while the rest runs.
-  await addSuppressedForms(s, forms)
+  try {
+    await addSuppressedForms(s, forms)
+  } catch (error) {
+    if (!(error instanceof SuppressionListUnreadableError)) throw error
+    // Nothing has been written yet. The receipt names no one: only the short id hash.
+    auditLog('brain.person_forgotten', {
+      idHash: personIdHash(id),
+      complete: false,
+      refused: 'suppression_list_unreadable'
+    })
+    return { ok: false, error: 'Try again shortly.' }
+  }
 
   // 2. Stored meeting extractions.
   for (const fileSlug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, fileSlug)
     if (!x) continue
-    const r = scrubExtractionOf(x, m)
+    const r = scrubExtractionOf(x, m, transcriptOf(s, x))
     if (r.items === 0) continue
     await writeMeetingExtraction(s, fileSlug, r.x)
     counts.extractions += 1
@@ -241,7 +245,8 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     dead,
     removedKeys,
     survivingKeys: new Set(),
-    matches: (json) => m(json)
+    matches: (json) => m(json),
+    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
   }
   const journal = await scrubLiveJournal(s, scope)
   let complete = journal.ok
@@ -252,6 +257,19 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     counts.marks = marks.removed
   } catch (error) {
     mainLog.warn(`[brain] human marks could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+  } catch (error) {
+    mainLog.warn(`[brain] deal decisions could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    await forgetPersonFromAgendaMemory(s, forms)
+  } catch (error) {
+    mainLog.warn(`[brain] agenda memory could not be scrubbed after an erasure: ${String(error)}`)
     complete = false
   }
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)

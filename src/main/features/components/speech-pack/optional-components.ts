@@ -161,9 +161,14 @@ export function readLocalModelFacts(provider?: () => LocalModelFacts | undefined
   }
 }
 
-/** What each optional component is on this install, in descriptor order. Pure: no I/O, no download. */
+/**
+ * What each optional component is on this install, in descriptor order. Pure: no I/O, no download. The local
+ * LLM is never listed: Local AI is removed from the product, so it is never offered, installed or removed here.
+ */
 export function resolveOptionalComponents(facts: OptionalComponentFacts): OptionalComponentStatus[] {
-  return OPTIONAL_COMPONENT_DESCRIPTORS.map((descriptor) => statusFor(descriptor, facts))
+  return OPTIONAL_COMPONENT_DESCRIPTORS.filter((descriptor) => descriptor.id !== 'local-llm').map((descriptor) =>
+    statusFor(descriptor, facts)
+  )
 }
 
 /** The components whose speech-pack model row is already verified on disk (a ready download). */

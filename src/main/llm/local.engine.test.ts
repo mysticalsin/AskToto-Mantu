@@ -1,6 +1,6 @@
 /**
  * Engine-dispatch contract for the 'local' provider (local.ts): the Apple fm-serve engine takes text
- * modes when live, llama-server keeps vision and every fallback path, and the two engines' stream
+ * modes when live, llama-server keeps every fallback path, and the two engines' stream
  * accounting (beginStream/endStream/markActivity) never cross-wires. All engine modules are mocked —
  * fm-runtime's own suite covers the real lifecycle.
  */
@@ -84,9 +84,9 @@ beforeEach(() => {
 })
 
 describe('pickLocalEngine', () => {
-  it('vision NEVER picks apple — even with fm live (image path unproven on fm serve)', async () => {
-    expect(await pickLocalEngine('vision')).toBe('llama')
-    expect(fm.probeAvailability).not.toHaveBeenCalled()
+  it('a vision-labeled ask is text, so Apple serves it when live', async () => {
+    expect(await pickLocalEngine('vision')).toBe('apple')
+    expect(fm.probeAvailability).toHaveBeenCalled()
   })
 
   it('suggest/summary pick apple when supported + available', async () => {
@@ -184,15 +184,20 @@ describe('streamLocal — apple engine (text)', () => {
   })
 })
 
-describe('streamLocal — llama engine keeps vision and fallbacks byte-identical', () => {
-  it('vision routes to llama-server with unpinned cache_prompt even while fm is live', async () => {
-    const opts = makeOpts('vision')
-    streamLocal(opts)
-    const sent = await waitForStream()
-    expect(sent.baseURL).toBe('http://127.0.0.1:1111/v1')
-    expect(sent.llamaSlotOptions).toEqual({ cache_prompt: true })
-    expect(sent.maxOutputTokens).toBe(LOCAL_OUTPUT_TOKEN_BUDGETS.vision)
-    expect(fm.start).not.toHaveBeenCalled()
+describe('streamLocal — llama engine keeps fallbacks byte-identical', () => {
+  it('a vision-labeled ask uses Apple while fm is live, and llama when it is not', async () => {
+    streamLocal(makeOpts('vision'))
+    const apple = await waitForStream()
+    expect(apple.baseURL).toBe('http://127.0.0.1:9999/v1')
+    expect(apple.maxOutputTokens).toBe(LOCAL_OUTPUT_TOKEN_BUDGETS.vision)
+    expect(llama.start).not.toHaveBeenCalled()
+    fm.probeAvailability.mockResolvedValue({ available: false, reason: 'appleIntelligenceNotEnabled' })
+    streamOpenAIMock.mockClear()
+    streamLocal(makeOpts('vision'))
+    const llamaSent = await waitForStream()
+    expect(llamaSent.baseURL).toBe('http://127.0.0.1:1111/v1')
+    expect(llamaSent.llamaSlotOptions).toEqual({ cache_prompt: true })
+    expect(llamaSent.maxOutputTokens).toBe(LOCAL_OUTPUT_TOKEN_BUDGETS.vision)
   })
 
   it('suggest pins slot 0 on the llama path when fm is unavailable', async () => {

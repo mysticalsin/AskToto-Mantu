@@ -444,7 +444,7 @@ for (const [root, files] of runtimeByRoot) {
   requireExactInventory(join(resourcesRoot, root), inventoryFromFiles(files), `${root} runtime`)
 }
 
-// Compact Qwen is a self-contained offline default. Exact inventory rejects extra models/caches;
+// Compact local model is a self-contained offline default. Exact inventory rejects extra models/caches;
 // immutable weights and license must match their pinned sizes and hashes even after native signing.
 await verifyLocalModelPayload(join(resourcesRoot, 'local-llm'))
 
@@ -520,13 +520,16 @@ for (const [marker, pin] of Object.entries(LLAMA_ARCHIVE_PINS[platformConfig.lla
 const ffmpegSourceRoot = join(REPO_ROOT, 'resources', 'ffmpeg')
 const ffmpegPackagedRoot = join(resourcesRoot, 'ffmpeg')
 const ffmpegManifestSource = join(ffmpegSourceRoot, 'manifest.json')
-const ffmpegLicenseSource = join(ffmpegSourceRoot, 'LICENSE.LGPL-2.1.txt')
+// LGPL-2.1 covers the macOS builds; the Windows build is LGPL-3.0, which ships with the GPL-3.0 text it builds on.
+const FFMPEG_LICENSE_FILES = ['LICENSE.LGPL-2.1.txt', 'LICENSE.LGPL-3.0.txt', 'LICENSE.GPL-3.0.txt']
 await requireSameFile(ffmpegManifestSource, join(ffmpegPackagedRoot, 'manifest.json'))
-await requireSameFile(ffmpegLicenseSource, join(ffmpegPackagedRoot, 'LICENSE.LGPL-2.1.txt'))
+for (const licence of FFMPEG_LICENSE_FILES) {
+  await requireSameFile(join(ffmpegSourceRoot, licence), join(ffmpegPackagedRoot, licence))
+}
 const ffmpegManifest = JSON.parse(readFileSync(ffmpegManifestSource, 'utf8'))
 requireExactInventory(
   ffmpegPackagedRoot,
-  inventoryFromFiles(['manifest.json', 'LICENSE.LGPL-2.1.txt', ...platformConfig.ffmpegKeys]),
+  inventoryFromFiles(['manifest.json', ...FFMPEG_LICENSE_FILES, ...platformConfig.ffmpegKeys]),
   'FFmpeg runtime'
 )
 for (const ffmpegKey of platformConfig.ffmpegKeys) {
@@ -667,5 +670,5 @@ console.log(
 
 console.log(
   `[check:packaged-runtime] OK ${target} (${postSign ? 'post-sign' : 'pre-sign'}) — exact reviewed ` +
-    'Qwen, ASR/ORT, llama-server, FFmpeg, Sherpa, and executable architecture'
+    'Local model, ASR/ORT, llama-server, FFmpeg, Sherpa, and executable architecture'
 )

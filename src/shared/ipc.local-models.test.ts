@@ -31,9 +31,17 @@ describe('bundled local-model IPC contract', () => {
     expect(LocalModelSummarySchema.parse({ ...valid, source: 'bundled' }).source).toBe('bundled')
     expect(LocalModelSummarySchema.parse({ ...valid, source: 'download' }).source).toBe('download')
     expect(LocalModelSummarySchema.safeParse({ ...valid, source: 'other' }).success).toBe(false)
-    const broken = { ...valid, source: 'bundled', ready: false, unavailableReason: 'invalid-bundle', downloadError: 'Repair or reinstall Métis.' }
+    const broken = {
+      ...valid,
+      source: 'bundled',
+      ready: false,
+      unavailableReason: 'invalid-bundle',
+      downloadError: 'Repair or reinstall Métis.'
+    }
     expect(LocalModelSummarySchema.safeParse(broken).success).toBe(true)
-    expect(LocalModelSummarySchema.safeParse({ ...broken, resourcesPath: '/private/app/resources' }).success).toBe(false)
+    expect(LocalModelSummarySchema.safeParse({ ...broken, resourcesPath: '/private/app/resources' }).success).toBe(
+      false
+    )
   })
 
   it('requires every readiness field with the correct type', () => {
@@ -51,7 +59,9 @@ describe('bundled local-model IPC contract', () => {
     // The weights are fetched on first run, so the renderer must be able to tell an in-flight or blocked
     // download apart from a machine that will never be eligible. Reinstalling fixes none of them.
     for (const reason of ['downloading', 'download-failed', 'not-downloaded', 'insufficient-disk']) {
-      expect(LocalModelSummarySchema.safeParse({ ...valid, ready: false, unavailableReason: reason }).success).toBe(true)
+      expect(LocalModelSummarySchema.safeParse({ ...valid, ready: false, unavailableReason: reason }).success).toBe(
+        true
+      )
     }
     // 'missing-files' framed a normal first-run state as a damaged install; it is gone, not aliased.
     expect(LocalModelSummarySchema.safeParse({ ...valid, unavailableReason: 'missing-files' }).success).toBe(false)
@@ -68,20 +78,20 @@ describe('bundled local-model settings migration', () => {
     expect(SettingsSchema.parse(DEFAULT_SETTINGS).localLlm.modelId).toBe('qwen3.5-0.8b')
   })
 
-  it('migrates the removed Qwen3.5 2B id to 0.8B without disabling local AI', () => {
+  it('migrates the removed Qwen3.5 2B id to 0.8B, with local AI forced off', () => {
     const parsed = SettingsSchema.parse({
       ...DEFAULT_SETTINGS,
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-2b',
-        useFor: { suggest: true, summary: false, vision: true }
+        useFor: { suggest: true, summary: false }
       }
     })
 
     expect(parsed.localLlm).toEqual({
-      enabled: true,
+      enabled: false,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: true, summary: false, vision: true },
+      useFor: { suggest: false, summary: false },
       fallback: false
     })
   })
@@ -93,14 +103,14 @@ describe('bundled local-model settings migration', () => {
     // onto the small on-device model (local-first preemption).
     const parsed = SettingsSchema.parse(DEFAULT_SETTINGS)
     expect(parsed.localLlm.enabled).toBe(false)
-    expect(parsed.localLlm.useFor).toEqual({ suggest: false, summary: false, vision: false })
+    expect(parsed.localLlm.useFor).toEqual({ suggest: false, summary: false })
     expect(parsed.localLlm.fallback).toBe(false)
     // An absent localLlm key (a settings.json from a user who never touched Local AI) gets the same shape.
     const { localLlm: _omitted, ...withoutLocal } = DEFAULT_SETTINGS
     expect(SettingsSchema.parse(withoutLocal).localLlm).toEqual({
       enabled: false,
       modelId: 'qwen3.5-0.8b',
-      useFor: { suggest: false, summary: false, vision: false },
+      useFor: { suggest: false, summary: false },
       fallback: false
     })
   })
@@ -111,7 +121,7 @@ describe('bundled local-model settings migration', () => {
       localLlm: {
         enabled: false,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
+        useFor: { suggest: true, summary: true },
         indexFallback: true
       }
     })

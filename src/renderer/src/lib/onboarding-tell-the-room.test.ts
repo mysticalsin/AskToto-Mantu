@@ -42,19 +42,21 @@ describe('tell the room — designed consent on personalize', () => {
     expect(block.indexOf('Continue')).toBeGreaterThan(block.indexOf('TellTheRoomCard'))
     expect(experience.match(/function TellTheRoomCard/g)?.length).toBe(1)
     expect(experience.match(/type="checkbox"/g)?.length).toBe(1)
-    expect(block).toMatch(/disabled=\{\!consent\}/)
+    expect(block).toMatch(/disabled=\{!canContinueFromPersonalize\(\{ consent, operatorName \}\)\}/)
     expect(block).not.toMatch(/Ready when you are/)
     expect(css).toMatch(/\.onboard-tell-card\s*\{/)
     expect(css).toMatch(/backdrop-filter:\s*blur\(12px\)/)
     const tell = css.slice(css.indexOf('.onboard-tell-card {'), css.indexOf('.onboard-tell-card h3'))
     expect(tell).toMatch(/max-width:\s*540px/)
     expect(tell).toMatch(/min-width:\s*min\(100%,\s*520px\)/)
-    expect(tell).toMatch(/rgba\(255,\s*255,\s*255,\s*0\.22\)/)
+    expect(tell).toMatch(/background:\s*transparent/)
+    expect(tell).toMatch(/border:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.16\)/)
+    expect(tell).not.toMatch(/0\.22/)
     expect(css).toMatch(/\.onboard-tell-check-box\s*\{/)
     expect(css).toMatch(/width:\s*18px/)
     expect(css).not.toMatch(/\.onboard-act4::before/)
     expect(css).not.toMatch(/\.onboard-stage:has\(\.onboard-act4\)/)
-    expect(css).toMatch(/\.onboard-act4-heading::before/)
+    expect(css).not.toMatch(/\.onboard-act4-heading::before/)
     expect(experience).toMatch(/onboard-act4-heading/)
     const kicker = css.slice(css.indexOf('.onboard-act4-kicker {'), css.indexOf('.onboard-act4-title {'))
     expect(kicker).toMatch(/color:\s*#ffffff/)
@@ -70,7 +72,7 @@ describe('tell the room — designed consent on personalize', () => {
 
   it('Continue stays gated; finish still writes recordingConsent; Ready echoes the quote', () => {
     expect(experience).toMatch(
-      /if \(doneRef\.current \|\| !canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)\) return/
+      /if \(doneRef\.current \|\| !canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)\) return/
     )
     // `destination` carries Ready's optional "set up AI" choice; consent stays hard-coded true here.
     expect(experience).toMatch(
@@ -84,7 +86,7 @@ describe('tell the room — designed consent on personalize', () => {
   it('there is no Skip path; tell-the-room still gates Ready finish', () => {
     expect(experience).not.toMatch(/setScene\('skip'\)/)
     expect(experience).not.toMatch(/scene === 'skip'/)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
     expect(experience).not.toMatch(/legacy-full/)
     expect(experience).not.toMatch(/from '\.\/Onboarding'/)
   })

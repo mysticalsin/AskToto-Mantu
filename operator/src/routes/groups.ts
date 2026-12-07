@@ -26,6 +26,7 @@ import {
 } from '../store'
 import { isApprovedSeat, isRealSeat, issuedLicenseActive, parseLicenseId } from '../fleet'
 import { DEFAULT_TIER, resolveSeatGroup } from '../groups-resolve'
+import { ensureGovernanceGroupsSeeded, governanceSortIndex } from '../governance-groups'
 import { resolveTierAndEntitlements } from '../tiers'
 import { mintOperatorLicense } from '../licenses/generate'
 import { OPERATOR_ENTITLEMENT_KEYS } from '../../../src/shared/operator-entitlements'
@@ -291,23 +292,54 @@ export function registerGroupsRoutes(): void {
         if (seat.last_seen > prev) lastActiveByGroup.set(resolved.groupId, seat.last_seen)
       }
 
-      const rows = groups.map((g, i) => {
-        const agg = licenseAgg.get(g.id) ?? { issued: 0, active: 0 }
-        return {
-          id: g.id,
-          name: g.name,
-          tier: g.tier,
-          notes: g.notes,
-          createdAt: g.created_at,
-          createdBy: g.created_by,
-          members: membersByGroup[i]?.length ?? 0,
-          licensesIssued: agg.issued,
-          licensesActive: agg.active,
-          seatsLive: liveByGroup.get(g.id) ?? 0,
-          lastActiveAt: lastActiveByGroup.get(g.id) ?? null
-        }
-      })
+      const rows = groups
+        .slice()
+        .sort((a, b) => {
+          const diff = governanceSortIndex(a.name) - governanceSortIndex(b.name)
+          return diff !== 0 ? diff : a.name.localeCompare(b.name)
+        })
+        .map((g) => {
+          const idx = groups.indexOf(g)
+          const agg = licenseAgg.get(g.id) ?? { issued: 0, active: 0 }
+          return {
+            id: g.id,
+            name: g.name,
+            tier: g.tier,
+            notes: g.notes,
+            createdAt: g.created_at,
+            createdBy: g.created_by,
+            members: membersByGroup[idx]?.length ?? 0,
+            licensesIssued: agg.issued,
+            licensesActive: agg.active,
+            seatsLive: liveByGroup.get(g.id) ?? 0,
+            lastActiveAt: lastActiveByGroup.get(g.id) ?? null
+          }
+        })
       return json({ ok: true, groups: rows })
+    }
+  })
+
+  defineRoute<AdminCtx>({
+    method: 'POST',
+    pattern: '/v1/admin/groups/seed-governance',
+    auth: 'admin',
+    handler: async (_request, ctx) => {
+      await ensureTiersSeeded(ctx)
+      const { created, existing, all } = await ensureGovernanceGroupsSeeded(ctx.store, ctx.now, ctx.email)
+      if (created.length) {
+        await auditLog(
+          ctx,
+          'groups-governance-seed',
+          null,
+          `seeded=${created.map((g) => g.name).join(', ')}`
+        )
+      }
+      return json({
+        ok: true,
+        created: created.map((g) => ({ id: g.id, name: g.name, tier: g.tier })),
+        existingCount: existing.length,
+        total: all.length
+      })
     }
   })
 

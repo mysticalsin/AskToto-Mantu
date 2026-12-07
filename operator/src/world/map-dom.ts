@@ -130,16 +130,24 @@ export function attachMapInteraction(root: ParentNode, options: MapInteractionOp
       zoomTo(point, wheelZoomFactor(transform.k, we.deltaY))
     }, { passive: false })
 
-    let drag: { pointerId: number; startClientX: number; startClientY: number; startX: number; startY: number } | null = null
+    let drag: { pointerId: number; startClientX: number; startClientY: number; startX: number; startY: number; captured: boolean } | null = null
 
     on(svg, 'pointerdown', (e: Event) => {
       const pe = e as PointerEvent
-      svg.setPointerCapture(pe.pointerId)
-      drag = { pointerId: pe.pointerId, startClientX: pe.clientX, startClientY: pe.clientY, startX: transform.x, startY: transform.y }
+      drag = { pointerId: pe.pointerId, startClientX: pe.clientX, startClientY: pe.clientY, startX: transform.x, startY: transform.y, captured: false }
     })
     on(svg, 'pointermove', (e: Event) => {
       const pe = e as PointerEvent
       if (!drag || drag.pointerId !== pe.pointerId) return
+      if (!drag.captured && Math.hypot(pe.clientX - drag.startClientX, pe.clientY - drag.startClientY) > 3) {
+        drag.captured = true
+        try {
+          svg.setPointerCapture(pe.pointerId)
+        } catch {
+          /* ignore synthetic pointer events */
+        }
+      }
+      if (!drag.captured) return
       const rect = svg.getBoundingClientRect()
       const dx = (pe.clientX - drag.startClientX) * (width / rect.width)
       const dy = (pe.clientY - drag.startClientY) * (height / rect.height)

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it, expect } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   advanceLanguageProbe,
   degradedAfterMicRecovery,
@@ -24,7 +25,16 @@ import type { TranscriptLine } from '@shared/ipc'
 
 // Normalize CRLF → LF (same rationale as App.mic-only-visibility.test.ts): Windows checkouts would
 // otherwise break any anchor whose newline sits mid-string.
-const listenSrc = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+const listenSrc = [
+  readFileSync(join(__dirname, 'listen.ts'), 'utf8'),
+  readModuleSource(__dirname, './listen-transcript-pipeline').text,
+  readModuleSource(__dirname, './listen-decode-pump').text,
+  readModuleSource(__dirname, './listen-worker-host').text,
+  readModuleSource(__dirname, './listen-broker-transport').text,
+  readModuleSource(__dirname, './listen-stop-controller').text
+]
+  .join('\n')
+  .replace(/\r\n/g, '\n')
 
 // Guards the auto-answer trigger. The live VAD endpoint is a snappy 0.6s (vad.ts), which can split a
 // hesitated question across two transcription windows. isQuestion must NOT fire on the truncated first
@@ -228,7 +238,9 @@ describe('shouldProbeLanguageWindow — auto-language probe cadence (MQA-012)', 
   })
 
   it('is the cadence pump() actually uses', () => {
-    expect(listenSrc).toMatch(/shouldProbeLanguageWindow\(probeWindowCountRef\.current, probePinnedRef\.current\)/)
+    expect(listenSrc).toMatch(
+      /shouldProbeLanguageWindow\(probeWindowCountRef\.current, probePinnedRef\.current, !!probeSwitchRunRef\.current\)/
+    )
   })
 })
 
@@ -320,10 +332,13 @@ describe('probeResultIsStale — a probe must not outlive its session (MQA-157)'
     // The stamp must be taken when the probe is FIRED (synchronously inside the session that owns it),
     // not read back out of the ref after the round trip — which is what made liveRef useless here.
     expect(listenSrc).toMatch(
-      /const probeLanguageWindow = useCallback\(\(audio: Float32Array, speaker: Speaker, startedAt\?: number\): void => \{\n\s*const epoch = sessionEpochRef\.current/
+      /const probeLanguageWindow = \(audio: Float32Array, speaker: Speaker, startedAt\?: number\): void => \{\n\s*const epoch = sessionEpochRef\.current/
     )
     expect(listenSrc).toMatch(
-      /if \(\s*probeResultIsStale\(\s*epoch,\s*sessionEpochRef\.current,\s*liveRef\.current,\s*engineRef\.current,\s*asrLanguageRef\.current\s*\)\s*\)\s*\n?\s*return/
+      new RegExp(
+        /if \(\s*probeResultIsStale\(\s*epoch,\s*sessionEpochRef\.current,\s*liveNow\(\),\s*/.source +
+          /engineRef\.current,\s*asrLanguageRef\.current\s*\)\s*\)\s*\n?\s*return/.source
+      )
     )
   })
 })
@@ -446,7 +461,7 @@ describe('trimQueue — backpressure drop keeps the newest window per speaker (1
   it('is what pushAudio actually calls on backpressure, surfacing DROPPED_MSG', () => {
     expect(listenSrc).toMatch(/queue\.current = trimQueue\(queue\.current, MAX_QUEUE\)/)
     // Q03/D2-7: while the model is still loading the note says so; once ready it is the original DROPPED_MSG.
-    expect(listenSrc).toMatch(/const note = readyRef\.current \? DROPPED_MSG : LOADING_DROPPED_MSG/)
+    expect(listenSrc).toMatch(/const note = readyNow\(\) \? DROPPED_MSG : LOADING_DROPPED_MSG/)
     expect(listenSrc).toMatch(/setState\(\(s\) => \(s\.error == null \? \{ \.\.\.s, error: note \} : s\)\)/)
   })
 })
@@ -538,18 +553,25 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
     expect(second).toEqual({ pinnedLang: 'French', switchRun: null, shouldPin: true })
   })
 
-  it('restarts the run when a different language appears before confirmation', () => {
-    const next = advanceLanguageProbe({
+  it('keeps the run through one different language and restarts it when a second, different one follows', () => {
+    const stray = advanceLanguageProbe({
       detected: 'Spanish',
       pinnedLang: null,
       switchRun: { lang: 'English', count: 1 },
       switchAfter: 2
     })
-    expect(next).toEqual({
+    expect(stray).toEqual({
       pinnedLang: null,
-      switchRun: { lang: 'Spanish', count: 1 },
+      switchRun: { lang: 'English', count: 1, stray: 1, strayLang: 'Spanish' },
       shouldPin: false
     })
+    const next = advanceLanguageProbe({
+      detected: 'French',
+      pinnedLang: null,
+      switchRun: stray.switchRun,
+      switchAfter: 2
+    })
+    expect(next).toEqual({ pinnedLang: null, switchRun: { lang: 'French', count: 1 }, shouldPin: false })
   })
 
   it('clears a pending switch run when the current pin is re-confirmed', () => {
@@ -585,7 +607,7 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
     )
   })
 
-  it('a mixed window counts as one step and does not abandon the current language yet', () => {
+  it('a mixed window confirms a mid-meeting switch immediately (does not keep the first pin forever)', () => {
     const next = advanceLanguageProbe({
       detected: 'English',
       pinnedLang: 'French',
@@ -593,11 +615,7 @@ describe('advanceLanguageProbe — live first-pin needs SWITCH_AFTER (MQA-235)',
       switchAfter: 2,
       mixed: true
     })
-    expect(next).toEqual({
-      pinnedLang: 'French',
-      switchRun: { lang: 'English', count: 1 },
-      shouldPin: false
-    })
+    expect(next).toEqual({ pinnedLang: 'English', switchRun: null, shouldPin: true })
   })
 
   it('mixed evidence does not skip SWITCH_AFTER on the first pin', () => {
@@ -649,21 +667,26 @@ describe('speakerEmbedResultIsStale — late Whisper labels stay in their meetin
 
 describe('cloud them named WHO — attach upgrades + embed after final', () => {
   it('attachSpeakerName upgrades session/unknown placeholders via canUpgradeSpeakerLabel', () => {
-    expect(listenSrc).toMatch(/l\.t === t && l\.speaker === 'them' && canUpgradeSpeakerLabel\(l\.name\)/)
+    expect(listenSrc).toMatch(
+      /l\.t === t && l\.speaker === 'them' && l\.nameState !== 'corrected-by-user' && canUpgradeSpeakerLabel\(l\.name\)/
+    )
     expect(listenSrc).toMatch(/import \{ canUpgradeSpeakerLabel \} from '@shared\/speaker-names'/)
   })
 
   it('cloud pump stashes lastThemEmbedRef for them windows', () => {
-    expect(listenSrc).toMatch(/lastThemEmbedRef\.current = \{\s*audio: job\.audio\.slice\(\)/)
+    expect(listenSrc).toMatch(/createEmbedRingBuffer\(96_000\)/)
+    expect(listenSrc).toMatch(
+      /lastThemEmbedRef\.current = \{ ring, startedAt: job\.startedAt, epoch: sessionEpochRef\.current \}/
+    )
     expect(listenSrc).toMatch(/cloudSttPush\(job\.audio, job\.speaker === 'them' \? 'them' : 'you', cloudCaptureId\)/)
   })
 
   it('onCloudSttFinal voiceprints them session/unknown lines then attachSpeakerName', () => {
     expect(listenSrc).toMatch(/const committedAt = commitLine\(line\.text, line\.speaker, line\.name\)/)
-    expect(listenSrc).toMatch(/\.speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/)
+    expect(listenSrc).toMatch(/\.speakerEmbed\(emb\.ring\.read\(\), 'them', emb\.startedAt\)/)
     expect(listenSrc).toMatch(/if \(res\?\.name\) attachSpeakerName\(committedAt, res\.name\)/)
     expect(listenSrc).toMatch(
-      /canUpgradeSpeakerLabel\(line\.name\)[\s\S]{0,800}?speakerEmbed\(emb\.audio, 'them', emb\.startedAt\)/
+      /canUpgradeSpeakerLabel\(line\.name\)[\s\S]{0,800}?speakerEmbed\(emb\.ring\.read\(\), 'them', emb\.startedAt\)/
     )
   })
 })
@@ -680,5 +703,24 @@ describe('isQuestion — multilingual delegation (G72)', () => {
     const mod = await import('./listen-question')
     const shared = await import('@shared/turn-triggers')
     expect(mod.classifyTurn).toBe(shared.classifyTurn)
+  })
+})
+
+describe('Windows mic-only keeps captureDegraded and drops only the Copilot banner', () => {
+  const listenWiring = readModuleSource(__dirname, './listen-decode-pump').text.replace(/\r\n/g, '\n')
+
+  it('builds the chip from the missing side and passes the banner, not the chip note, to the error', () => {
+    expect(listenWiring).toMatch(
+      /const \{ note, banner \} = missingSideCapture\(source, micCaptured, sysCaptured, isSysPermDenied, isWindows\)/
+    )
+    expect(listenWiring).toMatch(
+      /side: micCaptured \? 'them' : 'you', note, permission: micCaptured && isSysPermDenied/
+    )
+    expect(listenWiring).toMatch(
+      /noteAfterCapture\(engineRef\.current, s\.error, banner, !!cloudConsent\?\.onDeviceFallback\)/
+    )
+    expect(listenWiring).toMatch(
+      /themDegradedRef\.current = captureDegraded\?\.side === 'them' \? captureDegraded : null/
+    )
   })
 })

@@ -97,7 +97,7 @@ describe('canonicalModelPolicyPayload', () => {
     expect(canonicalModelPolicyPayload(a)).not.toBe(canonicalModelPolicyPayload(c))
   })
 
-  it('matches the exact wire format native-app/MetisKit/Sources/MetisKit/ModelPolicy.swift must reproduce byte-for-byte', () => {
+  it('matches the canonical model-policy wire format byte-for-byte', () => {
     const doc = policyWith()
     expect(canonicalModelPolicyPayload(doc)).toBe(
       'metis-model-policy.v1.1000.1000.owner@example.com.' +

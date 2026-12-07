@@ -439,8 +439,11 @@ describe('speaker embedding utility client', () => {
     await expect(crashed).rejects.toThrow(/exited unexpectedly/i)
   })
 
-  it('times out a hung request and terminates that exact generation', async () => {
+  it('times out a hung request on a warm helper and terminates that exact generation', async () => {
     vi.useFakeTimers()
+    const warm = api.speakerEmbeddingAvailable('/model.onnx', 'live')
+    child.emit('message', { type: 'result', id: (await request('warmup')).id })
+    await expect(warm).resolves.toBe(true)
     const pending = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
     await request()
     const assertion = expect(pending).rejects.toThrow(/timed out/i)
@@ -448,6 +451,62 @@ describe('speaker embedding utility client', () => {
     await assertion
     expect(child.kill).toHaveBeenCalledTimes(1)
     child.emit('exit', 0)
+  })
+
+  // Mantu laptop (2026-11-18): the first requests to a fresh helper load the model while the local LLM is also
+  // loading; five embeds timed out together at 15 s and the helper was killed. A cold helper gets 60 s.
+  it('gives a helper that has not answered yet a cold-start budget before timing out', async () => {
+    vi.useFakeTimers()
+    const pending = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    const sent = await request()
+    let failed = false
+    pending.catch(() => {
+      failed = true
+    })
+    await vi.advanceTimersByTimeAsync(15_001)
+    expect(failed).toBe(false)
+    expect(child.kill).not.toHaveBeenCalled()
+    child.emit('message', { type: 'result', id: sent.id, embedding: new Float32Array(512).buffer })
+    await expect(pending).resolves.toHaveLength(512)
+  })
+
+  it('still times out a cold helper that never answers within the cold-start budget', async () => {
+    vi.useFakeTimers()
+    const pending = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    await request()
+    const assertion = expect(pending).rejects.toThrow(/timed out/i)
+    await vi.advanceTimersByTimeAsync(60_001)
+    await assertion
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
+  // Same laptop: the kill was sent but no exit event arrived, so every later embed failed for the whole session
+  // ("restart is blocked"). When the OS says the process is gone, the teardown completes instead of blocking.
+  it('does not block restarts when the killed helper process is confirmed gone without an exit event', async () => {
+    vi.useFakeTimers()
+    Object.assign(child, { pid: 424242 })
+    const warm = api.speakerEmbeddingAvailable('/model.onnx', 'live')
+    child.emit('message', { type: 'result', id: (await request('warmup')).id })
+    await warm
+    const kill = vi.spyOn(process, 'kill').mockImplementation(((pid: number, signal?: string | number) => {
+      if (pid === 424242 && signal === 0) throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      return true
+    }) as typeof process.kill)
+    try {
+      const release = api.releaseSpeakerEmbedding('live')
+      await vi.advanceTimersByTimeAsync(5_001)
+      await expect(release).resolves.toBeDefined()
+      const second = new FakeChild()
+      electron.utilityProcess.fork.mockReturnValue(second)
+      const next = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+      const sent = await request('embed', second)
+      second.emit('message', { type: 'result', id: sent.id, embedding: new Float32Array(512).buffer })
+      await expect(next).resolves.toHaveLength(512)
+      expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+    } finally {
+      kill.mockRestore()
+    }
   })
 
   it('waits for exact exit, blocks overlap on unconfirmed exit, and ignores stale exits', async () => {
@@ -547,5 +606,90 @@ describe('speaker embedding utility client', () => {
     const finalRelease = api.releaseSpeakerEmbedding('live')
     child.emit('exit', 0)
     await finalRelease
+  })
+
+  it('unloads the idle speaker-embedding helper after 90s and cancels when reused', async () => {
+    vi.useFakeTimers()
+    const first = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')
+    const req1 = await request('embed')
+    child.emit('message', { type: 'result', id: req1.id, embedding: new Float32Array(512).buffer })
+    await expect(first).resolves.toHaveLength(512)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    const second = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')
+    const req2 = await request('embed', child, 2)
+    child.emit('message', { type: 'result', id: req2.id, embedding: new Float32Array(512).buffer })
+    await expect(second).resolves.toHaveLength(512)
+
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
+  it('uses the lean speaker embedding delegate on lean packages when packaged Parakeet runtime is ready', async () => {
+    const leanReadyRuntime: PackageRuntimeContract = {
+      status: 'verified',
+      profile: 'lean',
+      inventory: {
+        schema: 1,
+        profile: 'lean',
+        platform: process.platform as 'darwin' | 'win32',
+        arch: process.arch as 'arm64' | 'x64',
+        appVersion: '2.14.0',
+        electronVersion: process.versions.electron as string,
+        sourceCommit: 'a'.repeat(40),
+        coreFiles: [],
+        identity: 'b'.repeat(64)
+      }
+    }
+    const authority = await heldRuntimeAuthority()
+    authority.settle(leanReadyRuntime)
+
+    // Without a delegate, lean still denies cleanly without forking.
+    await expect(api.speakerEmbeddingAvailable('/model.onnx', 'live')).resolves.toBe(false)
+    await expect(api.computeSpeakerEmbedding('/model.onnx', new Float32Array(4), 'live')).resolves.toBeNull()
+    expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+
+    // With a delegate registered, lean delegates warmup and embed without forking speaker-embedding-host.
+    const delegate = {
+      warmup: vi.fn(async () => undefined),
+      embed: vi.fn(async () => new Float32Array(512).fill(0.25).buffer)
+    }
+    api.setLeanSpeakerEmbeddingDelegate(delegate)
+    try {
+      await expect(api.speakerEmbeddingAvailable('/model.onnx', 'live')).resolves.toBe(true)
+      const vec = await api.computeSpeakerEmbedding('/model.onnx', Float32Array.from([0.1, -0.2]), 'live')
+      expect(vec).toHaveLength(512)
+      expect(vec?.[0]).toBeCloseTo(0.25)
+      expect(delegate.warmup).toHaveBeenCalledWith('/model.onnx')
+      expect(delegate.embed).toHaveBeenCalledTimes(1)
+      expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+    } finally {
+      api.setLeanSpeakerEmbeddingDelegate(null)
+    }
+  })
+
+  it('computeSherpaEmbeddingInProcess validates inputs and uses enableExternalBuffer=false', async () => {
+    const { computeSherpaEmbeddingInProcess } = await import('./speaker-embed-sherpa')
+    const compute = vi.fn((_stream: unknown, enableExternalBuffer: boolean) => {
+      expect(enableExternalBuffer).toBe(false)
+      return new Float32Array(512).fill(0.5)
+    })
+    const acceptWaveform = vi.fn()
+    const sherpa = {
+      SpeakerEmbeddingExtractor: class {
+        createStream() {
+          return { acceptWaveform }
+        }
+        compute = compute
+      }
+    }
+    const pcm = Float32Array.from([0.1, -0.1, 0.2]).buffer
+    const out = await computeSherpaEmbeddingInProcess(sherpa, '/models/embedding.onnx', pcm)
+    expect(new Float32Array(out)).toHaveLength(512)
+    expect(acceptWaveform).toHaveBeenCalledTimes(1)
+    expect(compute).toHaveBeenCalledTimes(1)
   })
 })

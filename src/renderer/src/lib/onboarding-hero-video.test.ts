@@ -10,6 +10,16 @@ import {
   playOnboardingVideo,
   resolveOnboardingHeroVideoSrc
 } from './onboarding-hero-video'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const css = readAppCss()
@@ -32,12 +42,10 @@ describe('Act 1 welcome video + liquid glass (not a Bloom/Axon page)', () => {
     expect(css).toMatch(/#7f00da/)
   })
 
-  it('keeps the hero video mounted through problem/reveal (FITO-185-P keep-alive)', () => {
-    // Unmounting on Next killed atmosphere — lady bed stays through problem|reveal.
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
-    expect(experience).toMatch(/FITO-185-P: keep lady bed through problem\/reveal/)
+  it('mounts the hero video only on hero so KineticGrid is the bed after Next', () => {
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
+    expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
     const videoRule = css.slice(css.indexOf('.onboard-hero-video video'))
     const videoBlock = videoRule.slice(0, videoRule.indexOf('}', 8) + 1)
     expect(videoBlock).not.toMatch(/filter:/)
@@ -122,7 +130,7 @@ describe('Act 1 welcome video + liquid glass (not a Bloom/Axon page)', () => {
     expect(experience).not.toMatch(/prefersReducedMotion\(\)[\s\S]{0,80}onboard-mute/)
     const demo = readFileSync(join(__dirname, '../components/OnboardingDemoScene.tsx'), 'utf8')
     expect(demo).toMatch(
-      /onClick=\{\(\) => \{\s*onPlayVideo\?\.\(\)\s*\n\s*if \(demoNextLeavesTour\(beat\)\) onContinue\(\)/
+      /onNext=\{\(\) => \{\s*onPlayVideo\?\.\(\)\s*\n\s*if \(demoNextLeavesTour\(beat\)\) onContinue\(\)/
     )
     expect(demo).toMatch(/demoPlaybackAfterNext/)
     expect(demo).toMatch(/setLocalMs\(next\.localMs\)/)
@@ -139,7 +147,7 @@ describe('Act 1 welcome video + liquid glass (not a Bloom/Axon page)', () => {
   })
 
   it('does not eager-preload from App boot; Act 1 owns local auto load + poster', () => {
-    const appSrc = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const appSrc = readAppSurface()
     const heroSrc = readFileSync(join(__dirname, './onboarding-hero-video.ts'), 'utf8')
     expect(appSrc).not.toMatch(/preloadOnboardingHeroVideo/)
     expect(heroSrc).toMatch(/document\.head\.appendChild/)

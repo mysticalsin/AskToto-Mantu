@@ -1,54 +1,27 @@
 name: Build & Test
 
 on:
-  # Push names main and master. A push block that sets ONLY tags/tags-ignore never runs for branch
-  # pushes (that outage happened once). pull_request is limited to CI-relevant paths: a normal pull
-  # request is covered by fast-lane.yml, and this three-OS matrix runs when the PR merges and when
-  # the change can break the pipeline itself. branches: ['**'] ran the matrix twice per head.
-  # tags-ignore: v* tags already run release.yml; ffmpeg-sidecar-* tags only carry provisioning assets.
+  # branches: ['**'] is LOAD-BEARING, not decorative: GitHub's documented push-filter semantics say a
+  # push: block defining ONLY tags/tags-ignore never runs for branch pushes at all. Without this line,
+  # branch CI is silently disabled repo-wide (bitten once — a main push produced zero runs). It also
+  # keeps every branch covered: an empty check-suite reports "failure" rather than skipped, so filtering
+  # to main/master would show phantom red X's on feature branches.
+  # tags-ignore: v* tags already run the customer release.yml pipeline (running this verification-only
+  # workflow too just doubles CI minutes); ffmpeg-sidecar-* tags only carry CI provisioning assets.
   push:
-    branches: [main, master]
+    branches:
+      - '**'
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'
   pull_request:
     branches: [main, master]
-    paths:
-      - '.github/workflows/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vitest.config.ts'
-      - 'tsconfig*.json'
-      - 'electron.vite.config.ts'
-      - 'scripts/ci/**'
-      - 'scripts/check-skipped-tests.mjs'
-      - 'operator/**'
-      - 'cloudflare-proxy/**'
-      - 'meeting-bot/**'
-      # Meeting YAML durability is asserted by the quality suite. A change that only
-      # touches these files would otherwise never start the required checks.
-      - 'src/main/features/meetings/meeting-save-document.ts'
-      - 'src/main/features/meetings/meeting-save-document.yamlsafe.test.ts'
-      - 'src/main/whisper-import.ts'
-      - 'src/main/meeting-language-switch.test.ts'
-      - 'src/main/apple-speech-language.ts'
-      - 'src/main/meeting-send-consent.ts'
-      - 'src/shared/meeting-language-adaptation.ts'
-      - 'src/renderer/src/lib/listen.ts'
-      - 'src/renderer/src/lib/listen-language-probe.ts'
   workflow_dispatch:
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
 # built-in token read-only, so no job needs a write scope.
 permissions:
   contents: read
-
-# onnxruntime-node@1.21.0 downloads onnxruntime-linux-x64-gpu on Linux/x64 when `nvcc` is
-# missing (it assumes CUDA 12). That release asset 404s, so `npm ci` never finishes. The
-# installer reads ONNXRUNTIME_NODE_INSTALL_CUDA, the documented alternative to
-# `--onnxruntime-node-install-cuda=skip`. CPU binaries already in the package stay.
-env:
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # Superseded runs of a ticket branch or PR are cancelled by the next push; every other run (main,
 # m2/integration, tags, dispatch, schedule) has a run-unique group and is never cancelled, so each head keeps
@@ -102,11 +75,6 @@ jobs:
       # silently shipping again. Runs before the suite — it is fast and its failure is unambiguous.
       - run: npm run check:bugs
       - run: npm run build
-      - name: Record bundle sizes
-        shell: bash
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-        run: node scripts/ci/test-timings.mjs bundles --out "$METIS_CI_TIMINGS/bundles.json" --root out
       - name: QA fault-hook deterministic repeat
         shell: bash
         run: |
@@ -121,13 +89,11 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       # The root config adds JSON only when this quality-scoped destination is set. Keep npm test as the
-      # sole mode-lock/root/proxy/meeting-bot pipeline. Operator tests run in the Operator job, once.
-      # Clear only this attempt's report before the pipeline starts.
+      # sole mode-lock/root/proxy/Operator pipeline and clear only this attempt's report before it starts.
       - name: Run complete test pipeline
         id: complete_tests
         env:
           METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
         run: |
           node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test
       # MQA-252 (M2-0048): every skipped test must be declared and stay within its per-OS baseline, so a
@@ -182,24 +148,6 @@ jobs:
       # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
       # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
       - run: npm run check:colors
-      # G01: per-file durations from the suite that just ran, compared with the 2x-and-+5s
-      # rule against scripts/ci/test-timings-baseline.json (Build & Test run 40902263066).
-      # A failed suite is not also a timing failure; a green suite that blew the budget is.
-      - name: Ratchet test timings
-        if: steps.complete_tests.outcome == 'success'
-        shell: bash
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-        run: node scripts/ci/test-timings.mjs ratchet --dir "$METIS_CI_TIMINGS" --baseline scripts/ci/test-timings-baseline.json --runner-os "${{ runner.os }}"
-      - name: Retain timing and bundle artifacts
-        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: false
 
   owned-termination:
     name: Owned process termination (${{ matrix.os }})
@@ -229,107 +177,18 @@ jobs:
   native:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    # The two Swift halves of the product that no Node job can reach (M2-0050): the MetisKit package's
-    # tests, the native SwiftUI shell, and the shipped metis-mac-helper sidecar. Until this job existed the
-    # README's "26 tests green" was a claim nothing executed and the helper had no behavioural test at all.
-    name: Native (MetisKit, App, mac-helper)
+    # The shipped metis-mac-helper sidecar. The legacy SwiftUI app is removed.
+    name: Native (mac-helper)
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Never bare `swift test` (M2-0190): the wrapper provides the sandboxed HOME that HermeticHomeTests asserts.
-      - name: MetisKit swift test
-        run: bash scripts/hermetic/run-swift-tests.sh native-app/MetisKit
       - name: mac-helper behavioural tests
         run: bash native/mac-helper/Tests/run-helper-tests.sh
-      - name: Install xcodegen
-        run: brew install xcodegen
-      - name: Generate the Xcode project
-        working-directory: native-app
-        run: xcodegen generate
-      - name: Test native meeting persistence
-        working-directory: native-app
-        run: |
-          test "$CI" = true
-          test "$GITHUB_ACTIONS" = true
-          metis_test_root="$(mktemp -d "$RUNNER_TEMP/metis-persistence-home-XXXXXX")"
-          metis_test_root="$(cd "$metis_test_root" && pwd -P)"
-          mkdir "$metis_test_root/tmp"
-          export HOME="$metis_test_root"
-          export CFFIXED_USER_HOME="$metis_test_root"
-          export METIS_TEST_HOME="$metis_test_root"
-          export TMPDIR="$metis_test_root/tmp"
-          export TEST_RUNNER_HOME="$metis_test_root"
-          export TEST_RUNNER_CFFIXED_USER_HOME="$metis_test_root"
-          export TEST_RUNNER_METIS_TEST_HOME="$metis_test_root"
-          export TEST_RUNNER_TMPDIR="$metis_test_root/tmp"
-          export TEST_RUNNER_CI="$CI"
-          export TEST_RUNNER_GITHUB_ACTIONS="$GITHUB_ACTIONS"
-          export TEST_RUNNER_RUNNER_TEMP="$RUNNER_TEMP"
-          xcodebuild test -project Metis.xcodeproj -scheme MetisPersistenceTests -configuration Debug \
-            -destination 'platform=macOS' -derivedDataPath "$metis_test_root/DerivedData" \
-            -resultBundlePath "$metis_test_root/PersistenceTests.xcresult" CODE_SIGNING_ALLOWED=NO
-      # Same flags as scripts/build-native-mac.mjs, minus signing. Compilation is blocking;
-      # MetisKit tests alone do not compile the SwiftUI App target.
-      - name: Build the native App (macOS)
-        working-directory: native-app
-        run: |
-          xcodebuild -project Metis.xcodeproj -scheme Metis -configuration Debug \
-            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-      # Static same-job package evidence only: this never launches or publishes the native app.
-      - name: Allocate native package workspace
-        id: native_paths
-        run: node scripts/verify-native-mac-package.mjs prepare
-      - name: Require clean native project before Release
-        run: |
-          git diff --exit-code -- native-app/project.yml
-          git diff --cached --exit-code -- native-app/project.yml
-      - name: Build native Release ZIP
-        id: native_release
-        env:
-          NATIVE_OUTPUT: ${{ steps.native_paths.outputs.output }}
-        run: node scripts/build-native-mac.mjs --out-dir "$NATIVE_OUTPUT"
-      - name: Require clean native project after Release
-        id: native_source_after
-        if: always()
-        run: |
-          git diff --exit-code -- native-app/project.yml
-          git diff --cached --exit-code -- native-app/project.yml
-      - name: Verify native Release ZIP without launching
-        id: native_verify
-        if: success() && steps.native_release.outcome == 'success' && steps.native_source_after.outcome == 'success'
-        env:
-          NATIVE_PACKAGE_ROOT: ${{ steps.native_paths.outputs.root }}
-          NATIVE_PACKAGE_OWNER: ${{ steps.native_paths.outputs.owner_digest }}
-          NATIVE_METADATA: ${{ steps.native_paths.outputs.metadata }}
-        run: |
-          node scripts/verify-native-mac-package.mjs verify
-          cat "$NATIVE_METADATA"
-      - name: Upload native package baseline
-        if: success() && steps.native_verify.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: metis-native-package-baseline
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-          path: |
-            ${{ steps.native_paths.outputs.zip }}
-            ${{ steps.native_paths.outputs.metadata }}
-      - name: Clean owned native package workspace
-        if: always() && steps.native_paths.outputs.root != ''
-        env:
-          NATIVE_PACKAGE_ROOT: ${{ steps.native_paths.outputs.root }}
-          NATIVE_PACKAGE_OWNER: ${{ steps.native_paths.outputs.owner_digest }}
-        run: node scripts/verify-native-mac-package.mjs cleanup
 
   lint:
-    # Minimal correctness lint plus a format check, on the files this branch changes (M2-0052). Biome comes
-    # from npx at the exact version scripts/ci/lint-ratchet.mjs pins, so this job needs no `npm ci`.
-    # fetch-depth 0: the ratchet compares each changed file with its merge-base revision.
+    # Changed-file lint and format (M2-0052). Biome is npx at the pinned version, so this job needs no npm ci.
+    # fetch-depth 0: the ratchet compares each changed file with its merge-base revision. No later step pushes.
     name: Lint and format (changed files)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -337,6 +196,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
@@ -353,25 +213,6 @@ jobs:
       - name: Emit formatter repair patch
         if: ${{ failure() && steps.format_check.outcome == 'failure' }}
         run: node scripts/ci/lint-ratchet.mjs format-patch
-
-  license-server:
-    # license-server is a separate npm project (own package-lock) that neither `quality` nor `operator`
-    # reaches, so its `node --test` suite had no CI coverage (M2-0051). `npm test` there is the hermetic
-    # wrapper around `node --test`: it runs the suite in a sandboxed HOME, never the runner's real one.
-    name: License server (node --test)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-          cache: npm
-          cache-dependency-path: license-server/package-lock.json
-      - run: npm ci
-        working-directory: license-server
-      - run: npm test
-        working-directory: license-server
 
   operator:
     # Métis Operator (the fleet control-plane Worker under operator/) is a separate deployable with
@@ -428,22 +269,9 @@ jobs:
       - name: Install Playwright Chromium for Operator layout tests
         run: npx playwright install --with-deps chromium
       - name: Operator test suite
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
         run: npx vitest run --config operator/vitest.config.ts
       - name: Operator scripts contract tests (deploy/smoke/backup/dev-session/local staging lane)
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
         run: npx vitest run --config operator/scripts/vitest.config.ts
-      - name: Retain operator timing artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: false
       - name: Staging deploy plan targets staging only (dry run, nothing executes)
         run: |
           node operator/scripts/deploy.mjs --env staging --dry-run | tee staging-plan.txt
@@ -710,22 +538,43 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      # Bundled ASR models (~1.3 GB, fetched by predist -> scripts/fetch-models.mjs) are the same set of
-      # files on every run unless that script's URLs change — cache them keyed on its hash so PR builds
-      # don't re-download ~1.3 GB from HuggingFace/GitHub on every push. fetch-models.mjs reuses present
-      # files only after the final exact manifest gate, so a warm cache avoids transfer without weakening integrity.
-      # resources/llama (the pinned llama-server sidecar, ~10 MB, fetched by predist ->
-      # scripts/fetch-llama-server.mjs) rides the same cache step — its own hashFiles() term means a pin
-      # bump in that script busts only this entry, not the unrelated ASR model cache.
+      # Split runtime asset caches by independent invalidation boundary so bumping llama-server or Qwen
+      # never busts the ~1.3 GB ASR/ORT cache, and untouched native/Swift/Rust/Intelligence layers stay warm.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/models
             resources/asr
             resources/ort
-            resources/llama
-            resources/local-llm
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/mac-helper
+          key: mac-helper-universal-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-mac-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-darwin-universal-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'native/ocr-core/align-macho.py', 'scripts/build-ocr-core.mjs') }}
+      - name: Build on-device OCR addons for both Mac architectures
+        if: steps.ocr-core-mac-cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+          bash scripts/ci/build-ocr-core-target.sh darwin-x64
       - run: npm run dist
         env:
           # dist applies a complete ad-hoc signature for runtime verification; it is not Developer ID
@@ -818,18 +667,37 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      # Same model + llama-server cache as the macOS job — see the comments there. Paths are OS-agnostic
-      # (plain model/binary files), keyed by runner.os anyway since GitHub scopes/evicts caches
-      # independently per OS.
+      # Split runtime asset caches by independent invalidation boundary on Windows too.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/models
             resources/asr
             resources/ort
-            resources/llama
-            resources/local-llm
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-win-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-win32-x64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
+      - name: Build the on-device OCR addon for Windows x64
+        if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
       - run: npm run dist:win
       # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
       # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { transformWithEsbuild } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
+import { transitionOverlayChrome } from './features/overlay-state/overlay-state'
 import {
   clampAxis,
   clampAxisMargin,
@@ -20,14 +21,23 @@ import {
   rightEdgeParkLayout,
   type DisplayMetrics
 } from './island/geometry'
+import {
+  circleRestActive,
+  circleRestAt,
+  createUserAnchor,
+  isOrbFullyVisible,
+  resizeTopY,
+  resolveDragBounds
+} from './island/orb-placement'
 import { pointInRect } from './island/cursor-watch'
+import { createOrbDrag } from './island/orb-drag'
 import { revealOverlaySurface } from './island/overlay-surface'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { createOverlayReconciler } from './features/overlay-state'
 import { overlayUsesHover } from '@shared/overlay-chrome'
+import { CIRCLE_REST_SHADOW_PAD_PX, overlayOrbRestIsCircle, parseOverlayOrbStyle } from '@shared/overlay-orb'
 import { overlayDisplayKey } from '@shared/overlay-placement'
-import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
 import {
   anchorFraction,
   anchorY,
@@ -73,6 +83,10 @@ async function toJs(ts: string): Promise<string> {
   return code
 }
 
+/** The shipped resizeTopFor, lifted, for the harnesses whose lifted callers (resizeTo, setWindowMode) use it. */
+const resizeTopForJs = (): Promise<string> =>
+  toJs(sliceBetween('function resizeTopFor(', 'function resizeTo(height: number): void {'))
+
 const constant = (name: string): number => {
   const m = new RegExp(`^const ${name} = (\\d+)`, 'm').exec(indexSrc)
   expect(m, `constant not found: ${name}`).not.toBeNull()
@@ -101,6 +115,12 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       'const { mainLog, auditLog, crashDetail, hardStopInputSession, hardStopMeetingCapture, resetDustConversation, setTrayRecording, setRecordingPowerSaveBlock, discardActiveLiveSpeakerSession, invalidateCloudSttOwner, commandControl, responsiveness, before } = stubs',
       `const BAR_WIDTH = ${constant('BAR_WIDTH')}`,
       'let { listeningActive, lastPlainAskAt, audioArmed, isMinimized, currentWidth } = before',
+      'const applyOverlayChrome = (event) => {',
+      '  const next = stubs.transitionOverlayChrome({',
+      '    minimized: isMinimized, islandResting: false, pinned: false, settingsSurfaceOpen: false, parkLatched: false',
+      '  }, event)',
+      '  isMinimized = next.minimized',
+      '}',
       'const setListeningActive = (on) => { listeningActive = on }',
       'const setAudioArmed = (on) => { audioArmed = on }',
       'let handler = null',
@@ -112,8 +132,9 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       // after the WebContents is gone (MQA-340).
       'const selfWebContents = self.webContents',
       'const selfOwner = { window: self, webContents: selfWebContents, webContentsId: selfWebContents.id }',
-      'const onboardingExclusiveLive = () => false',
-      'const overlayRendererUrl = () => "file:///fixture/renderer/index.html"',
+      'const orbDrag = { end: () => {} }; const applyHideClickThrough = () => {}',
+      'const onboardingExclusiveLive = () => false; const resetOverlayAir = (clear, apply) => { clear(); apply() }',
+      'const overlayRendererUrl = () => "file:///fixture/renderer/index.html"; let overlayPointerOverAir = true',
       ''
     ].join('\n')
     const driver = [
@@ -139,6 +160,7 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
       invalidateCloudSttOwner: () => {},
       commandControl: { revokeForLifecycleEvent },
       responsiveness: { markGone: () => {} },
+      transitionOverlayChrome,
       before
     })
     expect(revokeForLifecycleEvent).toHaveBeenCalledExactlyOnceWith('renderer_replaced')
@@ -177,7 +199,7 @@ describe('MQA-196 — a renderer crash restores the overlay geometry, not just t
 
 describe('MQA-197 — the overlay height is re-clamped whenever it changes display', () => {
   type Rect = { x: number; y: number; width: number; height: number }
-  type Display = { id: number; workArea: Rect }
+  type Display = { id: number; workArea: Rect; bounds?: Rect }
 
   /** Minimal stand-in for Electron's `screen`: getDisplayMatching picks the largest-overlap display
    *  (falling back to the first), which is the behaviour the placement math relies on. */
@@ -192,22 +214,20 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       on: (evt, fn) => {
         listeners[evt] = fn
       },
-      getAllDisplays: () => displays.map((d) => ({ ...d, bounds: d.workArea })),
+      getAllDisplays: () => displays.map((d) => ({ ...d, bounds: d.bounds ?? d.workArea })),
       getDisplayMatching: (r) => {
         let best = displays[0]
         let bestArea = -1
         for (const d of displays) {
-          const w = Math.max(0, Math.min(r.x + r.width, d.workArea.x + d.workArea.width) - Math.max(r.x, d.workArea.x))
-          const h = Math.max(
-            0,
-            Math.min(r.y + r.height, d.workArea.y + d.workArea.height) - Math.max(r.y, d.workArea.y)
-          )
+          const a = d.bounds ?? d.workArea
+          const w = Math.max(0, Math.min(r.x + r.width, a.x + a.width) - Math.max(r.x, a.x))
+          const h = Math.max(0, Math.min(r.y + r.height, a.y + a.height) - Math.max(r.y, a.y))
           if (w * h > bestArea) {
             bestArea = w * h
             best = d
           }
         }
-        return best
+        return { ...best, bounds: best.bounds ?? best.workArea }
       },
       fire: (evt) => {
         expect(listeners[evt], `no screen listener registered for ${evt}`).toBeTypeOf('function')
@@ -220,35 +240,47 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
    *  and a fake screen. */
   async function overlay(
     bounds: Rect,
-    screen: ReturnType<typeof fakeScreen>
-  ): Promise<{ bounds: () => Rect; moveBy: (dx: number, dy: number) => void }> {
+    screen: ReturnType<typeof fakeScreen>,
+    minimized = false,
+    orbStyle = 'jakub'
+  ): Promise<{ bounds: () => Rect; moveBy: (dx: number, dy: number) => void; endDrag: () => void }> {
     // Starts at the clampHeight wrapper (clampAxis/clampAxisMargin are now direct imports from
     // island/geometry.ts, not local functions — nothing left to lift for them).
     const region = await toJs(
       sliceBetween('function clampHeight(height: number, areaHeight: number): number {', 'function toggleVisible(')
     )
     const preamble = [
-      'const { screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable, islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler } = stubs',
+      'const {',
+      '  screen, start, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN, islandClampHeight, islandIsReachable,',
+      '  islandRefitToDisplay, clampAxis, clampAxisMargin, overlayUsesHover, createOverlayReconciler,',
+      '  createOrbDrag, createUserAnchor, resolveDragBounds, circleRestActive, isOrbFullyVisible,',
+      '  overlayOrbRestIsCircle, parseOverlayOrbStyle, CIRCLE_REST_SHADOW_PAD_PX',
+      '} = stubs',
+      'const isMinimized = () => !!stubs.isMinimized',
       'let current = { ...start }',
-      'let userAnchorY = null',
+      'const userAnchor = createUserAnchor(() => win, screen)',
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, isDestroyed: () => false, isVisible: () => true, isAlwaysOnTop: () => true, showInactive: () => {}, setContentProtection: () => {}, setIgnoreMouseEvents: () => {}, on: () => {}, removeListener: () => {} }',
       'const powerMonitor = { on: () => {}, removeListener: () => {} }',
       'const mainLog = { warn: () => {} }',
-      'const contentProtectionOn = () => true',
-      'const overlayClickThrough = () => false',
+      'const contentProtectionOn = () => true; const moveSizeLatch = { hold: (b) => b, release: () => {} }',
+      'const overlayClickThrough = () => false; const overlayClickThroughForward = () => false',
       'const applyOverlayAlwaysOnTop = () => {}',
       'const overlayPositionForDisplay = () => ({ x: 0, y: 0 })',
       'const applyExclusiveOnboardingStage = () => {}',
       'const ensureWindow = () => win',
       'const onboardingExclusiveLive = () => false',
-      'const islandResting = false',
-      'const settingsSurfaceOpen = false',
+      'const islandResting = () => false',
+      'const settingsSurfaceOpen = () => false',
       'const liveOverlayLayout = () => "bar"',
       'const resolvedOverlayPlacementForDisplay = () => "top-center"',
       'const rightEdgeYForDisplay = () => undefined',
       'const parkedHoverReanchor = () => null',
       'const getDisplayMetrics = () => ({})',
+      // "Show Métis on": pointer mode (nothing pinned) keeps a window on the display it is already on.
+      'const displayTarget = { pinned: () => null, onChange: () => {} }',
+      'const followDisplayTarget = (w) => stubs.screen.getDisplayMatching(w.getBounds())',
       'const ISLAND_TOP_MARGIN = 8',
+      'const getSettings = () => ({ overlayOrbStyle: stubs.orbStyle ?? "jakub" })',
       'let overlayCursorWatchHovering = false',
       'function parkOverlayAfterHideSpring() {}',
       ''
@@ -257,11 +289,12 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       '',
       'overlayReconciler.bindWindow(win)',
       'registerScreenListeners()',
-      'return { bounds: () => current, moveBy }'
+      'return { bounds: () => current, moveBy, endDrag: () => orbDrag.end() }'
     ].join('\n')
     const run = new Function('stubs', preamble + region + driver) as (stubs: unknown) => {
       bounds: () => Rect
       moveBy: (dx: number, dy: number) => void
+      endDrag: () => void
     }
     return run({
       screen,
@@ -274,7 +307,17 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       clampAxis,
       clampAxisMargin,
       overlayUsesHover,
-      createOverlayReconciler
+      createOverlayReconciler,
+      createOrbDrag,
+      createUserAnchor,
+      resolveDragBounds,
+      circleRestActive,
+      orbStyle,
+      isMinimized: minimized,
+      isOrbFullyVisible,
+      overlayOrbRestIsCircle,
+      parseOverlayOrbStyle,
+      CIRCLE_REST_SHADOW_PAD_PX
     })
   }
 
@@ -312,6 +355,71 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
     expect(win.bounds()).toMatchObject({ x: 1060, y: 80, height: 1400 })
   })
 
+  it('the Circle rest can never be dragged partly off-screen (orb square stays on a display)', async () => {
+    const screen = fakeScreen([LAPTOP_ALONE])
+    const win = await overlay({ x: 300, y: 200, width: 51, height: 51 }, screen, true)
+    win.moveBy(-400, 0) // flung past the left edge
+    const pad = CIRCLE_REST_SHADOW_PAD_PX / 2
+    expect(win.bounds().x).toBe(LAPTOP_ALONE.workArea.x - pad)
+    win.moveBy(-3, 0) // 40px of overlap used to be enough: 11px of the window hung off
+    expect(win.bounds().x).toBeGreaterThanOrEqual(LAPTOP_ALONE.workArea.x - pad)
+    expect(isOrbFullyVisible(win.bounds().x, win.bounds().y, 51, 51, [LAPTOP_ALONE.workArea], pad)).toBe(true)
+  })
+
+  it('the orb drags across a stacked display (menu bar on the laptop below) in small per-frame steps, then settles', async () => {
+    vi.useFakeTimers()
+    const EXTERNAL: Display = { id: 1, workArea: { x: 0, y: 0, width: 2560, height: 1440 } }
+    const LAPTOP: Display = {
+      id: 2,
+      bounds: { x: 560, y: 1440, width: 1440, height: 900 },
+      workArea: { x: 560, y: 1465, width: 1440, height: 875 } // 25px menu bar
+    }
+    const screen = fakeScreen([EXTERNAL, LAPTOP])
+    const win = await overlay({ x: 1000, y: 1380, width: 51, height: 51 }, screen, true)
+    for (let i = 0; i < 18; i++) win.moveBy(0, 4) // the orb now sits in the menu-bar strip
+    expect(win.bounds().y).toBe(1380 + 72)
+    vi.advanceTimersByTime(500) // a pause over the strip: no clamp while the drag is still held
+    expect(win.bounds().y).toBe(1380 + 72)
+    for (let i = 0; i < 22; i++) win.moveBy(0, 4) // window delta still equals the pointer delta afterwards
+    expect(win.bounds().y).toBe(1380 + 160)
+    win.endDrag() // the drag end settles at once, no timer wait: fully on the laptop work area
+    const b = win.bounds()
+    expect(isOrbFullyVisible(b.x, b.y, 51, 51, [LAPTOP.workArea], CIRCLE_REST_SHADOW_PAD_PX / 2)).toBe(true)
+    vi.useRealTimers()
+  })
+
+  it('a non-circle minimized style keeps its edge behaviour: no drag-end settle', async () => {
+    const LAPTOP: Display = {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1440, height: 900 },
+      workArea: { x: 0, y: 25, width: 1440, height: 875 }
+    }
+    const win = await overlay({ x: 600, y: 10, width: 51, height: 51 }, fakeScreen([LAPTOP]), true, 'bar')
+    win.endDrag()
+    expect(win.bounds().y).toBe(10)
+    const circle = await overlay({ x: 600, y: 10, width: 51, height: 51 }, fakeScreen([LAPTOP]), true, 'jakub')
+    circle.endDrag()
+    expect(circle.bounds().y).toBeGreaterThanOrEqual(20)
+  })
+
+  it('the orb drags across two side-by-side displays with a Dock on the shared edge', async () => {
+    vi.useFakeTimers()
+    const LEFT: Display = {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1850, height: 1080 } // Dock on the shared edge
+    }
+    const RIGHT: Display = { id: 2, workArea: { x: 1920, y: 0, width: 1920, height: 1080 } }
+    const screen = fakeScreen([LEFT, RIGHT])
+    const win = await overlay({ x: 1700, y: 400, width: 51, height: 51 }, screen, true)
+    for (let i = 0; i < 100; i++) win.moveBy(4, 0)
+    expect(win.bounds().x).toBe(1700 + 400)
+    win.endDrag()
+    const b = win.bounds()
+    expect(isOrbFullyVisible(b.x, b.y, 51, 51, [RIGHT.workArea], CIRCLE_REST_SHADOW_PAD_PX / 2)).toBe(true)
+    vi.useRealTimers()
+  })
+
   it('MQA-197 — a window stranded off every display is still pulled back in', async () => {
     // The pre-existing reanchor contract: it must keep working, not be traded for the height clamp.
     const screen = fakeScreen([LAPTOP_ALONE])
@@ -325,9 +433,11 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
   it('MQA-197 — restoring the bar cannot re-apply a height measured on a taller display', async () => {
     // setWindowMode writes lastBarHeight straight back; the renderer fires windowMode('bar') on every
     // mount (including the reload after a renderer crash), which can land after the overlay has moved.
-    const region = await toJs(sliceBetween('function setWindowMode(): void {', '/** Self-heal a null `win`'))
+    const region =
+      (await resizeTopForJs()) +
+      (await toJs(sliceBetween('function setWindowMode(): void {', '/** Self-heal a null `win`')))
     const preamble = [
-      'const { screen, clampHeight, recenterXForWidth, rememberBarContentHeight } = stubs',
+      'const { screen, clampHeight, recenterXForWidth, resizeTopY, createUserAnchor, rememberBarContentHeight } = stubs',
       'let current = { x: 0, y: 0, width: 880, height: 400 }',
       'const win = { getBounds: () => ({ ...current }), setBounds: (b) => { current = { ...current, ...b } }, setBackgroundColor: () => {} }',
       'const currentWidth = 880',
@@ -335,11 +445,15 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       'const BAR_IDLE_HEIGHT_PX = 84',
       'const OVERLAY_REST_BACKGROUND = "#00000000"',
       'const onboardingExclusiveLive = () => false',
-      'const islandResting = false',
+      'const islandResting = () => false',
       'const createRevealTrace = () => ({ trace: (_reason, reveal) => reveal() })',
       'const auditLog = () => {}',
       'const liveOverlayLayout = () => "bar"',
       'const resolvedOverlayPlacementForDisplay = () => "top-center"',
+      'const userAnchor = createUserAnchor(() => win, { getDisplayMatching: () => ({ id: 1 }) })',
+      'const getDisplayMetrics = (d) => ({ bounds: d.workArea, workArea: d.workArea, hasNotch: false, notchWidth: 0, menuBarHeight: 0, source: "heuristic" })',
+      'const ISLAND_TOP_MARGIN = 8',
+      'const RESIZE_EDGE_MARGIN = 8',
       ''
     ].join('\n')
     const run = new Function('stubs', preamble + region + '\nsetWindowMode()\nreturn current') as (
@@ -349,6 +463,8 @@ describe('MQA-197 — the overlay height is re-clamped whenever it changes displ
       screen: fakeScreen([LAPTOP_ALONE]),
       clampHeight: (h: number, areaHeight: number) => Math.min(h, areaHeight - 48),
       recenterXForWidth,
+      resizeTopY,
+      createUserAnchor,
       rememberBarContentHeight: (h: number) => h
     }).height
     expect(height).toBeLessThanOrEqual(LAPTOP_ALONE.workArea.height - 48)
@@ -405,6 +521,7 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
         sliceBetween('function anchorTopCenter(): void {', 'function applySettingsSurface('),
         sliceBetween('function setWindowMode(): void {', 'const reveals = createRevealTrace'),
         sliceBetween('function moveBy(dx: number, dy: number): void {', 'function toggleVisible('),
+        sliceBetween('function resizeTopFor(', 'function resizeTo(height: number): void {'),
         sliceBetween('function resizeTo(height: number): void {', '/** Collapse to / expand'),
         sliceBetween('ipcMain.handle(IPC.windowResize,', 'ipcMain.handle(IPC.windowMode')
       ].join('\n')
@@ -478,8 +595,6 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       },
       IPC: { windowResize: 'window:resize' },
       assertMainWindow: () => {},
-      PAYLOAD,
-      parseIpcPayload,
       getSettings: () => settings,
       setSettings: (patch: Record<string, unknown>) => {
         settingsWrites.push(patch)
@@ -490,9 +605,11 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       rightEdgeSession: { readerPending: () => readerPending },
       mainLog: { warn: () => {}, info: () => {} },
       createOverlayReconciler,
+      displayTarget: { pinned: () => null, onChange: () => {} },
+      followDisplayTarget: (w: { getBounds(): EdgeRect }) => stubs.screen.getDisplayMatching(w.getBounds()),
       powerMonitor: { on: () => {}, removeListener: () => {} },
-      contentProtectionOn: () => true,
-      overlayClickThrough: () => false,
+      contentProtectionOn: () => true, moveSizeLatch: { hold: (b: EdgeRect) => b, release: () => {} },
+      overlayClickThrough: () => false, overlayClickThroughForward: () => false,
       applyOverlayAlwaysOnTop: () => {},
       applyExclusiveOnboardingStage: () => {},
       liveOverlayPlacement: () => 'right-edge',
@@ -516,11 +633,16 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       applyOverlaySurfaceChrome: () => {},
       parkOverlayAfterHideSpring: () => {},
       rememberBarContentHeight: (h: number) => h,
+      createUserAnchor,
+      resizeTopY,
+      resolveDragBounds,
+      circleRestAt,
       ISLAND_TOP_MARGIN: 8,
       BAR_MIN_HEIGHT: 44,
       BAR_IDLE_HEIGHT_PX: 84,
       BAR_HEIGHT: 120,
       OVERLAY_REST_BACKGROUND: '#00000000',
+      transitionOverlayChrome,
       enterDepth: () => {
         depth += 1
       },
@@ -530,14 +652,33 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
     }
     const body = [
       `const { ${Object.keys(stubs).join(', ')} } = stubs`,
-      `let islandResting = ${options.resting ?? false}`,
-      'let settingsSurfaceOpen = false',
-      'let isMinimized = false',
+      `let restingFlag = ${options.resting ?? false}`,
+      'let settingsFlag = false',
+      'let minimizedFlag = false',
+      'function islandResting() { return restingFlag }',
+      'function settingsSurfaceOpen() { return settingsFlag }',
+      'function isMinimized() { return minimizedFlag }',
+      'function overlayPinned() { return false }',
+      'function overlayParkLatched() { return latchedFlag }',
+      'function applyOverlayChrome(event) {',
+      '  const next = stubs.transitionOverlayChrome({',
+      '    minimized: minimizedFlag,',
+      '    islandResting: restingFlag,',
+      '    pinned: false,',
+      '    settingsSurfaceOpen: settingsFlag,',
+      '    parkLatched: latchedFlag',
+      '  }, event)',
+      '  minimizedFlag = next.minimized',
+      '  restingFlag = next.islandResting',
+      '  settingsFlag = next.settingsSurfaceOpen',
+      '  latchedFlag = next.parkLatched',
+      '}',
       'let currentWidth = 0',
-      'let userAnchorY = null',
+      'const userAnchor = createUserAnchor(() => win, screen)',
+      'const orbDrag = { enabled: () => false, moved: () => {}, resized: () => {} }',
       'let lastBarHeight = 120',
       'let overlayCursorWatchHovering = false',
-      'let overlayParkLatched = false',
+      'let latchedFlag = false',
       lifted,
       'const shippedApply = applyRightEdgeBounds',
       'applyRightEdgeBounds = function (...args) { enterDepth(); try { return shippedApply(...args) } finally { leaveDepth() } }',
@@ -545,7 +686,7 @@ describe('M2-0202 RE-G10 — right-edge window bounds have one writer', () => {
       'registerScreenListeners()',
       'return {',
       '  run: { commitParkedOverlayBounds, parkedOverlayBounds, restoreBarWidth, repairOverlayBoundsForReveal, setWindowMode, anchorTopCenter, moveBy, resizeTo, rightEdgeAnchorY: (d) => rightEdgeAnchors.y(d) },',
-      '  setResting: (resting) => { islandResting = resting }',
+      '  setResting: (resting) => { restingFlag = resting }',
       '}'
     ].join('\n')
     const built = new Function('stubs', body)(stubs) as Pick<Harness, 'run' | 'setResting'>

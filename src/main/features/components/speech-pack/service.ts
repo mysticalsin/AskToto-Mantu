@@ -35,12 +35,7 @@ import {
   type RollbackAuthority,
   type TransferAuthorityProbe
 } from './service-authority'
-import {
-  AUTO_BACKUP_COMPONENT_ID,
-  createAutoBackupAdmission,
-  interruptTransfer,
-  selectionBoundIds
-} from './service-auto-backup'
+import { AUTO_BACKUP_COMPONENT_ID, createAutoBackupAdmission, interruptTransfer, selectionBoundIds } from './service-auto-backup'
 import { resolveEngineReadinessState } from './service-engine-state'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import { runSpeechPackSelfTest } from './self-test'
@@ -199,6 +194,13 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     if (boundIdentity === undefined) rollbackMarkerIdentity.set(authority, identity)
     return rollbackMarkerIdentity.get(authority) === identity ? authority : null
   }
+  // The one release of a transaction's lease: the engine's settled jobs and the admissions the engine declined.
+  const settleTransaction = (id: SpeechPackComponentId, transaction: symbol): void => {
+    if (rollbackAuthority.get(id)?.transaction !== transaction) return
+    rollbackAuthority.delete(id)
+    activity.delete(id)
+    activeAuthority.delete(id)
+  }
   let observedSelectionIdentity = currentSelectionIdentity()
   let observedPolicyIdentity = currentPolicyIdentity()
 
@@ -259,12 +261,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       },
       authorizeRollbackCurrent: (id, marker, transaction) =>
         rollbackTicket(id, marker, transaction) !== null && (options.rollbackAuthorityCurrent?.() ?? true),
-      onTransactionSettled: (id, transaction) => {
-        if (rollbackAuthority.get(id)?.transaction !== transaction) return
-        rollbackAuthority.delete(id)
-        activity.delete(id)
-        activeAuthority.delete(id)
-      }
+      onTransactionSettled: settleTransaction
     })
     unsubscribe = engine.subscribe(({ id, state, freshlyVerified }) => {
       const manifestIdentity = componentManifestIdentity(byId.get(id) as SpeechPackComponent)
@@ -638,6 +635,16 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       selectionIdentity: record.selectionIdentity,
       captureIdentity: record.captureIdentity
     })
+    const before = instance.getState(component.id)
+    if (request.action === 'repair') instance.repair(component.id, transaction)
+    else instance.enqueue([component.id], component.id, transaction)
+    // The engine stores a new state for every component it admits (queued, or already downloading when its queue
+    // was idle) and nothing for one it leaves alone (ready in memory, moving, or being evicted): that one has no
+    // job and never settles, so its lease is released here instead of at restart.
+    if (instance.getState(component.id) === before) {
+      settleTransaction(component.id, transaction)
+      return SpeechPackActionResultSchema.parse({ ok: false, reason: 'busy' })
+    }
     currentProgress = {
       componentId: component.id,
       manifestIdentity: record.plan.missingComponents[0].manifestIdentity,
@@ -645,8 +652,6 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       bytesTotal: componentDownloadBytes(component),
       state: 'queued'
     }
-    if (request.action === 'repair') instance.repair(component.id, transaction)
-    else instance.enqueue([component.id], component.id, transaction)
     return SpeechPackActionResultSchema.parse({ ok: true })
   }
 
@@ -676,6 +681,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     component: () => byId.get(AUTO_BACKUP_COMPONENT_ID),
     rootDir: options.rootDir,
     closing: () => closing,
+    settleTransaction,
     pendingAdmissions,
     activity,
     activeAuthority,
@@ -713,7 +719,10 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       const nextIdentity = currentPolicyIdentity()
       const identityChanged = nextIdentity !== observedPolicyIdentity
       observedPolicyIdentity = nextIdentity
-      if (!identityChanged && nextIdentity !== null && policyAllows() && featureEnabled()) return
+      // The install flag gates reviewed installs only. The lean automatic backup runs with it off, so a flag-off poll
+      // tick is not a policy change (it paused the backup one second into every attempt).
+      const flagBlocks = !featureEnabled() && selectionBoundIds(activity, activeAuthority).length > 0
+      if (!identityChanged && nextIdentity !== null && policyAllows() && !flagBlocks) return
       authorityRevision += 1
       installPlans.clear()
       if (engine) for (const id of activity) interruptTransfer(engine, id, activeAuthority)

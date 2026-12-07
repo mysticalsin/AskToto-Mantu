@@ -7,8 +7,7 @@ import {
 import { getDurableMachineId } from '../license'
 import { hashOperatorId, operatorHmacHeaders } from '../operator-hmac-sign'
 import { mainLog } from '../logger'
-import { operatorVisionModel, parseOperatorImage, type OperatorImage } from '@shared/operator-vision'
-import { imageMime, userText, type StreamHandle, type StreamOptions } from './shared'
+import { userText, type StreamHandle, type StreamOptions } from './shared'
 
 const OPERATOR_NATURAL_STOP_REASONS = new Set(['stop', 'end_turn', 'stop_sequence'])
 
@@ -33,26 +32,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     return { abort: () => ac.abort() }
   }
 
-  let image: OperatorImage | undefined
-  let model = opts.model
-  if (opts.req.image || opts.req.mode === 'vision') {
-    if (opts.req.mode !== 'vision') {
-      queueMicrotask(() => fail('A screenshot can only be sent from an explicit screen Ask.'))
-      return { abort: () => ac.abort() }
-    }
-    const parsed = parseOperatorImage({ mimeType: imageMime(opts.req.image || ''), data: opts.req.image })
-    if (!parsed.ok) {
-      queueMicrotask(() => fail(parsed.error))
-      return { abort: () => ac.abort() }
-    }
-    const visionModel = operatorVisionModel(opts.providerId, model)
-    if (!visionModel) {
-      queueMicrotask(() => fail('This managed model cannot read screenshots. Choose a supported vision model in Settings.'))
-      return { abort: () => ac.abort() }
-    }
-    image = parsed.image
-    model = visionModel
-  }
+  const model = opts.model
 
   // The Worker binds the licence to this ID. Never transmit conversation text or a screenshot
   // under an in-memory identity that will change on the next launch.
@@ -68,16 +48,13 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
   ]
   // Enterprise-live F01: pass Portal tier so Worker does not hard-remap Pro→Flash.
   const askTier =
-    (!image && (model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true))
-      ? 'deep'
-      : 'base'
+    model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true ? 'deep' : 'base'
   const body = JSON.stringify({
     provider: opts.providerId,
     model,
     system: opts.system,
     messages,
     mode: opts.req.mode,
-    ...(image ? { image } : {}),
     tier: askTier,
     // Stable id for Operator metering — matches seat AskStart.id so D1 does not double-count.
     ...(typeof opts.req.id === 'string' && opts.req.id.trim() ? { clientAskId: opts.req.id.trim() } : {}),

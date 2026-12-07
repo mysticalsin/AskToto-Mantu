@@ -1,6 +1,6 @@
 # Runbook: operations
 
-Day-to-day operation of what Métis ships with: the Operator Worker, the Cloudflare provider Worker and the license service.
+Day-to-day operation of what Métis ships with: the Operator Worker and the Cloudflare provider Worker.
 The desktop app itself has no server to operate; its health is read from its own logs (see
 [diagnostics](diagnostics.md)).
 
@@ -8,7 +8,6 @@ The desktop app itself has no server to operate; its health is read from its own
 |---|---|---|
 | Operator (`operator/`) | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access | [`docs/operator/RUNBOOKS.md`](../operator/RUNBOOKS.md): deploy, migrate, backup and restore, secret rotation, Access policy, incident response |
 | Cloudflare proxy (`cloudflare-proxy/`) | Worker the operator's team deploys so provider account tokens never ship in the app | [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md), [`cloudflare-proxy/README.md`](../../cloudflare-proxy/README.md) |
-| License service (`license-server/`) | Self-hosted activation service; enforcement is compiled off in the app today | [`docs/license-platform-plan.md`](../license-platform-plan.md) |
 | Server intelligence plane (`services/`) | Local compose profile only; nothing is deployed until the owner approves a host | [`services/README.md`](../../services/README.md) |
 
 ## 1. Deploy, migrate, back up
@@ -50,21 +49,3 @@ node scripts/verify-audit-log.mjs
 
 What the app is allowed to contact, and through which hop, is listed in [`docs/NETWORK-EGRESS.md`](../NETWORK-EGRESS.md);
 check it before opening a firewall rule for a fleet.
-
-## 5. Helper programs and the Windows per-user install folder
-
-Fuses and the `app.asar` integrity check cover the Electron binary and its archive, not the helper programs shipped beside it
-(on macOS `metis-mac-helper`, ffmpeg, llama-server and managed Node; on Windows ffmpeg, llama-server, managed Node and the
-`win-ax` scripts). Only managed Node is hash-checked before it runs. On macOS the helpers are signature-checked after an
-update (`src/main/update/helper-reverify.ts`); a spawn-time hash pin cannot be generated before signing changes the binary,
-so it is tracked as an owner-side item rather than faked.
-
-The Windows installer is per-user (`perMachine: false` in `electron-builder.yml`): the default folder is under
-`%LOCALAPPDATA%\Programs`, which the signed-in user, and any process running as that user, can write to. Malware running as
-the user could therefore replace a helper there. Mitigations: install to `%ProgramFiles%` by choosing the folder in the
-installer (`allowToChangeInstallationDirectory`) on shared or managed machines; deploy through a managed software
-channel. The Windows candidates' publisher signature check (`WINDOWS_SIGNING_REQUIRED`) is off by default and
-stays off until a Windows signing certificate exists; once it does, the owner sets the repository variable to `true`
-([`docs/INSTALL.md`](../INSTALL.md)). Standard-user malware
-that can already run as the user can also read the user's data directly, which is why this is recorded as a hardening gap,
-not a boundary.

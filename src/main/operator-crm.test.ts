@@ -4,6 +4,7 @@ import {
   extractMcpRemoteRef,
   mapPushToCrmStatus,
   meetingFileHash,
+  operatorRetryEvent,
   shouldIngestCrm
 } from './operator-crm'
 
@@ -83,5 +84,25 @@ describe('mapPushToCrmStatus + remote id', () => {
       latencyMs: 10
     })
     expect(withoutSource.credentialSource).toBeUndefined()
+  })
+})
+
+describe('operatorRetryEvent', () => {
+  const base = { id: 'crm-9', connector: 'plane', action: 'create_task', title: 'T', meetingFile: 'A.md', latencyMs: 5 }
+
+  it('a busy retry closes its in_progress record as pending (queued, will retry), never leaves it open', () => {
+    const ev = operatorRetryEvent({ ...base, busy: true })
+    expect(ev).toMatchObject({ id: 'crm-9', status: 'pending', connector: 'plane', attempt: 1 })
+  })
+
+  it('a finished retry reports the same event buildCrmIngestEvent would', () => {
+    const one = { ok: false, deadLetter: true, attempts: 5, skippedConfidential: false, error: 'boom' }
+    expect(operatorRetryEvent({ ...base, one })).toMatchObject({ status: 'expired', attempt: 5, error: 'boom' })
+  })
+
+  it('records nothing for a confidential skip or when nothing ran and it was not busy', () => {
+    const one = { ok: false, deadLetter: false, attempts: 0, skippedConfidential: true, error: 'confidential' }
+    expect(operatorRetryEvent({ ...base, one })).toBeNull()
+    expect(operatorRetryEvent(base)).toBeNull()
   })
 })

@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../test-helpers/module-source'
+import { listeningAsrThreads, marketedRamGB, staticScreenHoldMs } from './device-budget'
+
+describe('marketedRamGB', () => {
+  it('rounds an 8 GB class machine up and rejects a reading that is not a byte count', () => {
+    expect(marketedRamGB(8 * 1000 ** 3)).toBe(8)
+    expect(marketedRamGB(7.6 * 1024 ** 3)).toBe(8)
+    expect(marketedRamGB(16 * 1024 ** 3)).toBe(16)
+    expect(marketedRamGB(0)).toBe(0)
+    expect(marketedRamGB(-1)).toBe(0)
+    expect(marketedRamGB(Number.NaN)).toBe(0)
+    expect(marketedRamGB(Number.POSITIVE_INFINITY)).toBe(0)
+  })
+})
+
+describe('listeningAsrThreads', () => {
+  it('keeps the core formula on a roomy machine and caps an 8 GB machine at 2', () => {
+    expect([1, 2, 3, 4, 6, 8, 16].map((cores) => listeningAsrThreads(cores, 32))).toEqual([
+      1, 1, 2, 3, 4, 4, 4
+    ])
+    expect(listeningAsrThreads(4, 8)).toBe(2)
+    expect(listeningAsrThreads(8, 8)).toBe(2)
+    expect(listeningAsrThreads(4, 8.1)).toBe(3)
+    expect(listeningAsrThreads(Number.NaN, 32)).toBe(1)
+    expect(listeningAsrThreads(4, Number.NaN)).toBe(2)
+    expect(listeningAsrThreads(-4, 32)).toBe(1)
+  })
+
+  it('is what the Parakeet host asks for', () => {
+    const host = readModuleSource(__dirname, '../main/parakeet-asr-host').text
+    expect(host).toMatch(/listeningAsrThreads\(/)
+    expect(host).toMatch(/marketedRamGB\(totalmem\(\)\)/)
+  })
+})
+
+describe('staticScreenHoldMs', () => {
+  it('doubles the wait while a screen is unchanged and never holds longer than 30s', () => {
+    expect(staticScreenHoldMs(0)).toBe(6_000)
+    expect(staticScreenHoldMs(1)).toBe(12_000)
+    expect(staticScreenHoldMs(2)).toBe(24_000)
+    expect(staticScreenHoldMs(3)).toBe(30_000)
+    expect(staticScreenHoldMs(4)).toBe(30_000)
+    expect(staticScreenHoldMs(5)).toBe(30_000)
+    expect(staticScreenHoldMs(9)).toBe(30_000)
+    expect(staticScreenHoldMs(-3)).toBe(6_000)
+    expect(staticScreenHoldMs(Number.NaN)).toBe(6_000)
+    for (const pass of [0, 1, 2, 3, 4, 8, 20]) {
+      expect(staticScreenHoldMs(pass)).toBeLessThanOrEqual(30_000)
+    }
+    const hold = readModuleSource(__dirname, './device-budget').text
+    const body = hold.slice(hold.indexOf('function staticScreenHoldMs'))
+    expect(body).not.toMatch(/ramGB/)
+    expect(body).not.toMatch(/\? 30_000 : 30_000/)
+  })
+})

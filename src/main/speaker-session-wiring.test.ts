@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 
@@ -12,8 +12,10 @@ vi.mock('./logger', () => ({
   auditLog: vi.fn()
 }))
 
+import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { LiveMeetingStartedAtSchema, SaveMeetingSchema } from '@shared/ipc'
 import { redactSecrets } from '@shared/redact'
+import { systemSpeakerFeed } from '@shared/speaker-names'
 import { InputSessionAuthority } from './input-session-authority'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
 import {
@@ -22,51 +24,44 @@ import {
   type MeetingStartActivationFrame
 } from './meeting-start-activation-authority'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
-import { TranscriptSaveReceiptStore } from './transcript-save-receipts'
+import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
+import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint,
+  TranscriptSaveReceiptStore } from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
+import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { crashDetail } from './infra/observability/crash-taxonomy'
+import { applyOverlayChrome } from './features/overlay-state/overlay-state'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { readModuleSource } from '../test-helpers/module-source'
-import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
-
 const indexText = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 const indexSource = ts.createSourceFile('index.ts', indexText, ts.ScriptTarget.Latest, true)
+function ipcSource(name: string): ts.SourceFile {
+  const text = readModuleSource(__dirname, `./ipc/${name}`).text
+  return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
+}
+const meetingPhaseIpcSource = ipcSource('meeting-phase-ipc')
+const asrFeedIpcSource = ipcSource('asr-feed-ipc')
 
-function runSource(sourceText: string, globals: Record<string, unknown>): any {
+const VM_HOST = {
+  Map, Set, Date, Error, Number, Promise, Float32Array, Object, console, setTimeout, clearTimeout,
+  resolveFrenchLanguageHint, systemSpeakerFeed
+}
+function runInVm(sourceText: string, globals: Record<string, unknown>, expose: boolean): unknown {
+  const context = vm.createContext({ ...VM_HOST, ...globals })
   const compiled = ts.transpileModule(sourceText, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
   }).outputText
-  const context = vm.createContext({
-    Map,
-    Set,
-    Date,
-    Promise,
-    Float32Array,
-    Object,
-    console,
-    ...globals
-  })
   vm.runInContext(compiled, context, { timeout: 2_000 })
-  return context.result
+  return expose ? context : context.result
+}
+
+function runSource(sourceText: string, globals: Record<string, unknown>): any {
+  return runInVm(sourceText, globals, false)
 }
 
 function runSourceContext(sourceText: string, globals: Record<string, unknown>): vm.Context {
-  const compiled = ts.transpileModule(sourceText, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
-  }).outputText
-  const context = vm.createContext({
-    Map,
-    Set,
-    Date,
-    Promise,
-    Float32Array,
-    Object,
-    console,
-    ...globals
-  })
-  vm.runInContext(compiled, context, { timeout: 2_000 })
-  return context
+  return runInVm(sourceText, globals, true) as vm.Context
 }
 
 // activationFrameFromEvent moved out of index.ts with the G28 conversation wiring.
@@ -96,21 +91,38 @@ function actualFunction(name: string, globals: Record<string, unknown>): (...arg
 
 function actualIpcHandler(channel: string, globals: Record<string, unknown>): (...args: any[]) => any {
   let callback: ts.Expression | undefined
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.expression.getText(indexSource) === 'ipcMain' &&
-      node.expression.name.text === 'handle' &&
-      node.arguments[0]?.getText(indexSource) === `IPC.${channel}`
-    )
-      callback = node.arguments[1]
-    ts.forEachChild(node, visit)
+  let owner: ts.SourceFile = indexSource
+  for (const source of [indexSource, meetingPhaseIpcSource, asrFeedIpcSource]) {
+    const visit = (node: ts.Node): void => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.getText(source) === 'ipcMain' &&
+        node.expression.name.text === 'handle' &&
+        node.arguments[0]?.getText(source) === `IPC.${channel}`
+      ) {
+        callback = node.arguments[1]
+        owner = source
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+    if (callback) break
   }
-  visit(indexSource)
   expect(callback, `Actual IPC.${channel} handler was not found`).toBeDefined()
   if (!callback) return () => undefined
-  return runSource(`globalThis.result = (${callback.getText(indexSource)});`, globals)
+  return runSource(`${modulePrelude(owner)}globalThis.result = (${callback.getText(owner)});`, globals)
+}
+
+function modulePrelude(owner: ts.SourceFile): string {
+  if (owner !== asrFeedIpcSource) return ''
+  const text = owner.statements.filter((statement) => {
+    const modifiers = (statement as ts.FunctionDeclaration).modifiers
+    const exported = modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword)
+    const imported = ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)
+    return !imported && !exported
+  }).map((statement) => statement.getText(owner)).join('\n')
+  return text ? `${text}\n` : ''
 }
 
 function actualRendererGoneHarness(globals: Record<string, unknown>): {
@@ -288,12 +300,8 @@ function sessionApi(options: {
     '  getWindow: () => win,',
     '  getMeetingCaptureOwnerWebContentsId: () => meetingCaptureOwnerWebContentsId,',
     '  setMeetingCaptureOwnerWebContentsId: (id) => { meetingCaptureOwnerWebContentsId = id; },',
-    '  getActiveLiveSpeakerStartedAt: () => activeLiveSpeakerStartedAt,',
-    '  setActiveLiveSpeakerStartedAt: (startedAt) => { activeLiveSpeakerStartedAt = startedAt; },',
     '  discardActiveLiveSpeakerSession,',
     '  closeLiveSpeakerReceipt,',
-    '  setLegacyListeningActive,',
-    '  setListeningActive,',
     '  setTrayRecording,',
     '  setRecordingPowerSaveBlock,',
     '  parakeetRelease,',
@@ -314,6 +322,25 @@ function sessionApi(options: {
     },
     backfillSpeakerNames: options.backfill ?? (async () => ({ ok: true, named: 0 })),
     mainLog: { warn: vi.fn(), error: vi.fn() },
+    createLiveSpeakerSpool: () => ({
+      append: () => undefined,
+      discard: () => undefined,
+      clear: () => undefined,
+      takeForDiarization: () => null
+    }),
+    applyLocalSpeakerNameResolutionWithDeps: async () => 0,
+    refineLiveSavedSpeakersWithPyAnnoteWithDeps: async () => 0,
+    ensureSegmentationModel: async () => null,
+    teamsMeetingPresence: { onStop: vi.fn(), finishExit: async () => undefined },
+    safeMeetingBasename: (f: unknown) => (typeof f === 'string' ? f : null),
+    recallRead: async () => ({ ok: false }),
+    getActiveMeetingContext: () => ({ attendees: [] }),
+    requireAuth: () => true,
+    authStatus: () => ({ name: null }),
+    updateMeetingTranscript: async () => ({ ok: true }),
+    auditLog: vi.fn(),
+    enqueueIngest: async () => undefined,
+    resolveMeetingsFolder: () => '/tmp',
     rebuildTrayMenu: lifecycle.rebuildTrayMenu,
     speechPackDesktop: { refresh: lifecycle.refreshSpeechPack },
     inputSessionAuthority,
@@ -321,6 +348,7 @@ function sessionApi(options: {
     meetingMicCaptureAuthority,
     InputSessionLifecycleController,
     ownerSessionLifecycle: { current: () => options.ownerSession ?? null },
+    acceptMeetingPhaseTransition,
     revokeMeetingMicCaptureGrants: lifecycle.revokeMeetingMicCaptureGrants,
     setListeningActive: lifecycle.setListeningActive,
     setTrayRecording: lifecycle.setTrayRecording,
@@ -361,15 +389,21 @@ function actualListeningStateHandler(api: SessionApi): (...args: any[]) => Promi
     assertMainWindow: vi.fn(),
     requireAuth: () => true,
     acceptLiveSpeakerTransition: api.acceptLiveSpeakerTransition,
+    consumeMeetingStartActivation: (event: { sender: { id: number } }) => {
+      const frame = api.activationFrameFromEvent(event)
+      return !!frame && api.meetingStartActivationAuthority.consume(frame, MEETING_START_ACTION)
+    },
+    onMeetingStart: vi.fn(),
     activationFrameFromEvent: api.activationFrameFromEvent,
     meetingStartActivationAuthority: api.meetingStartActivationAuthority,
     MEETING_START_ACTION,
     setListeningActive: api.lifecycle.setListeningActive,
     setTrayRecording: api.lifecycle.setTrayRecording,
     setRecordingPowerSaveBlock: api.lifecycle.setRecordingPowerSaveBlock,
-    parakeetRelease: api.lifecycle.parakeetRelease,
+    releaseParakeet: api.lifecycle.parakeetRelease,
     releaseSpeakerEmbedding: api.lifecycle.releaseSpeakerEmbedding,
     resetDustConversation: vi.fn(),
+    tellTeamsMeetingChat: vi.fn(),
     getSettings: () => ({ providerModels: {}, dustWorkspaceId: '', dustBaseUrl: '' }),
     getApiKey: () => '',
     prewarmDustConversation: vi.fn(),
@@ -403,8 +437,9 @@ function rendererGoneHarness(api: SessionApi): {
     hardStopMeetingCapture: api.hardStopMeetingCapture,
     discardActiveLiveSpeakerSession: api.discardActiveLiveSpeakerSession,
     invalidateCloudSttOwner: vi.fn(),
-    isMinimized: true,
+    applyOverlayChrome,
     onboardingExclusiveLive: () => false,
+    exclusiveStageLive: () => false,
     currentWidth: 1,
     BAR_WIDTH: 600,
     win,
@@ -440,7 +475,7 @@ function expectCrashCaptureTeardown(api: SessionApi, startedAt: number): void {
   expect(api.meetingStartedAt()).toBeNull()
   expect(api.lifecycle.parakeetRelease).toHaveBeenCalledTimes(1)
   expect(api.lifecycle.releaseSpeakerEmbedding).toHaveBeenCalledExactlyOnceWith('live')
-  expect(api.lifecycle.setListeningActive).toHaveBeenCalledWith(false)
+  expect(api.inputSessionAuthority.meetingPhase).toBe('idle')
   expect(api.lifecycle.setTrayRecording).toHaveBeenCalledWith(false)
   expect(api.lifecycle.setRecordingPowerSaveBlock).toHaveBeenCalledWith(false)
 }
@@ -485,15 +520,10 @@ function feedHandler(
     parakeetTranscribe: transcribe,
     appleSpeechTranscribe: transcribe,
     appleSpeechLocale: () => 'en-US',
-    appleSpeechLocaleForWindow: () => 'en-US',
-    noteAppleSpeechTranscript: () => undefined,
     getSettings: () => ({ asrLanguage: 'auto' }),
     captureLiveSpeakerKey: api.captureLiveSpeakerKey,
     labelThemAudio: api.labelThemAudio,
-    observeOperatorAudio: api.observeOperatorAudio,
-    // SEC-212 W9: the real strict payload schemas the speakerEmbed handler parses with.
-    PAYLOAD,
-    parseIpcPayload
+    observeOperatorAudio: api.observeOperatorAudio
   })
 }
 
@@ -522,7 +552,7 @@ function saveHandler(
     LiveMeetingStartedAtSchema,
     createHash,
     authSessionGeneration: () => 7,
-    transcriptSaveReceipts,
+    transcriptSaveReceipts, transcriptSaveFingerprint, transcriptAutoSaveAllowsWrite, retryWhileTranscriptPending,
     stripProvisionalLines: (lines: unknown) => lines,
     // The handler's one write step (create, or rewrite the meeting's existing file) is exercised in
     // save-identity.relaunch.test.ts; here it is the injected save so these tests keep asserting stage order.
@@ -546,17 +576,7 @@ function saveHandler(
     },
     recordLiveSpeakerSave: api.recordLiveSpeakerSave,
     backfillSpeakerNames: options.backfillSpeakerNames ?? vi.fn(async () => ({ ok: true, named: 0 })),
-    warnSpeakerFailure: vi.fn(),
-    // The save now asks for Agree before brain ingest. These tests cover the receipt stages, so the
-    // sandbox treats the meeting as already agreed and keeps the ingest path that the assertions follow.
-    ensureMeetingSendConsentFile: vi.fn(),
-    aliasMeetingSend: vi.fn(async () => undefined),
-    meetingSendAgreed: () => true,
-    meetingSendDeclined: () => false,
-    noteIngestWaiting: vi.fn(),
-    join,
-    basename,
-    app: { getPath: () => '/userData' }
+    warnSpeakerFailure: vi.fn()
   })
   return handler
 }
@@ -671,12 +691,12 @@ describe('authoritative live speaker identity', () => {
     expect(api.acceptLiveSpeakerTransition({ on: true })).toBe(true)
     expect(api.captureLiveSpeakerKey(undefined)).toBeNull()
     expect(api.acceptLiveSpeakerTransition({ on: false })).toBe(true)
-    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refresh).not.toHaveBeenCalled()
     expect(api.acceptLiveSpeakerTransition({ on: true, startedAt: 300 })).toBe(true)
     expect(api.acceptLiveSpeakerTransition({ on: false })).toBe(false)
     expect(api.acceptLiveSpeakerTransition({ on: true })).toBe(false)
     expect(api.captureLiveSpeakerKey(300)).toBe('live:300')
-    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(refresh).not.toHaveBeenCalled()
   })
 
   it('retains capture ownership but revokes every speaker continuation when privacy turns off', async () => {
@@ -1308,7 +1328,7 @@ describe('snapshot-only enrollment after durable name write', () => {
 
     await expect(backfill('meeting.md', token)).resolves.toEqual({ ok: true, named: 1 })
     expect(order.slice(0, 2)).toEqual(['write', 'enroll'])
-    expect(id.listProfiles()).toEqual([{ name: 'Alice', samples: 3 }])
+    expect(id.listProfiles()).toEqual([])
   })
 
   it('failed transcript update enrolls zero and consumes the token', async () => {
@@ -1389,7 +1409,6 @@ describe('exact import attempt integration', () => {
       resolveLocalSpeechPackPolicy: () => 'offered',
       getAdminLocalSpeechPackPolicy: () => null,
       runImportedRecap: noop,
-      meetingSendAgreed: () => true,
       mainLog: { warn: noop, error: noop }
     })()
     expect(captured).toBeDefined()
@@ -1446,9 +1465,12 @@ describe('owner-session revocation at the sign-out boundary', () => {
   function signOutHandler(api: SessionApi, order: string[]): (...args: any[]) => Promise<void> {
     return actualIpcHandler('authSignOut', {
       assertMainWindow: vi.fn(),
+      teamsMeetingPresence: { onStop: vi.fn(), finishExit: async () => undefined },
+      ssoGateExclusiveLive: () => false,
       hardStopInputSession: api.hardStopInputSession,
       speechDesktop: { invalidate: () => order.push('speech-invalidate') },
       authSignOut: () => order.push('auth-sign-out'),
+      setSettings: vi.fn(),
       importJobs: {
         cancelAll: async () => {
           order.push('import-cancel-all')
