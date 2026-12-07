@@ -20,10 +20,10 @@
         "LICENSE.LGPL-3.0.txt",
         "LICENSE.GPL-3.0.txt"
       ],
-      "source": "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-8.1.zip",
-      "sourceSha256": "1986f31f4bed92048668bbd7bab9d88aac102b8ba922663e346aaf6b0e05f468",
-      "sourcePath": "ffmpeg-n8.1-latest-win64-lgpl-8.1/bin/ffmpeg.exe",
-      "note": "Replaced 2026-12-07 (pending owner approval): the 2026-11-20 build (n8.1.3-36-ge22a4510c9, autobuild-2026-11-19-12-39) was deleted upstream (404). This is the FFmpeg-Builds win64 LGPL static build n8.1.4-4-g49be4137df-20261206 (--enable-version3, no --enable-gpl, no --enable-nonfree; read from the binary). sourceSha256 is the digest GitHub published for the 'latest' asset of 2026-12-06T13:52Z; that URL is replaced by every new build, so the authoritative copy is the Universal Package ffmpeg-win32-x64 in the VibeApps Azure Artifacts feed metis-sidecars, checked against sha256. The top-level version/configuration describe the macOS binaries. Upstream source: https://github.com/FFmpeg/FFmpeg/commit/49be4137df"
+      "source": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-win64-lgpl-8.1.zip",
+      "sourceSha256": "8d8012d85e54646f165500f2dd3553e916a9200fa37bdbdce6cf6f35ea1f4dc1",
+      "sourcePath": "ffmpeg-n8.1.4-4-g49be4137df-win64-lgpl-8.1/bin/ffmpeg.exe",
+      "note": "Replaced 2026-12-07 (pending owner approval): the 2026-11-20 build (n8.1.3-36-ge22a4510c9, autobuild-2026-11-19-12-39) was deleted upstream (404). This is the FFmpeg-Builds win64 LGPL static build n8.1.4-4-g49be4137df-20261206 (--enable-version3, no --enable-gpl, no --enable-nonfree; read from the binary). source is the dated autobuild-2026-12-06-12-40 release of that build (sourceSha256 is the digest GitHub publishes for it); 'latest' is replaced every day. FFmpeg-Builds deletes dated builds after about two weeks, so the Windows pipeline caches the checked binary and the pin must move when the download 404s. The top-level version/configuration describe the macOS binaries. Upstream source: https://github.com/FFmpeg/FFmpeg/commit/49be4137df"
     }
   }
 }

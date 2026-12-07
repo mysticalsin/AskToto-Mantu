@@ -13,12 +13,11 @@
 #   - no code-signing certificate yet, so SmartScreen warns on a downloaded copy. Roll it out through Intune
 #     (Win32 app), which SmartScreen does not check, or sign it once Mantu has a certificate.
 #
-# ONE-TIME SETUP: the reviewed Windows FFmpeg binary is not in git (only resources/ffmpeg/manifest.json is),
-# and FFmpeg-Builds deletes dated builds and replaces `latest`, so no URL keeps serving it. At 128 MB it is too
-# big for Secure files (10 MB cap), so it lives in the VibeApps Azure Artifacts feed `metis-sidecars` as the
-# Universal Package `ffmpeg-win32-x64`, holding exactly the file `ffmpeg-win32-x64.exe` (publish command:
-# docs/WINDOWS.md, step 1). The pipeline identity needs Reader on that feed. It is checked against the
-# manifest's sha256 before anything else runs.
+# FFmpeg: the reviewed Windows binary is not in git (only resources/ffmpeg/manifest.json is). Each run downloads
+# the FFmpeg-Builds archive the manifest names (a dated autobuild, not `latest`, which is replaced every day),
+# checks the archive and then ffmpeg.exe against the manifest's sha256, and caches the result. FFmpeg-Builds
+# deletes dated builds after about two weeks: once the cache has also expired, this step fails with a 404 and
+# the manifest needs a new pin (new source, sourceSha256, sourcePath and sha256, reviewed by the owner).
 #
 # SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
 # METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
@@ -103,27 +102,34 @@ jobs:
         inputs:
           versionSpec: '22.22.3'
 
-      - task: UniversalPackages@0
-        displayName: FFmpeg sidecar file (feed metis-sidecars)
+      # Keyed on the manifest, so a cached copy outlives the upstream download and a new pin refetches.
+      - task: Cache@2
+        displayName: Cache the FFmpeg sidecar
         inputs:
-          command: download
-          feedsToUse: internal
-          vstsFeed: VibeApps/metis-sidecars
-          vstsFeedPackage: ffmpeg-win32-x64
-          vstsPackageVersion: 1.0.0
-          downloadDirectory: $(Agent.TempDirectory)/ffmpeg-win32-x64
+          key: 'ffmpeg | win32-x64 | resources/metis/resources/ffmpeg/manifest.json'
+          path: $(APP)/resources/ffmpeg/win32-x64
+          cacheHitVar: FFMPEG_CACHED
 
       - pwsh: |
           $ErrorActionPreference = 'Stop'
+          $bin = (Get-Content resources/ffmpeg/manifest.json -Raw | ConvertFrom-Json).binaries.'win32-x64/ffmpeg.exe'
+          $zip = Join-Path $env:AGENT_TEMPDIRECTORY 'ffmpeg-win64.zip'
+          try { Invoke-WebRequest -Uri $bin.source -OutFile $zip -UseBasicParsing }
+          catch { throw "FFmpeg download failed ($($_.Exception.Message)). FFmpeg-Builds has probably deleted this dated build: re-pin win32-x64/ffmpeg.exe in resources/ffmpeg/manifest.json." }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $bin.sourceSha256) { throw "FFmpeg archive sha256 $hash is not the pinned $($bin.sourceSha256)." }
+          $unpacked = Join-Path $env:AGENT_TEMPDIRECTORY 'ffmpeg-win64'
+          Expand-Archive $zip -DestinationPath $unpacked -Force
           New-Item -ItemType Directory -Force resources/ffmpeg/win32-x64 | Out-Null
-          Copy-Item (Join-Path $env:FFMPEG_DIR 'ffmpeg-win32-x64.exe') resources/ffmpeg/win32-x64/ffmpeg.exe -Force
-          # Fail here, in seconds, if the package file is not the reviewed binary.
-          node scripts/check-ffmpeg-sidecar.mjs win x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item (Join-Path $unpacked $bin.sourcePath) resources/ffmpeg/win32-x64/ffmpeg.exe -Force
+        workingDirectory: $(APP)
+        displayName: FFmpeg sidecar (download the pinned archive)
+        condition: and(succeeded(), ne(variables.FFMPEG_CACHED, 'true'))
+
+      # Fail here, in seconds, if ffmpeg.exe (downloaded or cached) is not the reviewed binary.
+      - script: node scripts/check-ffmpeg-sidecar.mjs win x64
         workingDirectory: $(APP)
         displayName: FFmpeg sidecar (reviewed, sha256-checked)
-        env:
-          FFMPEG_DIR: $(Agent.TempDirectory)/ffmpeg-win32-x64
 
       - script: npm ci --no-audit --no-fund
         workingDirectory: $(APP)
