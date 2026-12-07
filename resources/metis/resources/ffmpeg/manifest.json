@@ -6,10 +6,12 @@
   "configuration": "--disable-gpl --disable-nonfree --disable-autodetect --disable-debug --disable-doc --disable-ffplay --disable-ffprobe --enable-small --enable-static --disable-shared",
   "binaries": {
     "darwin-arm64/ffmpeg": {
-      "sha256": "3200c1601aedd9b66ddc245673e7d70423208d7b389679f2ef79c50064b42e68"
+      "sha256": "3200c1601aedd9b66ddc245673e7d70423208d7b389679f2ef79c50064b42e68",
+      "source": "https://github.com/mysticalsin/AskToto-Mantu/releases/download/ffmpeg-sidecar-v1/ffmpeg-darwin-arm64"
     },
     "darwin-x64/ffmpeg": {
       "sha256": "51a5d611d0071fe81dbde8f58618f53e42de4ef7aa0ff87cb1105d18aea61a14",
+      "source": "https://github.com/mysticalsin/AskToto-Mantu/releases/download/ffmpeg-sidecar-v1/ffmpeg-darwin-x64",
       "note": "Cross-compiled on Apple Silicon by scripts/build-ffmpeg-sidecar-mac.sh x64, which adds --enable-cross-compile --target-os=darwin --cc='clang -arch x86_64' to the shared configuration above. Requires nasm on the build host (x86 SIMD) and Rosetta 2 to run the licence-banner check; neither is linked into the result, which depends only on /usr/lib and /System/Library."
     },
     "win32-x64/ffmpeg.exe": {
