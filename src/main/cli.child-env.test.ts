@@ -96,7 +96,8 @@ function expectClean(env: NodeJS.ProcessEnv | undefined, extras: readonly string
   expect(env).toBeTruthy()
   const child = env as NodeJS.ProcessEnv
   const basePath = '/usr/bin:/bin'
-  const guiPath = `${dirs.home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:${basePath}`
+  const homePrefix = dirs.home.startsWith('/') && !/[:\0\r\n]/.test(dirs.home) ? `${dirs.home}/.local/bin:` : ''
+  const guiPath = `${homePrefix}/opt/homebrew/bin:/usr/local/bin:${basePath}`
   expect(child.PATH).toBe(gui ? guiPath : basePath)
   expect(child.HOME).toBe(dirs.home)
   expect(child.USER).toBe('fixture-user')

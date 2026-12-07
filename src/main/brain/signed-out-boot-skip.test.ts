@@ -111,7 +111,7 @@ describe('signed-out boot brain guard (zero MemoryClosedError spam at t=+15s)', 
     expect(src).toContain('runDeferredBrainBootIfNeeded')
     const signInIdx = src.indexOf('ipcMain.handle(IPC.authSignIn')
     expect(signInIdx).toBeGreaterThan(-1)
-    const signInSlice = src.slice(signInIdx, signInIdx + 1_200)
+    const signInSlice = src.slice(signInIdx, signInIdx + 2_000)
     expect(signInSlice).toContain('runDeferredBrainBootIfNeeded()')
   })
 })

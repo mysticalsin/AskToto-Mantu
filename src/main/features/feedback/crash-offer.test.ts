@@ -151,7 +151,7 @@ describe('crash artefacts on disk', () => {
     ).toBe(true)
     await writeCrashAck(dir, now + 1000, io)
     const info = await stat(join(dir, FEEDBACK_CRASH_ACK))
-    expect(info.mode & 0o777).toBe(0o600)
+    if (process.platform !== 'win32') expect(info.mode & 0o777).toBe(0o600)
     expect(
       await crashOffer({ userData: dir, prevShutdown: 'unclean', earlyDeath: false, nowMs: now + 2000, io })
     ).toBe(false)

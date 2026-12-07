@@ -87,7 +87,11 @@ describe('optional component descriptors (G11)', () => {
   it('pins the local LLM to the reviewed compact model and projector sizes', () => {
     const entry = LOCAL_MODELS.find((model) => model.id === descriptorFor('local-llm').localModelId)
     expect(entry).toBeDefined()
-    expect(descriptorFor('local-llm').downloadBytes).toBe((entry?.gguf.bytes ?? 0) + (entry?.mmproj.bytes ?? 0))
+    const expectedBytes =
+      entry && entry.mmproj.url !== entry.gguf.url
+        ? entry.gguf.bytes + entry.mmproj.bytes
+        : (entry?.gguf.bytes ?? 0)
+    expect(descriptorFor('local-llm').downloadBytes).toBe(expectedBytes)
   })
 
   it('is the single source for which runtimes an engine or the local LLM needs', () => {

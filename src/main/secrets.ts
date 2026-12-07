@@ -322,6 +322,11 @@ function macKeychainKeyMode(): boolean {
   return macKeychainSelected()
 }
 
+/** True when packaged macOS routes secrets through the login-Keychain master key instead of safeStorage. */
+export function isMacKeychainKeyMode(): boolean {
+  return macKeychainKeyMode()
+}
+
 /**
  * True when AES-GCM `encryptSecret`/`decryptSecret` is the active persistence backend:
  * either the local file keystore (dev/QA) OR the macOS login-Keychain master key (packaged darwin).

@@ -144,7 +144,12 @@ function setup(
     reasoningEffortFor: () => undefined,
     loadVerifiedSkill: () => ({ id: 'synthetic', version: '1' }),
     isBuiltinConversationMode: () => true,
-    classifyQuestionType: () => 'other'
+    classifyQuestionType: () => 'other',
+    cacheWriteKey: null,
+    GENERAL_CACHE_MAX_ANSWER_CHARS: 4000,
+    recordGeneralAnswerToCache: vi.fn(),
+    generalAnswerCache: undefined,
+    tryOcrScreenFallback: () => false
   }
   new Function(...Object.keys(scope), js)(...Object.values(scope))
   if (!handlers) throw new Error('Actual attempt did not register stream handlers')

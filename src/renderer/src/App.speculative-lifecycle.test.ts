@@ -252,7 +252,8 @@ function makeHarness() {
     setDiscardPendingOwner: vi.fn(),
     setInput: vi.fn(),
     setCaptureError: vi.fn(),
-    setPastMeeting: vi.fn()
+    setPastMeeting: vi.fn(),
+    setConsentObjectionStopped: vi.fn()
   }
   const lines = MEETING_A_LINES.map((line) => ({ ...line }))
   context = vm.createContext({
@@ -311,6 +312,7 @@ function makeHarness() {
     micSpeakerLabel: () => 'You',
     endReview: vi.fn(),
     specWatermarkRef: ref(initialWatermark),
+    objectionStopFiredRef: ref(false),
     meetingStartRef: ref(41),
     meetingPauseRef: ref(0),
     ...meetingSession,

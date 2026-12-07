@@ -1,5 +1,7 @@
 # Liquid-Morph Dynamic Island Pill (`overlayLayout: 'island'`)
 
+Status: Active
+
 Design note extending [DESIGN.md](../../DESIGN.md) for the **Pill / Island** rest option (`overlayLayout === 'island'`).
 
 ## Scope

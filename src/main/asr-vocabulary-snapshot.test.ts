@@ -149,7 +149,7 @@ describe('asr vocabulary snapshot', () => {
     expect(expected.length).toBeLessThanOrEqual(128)
     const store = readModuleSource(__dirname, './brain/store').text
     expect(store).toMatch(/ENTITY_NAMES_CAP = 500/)
-    expect(store).toMatch(/slice\(0, ENTITY_NAMES_CAP\)/)
+    expect(store).toMatch(/names\.size >= ENTITY_NAMES_CAP|slice\(0, ENTITY_NAMES_CAP\)/)
   })
 
   it('uses a dictionary term added after the snapshot was built', async () => {

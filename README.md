@@ -7,7 +7,7 @@ A frameless, transparent, always-on-top glass overlay for macOS and Windows.
 
 <img src="docs/media/asktoto-hero.png" alt="Métis overlay — Ask anything bar with a syntax-highlighted answer on frosted purple glass" width="760">
 
-`19 AI providers (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
+`18 AI providers (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
 
 Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
@@ -19,7 +19,7 @@ Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
 Métis is an **on-device AI meeting copilot**: a frameless, transparent, always-on-top glass overlay
 that floats over every app on macOS and Windows. Look and feel modeled on Cluely, rebuilt from scratch
-with Mantu branding and wired to 19 AI providers (Claude, GPT, Gemini, an on-device model, and more),
+with Mantu branding and wired to 18 AI providers (Claude, GPT, Gemini, an on-device model, and more),
 including Dust for your own agents (used for asks pinned to it, or when chosen as the active provider).
 
 Three core actions:
@@ -161,7 +161,7 @@ AskToto/
 │   │   └── lib/whisper*      on-device Whisper STT (Web Worker)
 │   └── shared/               cross-process contract
 │       ├── ipc.ts            IPC channels + zod schemas + settings schema
-│       ├── providers.ts      19-provider + custom-endpoint registry + model-tier routing
+│       ├── providers.ts      18-provider + custom-endpoint registry + model-tier routing
 │       ├── routing.ts        thinking-mode router (base / think / deep tiers)
 │       └── prompts.ts        default mode prompts
 ├── operator/                 Operator: Cloudflare Worker + D1 fleet control plane (docs/operator/RUNBOOKS.md)
@@ -199,7 +199,7 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 
 ## Features
 
-- **19 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
+- **18 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
   Groq, Mistral, Grok, custom OpenAI-compatible, keyless Claude Code / Codex CLI backends,
   **Métis Local** (Qwen3.5 0.8B on this machine, no key and no cloud call),
   **Cloudflare** (one endpoint reaching Workers AI, OpenAI, Anthropic and Google, through a Worker your

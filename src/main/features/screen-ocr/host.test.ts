@@ -1,6 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { OcrNativeModule } from './ocr-read'
 import type { ScreenReading, ScreenText } from './screen-layout'
+
+// host.ts creates `screenOcr` at import time using `process.platform`. Pin darwin before importing
+// `./host` so the macOS helper fallback assertions run deterministically on Linux and Windows CI too.
+const realPlatform = vi.hoisted(() => {
+  const prev = process.platform
+  Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+  return prev
+})
 
 const mocks = vi.hoisted(() => ({
   readText: vi.fn<(image: string, pixels?: unknown) => Promise<string | null>>(),
@@ -96,6 +104,10 @@ describe('screen-ocr host stability and async-only fallback', () => {
 
   afterEach(() => {
     resetMainOcrReaderForTests()
+  })
+
+  afterAll(() => {
+    Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true })
   })
 
   it('uses utility-process readLines directly when readable lines are returned', async () => {

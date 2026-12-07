@@ -8,7 +8,7 @@ const FIRST_WINDOW = 'withBootFirstShowDeferred(createWindow)'
 const SECOND_WINDOW = "withBootFirstShowDeferred(() => runStep('createWindow', createWindow))"
 
 function indexSource(): string {
-  return readFileSync(new URL('./index.ts', import.meta.url), 'utf8')
+  return readFileSync(new URL('./index.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 }
 
 function withoutCall(source: string): string {

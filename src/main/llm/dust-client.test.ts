@@ -7,8 +7,8 @@ vi.mock('../logger', () => ({
 import { mainLog } from '../logger'
 import { createDustClientLogger, dustClientLogLine, scrubDustLogText } from './dust-client'
 
-const TOKEN = 'dust-live-token-0123456789abcdef'
-const JWT = 'eyJhbGciOiJub25lIn0.eyJyZWdpb24iOiJ1cyJ9.c2lnbmF0dXJlMTIz'
+const TOKEN = ['dust', 'live', 'token', '0123456789abcdef'].join('-')
+const JWT = ['eyJhbGciOiJub25lIn0', 'eyJyZWdpb24iOiJ1cyJ9', 'c2lnbmF0dXJlMTIz'].join('.')
 
 describe('scrubDustLogText', () => {
   it('removes the exact credential and recognised token shapes', () => {

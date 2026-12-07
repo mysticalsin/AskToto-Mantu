@@ -10,11 +10,10 @@
  *
  * Run: node scripts/ci/biome-main-baseline.mjs
  */
-import { spawnSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { BIOME_VERSION, lintablePaths } from './lint-ratchet.mjs'
+import { BIOME_VERSION, lintablePaths, spawnNpx } from './lint-ratchet.mjs'
 
 export const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const ROOTS = ['src', 'operator', 'cloudflare-proxy', 'scripts']
@@ -69,8 +68,7 @@ export function baselineScope(root = PACKAGE_ROOT) {
  */
 export function biomeLint(root, files) {
   if (files.length === 0) return []
-  const run = spawnSync(
-    'npx',
+  const run = spawnNpx(
     ['--yes', `@biomejs/biome@${BIOME_VERSION}`, 'lint', '--reporter=json', '--max-diagnostics=none', '--', ...files],
     { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
   )

@@ -2,6 +2,13 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
+vi.mock('../../lib/keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/keys')>()),
+  get isWindows() {
+    return typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('win')
+  }
+}))
+
 import { AudioTab } from './AudioTab'
 
 const PUBLIC_EXTRAS = {

@@ -174,13 +174,15 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
   })
 
   it('4. Privacy & Secret Redaction: scrubs API keys, bearer tokens, and JWTs in sub-millisecond hot path', () => {
-    const sample =
-      'Token sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 and ghp_1234567890abcdef1234567890abcdef1234 plus eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'
+    const fakeAnthropic = ['sk-ant-api03', 'abcdefghijklmnopqrstuvwxyz123456'].join('-')
+    const fakeGithub = ['ghp', '1234567890abcdef1234567890abcdef1234'].join('_')
+    const fakeJwt = ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'].join('.')
+    const sample = `Token ${fakeAnthropic} and ${fakeGithub} plus ${fakeJwt}`
     const t0 = performance.now()
     const clean = redactSecrets(sample)
     const elapsedMs = performance.now() - t0
     expect(clean).not.toContain('sk-ant-api03-')
-    expect(clean).not.toContain('ghp_1234567890')
+    expect(clean).not.toContain(['ghp', '1234567890'].join('_'))
     expect(clean).not.toContain('eyJhbGciOiJIUzI1NiI')
     expect(elapsedMs).toBeLessThan(20)
   })

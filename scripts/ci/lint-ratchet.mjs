@@ -16,7 +16,7 @@
  * `npm run format:changed`). Exit 0 = pass; 1 = regression or (once blocking) unformatted file, listed on stderr.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -86,8 +86,22 @@ function gitZ(args, cwd = REPO_ROOT) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 }
 
+export function spawnNpx(args, options) {
+  if (process.platform === 'win32') {
+    const candidates = [
+      process.env.npm_execpath ? join(dirname(process.env.npm_execpath), 'npx-cli.js') : '',
+      join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+      join(dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js')
+    ]
+    const npxCli = candidates.find((candidate) => candidate && existsSync(candidate))
+    if (npxCli) return spawnSync(process.execPath, [npxCli, ...args], options)
+    return spawnSync('npx', args, { ...options, shell: true })
+  }
+  return spawnSync('npx', args, options)
+}
+
 function biome(args, cwd) {
-  return spawnSync('npx', ['--yes', `@biomejs/biome@${BIOME_VERSION}`, ...args], {
+  return spawnNpx(['--yes', `@biomejs/biome@${BIOME_VERSION}`, ...args], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024

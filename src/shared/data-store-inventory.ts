@@ -48,6 +48,7 @@ export type DataStoreId =
   | 'artifacts-registry'
   | 'operator-outbox'
   | 'feedback-outbox'
+  | 'feedback-tickets'
   | 'mcp-push-queue'
   | 'history-cache'
   | 'crash-logs'
@@ -68,6 +69,7 @@ export type DataStoreId =
   | 'cloud-sync-copies'
   | 'teams-notice-told'
   | 'teams-presence-active'
+  | 'teams-transcripts-synced'
 
 export type DataClass =
   | 'meeting-content'
@@ -514,6 +516,19 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     paths: ['feedback-outbox']
   }),
   row({
+    id: 'feedback-tickets',
+    label: 'Local feedback tickets',
+    dataClass: 'outbox',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 1,
+    recreatedBy: ['a feedback ticket materialized for approval'],
+    names: ['feedback-tickets'],
+    owner: 'features/feedback/ticket-email-dispatch.ts',
+    paths: ['feedback-tickets']
+  }),
+  row({
     id: 'mcp-push-queue',
     label: 'Queued tool pushes',
     dataClass: 'outbox',
@@ -736,7 +751,10 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['teams-notice-told.json'], owner: 'teams-meeting-notice.ts', paths: ['teams-notice-told.json'] }),
   row({ id: 'teams-presence-active', label: 'Teams presence session', dataClass: 'cache', location: 'user-data',
     encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams presence join'],
-    names: ['teams-presence-active.json'], owner: 'teams-meeting-presence.ts', paths: ['teams-presence-active.json'] })
+    names: ['teams-presence-active.json'], owner: 'teams-meeting-presence.ts', paths: ['teams-presence-active.json'] }),
+  row({ id: 'teams-transcripts-synced', label: 'Teams transcript sync dedupe', dataClass: 'cache', location: 'user-data',
+    encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams transcript sync'],
+    names: ['teams-transcripts-synced.json'], owner: 'teams-transcript-sync.ts', paths: ['teams-transcripts-synced.json'] })
 ]
 
 export const DATA_STORE_IDS: readonly DataStoreId[] = DATA_STORES.map((entry) => entry.id)

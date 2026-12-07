@@ -12,6 +12,11 @@ import {
   type TestKeyResponse
 } from '@shared/ipc'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
+vi.mock('../../lib/keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/keys')>()),
+  isWindows: false
+}))
+
 import { ApiKeyOne } from './ApiKeyOne'
 
 const hooks = vi.hoisted(() => ({

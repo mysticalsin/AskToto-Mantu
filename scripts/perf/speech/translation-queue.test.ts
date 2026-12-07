@@ -8,9 +8,13 @@ describe('translation queue meter', () => {
     expect(waits.every((wait) => wait === 0)).toBe(true)
   })
 
-  it('records a positive wait when 8 finals arrive every 500 ms', async () => {
-    const waits = await translationWaits(120, 8)
-    expect(waits).toEqual([0, 300, 600, 900, 1200, 1500, 1800, 2100])
+  it('absorbs 8 finals every 500 ms across 2 concurrent slots and records positive wait above slot capacity', async () => {
+    const withinCapacity = await translationWaits(120, 8)
+    expect(withinCapacity).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+    const overloaded = await translationWaits(240, 8)
+    expect(overloaded).toHaveLength(8)
+    expect(overloaded.slice(0, 2)).toEqual([0, 0])
+    expect(overloaded.slice(2).some((wait) => wait > 0)).toBe(true)
   })
 
   it('keeps the one-minute harness sample at 10 and 25 per minute on zero wait', async () => {

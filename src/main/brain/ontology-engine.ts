@@ -18,6 +18,11 @@ import type { Readable, Writable } from 'node:stream'
 import { RENDERABLE_PROVENANCE_STATES, type BrainGraph, type BrainRead, type Confidence } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
 import { excludeConfidentialFromEntity } from './context-retention'
+import {
+  findJoinPathsJs,
+  formatFallbackOntologyYaml,
+  runHindsightRecallJsFallback
+} from './ontology-fallback-helpers'
 
 export interface OntologyEntityNode {
   id: string
@@ -1317,6 +1322,7 @@ export function queryOntologyJsFallback(
       )
     }
   }
+  const joinPaths = findJoinPathsJs(compiled.edges, matchedEntities, labelById)
   const matchedTerms = qTokens.filter((t) => covered.has(t))
   const missingTerms = qTokens.filter((t) => !covered.has(t))
   const sections: string[] = []
@@ -1330,6 +1336,9 @@ export function queryOntologyJsFallback(
       `Unresolved contradictions (do not pick one silently; report both readings):\n${contradictions.map((l) => `- ${l}`).join('\n')}`
     )
   }
+  if (joinPaths.length > 0) {
+    sections.push(`Connected ontology paths:\n${joinPaths.map((l) => `- ${l}`).join('\n')}`)
+  }
   if (knowledgePaths.length > 0) {
     sections.push(
       `Grounded relations (\`subject --[relation]--> object\`):\n${knowledgePaths.slice(0, 6).map((l) => `- ${l}`).join('\n')}`
@@ -1342,7 +1351,7 @@ export function queryOntologyJsFallback(
     matchedTerms,
     missingTerms,
     matchedEntities,
-    joinPaths: [],
+    joinPaths,
     revisions,
     contradictions,
     timeline: [],
@@ -1483,15 +1492,7 @@ export async function exportBrainOntologyYaml(
     return rustResp.yaml
   }
   // Minimal JS fallback YAML
-  const c = cached.compiled
-  return [
-    'ossie_version: "1.0"',
-    'model: "mantu-intelligence-ontology"',
-    `revision: ${c.revision}`,
-    `concepts_count: ${c.nodes.length}`,
-    `relationships_count: ${c.edges.length}`,
-    `semantic_edges_count: ${c.semanticEdges.length}`
-  ].join('\n') + '\n'
+  return formatFallbackOntologyYaml(cached.compiled)
 }
 
 /**
@@ -1536,98 +1537,7 @@ function recallHindsightJsFallback(
   queryText: string,
   maxResults: number
 ): HindsightRecallResult {
-  const t0 = performance.now()
-  const qNorm = normNameJs(queryText)
-  const qTokens = tokenizeQueryJs(qNorm)
-  const items: HindsightRecalledItem[] = []
-  const mentalModels: HindsightRecalledItem[] = []
-
-  const scoreText = (text: string): number => {
-    const tNorm = normNameJs(text)
-    if (!tNorm || qTokens.length === 0) return 0
-    let hits = 0
-    for (const tok of qTokens) {
-      if (tNorm.includes(tok)) hits += 1
-    }
-    return hits / qTokens.length
-  }
-
-  for (const r of payload.readings) {
-    const text = `${r.subjectLabel} [${r.attributeKey}]: ${r.value}${r.date ? ` (${r.date})` : ''}`
-    const sc = scoreText(`${text} ${r.quote}`)
-    if (sc <= 0) continue
-    items.push({
-      id: r.id,
-      network: r.attributeKey === 'commitment' || r.attributeKey === 'risk' || r.attributeKey === 'win_reason' ? 'experience' : 'world',
-      subjectId: r.subjectId,
-      subjectLabel: r.subjectLabel,
-      attributeKey: r.attributeKey,
-      text,
-      date: r.date,
-      proofCount: 1,
-      score: Math.round(sc * 1000) / 1000,
-      rrfScore: Math.round((1 / 61) * 10000) / 10000,
-      arms: ['bm25:#1'],
-      sourceFiles: r.sourceFile ? [r.sourceFile] : []
-    })
-  }
-  for (const n of payload.nodes) {
-    const text = `Mental Model [${n.label} | ${n.kind}]: ${n.description || n.label}`
-    const sc = scoreText(`${n.label} ${n.aliases.join(' ')} ${n.description}`)
-    if (sc <= 0) continue
-    const item: HindsightRecalledItem = {
-      id: `u:mm:${n.id}`,
-      network: 'mental_model',
-      subjectId: n.id,
-      subjectLabel: n.label,
-      attributeKey: 'mental_model',
-      text,
-      date: n.occurredOn ?? '',
-      proofCount: Math.max(1, n.meetings.length),
-      score: Math.round(sc * 1000) / 1000,
-      rrfScore: Math.round((1 / 61) * 10000) / 10000,
-      arms: ['mental_model:direct'],
-      sourceFiles: n.meetings.slice(0, 4)
-    }
-    if (n.kind === 'person' || n.kind === 'account' || n.kind === 'deal') {
-      mentalModels.push(item)
-    }
-    items.push(item)
-  }
-
-  items.sort((a, b) => b.score - a.score)
-  mentalModels.sort((a, b) => b.score - a.score)
-  const topItems = items.slice(0, maxResults)
-  const topModels = mentalModels.slice(0, 3)
-  const blocks: string[] = []
-  if (topModels.length > 0) {
-    blocks.push(
-      'Hindsight Mental Models (standing entity synthesis):\n' +
-        topModels.map((m) => `- ${m.text}`).join('\n')
-    )
-  }
-  const nonMm = topItems.filter((i) => i.network !== 'mental_model').slice(0, 6)
-  if (nonMm.length > 0) {
-    blocks.push(
-      'Top recalled memories (4-way RRF: BM25 + Semantic + Graph + Temporal):\n' +
-        nonMm.map((i) => `- [${i.network}] ${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`).join('\n')
-    )
-  }
-
-  return {
-    ok: true,
-    engine: 'js-fallback',
-    recallMs: Math.round((performance.now() - t0) * 100) / 100,
-    totalUnits: payload.nodes.length + payload.readings.length,
-    temporalWindow: null,
-    strategyBoosts: [],
-    items: topItems,
-    mentalModels: topModels,
-    observations: [],
-    causalChains: [],
-    joinPaths: [],
-    contextBlock: blocks.join('\n\n')
-  }
+  return runHindsightRecallJsFallback(payload, queryText, maxResults, normNameJs, tokenizeQueryJs)
 }
 
 export async function recallBrainHindsight(

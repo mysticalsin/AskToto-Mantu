@@ -14,6 +14,8 @@ describe('Speech tab names the active engine', () => {
   })
   it('is drawn at the top of the on-device speech settings', () => {
     const src = readModuleSource(__dirname, './OnDeviceSpeechSettings').text
-    expect(src).toMatch(/<ActiveSpeechEngine engine=\{settings\.asrEngine\} \/>\s*<CoreAsrAssetsRow\b[^>]*\/>/)
+    expect(src).toMatch(
+      /<ActiveSpeechEngine engine=\{settings\.asrEngine\} \/>\s*(?:<SpeechModelCatalog\b[^>]*\/>\s*)?<CoreAsrAssetsRow\b[^>]*\/>/
+    )
   })
 })

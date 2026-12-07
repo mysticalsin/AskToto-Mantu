@@ -53,7 +53,8 @@ function expectClean(env: NodeJS.ProcessEnv | undefined, extras: readonly string
   for (const key of ['METIS_OPERATOR_INGEST_SECRET', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'ASKTOTO_KEEP_ME']) {
     expect(child[key], key).toBeUndefined()
   }
-  const allowed = new Set<string>([...SHARED, ...extras])
+  const winKeys = process.platform === 'win32' ? ['SystemRoot', 'WINDIR'] : []
+  const allowed = new Set<string>([...SHARED, ...winKeys, ...extras])
   for (const key of Object.keys(child)) {
     const ok = allowed.has(key) || /^LC_[A-Z0-9_]+$/i.test(key)
     expect(ok, key).toBe(true)

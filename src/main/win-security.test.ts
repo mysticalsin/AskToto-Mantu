@@ -316,7 +316,8 @@ describe('readTrustedAdminManaged — content read tied to the trust decision', 
     setPlatform('darwin')
     mkdirSync(tmpDir, { recursive: true })
     writeFileSync(file, JSON.stringify({ requireAuth: true }), { mode: 0o644 })
-    if (statSync(file).uid === 0) {
+    const info = statSync(file)
+    if (info.uid === 0 && (info.mode & 0o022) === 0) {
       expect(readTrustedAdminManaged(file)).toBe(JSON.stringify({ requireAuth: true }))
     } else {
       expect(readTrustedAdminManaged(file)).toBeNull()

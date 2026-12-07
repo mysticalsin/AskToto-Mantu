@@ -296,6 +296,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'artifacts-registry': hook(() => host.clearArtifacts()),
     'operator-outbox': hook(() => host.purgeOperatorQueue()),
     'feedback-outbox': pathEraser(entry('feedback-outbox'), host),
+    'feedback-tickets': pathEraser(entry('feedback-tickets'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
     'crash-logs': {
@@ -321,6 +322,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'export-receipts': pathEraser(entry('export-receipts'), host),
     'teams-notice-told': pathEraser(entry('teams-notice-told'), host),
     'teams-presence-active': pathEraser(entry('teams-presence-active'), host),
+    'teams-transcripts-synced': pathEraser(entry('teams-transcripts-synced'), host),
     'main-log': {
       async erase() {
         await host.clearMainLog()

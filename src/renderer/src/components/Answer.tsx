@@ -492,7 +492,7 @@ export const Answer = memo(function Answer({
               <button
                 type="button"
                 onClick={onRetry}
-                className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+                className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
               >
                 Ask fresh
               </button>

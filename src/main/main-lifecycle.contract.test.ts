@@ -260,7 +260,7 @@ describe('MQA-345 — constructor swaps keep the retiring renderer trusted until
 
     const localModels = sliceBetween('ipcMain.handle(IPC.localModelsList', '// MQA-247:')
     const park = sliceBetween('ipcMain.handle(IPC.overlayParkAfterHide', '// Renderer ErrorBoundary')
-    const asrIpc = sliceBetween("runStep('asrAssetsIpc'", 'if (onboardingExclusiveLive()) {')
+    const asrIpc = sliceBetween("runStep('asrAssetsIpc'", 'if (exclusiveStageLive()) {')
     expect(localModels.indexOf('isRecentlyRetiredOverlaySender(e)')).toBeLessThan(
       localModels.indexOf('assertMainWindow(e)')
     )

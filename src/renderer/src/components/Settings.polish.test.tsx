@@ -381,7 +381,9 @@ describe('restored disclosures (review fixes)', () => {
 
   it('each connection says what it gives the coach', () => {
     expect(connections).toContain('Sends meeting recaps. Nothing sends itself.')
-    expect(connections).toContain('Gives the coach customers and past activity. Read only.')
+    expect(connections).toContain(
+      'One-click MCP connection to Odoo CRM. Post-call push appears automatically once connected.'
+    )
     expect(connections).toContain('Gives the coach companies, contacts, deals and notes. Read only.')
     expect(connections).toContain('Gives the coach your reference projects.')
     expect(connections).toContain('Needs endpoint')

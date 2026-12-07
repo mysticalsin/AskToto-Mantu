@@ -488,7 +488,7 @@ describe('execFileSyncNoShellOutput', () => {
     const run = actual.execFileSyncNoShellOutput
     expect(typeof run).toBe('function')
     const options = { shell: false as const, timeout: 2_000, windowsHide: true as const }
-    expect(run('/usr/bin/false', [], options)).toEqual({ ok: false, stdout: '' })
+    expect(run(process.execPath, ['-e', 'process.exit(1)'], options)).toEqual({ ok: false, stdout: '' })
     const leaked: string[] = []
     const write = process.stderr.write.bind(process.stderr)
     process.stderr.write = ((chunk: string | Uint8Array) => {
@@ -496,7 +496,9 @@ describe('execFileSyncNoShellOutput', () => {
       return true
     }) as typeof process.stderr.write
     try {
-      expect(run('/bin/ls', ['/no/such/metis-sso-keychain-fixture'], options)).toEqual({
+      expect(
+        run(process.execPath, ['-e', "process.stderr.write('metis-sso-keychain-fixture\\n'); process.exit(1)"], options)
+      ).toEqual({
         ok: false,
         stdout: ''
       })
@@ -505,8 +507,11 @@ describe('execFileSyncNoShellOutput', () => {
       process.stderr.write = write
     }
     expect(run('/no/such/metis-sso-keychain-tool', [], options)).toEqual({ ok: false, stdout: '' })
-    expect(run('/bin/sleep', ['5'], { ...options, timeout: 200 })).toEqual({ ok: false, stdout: '' })
-    const echoed = run('/bin/echo', ['fixture-token'], options)
+    expect(run(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { ...options, timeout: 200 })).toEqual({
+      ok: false,
+      stdout: ''
+    })
+    const echoed = run(process.execPath, ['-e', "process.stdout.write('fixture-token\\n')"], options)
     expect(echoed).toEqual({ ok: true, stdout: 'fixture-token\n' })
   })
 })
@@ -558,15 +563,25 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
     ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation(readProfilePath)
     const requireFixture = createRequire(import.meta.url)
     const msal = requireFixture('@azure/msal-node') as typeof import('@azure/msal-node')
-    let callbackUrl = ''
-    let state = ''
+    let resolveLoopback: ((answer: { kind: 'code'; code: string; clientInfo: string | null }) => void) | null = null
+    vi.doMock('./loopback-form-post', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./loopback-form-post')>()
+      return {
+        ...actual,
+        listenLoopback: vi.fn(async () => ({
+          redirectUri: 'http://localhost:43123',
+          answer: new Promise<{ kind: 'code'; code: string; clientInfo: string | null }>((resolve) => {
+            resolveLoopback = resolve
+          }),
+          close: () => {}
+        }))
+      }
+    })
     vi.spyOn(msal.CryptoProvider.prototype, 'generatePkceCodes').mockResolvedValue({
       verifier: 'verifier',
       challenge: 'challenge'
     })
-    vi.spyOn(msal.PublicClientApplication.prototype, 'getAuthCodeUrl').mockImplementation(async (options) => {
-      callbackUrl = options.redirectUri || ''
-      state = options.state || ''
+    vi.spyOn(msal.PublicClientApplication.prototype, 'getAuthCodeUrl').mockImplementation(async () => {
       return 'https://login.example.test/authorize'
     })
     vi.spyOn(msal.PublicClientApplication.prototype, 'acquireTokenByCode').mockResolvedValue({
@@ -574,12 +589,7 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
       idTokenClaims: { tid }
     } as Awaited<ReturnType<typeof msal.PublicClientApplication.prototype.acquireTokenByCode>>)
     vi.spyOn(electron.shell, 'openExternal').mockImplementation(async () => {
-      const response = await fetch(`${callbackUrl}/`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `code=auth-code&state=${state}`
-      })
-      await response.text()
+      resolveLoopback?.({ kind: 'code', code: 'auth-code', clientInfo: null })
     })
     const logger = await import('./logger')
     const audit = vi.spyOn(logger, 'auditLog')

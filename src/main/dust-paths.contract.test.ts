@@ -54,7 +54,7 @@ function collect(dir: string, out: string[] = [], tsOnly = true): string[] {
 }
 
 function frozenOnboarding(path: string): boolean {
-  const rel = relative(SRC, path)
+  const rel = relative(SRC, path).replace(/\\/g, '/')
   return (
     /^renderer\/src\/components\/Onboarding.*\.tsx$/.test(rel) ||
     /^renderer\/src\/lib\/onboarding-.*\.ts$/.test(rel) ||

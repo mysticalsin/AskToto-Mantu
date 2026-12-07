@@ -207,6 +207,9 @@ function nativeHover(
     RESIZE_EDGE_MARGIN: 8,
     // The lifted park handler (an explicit Hide) substitutes the same OS side effects.
     onboardingExclusiveLive: () => false,
+    ssoGateExclusiveLive: () => false,
+    exclusiveStageLive: () => false,
+    setCoachOverlayVisible: () => {},
     pointerInIslandOrBar: () => false,
     overlayUsesHover,
     parkedOverlayBounds: () => parked,
@@ -970,11 +973,12 @@ describe('the drag end rides the windowMoveBy channel and settles the orb only t
     const { code } = await transformWithEsbuild(source.slice(begin, stop), 'lifted', { loader: 'ts' })
     const calls: string[] = []; const withLatch = `const moveSizeLatch={hold:(b)=>b,release(){}};${code}`
     let handler: ((e: unknown, d: unknown) => void) | undefined
-    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'moveBy', 'orbDrag', withLatch)(
+    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'ssoGateExclusiveLive', 'moveBy', 'orbDrag', withLatch)(
       { handle: (_channel: string, fn: typeof handler) => (handler = fn) },
       { windowMoveBy: 'window:moveBy' },
       (e: unknown) => calls.push(`gate:${String(e)}`),
       () => onboardingLive,
+      () => false,
       (dx: number, dy: number) => calls.push(`move:${dx},${dy}`),
       { end: () => calls.push('end') }
     )

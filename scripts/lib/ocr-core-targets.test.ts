@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { addonMatchesTarget, ocrBuildCommand, stageOcrAddon } from './ocr-core-targets.mjs'
 
@@ -177,11 +177,16 @@ describe('OCR build wiring', () => {
     const script = join(ROOT, 'scripts', 'build-ocr-core.mjs')
     const dest = join(ROOT, 'native', 'ocr-core', 'prebuilt', 'ocr-core.darwin-x64.node')
     const partial = join(ROOT, 'native', 'ocr-core', 'prebuilt', '.ocr-core.darwin-x64.node.partial')
-    const path = `${dirname(process.execPath)}:/usr/bin:/bin`
+    const baseEnv: Record<string, string | undefined> = {}
+    for (const [key, value] of Object.entries(process.env)) {
+      if (key.toLowerCase() !== 'path') baseEnv[key] = value
+    }
+    const cleanPath = (extra: string[]): string => [dirname(process.execPath), ...extra].join(delimiter)
+    const posixPath = process.platform === 'win32' ? [] : ['/usr/bin', '/bin']
     const run = spawnSync(process.execPath, [script, '--target', 'darwin-x64', '--online'], {
       cwd: ROOT,
       encoding: 'utf8',
-      env: { ...process.env, PATH: path }
+      env: { ...baseEnv, PATH: cleanPath(posixPath) }
     })
     expect(run.status).toBe(2)
     expect(run.stderr).toContain(
@@ -192,10 +197,20 @@ describe('OCR build wiring', () => {
     expect(existsSync(dest)).toBe(false)
     expect(existsSync(partial)).toBe(false)
 
-    const shell = spawnSync('bash', [join(ROOT, 'scripts', 'ci', 'build-ocr-core-target.sh'), 'win32-x64'], {
+    const bashBin =
+      process.platform === 'win32'
+        ? (['C:\\Program Files\\Git\\usr\\bin\\bash.exe', 'C:\\Program Files\\Git\\bin\\bash.exe'].find((p) =>
+            existsSync(p)
+          ) ?? 'bash')
+        : 'bash'
+    const bashExtra =
+      process.platform === 'win32' && bashBin !== 'bash'
+        ? [dirname(bashBin), join(dirname(bashBin), '..', 'usr', 'bin')]
+        : posixPath
+    const shell = spawnSync(bashBin, [join(ROOT, 'scripts', 'ci', 'build-ocr-core-target.sh'), 'win32-x64'], {
       cwd: ROOT,
       encoding: 'utf8',
-      env: { ...process.env, CI: '', PATH: path }
+      env: { ...baseEnv, CI: '', PATH: cleanPath(bashExtra) }
     })
     expect(shell.status).toBe(2)
     expect(shell.stderr).toContain(

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
 import sharp from 'sharp'
 import { createServer, type ViteDevServer } from 'vite'
@@ -12,8 +13,8 @@ import tailwindcss from '@tailwindcss/vite'
  * on them stay clear, so no darker purple plate covers the bed. Meeting-audio layout
  * and speech wrapping stay as proved at 1280x720.
  */
-const SHOTS = '/private/tmp/claude-501/onboarding-setup-visual/screenshots'
-const EVIDENCE = '/Users/tony/Developer/Metis/_relay/goal-loop/factory/evidence/owner-ui'
+const SHOTS = join(tmpdir(), 'metis-onboarding-setup-visual', 'screenshots')
+const EVIDENCE = join(tmpdir(), 'metis-onboarding-setup-visual', 'evidence')
 const VIEW = { width: 1280, height: 720 }
 const PLATES = [
   'hero', 'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
@@ -26,6 +27,7 @@ describe('onboarding setup visual at 1280x720', () => {
 
   beforeAll(async () => {
     mkdirSync(SHOTS, { recursive: true })
+    mkdirSync(EVIDENCE, { recursive: true })
     const rendererRoot = resolve(__dirname, '../..')
     server = await createServer({
       root: rendererRoot,

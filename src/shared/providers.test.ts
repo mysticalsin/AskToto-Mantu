@@ -404,10 +404,11 @@ describe('Cloudflare provider registry', () => {
     expect(listed.join('\n')).not.toMatch(/qwen-vl|pixtral/)
   })
 
-  it('does not build an image payload for a screen ask', () => {
+  it('never builds legacy req.image payloads and keeps Cloudflare models off visual image escalation', () => {
     const openai = readFileSync(join(__dirname, '..', 'main', 'llm', 'openai.ts'), 'utf8')
-    expect(openai).not.toContain('image_url')
     expect(openai).not.toContain('req.image')
+    expect(openai).toContain('if (includeVisionImage && req.visionImage)')
+    expect(openai).toContain('modelSupportsVision(opts.providerId, opts.model)')
   })
 
   it('claims no free tier, because requests bill to the operator', () => {

@@ -332,7 +332,7 @@ describe('main wires the latch and the air report into the live click-through', 
     // This head clears the pill through overlay chrome, not `isMinimized = false`.
     expect(cleared, 'renderer-gone clears the pill').toBeGreaterThan(-1)
     expect(resetAt).toBeGreaterThan(cleared)
-    expect(resetAt).toBeLessThan(gone.indexOf('onboardingExclusiveLive()'))
+    expect(resetAt).toBeLessThan(gone.indexOf('exclusiveStageLive()'))
     expect(nav).toMatch(
       /if \(win === self && isMainFrame && !isInPlace\) hardStopInputSession\('owner-replaced'\)/
     )

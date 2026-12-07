@@ -70,12 +70,12 @@ class MutationObserverStub {
   readonly observe = vi.fn()
   readonly disconnect = vi.fn()
 
-  constructor(private readonly callback: () => void) {
+  constructor(private readonly callback: (records: MutationRecord[]) => void) {
     MutationObserverStub.instances.push(this)
   }
 
-  fire(): void {
-    this.callback()
+  fire(records: MutationRecord[] = [{ type: 'attributes' } as MutationRecord]): void {
+    this.callback(records)
   }
 }
 

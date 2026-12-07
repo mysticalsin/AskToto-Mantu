@@ -45,7 +45,7 @@ const CALLING = new RegExp(
   [
     '/communications/calls',
     '/communications/onlineMeetings',
-    'joinMeeting',
+    '\\bjoinMeeting\\b',
     'Calls\\.JoinGroupCall',
     'Calls\\.InitiateGroupCall',
     'OnlineMeetings\\.ReadWrite'

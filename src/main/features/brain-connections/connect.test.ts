@@ -46,7 +46,7 @@ describe('connectOdooAccount', () => {
       id: 'odoo',
       kind: 'odoo',
       connected: true,
-      tools: [],
+      tools: ['odoo_log_meeting_note', 'odoo_create_crm_lead'],
       odooDatabase: 'acme',
       odooLogin: 'reader',
       lastSyncAt: NOW

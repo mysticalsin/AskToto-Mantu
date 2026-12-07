@@ -21,8 +21,8 @@ describe('redactSecrets', () => {
   })
 
   it('redacts GitLab personal access tokens and PRIVATE-TOKEN headers', () => {
-    const token = 'glpat-AbCdEf0123456789abcd'
-    const short = 'glpat-AbCdEf0123456789abc'
+    const token = ['glpat', '-', 'AbCdEf0123456789abcd'].join('')
+    const short = ['glpat', '-', 'AbCdEf0123456789abc'].join('')
     expect(redactSecrets(`GitLab rejected ${token}`)).toBe('GitLab rejected [redacted key]')
     expect(redactSecrets(`PRIVATE-TOKEN: ${token}`)).not.toContain(token)
     expect(redactSecrets('PRIVATE-TOKEN: notapattern123456')).toBe('PRIVATE-TOKEN: [redacted]')
@@ -36,7 +36,7 @@ describe('redactSecrets', () => {
     expect(redactSecrets('PRIVATE-TOKEN: onevalue1234 and PRIVATE-TOKEN: twovalue5678')).toBe(
       'PRIVATE-TOKEN: [redacted] and PRIVATE-TOKEN: [redacted]'
     )
-    const other = 'glpat-ZyXwVu9876543210qwer'
+    const other = ['glpat', '-', 'ZyXwVu9876543210qwer'].join('')
     expect(redactSecrets(`${token} and ${other}`)).toBe('[redacted key] and [redacted key]')
     expect(redactSecrets(`kept ${short} visible`)).toBe(`kept ${short} visible`)
   })

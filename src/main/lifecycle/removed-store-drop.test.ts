@@ -1,7 +1,22 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { join, resolve } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+
+const blockedRm = vi.hoisted(() => ({ path: '' }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    rm: async (target: Parameters<typeof actual.rm>[0], options?: Parameters<typeof actual.rm>[1]) => {
+      if (blockedRm.path && resolve(String(target)) === blockedRm.path) {
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' })
+      }
+      return actual.rm(target, options)
+    }
+  }
+})
+
 import { dropRemovedConnectorStores } from './removed-store-drop'
 
 describe('dropRemovedConnectorStores', () => {
@@ -64,15 +79,18 @@ describe('dropRemovedConnectorStores', () => {
 
   it('swallows a leftover that cannot be deleted and leaves the rest of the folder', async () => {
     const root = mkdtempSync(join(tmpdir(), 'removed-stores-locked-'))
-    writeFileSync(join(root, 'm365-research.json'), '{}')
+    const locked = join(root, 'm365-research.json')
+    writeFileSync(locked, '{}')
     writeFileSync(join(root, 'settings.json'), '{}')
-    chmodSync(root, 0o555)
+    if (process.platform === 'win32') blockedRm.path = resolve(locked)
+    else chmodSync(root, 0o555)
     try {
       await expect(dropRemovedConnectorStores(root)).resolves.toBeUndefined()
-      expect(existsSync(join(root, 'm365-research.json'))).toBe(true)
+      expect(existsSync(locked)).toBe(true)
       expect(existsSync(join(root, 'settings.json'))).toBe(true)
     } finally {
-      chmodSync(root, 0o755)
+      blockedRm.path = ''
+      if (process.platform !== 'win32') chmodSync(root, 0o755)
     }
   })
 })

@@ -510,7 +510,7 @@ describe('right-edge dock', () => {
     expect(rightEdgeSpring).not.toContain('scale(')
     const onboardingEdgePreviewSpring = css.slice(
       css.indexOf('@keyframes onboard-edge-preview-in'),
-      css.indexOf('.overlay-spring {')
+      css.indexOf('@keyframes onboard-edge-preview-out')
     )
     expect(onboardingEdgePreviewSpring).toContain('transform: translateX(12px);')
     expect(onboardingEdgePreviewSpring).not.toContain('scale(')

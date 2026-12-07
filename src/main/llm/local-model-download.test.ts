@@ -180,10 +180,10 @@ class DelayedOpenWriteStream extends Writable {
 }
 
 const TEST_ENTRY: LocalModelEntry = {
-  id: 'qwen3.5-0.8b',
-  label: 'Qwen3.5 0.8B',
+  id: 'superwhisper-s1-mini',
+  label: 'Superwhisper S1-mini',
   minTotalRamGB: 8,
-  ctxSize: 8192,
+  ctxSize: 4096,
   gguf: { bytes: GGUF.length, sha256: sha(GGUF), url: 'https://huggingface.co/test/model.gguf' },
   mmproj: { bytes: MMPROJ.length, sha256: sha(MMPROJ), url: 'https://huggingface.co/test/mmproj.gguf' }
 }
@@ -234,7 +234,7 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
 
   it('does not start a weight request after the fresh authority check is revoked', async () => {
     const authorized = vi.fn(async () => false)
-    await expect(ensureLocalModel('qwen3.5-0.8b', authorized)).resolves.toBe(false)
+    await expect(ensureLocalModel('superwhisper-s1-mini', authorized)).resolves.toBe(false)
     expect(authorized).toHaveBeenCalledOnce()
     expect(mockFetch).not.toHaveBeenCalled()
     expect(localModelDownloadState().status).toBe('idle')
@@ -253,8 +253,8 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       if (checks === 4) queueMicrotask(() => (valid = false))
       return true
     })
-    const paths = modelPaths('qwen3.5-0.8b')
-    await expect(ensureLocalModel('qwen3.5-0.8b', authorized, () => valid)).resolves.toBe(false)
+    const paths = modelPaths('superwhisper-s1-mini')
+    await expect(ensureLocalModel('superwhisper-s1-mini', authorized, () => valid)).resolves.toBe(false)
     expect(mockFetch).toHaveBeenCalledOnce()
     expect(existsSync(paths.gguf)).toBe(false)
     expect(existsSync(`${paths.gguf}.partial`)).toBe(false)
@@ -267,11 +267,11 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       )
     )
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(true)
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(true)
 
     expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/model.gguf', expect.anything())
     expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/mmproj.gguf', expect.anything())
-    const paths = modelPaths('qwen3.5-0.8b')
+    const paths = modelPaths('superwhisper-s1-mini')
     expect(readFileSync(paths.gguf)).toEqual(GGUF)
     expect(readFileSync(paths.mmproj)).toEqual(MMPROJ)
   })
@@ -279,10 +279,10 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
   it('MQA-186/187 — a failed fetch reports itself as a failed download, not as missing files', async () => {
     mockFetch.mockRejectedValue(new Error('connect ETIMEDOUT'))
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(false)
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(false)
 
     expect(localModelDownloadState()).toMatchObject({
-      modelId: 'qwen3.5-0.8b',
+      modelId: 'superwhisper-s1-mini',
       status: 'failed',
       error: expect.stringMatching(/ETIMEDOUT/)
     })
@@ -305,11 +305,11 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
     diskState.freeBytes = GGUF.length + 1024
     mockFetch.mockResolvedValue(responseOf([GGUF], GGUF.length))
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(false)
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(false)
 
     // The point of a PREflight: no request is issued at all, so nothing is streamed to a full disk.
     expect(mockFetch).not.toHaveBeenCalled()
-    expect(localModelDownloadState()).toMatchObject({ modelId: 'qwen3.5-0.8b', status: 'failed' })
+    expect(localModelDownloadState()).toMatchObject({ modelId: 'superwhisper-s1-mini', status: 'failed' })
     expect(listModels(localModelDownloadState())[0]).toMatchObject({
       ready: false,
       unavailableReason: 'insufficient-disk',
@@ -370,7 +370,7 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       })
     })
 
-    const done = ensureLocalModel('qwen3.5-0.8b')
+    const done = ensureLocalModel('superwhisper-s1-mini')
     await firstChunk
     await new Promise((r) => setTimeout(r, 20))
 
@@ -388,26 +388,28 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
 
   it('MQA-186 — does not fetch onto a machine that can never load it', () => {
     ramState.totalMemBytes = 4 * 1024 ** 3
-    expect(shouldFetchWeights('qwen3.5-0.8b')).toBe(false)
+    expect(shouldFetchWeights('superwhisper-s1-mini')).toBe(false)
     ramState.totalMemBytes = 8 * 1024 ** 3
-    expect(shouldFetchWeights('qwen3.5-0.8b')).toBe(true)
+    expect(shouldFetchWeights('superwhisper-s1-mini')).toBe(true)
   })
 
   it('MQA-186 — Local AI enabled does not gate the download (bytes land whenever the app opens)', () => {
     // Routing stays off by default; the transfer still runs so enabling Local later is instant.
-    expect(shouldFetchWeights('qwen3.5-0.8b')).toBe(true)
+    expect(shouldFetchWeights('superwhisper-s1-mini')).toBe(true)
   })
 
-  it('MQA-186 — an advertised 8 GB machine (7.45 GiB raw) still fetches', () => {
+  it('MQA-186 — an advertised 8 GB machine (7.45 GiB raw) still fetches the compact model', () => {
     ramState.totalMemBytes = 8e9
-    expect(shouldFetchWeights('qwen3.5-0.8b')).toBe(true)
-    expect(shouldFetchWeights('qwen3.5-4b')).toBe(true)
+    expect(shouldFetchWeights('superwhisper-s1-mini')).toBe(true)
+    expect(shouldFetchWeights('mistral-voxtral-4b')).toBe(false)
+    ramState.totalMemBytes = 15.5 * 1024 ** 3
+    expect(shouldFetchWeights('mistral-voxtral-4b')).toBe(true)
   })
 
   it('publishes downloading synchronously so Settings/onboarding never see a silent idle skip', async () => {
     mockFetch.mockRejectedValue(new Error('aborted by test'))
-    const done = ensureLocalModel('qwen3.5-0.8b')
-    expect(localModelDownloadState()).toMatchObject({ modelId: 'qwen3.5-0.8b', status: 'downloading' })
+    const done = ensureLocalModel('superwhisper-s1-mini')
+    expect(localModelDownloadState()).toMatchObject({ modelId: 'superwhisper-s1-mini', status: 'downloading' })
     expect(listModels(localModelDownloadState())[0]).toMatchObject({
       unavailableReason: 'downloading'
     })
@@ -444,19 +446,19 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       return Promise.resolve(responseOf([MMPROJ], MMPROJ.length))
     })
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(true)
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(true)
     expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/model.gguf', expect.anything())
     expect(mockFetch).toHaveBeenCalledWith('https://cdn.example/model.gguf', expect.anything())
     expect(mockFetch).toHaveBeenCalledWith('https://cdn.example/mmproj.gguf', expect.anything())
   })
 
   it('MQA-186 — an already-provisioned model reports idle, not downloading', async () => {
-    const paths = modelPaths('qwen3.5-0.8b')
+    const paths = modelPaths('superwhisper-s1-mini')
     mkdirSync(paths.dir, { recursive: true })
     writeFileSync(paths.gguf, GGUF)
     writeFileSync(paths.mmproj, MMPROJ)
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(true)
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(true)
     expect(net.fetch).not.toHaveBeenCalled()
     expect(localModelDownloadState()).toMatchObject({ status: 'idle' })
     expect(existsSync(`${paths.gguf}.partial`)).toBe(false)
@@ -466,7 +468,7 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
     ['missing Content-Length', null],
     ['matching Content-Length', MMPROJ.length]
   ] as const)('stops an oversized %s stream at the pinned byte count and preserves the prior destination', async (_label, headerBytes) => {
-    const paths = modelPaths('qwen3.5-0.8b')
+    const paths = modelPaths('superwhisper-s1-mini')
     mkdirSync(paths.dir, { recursive: true })
     writeFileSync(paths.gguf, GGUF)
     const previousTarget = Buffer.from('previous mmproj artifact')
@@ -505,7 +507,7 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       })
     })
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(false)
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(false)
 
     // Local model downloads retry three times. Each response yields one fitting chunk and one
     // over-limit chunk, then its reader is cancelled before a third chunk can be consumed.
@@ -523,15 +525,15 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       Promise.resolve(url.endsWith('model.gguf') ? responseOf([CHUNK_A, CHUNK_B], null) : responseOf([MMPROJ], null))
     )
 
-    await expect(ensureLocalModel('qwen3.5-0.8b')).resolves.toBe(true)
-    const paths = modelPaths('qwen3.5-0.8b')
+    await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(true)
+    const paths = modelPaths('superwhisper-s1-mini')
     expect(readFileSync(paths.gguf)).toEqual(GGUF)
     expect(readFileSync(paths.mmproj)).toEqual(MMPROJ)
     expect(existsSync(`${paths.gguf}.partial`)).toBe(false)
   })
 
   it('waits for an asynchronously opening writer to close before cleaning an overrun partial', async () => {
-    const paths = modelPaths('qwen3.5-0.8b')
+    const paths = modelPaths('superwhisper-s1-mini')
     mkdirSync(paths.dir, { recursive: true })
     writeFileSync(paths.gguf, GGUF)
 
@@ -599,7 +601,7 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
       return delayedWriter as unknown as ReturnType<typeof import('node:fs').createWriteStream>
     }
 
-    const download = ensureLocalModel('qwen3.5-0.8b')
+    const download = ensureLocalModel('superwhisper-s1-mini')
     try {
       await openStarted
       await bodyCancelled
