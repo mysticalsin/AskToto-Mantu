@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { TEAMS_NOTICE_LINES, TEAMS_NOTICE_TEXT, teamsNoticeCardMessage, teamsNoticeHtml } from './teams-chat-notice'
+import {
+  TEAMS_CONSENT_QUESTION_EN,
+  TEAMS_CONSENT_QUESTION_FR,
+  TEAMS_NOTICE_HTML,
+  TEAMS_NOTICE_LINES,
+  TEAMS_NOTICE_MESSAGE,
+  TEAMS_NOTICE_TEXT,
+  teamsNoticeCardMessage,
+  teamsNoticeHtml,
+  teamsNoticeTextMessage
+} from './teams-chat-notice'
 
-const IMG = '<img src="../hostedContents/1/$value" width="24" height="24" alt="Métis">'
+const IMG =
+  '<img src="../hostedContents/1/$value" alt="Métis" width="28" height="28" ' +
+  'style="width:28px; height:28px; vertical-align:middle">'
 
 describe('Teams notice sentence', () => {
   it('is the recording line', () => {
@@ -22,14 +34,22 @@ describe('Teams notice sentence', () => {
     }
   })
 
-  it('escapes text that follows the logo in the HTML body', () => {
-    expect(teamsNoticeHtml('a&b<c>d"e\'f')).toBe(`${IMG} a&amp;b&lt;c&gt;d&quot;e&#39;f`)
-    expect(teamsNoticeHtml(TEAMS_NOTICE_TEXT)).toBe(`${IMG} ${TEAMS_NOTICE_TEXT}`)
+  it('puts the logo and bold sentence on the first line, then the question in English and French', () => {
+    expect(TEAMS_NOTICE_HTML).toBe(
+      `<p>${IMG}&nbsp;<strong>Métis is recording this call.</strong></p>` +
+        '<p>Reply &quot;no&quot; here if you object, and recording stops.</p>' +
+        '<p>Métis enregistre cet appel. Répondez « non » ici si vous vous y opposez : l&#39;enregistrement s&#39;arrêtera.</p>'
+    )
+    expect(teamsNoticeHtml('a&b<c>', 'd"e\'f')).toBe(`<p>${IMG}&nbsp;<strong>a&amp;b&lt;c&gt;</strong></p><p>d&quot;e&#39;f</p>`)
+    expect(teamsNoticeTextMessage().body.content).toBe(
+      `${TEAMS_NOTICE_TEXT}\n${TEAMS_CONSENT_QUESTION_EN}\n${TEAMS_CONSENT_QUESTION_FR}`
+    )
+    expect(TEAMS_NOTICE_MESSAGE).toBe(teamsNoticeTextMessage().body.content)
   })
 
   it('builds one hosted PNG and puts the escaped sentence after the logo', () => {
     const message = teamsNoticeCardMessage('abc+/==')
-    expect(message.body).toEqual({ contentType: 'html', content: `${IMG} ${TEAMS_NOTICE_TEXT}` })
+    expect(message.body).toEqual({ contentType: 'html', content: TEAMS_NOTICE_HTML })
     expect(message.hostedContents).toEqual([
       { '@microsoft.graph.temporaryId': '1', contentBytes: 'abc+/==', contentType: 'image/png' }
     ])

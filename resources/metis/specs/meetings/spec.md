@@ -84,6 +84,10 @@ record of decisions and actions, imported recordings, exports, and the calendar 
   auto-join setting. Agenda Join stays a link the user clicks.
 - **MEETINGS-FR-23**: After a Teams meeting, speaker names from the Teams transcript MAY be added when the account can
   read it; any failure leaves the saved meeting unchanged.
+- **MEETINGS-FR-25**: The Teams chat notice MUST ask for consent (reply "no" to object, in English and French). While
+  Listen runs, Métis MUST read that chat (Chat.Read, else ChatMessage.Read) every 10 s for replies sent since the question; a refusal from
+  another participant stops Listen, shows a line, and posts that recording stopped. Message content is never logged
+  or kept. When the chat cannot be read (no token, or Graph refuses), Métis says once that it cannot read objections and keeps recording.
 
 ## Acceptance criteria
 
@@ -106,6 +110,9 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-15 | Notifications on, event in 45 s | Two notifier ticks run | One notification "starts in less than a minute" | test `src/main/calendar/meeting-alert.test.ts` |
 | MEETINGS-AC-17 | Source tree | Contract check runs | No Teams calling/join API, no auto-join key; Join is a user-click link | test `src/main/teams-auto-join-disposition.contract.test.ts` |
 | MEETINGS-AC-19 | macOS, Apple Calendar permission granted | User confirms "Add to calendar" | Event is reported created only after readback matches | by hand |
+| MEETINGS-AC-23 | Chat notice on, no current Teams meeting found | Listen starts | The log names the cause (`calendar:no_token`, `calendar:http_<status>`, `calendar:error`, `calendar:no_current` with row counts, `chat:unresolved`), counts only, no link or subject | test `src/main/teams-meeting-notice.test.ts` |
+| MEETINGS-AC-24 | Chat replies such as "non", "Je refuse", "stop recording", "no problem", "oui" | Each is checked | The refusals match; agreement and unrelated text do not; own replies and older ones are ignored | test `src/main/teams-chat-consent.test.ts` |
+| MEETINGS-AC-25 | Listen running, consent asked in the meeting chat | Another participant replies "Non, je refuse" | Listen stops, the overlay says why, the chat is told; when the chat cannot be read (no token or 403) one line says objections cannot be read | test `src/main/teams-chat-consent.test.ts` |
 
 ## Out of scope
 
